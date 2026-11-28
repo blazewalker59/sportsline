@@ -81,10 +81,9 @@ export function WhatIfTable({
         </table>
       </div>
       <p className="text-3xs text-muted">
-        Over {whatIf.weeks} finished {whatIf.weeks === 1 ? 'week' : 'weeks'}:
-        each team’s record had it started its best lineup every week, against
-        its opponents’ real scores. Bench: points its best lineups would have
-        added. Flips: losses a best lineup would have won.
+        Each team’s record with its best lineup every week, against its
+        opponents’ real scores. Bench: points those lineups would have added.
+        Flips: losses they would have won.
       </p>
     </div>
   )

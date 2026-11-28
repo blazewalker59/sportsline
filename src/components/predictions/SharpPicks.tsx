@@ -514,13 +514,10 @@ function PickRow({ pick: p }: { pick: SharpPick }) {
       {open && (
         <div className="flex flex-col gap-2 px-4 pb-3 text-[12px] text-muted tabular-nums">
           <p>
-            {display === 'multiplier'
-              ? `Pays ${formatPrice(p.price, display)} after the fee (${cents(p.price)} + ${cents(p.fee)})`
-              : `${cents(p.price)} + ${cents(p.fee)} fee = ${cents(p.price + p.fee)}`}{' '}
-            for something the books give a {pct1(p.fair)} chance:{' '}
-            <b className="text-foreground">{pts(p.edge)}</b>.{' '}
-            {p.marketKind && KIND_NAMES[p.marketKind]}, Kalshi{' '}
-            {p.side?.toUpperCase()}, {clockTime(p.startsAt, timeZone)}.
+            {cents(p.price)} + {cents(p.fee)} fee
+            {p.marketKind && ` · ${KIND_NAMES[p.marketKind]}`}
+            {p.side && ` · ${p.side.toUpperCase()}`} ·{' '}
+            {clockTime(p.startsAt, timeZone)}
           </p>
           {p.form && (
             <p>
@@ -613,11 +610,10 @@ function ComboRow({ pick: p }: { pick: SharpPick }) {
             ))}
           </ul>
           <p className="mt-1.5">
-            Kalshi prices combos when you build one. The books give all the legs
-            a {pct1(p.fair)} chance, so any quote{' '}
+            Kalshi prices a combo when you build it. Any quote{' '}
             {display === 'multiplier'
               ? `paying ${worth} or more`
-              : `under ${worth} (the legs cost ${cents(p.price)} multiplied)`}{' '}
+              : `under ${worth}`}{' '}
             is worth taking.
           </p>
         </div>

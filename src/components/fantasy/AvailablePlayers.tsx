@@ -143,8 +143,8 @@ export function AvailablePlayers({
       )}
       <p className="text-3xs text-muted">
         {available.order === 'owned'
-          ? `Read from ${source} now: the ${available.players.length} most rostered free agents and waiver players, with their stats${available.perGame ? ' per game' : ''}, the share of ${source} leagues that roster each (Rost%) and how it moved this week (+/−). Tap a header to sort by it, a player for their page; scroll the table sideways for every column.`
-          : `Read from ${source} now: the ${available.players.length} players no team has, most projected this week first, with their season’s points under the league’s scoring. Tap a header to sort by it, a player for their page.`}
+          ? `From ${source}. Rost%: the share of ${source} leagues that roster them; +/−: its change this week.`
+          : `From ${source}, under the league’s scoring.`}
       </p>
     </section>
   )

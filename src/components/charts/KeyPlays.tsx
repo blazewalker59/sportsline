@@ -117,7 +117,7 @@ export function KeyPlayPanel({
       <div className="min-w-0 flex-1 self-stretch py-1.5">
         {none ? (
           <p className="flex h-full items-center justify-center text-center">
-            Tap the chart for a {noun} · {count} marked
+            Tap the chart for a {noun}
           </p>
         ) : (
           <>

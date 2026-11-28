@@ -17,7 +17,7 @@ import { HoldKey } from '@/components/signal/HoldKey'
 import { Meter } from '@/components/signal/Meter'
 import { Num } from '@/components/signal/Num'
 import { Segmented } from '@/components/signal/Segmented'
-import { ALLOWANCE_CENTS, PORTFOLIO_URL, proceeds } from '@/lib/kalshi/cashOut'
+import { PORTFOLIO_URL, proceeds } from '@/lib/kalshi/cashOut'
 import {
   acceptCashOutQuote,
   cancelCashOutQuote,
@@ -89,12 +89,6 @@ export function KalshiActions({
           </button>
         )}
       </div>
-      {combo && open && (
-        <p className="text-2xs text-muted">
-          A Combo’s cash-out value is estimated from its Legs’ odds; cashing out
-          asks Kalshi’s market makers for a real price.
-        </p>
-      )}
       {cashing && (
         <CashOutSheet prediction={p} onClose={() => setCashing(false)} />
       )}
@@ -149,9 +143,7 @@ function CountPicker({
         </label>
       )}
       {count > held && (
-        <p className="text-2xs text-negative">
-          You hold {fmtCount(held)} contracts.
-        </p>
+        <p className="text-2xs text-negative">More than you hold.</p>
       )}
     </div>
   )
@@ -375,7 +367,7 @@ function SingleCashOut({
         count={count}
         price={market.cents / 100}
         side={p.side}
-        note={`Sells at ${market.cents}¢ or up to ${ALLOWANCE_CENTS}¢ under it (${limit}¢), whatever fills right away. It can only sell what you hold.`}
+        note={`Fills now at ${limit}¢ or better.`}
       />
       <CountPicker held={held} count={count} onChange={setCount} />
       {sell.error && (
@@ -478,9 +470,7 @@ function ComboCashOut({
               : money((p.value * count) / (p.contracts || 1))}
           </Num>
           <p className="text-2xs text-muted">
-            A Combo has no order book. Cashing out asks Kalshi’s market makers
-            to quote a price for it, usually within seconds. You decide once you
-            see it.
+            Kalshi’s market makers quote it. Nothing sells until you accept.
           </p>
         </div>
         <CountPicker held={held} count={count} onChange={setCount} />
@@ -505,9 +495,7 @@ function ComboCashOut({
       <div className="well flex flex-col gap-2 rounded-card p-4">
         <span className={LABEL}>Couldn’t read prices</span>
         <p className="text-sm">
-          Sportsline couldn’t read the quotes from Kalshi, so it can’t tell
-          whether anyone quoted. Nothing was sold. Try again, or sell it in
-          Kalshi.
+          Kalshi didn’t return its quotes. Nothing was sold.
         </p>
         <button type="button" className={cn(KEY, 'self-start')} onClick={again}>
           Ask again
@@ -519,10 +507,6 @@ function ComboCashOut({
     return timedOut ? (
       <div className="well flex flex-col gap-2 rounded-card p-4">
         <span className={LABEL}>No price came in</span>
-        <p className="text-sm">
-          No market maker quoted this Combo just now. Try again, or sell it in
-          Kalshi.
-        </p>
         <button type="button" className={cn(KEY, 'self-start')} onClick={again}>
           Ask again
         </button>
@@ -539,9 +523,6 @@ function ComboCashOut({
           thin
           label="Waiting for a price"
         />
-        <p className="text-2xs text-muted">
-          Prices usually arrive within a few seconds.
-        </p>
       </div>
     )
   }
@@ -551,7 +532,7 @@ function ComboCashOut({
         count={count}
         price={quote.price}
         side={p.side}
-        note="The best price quoted right now. Prices update as market makers requote; it sells at the price you accept, or not at all."
+        note="The best quote now. It updates as market makers requote."
       />
       {accept.error && (
         <p className="text-sm text-negative">{accept.error.message}</p>
