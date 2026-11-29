@@ -240,7 +240,9 @@ export function PortfolioSheet({
                   <span>{money(p.cost)} in</span>
                   <span>· pays {money(p.contracts)}</span>
                 </span>
-                {progress && <PropProgress progress={progress} compact />}
+                {progress && (
+                  <PropProgress progress={progress} side={p.side} compact />
+                )}
               </span>
               <span className="flex shrink-0 flex-col items-end">
                 <span className="flex items-center gap-1.5 text-base leading-tight font-bold tabular-nums">

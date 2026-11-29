@@ -123,7 +123,7 @@ export function PredictionCard({
           a prop's Progress, else what it pays. */}
       <span className="mt-auto">
         {progress ? (
-          <PropProgress progress={progress} compact />
+          <PropProgress progress={progress} side={p.side} compact />
         ) : (
           <span className="flex items-center justify-between text-3xs text-muted uppercase tabular-nums">
             <span>Pays {money(p.contracts)}</span>
