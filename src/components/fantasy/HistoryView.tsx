@@ -45,7 +45,6 @@ export function HistoryView({
         No seasons to look back on yet.
       </p>
     )
-  const oldest = history.seasons[history.seasons.length - 1]
   return (
     <div className="flex flex-col gap-6">
       <Champions history={history} />
@@ -53,9 +52,6 @@ export function HistoryView({
       {history.rivals.length > 0 && <Rivals sport={sport} history={history} />}
       {history.records && <Records sport={sport} records={history.records} />}
       <p className="text-3xs text-muted">
-        {history.seasons.length === 1
-          ? `The ${oldest} season.`
-          : `${history.seasons.length} seasons since ${oldest}.`}{' '}
         Records count the regular season and the playoffs, not consolation
         games.
         {history.missing.length > 0 &&

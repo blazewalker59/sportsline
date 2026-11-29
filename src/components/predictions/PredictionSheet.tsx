@@ -331,9 +331,6 @@ export function PredictionDetail({
           </ul>
         </section>
         <PredictionGames prediction={p} onNavigate={onNavigate} />
-        <p className="text-2xs text-muted">
-          Read from your Kalshi account. Odds are Kalshi’s market prices.
-        </p>
       </>
     ),
   })

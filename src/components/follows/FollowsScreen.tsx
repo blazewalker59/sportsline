@@ -32,8 +32,7 @@ export function FollowsScreen() {
         <>
           <SectionLabel title="Leagues" index="F1" className="mt-2 mb-1" />
           <p className="mb-3 text-xs text-muted">
-            Drag to set their order on the main screen. Hidden Leagues leave the
-            row and All.
+            Drag to reorder. Hidden Leagues leave the row and All.
           </p>
           <div className="mb-6">
             <LeagueList />

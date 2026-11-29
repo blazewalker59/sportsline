@@ -35,9 +35,8 @@ export function AlertsScreen() {
           <DeviceSection />
           <Levels />
           <p className="text-xs leading-relaxed text-muted">
-            Each Alert names where it’s from (Following, Prediction or Fantasy)
-            and opens that view. A newer Alert about the same game replaces the
-            older one on your lock screen.
+            A newer Alert about the same game replaces the older one on your
+            lock screen.
           </p>
         </div>
       )}

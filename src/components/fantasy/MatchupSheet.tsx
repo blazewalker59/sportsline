@@ -329,8 +329,8 @@ export function MatchupDetail({
         )}
         <p className="text-3xs text-muted">
           {m.categories
-            ? `Read from ${source}: categories through yesterday plus today’s starters, refreshed every couple of minutes; toggle above the categories between the whole matchup and the day. Step through the matchup’s days with ‹ ›, or tap the day for any day or the whole matchup’s summary; switch sides above the lineup, and scroll it sideways for every category.`
-            : `Read from ${source}. Points refresh every couple of minutes; tap a player’s points for the breakdown.`}
+            ? `From ${source}: through yesterday plus today’s starters, every couple of minutes.`
+            : `From ${source}, every couple of minutes.`}
         </p>
       </div>
     ),

@@ -93,9 +93,8 @@ function BetRecord() {
     <section className="flex flex-col gap-3">
       <SectionLabel title="Trend picks asked for" index="J4" className="mb-0" />
       <p className="text-sm text-muted">
-        Every time an agent asks find_bet for a trend pick, and what came of its
-        picks: placed on Kalshi after they were suggested (by you or an approved
-        trade), and how those did.
+        Placed: bought on Kalshi after the pick was offered, by you or an
+        approved trade.
       </p>
       <StatGrid>
         {tile('asks', String(s.requests))}

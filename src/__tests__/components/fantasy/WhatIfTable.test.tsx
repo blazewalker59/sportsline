@@ -45,7 +45,7 @@ describe('WhatIfTable', () => {
     expect(html).toContain('40.3')
     expect(html).toContain('(1 by one swap)')
     expect(html).toContain('aria-current="true"')
-    expect(html).toContain('Over 6 finished weeks')
+    expect(html).toContain('Flips: losses they would have won.')
   })
 
   it('waits for a finished week', () => {

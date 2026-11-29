@@ -505,7 +505,7 @@ function MlbContext({ detail }: { detail: MlbDetail }) {
             </ol>
           </div>
           <p className="mt-1.5 px-1 text-3xs text-muted uppercase">
-            Catcher’s view. Count shown after each pitch.
+            Catcher’s view.
           </p>
         </section>
       )}

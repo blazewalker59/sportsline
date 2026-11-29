@@ -24,7 +24,7 @@ describe('KeyPlayPanel', () => {
 
   it('invites a tap until a play is picked, with both steps open', () => {
     const html = panel(10, -1)
-    expect(html).toContain('Tap the chart for a scoring play · 10 marked')
+    expect(html).toContain('Tap the chart for a scoring play')
     expect(html).not.toContain('Goal · COL')
     expect(html).not.toContain('aria-label="Close"')
     expect(disabled(html, 'Previous scoring play')).toBe(false)

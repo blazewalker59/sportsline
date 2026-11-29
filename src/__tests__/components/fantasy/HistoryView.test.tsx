@@ -94,7 +94,7 @@ describe('HistoryView', () => {
     expect(html).toContain('Highest score')
     expect(html).toContain('by 60.2')
     expect(html).toContain('by 0.06')
-    expect(html).toContain('2 seasons since 2024.')
+    expect(html).toContain('Records count the regular season and the playoffs')
   })
 
   it('leaves out head-to-head and records it doesn’t have, and names seasons it couldn’t read', () => {
