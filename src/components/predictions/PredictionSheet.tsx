@@ -123,7 +123,7 @@ function LegRow({
         </span>
       </span>
       {leg.progress ? (
-        <PropProgress progress={leg.progress} />
+        <PropProgress progress={leg.progress} side={leg.side} />
       ) : (
         leg.status === 'pending' &&
         leg.chance !== null && (

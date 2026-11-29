@@ -9,19 +9,36 @@ import type { GameSummary } from '@/lib/model/timeline'
 import type { GameBox, League, Side } from '@/lib/model/types'
 
 export interface Progress {
+  /** A count, or for a spread the team's lead (negative when behind). */
   current: number
-  /** The value that wins: "300" for 300+. */
+  /** The value that wins: "300" for 300+, "3" for over 2.5 points. */
   target: number
   /** What's counted: "rec yds", "pts". */
   label: string
+  /** A spread's margin rather than a count. */
+  margin?: boolean
+}
+
+/** A spread's lead in words: "Up 4", "Down 3", "Tied". */
+export function marginText(lead: number): string {
+  return lead > 0 ? `Up ${lead}` : lead < 0 ? `Down ${-lead}` : 'Tied'
+}
+
+/** How far along the meter is: 0 to 1 (a margin behind is 0). */
+export function progressShare(p: Progress): number {
+  return Math.min(1, Math.max(0, p.current) / Math.max(1, p.target))
 }
 
 interface Stat {
   /** Box table (by title suffix) and columns summed for the value. */
   table?: string
   columns?: ReadonlyArray<string>
-  /** Read the score instead: one team's, or both. */
-  score?: 'team' | 'total'
+  /** Another table's columns added in (touchdowns: rushing + receiving). */
+  also?: { table: string; columns: ReadonlyArray<string> }
+  /** Which figure of a "made/attempted" cell: 1 for attempts. */
+  part?: 0 | 1
+  /** Read the score instead: one team's, both, or the team's lead. */
+  score?: 'team' | 'total' | 'margin'
   label: string
 }
 
@@ -33,6 +50,22 @@ const FOOTBALL: Array<[RegExp, Stat]> = [
   [/(RSH|RUSH)TDS?$/, { table: 'Rushing', columns: ['TD'], label: 'rush TD' }],
   [/RECTDS?$/, { table: 'Receiving', columns: ['TD'], label: 'rec TD' }],
   [/REC(S|EPTIONS)?$/, { table: 'Receiving', columns: ['REC'], label: 'rec' }],
+  [
+    /^TDS?$/,
+    {
+      table: 'Rushing',
+      columns: ['TD'],
+      also: { table: 'Receiving', columns: ['TD'] },
+      label: 'TD',
+    },
+  ],
+  [
+    /PASSATT$/,
+    { table: 'Passing', columns: ['C/ATT'], part: 1, label: 'pass att' },
+  ],
+  [/(RSH|RUSH)ATT$/, { table: 'Rushing', columns: ['CAR'], label: 'rush att' }],
+  [/PASSINTS?$/, { table: 'Passing', columns: ['INT'], label: 'INT' }],
+  [/SPREAD$/, { score: 'margin', label: 'pts' }],
   [/TEAMTOTAL$/, { score: 'team', label: 'pts' }],
   [/^TOTAL$/, { score: 'total', label: 'pts' }],
 ]
@@ -44,6 +77,11 @@ const BASKETBALL: Array<[RegExp, Stat]> = [
   [/^3PT$/, { table: 'Players', columns: ['3PT'], label: '3PM' }],
   [/^BLK$/, { table: 'Players', columns: ['BLK'], label: 'blk' }],
   [/^STL$/, { table: 'Players', columns: ['STL'], label: 'stl' }],
+  [
+    /^PRA$/,
+    { table: 'Players', columns: ['PTS', 'REB', 'AST'], label: 'P+R+A' },
+  ],
+  [/SPREAD$/, { score: 'margin', label: 'pts' }],
   [/TEAMTOTAL$/, { score: 'team', label: 'pts' }],
   [/^TOTAL$/, { score: 'total', label: 'pts' }],
 ]
@@ -60,6 +98,7 @@ const STATS: Record<League, Array<[RegExp, Stat]>> = {
       { table: 'Batting', columns: ['H', 'R', 'RBI'], label: 'H+R+RBI' },
     ],
     [/^KS$/, { table: 'Pitching', columns: ['K'], label: 'K' }],
+    [/SPREAD$/, { score: 'margin', label: 'runs' }],
     [/TEAMTOTAL$/, { score: 'team', label: 'runs' }],
     [/^TOTAL$/, { score: 'total', label: 'runs' }],
   ],
@@ -68,6 +107,7 @@ const STATS: Record<League, Array<[RegExp, Stat]>> = {
     [/^PTS$/, { table: 'Skaters', columns: ['P'], label: 'pts' }],
     [/^AST$/, { table: 'Skaters', columns: ['A'], label: 'ast' }],
     [/^SAVES?$/, { table: 'Goalies', columns: ['SV-SA'], label: 'saves' }],
+    [/SPREAD$/, { score: 'margin', label: 'goals' }],
     [/TEAMTOTAL$/, { score: 'team', label: 'goals' }],
     [/^TOTAL$/, { score: 'total', label: 'goals' }],
   ],
@@ -90,7 +130,8 @@ export function statOf(
 ): (Stat & { team: boolean }) | null {
   const series = eventTicker.split('-')[0]
   if (!SERIES_PREFIX[league].test(series)) return null
-  const rest = series.replace(SERIES_PREFIX[league], '')
+  // A "Protected" market (…PROT) counts the same stat as its plain one.
+  const rest = series.replace(SERIES_PREFIX[league], '').replace(/PROT$/, '')
   // Partial-game markets (first half, quarters, periods) aren't followed.
   if (/^\d[HQP]/.test(rest)) return null
   const hit = STATS[league].find(([pattern]) => pattern.test(rest))
@@ -104,14 +145,20 @@ export function targetOf(
 ): number | null {
   if (floorStrike !== null) return Math.floor(floorStrike) + 1
   const plus = title.match(/(\d+(?:\.\d+)?)\+/)
-  return plus ? Number(plus[1]) : null
+  if (plus) return Number(plus[1])
+  // A spread: "wins by over 2.5 points" → 3.
+  const over = title.match(/by over (\d+(?:\.\d+)?)/i)
+  return over ? Math.floor(Number(over[1])) + 1 : null
 }
 
-/** A box cell as a number: "141" → 141, "3-8" (made-attempted) → 3. */
-function cell(value: string | number | undefined): number {
-  if (typeof value === 'number') return value
+/**
+ * A box cell as a number: "141" → 141, "3-8" (made-attempted) → 3, or
+ * with `part` 1 the attempts (8).
+ */
+function cell(value: string | number | undefined, part: 0 | 1 = 0): number {
+  if (typeof value === 'number') return part === 0 ? value : 0
   if (!value) return 0
-  const n = Number(value.split(/[-/]/)[0])
+  const n = Number(value.split(/[-/]/)[part])
   return Number.isFinite(n) ? n : 0
 }
 
@@ -139,43 +186,49 @@ export function progressOf(input: {
         ? 'away'
         : null
   if (stat.score) {
-    const current =
-      stat.score === 'total'
-        ? input.game.score.away + input.game.score.home
-        : side
-          ? input.game.score[side]
-          : null
-    return current === null ? null : { current, target, label: stat.label }
+    const { away, home } = input.game.score
+    if (stat.score === 'total')
+      return { current: away + home, target, label: stat.label }
+    if (!side) return null
+    const own = input.game.score[side]
+    if (stat.score === 'team')
+      return { current: own, target, label: stat.label }
+    return {
+      current: own - (away + home - own),
+      target,
+      label: stat.label,
+      margin: true,
+    }
   }
   // A player's stat with no Player matched: their team's total would be
   // wrong, so there's no progress to show.
   if (!stat.team && !input.playerId) return null
   if (!input.box) return { current: 0, target, label: stat.label }
-  const tables = input.box.tables.filter((t) =>
-    t.title.endsWith(` ${stat.table}`),
-  )
-  const sum = (
-    rows: GameBox['tables'][number]['rows'],
-    columns: Array<number>,
-  ) =>
-    rows.reduce(
-      (n, r) => n + columns.reduce((m, c) => m + cell(r.values[c]), 0),
-      0,
-    )
-  let current = 0
-  for (const t of tables) {
-    const columns = (stat.columns ?? [])
-      .map((c) => t.columns.indexOf(c))
-      .filter((i) => i >= 0)
-    if (columns.length === 0) continue
-    if (stat.team) {
-      if (side && t.side === side) current += sum(t.rows, columns)
-    } else {
-      current += sum(
-        t.rows.filter((r) => r.player.id === input.playerId),
-        columns,
-      )
+  const box = input.box
+  const count = (
+    table: string,
+    names: ReadonlyArray<string>,
+    part: 0 | 1,
+  ): number => {
+    let n = 0
+    for (const t of box.tables) {
+      if (!t.title.endsWith(` ${table}`)) continue
+      const columns = names
+        .map((c) => t.columns.indexOf(c))
+        .filter((i) => i >= 0)
+      if (columns.length === 0) continue
+      const rows = stat.team
+        ? side && t.side === side
+          ? t.rows
+          : []
+        : t.rows.filter((r) => r.player.id === input.playerId)
+      for (const r of rows)
+        for (const c of columns) n += cell(r.values[c], part)
     }
+    return n
   }
+  const current =
+    count(stat.table ?? '', stat.columns ?? [], stat.part ?? 0) +
+    (stat.also ? count(stat.also.table, stat.also.columns, 0) : 0)
   return { current, target, label: stat.label }
 }

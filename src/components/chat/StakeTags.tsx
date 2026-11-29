@@ -7,6 +7,7 @@
 import { createContext, useContext } from 'react'
 import type { TimelineItem } from '@/lib/model/timeline'
 import type { StakeIndex } from '@/lib/timeline/stakes'
+import { marginText, progressShare } from '@/lib/kalshi/props'
 import { itemStakes } from '@/lib/timeline/stakes'
 import { cn } from '@/lib/utils'
 
@@ -65,11 +66,11 @@ export function StakeTags({
           {leg.progress && (
             <>
               <span>
-                {leg.progress.current}/{leg.progress.target}
+                {leg.progress.margin
+                  ? marginText(leg.progress.current)
+                  : `${leg.progress.current}/${leg.progress.target}`}
               </span>
-              <LegMeter
-                share={leg.progress.current / Math.max(1, leg.progress.target)}
-              />
+              <LegMeter share={progressShare(leg.progress)} />
             </>
           )}
         </span>

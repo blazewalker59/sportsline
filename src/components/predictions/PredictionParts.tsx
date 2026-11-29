@@ -8,6 +8,7 @@ import type { ChangeDisplay } from '@/lib/kalshi/server'
 import type { LegView, PredictionView } from '@/lib/kalshi/predictionViews'
 import type { Progress } from '@/lib/kalshi/props'
 import type { GameSummary } from '@/lib/model/timeline'
+import { marginText, progressShare } from '@/lib/kalshi/props'
 import { Meter } from '@/components/signal/Meter'
 import { isLiveGame } from '@/lib/timeline/stakes'
 import { cn } from '@/lib/utils'
@@ -169,29 +170,44 @@ export function leadGame(p: PredictionView): GameSummary | null {
  */
 export function PropProgress({
   progress,
+  side = 'yes',
   compact,
 }: {
   progress: Progress
+  /** "no": reaching the line loses, so it shows the room left instead. */
+  side?: 'yes' | 'no'
   compact?: boolean
 }) {
-  const hit = progress.current >= progress.target
-  const share = Math.min(1, progress.current / Math.max(1, progress.target))
+  const reached = progress.current >= progress.target
+  const figure = progress.margin
+    ? `${marginText(progress.current)} · by ${progress.target}+`
+    : `${progress.current} of ${progress.target} ${progress.label}`
+  const left =
+    side === 'no'
+      ? reached
+        ? null
+        : `${progress.target - 1 - progress.current} to spare`
+      : reached
+        ? null
+        : `${progress.target - progress.current} to go`
   return (
     <span className="flex flex-col gap-1">
       <Meter
-        value={share}
+        value={progressShare(progress)}
         segments={compact ? 16 : 20}
         thin={compact}
-        label={`${progress.current} of ${progress.target} ${progress.label}`}
+        label={figure}
       />
       <span className="flex items-baseline justify-between gap-2 text-3xs text-muted uppercase tabular-nums">
-        <span className={cn(hit && 'font-bold text-foreground')}>
-          {hit && '✓ '}
-          {progress.current} of {progress.target} {progress.label}
+        <span
+          className={cn(
+            reached && side === 'yes' && 'font-bold text-foreground',
+          )}
+        >
+          {reached && side === 'yes' && '✓ '}
+          {figure}
         </span>
-        {!hit && !compact && (
-          <span>{progress.target - progress.current} to go</span>
-        )}
+        {left && !compact && <span>{left}</span>}
       </span>
     </span>
   )

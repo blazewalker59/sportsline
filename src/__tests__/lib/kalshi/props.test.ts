@@ -119,3 +119,110 @@ describe('stat props', () => {
     ).toEqual({ current: 23, target: 46, label: 'pts' })
   })
 })
+
+describe('more stat props (the markets Viewers hold)', () => {
+  const football: GameBox = {
+    ...box,
+    tables: [
+      {
+        side: 'away',
+        title: 'MIA Passing',
+        columns: ['C/ATT', 'YDS', 'AVG', 'TD', 'INT', 'SACKS', 'RTG'],
+        rows: [row('pl_qb', ['14/22', '161', '7.3', '1', '1', '1-6', '90.1'])],
+      },
+      {
+        side: 'away',
+        title: 'MIA Rushing',
+        columns: ['CAR', 'YDS', 'AVG', 'TD', 'LONG'],
+        rows: [row('pl_rb', ['12', '58', '4.8', '1', '19'])],
+      },
+      {
+        side: 'away',
+        title: 'MIA Receiving',
+        columns: ['REC', 'YDS', 'AVG', 'TD', 'LONG', 'TGTS'],
+        rows: [row('pl_rb', ['3', '22', '7.3', '1', '12', '4'])],
+      },
+    ],
+  }
+  const leg = (eventTicker: string, title: string, playerId: string | null) =>
+    progressOf({
+      league: 'nfl',
+      eventTicker,
+      title,
+      floorStrike: null,
+      game,
+      box: football,
+      teamId: 'tm_mia',
+      playerId,
+    })
+
+  it('reads a Protected market as its plain one', () => {
+    expect(
+      leg(
+        'KXNFLPASSYDSPROT-26NOV29BALHOU',
+        'C.J. Stroud: 250+ passing yards (Protected)',
+        'pl_qb',
+      ),
+    ).toEqual({ current: 161, target: 250, label: 'pass yds' })
+  })
+
+  it('counts an anytime touchdown, rushing and receiving', () => {
+    expect(leg('KXNFLTD-26NOV29BALHOU', 'X: 2+ touchdowns', 'pl_rb')).toEqual({
+      current: 2,
+      target: 2,
+      label: 'TD',
+    })
+    expect(
+      leg('KXNFLTDPROT-26NOV29BALHOU', 'X: 1+ touchdowns (Protected)', 'pl_rb')
+        ?.current,
+    ).toBe(2)
+    // The first touchdown isn't a count.
+    expect(statOf('nfl', 'KXNFLFIRSTTD-26NOV29BALHOU')).toBeNull()
+  })
+
+  it('counts attempts, carries and interceptions', () => {
+    expect(
+      leg(
+        'KXNFLPASSATT-26NOV29SEASF',
+        'Mac Jones: 32+ passing attempts',
+        'pl_qb',
+      ),
+    ).toEqual({ current: 22, target: 32, label: 'pass att' })
+    expect(
+      leg('KXNFLRSHATT-26NOV29SEASF', 'X: 18+ rushing attempts', 'pl_rb')
+        ?.current,
+    ).toBe(12)
+    expect(
+      leg('KXNFLPASSINT-26NOV29SEASF', 'X: 1+ passing interceptions', 'pl_qb')
+        ?.current,
+    ).toBe(1)
+  })
+
+  it('follows a spread by the team’s lead', () => {
+    // MIA leads 17–6.
+    expect(
+      leg('KXNFLSPREAD-26NOV29ATLMIN', 'Miami wins by over 2.5 points?', null),
+    ).toEqual({ current: 11, target: 3, label: 'pts', margin: true })
+    expect(
+      progressOf({
+        league: 'nfl',
+        eventTicker: 'KXNFLSPREAD-26NOV29ATLMIN',
+        title: 'Clemson wins by over 2.5 points?',
+        floorStrike: 2.5,
+        game,
+        box: football,
+        teamId: 'tm_clem',
+        playerId: null,
+      }),
+    ).toEqual({ current: -11, target: 3, label: 'pts', margin: true })
+  })
+
+  it('adds points, rebounds and assists', () => {
+    expect(statOf('nba', 'KXNBAPRA-26NOV29LALBOS')?.columns).toEqual([
+      'PTS',
+      'REB',
+      'AST',
+    ])
+    expect(statOf('nba', 'KXNBAPTSPROT-26NOV29LALBOS')?.label).toBe('pts')
+  })
+})
