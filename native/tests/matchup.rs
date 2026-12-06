@@ -264,3 +264,83 @@ fn every_matchup_screen_fits_every_window() {
         }
     }
 }
+
+/// Every category the league scores has its column in the box score, header, rows and totals, at
+/// each pane width: beside the list at 500 and 400, and alone in a narrow window. Nine (the
+/// demo's) and eleven fit inside the panel; twelve with three shooting columns can't in 400, so
+/// there every column is still there to scroll to, under a fade, as the web's table scrolls.
+#[test]
+fn the_box_score_shows_every_category_at_every_pane_width() {
+    use sportsline::api::accounts::CategoryResult;
+    use sportsline::app::Load;
+    fn add(s: &mut State, extra: &[(&str, i64)]) {
+        let Load::Ready(f) = &mut s.fantasy else { panic!("fantasy") };
+        let l = f.leagues.iter_mut().find(|l| l.id == demo::NBA).expect("NBA league");
+        let cats = l.matchup.as_mut().and_then(|m| m.categories.as_mut()).expect("categories");
+        let base = cats[0].clone();
+        for (label, stat) in extra {
+            cats.push(CategoryResult { label: (*label).into(), stat_id: Some(*stat), reverse: false, ..base.clone() });
+        }
+    }
+    type Setup = fn(&mut State);
+    let sets: [(&str, usize, Setup); 3] = [
+        ("nine", 9, |_| {}),
+        ("eleven", 11, |s| add(s, &[("DD", 37), ("TD", 38)])),
+        ("twelve", 12, |s| add(s, &[("OREB", 4), ("DREB", 5), ("3P%", 21)])),
+    ];
+    for (w, pane_w) in [(1440.0, Some(500.0)), (900.0, Some(400.0)), (760.0, None), (600.0, None)] {
+        for (name, n, setup) in sets {
+            let mut rt = demo_rt((w, 2600.0));
+            open(&mut rt, demo::NBA);
+            act(&mut rt, setup);
+            if let Some(pw) = pane_w {
+                let pane = el(&rt, "matchup-pane").expect("the pane");
+                assert!((pane.rect[2] - pw).abs() < 1.0, "{w}: pane {}", pane.rect[2]);
+            }
+            let scrolls = name == "twelve" && pane_w == Some(400.0);
+            for opponent in [false, true] {
+                act(&mut rt, |s| s.set_box_side(demo::NBA, opponent));
+                let cats = nba(&mut rt).categories.expect("categories");
+                assert_eq!(cats.len(), n);
+                let panel = el(&rt, "box-score").expect("box score").rect;
+                let view = el(&rt, "box-stats-view").expect("the stats").rect;
+                let content = el(&rt, "box-stats").expect("the stats' content").rect;
+                let names = el(&rt, "box-names").expect("the names").rect;
+                assert!(names[2] >= 72.0 - 0.5, "{name} at {w}: the names at {}", names[2]);
+                assert!(view[0] + view[2] <= panel[0] + panel[2] + 0.5, "{name} at {w}: the stats run past the panel");
+                // In sight, or (only where it can't fit) in the content the view scrolls over.
+                let shown = if scrolls { content } else { view };
+                let all = rt.elements();
+                let in_pane = |e: &&rune::ElementInfo| !e.exiting && e.path.contains("matchup-pane");
+                // A header per category, in the league's order.
+                let mut last = names[0];
+                for c in &cats {
+                    let key = format!("box-col-{}", c.stat_id.unwrap_or(-1));
+                    let head = all.iter().filter(in_pane).find(|e| e.key.as_deref() == Some(key.as_str()));
+                    let head = head.unwrap_or_else(|| panic!("{name} at {w}: no {} column", c.label)).rect;
+                    assert!(head[0] >= last - 0.5, "{name} at {w}: {} out of order", c.label);
+                    assert!(
+                        head[0] >= shown[0] - 0.5 && head[0] + head[2] <= shown[0] + shown[2] + 0.5,
+                        "{name} at {w}: {} at {:?} outside {:?}",
+                        c.label,
+                        head,
+                        shown
+                    );
+                    last = head[0] + head[2];
+                }
+                if scrolls {
+                    assert!(content[2] > view[2], "{name} at {w}: wider than its view, so it scrolls");
+                }
+                // Every cell, the totals' included, inside too; a total per category.
+                let cells: Vec<&rune::ElementInfo> =
+                    all.iter().filter(in_pane).filter(|e| e.path.split('/').any(|p| p == "box-stats") && e.text.is_some()).collect();
+                let right = cells.iter().map(|e| e.rect[0] + e.rect[2]).fold(0.0, f32::max);
+                assert!(right <= shown[0] + shown[2] + 0.5, "{name} at {w}: a cell ends at {right}, past {:?}", shown);
+                let totals = el(&rt, "box-totals").expect("totals").rect;
+                let in_totals =
+                    cells.iter().filter(|e| e.rect[1] >= totals[1] - 0.5 && e.rect[1] + e.rect[3] <= totals[1] + totals[3] + 0.5).count();
+                assert_eq!(in_totals, n, "{name} at {w}: a total per category");
+            }
+        }
+    }
+}

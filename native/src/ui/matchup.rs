@@ -31,6 +31,12 @@ pub const MATCHUP_PANE_W: f32 = 500.0;
 /// The widest the Matchup's content gets when the pane takes the window.
 pub const MATCHUP_MAX_W: f32 = 600.0;
 
+/// How wide the Matchup's content sets: the pane less its hairline and padding beside the list,
+/// the window's less its padding (up to the sheet's measure) alone.
+pub fn content_width(ui: Ui) -> f32 {
+    if ui.wide() { pane_width(ui) - 1.0 - 32.0 } else { (ui.width - 32.0).min(MATCHUP_MAX_W) }
+}
+
 /// How wide the Matchup pane is beside the list in this window.
 pub fn pane_width(ui: Ui) -> f32 {
     if ui.width >= LIST_MIN_W + MATCHUP_PANE_W { MATCHUP_PANE_W } else { PANE_W }
@@ -669,6 +675,8 @@ struct Rows<'a> {
     /// The league, when the left side is the Viewer's own (⌫ on it asks to drop the Player).
     owner: Option<&'a str>,
     open: Option<&'a str>,
+    /// How wide the pane's content sets (`content_width`).
+    width: f32,
     k: Sig,
 }
 
@@ -1057,6 +1065,70 @@ fn box_leaders(col: &BoxCol, rows: &[(usize, Option<&Stats>)]) -> Vec<usize> {
     if leaders.len() == values.len() { vec![] } else { leaders }
 }
 
+/// The box score's Player column at its widest (the web's 9.5rem plus its padding), the
+/// narrowest it gets before the stats scroll instead, and the width it needs for the avatar.
+const BOX_NAME_W: f32 = 158.0;
+const BOX_NAME_MIN: f32 = 72.0;
+const BOX_NAME_AVATAR: f32 = 132.0;
+/// A stat column's narrowest, comfortable and closed up, and a cell's padding inside its ring.
+const BOX_COL_MIN: f32 = 24.0;
+const BOX_COL_TIGHT: f32 = 18.0;
+const BOX_CELL_PX: f32 = 3.0;
+
+/// About how wide a figure sets in `TEXT_XS` (1 and the separators narrower than the other
+/// digits), or a header in `LABEL_3XS`. Errs a little wide.
+fn box_text_w(s: &str, header: bool) -> f32 {
+    if header {
+        return s.chars().count() as f32 * 7.0;
+    }
+    s.chars()
+        .map(|c| match c {
+            '1' => 5.2,
+            '/' => 5.4,
+            '.' | ',' | ':' => 3.5,
+            '0'..='9' | '–' | '—' => 7.0,
+            _ => 7.6,
+        })
+        .sum::<f32>()
+        * 1.04
+}
+
+/// The widths a box score sets its columns at.
+#[derive(Debug, PartialEq)]
+pub struct BoxLayout {
+    pub name_w: f32,
+    pub col_w: Vec<f32>,
+    /// Room for the Player's avatar beside their name.
+    pub avatar: bool,
+    /// Every column shows without scrolling.
+    pub fits: bool,
+}
+
+/// Fit a box score into `inner` points. Each stat column has a comfortable width (its widest
+/// figure padded, or its label) and a tight one (the figure or label bare). Comfortable, the
+/// Player column takes what's left up to its widest, spare room shared among the stats (the
+/// web's `w-max min-w-full` table); short of its narrowest, the columns close up toward tight
+/// so every category still shows. Only when even that leaves too little do the columns keep
+/// their tight widths and scroll sideways under a fade, as the web's do.
+pub fn box_layout(inner: f32, cols: &[(f32, f32)]) -> BoxLayout {
+    let natural: f32 = cols.iter().map(|c| c.0).sum();
+    let tight: f32 = cols.iter().map(|c| c.1.min(c.0)).sum();
+    let spare = inner - natural;
+    let at = |t: f32| cols.iter().map(|&(n, m)| (m.min(n) + (n - m.min(n)) * t).floor()).collect::<Vec<f32>>();
+    let (name_w, col_w, fits) = if spare >= BOX_NAME_W {
+        let extra = (spare - BOX_NAME_W) / cols.len().max(1) as f32;
+        (BOX_NAME_W, cols.iter().map(|c| (c.0 + extra).floor()).collect(), true)
+    } else if spare >= BOX_NAME_MIN {
+        (spare.floor(), at(1.0), true)
+    } else if inner - tight >= BOX_NAME_MIN {
+        let t = (inner - BOX_NAME_MIN - tight) / (natural - tight).max(1.0);
+        (BOX_NAME_MIN, at(t.clamp(0.0, 1.0)), true)
+    } else {
+        (BOX_NAME_MIN, at(0.0), false)
+    };
+    BoxLayout { name_w, col_w, avatar: name_w >= BOX_NAME_AVATAR, fits }
+}
+
 /// A category league's Lineup as a box score (CategoryLineup): one side at a time, a row per
 /// Player and a column per category, each column's leader among the Starters ringed in the
 /// side's color, the Starters' totals under them, the bench dimmed. The Player column stays put
@@ -1135,10 +1207,27 @@ fn box_score(
     }
     const ROW_H: f32 = 44.0;
     const HEAD_H: f32 = 30.0;
-    const COL_W: f32 = 46.0;
-    const NAME_W: f32 = 158.0;
+    // Each column as wide as its widest figure (the header, every row, the totals), then fitted
+    // to the panel inside its hairline.
+    let widths: Vec<(f32, f32)> = cols
+        .iter()
+        .map(|c| {
+            let cells = shown
+                .iter()
+                .map(|p| box_text_w(&box_cell(c, p.day_stats.as_ref()), false))
+                .chain([box_text_w(&box_cell(c, Some(&totals)), false)]);
+            let figure = cells.fold(0.0, f32::max);
+            let header = box_text_w(&c.label, true);
+            let comfortable = (figure + 2.0 * BOX_CELL_PX + 2.0).max(header + 4.0).max(BOX_COL_MIN).ceil();
+            let tight = (figure + 2.0).max(header).max(BOX_COL_TIGHT).ceil();
+            (comfortable, tight)
+        })
+        .collect();
+    let lay = box_layout(r.width, &widths);
+    // Closed up, the ring hugs its figure.
+    let cell_px = if lay.col_w.iter().zip(&widths).any(|(w, c)| *w < c.0) { 1.0 } else { BOX_CELL_PX };
     let side_name = if showing_opponent { m.opponent.as_ref().map(|o| o.name.clone()).unwrap_or_default() } else { m.mine.name.clone() };
-    let mut names = col().key("box-names").w(NAME_W).border_sides([0.0, 1.0, 0.0, 0.0], k.border).child(
+    let mut names = col().key("box-names").w(lay.name_w).shrink_by(0.0).border_sides([0.0, 1.0, 0.0, 0.0], k.border).child(
         row()
             .h(HEAD_H)
             .px(8.0)
@@ -1148,8 +1237,8 @@ fn box_score(
     );
     let mut stats = col().key("box-stats");
     let mut header = row().h(HEAD_H).center_y().border_sides([0.0, 0.0, 1.0, 0.0], k.border);
-    for c in &cols {
-        header = header.child(label(c.label.clone(), k).w(COL_W).center());
+    for (ci, c) in cols.iter().enumerate() {
+        header = header.child(row().key(format!("box-col-{}", c.stat)).w(lay.col_w[ci]).center().child(label(c.label.clone(), k)));
     }
     stats = stats.child(header);
     let player_row = |p: &LineupPlayer, idx: Option<usize>| -> (El, El) {
@@ -1210,7 +1299,7 @@ fn box_score(
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
             .opacity(if idle { 0.5 } else { 1.0 })
-            .child(lineup_avatar(r.sport, p, 24.0, k))
+            .child(if lay.avatar { lineup_avatar(r.sport, p, 24.0, k) } else { el() })
             .child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name_line).child(meta_line.clip_rounded(0.0)));
         let mut cells = row().h(ROW_H).border_sides([0.0, 0.0, 1.0, 0.0], k.border).opacity(if idle { 0.5 } else { 1.0 });
         for (ci, c) in cols.iter().enumerate() {
@@ -1225,10 +1314,10 @@ fn box_score(
                 } else {
                     k.fg.alpha(0.8)
                 })
-                .px(4.0)
+                .px(cell_px)
                 .py(2.0)
                 .radius(8.0);
-            cells = cells.child(row().w(COL_W).center().child(if leads { t.border(1.0, color) } else { t }));
+            cells = cells.child(row().w(lay.col_w[ci]).center().child(if leads { t.border(1.0, color) } else { t }));
         }
         (left, cells)
     };
@@ -1248,8 +1337,9 @@ fn box_score(
             .child(text(if summary { "MATCHUP" } else { "STARTERS" }).font(LABEL_3XS_BOLD).color(k.fg)),
     );
     let mut total_cells = row().h(32.0).fill(k.well.alpha(0.6)).border_sides([0.0, 0.0, 1.0, 0.0], k.border);
-    for c in &cols {
-        total_cells = total_cells.child(text(box_cell(c, Some(&totals))).font(TEXT_XS_SEMI).color(k.fg).w(COL_W).center());
+    for (ci, c) in cols.iter().enumerate() {
+        total_cells = total_cells
+            .child(row().w(lay.col_w[ci]).h_full().center().child(text(box_cell(c, Some(&totals))).font(TEXT_XS_SEMI).color(k.fg)));
     }
     stats = stats.child(total_cells);
     for p in &bench {
@@ -1257,11 +1347,12 @@ fn box_score(
         names = names.child(l);
         stats = stats.child(c);
     }
-    col().key("box-score").w_full().gap(8.0).child(head).child(
-        panel(k)
-            .clip_rounded(18.0)
-            .child(row().w_full().items_start().child(names).child(col().w(0.0).grow(1.0).min_w(0.0).child(stats).scroll_x())),
-    )
+    col().key("box-score").w_full().gap(8.0).child(head).child(panel(k).clip_rounded(18.0).child(
+        row().w_full().items_start().child(names).child({
+            let view = col().key("box-stats-view").w(0.0).grow(1.0).min_w(0.0).child(stats).scroll_x();
+            if lay.fits { view } else { view.scroll_edge_fade(24.0) }
+        }),
+    ))
 }
 
 // ---------------------------------------------------------------- League matchups
@@ -1495,7 +1586,15 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     } else if own && let Some(race) = fx::race_card(s, id, m, colors, k) {
         body = body.child(race);
     }
-    let rows = Rows { s, id, sport: &m.sport, owner: own.then_some(id.as_str()), open: e.and_then(|e| e.open_cell.as_deref()), k };
+    let rows = Rows {
+        s,
+        id,
+        sport: &m.sport,
+        owner: own.then_some(id.as_str()),
+        open: e.and_then(|e| e.open_cell.as_deref()),
+        width: content_width(ui),
+        k,
+    };
     // The Lineups in view: the summary's, the day's once read, or today's.
     let day_read = day.and_then(|d| e.and_then(|e| e.day_load(d)));
     let lineups: Option<(Vec<LineupPlayer>, Vec<LineupPlayer>)> = if summary {
@@ -1614,6 +1713,24 @@ mod tests {
         assert!((category_lean(&c(Some("mine"), 100.0, 0.0)) - 1.0).abs() < 1e-9);
         assert!(category_lean(&c(Some("opponent"), 99.0, 100.0)) <= -0.12);
         assert!((category_lean(&c(Some("mine"), 100.0, 75.0)) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_box_score_fits_its_columns_before_it_scrolls() {
+        let cols = vec![(50.0, 40.0), (30.0, 20.0), (30.0, 20.0)];
+        // Roomy: the names at their widest, the rest shared among the stats.
+        let l = box_layout(280.0, &cols);
+        assert_eq!((l.name_w, l.col_w.clone(), l.avatar, l.fits), (158.0, vec![54.0, 34.0, 34.0], true, true));
+        // Narrower: the names give way first, down to their narrowest, without the avatar.
+        let l = box_layout(200.0, &cols);
+        assert_eq!((l.name_w, l.col_w.clone(), l.avatar, l.fits), (90.0, vec![50.0, 30.0, 30.0], false, true));
+        // Narrower still: the columns close up toward their figures.
+        let l = box_layout(BOX_NAME_MIN + 95.0, &cols);
+        assert_eq!((l.name_w, l.fits), (BOX_NAME_MIN, true));
+        assert!(l.col_w.iter().sum::<f32>() <= 95.0 && l.col_w.iter().zip(&cols).all(|(w, c)| *w >= c.1));
+        // Too many for the width: tight, and the stats scroll.
+        let l = box_layout(BOX_NAME_MIN + 60.0, &cols);
+        assert_eq!((l.name_w, l.col_w.clone(), l.fits), (BOX_NAME_MIN, vec![40.0, 20.0, 20.0], false));
     }
 
     #[test]
