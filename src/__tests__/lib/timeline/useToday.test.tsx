@@ -18,7 +18,7 @@ vi.mock('@/lib/games/server', () => ({
   getPlayDetail: vi.fn(() => Promise.resolve(null)),
 }))
 
-const NONE = { follows: [] }
+const NONE = { scope: 'all' as const, basis: '' }
 
 // 6am Eastern (EDT) on 18 October is 10:00 UTC.
 const BEFORE = new Date('2026-10-18T09:59:30Z')

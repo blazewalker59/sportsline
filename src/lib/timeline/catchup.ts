@@ -4,6 +4,7 @@
  */
 
 import type { TimelineItem } from '@/lib/model/timeline'
+import { pluralize } from '@/lib/plural'
 
 /** Key Plays shown at most, newest first. */
 const KEY_LIMIT = 30
@@ -48,13 +49,11 @@ export function catchUp(
 
 /** "3 finals · 12 scores · 5 big plays" (empty parts left out). */
 export function catchUpLine(c: CatchUp): string {
-  const plural = (n: number, one: string, many: string) =>
-    `${n} ${n === 1 ? one : many}`
   const notable = c.keyPlays.length - c.scoringCount
   return [
-    c.finals.length > 0 && plural(c.finals.length, 'final', 'finals'),
-    c.scoringCount > 0 && plural(c.scoringCount, 'score', 'scores'),
-    notable > 0 && plural(notable, 'big play', 'big plays'),
+    c.finals.length > 0 && pluralize(c.finals.length, 'final'),
+    c.scoringCount > 0 && pluralize(c.scoringCount, 'score'),
+    notable > 0 && pluralize(notable, 'big play'),
   ]
     .filter(Boolean)
     .join(' · ')

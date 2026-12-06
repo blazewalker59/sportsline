@@ -3,7 +3,8 @@
  * teams' totals side by side, or the home team (Signal: keys in a well,
  * the chosen one raised). A team shows every stat table it has, one
  * section after another (Passing, Rushing, Receiving, Defense), to scroll
- * through. Team stats shows each total with a meter leaning toward the
+ * through, the Player column pinned while the stats scroll sideways (an
+ * edge fade and a key saying more are there: ScrollX). Team stats shows each total with a meter leaning toward the
  * team ahead in it, as a Fantasy Matchup's categories do. The card wears
  * the chosen team's color (`subject-b` for the home team).
  */
@@ -15,6 +16,7 @@ import type { BoxCategory } from '@/lib/games/boxSides'
 import { TeamLogo } from '@/components/brand/TeamMark'
 import { LeanMeter } from '@/components/charts/LeanMeter'
 import { PlayerButton } from '@/components/players/playerSheet'
+import { ScrollX } from '@/components/signal/ScrollX'
 import { SectionLabel } from '@/components/signal/Section'
 import { boxSides } from '@/lib/games/boxSides'
 import {
@@ -131,19 +133,23 @@ function TeamTables({
 function StatTable({ category }: { category: BoxCategory }) {
   const t = category.table
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[13px] tabular-nums">
+    <ScrollX label={`${category.name} box score`}>
+      <table className="w-full border-separate border-spacing-0 text-[13px] tabular-nums">
         <caption className="sr-only">{category.name}</caption>
         <thead>
-          <tr className="border-b border-border text-3xs text-muted uppercase">
-            <th scope="col" className="px-3 py-2 text-left font-normal">
+          <tr className="text-3xs text-muted uppercase">
+            <th
+              scope="col"
+              data-sticky-col=""
+              className="sticky left-0 z-20 border-b border-border bg-surface px-3 py-2 text-left font-normal"
+            >
               <span className="sr-only">Player</span>
             </th>
             {t.columns.map((c) => (
               <th
                 key={c}
                 scope="col"
-                className="px-2 py-2 text-right font-normal whitespace-nowrap"
+                className="border-b border-border px-2 py-2 text-right font-normal whitespace-nowrap"
               >
                 {c}
               </th>
@@ -152,31 +158,34 @@ function StatTable({ category }: { category: BoxCategory }) {
         </thead>
         <tbody>
           {t.rows.map((r, i) => (
-            <tr
-              key={`${r.player.name}-${i}`}
-              className="border-b border-border/50 last:border-0"
-            >
+            <tr key={`${r.player.name}-${i}`} className="group">
               <th
                 scope="row"
                 className={cn(
-                  'py-1.5 pr-2 text-left font-medium',
+                  'sticky left-0 z-10 border-b border-border/50 bg-surface py-1.5 pr-2 text-left font-medium whitespace-nowrap group-last:border-0',
                   r.sub ? 'pl-6 text-foreground/80' : 'pl-3',
                 )}
               >
-                <PlayerButton
-                  playerId={r.player.id}
-                  className="hover:underline"
-                >
-                  {r.player.name}
-                </PlayerButton>
-                {r.note && (
-                  <span className="ml-1.5 font-normal text-muted">
-                    {r.note}
-                  </span>
-                )}
+                {/* Narrow enough on a phone that the stats get the room. */}
+                <span className="flex max-w-[9.5rem] items-baseline sm:max-w-[16rem]">
+                  <PlayerButton
+                    playerId={r.player.id}
+                    className="min-w-0 truncate hover:underline"
+                  >
+                    {r.player.name}
+                  </PlayerButton>
+                  {r.note && (
+                    <span className="ml-1.5 shrink-0 font-normal text-muted">
+                      {r.note}
+                    </span>
+                  )}
+                </span>
               </th>
               {r.values.map((v, j) => (
-                <td key={j} className="px-2 text-right whitespace-nowrap">
+                <td
+                  key={j}
+                  className="border-b border-border/50 px-2 text-right whitespace-nowrap group-last:border-0"
+                >
                   {v}
                 </td>
               ))}
@@ -184,7 +193,7 @@ function StatTable({ category }: { category: BoxCategory }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollX>
   )
 }
 

@@ -197,6 +197,16 @@
         },
         "reactions": {
           "$ref": "#/$defs/ItemReactions"
+        },
+        "stakes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemStakes"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1079,6 +1089,149 @@
         "💀",
         "🐐",
         "👏"
+      ]
+    },
+    "ItemStakes": {
+      "type": "object",
+      "properties": {
+        "affectsMe": {
+          "type": "boolean"
+        },
+        "fantasy": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "side": {
+                  "$ref": "#/$defs/FantasySide"
+                },
+                "names": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "side",
+                "names"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegStake"
+          }
+        }
+      },
+      "required": [
+        "affectsMe",
+        "fantasy",
+        "legs"
+      ]
+    },
+    "FantasySide": {
+      "type": "string",
+      "enum": [
+        "mine",
+        "opponent"
+      ]
+    },
+    "LegStake": {
+      "type": "object",
+      "properties": {
+        "prediction": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "single",
+                "combo"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "kind"
+          ]
+        },
+        "leg": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "playerName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "progress": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Progress"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "won",
+                "lost"
+              ]
+            }
+          },
+          "required": [
+            "title",
+            "playerName",
+            "progress",
+            "status"
+          ]
+        }
+      },
+      "required": [
+        "prediction",
+        "leg"
+      ]
+    },
+    "Progress": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "number"
+        },
+        "target": {
+          "type": "number"
+        },
+        "label": {
+          "type": "string"
+        },
+        "margin": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current",
+        "target",
+        "label"
       ]
     }
   }

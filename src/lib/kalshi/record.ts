@@ -8,6 +8,7 @@
 import type { z } from 'zod'
 import type { recordEntrySchema, recordLegSchema } from '@/lib/api/schemas'
 import { LOCALE, dayOf } from '@/lib/time/format'
+import { pluralize } from '@/lib/plural'
 
 export type RecordLeg = z.output<typeof recordLegSchema>
 
@@ -210,7 +211,7 @@ function sportKey(e: RecordEntry): string {
 
 function comboSizeKey(e: RecordEntry): string {
   const n = e.legs.length
-  return n >= 6 ? '6+ legs' : `${n} legs`
+  return n >= 6 ? '6+ legs' : pluralize(n, 'leg')
 }
 
 interface Streak {
@@ -399,7 +400,7 @@ function insightsOf(r: PredictionRecord): Array<Insight> {
     if (best.pnl > 0)
       out.push({
         tone: 'good',
-        text: `${best.label} is your best: ${money(best.pnl)} on ${best.count} predictions.`,
+        text: `${best.label} is your best: ${money(best.pnl)} on ${pluralize(best.count, 'prediction')}.`,
       })
     if (worst.pnl < 0 && worst !== best)
       out.push({

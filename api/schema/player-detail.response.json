@@ -302,6 +302,12 @@
               "type": "null"
             }
           ]
+        },
+        "stakes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GameStake"
+          }
         }
       },
       "required": [
@@ -579,6 +585,14 @@
       },
       "required": [
         "league"
+      ]
+    },
+    "GameStake": {
+      "type": "string",
+      "enum": [
+        "following",
+        "prediction",
+        "fantasy"
       ]
     },
     "PlayerLine": {

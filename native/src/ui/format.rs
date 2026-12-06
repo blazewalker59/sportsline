@@ -44,6 +44,11 @@ pub fn num(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { format!("{n:.1}") }
 }
 
+/// The noun for a count: `one` for exactly 1, else `many` (the web's `plural`).
+pub fn plural<'a>(n: f64, one: &'a str, many: &'a str) -> &'a str {
+    if n == 1.0 { one } else { many }
+}
+
 /// An instant as Sources write it: RFC 3339 ("2026-12-06T18:00:00Z"), or ESPN's without
 /// seconds ("2026-12-06T18:00Z"), or a bare UTC date-time ("2026-12-06 18:00:00").
 pub fn parse_instant(s: &str) -> Option<DateTime<Utc>> {
@@ -133,6 +138,9 @@ mod tests {
         assert_eq!(num(3.0), "3");
         assert_eq!(num(87.4), "87.4");
         assert_eq!(pct(0.535), "54%");
+        assert_eq!(plural(1.0, "contract", "contracts"), "contract");
+        assert_eq!(plural(1.5, "contract", "contracts"), "contracts");
+        assert_eq!(plural(0.0, "GAME", "GAMES"), "GAMES");
     }
 
     #[test]

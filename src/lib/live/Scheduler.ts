@@ -47,6 +47,8 @@ const ROSTER_EVERY_MS = 20 * 60 * MINUTE
 const RETRY_MS = 15 * MINUTE
 const TRIM_DUE_KEY = 'trimDueAt'
 const TRIM_EVERY_MS = 24 * 60 * MINUTE
+const CHANGES_DUE_KEY = 'changesPruneDueAt'
+const CHANGES_EVERY_MS = 60 * MINUTE
 const SWEEP_DUE_KEY = 'sweepDueAt'
 const SWEEP_EVERY_MS = 10 * MINUTE
 const STALE_DUE_KEY = 'staleDueAt'
@@ -87,9 +89,15 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
       runJob(env, 'retention', TRIM_EVERY_MS, async () => {
         const deleted = await trimRoutinePlays(env, new Date(now))
         console.log('Retention trimmed Routine Plays', { deleted })
+        await pruneHistory(env)
+      }),
+    )
+    // The change log (catch-up, docs/adr/0013), hourly and on its own, so a
+    // failed trim never leaves it growing: rows past 48 hours, in batches.
+    await this.daily(CHANGES_DUE_KEY, CHANGES_EVERY_MS, () =>
+      runJob(env, 'change-log', CHANGES_EVERY_MS, async () => {
         const changes = await pruneTimelineChanges(env, new Date(now))
         console.log('Retention pruned the change log', { changes })
-        await pruneHistory(env)
       }),
     )
     // Sharp picks (docs/adr/0006): the morning slate, then re-checks.

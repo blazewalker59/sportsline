@@ -107,13 +107,14 @@ pub struct State {
 
     // Timeline
     pub viewer: Option<String>,
-    /// The tabs and League row (`/timeline/scopes`, or built from `/me` on an older server).
+    /// The tabs and League row (`/viewer`'s, then `/timeline/scopes`).
     pub scopes: Option<TimelineScopes>,
-    /// The Scope shown (`all`, `following`, `league:nfl`…) and how its pages are asked for.
+    /// The Scope shown (`all`, `following`, `league:nfl`…) and how its pages are asked for (the
+    /// Scope, or the Prediction or Matchup it's narrowed to).
     pub scope: String,
     pub query: Option<TimelineQuery>,
-    /// An older server (no Scopes): All and Leagues only, by Follows.
-    pub legacy: bool,
+    /// The Viewer has Stakes for "Affects me" to keep (the page's `hasStakes`).
+    pub has_stakes: bool,
     /// What the Scope needs before it shows anything (the server's `setup`).
     pub setup: Option<String>,
     /// A Scope's first page is on its way.
@@ -186,7 +187,7 @@ impl State {
             scopes: None,
             scope: "all".into(),
             query: None,
-            legacy: false,
+            has_stakes: false,
             setup: None,
             page_loading: false,
             follows: String::new(),
@@ -251,7 +252,7 @@ impl State {
         self.scopes = None;
         self.scope = "all".into();
         self.query = None;
-        self.legacy = false;
+        self.has_stakes = false;
         self.setup = None;
         self.page_loading = false;
         self.follows.clear();
@@ -336,7 +337,7 @@ impl State {
                     Some(crate::api::actions::LeagueSettings { order: b.me.leagues.order.clone(), hidden: b.me.leagues.hidden.clone() });
                 self.follows = b.follows();
                 self.scopes = Some(b.scopes);
-                self.legacy = b.legacy;
+                self.has_stakes = b.page.has_stakes;
                 self.scope = b.scope;
                 self.query = Some(b.query);
                 self.setup = b.page.setup.clone();
@@ -381,12 +382,21 @@ impl State {
                         self.tl.next_before = page.next_before;
                         self.tl.with_items(page.items);
                         self.setup = page.setup;
+                        self.has_stakes = page.has_stakes;
                     }
                     Err(e) => self.error = Some(e.user_message()),
                 }
             }
             Response::Scopes(Ok(scopes)) => self.scopes = Some(scopes),
             Response::Scopes(Err(e)) => log::info("scopes", e.to_string()),
+            Response::Stakes(Ok(answer)) => {
+                self.has_stakes = answer.has_stakes;
+                return self.tl.with_stakes(answer);
+            }
+            Response::Stakes(Err(e)) => {
+                log::info("stakes", e.to_string());
+                return false;
+            }
             // WS3: older pages, past days, the open Game's socket (app/timeline.rs).
             r @ (Response::Older(..) | Response::Day { .. } | Response::GameLive(..) | Response::Changes(..) | Response::GapFilled(..)) => {
                 return self.apply_timeline(r);
@@ -407,7 +417,9 @@ impl State {
             Response::Live(events) => {
                 self.frames += 1;
                 self.alert_on(&events);
-                return self.apply_events(events);
+                let changed = self.apply_events(events);
+                self.ask_stakes();
+                return changed;
             }
             Response::Conn(c) => {
                 if self.conn == c {
@@ -504,11 +516,10 @@ impl State {
         if scope == self.scope && !self.page_loading && self.query.is_some() {
             return;
         }
-        let Some(scopes) = &self.scopes else { return };
-        let Some(query) = crate::backend::query_for(scope, self.legacy, scopes) else {
-            self.notice = Some(act::Notice { text: "This needs a newer Sportsline server.".into(), scope: None });
+        if self.scopes.is_none() {
             return;
-        };
+        }
+        let query = TimelineQuery::Scope(scope.to_string());
         self.scope = scope.to_string();
         self.query = Some(query.clone());
         self.select(None);

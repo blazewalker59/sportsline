@@ -32,6 +32,7 @@ import {
   tradeDecisionSchema,
   tradingSchema,
 } from '@/lib/api/schemas'
+import { cashOuts, fantasyMoves } from '@/lib/db/schema'
 
 type ServerFn = (opts: { data?: unknown }) => Promise<{
   result?: unknown
@@ -320,6 +321,17 @@ async function provider(module: string): Promise<Record<string, ServerFn>> {
     default:
       // @ts-expect-error As above.
       return import('@/lib/fantasy/server?tss-serverfn-split')
+  }
+}
+
+/** D1 fails the next insert into `failing` (and only that one). */
+function writeFailsOnce(failing: unknown) {
+  const db = state.db as { insert: (table: unknown) => unknown }
+  const insert = db.insert.bind(db)
+  db.insert = (table) => {
+    if (table !== failing) return insert(table)
+    db.insert = insert
+    throw new Error('D1_ERROR: Network connection lost.')
   }
 }
 
@@ -764,6 +776,34 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(state.placed).toHaveLength(1)
     })
 
+    it('hands the key back when the cash out couldn’t be recorded, rather than replay "already sent"', async () => {
+      const body = await singleSale()
+      const key = uuid()
+      writeFailsOnce(cashOuts)
+      const failed = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(failed.status).toBe(400)
+      const error = await errorOf(failed)
+      expect(error.message).toMatch(/nothing was sent/)
+      expect(error.message).not.toMatch(/already sent/)
+      expect(state.placed).toHaveLength(0)
+      expect(sqlite.query('SELECT * FROM cash_outs').all()).toHaveLength(0)
+
+      // Not kept: the retry with the same key runs, and sells once.
+      const retry = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(retry.status).toBe(200)
+      expect(retry.headers.get('idempotent-replayed')).toBeNull()
+      expect(cashOutViewSchema.parse(await retry.json())).toMatchObject({
+        id: body.cashOutId,
+        status: 'filled',
+        filledCount: 10,
+      })
+      expect(state.placed).toHaveLength(1)
+    })
+
     it('keeps a moved price the answer for its key', async () => {
       const body = await singleSale()
       const key = uuid()
@@ -1005,6 +1045,45 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(cashOutViewSchema.parse(await res.json()).status).toBe('expired')
     })
 
+    it('tells the web what a sale whose answer was lost did, and never sends it again', async () => {
+      const fns = await provider('cashOut')
+      const id = uuid()
+      const sale = { predictionId: 'p1', id, count: 10, limitCents: 59 }
+      // Nothing under the id yet: nothing was sent.
+      const none = await asWeb(fns.lookUpCashOut_createServerFn_handler, {
+        id,
+      })
+      expect(none.error).toBeUndefined()
+      expect(none.result).toBeNull()
+
+      // It sold, but the answer never reached the browser.
+      expect(
+        (await asWeb(fns.cashOutSingle_createServerFn_handler, sale)).error,
+      ).toBeUndefined()
+      const found = await asWeb(fns.lookUpCashOut_createServerFn_handler, {
+        id,
+      })
+      expect(cashOutViewSchema.parse(found.result)).toMatchObject({
+        id,
+        status: 'filled',
+        filledCount: 10,
+      })
+
+      // Sent again with the same id: refused, and the record stands.
+      const again = await asWeb(fns.cashOutSingle_createServerFn_handler, sale)
+      expect(String((again.error as Error).message)).toMatch(/already sent/)
+      expect(state.placed).toHaveLength(1)
+
+      // One still in flight starts the Viewer's sync to look it up.
+      sqlite.run(`UPDATE cash_outs SET status = 'unknown' WHERE id = '${id}'`)
+      const syncs = state.syncs
+      const checking = await asWeb(fns.lookUpCashOut_createServerFn_handler, {
+        id,
+      })
+      expect(cashOutViewSchema.parse(checking.result).status).toBe('unknown')
+      expect(state.syncs).toBe(syncs + 1)
+    })
+
     it('sells the same as the web’s Cash out', async () => {
       const web = await asWeb(
         (await provider('cashOut')).cashOutSingle_createServerFn_handler,
@@ -1116,6 +1195,27 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         device_token_id: device.id,
         device_name: 'Studio Mac',
       })
+    })
+
+    it('hands the key back when the move couldn’t be recorded, then makes it once', async () => {
+      const key = uuid()
+      const body = move()
+      writeFailsOnce(fantasyMoves)
+      const failed = await serve(
+        call('POST', `/fantasy/${LEAGUE_ID}/moves`, { key, body }),
+      )
+      expect(failed.status).toBe(500)
+      expect(state.espnPosts).toHaveLength(0)
+      const retry = await serve(
+        call('POST', `/fantasy/${LEAGUE_ID}/moves`, { key, body }),
+      )
+      expect(retry.status).toBe(200)
+      expect(retry.headers.get('idempotent-replayed')).toBeNull()
+      expect(fantasyMoveSchema.parse(await retry.json())).toMatchObject({
+        id: body.moveId,
+        status: 'done',
+      })
+      expect(state.espnPosts).toHaveLength(1)
     })
 
     it('says why a move can’t be made, as the web does', async () => {

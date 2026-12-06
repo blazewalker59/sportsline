@@ -15,6 +15,7 @@ import type { TeamGame, TeamPage } from '@/lib/teams/server'
 import { CHART_COLORS, ChartCard } from '@/components/charts/ChartCard'
 import { shortDate } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
+import { pluralize } from '@/lib/plural'
 
 /** Past this many games (baseball, hockey, basketball), the latest only. */
 const SHOWN = 20
@@ -131,7 +132,7 @@ export function TeamResults({ page }: { page: TeamPage }) {
         definition={definition}
         height={130}
         initialWidth={340}
-        ariaLabel={`Scoring margin in the last ${bars.length} games: ${wins} wins, net ${sign(net)}`}
+        ariaLabel={`Scoring margin in the last ${pluralize(bars.length, 'game')}: ${pluralize(wins, 'win')}, net ${sign(net)}`}
       />
     </ChartCard>
   )

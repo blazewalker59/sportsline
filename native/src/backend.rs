@@ -20,7 +20,10 @@ use crate::api::actions::{
 };
 use crate::api::entity::{EntityAnswer, EntityRead};
 use crate::api::fantasy_extras::{ExtraAct, ExtraRequest, ExtraResponse};
-use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage, TimelineQuery, TimelineScopes};
+use crate::api::{
+    self, Client, GameDetail, GameSummary, League, MeFollow, TimelineEvent, TimelinePage, TimelineQuery, TimelineScopes, TimelineStakes,
+    ViewerState,
+};
 use crate::app::State;
 use crate::cashout;
 use crate::live::{self, Conn};
@@ -46,6 +49,8 @@ pub enum Request {
     },
     /// The tabs again (after the League order changed).
     Scopes,
+    /// What these `/live` upserts did for the Viewer (they carry no Stakes).
+    Stakes(Vec<String>),
     Game(String),
     Predictions,
     Fantasy,
@@ -100,8 +105,8 @@ pub enum Act {
         move_id: String,
         draft: MoveDraft,
     },
-    /// Re-read `/me` (after a Follow whose answer was lost).
-    Me,
+    /// Re-read `/viewer` (after a Follow whose answer was lost).
+    Viewer,
     /// Sharp picks, odds windows, Alert levels, the price display (app/extras.rs).
     More(crate::app::extras::Ask, crate::app::extras::Before),
     /// A Fantasy extra's action (a Who Has? answer, Alert levels).
@@ -109,10 +114,8 @@ pub enum Act {
 }
 
 pub struct Boot {
-    pub me: Me,
+    pub me: ViewerState,
     pub scopes: TimelineScopes,
-    /// A server from before Scopes: pages are asked for by Follows built here (api::legacy).
-    pub legacy: bool,
     /// The Scope it opened on, and how it was asked for.
     pub scope: String,
     pub query: TimelineQuery,
@@ -127,25 +130,17 @@ impl Boot {
     }
 }
 
-/// The Follows `/live` takes for a page: the server's resolution, or (older server) our own.
-pub fn live_follows(query: &TimelineQuery, page: &TimelinePage) -> String {
-    match query {
-        _ if !page.follows.is_empty() => page.follows.clone(),
-        TimelineQuery::Follows(f) => f.clone(),
-        TimelineQuery::Scope(_) => String::new(),
-    }
-}
-
-/// How to ask for `scope`'s pages: by Scope, or on an older server by Follows (None: that
-/// server can't show it).
-pub fn query_for(scope: &str, legacy: bool, scopes: &TimelineScopes) -> Option<TimelineQuery> {
-    if legacy { api::legacy::follows(scope, scopes).map(TimelineQuery::Follows) } else { Some(TimelineQuery::Scope(scope.to_string())) }
+/// The Follows `/live` takes for a page: what the server resolved its Scope to.
+pub fn live_follows(_query: &TimelineQuery, page: &TimelinePage) -> String {
+    page.follows.clone()
 }
 
 pub enum Response {
     Booted(Result<Boot>),
     Page(TimelineQuery, Result<TimelinePage>),
     Scopes(Result<TimelineScopes>),
+    /// Stakes for `/live` upserts, by id.
+    Stakes(Result<TimelineStakes>),
     /// An older page, for the Scope it was asked for.
     Older(TimelineQuery, Result<TimelinePage>),
     /// A past Sports Day's first page and Games, for the Scope and day asked for.
@@ -205,7 +200,7 @@ pub enum Response {
         move_id: String,
         result: std::result::Result<FantasyMove, ActionError>,
     },
-    Me(Result<Me>),
+    Viewer(Result<ViewerState>),
     More(crate::app::extras::Answer),
 }
 
@@ -253,36 +248,21 @@ fn act(client: &Client, a: Act) -> Response {
             let result = client.roster_move(&key, &league_id, &move_id, &draft);
             Response::MoveMade { league_id, move_id, result }
         }
-        Act::Me => Response::Me(client.me()),
+        Act::Viewer => Response::Viewer(client.viewer()),
         Act::More(ask, before) => Response::More(ask.run(client, before)),
         Act::Extra(a) => Response::Extra(client.extra_act(a)),
     }
 }
 
-/// `/me` → the tabs (`/timeline/scopes`) → the default Scope's first page → `/games`. A server
-/// from before Scopes (404 for the tabs, 400 for `scope=`) gets All by Follows instead.
+/// `/viewer` (with the tabs) → the default Scope's first page → `/games`.
 pub fn boot(client: &Client) -> Result<Boot> {
-    let me = client.me()?;
-    let (mut scopes, mut legacy) = match client.timeline_scopes() {
-        Ok(s) => (s, false),
-        Err(e) if e.is_unsupported() => (api::legacy::scopes(&me), true),
-        Err(e) => return Err(e),
-    };
-    let mut scope = scopes.default.clone();
-    let mut query = query_for(&scope, legacy, &scopes).unwrap_or_else(|| TimelineQuery::Scope(scope.clone()));
-    let page = match client.timeline(&query, None) {
-        Err(e) if !legacy && e.is_unsupported() => {
-            log::info("boot", "the server doesn't take scope=: falling back to follows=");
-            scopes = api::legacy::scopes(&me);
-            legacy = true;
-            scope = scopes.default.clone();
-            query = query_for(&scope, true, &scopes).unwrap_or(TimelineQuery::Follows(String::new()));
-            client.timeline(&query, None)?
-        }
-        other => other?,
-    };
+    let me = client.viewer()?;
+    let scopes = me.scopes.clone();
+    let scope = scopes.default.clone();
+    let query = TimelineQuery::Scope(scope.clone());
+    let page = client.timeline(&query, None)?;
     let games = client.games()?;
-    Ok(Boot { me, scopes, legacy, scope, query, page, games })
+    Ok(Boot { me, scopes, scope, query, page, games })
 }
 
 fn fetch(client: &Client, req: Request) -> Response {
@@ -293,6 +273,7 @@ fn fetch(client: &Client, req: Request) -> Response {
             Response::Page(query, r)
         }
         Request::Scopes => Response::Scopes(client.timeline_scopes()),
+        Request::Stakes(ids) => Response::Stakes(client.timeline_stakes(&ids)),
         Request::Older { query, before, day } => {
             let r = client.timeline_on(&query, Some(&before), day.as_deref());
             Response::Older(query, r)

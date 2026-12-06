@@ -3,7 +3,7 @@
  * (Bun's in-memory SQLite): resolveScope reads the same Follows the web
  * built in the browser from its own reads (readViewerState, readPredictions,
  * readFantasyLeagues), `/api/v1/timeline?scope=` answers as the web's
- * server function and as the `follows=` it resolved to, and `/scopes`
+ * server function and as exactly what its resolved Follows cover, and `/scopes`
  * lists the Viewer's tabs. Bun only.
  */
 
@@ -15,17 +15,26 @@ import type * as Db from '@/lib/db'
 import type { serveApiV1 as ServeApiV1 } from '@/lib/api/v1'
 import type { MatchupView } from '@/lib/fantasy/matchup'
 import type { TimelineScope } from '@/lib/model/scope'
-import type { Follow } from '@/lib/model/timeline'
+import type { Follow, GameSummary, TimelineItem } from '@/lib/model/timeline'
+import type { PredictionView } from '@/lib/kalshi/read'
+import type { FantasyLeagueView } from '@/lib/fantasy/read'
 import {
   apiErrorSchema,
+  gamesSchema,
   meSchema,
   scopesSchema,
   timelineChangesSchema,
   timelinePageSchema,
+  timelineStakesSchema,
   viewerSchema,
 } from '@/lib/api/schemas'
-import { coverScope } from '@/lib/model/scope'
-import { followsFromParam, followsToParam } from '@/lib/model/timeline'
+import { coverScope, matchupLeagues } from '@/lib/model/scope'
+import {
+  followsFromParam,
+  followsGame,
+  followsToParam,
+  matchesFilter,
+} from '@/lib/model/timeline'
 import { ROW_ITEMS } from '@/lib/model/leagues'
 
 type ServerFn = (opts: { data?: unknown }) => Promise<{
@@ -134,6 +143,167 @@ async function asWeb(fn: ServerFn, data?: unknown) {
   )
 }
 
+// ─── The browser's narrowing, as it was (src/components/timeline/
+// timelineScope.ts and useTimelineScope.ts before docs/adr/0013's
+// "Narrowing on the server"), kept verbatim to hold the server to it.
+function predictionFollows(p: PredictionView): Array<Follow> {
+  const out = new Map<string, Follow>()
+  for (const leg of p.legs) {
+    if (leg.playerId)
+      out.set(`p:${leg.playerId}`, { kind: 'player', playerId: leg.playerId })
+    else if (leg.game)
+      out.set(`g:${leg.game.id}`, { kind: 'game', gameId: leg.game.id })
+  }
+  return [...out.values()]
+}
+function matchupFollows(league: FantasyLeagueView): Array<Follow> {
+  const m = league.matchup
+  const ids = [...(m?.mine.lineup ?? []), ...(m?.opponent?.lineup ?? [])]
+    .filter((p) => p.starter && p.playerId)
+    .map((p) => p.playerId!)
+  return (ids.length ? [...new Set(ids)] : ['pl_none']).map((playerId) => ({
+    kind: 'player' as const,
+    playerId,
+  }))
+}
+/**
+ * What the browser read for a Scope: a selected Prediction (any of the
+ * Viewer's) or Matchup (an enabled league's, with one) by its own Follows
+ * once the Scope is set up; otherwise the Scope itself (coverScope). One
+ * it doesn't have covers nothing (the browser showed the whole Scope
+ * until its lists loaded; the server knows at once).
+ */
+function oldBrowserCover(
+  scope: TimelineScope,
+  basis: Parameters<typeof coverScope>[1],
+  lists: {
+    predictions: Array<PredictionView>
+    fantasyLeagues: Array<FantasyLeagueView>
+  },
+): { follows: ReadonlyArray<Follow>; setup: string | null } {
+  const [kind, id] = scope.split(/:(.*)/s)
+  if (kind !== 'prediction' && kind !== 'matchup')
+    return coverScope(scope, basis)
+  const setup =
+    kind === 'prediction'
+      ? basis.kalshiLinked
+        ? null
+        : 'predictions'
+      : basis.fantasyLinked
+        ? null
+        : 'fantasy'
+  if (setup) return { follows: [], setup }
+  if (kind === 'prediction') {
+    const p = lists.predictions.find((x) => x.id === id)
+    return { follows: p ? predictionFollows(p) : [], setup: null }
+  }
+  const l = matchupLeagues(lists.fantasyLeagues).find((x) => x.id === id)
+  return { follows: l ? matchupFollows(l) : [], setup: null }
+}
+
+// ─── The browser's Stakes, as they were (src/lib/timeline/stakes.ts with
+// TimelineScreen's inputs, before "Stakes on the server"), verbatim.
+type OldSide = 'mine' | 'opponent'
+interface OldLegStake {
+  prediction: Pick<PredictionView, 'id' | 'title' | 'kind'>
+  leg: Pick<
+    PredictionView['legs'][number],
+    'title' | 'playerName' | 'progress' | 'status'
+  >
+}
+interface OldIndex {
+  starters: Map<string, OldSide>
+  starterTeams: Set<string>
+  legs: Map<string, Array<OldLegStake>>
+  predictionGames: Set<string>
+}
+function oldStakeIndex(
+  leagues: ReadonlyArray<FantasyLeagueView>,
+  predictions: ReadonlyArray<PredictionView>,
+): OldIndex {
+  const starters = new Map<string, OldSide>()
+  const starterTeams = new Set<string>()
+  for (const l of leagues) {
+    if (!l.enabled || !l.matchup) continue
+    const sides: Array<
+      [
+        OldSide,
+        ReadonlyArray<{
+          starter: boolean
+          playerId?: string | null
+          teamId?: string | null
+        }>,
+      ]
+    > = [
+      ['opponent', l.matchup.opponent?.lineup ?? []],
+      ['mine', l.matchup.mine.lineup],
+    ]
+    for (const [side, lineup] of sides)
+      for (const p of lineup) {
+        if (!p.starter) continue
+        if (p.playerId) starters.set(p.playerId, side)
+        if (p.teamId) starterTeams.add(p.teamId)
+      }
+  }
+  const legs = new Map<string, Array<OldLegStake>>()
+  const predictionGames = new Set<string>()
+  for (const p of predictions) {
+    if (p.status !== 'open') continue
+    for (const leg of p.legs) {
+      if (leg.game) predictionGames.add(leg.game.id)
+      if (!leg.playerId || leg.status !== 'pending') continue
+      const list = legs.get(leg.playerId) ?? []
+      list.push({
+        prediction: { id: p.id, title: p.title, kind: p.kind },
+        leg: {
+          title: leg.title,
+          playerName: leg.playerName,
+          progress: leg.progress,
+          status: leg.status,
+        },
+      })
+      legs.set(leg.playerId, list)
+    }
+  }
+  return { starters, starterTeams, legs, predictionGames }
+}
+const oldSurname = (name: string) => name.split(' ').slice(1).join(' ') || name
+function oldItemStakes(item: TimelineItem, index: OldIndex) {
+  if (item.kind === 'milestone') return { fantasy: null, legs: [] }
+  const hits: Array<{ side: OldSide; name: string }> = []
+  const legs: Array<OldLegStake> = []
+  for (const p of item.players) {
+    const side = index.starters.get(p.id)
+    if (side) hits.push({ side, name: oldSurname(p.name) })
+    legs.push(...(index.legs.get(p.id) ?? []))
+  }
+  const side = hits.some((h) => h.side === 'mine') ? 'mine' : 'opponent'
+  const names = hits.filter((h) => h.side === side).map((h) => h.name)
+  return {
+    fantasy: names.length ? { side, names: [...new Set(names)] } : null,
+    legs,
+  }
+}
+function oldAffectsViewer(item: TimelineItem, index: OldIndex): boolean {
+  const s = oldItemStakes(item, index)
+  return s.fantasy?.side === 'mine' || s.legs.length > 0
+}
+function oldGameStakes(
+  game: GameSummary,
+  index: OldIndex,
+  follows: (g: GameSummary) => boolean,
+) {
+  const out: Array<string> = []
+  if (follows(game)) out.push('following')
+  if (index.predictionGames.has(game.id)) out.push('prediction')
+  if (
+    index.starterTeams.has(game.awayTeam.id) ||
+    index.starterTeams.has(game.homeTeam.id)
+  )
+    out.push('fantasy')
+  return out
+}
+
 const bearer = (t = token) => ({ authorization: `Bearer ${t}` })
 const sorted = (follows: ReadonlyArray<Follow>) =>
   followsToParam(follows).split(',').sort().join(',')
@@ -227,14 +397,16 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       predictionId: string,
       position: number,
       gameId: string | null,
+      playerId: string | null = null,
     ) => ({
       predictionId,
       position,
       marketTicker: `KX-${predictionId}-${position}`,
       eventTicker: `KX-${predictionId}`,
       side: 'yes',
-      title: 'leg',
+      title: playerId ? `${playerId} 100+ yds` : 'leg',
       gameId,
+      playerId,
     })
     await d
       .insert(schema.predictionLegs)
@@ -243,7 +415,8 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
         leg('pr_open', 1, 'gm_nfl'),
         leg('pr_open', 2, null),
         leg('pr_open2', 0, 'gm_nfl'),
-        leg('pr_settled', 0, 'gm_nba'),
+        leg('pr_open2', 1, 'gm_nfl', 'pl_a'),
+        leg('pr_settled', 0, 'gm_nba', 'pl_b'),
       ])
     await d.insert(schema.espnAccounts).values({
       viewerId: 'u1',
@@ -269,6 +442,13 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
         updatedAt: `${DAY}T12:00:00Z`,
       },
     ])
+    // The plays' Players, and the Matchup's Lineups, as their syncs index
+    // them (coverage reads these).
+    run(
+      "INSERT INTO item_players (item_id, player_id) VALUES ('it_nfl_td','pl_a'),('it_nba','pl_b')",
+    )
+    run(`INSERT INTO fantasy_players (league_row_id, espn_id, side, player_id, starter) VALUES
+      ('fl_1',1,'mine','pl_a',1),('fl_1',2,'mine','pl_bench',0),('fl_1',3,'opponent','pl_b',1)`)
     const { createToken } = await import('@/lib/agents/tokens')
     token = (
       await createToken(
@@ -300,6 +480,12 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     'fantasy',
     ...ROW_ITEMS,
     'game:gm_cfb2',
+    'prediction:pr_open',
+    'prediction:pr_open2',
+    'prediction:pr_settled',
+    'prediction:pr_none',
+    'matchup:fl_1',
+    'matchup:fl_none',
   ]
 
   it.each(['u1', 'u2'])(
@@ -332,9 +518,14 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
           (await fantasy.readEspnConnection(ctx)) !== null ||
           (await fantasy.readSleeperConnection(ctx)) !== null,
       }
+      const predictions = await readPredictions(ctx)
+      const fantasyLeagues = await fantasy.readFantasyLeagues(ctx)
       for (const scope of SCOPES) {
         const server = await resolveScope(ctx, scope)
-        const browser = coverScope(scope, basis)
+        const browser = oldBrowserCover(scope, basis, {
+          predictions,
+          fantasyLeagues,
+        })
         expect(server.setup, scope).toBe(browser.setup)
         expect(sorted(server.follows), scope).toBe(sorted(browser.follows))
       }
@@ -360,30 +551,42 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     ])
   })
 
-  it('pages a Scope’s Timeline as the follows= it resolved to', async () => {
+  it('pages a Scope’s Timeline: exactly the day’s items its Follows cover', async () => {
+    const { readItems } = await import('@/lib/timeline/read')
+    const day = await readItems(state.db as never, [
+      'it_nfl_run',
+      'it_nfl_td',
+      'it_cfb_td',
+      'it_cfb2_td',
+      'it_nba',
+    ])
     for (const scope of [
       'following',
       'all',
       'predictions',
       'fantasy',
       'league:cfb',
+      'prediction:pr_open',
+      'prediction:pr_open2',
+      'matchup:fl_1',
     ]) {
       const byScope = await api(
-        `/api/v1/timeline?sportsDay=${DAY}&scope=${scope}&includeRoutine=true`,
+        `/api/v1/timeline?sportsDay=${DAY}&scope=${encodeURIComponent(scope)}&includeRoutine=true`,
       )
       expect(byScope.status, scope).toBe(200)
       const page = timelinePageSchema.parse(byScope.body)
       expect(page.scope).toBe(scope)
       expect(page.setup).toBeNull()
-      const byFollows = timelinePageSchema.parse(
-        (
-          await api(
-            `/api/v1/timeline?sportsDay=${DAY}&follows=${encodeURIComponent(page.follows)}&includeRoutine=true`,
-          )
-        ).body,
+      const filter = {
+        follows: followsFromParam(page.follows),
+        includeRoutine: true,
+      }
+      expect(page.items.map((i) => i.id).sort(), scope).toEqual(
+        day
+          .filter((i) => matchesFilter(i, filter))
+          .map((i) => i.id)
+          .sort(),
       )
-      expect(byFollows.scope).toBeNull()
-      expect(byFollows.items, scope).toEqual(page.items)
     }
     const following = timelinePageSchema.parse(
       (
@@ -423,7 +626,15 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       const native = await api(
         `/api/v1/timeline?sportsDay=${DAY}&scope=${scope}&includeRoutine=true`,
       )
-      expect(native.body, scope).toEqual(web.result)
+      // Only /api/v1 carries each item's Reactions.
+      const page = native.body as { items: Array<{ reactions?: unknown }> }
+      expect(
+        {
+          ...page,
+          items: page.items.map(({ reactions: _reactions, ...item }) => item),
+        },
+        scope,
+      ).toEqual(web.result)
     }
   })
 
@@ -445,27 +656,180 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     }
   })
 
-  it('keeps follows= working, and wants one of the two', async () => {
-    const old = timelinePageSchema.parse(
-      (await api(`/api/v1/timeline?sportsDay=${DAY}&follows=league:nfl`)).body,
-    )
-    expect(old.items.map((i) => i.id)).toEqual(['it_nfl_td'])
-    expect(old).toMatchObject({
-      follows: 'league:nfl',
-      scope: null,
-      setup: null,
-    })
-
+  it('refuses follows= (retired for scope=), and wants a scope', async () => {
+    for (const path of [
+      `/api/v1/timeline?sportsDay=${DAY}&follows=league:nfl`,
+      `/api/v1/timeline?sportsDay=${DAY}&scope=all&follows=league:nfl`,
+      `/api/v1/timeline/changes?since=0&follows=league:nfl`,
+    ]) {
+      const res = await api(path)
+      expect(res.status, path).toBe(400)
+      expect(apiErrorSchema.parse(res.body).error.message).toMatch(
+        /follows= is no longer taken/,
+      )
+    }
     for (const query of [
       '',
-      '&scope=all&follows=league:nfl',
       '&scope=nfl',
       '&scope=league:xfl',
+      '&scope=prediction:',
+      '&scope=matchup:a%20b',
     ]) {
       const res = await api(`/api/v1/timeline?sportsDay=${DAY}${query}`)
       expect(res.status, query).toBe(400)
       expect(apiErrorSchema.parse(res.body).error.code).toBe('bad_request')
     }
+  })
+
+  it('narrows to one Prediction or Matchup, as the browser did', async () => {
+    const page = async (scope: string, t = token) =>
+      timelinePageSchema.parse(
+        (
+          await api(
+            `/api/v1/timeline?sportsDay=${DAY}&scope=${scope}&includeRoutine=1`,
+            t,
+          )
+        ).body,
+      )
+    // A Player Leg covers that Player's plays, the other Legs their Games.
+    const combo = await page('prediction:pr_open2')
+    expect(sorted(followsFromParam(combo.follows))).toBe(
+      'game:gm_nfl,player:pl_a',
+    )
+    expect(combo.items.map((i) => i.id)).toEqual(['it_nfl_td', 'it_nfl_run'])
+    // Settled ones narrow too (the Predictions screen lists them).
+    expect((await page('prediction:pr_settled')).follows).toBe('player:pl_b')
+    // Either side's Starters, not the bench.
+    const matchup = await page('matchup:fl_1')
+    expect(sorted(followsFromParam(matchup.follows))).toBe(
+      'player:pl_a,player:pl_b',
+    )
+    expect(matchup.items.map((i) => i.id)).toEqual(['it_nba', 'it_nfl_td'])
+    // One the Viewer doesn't have (or another Viewer's) covers nothing.
+    expect(await page('prediction:pr_none')).toMatchObject({
+      items: [],
+      follows: '',
+      setup: null,
+    })
+    // Not linked: what the Scope needs first.
+    expect(await page('prediction:pr_open', otherToken)).toMatchObject({
+      items: [],
+      setup: 'predictions',
+    })
+    expect(await page('matchup:fl_1', otherToken)).toMatchObject({
+      items: [],
+      setup: 'fantasy',
+    })
+  })
+
+  it('tags items and Games with Stakes, as the browser did from its own reads', async () => {
+    const ctx = {
+      db: state.db as never,
+      env,
+      viewer: { id: 'u1', name: 'V', email: 'v@example.com', image: null },
+    }
+    const { readPredictions } = await import('@/lib/kalshi/read')
+    const { readFantasyLeagues } = await import('@/lib/fantasy/read')
+    const { readViewerState } = await import('@/lib/viewer/read')
+    // TimelineScreen's inputs: enabled Matchups, open Predictions, /me.
+    const leagues = matchupLeagues(await readFantasyLeagues(ctx))
+    const open = (await readPredictions(ctx)).filter((p) => p.status === 'open')
+    const index = oldStakeIndex(leagues, open)
+    const viewerFollows = (await readViewerState(ctx)).follows.map(
+      (f) => f.follow,
+    )
+    for (const scope of ['all', 'fantasy', 'prediction:pr_open2']) {
+      const page = timelinePageSchema.parse(
+        (
+          await api(
+            `/api/v1/timeline?sportsDay=${DAY}&scope=${scope}&includeRoutine=1`,
+          )
+        ).body,
+      )
+      expect(page.hasStakes).toBe(
+        index.starters.size > 0 || index.legs.size > 0,
+      )
+      for (const item of page.items) {
+        const old = oldItemStakes(item, index)
+        const nothing = !old.fantasy && old.legs.length === 0
+        expect(item.stakes, item.id).toEqual(
+          nothing ? null : { ...old, affectsMe: oldAffectsViewer(item, index) },
+        )
+      }
+    }
+    // pl_a: the Viewer's own Starter, and a pending Leg.
+    const fantasy = timelinePageSchema.parse(
+      (await api(`/api/v1/timeline?sportsDay=${DAY}&scope=fantasy`)).body,
+    )
+    expect(fantasy.items.find((i) => i.id === 'it_nfl_td')?.stakes).toEqual({
+      affectsMe: true,
+      fantasy: { side: 'mine', names: ['A'] },
+      legs: [
+        {
+          prediction: { id: 'pr_open2', title: 'pr_open2', kind: 'combo' },
+          leg: {
+            title: 'pl_a 100+ yds',
+            playerName: null,
+            progress: null,
+            status: 'pending',
+          },
+        },
+      ],
+    })
+    // pl_b: the opponent's, and only a settled Prediction's Leg.
+    expect(fantasy.items.find((i) => i.id === 'it_nba')?.stakes).toEqual({
+      affectsMe: false,
+      fantasy: { side: 'opponent', names: ['B'] },
+      legs: [],
+    })
+
+    const games = gamesSchema.parse(
+      (await api(`/api/v1/games?sportsDay=${DAY}`)).body,
+    )
+    expect(games.length).toBeGreaterThan(0)
+    for (const g of games)
+      expect(g.stakes, g.id).toEqual(
+        oldGameStakes(g, index, (x) => followsGame(x, viewerFollows)),
+      )
+    expect(games.find((g) => g.id === 'gm_nfl')?.stakes).toEqual([
+      'following',
+      'prediction',
+    ])
+
+    // Nothing linked: no Stakes, every item null, Games only Following.
+    const theirs = timelinePageSchema.parse(
+      (
+        await api(
+          `/api/v1/timeline?sportsDay=${DAY}&scope=all&includeRoutine=1`,
+          otherToken,
+        )
+      ).body,
+    )
+    expect(theirs.hasStakes).toBe(false)
+    expect(theirs.items.every((i) => i.stakes === null)).toBe(true)
+  })
+
+  it('tags /live upserts by id on /timeline/stakes', async () => {
+    const res = await api(
+      '/api/v1/timeline/stakes?items=it_nfl_td,it_nfl_run,it_missing',
+    )
+    expect(res.status).toBe(200)
+    const answer = timelineStakesSchema.parse(res.body)
+    expect(answer.hasStakes).toBe(true)
+    expect(
+      answer.items.map((i) => [i.id, i.stakes?.affectsMe ?? null]),
+    ).toEqual(
+      expect.arrayContaining([
+        ['it_nfl_td', true],
+        ['it_nfl_run', null],
+      ]),
+    )
+    expect(answer.items).toHaveLength(2)
+    const many = Array.from({ length: 101 }, (_, i) => `it_${i}`).join(',')
+    for (const query of ['', '?items=', `?items=${many}`])
+      expect((await api(`/api/v1/timeline/stakes${query}`)).status, query).toBe(
+        400,
+      )
   })
 
   it('splits /me: /viewer is the shared part, with the tabs', async () => {
@@ -485,6 +849,26 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     })
     expect(viewer).not.toHaveProperty('firstRunDone')
     expect(viewer).not.toHaveProperty('isAdmin')
+  })
+
+  it('serves /me (deprecated) until its Sunset, and says so', async () => {
+    const res = await serveApiV1(
+      new Request(`${BASE}/api/v1/me`, { headers: bearer() }),
+      env,
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get('deprecation')).toMatch(/^@\d+$/)
+    expect(new Date(res.headers.get('sunset')!).toISOString()).toBe(
+      '2027-02-01T00:00:00.000Z',
+    )
+    expect(res.headers.get('link')).toBe(
+      '</api/v1/viewer>; rel="successor-version"',
+    )
+    const viewer = await serveApiV1(
+      new Request(`${BASE}/api/v1/viewer`, { headers: bearer() }),
+      env,
+    )
+    expect(viewer.headers.get('deprecation')).toBeNull()
   })
 
   it('sends each item’s headline and summary', async () => {
@@ -576,6 +960,16 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       [3, 'game'],
       [4, 'remove'],
     ])
+    // As this Viewer sees them: with their Stakes.
+    const upsert = answer.changes.find((c) => c.type === 'upsert')
+    expect(upsert?.type === 'upsert' && upsert.item.stakes?.affectsMe).toBe(
+      true,
+    )
+    const game = answer.changes.find((c) => c.type === 'game')
+    expect(game?.type === 'game' && game.game.stakes).toEqual([
+      'following',
+      'prediction',
+    ])
     const later = timelineChangesSchema.parse(
       (await api('/api/v1/timeline/changes?since=3')).body,
     )
@@ -589,7 +983,7 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       '',
       '?since=-1',
       '?since=x',
-      '?since=0&scope=all&follows=league:nfl',
+      '?since=0&scope=prediction:',
     ]) {
       expect(
         (await api(`/api/v1/timeline/changes${query}`)).status,

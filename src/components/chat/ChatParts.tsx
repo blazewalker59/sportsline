@@ -21,6 +21,7 @@ import { gameSearch, useVtName } from '@/lib/timeline/gameLink'
 import { markPlayOpened } from '@/lib/timeline/playSheet'
 import { scoringSummary } from '@/lib/timeline/sides'
 import { cn } from '@/lib/utils'
+import { pluralize } from '@/lib/plural'
 
 export type Align = 'left' | 'right'
 
@@ -224,6 +225,7 @@ function PlayBubbleLink({
         resetScroll={false}
         onClick={markPlayOpened}
         {...press}
+        {...navItem(item)}
         data-scoring=""
         className={cn(
           'flex max-w-[300px] flex-col gap-1.5 px-4 pt-3 pb-3.5 transition-transform select-none [-webkit-touch-callout:none] active:translate-y-px',
@@ -290,6 +292,7 @@ function PlayBubbleLink({
       resetScroll={false}
       onClick={markPlayOpened}
       {...press}
+      {...navItem(item)}
       className={cn(
         'team-tint block max-w-[300px] border px-3.5 py-2.5 text-[15px] leading-snug shadow-[inset_0_1px_0_var(--key-highlight),0_8px_18px_-16px_var(--key-shade)] transition-colors select-none [-webkit-touch-callout:none] hover:brightness-[0.97] dark:hover:brightness-110',
         shape,
@@ -308,6 +311,18 @@ function PlayBubbleLink({
   )
 }
 
+/**
+ * A Play as an item the keyboard's list keys move among (J/K, arrows):
+ * its Game (the pane follows it) and its acting Team (F follows it).
+ */
+function navItem(item: TimelineItem) {
+  return {
+    'data-nav-item': '',
+    'data-game-id': item.gameId,
+    'data-team-id': actingTeam(item).id,
+  }
+}
+
 function FoldBubble({
   items,
   align,
@@ -323,6 +338,7 @@ function FoldBubble({
     <button
       type="button"
       onClick={() => setOpen(true)}
+      {...navItem(items[0])}
       className={cn(
         'team-tint flex min-h-11 max-w-[300px] items-center gap-2 rounded-control border border-dashed px-4 text-left text-[13px] text-muted hover:text-foreground',
         align === 'right' && 'self-end',
@@ -330,7 +346,7 @@ function FoldBubble({
       style={tintStyle(actingTeam(items[0]).colors)}
     >
       <span className="shrink-0 font-label text-3xs font-bold text-foreground uppercase">
-        +{items.length} plays
+        +{pluralize(items.length, 'play')}
       </span>
       <span className="truncate">
         {segmentDescription(

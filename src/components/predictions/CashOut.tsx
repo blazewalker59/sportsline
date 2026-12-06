@@ -10,10 +10,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { money } from './PredictionParts'
+import type { ReactNode } from 'react'
 import type { CashOutView } from '@/lib/kalshi/cashOutServer'
 import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import { Sheet } from '@/components/chat/Sheet'
 import { HoldKey } from '@/components/signal/HoldKey'
+import { KeyHint } from '@/components/keys/Keyboard'
 import { Meter } from '@/components/signal/Meter'
 import { Num } from '@/components/signal/Num'
 import { Segmented } from '@/components/signal/Segmented'
@@ -25,14 +27,25 @@ import {
   getCashOut,
   getCashOutPreview,
   getKalshiLinks,
+  lookUpCashOut,
   requestCashOutQuote,
 } from '@/lib/kalshi/cashOutServer'
 import { syncKalshiNow } from '@/lib/kalshi/server'
 import { cn } from '@/lib/utils'
+import { plural } from '@/lib/plural'
 
 /** How long a Combo waits for a market maker's price. */
 export const QUOTE_WAIT_MS = 45_000
 const QUOTE_POLL_MS = 1_200
+
+/**
+ * After a sale with no trustworthy answer, its record is read again: at
+ * these intervals (the last repeating), for this long, then the Viewer is
+ * told to look on Kalshi. A lost order is looked up on Kalshi by the
+ * Viewer's ViewerSync within a few minutes (reconcileCashOuts).
+ */
+export const CHECK_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000]
+export const CHECK_FOR_MS = 5 * 60_000
 
 const KEY =
   'key inline-flex min-h-11 items-center justify-center gap-1.5 rounded-control px-3 text-3xs font-bold uppercase'
@@ -77,8 +90,12 @@ export function KalshiActions({
           <button
             type="button"
             onClick={() => setCashing(true)}
-            className={cn(KEY, 'key-ink')}
+            // C opens this sheet from the keyboard; it never confirms.
+            data-command="prediction.cash-out"
+            aria-keyshortcuts="C"
+            className={cn(KEY, 'key-ink relative')}
           >
+            <KeyHint command="prediction.cash-out" />
             Cash out
             {p.value !== null && (
               <span className="font-sans tracking-normal normal-case">
@@ -222,20 +239,22 @@ function Outcome({ v }: { v: CashOutView }) {
       ? 'Sold'
       : v.status === 'partial'
         ? 'Partly sold'
-        : v.status === 'unfilled'
+        : v.status === 'unfilled' || v.status === 'expired'
           ? 'Not sold'
           : v.status === 'failed'
             ? 'Couldn’t sell'
             : 'Checking with Kalshi'
   const line =
     v.status === 'filled' || v.status === 'partial'
-      ? `${fmtCount(filled)}${v.status === 'partial' ? ` of ${fmtCount(v.count)}` : ''} contracts${v.avgPriceDollars !== null ? ` at ${cents(v.avgPriceDollars)}` : ''}.${v.status === 'partial' ? ' The rest are still yours.' : ''}`
+      ? `${fmtCount(filled)}${v.status === 'partial' ? ` of ${fmtCount(v.count)}` : ''} ${plural(v.status === 'partial' ? v.count : filled, 'contract')}${v.avgPriceDollars !== null ? ` at ${cents(v.avgPriceDollars)}` : ''}.${v.status === 'partial' ? ' The rest are still yours.' : ''}`
       : v.status === 'unfilled'
         ? (v.error ??
           'The price moved before it filled, so nothing was sold. Look again.')
-        : v.status === 'failed'
-          ? (v.error ?? 'Kalshi refused it. Nothing was sold.')
-          : 'Kalshi hasn’t confirmed yet. This Prediction updates within a few minutes either way.'
+        : v.status === 'expired'
+          ? 'The request expired. Nothing was sold.'
+          : v.status === 'failed'
+            ? (v.error ?? 'Kalshi refused it. Nothing was sold.')
+            : 'Kalshi hasn’t confirmed yet. This Prediction updates within a few minutes either way.'
   const sold = v.status === 'filled' || v.status === 'partial'
   return (
     <div
@@ -264,6 +283,185 @@ function useAfterSale() {
       .catch(() => undefined)
       .then(() => queryClient.invalidateQueries({ queryKey: ['predictions'] }))
   }
+}
+
+/** Still on its way to Kalshi, or its answer not yet read. */
+const IN_FLIGHT: ReadonlyArray<CashOutView['status']> = [
+  'placing',
+  'accepted',
+  'unknown',
+]
+const inFlight = (v: CashOutView) => IN_FLIGHT.includes(v.status)
+
+/** What became of a sale sent once: its record, or a check under way. */
+type Sent =
+  | { kind: 'record'; v: CashOutView }
+  /** No answer, and its record couldn't be read: keep reading it. */
+  | { kind: 'checking'; error: Error }
+
+/**
+ * Send a sale once. If its answer is an error (no reply, a timeout, "already
+ * sent"), the sale may still have gone through, so its record is read
+ * rather than the error shown: a record that says it was sent is the
+ * answer. Only when nothing was sent (no record, or `sent` says not) is the
+ * error the answer, and the Viewer may try again with the same id. It is
+ * never sent twice from here.
+ */
+async function sendOnce(
+  id: string,
+  send: () => Promise<CashOutView>,
+  sent: (v: CashOutView) => boolean,
+): Promise<Sent> {
+  try {
+    return { kind: 'record', v: await send() }
+  } catch (error) {
+    let found: CashOutView | null
+    try {
+      found = await lookUpCashOut({ data: { id } })
+    } catch {
+      return {
+        kind: 'checking',
+        error: error instanceof Error ? error : new Error(String(error)),
+      }
+    }
+    if (found && sent(found)) return { kind: 'record', v: found }
+    throw error
+  }
+}
+
+/**
+ * Read a sale's record until it settles: backing off (CHECK_DELAYS_MS),
+ * for at most CHECK_FOR_MS. Null (or `sent` false) means nothing was sent.
+ */
+function useCheck(
+  id: string,
+  first: CashOutView | null,
+  sent: (v: CashOutView) => boolean,
+  onNothingSent: () => void,
+): { v: CashOutView | null; gaveUp: boolean } {
+  const [v, setV] = useState(first)
+  const [gaveUp, setGaveUp] = useState(false)
+  const settled = v !== null && !inFlight(v)
+  const latest = useRef({ sent, onNothingSent })
+  latest.current = { sent, onNothingSent }
+  useEffect(() => {
+    if (settled) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const started = Date.now()
+    const tick = (attempt: number) => {
+      const wait =
+        CHECK_DELAYS_MS[Math.min(attempt, CHECK_DELAYS_MS.length - 1)]
+      if (Date.now() - started + wait > CHECK_FOR_MS) {
+        setGaveUp(true)
+        return
+      }
+      timer = setTimeout(() => {
+        lookUpCashOut({ data: { id } }).then(
+          (found) => {
+            if (cancelled) return
+            if (!found || !latest.current.sent(found)) {
+              latest.current.onNothingSent()
+              return
+            }
+            setV(found)
+            if (inFlight(found)) tick(attempt + 1)
+          },
+          () => {
+            if (!cancelled) tick(attempt + 1)
+          },
+        )
+      }, wait)
+    }
+    tick(0)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [id, settled])
+  return { v, gaveUp: gaveUp && !settled }
+}
+
+/**
+ * A sale's outcome, read until Kalshi settles it (native's Checking): sold,
+ * partly sold, not sold, couldn't sell; or, past CHECK_FOR_MS, a plain "we
+ * couldn't confirm it" with the way to Kalshi. Never sends it again.
+ */
+function Checked({
+  id,
+  predictionId,
+  first,
+  sent,
+  onNothingSent,
+  children,
+}: {
+  id: string
+  predictionId: string
+  first: CashOutView | null
+  sent: (v: CashOutView) => boolean
+  onNothingSent: () => void
+  /** What follows a settled outcome (Look again, for one not sold). */
+  children?: (v: CashOutView) => ReactNode
+}) {
+  const { v, gaveUp } = useCheck(id, first, sent, onNothingSent)
+  const after = useAfterSale()
+  const told = useRef(false)
+  useEffect(() => {
+    if (!v || inFlight(v) || told.current) return
+    told.current = true
+    after(v)
+  }, [v, after])
+  const links = useQuery(kalshiLinksQuery(predictionId))
+  if (gaveUp) {
+    const href = links.data?.market ?? links.data?.portfolio ?? PORTFOLIO_URL
+    return (
+      <div
+        role="status"
+        className="flex flex-col gap-3 rounded-card bg-surface p-4"
+      >
+        <span className="flex items-center gap-2 text-3xs text-muted uppercase">
+          <span aria-hidden="true" className="led led-off" />
+          Couldn’t confirm
+        </span>
+        <p className="text-sm">
+          We couldn’t confirm this sale with Kalshi, so it may have gone
+          through. Check Kalshi before you try again; this Prediction updates
+          once Kalshi has it.
+        </p>
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn(KEY, 'self-start')}
+        >
+          Check on Kalshi <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    )
+  }
+  if (!v) {
+    return (
+      <div
+        role="status"
+        className="flex flex-col gap-3 rounded-card bg-surface p-4"
+      >
+        <span className="flex items-center gap-2 text-3xs text-muted uppercase">
+          <span aria-hidden="true" className="led led-pulse" />
+          Checking with Kalshi…
+        </span>
+        <p className="text-sm">
+          Kalshi’s answer didn’t reach us, so it may have sold. Checking;
+          nothing is sent again.
+        </p>
+      </div>
+    )
+  }
+  return (
+    <>
+      <Outcome v={v} />
+      {!inFlight(v) && children?.(v)}
+    </>
+  )
 }
 
 /** The cash-out sheet: review, hold to confirm, then the outcome. */
@@ -320,31 +518,51 @@ function SingleCashOut({
 }) {
   const [id, setId] = useState(() => crypto.randomUUID())
   const [count, setCount] = useState(held)
-  const after = useAfterSale()
+  /** A check that found nothing was sent: its error, to try again. */
+  const [notSent, setNotSent] = useState<Error | null>(null)
   const sell = useMutation({
     mutationFn: (v: { count: number; limitCents: number }) =>
-      cashOutSingle({ data: { predictionId: p.id, id, ...v } }),
-    onSuccess: after,
+      sendOnce(
+        id,
+        () => cashOutSingle({ data: { predictionId: p.id, id, ...v } }),
+        // A single's record is written just before its order is sent.
+        () => true,
+      ),
+    onMutate: () => setNotSent(null),
   })
   if (sell.data) {
+    const first = sell.data.kind === 'record' ? sell.data.v : null
+    const lost = sell.data.kind === 'checking' ? sell.data.error : null
     return (
-      <>
-        <Outcome v={sell.data} />
-        {sell.data.status === 'unfilled' && (
-          <button
-            type="button"
-            className={KEY}
-            onClick={() => {
-              sell.reset()
-              setId(crypto.randomUUID())
-            }}
-          >
-            Look again
-          </button>
-        )}
-      </>
+      <Checked
+        key={id}
+        id={id}
+        predictionId={p.id}
+        first={first}
+        sent={() => true}
+        onNothingSent={() => {
+          setNotSent(lost)
+          sell.reset()
+        }}
+      >
+        {(v) =>
+          v.status === 'unfilled' && (
+            <button
+              type="button"
+              className={KEY}
+              onClick={() => {
+                sell.reset()
+                setId(crypto.randomUUID())
+              }}
+            >
+              Look again
+            </button>
+          )
+        }
+      </Checked>
     )
   }
+  const error = sell.error ?? notSent
   if (!market?.open) {
     return (
       <p className="well rounded-card p-4 text-sm">
@@ -370,9 +588,7 @@ function SingleCashOut({
         note={`Fills now at ${limit}¢ or better.`}
       />
       <CountPicker held={held} count={count} onChange={setCount} />
-      {sell.error && (
-        <p className="text-sm text-negative">{sell.error.message}</p>
-      )}
+      {error && <p className="text-sm text-negative">{error.message}</p>}
       <HoldKey
         disabled={!ok || sell.isPending}
         onConfirm={() => sell.mutate({ count, limitCents: limit })}
@@ -382,6 +598,10 @@ function SingleCashOut({
     </>
   )
 }
+
+/** A Combo's quote was accepted (or decided) once it's past quoting. */
+const accepted = (v: CashOutView) =>
+  v.status !== 'quoting' && v.status !== 'expired'
 
 function ComboCashOut({
   prediction: p,
@@ -394,10 +614,27 @@ function ComboCashOut({
   const [count, setCount] = useState(held)
   const [asked, setAsked] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const after = useAfterSale()
+  /** A check that found nothing was accepted: its error, to try again. */
+  const [notSent, setNotSent] = useState<Error | null>(null)
   const request = useMutation({
-    mutationFn: () =>
-      requestCashOutQuote({ data: { predictionId: p.id, id, count } }),
+    mutationFn: async () => {
+      try {
+        return await requestCashOutQuote({
+          data: { predictionId: p.id, id, count },
+        })
+      } catch (error) {
+        // Its answer may be all that was lost: the request it recorded
+        // goes on (asking under the same id again would be refused).
+        const found = await lookUpCashOut({ data: { id } }).catch(
+          () => undefined,
+        )
+        if (found) return found
+        // Can't tell: a fresh id, so asking again isn't refused as sent.
+        // (Kalshi's one open request per market is replaced, requestQuote.)
+        if (found === undefined) setId(crypto.randomUUID())
+        throw error
+      }
+    },
     onSuccess: () => setAsked(Date.now()),
   })
   const quoting = request.data?.status === 'quoting'
@@ -413,8 +650,8 @@ function ComboCashOut({
   })
   const accept = useMutation({
     mutationFn: (q: { quoteId: string; price: number }) =>
-      acceptCashOutQuote({ data: { id, ...q } }),
-    onSuccess: after,
+      sendOnce(id, () => acceptCashOutQuote({ data: { id, ...q } }), accepted),
+    onMutate: () => setNotSent(null),
   })
   // Leaving with a request open closes it.
   const pending = useRef<string | null>(null)
@@ -440,20 +677,34 @@ function ComboCashOut({
       void cancelCashOutQuote({ data: { id } }).catch(() => undefined)
     request.reset()
     accept.reset()
+    setNotSent(null)
     setAsked(null)
     setId(crypto.randomUUID())
   }
 
   if (accept.data) {
+    const first = accept.data.kind === 'record' ? accept.data.v : null
+    const lost = accept.data.kind === 'checking' ? accept.data.error : null
     return (
-      <>
-        <Outcome v={accept.data} />
-        {accept.data.status === 'unfilled' && (
-          <button type="button" className={KEY} onClick={again}>
-            Ask again
-          </button>
-        )}
-      </>
+      <Checked
+        key={id}
+        id={id}
+        predictionId={p.id}
+        first={first}
+        sent={accepted}
+        onNothingSent={() => {
+          setNotSent(lost)
+          accept.reset()
+        }}
+      >
+        {(v) =>
+          v.status === 'unfilled' && (
+            <button type="button" className={KEY} onClick={again}>
+              Ask again
+            </button>
+          )
+        }
+      </Checked>
     )
   }
   if (request.data && !quoting) return <Outcome v={request.data} />
@@ -534,8 +785,10 @@ function ComboCashOut({
         side={p.side}
         note="The best quote now. It updates as market makers requote."
       />
-      {accept.error && (
-        <p className="text-sm text-negative">{accept.error.message}</p>
+      {(accept.error ?? notSent) && (
+        <p className="text-sm text-negative">
+          {(accept.error ?? notSent)?.message}
+        </p>
       )}
       <HoldKey
         disabled={accept.isPending}

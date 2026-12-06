@@ -17,11 +17,15 @@ pub struct KalshiConnection {
     pub synced_at: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+/// A stat prop's count so far against its line (212 of 300 rec yds).
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 pub struct Progress {
     pub current: f64,
     pub target: f64,
     pub label: String,
+    /// A spread's margin rather than a count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

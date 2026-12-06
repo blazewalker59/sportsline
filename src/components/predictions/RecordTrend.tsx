@@ -16,6 +16,7 @@ import { CHART_COLORS, ChartCard } from '@/components/charts/ChartCard'
 import { signedUsd, usd } from '@/components/charts/format'
 import { cn } from '@/lib/utils'
 import { shortDay } from '@/lib/time/format'
+import { pluralize } from '@/lib/plural'
 
 interface DayRow {
   /** "Oct 4", the band label. */
@@ -123,7 +124,7 @@ export function RecordTrend({ days }: { days: PredictionRecord['days'] }) {
         definition={definition}
         height={150}
         initialWidth={340}
-        ariaLabel={`Volume over ${rows.length} days; running profit and loss ends at ${signedUsd(end)}`}
+        ariaLabel={`Volume over ${pluralize(rows.length, 'day')}; running profit and loss ends at ${signedUsd(end)}`}
       />
     </ChartCard>
   )

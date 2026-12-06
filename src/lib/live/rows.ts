@@ -22,6 +22,7 @@ import type {
 } from '@/lib/model/types'
 import { teamColors } from '@/lib/brand/teamColors'
 import { itemHeadline, itemSummary } from '@/lib/timeline/chat'
+import { canonicalStart } from '@/lib/time/instant'
 
 export type ItemRow = typeof timelineItems.$inferSelect
 type GameRow = typeof games.$inferSelect
@@ -173,7 +174,8 @@ export function toGameSummary(
     league: row.league,
     sportsDay: row.sportsDay,
     status: row.status,
-    startsAt: row.startsAt,
+    // Rows stored before start times were normalized may be in another form.
+    startsAt: canonicalStart(row.startsAt),
     awayTeam: {
       ...teamRef(away),
       rank: row.awayRank ?? null,

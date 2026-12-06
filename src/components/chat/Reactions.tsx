@@ -306,8 +306,9 @@ export function useLongPress(item: TimelineItem) {
     onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
       // A keyboard click (Enter) never follows a long-press.
       fired.current = false
+      // R, or E as the keymap has it (lib/keys/keymap.ts, list.react).
       const plainR =
-        e.key.toLowerCase() === 'r' &&
+        (e.key.toLowerCase() === 'r' || e.key.toLowerCase() === 'e') &&
         !e.altKey &&
         !e.ctrlKey &&
         !e.metaKey &&

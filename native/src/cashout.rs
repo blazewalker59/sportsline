@@ -295,10 +295,14 @@ const NO_TRADE: &str = "Turn on “Can cash out” for this Mac on the web’s A
 pub fn outcome_words(c: &CashOut) -> (&'static str, String) {
     let filled = c.filled_count.unwrap_or(0.0);
     let n = crate::ui::format::num;
+    let plural = crate::ui::format::plural;
     let at = c.avg_price_dollars.map(|p| format!(" at {}", cents(p))).unwrap_or_default();
     match c.status.as_str() {
-        "filled" => ("Sold", format!("{} contracts{at}.", n(filled))),
-        "partial" => ("Partly sold", format!("{} of {} contracts{at}. The rest are still yours.", n(filled), n(c.count))),
+        "filled" => ("Sold", format!("{} {}{at}.", n(filled), plural(filled, "contract", "contracts"))),
+        "partial" => (
+            "Partly sold",
+            format!("{} of {} {}{at}. The rest are still yours.", n(filled), n(c.count), plural(c.count, "contract", "contracts")),
+        ),
         "unfilled" => {
             ("Not sold", c.error.clone().unwrap_or_else(|| "The price moved before it filled, so nothing was sold. Look again.".into()))
         }

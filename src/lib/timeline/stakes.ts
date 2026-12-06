@@ -2,20 +2,32 @@
  * What the Viewer has riding on the Timeline (CONTEXT.md, "Stakes"): their
  * Fantasy Starters (and their opponents'), the Players and Games in their
  * open Predictions, and their Follows. Which plays move a stake, and which
- * Games carry one, for the phone's home board and the feed's tags. Pure.
+ * Games carry one. The one rule: the server applies it (./stakesRead) and
+ * sends each item's and Game's `stakes` (docs/adr/0013, "Stakes on the
+ * server"), so neither client repeats it. Pure.
  */
 
+import type { z } from 'zod'
+import type {
+  fantasySideSchema,
+  gameStakeSchema,
+  itemStakesSchema,
+  legStakeSchema,
+} from '@/lib/api/schemas'
 import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
-import type { FantasyLeagueView } from '@/lib/fantasy/server'
-import type { LegView, PredictionView } from '@/lib/kalshi/predictionViews'
+import type { FantasyStarters } from '@/lib/model/scope'
+import type { PredictionView } from '@/lib/kalshi/read'
+import { compareStarts } from '@/lib/time/instant'
 
-export type FantasySide = 'mine' | 'opponent'
+export type FantasySide = z.output<typeof fantasySideSchema>
 
 /** A Leg whose Player a play names, with the Prediction it's in. */
-export interface LegStake {
-  prediction: Pick<PredictionView, 'id' | 'title' | 'kind'>
-  leg: Pick<LegView, 'title' | 'playerName' | 'progress' | 'status'>
-}
+export type LegStake = z.output<typeof legStakeSchema>
+
+/** What a play did for the Viewer (null on the wire when nothing). */
+export type ItemStakes = z.output<typeof itemStakesSchema>
+
+export type GameStake = z.output<typeof gameStakeSchema>
 
 export interface StakeIndex {
   /** Our Player id → whose Starter they are. Theirs win over the opponent. */
@@ -35,10 +47,37 @@ export const EMPTY_STAKES: StakeIndex = {
   predictionGames: new Set(),
 }
 
+interface StarterLike {
+  starter: boolean
+  playerId?: string | null
+  teamId?: string | null
+}
+
+/** A Fantasy league as Stakes read it: on or off, and its Matchup. */
+type StakeLeague = Omit<FantasyStarters, 'matchup'> & {
+  matchup: {
+    mine: { lineup: ReadonlyArray<StarterLike> }
+    opponent: { lineup: ReadonlyArray<StarterLike> } | null
+  } | null
+}
+
+/** A Prediction as Stakes read it. */
+type StakePrediction = Pick<
+  PredictionView,
+  'id' | 'title' | 'kind' | 'status'
+> & {
+  legs: ReadonlyArray<
+    Pick<
+      PredictionView['legs'][number],
+      'title' | 'playerId' | 'playerName' | 'progress' | 'status'
+    > & { game: { id: string } | null }
+  >
+}
+
 /** Index the Viewer's Matchups and open Predictions by Player and Game. */
 export function stakeIndex(
-  leagues: ReadonlyArray<FantasyLeagueView>,
-  predictions: ReadonlyArray<PredictionView>,
+  leagues: ReadonlyArray<StakeLeague>,
+  predictions: ReadonlyArray<StakePrediction>,
 ): StakeIndex {
   const starters = new Map<string, FantasySide>()
   const starterTeams = new Set<string>()
@@ -79,23 +118,20 @@ export function stakeIndex(
   return { starters, starterTeams, legs, predictionGames }
 }
 
-interface StarterLike {
-  starter: boolean
-  playerId?: string | null
-  teamId?: string | null
-}
-
-/** What a play did for the Viewer: whose Starters it named, which Legs. */
-export interface ItemStakes {
-  fantasy: { side: FantasySide; names: Array<string> } | null
-  legs: Array<LegStake>
+/** Anything to tag plays with: "Affects me" is worth offering. */
+export function hasStakes(index: StakeIndex): boolean {
+  return index.starters.size > 0 || index.legs.size > 0
 }
 
 /** A Player's name as a tag shows it: "Brunson", not "Jalen Brunson". */
 const surname = (name: string) => name.split(' ').slice(1).join(' ') || name
 
-export function itemStakes(item: TimelineItem, index: StakeIndex): ItemStakes {
-  if (item.kind === 'milestone') return { fantasy: null, legs: [] }
+/** What a play did for the Viewer, or null when nothing. */
+export function itemStakes(
+  item: Pick<TimelineItem, 'kind' | 'players'>,
+  index: StakeIndex,
+): ItemStakes | null {
+  if (item.kind === 'milestone') return null
   const hits: Array<{ side: FantasySide; name: string }> = []
   const legs: Array<LegStake> = []
   for (const p of item.players) {
@@ -104,21 +140,19 @@ export function itemStakes(item: TimelineItem, index: StakeIndex): ItemStakes {
     legs.push(...(index.legs.get(p.id) ?? []))
   }
   // The Viewer's own Starters lead; the opponent's only when there's none.
-  const side = hits.some((h) => h.side === 'mine') ? 'mine' : 'opponent'
+  const side: FantasySide = hits.some((h) => h.side === 'mine')
+    ? 'mine'
+    : 'opponent'
   const names = hits.filter((h) => h.side === side).map((h) => h.name)
+  const fantasy = names.length ? { side, names: [...new Set(names)] } : null
+  if (!fantasy && legs.length === 0) return null
+  // "Affects me": the Viewer's own Starter, or one of their Legs.
   return {
-    fantasy: names.length ? { side, names: [...new Set(names)] } : null,
+    affectsMe: fantasy?.side === 'mine' || legs.length > 0,
+    fantasy,
     legs,
   }
 }
-
-/** Does a play move one of the Viewer's stakes ("Affects me")? */
-export function affectsViewer(item: TimelineItem, index: StakeIndex): boolean {
-  const s = itemStakes(item, index)
-  return s.fantasy?.side === 'mine' || s.legs.length > 0
-}
-
-export type GameStake = 'following' | 'prediction' | 'fantasy'
 
 /** What the Viewer has riding on a Game, for its tile's marks. */
 export function gameStakes(
@@ -157,7 +191,7 @@ export function boardOrder(
       (a, b) =>
         rank(a.g) - rank(b.g) ||
         Number(staked(b.g)) - Number(staked(a.g)) ||
-        (rank(a.g) === 1 ? a.g.startsAt.localeCompare(b.g.startsAt) : 0) ||
+        (rank(a.g) === 1 ? compareStarts(a.g.startsAt, b.g.startsAt) : 0) ||
         a.i - b.i,
     )
     .map((x) => x.g)

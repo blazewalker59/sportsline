@@ -50,6 +50,7 @@ import { dbFromD1 } from '@/lib/db'
 import { isAlertCandidate } from '@/lib/push/alerts'
 import { deliverAlerts, vapidKeys } from '@/lib/push/deliver'
 import { reportError } from '@/lib/ops/errors'
+import { canonicalStart } from '@/lib/time/instant'
 
 const GAME_KEY = 'game'
 const SEEN_PREFIX = 'seen:'
@@ -625,7 +626,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
                 league: game.league,
                 sportsDay: game.sportsDay,
                 status: snapshot.status,
-                startsAt: snapshot.startsAt,
+                startsAt: canonicalStart(snapshot.startsAt),
                 awayTeam: away,
                 homeTeam: home,
                 score: snapshot.score,

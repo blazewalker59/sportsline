@@ -8,10 +8,15 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, desc, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { readTrading } from './trading'
-import { approveProposal, proposalIdInput, rejectProposal } from './decide'
+import {
+  approveProposal,
+  decidedProposal,
+  proposalIdInput,
+  rejectProposal,
+} from './decide'
 import { createToken, setDeviceScopes } from './tokens'
 import { CAP_LIMITS } from './caps'
-import type { TradingState } from './trading'
+import type { TradeView, TradingState } from './trading'
 import type { TrendPickRow, TrendStats } from '@/lib/sharp/trendRecord'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { KalshiError, apiKeys } from '@/lib/kalshi/client'
@@ -268,6 +273,18 @@ export const approveTradeProposal = createServerFn({ method: 'POST' })
   .validator((data: { id: string }) => proposalIdInput.parse(data))
   .handler(({ data, context: { db, viewerId } }) =>
     approveProposal(getCloudflareEnv(), db, viewerId, data.id),
+  )
+
+/**
+ * A proposal once decided, as it stands; null while it still waits. The
+ * web reads it when an approval's answer was lost, never approving again.
+ */
+export const getDecidedProposal = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .validator((data: { id: string }) => proposalIdInput.parse(data))
+  .handler(
+    async ({ data, context: { db, viewerId } }): Promise<TradeView | null> =>
+      (await decidedProposal(db, viewerId, data.id)) ?? null,
   )
 
 export const rejectTradeProposal = createServerFn({ method: 'POST' })

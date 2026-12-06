@@ -1,7 +1,8 @@
 //! Sign in with the browser: a one-shot loopback listener on 127.0.0.1:<random port>, the system
 //! browser sent to `{base}/native/connect?redirect=http://127.0.0.1:<port>/callback&state=<random>`,
 //! and the server's redirect back to `/callback?token=sl_…&state=…`. The token is checked with
-//! `/api/v1/me` and kept in the macOS Keychain (`rune::credentials`), keyed by server URL.
+//! `/api/v1/viewer` (the boot's first read) and kept in the macOS Keychain
+//! (`rune::credentials`), keyed by server URL.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};

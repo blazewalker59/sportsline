@@ -9,12 +9,15 @@ import {
 import type { FantasyLeagueView } from '@/lib/fantasy/server'
 import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import {
-  affectsViewer,
   boardOrder,
   gameStakes,
+  hasStakes,
   itemStakes,
   stakeIndex,
 } from '@/lib/timeline/stakes'
+
+const affectsMe = (...args: Parameters<typeof itemStakes>) =>
+  itemStakes(...args)?.affectsMe ?? false
 
 const day = '2026-11-24'
 const nyk = gameSummary(
@@ -78,36 +81,38 @@ describe('stakes', () => {
   const index = stakeIndex([league()], [prediction()])
 
   it('names the Viewer’s Starter, theirs winning over the opponent’s', () => {
-    expect(itemStakes(by(both), index).fantasy).toEqual({
+    expect(itemStakes(by(both), index)?.fantasy).toEqual({
       side: 'mine',
       names: ['Bridges'],
     })
-    expect(itemStakes(by(tatum), index).fantasy).toEqual({
+    expect(itemStakes(by(tatum), index)?.fantasy).toEqual({
       side: 'opponent',
       names: ['Tatum'],
     })
-    // A bench Player is no one's Starter.
-    expect(
-      itemStakes(by({ id: 'pl_bench', name: 'Bench Guy' }), index).fantasy,
-    ).toBeNull()
+    // A bench Player is no one's Starter: nothing riding on the play.
+    expect(itemStakes(by({ id: 'pl_bench', name: 'Bench Guy' }), index)).toBe(
+      null,
+    )
   })
 
   it('finds a play’s pending Legs, with their count so far', () => {
-    const { legs } = itemStakes(by(brunson), index)
+    const { legs } = itemStakes(by(brunson), index)!
     expect(legs).toHaveLength(1)
     expect(legs[0].leg).toMatchObject({
       title: 'Brunson 25+ pts',
       progress: { current: 23, target: 25 },
     })
     // A Leg already won moves nothing.
-    expect(itemStakes(by(tatum), index).legs).toEqual([])
+    expect(itemStakes(by(tatum), index)?.legs).toEqual([])
   })
 
   it('“Affects me” keeps the Viewer’s own Starters and Legs, not the opponent’s', () => {
-    expect(affectsViewer(by(brunson), index)).toBe(true)
-    expect(affectsViewer(by(both), index)).toBe(true)
-    expect(affectsViewer(by(tatum), index)).toBe(false)
-    expect(affectsViewer(by(), index)).toBe(false)
+    expect(affectsMe(by(brunson), index)).toBe(true)
+    expect(affectsMe(by(both), index)).toBe(true)
+    expect(affectsMe(by(tatum), index)).toBe(false)
+    expect(affectsMe(by(), index)).toBe(false)
+    expect(hasStakes(index)).toBe(true)
+    expect(hasStakes(stakeIndex([], []))).toBe(false)
   })
 
   it('marks a Game with every stake on it', () => {

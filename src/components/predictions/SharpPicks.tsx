@@ -27,6 +27,7 @@ import { SectionLabel } from '@/components/signal/Section'
 import { cn } from '@/lib/utils'
 import { clockTime, shortDay } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
+import { pluralize } from '@/lib/plural'
 
 const cents = (p: number) => `${Math.round(p * 100)}¢`
 const pct1 = (p: number) => `${(p * 100).toFixed(1)}%`
@@ -89,7 +90,7 @@ export function SharpPicksBanner() {
               Sharp picks available
             </span>
             <span className="block truncate text-2xs text-muted">
-              {summary.singles} picks
+              {pluralize(summary.singles, 'pick')}
               {summary.hasCombo && ' + combo'}
               {summary.strong > 0 && ` · ${summary.strong} strong`}
               {summary.best &&
@@ -674,7 +675,7 @@ function PicksRecord() {
   return (
     <div className="flex flex-col gap-2">
       <SectionLabel title="Picks record" as="h3" className="mb-0">
-        {s.picks} picks
+        {pluralize(s.picks, 'pick')}
       </SectionLabel>
       <StatGrid>
         {tiles.map((t) => (

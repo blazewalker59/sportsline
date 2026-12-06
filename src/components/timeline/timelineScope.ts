@@ -1,17 +1,19 @@
 /**
- * What a Timeline covers (CONTEXT.md, "Scope"): the remembered Scope, what
- * one selected Prediction or Fantasy Matchup covers, and which Games belong
- * on the score cards. Pure, apart from the remembered Scope's storage.
+ * What a Timeline covers (CONTEXT.md, "Scope"): the remembered Scope, and
+ * which Games belong on the score cards. What one selected Prediction or
+ * Matchup covers is the server's (`scope=prediction:<id>`, coverScope).
+ * Pure, apart from the remembered Scope's storage.
  */
 
 import type { OptIn, Scope } from '@/lib/model/scope'
 import type { Follow, GameSummary } from '@/lib/model/timeline'
-import type { PredictionView } from '@/lib/kalshi/predictionViews'
-import type { FantasyLeagueView } from '@/lib/fantasy/server'
 import type { League } from '@/lib/model/types'
 import { parseScope } from '@/lib/model/scope'
 import { notifyDeviceValue } from '@/lib/useDeviceValue'
 import { isCollege } from '@/lib/model/types'
+import { followsGame } from '@/lib/model/timeline'
+
+export { followsGame } from '@/lib/model/timeline'
 
 const SCOPE_KEY = 'sportsline:scope'
 
@@ -33,38 +35,6 @@ export function storeScope(scope: Scope): void {
   } catch {
     // Private mode: the Scope just isn't remembered.
   }
-}
-
-/**
- * What one Prediction covers: plays naming each Player a Leg is about, and
- * the whole Game for every other Leg.
- */
-export function predictionFollows(p: PredictionView): Array<Follow> {
-  const out = new Map<string, Follow>()
-  for (const leg of p.legs) {
-    if (leg.playerId)
-      out.set(`p:${leg.playerId}`, { kind: 'player', playerId: leg.playerId })
-    else if (leg.game)
-      out.set(`g:${leg.game.id}`, { kind: 'game', gameId: leg.game.id })
-  }
-  return [...out.values()]
-}
-
-/**
- * What one Fantasy Matchup covers: plays naming either side's Starters.
- * (Unmatched Starters, team defenses among them, can't be followed by play.)
- */
-export function matchupFollows(league: FantasyLeagueView): Array<Follow> {
-  const m = league.matchup
-  const ids = [...(m?.mine.lineup ?? []), ...(m?.opponent?.lineup ?? [])]
-    .filter((p) => p.starter && p.playerId)
-    .map((p) => p.playerId!)
-  // As Player Follows (a few dozen ids at most); with no Starters matched
-  // yet, an id that covers nothing rather than every league's.
-  return (ids.length ? [...new Set(ids)] : ['pl_none']).map((playerId) => ({
-    kind: 'player' as const,
-    playerId,
-  }))
 }
 
 /** Does this Game belong on the score cards for the Scope? */
@@ -95,21 +65,5 @@ export function inScope(
   // that has Plays on this Timeline.
   return (
     followsGame(game, viewerFollows) || items.some((i) => i.gameId === game.id)
-  )
-}
-
-/** Is this live Game one the Viewer's Follows cover (for its typing indicator)? */
-export function followsGame(
-  game: GameSummary,
-  follows: ReadonlyArray<Follow>,
-): boolean {
-  return follows.some((f) =>
-    f.kind === 'league'
-      ? f.league === game.league
-      : f.kind === 'team'
-        ? f.teamId === game.awayTeam.id || f.teamId === game.homeTeam.id
-        : f.kind === 'game'
-          ? f.gameId === game.id
-          : false,
   )
 }

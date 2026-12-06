@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import type { Connection } from '@/lib/timeline/useLiveTimeline'
+import { KeyHint, useAriaShortcuts } from '@/components/keys/Keyboard'
 import { cn } from '@/lib/utils'
 
 /** Highlights on/off (Scoring and Notable only): a labeled pill in the header. */
@@ -15,14 +16,17 @@ export function HighlightsButton({
   on: boolean
   onChange: (on: boolean) => void
 }) {
+  const shortcuts = useAriaShortcuts('timeline.highlights')
   return (
     <button
       type="button"
       onClick={() => onChange(!on)}
       aria-pressed={on}
+      data-command="timeline.highlights"
+      aria-keyshortcuts={shortcuts}
       // A key, held down (and inked) while on.
       className={cn(
-        'key inline-flex h-9 items-center gap-1.5 rounded-control px-3 text-3xs font-bold uppercase',
+        'key relative inline-flex h-9 items-center gap-1.5 rounded-control px-3 text-3xs font-bold uppercase',
         on ? 'key-ink' : 'text-muted',
       )}
     >
@@ -36,6 +40,7 @@ export function HighlightsButton({
         <path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z" />
       </svg>
       Highlights
+      <KeyHint command="timeline.highlights" />
     </button>
   )
 }

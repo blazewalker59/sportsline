@@ -8,6 +8,7 @@ import type {
   TimelineEvent,
   TimelineItem,
 } from '@/lib/model/timeline'
+import { compareStarts } from '@/lib/time/instant'
 
 export interface TimelineState {
   sportsDay: string
@@ -85,7 +86,7 @@ export function orderedGames(state: TimelineState): Array<GameSummary> {
   return [...state.games.values()].sort(
     (a, b) =>
       (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) ||
-      a.startsAt.localeCompare(b.startsAt),
+      compareStarts(a.startsAt, b.startsAt),
   )
 }
 
@@ -101,6 +102,19 @@ export function readMarkerIndex(
   if (!readAt) return null
   const index = items.findIndex((item) => item.occurredAt <= readAt)
   return index > 0 ? index : null
+}
+
+/**
+ * An upsert of an item already held: `/live` carries no Viewer's Stakes,
+ * so what the server said the item did for them stays.
+ */
+export function keepStakes(
+  held: TimelineItem,
+  incoming: TimelineItem,
+): TimelineItem {
+  return incoming.stakes === undefined && held.stakes !== undefined
+    ? { ...incoming, stakes: held.stakes }
+    : incoming
 }
 
 /** Apply live events to cached Timeline pages (newest page first). */
@@ -119,7 +133,7 @@ export function applyEventsToPages<
         items: p.items.map((i) => {
           if (i.id !== event.item.id) return i
           replaced = true
-          return event.item
+          return keepStakes(i, event.item)
         }),
       }))
       if (!replaced && next.length > 0) next[0].items.unshift(event.item)

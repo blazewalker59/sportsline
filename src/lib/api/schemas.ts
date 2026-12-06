@@ -235,6 +235,73 @@ export const situationDetailSchema = z
   ])
   .meta({ id: 'SituationDetail' })
 
+export const progressSchema = z
+  .object({
+    /** A count, or for a spread the team's lead (negative when behind). */
+    current: z.number(),
+    /** The value that wins: "300" for 300+, "3" for over 2.5 points. */
+    target: z.number(),
+    /** What's counted: "rec yds", "pts". */
+    label: z.string(),
+    /** A spread's margin rather than a count. */
+    margin: z.boolean().optional(),
+  })
+  .meta({ id: 'Progress' })
+
+// ─── Stakes (CONTEXT.md): what the Viewer has riding on a play or Game ─────
+// Computed on the server by src/lib/timeline/stakes.ts, from the Viewer's
+// Fantasy Matchups and open Predictions as they stand when it's read, so
+// no client repeats the rule (docs/adr/0013, "Stakes on the server").
+
+/** Whose Fantasy Starter a play named. */
+export const fantasySideSchema = z
+  .enum(['mine', 'opponent'])
+  .meta({ id: 'FantasySide' })
+
+/** One of the Viewer's open Predictions' pending Legs on a Player a play names. */
+export const legStakeSchema = z
+  .object({
+    prediction: z.object({
+      id: z.string(),
+      title: z.string(),
+      kind: z.enum(['single', 'combo']),
+    }),
+    leg: z.object({
+      title: z.string(),
+      playerName: z.string().nullable(),
+      /** Its count as the play was read (212 of 300 rec yds). */
+      progress: progressSchema.nullable(),
+      status: z.enum(['pending', 'won', 'lost']),
+    }),
+  })
+  .meta({ id: 'LegStake' })
+
+/** What a play did for the Viewer. */
+export const itemStakesSchema = z
+  .object({
+    /**
+     * "Affects me": it named one of the Viewer's own Starters, or a
+     * Player one of their pending Legs is on.
+     */
+    affectsMe: z.boolean(),
+    /**
+     * Whose Starters it named, by surname ("Brunson"), each once: the
+     * Viewer's own when it named any (★ Your starter), else their
+     * opponents'. Null when it named none (and for Milestones).
+     */
+    fantasy: z
+      .object({ side: fantasySideSchema, names: z.array(z.string()) })
+      .nullable(),
+    /** The Legs it moved, in the Predictions screen's order. */
+    legs: z.array(legStakeSchema),
+  })
+  .meta({ id: 'ItemStakes' })
+
+/** What the Viewer has riding on a Game, for its tile's marks. */
+export const gameStakeSchema = z
+  .enum(['following', 'prediction', 'fantasy'])
+  .meta({ id: 'GameStake' })
+
 export const timelinePlayerSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -302,6 +369,14 @@ export const timelineItemSchema = z
      * entity screens' `/plays`, `/players`, `/teams`): keep the one you have.
      */
     reactions: itemReactionsSchema.optional(),
+    /**
+     * What it did for this Viewer, or null when nothing. On a `/timeline`
+     * page, a `/timeline/changes` upsert and `/timeline/stakes`; absent
+     * where not read for a Viewer (a `/live` upsert: ask
+     * `/timeline/stakes?items=` for a new item, keep the one you have for
+     * a revised one).
+     */
+    stakes: itemStakesSchema.nullish(),
   })
   .meta({ id: 'TimelineItem' })
 
@@ -320,6 +395,13 @@ export const gameSummarySchema = z
     situation: z
       .object({ segmentLabel: z.string(), detail: situationDetailSchema })
       .nullable(),
+    /**
+     * What this Viewer has riding on it (Following, a Prediction's Leg, a
+     * Fantasy Starter's team), in that order. On `/games` and
+     * `/timeline/changes`; absent where not read for a Viewer (a `/live`
+     * frame: keep the one you have).
+     */
+    stakes: z.array(gameStakeSchema).optional(),
   })
   .meta({ id: 'GameSummary' })
 
@@ -409,8 +491,27 @@ export const timelinePageSchema = z
      * connected, to fill the gap between reading and connecting.
      */
     cursor: int(),
+    /**
+     * The Viewer has a Fantasy Starter (either side) or a pending Leg on a
+     * Player: "Affects me" has something to keep.
+     */
+    hasStakes: z.boolean().optional(),
   })
   .meta({ id: 'TimelinePage' })
+
+/**
+ * `GET /api/v1/timeline/stakes?items=`: what these items did for the
+ * Viewer, for `/live` upserts (which carry no Viewer's stakes). Items not
+ * found are left out.
+ */
+export const timelineStakesSchema = z
+  .object({
+    hasStakes: z.boolean(),
+    items: z.array(
+      z.object({ id: z.string(), stakes: itemStakesSchema.nullable() }),
+    ),
+  })
+  .meta({ id: 'TimelineStakes' })
 
 /** A tab of the main navigation (`GET /api/v1/timeline/scopes`). */
 const scopeTabSchema = z.enum(['following', 'all', 'predictions', 'fantasy'])
@@ -631,19 +732,6 @@ export const kalshiConnectionSchema = z
   .meta({ id: 'KalshiConnection' })
 
 /** Where a stat prop stands against its line (212 of 300 rec yds). */
-export const progressSchema = z
-  .object({
-    /** A count, or for a spread the team's lead (negative when behind). */
-    current: z.number(),
-    /** The value that wins: "300" for 300+, "3" for over 2.5 points. */
-    target: z.number(),
-    /** What's counted: "rec yds", "pts". */
-    label: z.string(),
-    /** A spread's margin rather than a count. */
-    margin: z.boolean().optional(),
-  })
-  .meta({ id: 'Progress' })
-
 export const legViewSchema = z
   .object({
     title: z.string(),
@@ -1429,6 +1517,7 @@ export const API_SCHEMAS = {
   'viewer.response': viewerSchema,
   'timeline.response': timelinePageSchema,
   'timeline-scopes.response': scopesSchema,
+  'timeline-stakes.response': timelineStakesSchema,
   'games.response': gamesSchema,
   'game-detail.response': gameDetailSchema,
   'predictions.response': predictionsSchema,

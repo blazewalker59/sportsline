@@ -231,7 +231,7 @@ fn shift_brackets_step_the_narrowing_and_cmd_backspace_clears_it() {
 #[test]
 fn following_steps_through_the_boards_games() {
     let mut rt = rt_at((1440.0, 900.0), sportsline::app::narrow_following);
-    let games: Vec<String> = read(&mut rt, |s| s.board_games(&s.stakes()).iter().map(|g| g.id.clone()).collect());
+    let games: Vec<String> = read(&mut rt, |s| s.board_games().iter().map(|g| g.id.clone()).collect());
     assert!(games.len() >= 2, "{games:?}");
     next(&mut rt);
     assert_eq!(read(&mut rt, |s| s.selected.clone()), Some(games[0].clone()), "}} opens the board's first Game");
@@ -272,7 +272,7 @@ fn game_tiles_say_when_a_game_starts_and_nothing_is_cut() {
     let tile = whole_texts(&rt, "tile-gm_fx_gb_no");
     assert!(tile.iter().any(|t| t.ends_with(" PM") || t.ends_with(" AM")), "{tile:?}");
     assert!(!tile.iter().any(|t| t.contains("SCHE")), "{tile:?}");
-    let ids: Vec<String> = read(&mut rt, |s| s.board_games(&s.stakes()).iter().map(|g| g.id.clone()).collect());
+    let ids: Vec<String> = read(&mut rt, |s| s.board_games().iter().map(|g| g.id.clone()).collect());
     assert!(ids.len() >= 5);
     for id in ids {
         whole_texts(&rt, &format!("tile-{id}"));

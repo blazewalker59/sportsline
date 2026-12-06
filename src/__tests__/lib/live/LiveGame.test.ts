@@ -1308,7 +1308,7 @@ describe.skipIf(!isBun)('LiveGame', () => {
         { db, viewer: { id: 'u1' } } as never,
         timelineInput.parse({
           sportsDay: '2026-10-08',
-          follows: 'league:mlb',
+          scope: 'league:mlb',
           includeRoutine: true,
         }),
       )
@@ -1350,13 +1350,13 @@ describe.skipIf(!isBun)('LiveGame', () => {
       await game.alarm()
     }
 
-    it('filters as /live does, by Follows or a Scope', async () => {
+    it('filters as /live does, by a Scope', async () => {
       await threePolls()
-      const nhl = await changes(0, { follows: 'league:nhl' })
+      const nhl = await changes(0, { scope: 'league:nhl' })
       // Removals always go; nothing else of an MLB Game for an NHL filter.
       expect(nhl.changes.every((c) => c.type === 'remove')).toBe(true)
       expect(nhl.cursor).toBe((await changes(0)).cursor)
-      const highlights = await changes(0, { follows: 'league:mlb' })
+      const highlights = await changes(0, { scope: 'league:mlb' })
       expect(
         highlights.changes.some(
           (c) =>

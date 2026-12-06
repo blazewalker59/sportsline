@@ -583,6 +583,7 @@ pub fn game_items(g: &GameSummary) -> Vec<TimelineItem> {
                 summary: None,
                 detail: None,
                 reactions: None,
+                stakes: None,
             },
         };
         it.sequence = i as f64 + 1.0;
@@ -751,6 +752,7 @@ fn final_game(source: &str) -> R<GameDetail> {
         home_team: home.clone(),
         score: Score { away: sa as f64, home: sh as f64 },
         situation: None,
+        stakes: None,
     };
     let quarters = |t: i64| {
         let q = t / 4;
@@ -796,6 +798,7 @@ fn final_game(source: &str) -> R<GameDetail> {
             summary: None,
             detail: None,
             reactions: None,
+            stakes: None,
         })
         .collect();
     let b = json!({ "linescore": { "segments": ["1","2","3","4"], "away": quarters(sa), "home": quarters(sh),

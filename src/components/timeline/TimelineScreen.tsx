@@ -31,6 +31,7 @@ import { followsGame, inScope } from './timelineScope'
 import { usePastDay } from './usePastDay'
 import { useTimelineScope } from './useTimelineScope'
 import { useWideTimeline } from './useWideTimeline'
+import { useTimelineKeys } from './useTimelineKeys'
 import {
   FeedFilter,
   HeroLead,
@@ -59,12 +60,7 @@ import { rowItemName } from '@/components/brand/RowItemMark'
 import { useSwipe } from '@/components/layout/useSwipe'
 import { MatchupDetail } from '@/components/fantasy/FantasyParts'
 import { StakesProvider } from '@/components/chat/StakeTags'
-import {
-  affectsViewer,
-  boardOrder,
-  gameStakes,
-  stakeIndex,
-} from '@/lib/timeline/stakes'
+import { boardOrder } from '@/lib/timeline/stakes'
 import { ReactionsProvider } from '@/components/chat/Reactions'
 import { takePlayOpened } from '@/lib/timeline/playSheet'
 import { useLiveGame } from '@/lib/games/useLiveGame'
@@ -75,6 +71,7 @@ import { useLiveTimeline } from '@/lib/timeline/useLiveTimeline'
 import { useToday } from '@/lib/timeline/useToday'
 import { useReadMarkerWriter, useViewer } from '@/lib/viewer/useViewer'
 import { viewerQuery } from '@/lib/viewer/queries'
+import { useFocusReturn } from '@/components/keys/Keyboard'
 import { cn } from '@/lib/utils'
 
 export function TimelineScreen({
@@ -187,15 +184,13 @@ function Timeline({
   // Viewer sees every League (the default Follows), off for their own Follows.
   const [highlights, setHighlights] = useState(() => !followed?.length)
   const timeline = useLiveTimeline(feed, sportsDay, today)
-  // What the Viewer has riding on the plays: their Starters (and their
-  // opponents'), and their open Predictions' Players and Games.
-  const stakes = useMemo(
-    () => stakeIndex(s.fantasyLeagues, s.openPredictions),
-    [s.fantasyLeagues, s.openPredictions],
-  )
+  // ── Data from the server: a Scope with nothing behind it yet (the
+  // Timeline offers to set it up), and the Viewer's Stakes, which it tags
+  // each play and Game with (docs/adr/0013).
+  const setup = timeline.setup
+  const hasStakes = timeline.hasStakes
   // "Affects me": only the plays that move one of those stakes.
   const [mine, setMine] = useState(false)
-  const hasStakes = stakes.starters.size > 0 || stakes.legs.size > 0
   // While a day loads, keep the previous one on screen, dimmed.
   const dimmed = timeline.loading && timeline.previousItems.length > 0
   // Beside the wide feed a Game opens in its own pane; on phones it takes
@@ -324,7 +319,7 @@ function Timeline({
     const source = dimmed ? timeline.previousItems : timeline.items
     const shown = highlights ? onlyHighlights(source) : source
     return mine && hasStakes
-      ? shown.filter((i) => affectsViewer(i, stakes))
+      ? shown.filter((i) => i.stakes?.affectsMe === true)
       : shown
   }, [
     timeline.items,
@@ -333,7 +328,6 @@ function Timeline({
     highlights,
     mine,
     hasStakes,
-    stakes,
   ])
   // Until the Game's full history loads, filter what is here.
   const gameItems = useMemo(() => {
@@ -485,18 +479,14 @@ function Timeline({
   }
   // What the Timeline shows is picked from the home board (LiveBoard)
   // over the feed, narrowed or not, at every width: the one place.
-  const home = !s.setup
+  const home = !setup
   // "Affects me" is the whole Scope's: narrowed, every play.
   const filterable = home && currentPage === 'all'
   useEffect(() => {
     if (!filterable) setMine(false)
   }, [filterable])
   const [boardLayout, setBoardLayout] = useBoardLayout()
-  const staked = useCallback(
-    (g: GameSummary) =>
-      gameStakes(g, stakes, (x) => followsGame(x, s.viewerFollows)),
-    [stakes, s.viewerFollows],
-  )
+  const staked = useCallback((g: GameSummary) => g.stakes ?? [], [])
   const boardGames = useMemo(
     () => boardOrder(pagerGames, (g) => staked(g).length > 0),
     [pagerGames, staked],
@@ -588,6 +578,7 @@ function Timeline({
         onPortfolio={() => setPortfolioOpen(true)}
         display={display}
         boardRef={setBoard}
+        games={timeline.games}
       />
       {narrowedTo && narrowedTo.kind !== 'all' ? (
         <NarrowedBar
@@ -615,6 +606,34 @@ function Timeline({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [paneOpen, wide, showDetail])
+
+  // A pane closing hands the keyboard back to the tile or play that opened it.
+  useFocusReturn(paneOpen && wide)
+  useTimelineKeys({
+    scope,
+    lastLeague,
+    goToScope,
+    boardPages,
+    currentPage,
+    narrowed: Boolean(narrowedTo),
+    // Narrowing from the keyboard never toggles it off, as a second tap does.
+    narrow: (page) =>
+      wide && page.kind !== 'game'
+        ? selectWide(page.kind, page.id)
+        : pickPage(page),
+    clear: () => pickPage({ kind: 'all' }),
+    paneOpen: paneOpen && wide,
+    closePane: () => showDetail(null),
+    gameId,
+    games: timeline.games,
+    items: timeline.items,
+    predictions: s.openPredictions,
+    leagues: s.fantasyLeagues,
+    rowItems: s.rowItems,
+    openPrediction: (id) =>
+      wide ? selectWide('prediction', id) : openPrediction(id),
+    openMatchup: (id) => (wide ? selectWide('matchup', id) : openMatchup(id)),
+  })
 
   const feedFooter = (
     <FeedFooter
@@ -675,7 +694,7 @@ function Timeline({
       />
 
       {/* Tags each play with what it did for the Viewer's stakes. */}
-      <StakesProvider index={stakes}>
+      <StakesProvider>
         {showScope && (
           // The Scope's feed, unfiltered. With a Game open it shows only
           // beside it, from `lg` (CSS, so the server render is right too).
@@ -690,10 +709,10 @@ function Timeline({
             />
             {/* A Viewer with no Follows: pick Leagues, then Teams, once. */}
             {viewer && !gameId && <FirstRunFollows />}
-            {s.setup ? (
+            {setup ? (
               // The picker above already asks a new Viewer to follow.
-              (s.setup !== 'following' || data?.firstRunDone !== false) && (
-                <ScopePrompt setup={s.setup} />
+              (setup !== 'following' || data?.firstRunDone !== false) && (
+                <ScopePrompt setup={setup} />
               )
             ) : (
               <>
@@ -755,7 +774,7 @@ function Timeline({
             }
           />
         ) : (
-          wide && <PanePlaceholder scope={s.setup ? null : scope} />
+          wide && <PanePlaceholder scope={setup ? null : scope} />
         )}
       </StakesProvider>
 

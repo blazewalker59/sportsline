@@ -111,22 +111,28 @@ describe.skipIf(!isBun)('timeline server functions', () => {
   })
 
   it('reads a Timeline for hundreds of followed Teams', async () => {
-    const follows = [
-      ...Array.from({ length: 400 }, (_, i) => `team:tm_x${i}`),
-      'team:tm_b',
-    ].join(',')
+    const s = state.sqlite!
+    s.run(
+      "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','Viewer','v@example.com',1,0,0)",
+    )
+    const teams = [...Array.from({ length: 400 }, (_, i) => `tm_x${i}`), 'tm_b']
+    s.run(
+      `INSERT INTO follows (viewer_id, kind, target, created_at) VALUES ${teams
+        .map((t) => `('u1','team','${t}','2026-10-01T00:00:00Z')`)
+        .join(',')}`,
+    )
     const page = await call<TimelinePage>('getTimeline', {
       sportsDay: DAY,
-      follows,
+      scope: 'following',
       includeRoutine: true,
     })
     expect(page.items.map((i) => i.id)).toEqual(['it_1'])
   })
 
-  it('reads nothing for Follows that cover nothing', async () => {
+  it('reads nothing for a Scope that covers nothing', async () => {
     const page = await call<TimelinePage>('getTimeline', {
       sportsDay: DAY,
-      follows: 'junk',
+      scope: 'prediction:pr_none',
     })
     expect(page.items).toEqual([])
   })
