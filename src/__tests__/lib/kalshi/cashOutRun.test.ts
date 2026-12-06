@@ -248,7 +248,7 @@ describe.skipIf(!isBun)('cash out', () => {
           { predictionId: 'p1', id: id(1), count: 120, limitCents: 50 },
           NOW,
         ),
-      ).rejects.toThrow('price has moved')
+      ).rejects.toThrow('price moved before it sold')
       expect(state.placed).toHaveLength(0)
     })
 

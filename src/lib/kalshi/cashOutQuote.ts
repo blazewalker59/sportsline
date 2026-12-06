@@ -32,6 +32,7 @@ import type { Device } from '@/lib/agents/tokens'
 import { dbFromD1 } from '@/lib/db'
 import { cashOutQuotes, cashOuts } from '@/lib/db/schema'
 import { PriceConflict, UserError } from '@/lib/userError'
+import { pluralize } from '@/lib/plural'
 
 type Env = Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>
 
@@ -107,7 +108,9 @@ export async function quoteCashOut(
     }
   }
   if (!validCount(count, preview.held)) {
-    throw new UserError(`You can sell up to ${preview.held} contracts.`)
+    throw new UserError(
+      `You can sell up to ${pluralize(preview.held, 'contract')}.`,
+    )
   }
   const single = preview.single
   if (!single?.open) {

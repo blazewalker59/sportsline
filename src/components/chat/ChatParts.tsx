@@ -21,6 +21,7 @@ import { gameSearch, useVtName } from '@/lib/timeline/gameLink'
 import { markPlayOpened } from '@/lib/timeline/playSheet'
 import { scoringSummary } from '@/lib/timeline/sides'
 import { cn } from '@/lib/utils'
+import { pluralize } from '@/lib/plural'
 
 export type Align = 'left' | 'right'
 
@@ -330,7 +331,7 @@ function FoldBubble({
       style={tintStyle(actingTeam(items[0]).colors)}
     >
       <span className="shrink-0 font-label text-3xs font-bold text-foreground uppercase">
-        +{items.length} plays
+        +{pluralize(items.length, 'play')}
       </span>
       <span className="truncate">
         {segmentDescription(
