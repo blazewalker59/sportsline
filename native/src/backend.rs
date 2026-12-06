@@ -31,9 +31,16 @@ pub enum Request {
     Boot,
     /// A Scope's first page (switching tabs; `/live` follows it).
     Timeline(TimelineQuery),
+    /// The next older page (of `day`; None: today's).
     Older {
         query: TimelineQuery,
         before: String,
+        day: Option<String>,
+    },
+    /// A past Sports Day: the Scope's first page and the day's Games.
+    Day {
+        query: TimelineQuery,
+        day: String,
     },
     /// The tabs again (after the League order changed).
     Scopes,
@@ -130,12 +137,21 @@ pub enum Response {
     Booted(Result<Boot>),
     Page(TimelineQuery, Result<TimelinePage>),
     Scopes(Result<TimelineScopes>),
-    Older(Result<TimelinePage>),
+    /// An older page, for the Scope it was asked for.
+    Older(TimelineQuery, Result<TimelinePage>),
+    /// A past Sports Day's first page and Games, for the Scope and day asked for.
+    Day {
+        query: TimelineQuery,
+        day: String,
+        result: Result<(TimelinePage, Vec<GameSummary>)>,
+    },
     Game(String, Result<GameDetail>),
     Predictions(Result<(Predictions, PredictionRecord)>),
     Fantasy(Result<Fantasy>),
     League(String, Result<FantasyLeaguePage>),
     Live(Vec<TimelineEvent>),
+    /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
+    GameLive(String, Vec<TimelineEvent>),
     /// After a reconnect: the first page and the Games again, merged by id.
     GapFilled(TimelinePage, Vec<GameSummary>),
     Conn(Conn),
@@ -261,7 +277,14 @@ fn fetch(client: &Client, req: Request) -> Response {
             Response::Page(query, r)
         }
         Request::Scopes => Response::Scopes(client.timeline_scopes()),
-        Request::Older { query, before } => Response::Older(client.timeline(&query, Some(&before))),
+        Request::Older { query, before, day } => {
+            let r = client.timeline_on(&query, Some(&before), day.as_deref());
+            Response::Older(query, r)
+        }
+        Request::Day { query, day } => {
+            let result = client.timeline_on(&query, None, Some(&day)).and_then(|page| Ok((page, client.games_on(Some(&day))?)));
+            Response::Day { query, day, result }
+        }
         Request::Game(id) => {
             let r = client.game(&id);
             Response::Game(id, r)
@@ -318,6 +341,8 @@ pub struct Session {
     id: u64,
     inbox: Mutex<Sender<Request>>,
     client: Client,
+    /// The Game in the pane, which its own `/live?game=` socket follows.
+    game: live::GameTarget,
 }
 
 /// What a session's `/live` follows: the Scope shown, and the Follows it resolved to. The
@@ -339,14 +364,25 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
     let session_client = client.clone();
     let target: Target = Arc::new(Mutex::new(live::Target::default()));
     let worker_target = target.clone();
+    let game: live::GameTarget = Arc::new(Mutex::new(None));
+    let (game_client, game_target) = (client.clone(), game.clone());
+    if let Err(e) =
+        std::thread::Builder::new().name("sportsline-live-game".into()).spawn(move || live::run_game(id, game_client, game_target))
+    {
+        log::warn("backend", format!("couldn't start the Game socket: {e}"));
+    }
     let spawned = std::thread::Builder::new().name("sportsline-worker".into()).spawn(move || {
         while let Ok(req) = rx.recv() {
             if !is_current(id) {
                 break;
             }
             let r = fetch(&worker, req);
-            // A new Scope's page: `/live` moves to its Follows.
-            if let Response::Page(q, Ok(page)) = &r
+            // A new Scope's page (today's, or a past day's): `/live` moves to its Follows.
+            let page = match &r {
+                Response::Page(q, Ok(page)) | Response::Day { query: q, result: Ok((page, _)), .. } => Some((q, page)),
+                _ => None,
+            };
+            if let Some((q, page)) = page
                 && let Ok(mut t) = worker_target.lock()
             {
                 *t = live::Target { query: Some(q.clone()), follows: live_follows(q, page) };
@@ -374,7 +410,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
     if let Err(e) = booting {
         log::warn("backend", format!("couldn't start loading: {e}"));
     }
-    Session { id, inbox: Mutex::new(tx), client: session_client }
+    Session { id, inbox: Mutex::new(tx), client: session_client, game }
 }
 
 pub enum Backend {
@@ -390,6 +426,15 @@ impl Backend {
     /// (virtual time, so it loads before the first frame).
     pub fn for_client(client: Client, booted: Option<Boot>) -> Backend {
         if rune::is_headless() { Backend::Inline(client) } else { Backend::Threaded(start(client, booted)) }
+    }
+
+    /// Follow `game` (the one open in the pane) on its own socket; None stops.
+    pub fn watch_game(&self, game: Option<String>) {
+        if let Backend::Threaded(s) = self
+            && let Ok(mut g) = s.game.lock()
+        {
+            *g = game;
+        }
     }
 
     pub fn client(&self) -> Option<&Client> {
@@ -420,8 +465,10 @@ impl Backend {
                 };
                 std::iter::once(r).chain(conn.map(Response::Conn)).collect()
             }
-            // Actions on their own thread: a retrying POST never holds up reads.
-            Backend::Threaded(s) if matches!(req, Request::Act(_)) => {
+            // Actions on their own thread: a retrying POST never holds up reads. So are the
+            // account reads (Kalshi, ESPN, Sleeper behind them can be slow): a Scope's page never
+            // waits behind them.
+            Backend::Threaded(s) if matches!(req, Request::Act(_) | Request::Predictions | Request::Fantasy | Request::League(_)) => {
                 let (id, client) = (s.id, s.client.clone());
                 let spawned = std::thread::Builder::new().name("sportsline-action".into()).spawn(move || deliver(id, fetch(&client, req)));
                 if let Err(e) = spawned {

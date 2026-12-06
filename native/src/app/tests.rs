@@ -103,7 +103,8 @@ fn an_older_page_merges_and_moves_the_cursor() {
         scope: None,
         setup: None,
     };
-    s.apply(Response::Older(Ok(page)));
+    let q = s.query.clone().expect("a Scope");
+    s.apply(Response::Older(q, Ok(page)));
     assert!(!s.loading_older);
     assert_eq!(s.tl.next_before, None);
     assert_eq!(ids(&s).last().map(String::as_str), Some("older-1"));
@@ -113,7 +114,9 @@ fn an_older_page_merges_and_moves_the_cursor() {
 fn a_failed_page_says_why_in_words() {
     let mut s = demo();
     s.loading_older = true;
-    s.apply(Response::Older(Err(api_error(429))));
+    let q = s.query.clone().expect("a Scope");
+    s.apply(Response::Older(q, Err(api_error(429))));
+    assert!(s.view.older_failed, "the end of the feed offers to try again");
     assert!(!s.loading_older);
     assert_eq!(s.error.as_deref(), Some("Too many requests just now. Try again in a minute."));
 }
@@ -442,4 +445,145 @@ fn an_older_server_offers_all_and_leagues_by_follows() {
     assert!(s.notice.is_some());
     s.select_scope("league:nfl");
     assert_eq!(s.query, Some(crate::api::TimelineQuery::Follows("league:nfl".into())));
+}
+
+// ---------------------------------------------------------------- The Timeline's view (WS3)
+
+fn page_for(s: &State, day: &str, items: Vec<TimelineItem>) -> TimelinePage {
+    let _ = s;
+    TimelinePage { sports_day: day.into(), items, next_before: None, follows: String::new(), scope: Some("all".into()), setup: None }
+}
+
+#[test]
+fn a_past_day_shows_its_own_page_and_games_and_today_comes_back() {
+    let mut s = demo();
+    let today = s.view.today.clone();
+    assert_eq!(today, demo::SPORTS_DAY);
+    let day = crate::timeline::shift_day(&today, -2).expect("a day");
+    s.select_day(Some(day.clone()));
+    assert_eq!(s.view.day.as_deref(), Some(day.as_str()));
+    assert_eq!(s.tl.sports_day, day);
+    assert!(s.tl.games.values().all(|g| g.status == "final"), "the demo's past day is over");
+    assert!(!s.tl.items.is_empty() && s.tl.items.values().all(|i| i.sports_day == day));
+    // Live events for today don't land in a past day.
+    let mut live = demo::items()[0].clone();
+    live.id = "today-live".into();
+    s.apply_events(vec![upsert(live)]);
+    assert!(!s.tl.items.contains_key("today-live"));
+    // A Scope switch keeps the day.
+    s.select_scope("league:nhl");
+    assert_eq!(s.tl.sports_day, day);
+    s.select_day(None);
+    assert!(s.view.is_today());
+    assert_eq!(s.tl.sports_day, today);
+    assert!(s.tl.games.values().any(|g| g.status == "live"), "today's Games again");
+}
+
+#[test]
+fn a_page_for_another_day_or_scope_is_dropped() {
+    let mut s = demo();
+    let q = s.query.clone().expect("a Scope");
+    let other_day = crate::timeline::shift_day(&s.view.today, -5).expect("a day");
+    let n = s.tl.items.len();
+    let stale = Response::Day { query: q.clone(), day: other_day.clone(), result: Ok((page_for(&s, &other_day, vec![]), vec![])) };
+    assert!(!s.apply(stale), "not the day shown");
+    let other = crate::api::TimelineQuery::Scope("league:mlb".into());
+    assert!(!s.apply(Response::Older(other, Ok(page_for(&s, demo::SPORTS_DAY, vec![])))), "another Scope's older page");
+    assert_eq!(s.tl.items.len(), n);
+    // Today's first page while a past day shows is another day's too.
+    s.select_day(Some(other_day));
+    assert!(!s.apply(Response::Page(q, Ok(page_for(&s, demo::SPORTS_DAY, demo::items())))));
+}
+
+#[test]
+fn the_open_games_socket_feeds_its_pane_not_the_feed() {
+    let mut s = demo();
+    s.view.highlights = false;
+    let game = s.tl.ordered_games()[0].id.clone();
+    s.select(Some(game.clone()));
+    let mut it = demo::items().into_iter().find(|i| i.game_id == game).expect("a Play in it");
+    it.id = "only-on-the-game-socket".into();
+    let mut g = s.tl.games[&game].clone();
+    g.score.home += 3.0;
+    assert!(s.apply(Response::GameLive(game.clone(), vec![upsert(it), TimelineEvent::Game { game: Box::new(g.clone()) }])));
+    let Some(Detail { load: Load::Ready(d), .. }) = &s.detail else { panic!("detail loaded") };
+    assert!(d.items.iter().any(|i| i.id == "only-on-the-game-socket"), "the pane has every event of its Game");
+    assert!(!s.tl.items.contains_key("only-on-the-game-socket"), "the Scope's feed keeps to its Scope");
+    assert_eq!(s.tl.games[&game].score.home, g.score.home, "the board's score moves");
+    assert!(!s.apply(Response::GameLive("gm_closed".into(), vec![])), "a Game no longer open");
+}
+
+#[test]
+fn after_a_night_asleep_today_moves_on() {
+    let mut s = demo();
+    let tomorrow = crate::timeline::shift_day(&s.view.today, 1).expect("a day");
+    let mut it = demo::items()[0].clone();
+    it.sports_day = tomorrow.clone();
+    s.apply(Response::GapFilled(page_for(&s, &tomorrow, vec![it]), vec![]));
+    assert_eq!(s.view.today, tomorrow);
+    assert_eq!(s.tl.sports_day, tomorrow);
+    assert_eq!(s.tl.items.len(), 1);
+}
+
+#[test]
+fn highlights_affects_me_and_narrowing_filter_what_shows() {
+    let mut s = demo();
+    s.view.highlights = false;
+    let all = s.shown().len();
+    s.view.highlights = true;
+    assert!(s.shown().len() < all);
+    assert!(s.shown().iter().all(|i| crate::timeline::is_highlight(i)));
+    s.view.highlights = false;
+    s.view.mine = true;
+    let ix = s.stakes();
+    assert!(ix.any(), "the demo's Matchup and Predictions load at boot");
+    assert!(!s.shown().is_empty() && s.shown().iter().all(|i| crate::stakes::affects_viewer(i, &ix)));
+    s.view.mine = false;
+    s.select_scope("predictions");
+    s.narrow(Some(crate::timeline::Narrow::Prediction("pr_2".into())));
+    assert!(s.shown().iter().all(|i| i.players.iter().any(|p| p.id == "pl_matthews")), "only the Leg's Player");
+    // Esc widens it again; a Scope switch drops it.
+    assert!(s.dismiss());
+    assert_eq!(s.view.narrow, None);
+    s.narrow(Some(crate::timeline::Narrow::Prediction("pr_2".into())));
+    s.select_scope("all");
+    assert_eq!(s.view.narrow, None);
+}
+
+#[test]
+fn a_swipe_steps_through_the_scopes_but_not_with_a_game_open() {
+    let mut s = demo();
+    assert!(s.swipe(rune::PointerButton::Forward));
+    assert_eq!(s.scope, "predictions");
+    assert!(s.swipe(rune::PointerButton::Back));
+    assert_eq!(s.scope, "all");
+    s.select(Some(s.tl.ordered_games()[0].id.clone()));
+    assert!(!s.swipe(rune::PointerButton::Back), "a Game open is a drill-in, not a view");
+    assert_eq!(s.scope, "all");
+}
+
+#[test]
+fn catch_up_shows_until_dismissed_for_its_read_marker() {
+    let mut s = demo();
+    assert!(s.catch_up().is_none(), "no Read Marker yet: nothing to catch up on");
+    s.view.catchup_since = Some("2000-01-01T00:00:00.000Z".into());
+    let c = s.catch_up().expect("a Catch-up");
+    assert!(c.key_plays.len() > 1);
+    s.open_catch_up();
+    assert!(s.view.catchup_open);
+    assert!(s.dismiss(), "Esc closes it");
+    assert!(!s.view.catchup_open);
+    s.dismiss_catch_up();
+    assert!(s.catch_up().is_none());
+    s.view.catchup_since = Some("2000-01-02T00:00:00.000Z".into());
+    assert!(s.catch_up().is_some(), "a newer Read Marker: a new Catch-up");
+}
+
+#[test]
+fn stakes_data_loads_at_boot_and_the_tabs_still_load_what_they_need() {
+    let mut s = demo();
+    assert!(matches!(s.preds, Load::Ready(_)) && matches!(s.fantasy, Load::Ready(_)), "Stakes read them");
+    assert!(matches!(s.trades, Load::Idle));
+    s.go(Tab::Predictions);
+    assert!(!matches!(s.trades, Load::Idle), "the trades still load on the tab");
 }

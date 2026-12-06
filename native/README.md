@@ -35,6 +35,41 @@ Follows yet, no Kalshi or Fantasy link) says so and points to the web app. Again
 before Scopes (it answers `scope=` with 400), the app falls back to All and the League row by
 `follows=` (`src/api/legacy.rs`).
 
+The Timeline also has:
+- a Sports Day picker (the last 30 days)
+- Highlights, and "Affects me" (the Plays that move a Starter or a Leg)
+- narrowing to one Prediction or Matchup
+- Catch-up since the Read Marker
+- Stakes tags on Plays (★ your Starter, the Leg and its count) and marks on Games
+- the board as a grid or a row (saved in `~/Library/Application Support/Sportsline/prefs.json`)
+- older pages as it scrolls
+
+The open Game has its own `/live?game=` socket. Sockets reconnect at once when the Mac wakes, the
+network changes, or a ping goes unanswered.
+
+Keyboard (native-keyboard-spec.md): every control is a labelled Tab stop with a keyboard-only
+ring, each row is one roving group, and the Plays are a list. Timeline keys:
+
+| Keys | Action |
+|---|---|
+| J / K | Next / previous Play |
+| ⌥↓ / ⌥↑ | Next / previous Game's Plays |
+| ⌘↑ / ⌘↓ | First / last Play |
+| Return or → | Open the Game |
+| ← | Close the Game |
+| N | Go to "New since you looked" |
+| [ ] or ⌃Tab / ⌃⇧Tab | Previous / next Scope |
+| H | Highlights |
+| M | Affects me |
+| D | Sports Day picker (← → move through the days) |
+| T | Today |
+| E | React |
+| F | Follow |
+| G | Board as grid or row |
+
+Two-finger swipes also step through the Scopes. The full list is `app::timeline::COMMANDS`: id,
+name, suggested keys and handler, for the app keymap to bind.
+
 ## Actions
 
 What the web app does, from the Mac (docs/api-v1.md "Actions", docs/adr/0013 "Actions from
@@ -142,7 +177,7 @@ SPORTSLINE_AUTOSIGNIN=1 SPORTSLINE_OPENER=$PWD/scripts/local-connect.sh cargo ru
 
 Debug builds take Rune's headless flags. Without `SPORTSLINE_TOKEN` they run the demo; with it,
 that server (loading synchronously, as headless time is virtual). Scenes (`--list-scenes`):
-`default`, `dark`, `light`, `nhl`, `following`, `scope-fantasy`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
+`default`, `dark`, `light`, `nhl`, `following`, `scope-fantasy`, `board-row`, `all-plays`, `day-picker`, `past-day`, `predictions-narrow`, `affects-me`, `catch-up`, `catch-up-pane`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
 frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live` frame),
 `reconnecting`, `ticking`, `predictions`, `predictions-dark`, `predictions-pane`,
 `predictions-pane-combo`, `predictions-pane-dark`, `fantasy`, `fantasy-pane`, `fantasy-league`,
@@ -219,8 +254,8 @@ Not production-ready yet, and not fixed in this round:
   protection keychain with an access group) removes this. Not exercised end to end here, to
   avoid Keychain prompts on the build machine.
 - **Notifications**: none yet.
-- **Timeline**: no Highlights filter, Catch-up or Sports Day picker; no narrowing to one
-  Prediction or Matchup.
+- **Past days**: a Sports Day the server never loaded comes back empty (the web asks the
+  server to backfill it; `/api/v1` has no way to yet).
 - **Older servers**: against a server from before Scopes (production until the next deploy),
   the Timeline offers All and the League row only, asked for by `follows=` (`src/api/legacy.rs`,
   to delete once every server has Scopes).

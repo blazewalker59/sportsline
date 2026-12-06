@@ -1,9 +1,14 @@
 //! The `/live` WebSocket (docs/api-v1.md, "Live"): frames of TimelineEvents, a `ping` every
 //! 25s, jittered backoff on any close, and a refetch of the gap after every reconnect (the Hub
-//! never replays). Runs on its own thread; everything it learns goes to the UI as a `Response`.
+//! never replays). A dead socket is noticed by an unanswered ping, a wake (`nudge`, or the clocks
+//! disagreeing) or a network change, and replaced at once. A second socket follows the Game open
+//! in the pane (`/live?game=`). Each runs on its own thread; everything they learn goes to the
+//! UI as a `Response`.
 
 use std::net::TcpStream;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use tungstenite::client::IntoClientRequest;
@@ -13,7 +18,7 @@ use tungstenite::{Message, WebSocket};
 
 use crate::api::{Client, TimelineEvent};
 use crate::backend::{self, Response};
-use crate::log;
+use crate::{log, net};
 
 pub const PING_EVERY: Duration = Duration::from_secs(25);
 const MAX_BACKOFF_MS: u64 = 30_000;
@@ -55,9 +60,19 @@ fn jitter() -> f64 {
 
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
-/// Open `/live` with the token on the upgrade request.
+/// Open `/live?follows=` with the token on the upgrade request.
 pub fn connect(client: &Client, follows: &str) -> Result<Ws, String> {
-    let mut req = client.live_url(follows).into_client_request().map_err(|e| e.to_string())?;
+    connect_url(client, &client.live_url(follows))
+}
+
+/// Open `/live?game=` for one Game.
+pub fn connect_game(client: &Client, game_id: &str) -> Result<Ws, String> {
+    connect_url(client, &client.live_game_url(game_id))
+}
+
+/// Open a `/live` URL with the token on the upgrade request.
+fn connect_url(client: &Client, url: &str) -> Result<Ws, String> {
+    let mut req = url.into_client_request().map_err(|e| e.to_string())?;
     let auth = HeaderValue::from_str(&format!("Bearer {}", client.token()))
         .map_err(|_| "the saved token has characters a header can't carry".to_string())?;
     req.headers_mut().insert("Authorization", auth);
@@ -85,16 +100,18 @@ pub fn parse_frame(text: &str) -> Vec<TimelineEvent> {
 
 enum Read {
     Frame(Vec<TimelineEvent>),
+    /// A pong or a control frame: the server is there.
+    Heard,
     Idle,
     Closed(String),
 }
 
 fn read(ws: &mut Ws) -> Read {
     match ws.read() {
-        Ok(Message::Text(t)) if t.as_str() == "pong" => Read::Idle,
+        Ok(Message::Text(t)) if t.as_str() == "pong" => Read::Heard,
         Ok(Message::Text(t)) => Read::Frame(parse_frame(t.as_str())),
         Ok(Message::Close(c)) => Read::Closed(format!("closed {c:?}")),
-        Ok(_) => Read::Idle,
+        Ok(_) => Read::Heard,
         Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Read::Idle,
         Err(e) => Read::Closed(log::redact(&e.to_string())),
     }
@@ -104,10 +121,148 @@ fn current(target: &backend::Target) -> Target {
     target.lock().map(|t| t.clone()).unwrap_or_default()
 }
 
+// ---------------------------------------------------------------- Waking and the network
+
+/// Bumped when the Mac wakes (`on_power`): every socket reconnects now, without backoff.
+static NUDGE: AtomicU64 = AtomicU64::new(0);
+
+/// Ask every `/live` socket to reconnect now (the Mac woke; a sleeping socket is a dead one).
+pub fn nudge() {
+    NUDGE.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How often the network's fingerprint is read.
+const NET_EVERY: Duration = Duration::from_secs(2);
+/// No word from the server this long after a ping: the socket is dead (a half-open TCP
+/// connection after a network change never errors by itself).
+const SILENT_FOR: Duration = Duration::from_secs(40);
+
+/// Did the Mac sleep between two looks? `Instant` stops while asleep and the wall clock doesn't,
+/// so a gap between them that `step` can't explain is time spent asleep.
+pub fn slept(mono: Duration, wall: Duration) -> bool {
+    wall > mono + Duration::from_secs(10)
+}
+
+/// What makes a socket stale apart from its own errors: a wake, a sleep seen in the clocks, a
+/// new network.
+struct Watch {
+    nudge: u64,
+    net: u64,
+    net_at: Instant,
+    mono: Instant,
+    wall: SystemTime,
+}
+
+impl Watch {
+    fn new() -> Self {
+        Watch {
+            nudge: NUDGE.load(Ordering::SeqCst),
+            net: net::fingerprint(),
+            net_at: Instant::now(),
+            mono: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    /// Why to reconnect now, if anything changed since the last look.
+    fn changed(&mut self) -> Option<&'static str> {
+        let (mono, wall) = (self.mono.elapsed(), self.wall.elapsed().unwrap_or_default());
+        self.mono = Instant::now();
+        self.wall = SystemTime::now();
+        if NUDGE.load(Ordering::SeqCst) != self.nudge {
+            self.nudge = NUDGE.load(Ordering::SeqCst);
+            return Some("the Mac woke");
+        }
+        if slept(mono, wall) {
+            return Some("the Mac slept");
+        }
+        if self.net_at.elapsed() >= NET_EVERY {
+            self.net_at = Instant::now();
+            let now = net::fingerprint();
+            if now != self.net {
+                self.net = now;
+                return Some("the network changed");
+            }
+        }
+        None
+    }
+}
+
+/// Wait out a backoff in short steps, cut short when the session ends, `stop` says so, or the
+/// Mac wakes or changes network (then the retry is now). Whether it was cut short.
+fn wait(session: u64, dur: Duration, watch: &mut Watch, stop: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + dur;
+    while Instant::now() < until {
+        if !backend::is_current(session) || stop() {
+            return true;
+        }
+        if let Some(why) = watch.changed() {
+            log::info("live", format!("retrying now: {why}"));
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250).min(until.saturating_duration_since(Instant::now())));
+    }
+    false
+}
+
+/// Why a held socket ended.
+#[derive(Debug, PartialEq)]
+enum End {
+    /// The session ended: stop.
+    Session,
+    /// What it follows changed: reconnect now, nothing was missed.
+    Retarget,
+    /// The Mac woke or changed network: reconnect now, then refetch what was missed.
+    Stale(&'static str),
+    /// It closed or failed: back off, then refetch.
+    Lost(String),
+}
+
+/// Hold `ws` open: keepalive pings that must be answered, frames to `on_frame`, until something
+/// ends it.
+fn hold(ws: &mut Ws, session: u64, watch: &mut Watch, retarget: impl Fn() -> bool, on_frame: impl Fn(Vec<TimelineEvent>)) -> End {
+    let mut pinged = Instant::now();
+    let mut heard = Instant::now();
+    let end = loop {
+        if !backend::is_current(session) {
+            break End::Session;
+        }
+        if retarget() {
+            break End::Retarget;
+        }
+        if let Some(why) = watch.changed() {
+            break End::Stale(why);
+        }
+        if heard.elapsed() >= SILENT_FOR {
+            break End::Lost("no answer to the keepalive".into());
+        }
+        if pinged.elapsed() >= PING_EVERY {
+            if let Err(e) = ws.send(Message::text("ping")) {
+                break End::Lost(log::redact(&e.to_string()));
+            }
+            pinged = Instant::now();
+        }
+        match read(ws) {
+            Read::Frame(events) => {
+                heard = Instant::now();
+                if !events.is_empty() {
+                    on_frame(events);
+                }
+            }
+            Read::Heard => heard = Instant::now(),
+            Read::Idle => {}
+            Read::Closed(why) => break End::Lost(why),
+        }
+    };
+    let _ = ws.close(None);
+    end
+}
+
 /// Hold `/live` open for `session` until it ends, following `target` as the Scope changes.
 pub fn run(session: u64, client: Client, target: backend::Target) {
     let mut attempts = 0u32;
     let mut missed = false;
+    let mut watch = Watch::new();
     while backend::is_current(session) {
         let now = current(&target);
         let conn = if attempts == 0 { Conn::Connecting } else { Conn::Reconnecting(attempts) };
@@ -121,35 +276,25 @@ pub fn run(session: u64, client: Client, target: backend::Target) {
                     }
                 }
                 attempts = 0;
+                missed = false;
                 backend::deliver(session, Response::Conn(Conn::Live));
-                let mut pinged = Instant::now();
-                let why = loop {
-                    if !backend::is_current(session) {
-                        let _ = ws.close(None);
-                        return;
+                // Another Scope: reconnect to its Follows now (its page was just read).
+                let end = hold(
+                    &mut ws,
+                    session,
+                    &mut watch,
+                    || current(&target).follows != now.follows,
+                    |events| backend::deliver(session, Response::Live(events)),
+                );
+                log::info("live", format!("ended: {end:?}"));
+                match end {
+                    End::Session => return,
+                    End::Retarget => continue,
+                    End::Stale(_) => {
+                        missed = true;
+                        continue;
                     }
-                    // Another Scope: reconnect to its Follows now (its page was just read).
-                    if current(&target).follows != now.follows {
-                        let _ = ws.close(None);
-                        break "scope changed".to_string();
-                    }
-                    if pinged.elapsed() >= PING_EVERY {
-                        if let Err(e) = ws.send(Message::text("ping")) {
-                            break log::redact(&e.to_string());
-                        }
-                        pinged = Instant::now();
-                    }
-                    match read(&mut ws) {
-                        Read::Frame(events) if !events.is_empty() => backend::deliver(session, Response::Live(events)),
-                        Read::Frame(_) | Read::Idle => {}
-                        Read::Closed(why) => break why,
-                    }
-                };
-                log::info("live", format!("lost: {why}"));
-                if why == "scope changed" {
-                    attempts = 0;
-                    missed = false;
-                    continue;
+                    End::Lost(_) => {}
                 }
             }
             Err(e) => {
@@ -159,10 +304,64 @@ pub fn run(session: u64, client: Client, target: backend::Target) {
         }
         missed = true;
         attempts = attempts.saturating_add(1);
-        let wait = backoff(attempts, jitter());
+        let pause = backoff(attempts, jitter());
         backend::deliver(session, Response::Conn(Conn::Reconnecting(attempts)));
-        log::info("live", format!("retry in {wait:?}"));
-        std::thread::sleep(wait);
+        log::info("live", format!("retry in {pause:?}"));
+        wait(session, pause, &mut watch, || false);
+    }
+}
+
+/// The Game open in the pane, if any: its own `/live?game=` socket brings every event of it,
+/// whatever the Scope follows.
+pub type GameTarget = Arc<Mutex<Option<String>>>;
+
+fn current_game(game: &GameTarget) -> Option<String> {
+    game.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Hold `/live?game=` open for the Game in the pane while there is one. After a drop, the
+/// Game Detail is read again (the Hub never replays).
+pub fn run_game(session: u64, client: Client, game: GameTarget) {
+    let mut attempts = 0u32;
+    let mut missed = false;
+    let mut watch = Watch::new();
+    while backend::is_current(session) {
+        let Some(id) = current_game(&game) else {
+            attempts = 0;
+            missed = false;
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        };
+        match connect_game(&client, &id) {
+            Ok(mut ws) => {
+                if missed {
+                    let r = client.game(&id);
+                    backend::deliver(session, Response::Game(id.clone(), r));
+                }
+                attempts = 0;
+                missed = false;
+                let end = hold(
+                    &mut ws,
+                    session,
+                    &mut watch,
+                    || current_game(&game).as_ref() != Some(&id),
+                    |events| backend::deliver(session, Response::GameLive(id.clone(), events)),
+                );
+                match end {
+                    End::Session => return,
+                    End::Retarget => continue,
+                    End::Stale(_) => {
+                        missed = true;
+                        continue;
+                    }
+                    End::Lost(why) => log::info("live", format!("game socket lost: {why}")),
+                }
+            }
+            Err(e) => log::info("live", format!("game socket: {e}")),
+        }
+        missed = true;
+        attempts = attempts.saturating_add(1);
+        wait(session, backoff(attempts, jitter()), &mut watch, || current_game(&game).as_ref() != Some(&id));
     }
 }
 
@@ -205,6 +404,22 @@ mod tests {
         assert_eq!(backoff(3, 0.0), Duration::from_millis(4000));
         assert_eq!(backoff(10, 0.0), Duration::from_millis(15_000));
         assert!(backoff(40, 1.0) <= Duration::from_millis(30_000));
+    }
+
+    #[test]
+    fn a_gap_in_the_clocks_is_sleep() {
+        assert!(!slept(Duration::from_millis(500), Duration::from_millis(520)), "a normal step");
+        assert!(!slept(Duration::from_secs(25), Duration::from_secs(26)), "a slow step");
+        assert!(slept(Duration::from_millis(500), Duration::from_secs(600)), "ten minutes asleep");
+    }
+
+    #[test]
+    fn a_wake_is_seen_once() {
+        let mut w = Watch::new();
+        assert_eq!(w.changed(), None);
+        nudge();
+        assert_eq!(w.changed(), Some("the Mac woke"));
+        assert_eq!(w.changed(), None);
     }
 
     #[test]

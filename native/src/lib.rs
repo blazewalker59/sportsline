@@ -3,6 +3,7 @@
 //!
 //! - `api`: the v1 types and the HTTP client.
 //! - `timeline`: the Timeline's items and Games, merged by id (Revisions, Overturns, Removals).
+//! - `stakes`: what the Viewer has riding on a play or Game (Fantasy Starters, Prediction Legs).
 //! - `backend`, `live`: requests on a worker thread and the `/live` socket, as `Response`s.
 //! - `auth`: signing in through the browser and the Keychain.
 //! - `app`: state, actions and the reducer; `ui`: the views.
@@ -17,6 +18,8 @@ pub mod config;
 pub mod demo;
 pub mod live;
 pub mod log;
+pub mod net;
 pub mod prefs;
+pub mod stakes;
 pub mod timeline;
 pub mod ui;

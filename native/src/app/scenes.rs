@@ -21,6 +21,29 @@ pub const SCENES: &[Scene] = &[
     ("nhl", |s| s.select_scope("league:nhl")),
     ("following", |s| s.select_scope("following")),
     ("scope-fantasy", |s| s.select_scope("fantasy")),
+    // WS3: the Timeline's view.
+    ("board-row", |s| s.view.board_row = true),
+    ("all-plays", |s| s.view.highlights = false),
+    ("day-picker", |s| s.view.day_picker = true),
+    ("past-day", |s| {
+        let day = crate::timeline::shift_day(&s.view.today, -2);
+        s.select_day(day);
+    }),
+    ("predictions-narrow", |s| {
+        s.select_scope("predictions");
+        let id =
+            s.preds.ready().and_then(|(p, _)| p.predictions.iter().find(|p| p.status == "open" && p.legs.len() > 1).map(|p| p.id.clone()));
+        s.narrow(id.map(crate::timeline::Narrow::Prediction));
+    }),
+    ("affects-me", |s| {
+        s.view.highlights = false;
+        s.view.mine = true;
+    }),
+    ("catch-up", |s| catch_up_since(s, 30)),
+    ("catch-up-pane", |s| {
+        catch_up_since(s, 30);
+        s.open_catch_up();
+    }),
     ("detail", |s| {
         let id = first_game(s);
         s.select(id);
@@ -220,6 +243,13 @@ pub const SCENES: &[Scene] = &[
         s.auth = Auth::Checking;
     }),
 ];
+
+/// As if the Viewer last looked `mins` ago (the Catch-up counts from there).
+fn catch_up_since(s: &mut State, mins: i64) {
+    s.view.catchup_since = Some((chrono::Utc::now() - chrono::Duration::minutes(mins)).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string());
+    s.view.catchup_dismissed = None;
+    s.note = Some("CATCH-UP FROM 30 MIN AGO");
+}
 
 fn set_cash_phase(s: &mut State, phase: impl FnOnce(chrono::DateTime<chrono::Utc>) -> cashout::Phase) {
     if let Some(sheet) = &mut s.cash {
