@@ -169,12 +169,17 @@ fn act(a: Act) -> Response {
                         .into_iter()
                         .enumerate()
                         .map(|(i, p)| crate::api::actions::RosterPlayer {
-                            espn_id: 1000 + i as i64,
+                            // The fixture leagues keep ESPN's ids (their headshots); the mock's
+                            // are the demo's own.
+                            espn_id: if league_id.starts_with("fl_espn_") { p.espn_id.unwrap_or(1000 + i as i64) } else { 1000 + i as i64 },
                             name: p.name,
                             slot: p.slot,
                             starter: p.starter,
                             injury: p.injury,
                             team_abbrev: p.team_abbrev,
+                            source_player_id: p.source_player_id,
+                            headshot: p.headshot,
+                            team_logo: p.team_logo,
                         })
                         .collect()
                 })
@@ -337,6 +342,11 @@ pub fn logo_url(league: League, abbr: &str) -> Option<String> {
     let espn = |l: &str, a: &str| format!("https://a.espncdn.com/combiner/i?img=/i/teamlogos/{l}/500-dark/{a}.png&w=80&h=80");
     Some(match (league, abbr) {
         (League::Nba, "NYK") => espn("nba", "ny"),
+        // ESPN's own short names for these.
+        (League::Nba, "GSW") => espn("nba", "gs"),
+        (League::Nba, "UTA") => espn("nba", "utah"),
+        (League::Nba, "NOP") => espn("nba", "no"),
+        (League::Nba, "SAS") => espn("nba", "sa"),
         (League::Nba, a) => espn("nba", &a.to_lowercase()),
         (League::Nfl, a) => espn("nfl", &a.to_lowercase()),
         (League::Mlb, a) => {
@@ -405,6 +415,29 @@ pub fn image_urls() -> Vec<String> {
         out.push(crate::media::source::league_logo(l).to_string());
     }
     out.extend(entities::player_ids().iter().filter_map(|id| headshot_url(id)));
+    // The Fantasy fixture leagues: their Players' headshots (a D/ST its Team's logo) and their
+    // Games' logos, as the Matchup pane asks for them.
+    for l in crate::api::fantasy_extras::demo::fixture_leagues() {
+        let Some(m) = l.matchup else { continue };
+        let sides = [Some(m.mine), m.opponent].into_iter().flatten();
+        for p in sides.flat_map(|s| s.lineup.into_iter().chain(s.summary.unwrap_or_default())) {
+            out.extend(crate::media::source::fantasy_headshot(
+                &m.sport,
+                p.espn_id,
+                p.source_player_id.as_deref(),
+                p.headshot.as_deref(),
+                p.team_logo.as_deref(),
+            ));
+        }
+    }
+    for g in crate::api::fantasy_extras::demo::fixture_games(SPORTS_DAY) {
+        for t in [&g.away_team, &g.home_team] {
+            if let Some(u) = &t.logo_url {
+                out.extend(crate::media::source::light_logo(u));
+                out.push(u.clone());
+            }
+        }
+    }
     out.sort();
     out.dedup();
     out

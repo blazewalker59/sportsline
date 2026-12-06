@@ -14,6 +14,7 @@ use rune::{Color, El, ScrollSpec, Spring, Transition, col, el, row, text};
 
 use super::fantasy_extras as fx;
 use super::format::*;
+use super::images::{player_avatar, team_logo};
 use super::signal::*;
 use super::theme::*;
 use super::{LIST_MIN_W, PANE_W, Ui, loading_or_error};
@@ -22,6 +23,7 @@ use crate::api::League;
 use crate::api::accounts::{CategoryResult, FantasyLeague, LineupPlayer, Matchup};
 use crate::app::fantasy_extras::LeagueExtras;
 use crate::app::{Load, State};
+use crate::media::source::fantasy_headshot;
 
 /// The Matchup pane's width beside a list when there's room for it (the web sheet's measure,
 /// less its padding); else `PANE_W`.
@@ -140,13 +142,33 @@ pub fn player_figure(p: &LineupPlayer) -> String {
     }
 }
 
-fn sport_league(sport: &str) -> Option<League> {
+pub fn sport_league(sport: &str) -> Option<League> {
     match sport {
         "football" => Some(League::Nfl),
         "basketball" => Some(League::Nba),
         "baseball" => Some(League::Mlb),
         _ => None,
     }
+}
+
+/// A Lineup Player's avatar (the web's PlayerAvatar with `headshotOf`): their headshot (a
+/// D/ST's team logo), else their initials in the same circle.
+pub fn lineup_avatar(sport: &str, p: &LineupPlayer, size: f32, k: Sig) -> El {
+    let url = fantasy_headshot(sport, p.espn_id, p.source_player_id.as_deref(), p.headshot.as_deref(), p.team_logo.as_deref());
+    player_avatar(&p.name, url.as_deref(), None, size, k)
+}
+
+/// A Fantasy Player's Team as the avatar's badge wants it: its abbreviation and logo.
+pub fn badge_team(abbrev: Option<&str>, logo: Option<&str>) -> Option<crate::api::TeamRef> {
+    Some(crate::api::TeamRef {
+        id: String::new(),
+        abbreviation: abbrev?.to_string(),
+        logo_url: logo.map(str::to_string),
+        colors: None,
+        rank: None,
+        conference: None,
+        name: None,
+    })
 }
 
 /// A Lineup Player's Game today, and how it stands (gameState.ts).
@@ -658,7 +680,7 @@ fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
     let (our_score, their_score) = if g.home { (game.score.home, game.score.away) } else { (game.score.away, game.score.home) };
     let started = !g.upcoming;
     let strip = rune::tok::TextStyle::new(11.0, 600.0).features("\"tnum\"");
-    let mut left = row().gap(4.0).center_y().w(0.0).grow(1.0).min_w(0.0).child(team_pip(Some(team_color(ours)), 8.0, k)).child(
+    let mut left = row().gap(4.0).center_y().w(0.0).grow(1.0).min_w(0.0).child(team_logo(ours, 13.0)).child(
         text(p.team_abbrev.clone().unwrap_or_else(|| ours.abbreviation.clone())).font(strip).color(k.fg).truncate().shrink().min_w(0.0),
     );
     let mut right = row().gap(4.0).center_y().w(0.0).grow(1.0).min_w(0.0).justify_end();
@@ -666,11 +688,9 @@ fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
         left = left.child(text(num(our_score)).font(strip).color(k.fg));
         right = right.child(text(num(their_score)).font(strip).color(k.fg));
     }
-    right = right.child(text(theirs.abbreviation.clone()).font(strip).color(k.fg).truncate().shrink().min_w(0.0)).child(team_pip(
-        Some(team_color(theirs)),
-        8.0,
-        k,
-    ));
+    right = right
+        .child(text(theirs.abbreviation.clone()).font(strip).color(k.fg).truncate().shrink().min_w(0.0))
+        .child(team_logo(theirs, 13.0));
     let mid = if started {
         "-"
     } else if g.home {
@@ -757,7 +777,7 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     {
         fig = fig.child(text(pts(Some(pr))).font(rune::tok::TextStyle::new(11.0, 400.0).features("\"tnum\"")).color(k.muted));
     }
-    let avatar = avatar(&p.name, 22.0, k);
+    let avatar = lineup_avatar(r.sport, p, 22.0, k);
     let top = if right {
         row().w_full().gap(4.0).items_start().child(fig).child(who).child(avatar)
     } else {
@@ -1190,7 +1210,7 @@ fn box_score(
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
             .opacity(if idle { 0.5 } else { 1.0 })
-            .child(avatar(&p.name, 24.0, k))
+            .child(lineup_avatar(r.sport, p, 24.0, k))
             .child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name_line).child(meta_line.clip_rounded(0.0)));
         let mut cells = row().h(ROW_H).border_sides([0.0, 0.0, 1.0, 0.0], k.border).opacity(if idle { 0.5 } else { 1.0 });
         for (ci, c) in cols.iter().enumerate() {

@@ -194,6 +194,12 @@ pub struct LineupPlayer {
     /// A category league's raw stats by stat id (what the box score reads).
     #[serde(default)]
     pub day_stats: Option<std::collections::HashMap<String, f64>>,
+    /// Another provider's Player: its own id (the headshot then comes from `headshot`).
+    #[serde(default)]
+    pub source_player_id: Option<String>,
+    /// A headshot the server matched (when ESPN's id can't give one).
+    #[serde(default)]
+    pub headshot: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -341,6 +347,16 @@ pub struct Standings {
 #[serde(rename_all = "camelCase")]
 pub struct LeaderPlayer {
     pub name: String,
+    #[serde(default)]
+    pub espn_id: Option<i64>,
+    /// Another provider's Player: its own id (the headshot then comes from `headshot`).
+    #[serde(default)]
+    pub source_player_id: Option<String>,
+    /// A headshot the server matched (when ESPN's id can't give one).
+    #[serde(default)]
+    pub headshot: Option<String>,
+    #[serde(default)]
+    pub team_logo: Option<String>,
     pub points: f64,
     pub fantasy_team: String,
     pub mine: bool,

@@ -166,6 +166,14 @@ pub struct RosterPlayer {
     pub injury: Option<String>,
     #[serde(default)]
     pub team_abbrev: Option<String>,
+    /// Another provider's Player: its own id (the headshot then comes from `headshot`).
+    #[serde(default)]
+    pub source_player_id: Option<String>,
+    /// A headshot the server matched (when ESPN's id can't give one).
+    #[serde(default)]
+    pub headshot: Option<String>,
+    #[serde(default)]
+    pub team_logo: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -258,6 +266,14 @@ pub struct AvailablePlayer {
     pub owned: Option<f64>,
     /// On waivers: a claim, not an add.
     pub waivers: bool,
+    /// Another provider's Player: its own id (the headshot then comes from `headshot`).
+    #[serde(default)]
+    pub source_player_id: Option<String>,
+    /// A headshot the server matched (when ESPN's id can't give one).
+    #[serde(default)]
+    pub headshot: Option<String>,
+    #[serde(default)]
+    pub team_logo: Option<String>,
     #[serde(default)]
     pub cells: std::collections::BTreeMap<String, String>,
 }

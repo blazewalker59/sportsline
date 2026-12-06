@@ -35,6 +35,15 @@ pub fn fixture_league(id: &str) -> Option<FantasyLeague> {
     let f = fixture(id)?;
     let mut matchup = f["matchup"].clone();
     matchup["asOf"] = json!(ago(1));
+    // A D/ST's headshot is its Team's logo, which the server fills in.
+    for side in ["mine", "opponent"] {
+        if let Some(lineup) = matchup[side]["lineup"].as_array_mut() {
+            for p in lineup.iter_mut().filter(|p| p["espnId"].as_i64().is_some_and(|id| id < 0)) {
+                let abbr = p["teamAbbrev"].as_str().unwrap_or_default().to_string();
+                p["teamLogo"] = json!(crate::demo::logo_url(crate::api::League::Nfl, &abbr));
+            }
+        }
+    }
     if let Some(others) = matchup["others"].as_array_mut() {
         for o in others {
             o["left"]["teamId"] = Value::Null;
@@ -356,17 +365,18 @@ pub fn hoops_league() -> FantasyLeague {
 /// come), for the Matchup scenes: the same slate the web's references are drawn with.
 pub fn fixture_games(sports_day: &str) -> Vec<crate::api::GameSummary> {
     let raw: Vec<Value> = serde_json::from_str(include_str!("../../demo/fantasy/games.json")).unwrap_or_default();
-    let team = |t: &Value| {
+    let team = |t: &Value, league: crate::api::League| {
         let abbr = t[0].as_str().unwrap_or_default();
-        json!({ "id": format!("tm_{}", abbr.to_lowercase()), "abbreviation": abbr, "name": abbr, "logoUrl": null,
-                "colors": { "primary": t[1], "secondary": "#ffffff" } })
+        json!({ "id": format!("tm_{}", abbr.to_lowercase()), "abbreviation": abbr, "name": abbr,
+                "logoUrl": crate::demo::logo_url(league, abbr), "colors": { "primary": t[1], "secondary": "#ffffff" } })
     };
     raw.iter()
         .filter_map(|g| {
+            let league = if g["league"] == "nba" { crate::api::League::Nba } else { crate::api::League::Nfl };
             let situation = g.get("segment").map(|s| json!({ "segmentLabel": s, "detail": g["detail"] }));
             decode(json!({
                 "id": g["id"], "league": g["league"], "sportsDay": sports_day, "status": g["status"], "startsAt": g["startsAt"],
-                "awayTeam": team(&g["away"]), "homeTeam": team(&g["home"]),
+                "awayTeam": team(&g["away"], league), "homeTeam": team(&g["home"], league),
                 "score": { "away": g["score"][0], "home": g["score"][1] }, "situation": situation
             }))
             .ok()

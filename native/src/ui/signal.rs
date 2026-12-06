@@ -223,7 +223,7 @@ pub fn label(t: impl Into<String>, k: Sig) -> El {
 
 // ---------------------------------------------------------------- People and slots
 
-/// Two initials ("JH"): a Player's avatar until headshots arrive.
+/// Two initials ("JH"), as the web's PlayerAvatar falls back to.
 pub fn initials(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     let first = words.first().and_then(|w| w.chars().next());
@@ -231,26 +231,8 @@ pub fn initials(name: &str) -> String {
     first.into_iter().chain(last).flat_map(char::to_uppercase).collect()
 }
 
-/// `PlayerAvatar` without a headshot: initials in a ring, `size` across.
-///
-/// MEDIA PLACEHOLDER: the web shows the Player's headshot here (ESPN's by `espnId`, a matched
-/// one for Sleeper, a team logo for D/ST: format.ts `headshotOf`). Wire the `media` module's
-/// headshot in place of the initials, keeping the ring and size.
-pub fn avatar(name: &str, size: f32, k: Sig) -> El {
-    let font = TextStyle::new((size * 0.36).max(7.5), 700.0);
-    el().key("avatar")
-        .size(size, size)
-        .radius(size / 2.0)
-        .fill(k.surface)
-        .border(1.0, k.border)
-        .center()
-        .child(text(initials(name)).font(font).color(k.fg.alpha(0.75)))
-}
-
-/// A team's small square chip (`TeamPip`, "team color is data").
-///
-/// MEDIA PLACEHOLDER: the web draws the team's logo (`TeamLogo`) where a strip names a team;
-/// until the `media` module lands, the chip carries its color (muted when unknown).
+/// A team's small square chip (`TeamPip`, "team color is data"), as the web marks a Player's
+/// team on their meta line (muted when unknown).
 pub fn team_pip(color: Option<Color>, size: f32, k: Sig) -> El {
     el().size(size, size).radius(1.5).fill(color.unwrap_or(k.muted.alpha(0.5)))
 }

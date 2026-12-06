@@ -413,9 +413,11 @@ Matchup on a Sunday afternoon (`fl_espn_nfl`), an NBA category Matchup (`fl_espn
 league scored for points (`fl_espn_nba_points`), with a slate of Games for their teams
 (`games.json`) that the `fx-matchup-*` scenes add.
 
-Team logos and Player headshots are placeholders until the `media` module lands: `signal::avatar`
-(initials where the web shows a headshot) and `signal::team_pip` (a color chip where the web shows a
-team's logo, in each Game strip and meta line).
+Players show their headshots (`media::source::fantasy_headshot`, the web's `headshotOf`: ESPN's by
+id, the server's matched `headshot` for another provider, a D/ST's `teamLogo`) through
+`images::player_avatar` in Lineup cells, the box score, Scoring leaders, Activity, Who Has?, the
+roster, Available players and the move sheet; Game strips show both teams' logos; league cards
+and the league page their sport's mark. Meta lines keep the web's color chip (`signal::team_pip`).
 
 ### Fantasy extras and local Alerts
 

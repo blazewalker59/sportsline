@@ -17,7 +17,8 @@ use super::{Ui, loading_or_error};
 use crate::api::accounts::{FantasyLeague, Matchup};
 use crate::api::actions::MoveDraft;
 use crate::api::fantasy_extras::{
-    ActivityEntry, ActivityItem, LeagueActivity, LeagueHistory, LeagueWhatIf, ManagerRow, RacePoint, ScoreRecord, WhoHasView,
+    ActivityEntry, ActivityItem, ActivityPlayer, LeagueActivity, LeagueHistory, LeagueWhatIf, ManagerRow, RacePoint, ScoreRecord,
+    WhoHasView,
 };
 use crate::app::act::MoveSheet;
 use crate::app::fantasy_extras::{LeagueExtras, LeagueTab, Sort, WhoHasState, points_league};
@@ -275,7 +276,7 @@ pub fn league_tab_body(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
     let refresh = command_key("league-refresh", "fantasy.league.refresh", "REFRESH", k);
     let (title, body) = match e.tab {
         LeagueTab::Overview => return None,
-        LeagueTab::Activity => ("ACTIVITY", load_then(&e.activity, k, |a| activity(a, mine, k))),
+        LeagueTab::Activity => ("ACTIVITY", load_then(&e.activity, k, |a| activity(&l.sport, a, mine, k))),
         LeagueTab::WhatIf => (
             "WHAT-IF STANDINGS",
             load_then(&e.what_if, k, |w| match w {
@@ -343,7 +344,7 @@ pub fn trade_sides(e: &ActivityEntry) -> Vec<(Option<i64>, Vec<&ActivityItem>)> 
     out
 }
 
-fn activity(a: &LeagueActivity, mine: Option<i64>, k: Sig) -> El {
+fn activity(sport: &str, a: &LeagueActivity, mine: Option<i64>, k: Sig) -> El {
     if a.entries.is_empty() {
         return note("No moves yet this season.", k);
     }
@@ -390,13 +391,13 @@ fn activity(a: &LeagueActivity, mine: Option<i64>, k: Sig) -> El {
             for (to, items) in trade_sides(e) {
                 let mut side = col().gap(2.0).child(text(format!("TO {}", team(to).to_uppercase())).font(LABEL_LIGHT).color(k.muted));
                 for i in items {
-                    side = side.child(item_line(i, false, k));
+                    side = side.child(item_line(sport, i, false, k));
                 }
                 r = r.child(side);
             }
         } else {
             for i in &e.items {
-                r = r.child(item_line(i, true, k));
+                r = r.child(item_line(sport, i, true, k));
             }
         }
         if let Some(claims) = e.claims.as_ref().filter(|c| c.len() > 1) {
@@ -433,13 +434,28 @@ fn activity(a: &LeagueActivity, mine: Option<i64>, k: Sig) -> El {
     out
 }
 
-fn item_line(i: &ActivityItem, marked: bool, k: Sig) -> El {
+/// A Player's headshot as the web's `headshotOf` finds it (ESPN's by id, a matched one, a
+/// D/ST's team logo), in the web's PlayerAvatar; `team` badges it with their Team's logo.
+pub fn fantasy_avatar(sport: &str, p: &ActivityPlayer, team: bool, size: f32, k: Sig) -> El {
+    let url = crate::media::source::fantasy_headshot(
+        sport,
+        Some(p.espn_id),
+        p.source_player_id.as_deref(),
+        p.headshot.as_deref(),
+        p.team_logo.as_deref(),
+    );
+    let badge = if team { super::matchup::badge_team(p.team_abbrev.as_deref(), p.team_logo.as_deref()) } else { None };
+    super::images::player_avatar(&p.name, url.as_deref(), badge.as_ref(), size, k)
+}
+
+fn item_line(sport: &str, i: &ActivityItem, marked: bool, k: Sig) -> El {
     let add = i.action == "add";
     let mut r = row().gap(8.0).center_y().min_w(0.0);
     if marked {
         r = r.child(text(if add { "+" } else { "−" }).font(BODY_BOLD).color(if add { k.fg } else { k.muted }).w(12.0));
     }
-    r.child(text(i.player.name.clone()).font(SMALL).color(k.fg).truncate().shrink().min_w(0.0))
+    r.child(fantasy_avatar(sport, &i.player, false, 24.0, k))
+        .child(text(i.player.name.clone()).font(SMALL).color(k.fg).truncate().shrink().min_w(0.0))
         .child(text(i.player.team_abbrev.clone().unwrap_or_default()).font(LABEL_LIGHT).color(k.muted))
 }
 
@@ -1120,6 +1136,7 @@ pub fn who_has_sheet(s: &State, ui: Ui) -> Option<El> {
         .w_full()
         .gap(14.0)
         .items_center()
+        .child(fantasy_avatar(&e.sport, &e.player, true, 72.0, k))
         .child(text(e.player.name.clone()).font(HEADLINE).color(k.fg))
         .child(text(injury_news(&e.status).to_uppercase()).font(LABEL).color(k.live))
         .child(wrapping(format!("Which team in {} has {}?", e.league_name, e.player.name)).font(SMALL).color(k.muted).center())

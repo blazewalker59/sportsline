@@ -622,6 +622,35 @@ pub fn trade_confirm_sheet(s: &State, ui: Ui) -> Option<El> {
 // ---------------------------------------------------------------- Roster
 
 /// The Matchup pane's roster moves: drop a Player, or add one from Available players.
+/// A league's sport, from the leagues read (football when it isn't known).
+fn league_sport(s: &State, league_id: &str) -> String {
+    let listed = s.fantasy.ready().and_then(|f| f.leagues.iter().find(|l| l.id == league_id)).map(|l| l.sport.clone());
+    let paged = match &s.league {
+        Some((_, Load::Ready(pg))) if pg.league.id == league_id => Some(pg.league.sport.clone()),
+        _ => None,
+    };
+    listed.or(paged).unwrap_or_else(|| "football".into())
+}
+
+/// A Fantasy Player's avatar from what a roster or Available row carries (the web's
+/// PlayerAvatar with `headshotOf`), badged with their Team's logo from 28 points up.
+#[allow(clippy::too_many_arguments)]
+fn fantasy_player_avatar(
+    sport: &str,
+    name: &str,
+    espn_id: i64,
+    source_player_id: Option<&str>,
+    headshot: Option<&str>,
+    team_abbrev: Option<&str>,
+    team_logo: Option<&str>,
+    size: f32,
+    k: Sig,
+) -> El {
+    let url = crate::media::source::fantasy_headshot(sport, Some(espn_id), source_player_id, headshot, team_logo);
+    let team = super::matchup::badge_team(team_abbrev, team_logo);
+    super::images::player_avatar(name, url.as_deref(), team.as_ref(), size, k)
+}
+
 pub fn roster_section(s: &State, league_id: &str, k: Sig) -> Option<El> {
     use super::signal::{TEXT_SM, key, label, panel, section_label, slot_chip};
     let load = s.moves.get(league_id)?;
@@ -654,6 +683,7 @@ pub fn roster_section(s: &State, league_id: &str, k: Sig) -> Option<El> {
     if let Some(b) = &m.budget {
         c = c.child(label(format!("FAAB ${} of ${} left · min bid ${}", num(b.left), num(b.total), num(b.minimum)), k).pb(6.0));
     }
+    let sport = league_sport(s, league_id);
     let mut list = col().role("list").label("Your roster").focus_group().w_full();
     let n = m.roster.len();
     for (i, p) in m.roster.iter().enumerate() {
@@ -670,6 +700,17 @@ pub fn roster_section(s: &State, league_id: &str, k: Sig) -> Option<El> {
                 .center_y()
                 .border_sides([0.0, 0.0, if i + 1 < n { 1.0 } else { 0.0 }, 0.0], k.border)
                 .child(col().w(40.0).child(slot_chip(&p.slot, k)))
+                .child(fantasy_player_avatar(
+                    &sport,
+                    &p.name,
+                    p.espn_id,
+                    p.source_player_id.as_deref(),
+                    p.headshot.as_deref(),
+                    p.team_abbrev.as_deref(),
+                    p.team_logo.as_deref(),
+                    24.0,
+                    k,
+                ))
                 .child(
                     text(format!("{}{}", p.name, p.team_abbrev.as_deref().map(|t| format!(" · {t}")).unwrap_or_default()))
                         .font(TEXT_SM)
@@ -738,6 +779,7 @@ pub fn players_panel(s: &State, k: Sig) -> Option<El> {
                 });
             }),
     );
+    let sport = league_sport(s, &p.league_id);
     let data: Option<&FantasyPlayers> = p.load.ready();
     if let Some(d) = data {
         let mut filters =
@@ -803,6 +845,17 @@ pub fn players_panel(s: &State, k: Sig) -> Option<El> {
                     .py(6.0)
                     .center_y()
                     .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
+                    .child(fantasy_player_avatar(
+                        &sport,
+                        &pl.name,
+                        pl.espn_id,
+                        pl.source_player_id.as_deref(),
+                        pl.headshot.as_deref(),
+                        pl.team_abbrev.as_deref(),
+                        pl.team_logo.as_deref(),
+                        32.0,
+                        k,
+                    ))
                     .child(
                         col().w(0.0).grow(1.0).min_w(0.0).child(text(pl.name.clone()).font(SMALL).color(k.fg).truncate()).child(
                             text(format!(
@@ -890,8 +943,29 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
             "They’re on waivers: the claim settles when waivers clear.".to_string(),
         ),
     };
-    let mut body =
-        col().w_full().gap(12.0).child(wrapping(question).font(HEADLINE).color(k.fg)).child(wrapping(fine).font(SMALL).color(k.muted));
+    // Whom it's about, as the web's MoveSheet opens: their face beside the question.
+    let who = match &sheet.draft {
+        MoveDraft::Drop { player } => player,
+        MoveDraft::Add { add, .. } | MoveDraft::Claim { add, .. } => add,
+    };
+    // The roster's or the Available list's own row, for a matched headshot and the Team.
+    let roster_row = s.moves.get(&sheet.league_id).and_then(|l| l.ready()).and_then(|m| m.roster.iter().find(|p| p.espn_id == who.espn_id));
+    let avail_row = s
+        .players
+        .as_ref()
+        .and_then(|p| p.load.ready())
+        .and_then(|d| d.tables.iter().flat_map(|t| &t.players).find(|p| p.espn_id == who.espn_id));
+    let (source, shot, abbrev, logo) = match (roster_row, avail_row) {
+        (Some(r), _) => (r.source_player_id.as_deref(), r.headshot.as_deref(), r.team_abbrev.as_deref(), r.team_logo.as_deref()),
+        (_, Some(a)) => (a.source_player_id.as_deref(), a.headshot.as_deref(), a.team_abbrev.as_deref(), a.team_logo.as_deref()),
+        _ => (None, None, None, None),
+    };
+    let face = fantasy_player_avatar(&league_sport(s, &sheet.league_id), &who.name, who.espn_id, source, shot, abbrev, logo, 36.0, k);
+    let mut body = col()
+        .w_full()
+        .gap(12.0)
+        .child(row().w_full().gap(12.0).center_y().child(face).child(wrapping(question).font(HEADLINE).color(k.fg)))
+        .child(wrapping(fine).font(SMALL).color(k.muted));
     // Adding with a drop: pick whom (optional, as the web's sheet).
     if let MoveDraft::Add { drop, .. } | MoveDraft::Claim { drop, .. } = &sheet.draft
         && matches!(sheet.state, MoveState::Confirm)

@@ -83,6 +83,8 @@ fn league_card(l: &FantasyLeague, selected: bool, k: Sig) -> El {
         row()
             .w_full()
             .gap(8.0)
+            .center_y()
+            .child(league_mark(l, 20.0))
             .child(
                 text(format!("{} · {} · {}", l.provider.to_uppercase(), l.sport.to_uppercase(), l.name))
                     .font(LABEL)
@@ -122,7 +124,7 @@ fn league_page(s: &State, id: &str, load: &Load<FantasyLeaguePage>, k: Sig) -> E
     };
     let l = &pg.league;
     list = list
-        .child(wrapping(l.name.clone()).font(HEADLINE).color(k.fg))
+        .child(row().w_full().gap(12.0).center_y().child(league_mark(l, 28.0)).child(wrapping(l.name.clone()).font(HEADLINE).color(k.fg)))
         .child(
             text(format!("{} · {} · {}", l.provider.to_uppercase(), l.sport.to_uppercase(), l.team_name.clone().unwrap_or_default()))
                 .font(LABEL_LIGHT)
@@ -187,6 +189,16 @@ fn league_page(s: &State, id: &str, load: &Load<FantasyLeaguePage>, k: Sig) -> E
                     .center_y()
                     .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
                     .child(text(format!("{}", i + 1)).font(LABEL).color(k.muted).w(20.0))
+                    .child({
+                        let url = crate::media::source::fantasy_headshot(
+                            &l.sport,
+                            p.espn_id,
+                            p.source_player_id.as_deref(),
+                            p.headshot.as_deref(),
+                            p.team_logo.as_deref(),
+                        );
+                        super::images::player_avatar(&p.name, url.as_deref(), None, 28.0, k)
+                    })
                     .child(
                         col()
                             .w(0.0)
@@ -206,4 +218,12 @@ fn league_page(s: &State, id: &str, load: &Load<FantasyLeaguePage>, k: Sig) -> E
         list = list.child(section(format!("SCORING LEADERS · PERIOD {}", num(ld.scoring_period)), k)).child(t);
     }
     list_column("league-col", None, list)
+}
+
+/// The league's sport's mark (the web's LeagueLogo beside a league's name).
+fn league_mark(l: &FantasyLeague, size: f32) -> El {
+    match super::matchup::sport_league(&l.sport) {
+        Some(league) => super::images::league_logo(league, size),
+        None => rune::el().size(size, size),
+    }
 }
