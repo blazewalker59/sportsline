@@ -1138,6 +1138,268 @@ describe.skipIf(!isBun)('LiveGame', () => {
     expect(state.alertBatches).toBe(2)
     expect(ctx.data.has('alertLog')).toBe(false)
   })
+
+  describe('the change log (catch-up)', () => {
+    type Event = {
+      type: string
+      seq?: number
+      item?: { id: string }
+      id?: string
+      game?: { id: string }
+    }
+    const published = () => state.events.flat() as Array<Event>
+    const logRows = () =>
+      sqliteQuery(
+        sqlite,
+        'SELECT seq, kind, target_id, game_id, sports_day FROM timeline_changes ORDER BY seq',
+      )
+    const target = (e: Event) => e.item?.id ?? e.id ?? e.game?.id
+    async function changes(since: number, extra: Record<string, unknown> = {}) {
+      const { readTimelineChanges, timelineChangesInput } =
+        await import('@/lib/timeline/changes')
+      return readTimelineChanges(
+        { db, viewer: { id: 'u1' } } as never,
+        timelineChangesInput.parse({ since, ...extra }),
+      )
+    }
+
+    /** Three polls: plays and a game update; a Revision; an Overturn and a Removal. */
+    async function threePolls() {
+      const game = instance()
+      await game.track(tracked)
+      state.snap = snap([
+        play('a', { description: 'Single', playType: 'single' }),
+        play('b', { sequence: 2 }),
+        play('c', {
+          sequence: 3,
+          significance: 'scoring',
+          description: 'Homer',
+        }),
+      ])
+      await game.alarm()
+      state.snap = snap(
+        [
+          play('a', { description: 'Double', playType: 'double' }),
+          play('b', { sequence: 2 }),
+          play('c', {
+            sequence: 3,
+            significance: 'scoring',
+            description: 'Homer',
+          }),
+        ],
+        { score: { away: 2, home: 0 } },
+      )
+      await game.alarm()
+      state.snap = snap(
+        [
+          play('a', { description: 'Double', playType: 'double' }),
+          play('c', {
+            sequence: 3,
+            significance: 'routine',
+            description: 'Overturned to a foul ball',
+            score: { away: 0, home: 0 },
+          }),
+        ],
+        { score: { away: 0, home: 0 } },
+      )
+      await game.alarm()
+    }
+
+    it('logs every published change, in order, with the cursor on its event', async () => {
+      await threePolls()
+      const events = published()
+      const seqs = events.map((e) => e.seq)
+      // Every event carries a cursor; they only grow.
+      expect(seqs.every((s) => typeof s === 'number')).toBe(true)
+      expect([...seqs].sort((x, y) => x! - y!)).toEqual(seqs)
+      expect(new Set(seqs).size).toBe(seqs.length)
+      // The log holds exactly what /live was sent, in the same order.
+      expect(
+        logRows().map((r) => [r.seq, r.kind, r.target_id, r.game_id]),
+      ).toEqual(events.map((e) => [e.seq, e.type, target(e), 'gm_1']))
+      expect(logRows().every((r) => r.sports_day === '2026-10-08')).toBe(true)
+      // A Revision, an Overturn (news and the struck original), a Removal.
+      const kinds = events.map((e) => `${e.type}:${target(e)}`)
+      expect(kinds.filter((k) => k === 'upsert:gm_1~a')).toHaveLength(2)
+      expect(kinds).toContain('upsert:gm_1~overturn:c')
+      expect(kinds.filter((k) => k === 'upsert:gm_1~c')).toHaveLength(2)
+      expect(kinds).toContain('remove:gm_1~b')
+    })
+
+    it('answers changes since a cursor in order, each as it stands now', async () => {
+      await threePolls()
+      const all = await changes(0)
+      expect(all.reset).toBe(false)
+      expect(all.more).toBe(false)
+      expect(all.cursor).toBe(published().at(-1)?.seq)
+      const order = all.changes.map((c) => c.seq)
+      expect([...order].sort((x, y) => x - y)).toEqual(order)
+      // Each item or Game once, at its latest change: the Revision's text,
+      // the Overturn struck through, the Removal as a removal.
+      const byTarget = new Map(
+        all.changes.map((c) => [
+          c.type === 'upsert'
+            ? c.item.id
+            : c.type === 'remove'
+              ? c.id
+              : c.game.id,
+          c,
+        ]),
+      )
+      expect(byTarget.size).toBe(all.changes.length)
+      const a = byTarget.get('gm_1~a')
+      expect(a?.type === 'upsert' && a.item.description).toBe('Double')
+      expect(a?.type === 'upsert' && a.item.revisedAt).not.toBeNull()
+      const c = byTarget.get('gm_1~c')
+      expect(c?.type === 'upsert' && c.item.status).toBe('overturned')
+      const news = byTarget.get('gm_1~overturn:c')
+      expect(news?.type === 'upsert' && news.item).toMatchObject({
+        kind: 'overturn',
+        headline: 'Overturned',
+      })
+      expect(byTarget.get('gm_1~b')).toMatchObject({
+        type: 'remove',
+        gameId: 'gm_1',
+      })
+      const g = byTarget.get('gm_1')
+      expect(g?.type === 'game' && g.game.score).toEqual({ away: 0, home: 0 })
+      // The changes after the first poll: only the later ones.
+      const firstPoll = (state.events[0]!.at(-1) as Event).seq!
+      const later = await changes(firstPoll)
+      expect(later.changes.every((ch) => ch.seq > firstPoll)).toBe(true)
+      expect(later.changes.length).toBeGreaterThan(0)
+      // Nothing after the newest.
+      expect((await changes(all.cursor)).changes).toEqual([])
+    })
+
+    it('fills a reconnect gap: the frames seen plus the catch-up equal a fresh read', async () => {
+      const game = instance()
+      await game.track(tracked)
+      const timeline = new Map<string, unknown>()
+      const apply = (evs: Array<Event & Record<string, unknown>>) => {
+        for (const e of evs) {
+          if (e.type === 'upsert') timeline.set(e.item!.id, e.item)
+          if (e.type === 'remove') timeline.delete(e.id!)
+        }
+      }
+      // Online for the first poll…
+      state.snap = snap([
+        play('a'),
+        play('b', { sequence: 2 }),
+        play('c', { sequence: 3 }),
+      ])
+      await game.alarm()
+      apply(published() as never)
+      const seen = Math.max(...published().map((e) => e.seq!))
+      // …offline for a Revision, an Overturn and a Removal…
+      state.events = []
+      await threePollsFrom(game)
+      // …back: the changes since the last cursor seen.
+      let since = seen
+      for (;;) {
+        const page = await changes(since, { limit: 2 })
+        apply(page.changes as never)
+        since = page.cursor
+        if (!page.more) break
+      }
+      const { readTimeline, timelineInput } =
+        await import('@/lib/timeline/read')
+      const fresh = await readTimeline(
+        { db, viewer: { id: 'u1' } } as never,
+        timelineInput.parse({
+          sportsDay: '2026-10-08',
+          follows: 'league:mlb',
+          includeRoutine: true,
+        }),
+      )
+      expect(
+        [...timeline.values()].sort((x, y) =>
+          (x as { id: string }).id.localeCompare((y as { id: string }).id),
+        ),
+      ).toEqual([...fresh.items].sort((x, y) => x.id.localeCompare(y.id)))
+      // The page's cursor is where the log stood when it was read.
+      expect(fresh.cursor).toBe(since)
+    })
+
+    async function threePollsFrom(game: InstanceType<typeof LiveGame>) {
+      state.snap = snap([
+        play('a', { description: 'Double', playType: 'double' }),
+        play('b', { sequence: 2 }),
+        play('c', {
+          sequence: 3,
+          significance: 'scoring',
+          description: 'Homer',
+        }),
+      ])
+      await game.alarm()
+      state.snap = snap([
+        play('a', { description: 'Double', playType: 'double' }),
+        play('c', {
+          sequence: 3,
+          significance: 'routine',
+          description: 'Overturned to a foul ball',
+        }),
+        play('d', { sequence: 4 }),
+      ])
+      await game.alarm()
+    }
+
+    it('filters as /live does, by Follows or a Scope', async () => {
+      await threePolls()
+      const nhl = await changes(0, { follows: 'league:nhl' })
+      // Removals always go; nothing else of an MLB Game for an NHL filter.
+      expect(nhl.changes.every((c) => c.type === 'remove')).toBe(true)
+      expect(nhl.cursor).toBe((await changes(0)).cursor)
+      const highlights = await changes(0, { follows: 'league:mlb' })
+      expect(
+        highlights.changes.some(
+          (c) =>
+            c.type === 'upsert' &&
+            c.item.significance === 'routine' &&
+            c.item.kind === 'play',
+        ),
+      ).toBe(false)
+      const day = await changes(0, { sportsDay: '2026-10-09' })
+      expect(day.changes).toEqual([])
+    })
+
+    it('says reset once the cursor is older than the log keeps', async () => {
+      await threePolls()
+      const { pruneTimelineChanges } = await import('@/lib/live/retention')
+      const d1 = {
+        prepare: (sql: string) => ({
+          bind: (...args: Array<unknown>) => ({
+            run: () => {
+              const r = (
+                sqlite as unknown as {
+                  query: (s: string) => {
+                    run: (...a: Array<unknown>) => { changes: number }
+                  }
+                }
+              )
+                .query(sql)
+                .run(...args)
+              return Promise.resolve({ meta: { changes: r.changes } })
+            },
+          }),
+        }),
+      }
+      const firstSeq = published()[0]!.seq!
+      // Two days on, everything logged is past keeping.
+      expect(
+        await pruneTimelineChanges(
+          { DB: d1 } as never,
+          new Date(NOW + 49 * 3_600_000),
+        ),
+      ).toBeGreaterThan(0)
+      expect(await changes(firstSeq)).toMatchObject({
+        reset: true,
+        changes: [],
+      })
+      // A client starting from nothing has nothing to miss.
+      expect((await changes(0)).reset).toBe(false)
+    })
+  })
 })
 
 const skaters = {

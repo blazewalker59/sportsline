@@ -20,6 +20,7 @@ import {
   apiErrorSchema,
   meSchema,
   scopesSchema,
+  timelineChangesSchema,
   timelinePageSchema,
   viewerSchema,
 } from '@/lib/api/schemas'
@@ -536,5 +537,64 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       'predictions',
       'fantasy',
     ])
+  })
+
+  it('answers /timeline/changes since a cursor, for a Scope', async () => {
+    const db = state.db as never as {
+      insert: (t: unknown) => { values: (v: unknown) => Promise<unknown> }
+    }
+    const { timelineChanges } = await import('@/lib/db/schema')
+    const change = (kind: string, targetId: string, gameId: string) => ({
+      kind,
+      targetId,
+      gameId,
+      sportsDay: DAY,
+      changedAt: `${DAY}T18:30:00Z`,
+    })
+    await db
+      .insert(timelineChanges)
+      .values([
+        change('upsert', 'it_nfl_td', 'gm_nfl'),
+        change('upsert', 'it_nba', 'gm_nba'),
+        change('game', 'gm_nfl', 'gm_nfl'),
+        change('remove', 'it_gone', 'gm_nfl'),
+      ])
+    const page = timelinePageSchema.parse(
+      (await api(`/api/v1/timeline?sportsDay=${DAY}&scope=following`)).body,
+    )
+    expect(page.cursor).toBe(4)
+
+    const res = await api(
+      '/api/v1/timeline/changes?since=0&scope=following&includeRoutine=1',
+    )
+    expect(res.status).toBe(200)
+    const answer = timelineChangesSchema.parse(res.body)
+    expect(answer).toMatchObject({ cursor: 4, more: false, reset: false })
+    // Following covers tm_b's Game: its play and scoreboard, and the removal.
+    expect(answer.changes.map((c) => [c.seq, c.type])).toEqual([
+      [1, 'upsert'],
+      [3, 'game'],
+      [4, 'remove'],
+    ])
+    const later = timelineChangesSchema.parse(
+      (await api('/api/v1/timeline/changes?since=3')).body,
+    )
+    expect(later.changes.map((c) => c.seq)).toEqual([4])
+    const paged = timelineChangesSchema.parse(
+      (await api('/api/v1/timeline/changes?since=0&limit=2')).body,
+    )
+    expect(paged).toMatchObject({ cursor: 2, more: true })
+
+    for (const query of [
+      '',
+      '?since=-1',
+      '?since=x',
+      '?since=0&scope=all&follows=league:nfl',
+    ]) {
+      expect(
+        (await api(`/api/v1/timeline/changes${query}`)).status,
+        query,
+      ).toBe(400)
+    }
   })
 })

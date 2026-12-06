@@ -34,6 +34,29 @@ const TRIMMABLE = `
 export const DELETE_ITEM_PLAYERS = `delete from item_players where item_id in (${TRIMMABLE})`
 export const DELETE_ITEMS = `delete from timeline_items where id in (${TRIMMABLE})`
 
+/**
+ * How long the change log (timeline_changes) keeps a change: longer than
+ * any client stays offline and still catches up; past it, a client reads
+ * the Timeline again (`reset`).
+ */
+export const CHANGES_RETENTION_HOURS = 48
+
+/** Drop change-log rows past CHANGES_RETENTION_HOURS; returns how many. */
+export async function pruneTimelineChanges(
+  env: Pick<CloudflareEnv, 'DB'>,
+  now: Date,
+): Promise<number> {
+  const cutoff = new Date(
+    now.getTime() - CHANGES_RETENTION_HOURS * 3_600_000,
+  ).toISOString()
+  const result = await env.DB.prepare(
+    'delete from timeline_changes where changed_at < ?1',
+  )
+    .bind(cutoff)
+    .run()
+  return result.meta.changes
+}
+
 /** Trim Routine Plays past the cutoff; returns how many were deleted. */
 export async function trimRoutinePlays(
   env: Pick<CloudflareEnv, 'DB'>,

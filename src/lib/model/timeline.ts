@@ -168,3 +168,48 @@ export function followsFromParam(
 export const DEFAULT_FOLLOWS: ReadonlyArray<Follow> = LEAGUES.filter(
   (league) => !isCollege(league),
 ).map((league) => ({ kind: 'league' as const, league }))
+
+/**
+ * Does a socket (or a catch-up) with this filter get this event? An item's
+ * upsert when the filter covers the item; a Game's update when it covers
+ * the Game; every removal (but one Game's filter: that Game's only).
+ */
+export function coversEvent(
+  event: TimelineEvent,
+  filter: TimelineFilter,
+): boolean {
+  switch (event.type) {
+    case 'upsert':
+      return matchesFilter(event.item, filter)
+    case 'game':
+      return gameCovered(event.game, filter)
+    case 'remove':
+      return !filter.gameId || event.gameId === filter.gameId
+  }
+}
+
+/**
+ * Does a socket's filter cover this Game's scoreboard? The Games its Team,
+ * League and Game Follows cover (the Timeline's socket
+ * asks for every League, so its games strip sees every Game). Player and
+ * Fantasy Follows name no Game: they get the Plays, not the scoreboards.
+ */
+function gameCovered(game: GameSummary, filter: TimelineFilter): boolean {
+  if (filter.gameId) return game.id === filter.gameId
+  return filter.follows.some((follow) => {
+    switch (follow.kind) {
+      case 'team':
+        return (
+          game.awayTeam.id === follow.teamId ||
+          game.homeTeam.id === follow.teamId
+        )
+      case 'league':
+        return game.league === follow.league
+      case 'game':
+        return game.id === follow.gameId
+      case 'player':
+      case 'fantasy':
+        return false
+    }
+  })
+}

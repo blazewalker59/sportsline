@@ -10,16 +10,25 @@ import type { Follow, GameSummary, TimelineItem } from '@/lib/model/timeline'
 import { followsToParam } from '@/lib/model/timeline'
 import { gameKey } from '@/lib/games/queries'
 import { gamesKey, timelineKey } from '@/lib/timeline/queries'
+import { getTimeline, getTimelineChanges } from '@/lib/timeline/server'
 import {
   applyLiveEvents,
   useLiveTimeline,
 } from '@/lib/timeline/useLiveTimeline'
 
+/** The cursor pages are read at (undefined: a server without one). */
+const server = vi.hoisted(() => ({ cursor: undefined as number | undefined }))
 vi.mock('@/lib/timeline/server', () => ({
   getTimeline: vi.fn(({ data }: { data: { sportsDay: string } }) =>
-    Promise.resolve({ sportsDay: data.sportsDay, items: [], nextBefore: null }),
+    Promise.resolve({
+      sportsDay: data.sportsDay,
+      items: [],
+      nextBefore: null,
+      ...(server.cursor === undefined ? {} : { cursor: server.cursor }),
+    }),
   ),
   getGames: vi.fn(() => Promise.resolve([])),
+  getTimelineChanges: vi.fn(),
 }))
 vi.mock('@/lib/games/server', () => ({
   getGameDetail: vi.fn(() => Promise.resolve(null)),
@@ -195,6 +204,8 @@ describe('useLiveTimeline', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    server.cursor = undefined
+    vi.mocked(getTimelineChanges).mockReset()
   })
 
   function render(qc: QueryClient, sportsDay: string, today: string) {
@@ -245,5 +256,92 @@ describe('useLiveTimeline', () => {
     expect(keys).toEqual(
       expect.arrayContaining([['timeline', DAY], gamesKey(DAY), ['game']]),
     )
+  })
+
+  describe('catch-up (docs/adr/0013)', () => {
+    const changesAnswer = (
+      changes: Array<unknown>,
+      cursor: number,
+      extra: Record<string, unknown> = {},
+    ) => ({ changes, cursor, more: false, reset: false, ...extra })
+
+    it('fills the gap between reading the page and connecting', async () => {
+      server.cursor = 10
+      vi.mocked(getTimelineChanges).mockResolvedValue(
+        changesAnswer(
+          [{ type: 'upsert', seq: 11, item: item('missed') }],
+          11,
+        ) as never,
+      )
+      const qc = client()
+      const { result } = render(qc, DAY, DAY)
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      act(() => FakeSocket.latest.open())
+
+      await waitFor(() =>
+        expect(result.current.items.map((i) => i.id)).toEqual(['missed']),
+      )
+      expect(getTimelineChanges).toHaveBeenCalledWith({
+        data: { since: 10, sportsDay: DAY },
+      })
+    })
+
+    it('asks for what it missed since the last cursor, instead of reading the day again', async () => {
+      server.cursor = 10
+      vi.mocked(getTimelineChanges).mockResolvedValue(
+        changesAnswer([], 10) as never,
+      )
+      const qc = client()
+      const { result } = render(qc, DAY, DAY)
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      act(() => FakeSocket.latest.open())
+      act(() =>
+        FakeSocket.latest.message([
+          { type: 'upsert', seq: 14, item: item('p1') },
+          { type: 'remove', seq: 15, id: 'gone', gameId: 'g1' },
+        ]),
+      )
+      vi.mocked(getTimelineChanges).mockClear()
+      vi.mocked(getTimelineChanges).mockResolvedValue(
+        changesAnswer(
+          [
+            { type: 'upsert', seq: 16, item: item('p2', { sequence: 2 }) },
+            { type: 'remove', seq: 17, id: 'p1', gameId: 'g1' },
+          ],
+          17,
+        ) as never,
+      )
+      const reads = vi.mocked(getTimeline).mock.calls.length
+      act(() => FakeSocket.latest.drop())
+      act(() => {
+        window.dispatchEvent(new Event('online'))
+      })
+      act(() => FakeSocket.latest.open())
+
+      await waitFor(() =>
+        expect(result.current.items.map((i) => i.id)).toEqual(['p2']),
+      )
+      expect(getTimelineChanges).toHaveBeenCalledWith({
+        data: { since: 15, sportsDay: DAY },
+      })
+      expect(vi.mocked(getTimeline).mock.calls.length).toBe(reads)
+    })
+
+    it('reads the day again when the gap is past the change log', async () => {
+      server.cursor = 10
+      vi.mocked(getTimelineChanges).mockResolvedValue(
+        changesAnswer([], 10, { reset: true }) as never,
+      )
+      const qc = client()
+      const { result } = render(qc, DAY, DAY)
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      const invalidate = vi.spyOn(qc, 'invalidateQueries')
+      act(() => FakeSocket.latest.open())
+      await waitFor(() =>
+        expect(
+          invalidate.mock.calls.map(([filters]) => filters?.queryKey),
+        ).toEqual(expect.arrayContaining([['timeline', DAY], gamesKey(DAY)])),
+      )
+    })
   })
 })

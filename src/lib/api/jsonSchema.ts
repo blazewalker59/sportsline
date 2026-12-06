@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import { API_SCHEMAS } from './schemas'
 import { gamesInput, timelineInput } from '@/lib/timeline/read'
+import { timelineChangesInput } from '@/lib/timeline/changes'
 import { gameDetailInput } from '@/lib/games/read'
 import {
   followInput,
@@ -22,6 +23,7 @@ import { availableViewInput } from '@/lib/fantasy/availableView'
 /** The handlers' own input schemas, as the routes parse them. */
 const API_INPUTS = {
   'timeline.input': timelineInput,
+  'timeline-changes.input': timelineChangesInput,
   'games.input': gamesInput,
   'game-detail.input': gameDetailInput,
   'follow.input': followInput,

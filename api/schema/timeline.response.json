@@ -39,6 +39,9 @@
               "type": "null"
             }
           ]
+        },
+        "cursor": {
+          "type": "integer"
         }
       },
       "required": [
@@ -47,7 +50,8 @@
         "nextBefore",
         "follows",
         "scope",
-        "setup"
+        "setup",
+        "cursor"
       ]
     },
     "TimelineItem": {

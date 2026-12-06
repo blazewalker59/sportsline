@@ -46,6 +46,10 @@ import {
   timelineInput,
 } from '@/lib/timeline/read'
 import { readScopeTabs } from '@/lib/timeline/scopes'
+import {
+  readTimelineChanges,
+  timelineChangesInput,
+} from '@/lib/timeline/changes'
 import { PriceConflict, UserError } from '@/lib/userError'
 import { readViewerState, viewerView } from '@/lib/viewer/read'
 import { apiScopes } from '@/lib/agents/tokens'
@@ -154,6 +158,19 @@ const ROUTES: Array<Route> = [
     ),
   ),
   get(/^\/timeline\/scopes$/, ({ ctx }) => readScopeTabs(ctx)),
+  get(/^\/timeline\/changes$/, ({ ctx, url }) =>
+    readTimelineChanges(
+      ctx,
+      timelineChangesInput.parse({
+        since: param(url, 'since'),
+        scope: param(url, 'scope'),
+        follows: param(url, 'follows'),
+        includeRoutine: flag(param(url, 'includeRoutine')),
+        sportsDay: param(url, 'sportsDay'),
+        limit: param(url, 'limit'),
+      }),
+    ),
+  ),
   get(/^\/games$/, ({ ctx, url }) =>
     readGames(ctx, gamesInput.parse({ sportsDay: param(url, 'sportsDay') })),
   ),

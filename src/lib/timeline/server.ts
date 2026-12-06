@@ -14,8 +14,10 @@ import {
   readTimeline,
   timelineInput,
 } from './read'
+import { readTimelineChanges, timelineChangesInput } from './changes'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { TimelinePage } from './read'
+import type { TimelineChanges } from './changes'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv, getDb } from '@/lib/db'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
@@ -25,6 +27,7 @@ import { ACTIVE_LEAGUES } from '@/lib/sources'
 import { reportError } from '@/lib/ops/errors'
 
 export type { TimelinePage } from './read'
+export type { TimelineChanges } from './changes'
 
 // The reads themselves live in ./read, shared with /api/v1 (docs/adr/0013).
 export const getTimeline = createServerFn({ method: 'GET' })
@@ -32,6 +35,16 @@ export const getTimeline = createServerFn({ method: 'GET' })
   .validator((data: z.input<typeof timelineInput>) => timelineInput.parse(data))
   .handler(({ data, context: { db, viewer } }): Promise<TimelinePage> =>
     readTimeline({ db, viewer }, data),
+  )
+
+/** What changed after a cursor (catch-up after the socket reconnects). */
+export const getTimelineChanges = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .validator((data: z.input<typeof timelineChangesInput>) =>
+    timelineChangesInput.parse(data),
+  )
+  .handler(({ data, context: { db, viewer } }): Promise<TimelineChanges> =>
+    readTimelineChanges({ db, viewer }, data),
   )
 
 export const getGames = createServerFn({ method: 'GET' })

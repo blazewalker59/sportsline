@@ -2,7 +2,8 @@
  * One connection to the LiveHub (docs/adr/0001, "Fan-out"), reconnecting with
  * jittered backoff, and straight away when the device comes back online or
  * the tab comes back into view. `onReconnect` fires after every reconnect so
- * the caller can refetch the gap over HTTP; the Hub never replays.
+ * the caller can fill the gap over HTTP (the Hub never replays); `onOpen`
+ * on the first connection, to fill the one between reading and connecting.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -28,10 +29,11 @@ export function useHubSocket(
   query: string | null,
   onEvents: (events: Array<TimelineEvent>) => void,
   onReconnect: () => void,
+  onOpen?: () => void,
 ): Connection {
   const [connection, setConnection] = useState<Connection>('connecting')
-  const handlers = useRef({ onEvents, onReconnect })
-  handlers.current = { onEvents, onReconnect }
+  const handlers = useRef({ onEvents, onReconnect, onOpen })
+  handlers.current = { onEvents, onReconnect, onOpen }
 
   useEffect(() => {
     if (query === null) return
@@ -51,6 +53,7 @@ export function useHubSocket(
       socket = current
       current.onopen = () => {
         if (missed) handlers.current.onReconnect()
+        else handlers.current.onOpen?.()
         missed = false
         attempts = 0
         setConnection('live')

@@ -12,7 +12,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   applyEventsToPages,
   emptyState,
@@ -30,6 +30,7 @@ import {
   timelineSourceKey,
 } from './queries'
 import { useHubSocket } from './useHubSocket'
+import { getTimelineChanges } from './server'
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
 import type { TimelineSource } from './queries'
 import type { TimelinePage } from './server'
@@ -92,6 +93,42 @@ export function applyLiveEvents(
   applyEventsToGames(queryClient, events)
 }
 
+/** Catch-up answers read in one go before reading the day again instead. */
+const CATCH_UP_PAGES = 5
+
+/**
+ * Apply what changed on a Sports Day after a cursor (docs/adr/0013,
+ * "Catch-up") to everything cached for it, as the socket's events are.
+ * The cursor reached, or null when the gap can't be filled that way (the
+ * cursor is past the change log's keeping, or there's too much): then
+ * read the day again (refetchMissed).
+ */
+export async function catchUp(
+  queryClient: QueryClient,
+  sportsDay: string,
+  since: number,
+): Promise<number | null> {
+  let cursor = since
+  for (let i = 0; i < CATCH_UP_PAGES; i++) {
+    const answer = await getTimelineChanges({
+      data: { since: cursor, sportsDay },
+    })
+    if (answer.reset) return null
+    applyLiveEvents(queryClient, sportsDay, answer.changes)
+    cursor = answer.cursor
+    if (!answer.more) return cursor
+  }
+  return null
+}
+
+/** The highest cursor among events (null: none carries one). */
+function highestSeq(events: ReadonlyArray<TimelineEvent>): number | null {
+  let top: number | null = null
+  for (const e of events)
+    if (e.seq !== undefined && (top === null || e.seq > top)) top = e.seq
+  return top
+}
+
 /** After a dropped connection: read again whatever the socket missed. */
 export function refetchMissed(
   queryClient: QueryClient,
@@ -149,6 +186,36 @@ export function useLiveTimeline(
     ])
   }, [queryClient, sportsDay, sourceKey])
 
+  // Catch-up (docs/adr/0013): `applied` is the cursor every cached Scope
+  // for today is current to (null until the first page says), `seen` the
+  // highest one the socket has brought.
+  const applied = useRef<number | null>(null)
+  const seen = useRef(0)
+  const advance = useCallback((cursor: number) => {
+    applied.current = Math.max(applied.current ?? 0, cursor)
+  }, [])
+  /** Fill the gap since `since`; read the day again if that can't. */
+  const fill = useCallback(
+    async (since: number | null) => {
+      const reached =
+        since === null
+          ? null
+          : await catchUp(queryClient, sportsDay, since).catch(() => null)
+      if (reached === null) await refetchMissed(queryClient, sportsDay)
+      else advance(reached)
+    },
+    [queryClient, sportsDay, advance],
+  )
+  // A page read before events it doesn't hold reached the socket (they had
+  // nowhere to go yet): catch it up from its own cursor.
+  const pageCursor =
+    live && !pages.isPlaceholderData ? pages.data?.pages[0]?.cursor : undefined
+  useEffect(() => {
+    if (pageCursor === undefined) return
+    if (applied.current === null) applied.current = pageCursor
+    if (seen.current > pageCursor) void fill(pageCursor)
+  }, [pageCursor, fill])
+
   // One live connection for every League; each cached Scope for this day
   // takes the events its Follows cover, so switching Scope never reconnects
   // and every cached Scope stays current.
@@ -156,8 +223,20 @@ export function useLiveTimeline(
     live
       ? new URLSearchParams({ follows: ALL_PARAM, routine: '1' }).toString()
       : null,
-    (events) => applyLiveEvents(queryClient, sportsDay, events),
-    () => void refetchMissed(queryClient, sportsDay),
+    (events) => {
+      applyLiveEvents(queryClient, sportsDay, events)
+      const top = highestSeq(events)
+      if (top !== null) {
+        seen.current = Math.max(seen.current, top)
+        if (applied.current !== null) advance(top)
+      }
+    },
+    // Back after a drop: what was missed since the last cursor applied.
+    () => void fill(applied.current),
+    // Connected: what changed between reading the page and connecting.
+    () => {
+      if (applied.current !== null) void fill(applied.current)
+    },
   )
 
   // Placeholder data is the previous day's: don't present it as this one's.

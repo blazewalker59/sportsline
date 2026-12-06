@@ -103,6 +103,7 @@ One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope.
 - `follows`: the Follows the Scope resolved to (`league:nfl,team:tm_x,game:gm_y`, and `fantasy:pl_a|pl_b` for Fantasy). Keep a `/live` upsert in this Timeline when these cover it (the rules in CONTEXT.md, "Follow": a Team covers its Games' items, a Player the Plays naming them, a League or Game every item but Routine Plays unless asked for).
 - `scope`: the Scope asked for, or null for `follows=`.
 - `setup`: what the Scope needs before it shows anything, with no items until then: `following` (no Follows yet), `predictions` (no Kalshi link), `fantasy` (no ESPN or Sleeper link), `fantasy-matchups` (linked, no Matchup this week). Null otherwise. Say so and point the Viewer to the web app, as the web's Timeline does.
+- `cursor`: the [catch-up](#catch-up-get-apiv1timelinechanges) cursor as the page was read; every change up to it is in the page.
 
 ### `GET /api/v1/timeline/scopes`
 
@@ -255,6 +256,30 @@ ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in t
 
 Every cash out, roster move and trade decision a Mac app makes is kept with that Mac's name and token id, as the web's are kept.
 
+### Catch-up: `GET /api/v1/timeline/changes`
+
+What changed on the Timeline after a cursor, in order, so a client never refetches to fill a gap. Schemas: `timeline-changes.input.json`, `timeline-changes.response.json`.
+
+| Query | |
+| --- | --- |
+| `since` | **Required.** The highest cursor you have: a page's `cursor`, or the last `/live` event's `seq`. |
+| `scope` / `follows` | As on `/timeline` (one or neither): keep only what that Timeline covers, as `/live` filters. Neither: every change. Removals always come. |
+| `includeRoutine` | As on `/timeline`. |
+| `sportsDay` | Only that Sports Day's items and Games. |
+| `limit` | Changes looked at per answer (default 500, at most 1000). |
+
+```json
+{ "changes": [ { "type": "upsert", "seq": 812, "item": TimelineItem },
+               { "type": "game", "seq": 813, "game": GameSummary },
+               { "type": "remove", "seq": 815, "id": "gm_…~play:…", "gameId": "gm_…" } ],
+  "cursor": 815, "more": false, "reset": false }
+```
+
+- Changes are the `/live` events (Plays, Revisions, Overturns with the struck original, Removals, Game updates), each item or Game **once**, at its latest change in the answer, **as it stands now**. Apply them as you apply frames: upsert by `id`, remove by `id`, replace a Game.
+- `cursor`: send it as `since` next. It moves past every change looked at, kept by the filter or not. `more: true`: ask again at once.
+- `reset: true` (and no changes): the cursor is older than the changes kept (48 hours or more): read `/timeline` and `/games` again.
+- Cursors only grow and are never reused, across deploys and restarts. They are global: compare them only with each other.
+
 ## Live: `/live`
 
 A WebSocket to the Live Hub (docs/adr/0001, "Fan-out"), carrying what happens after you connect. Send the same `Authorization: Bearer sl_…` header on the upgrade request (a missing or bad one gets a plain 401 before the upgrade).
@@ -269,8 +294,9 @@ wss://sportsline.dev/live?game=gm_x
   - `{"type":"upsert","item":TimelineItem}`: a new Play or Milestone, or a Revision of one (same `id`; replace it in place). An Overturn arrives as a new `kind:"overturn"` item plus an upsert of the original with `status:"overturned"`.
   - `{"type":"remove","id":…,"gameId":…}`: a Removal; drop it.
   - `{"type":"game","game":GameSummary}`: a Game's new score, status or Situation.
+  - Each event also carries `seq`, its catch-up cursor (absent only from a server older than catch-up). Keep the highest you've applied.
 - **Keepalive**: send the text `ping` every ~25s; the Hub answers `pong` (without waking up). Ignore `pong` when parsing.
-- **Reconnect**: the Hub keeps no history and never replays. On any close, reconnect with jittered exponential backoff (the web app waits between half and all of `min(30s, 1s·2^attempt)`), reconnect at once when the network or app comes back, and **after every reconnect refetch** `/timeline` (first page) and `/games` to fill the gap. Merge by item `id`.
+- **Connect and reconnect**: the Hub keeps no history and never replays; the change log does. Load the page (note its `cursor`), connect, then ask [`/timeline/changes?since=`](#catch-up-get-apiv1timelinechanges) the page's cursor: that fills the gap between reading and connecting. On any close, reconnect with jittered exponential backoff (the web app waits between half and all of `min(30s, 1s·2^attempt)`), reconnect at once when the network or app comes back, and after every reconnect ask for the changes since the highest cursor you applied (the last event's `seq`). Only on `reset: true` refetch `/timeline` (first page) and `/games`. Merge by item `id`; applying a change twice is harmless.
 
 ## Try it locally
 
@@ -295,7 +321,9 @@ Then (the token above is `read` only; set `scopes` to `["read","account","trade"
 ```sh
 AUTH="Authorization: Bearer $TOKEN"
 curl -H "$AUTH" localhost:3000/api/v1/me
+curl -H "$AUTH" localhost:3000/api/v1/viewer
 curl -H "$AUTH" localhost:3000/api/v1/timeline/scopes
+curl -H "$AUTH" "localhost:3000/api/v1/timeline/changes?since=0&scope=all"
 curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=all&includeRoutine=true"
 curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=league:nfl&includeRoutine=true&before=2026-12-05T22:34:32.900Z"
 curl -H "$AUTH" localhost:3000/api/v1/games

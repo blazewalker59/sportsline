@@ -74,6 +74,7 @@ vi.mock('@/lib/live/roster', () => ({
 }))
 
 vi.mock('@/lib/live/retention', () => ({
+  pruneTimelineChanges: vi.fn(() => Promise.resolve(0)),
   trimRoutinePlays: () => {
     state.order.push('retention')
     if (state.trimThrow) return Promise.reject(new Error('trim down'))

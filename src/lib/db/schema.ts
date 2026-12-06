@@ -239,6 +239,29 @@ export const timelineItems = sqliteTable(
   ],
 )
 
+/**
+ * The Timeline's changes in the order D1 committed them: one row for each
+ * event a LiveGame publishes to `/live` (an item upserted or removed, a
+ * Game's update), written in the same batch as the change itself. `seq` is
+ * the catch-up cursor (docs/adr/0013, "Catch-up"): AUTOINCREMENT, so it
+ * only grows and is never reused, even after rows are pruned. Rows point at
+ * the item or Game; what a client gets is its state when read. Kept
+ * CHANGES_RETENTION_HOURS (src/lib/live/retention.ts).
+ */
+export const timelineChanges = sqliteTable(
+  'timeline_changes',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    kind: text('kind').$type<'upsert' | 'remove' | 'game'>().notNull(),
+    /** The item's id (upsert, remove) or the Game's (game). */
+    targetId: text('target_id').notNull(),
+    gameId: text('game_id').notNull(),
+    sportsDay: text('sports_day').notNull(),
+    changedAt: text('changed_at').notNull(),
+  },
+  (table) => [index('timeline_changes_changed_at_idx').on(table.changedAt)],
+)
+
 /** Which Players each item names, for Player Follow lookups. */
 export const itemPlayers = sqliteTable(
   'item_players',

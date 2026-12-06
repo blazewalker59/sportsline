@@ -14,7 +14,7 @@
 
 import { DurableObject } from 'cloudflare:workers'
 import { nextMinute } from './pacing'
-import { trimRoutinePlays } from './retention'
+import { pruneTimelineChanges, trimRoutinePlays } from './retention'
 import { syncRoster } from './roster'
 import { syncSchedules } from './schedule'
 import { startViewerSync } from './startViewerSync'
@@ -87,6 +87,8 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
       runJob(env, 'retention', TRIM_EVERY_MS, async () => {
         const deleted = await trimRoutinePlays(env, new Date(now))
         console.log('Retention trimmed Routine Plays', { deleted })
+        const changes = await pruneTimelineChanges(env, new Date(now))
+        console.log('Retention pruned the change log', { changes })
         await pruneHistory(env)
       }),
     )

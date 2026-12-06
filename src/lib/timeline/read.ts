@@ -4,13 +4,15 @@
  * (src/lib/api/v1.ts) run the same code (docs/adr/0013). Server-only.
  */
 
-import { aliasedTable, and, desc, eq, lt } from 'drizzle-orm'
+import { aliasedTable, and, desc, eq, inArray, lt } from 'drizzle-orm'
 import { z } from 'zod'
 import { coverageWhere } from './coverage'
 import { resolveScope } from './scopes'
+import { currentCursor } from './cursor'
 import type { timelinePageSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
-import type { GameSummary, TeamRef } from '@/lib/model/timeline'
+import type { Database } from '@/lib/db'
+import type { GameSummary, TeamRef, TimelineItem } from '@/lib/model/timeline'
 import type { League } from '@/lib/model/types'
 import { teamColors } from '@/lib/brand/teamColors'
 import { games, teams, timelineItems } from '@/lib/db/schema'
@@ -18,6 +20,7 @@ import { sportsDayOf } from '@/lib/model/sportsDay'
 import { followsFromParam, followsToParam } from '@/lib/model/timeline'
 import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
+import { inChunks } from '@/lib/kalshi/inChunks'
 
 const PAGE_SIZE = 100
 export const SPORTS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -67,14 +70,19 @@ export async function readTimeline(
 ): Promise<TimelinePage> {
   const sportsDay = data.sportsDay ?? sportsDayOf(new Date())
   const scope = data.scope ? parseTimelineScope(data.scope) : undefined
-  const { follows, setup } = scope
-    ? await resolveScope({ db, viewer }, scope)
-    : { follows: followsFromParam(data.follows), setup: null }
+  // The cursor first: every change up to it is committed, so in the page.
+  const [cursor, { follows, setup }] = await Promise.all([
+    currentCursor(db),
+    scope
+      ? resolveScope({ db, viewer }, scope)
+      : { follows: followsFromParam(data.follows), setup: null },
+  ])
   const read = {
     sportsDay,
     follows: followsToParam(follows),
     scope: scope ? timelineScopeParam(scope) : null,
     setup,
+    cursor,
   }
   const covered = coverageWhere(follows, {
     includeRoutine: data.includeRoutine,
@@ -83,35 +91,7 @@ export async function readTimeline(
   if (!covered) return { ...read, items: [], nextBefore: null }
 
   const t = timelineItems
-  const away = aliasedTable(teams, 'away')
-  const home = aliasedTable(teams, 'home')
-  const rows = await db
-    .select({
-      item: t,
-      ranks: { away: games.awayRank, home: games.homeRank },
-      conferences: {
-        away: games.awayConference,
-        home: games.homeConference,
-      },
-      away: {
-        id: away.id,
-        abbreviation: away.abbreviation,
-        logoUrl: away.logoUrl,
-        name: away.name,
-        league: away.league,
-      },
-      home: {
-        id: home.id,
-        abbreviation: home.abbreviation,
-        logoUrl: home.logoUrl,
-        name: home.name,
-        league: home.league,
-      },
-    })
-    .from(t)
-    .innerJoin(games, eq(games.id, t.gameId))
-    .innerJoin(away, eq(away.id, t.awayTeamId))
-    .innerJoin(home, eq(home.id, t.homeTeamId))
+  const rows = await itemRows(db)
     .where(
       and(
         eq(t.sportsDay, sportsDay),
@@ -125,24 +105,86 @@ export async function readTimeline(
   const page = rows.slice(0, PAGE_SIZE)
   return {
     ...read,
-    items: page.map((r) =>
-      toTimelineItem(
-        r.item,
-        {
-          ...withColors(r.away),
-          rank: r.ranks.away,
-          conference: r.conferences.away,
-        },
-        {
-          ...withColors(r.home),
-          rank: r.ranks.home,
-          conference: r.conferences.home,
-        },
-      ),
-    ),
+    items: page.map(toItem),
     nextBefore:
       rows.length > PAGE_SIZE ? (page.at(-1)?.item.occurredAt ?? null) : null,
   }
+}
+
+/** Items with their Teams (colors, and their Game's ranks): add a where. */
+function itemRows(db: Database) {
+  const t = timelineItems
+  const away = aliasedTable(teams, 'away')
+  const home = aliasedTable(teams, 'home')
+  const team = (x: typeof away) => ({
+    id: x.id,
+    abbreviation: x.abbreviation,
+    logoUrl: x.logoUrl,
+    name: x.name,
+    league: x.league,
+  })
+  return db
+    .select({
+      item: t,
+      ranks: { away: games.awayRank, home: games.homeRank },
+      conferences: {
+        away: games.awayConference,
+        home: games.homeConference,
+      },
+      away: team(away),
+      home: team(home),
+    })
+    .from(t)
+    .innerJoin(games, eq(games.id, t.gameId))
+    .innerJoin(away, eq(away.id, t.awayTeamId))
+    .innerJoin(home, eq(home.id, t.homeTeamId))
+}
+
+type ItemJoin = Awaited<ReturnType<typeof itemRows>>[number]
+
+function toItem(r: ItemJoin): TimelineItem {
+  return toTimelineItem(
+    r.item,
+    {
+      ...withColors(r.away),
+      rank: r.ranks.away,
+      conference: r.conferences.away,
+    },
+    {
+      ...withColors(r.home),
+      rank: r.ranks.home,
+      conference: r.conferences.home,
+    },
+  )
+}
+
+/** These items as Viewers receive them (any missing are left out). */
+export async function readItems(
+  db: Database,
+  ids: ReadonlyArray<string>,
+): Promise<Array<TimelineItem>> {
+  const rows = await inChunks([...ids], (part) =>
+    itemRows(db).where(inArray(timelineItems.id, part)),
+  )
+  return rows.map(toItem)
+}
+
+/** These Games as Viewers receive them (any missing are left out). */
+export async function readGameSummaries(
+  db: Database,
+  ids: ReadonlyArray<string>,
+): Promise<Array<GameSummary>> {
+  const away = aliasedTable(teams, 'away')
+  const home = aliasedTable(teams, 'home')
+  const rows = await inChunks([...ids], (part) =>
+    db
+      .select({ game: games, away, home })
+      .from(games)
+      .innerJoin(away, eq(away.id, games.awayTeamId))
+      .innerJoin(home, eq(home.id, games.homeTeamId))
+      .where(inArray(games.id, part)),
+  )
+  return rows.map((r) => toGameSummary(r.game, r.away, r.home))
 }
 
 /** Every Game on a Sports Day, by start time. */

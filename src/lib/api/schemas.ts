@@ -384,6 +384,12 @@ export const timelinePageSchema = z
     scope: z.string().nullable(),
     /** What the Scope needs before it shows anything (no items until then). */
     setup: scopeSetupSchema.nullable(),
+    /**
+     * The catch-up cursor as this page was read: everything up to it is in
+     * the page. Ask `/api/v1/timeline/changes?since=` it once `/live` is
+     * connected, to fill the gap between reading and connecting.
+     */
+    cursor: int(),
   })
   .meta({ id: 'TimelinePage' })
 
@@ -511,18 +517,60 @@ export const viewerSchema = z
   })
   .meta({ id: 'Viewer' })
 
+/**
+ * The change's catch-up cursor (docs/adr/0013, "Catch-up"): it only grows.
+ * Keep the highest seen, and after a reconnect ask
+ * `/api/v1/timeline/changes?since=` it.
+ */
+const seqSchema = int()
+
+const upsertEvent = {
+  type: z.literal('upsert'),
+  item: timelineItemSchema,
+}
+const removeEvent = {
+  type: z.literal('remove'),
+  id: z.string(),
+  gameId: z.string(),
+}
+const gameEvent = { type: z.literal('game'), game: gameSummarySchema }
+
 /** What a Viewer's socket receives as the Timeline changes. */
 export const timelineEventSchema = z
   .discriminatedUnion('type', [
-    z.object({ type: z.literal('upsert'), item: timelineItemSchema }),
-    z.object({
-      type: z.literal('remove'),
-      id: z.string(),
-      gameId: z.string(),
-    }),
-    z.object({ type: z.literal('game'), game: gameSummarySchema }),
+    z.object({ ...upsertEvent, seq: seqSchema.optional() }),
+    z.object({ ...removeEvent, seq: seqSchema.optional() }),
+    z.object({ ...gameEvent, seq: seqSchema.optional() }),
   ])
   .meta({ id: 'TimelineEvent' })
+
+/** A change as `/timeline/changes` answers it: an event with its cursor. */
+export const timelineChangeSchema = z
+  .discriminatedUnion('type', [
+    z.object({ ...upsertEvent, seq: seqSchema }),
+    z.object({ ...removeEvent, seq: seqSchema }),
+    z.object({ ...gameEvent, seq: seqSchema }),
+  ])
+  .meta({ id: 'TimelineChange' })
+
+/**
+ * `GET /api/v1/timeline/changes?since=`: what changed after a cursor, in
+ * order, each item or Game as it stands now.
+ */
+export const timelineChangesSchema = z
+  .object({
+    changes: z.array(timelineChangeSchema),
+    /** Pass as `since` next time (the last change looked at, kept or not). */
+    cursor: seqSchema,
+    /** More changes wait past `cursor`: ask again at once. */
+    more: z.boolean(),
+    /**
+     * The cursor is older than the changes kept (or unknown): nothing
+     * here; read the Timeline again (`/timeline`, `/games`) instead.
+     */
+    reset: z.boolean(),
+  })
+  .meta({ id: 'TimelineChanges' })
 
 /** One `/live` frame is a JSON array of these. */
 export const liveFrameSchema = z
@@ -1357,6 +1405,7 @@ export const API_SCHEMAS = {
   'roster-moves.response': moveOptionsSchema,
   'fantasy-players.response': fantasyPlayersSchema,
   'roster-move.response': fantasyMoveSchema,
+  'timeline-changes.response': timelineChangesSchema,
   'live.frame': liveFrameSchema,
   error: apiErrorSchema,
 } as const
