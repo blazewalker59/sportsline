@@ -1,199 +1,83 @@
-//! The commands of the Predictions screens, Settings and Alerts: an id, a name, a suggested key
-//! and what it does, for the app's keymap (menu bar, ⌘/ help, keycap hints) to take up. The
-//! screens' own key handlers and buttons run these same commands by id, so a key and its button
-//! can't do different things. The keys are suggestions in the keymap's words; the keymap owns
-//! the final bindings.
+//! The commands of the Predictions screen and its pane: an id, a name, keys and what it does,
+//! registered with the app's keymap (`keys::REGISTRY`), which binds the keys, lists them in the
+//! menu bar and the ⌘/ help, and draws their keycap hints. Buttons run these same commands by
+//! id, so a key and its button can't do different things.
 
-use super::extras::SettingsTab;
+use rune::Tx;
+
 use super::{State, Tab};
 use crate::api::record::RangeKey;
-use crate::api::sharp::PriceDisplay;
+use crate::keys::Command;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CommandId {
-    RefreshPredictions,
-    NextPrediction,
-    PreviousPrediction,
-    ClosePane,
-    CashOut,
-    ApproveTrade,
-    RejectTrade,
-    HowPicksWork,
-    RecordWeek,
-    RecordMonth,
-    RecordAll,
-    TogglePriceDisplay,
-    Settings,
-    AlertSettings,
-    ToggleTheme,
-    ToggleShortcutHints,
-}
-
-/// Where a command applies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Context {
-    Global,
-    Predictions,
-    /// The Prediction pane (a Prediction open beside the list).
-    PredictionPane,
-    Settings,
-}
-
-pub struct Command {
-    pub id: CommandId,
-    pub name: &'static str,
-    /// The suggested key, as the help sheet would print it.
-    pub key: &'static str,
-    pub context: Context,
-    /// Runs it; whether it did anything (a key it didn't use passes on).
-    pub run: fn(&mut State) -> bool,
-}
-
-pub const COMMANDS: &[Command] = &[
+/// On the Predictions screen.
+pub const PREDICTIONS: &[Command] = &[
+    Command { id: "predictions.next", name: "Next Prediction", keys: &["j", "down"], run: |s, tx| step(s, 1, tx) },
+    Command { id: "predictions.previous", name: "Previous Prediction", keys: &["k", "up"], run: |s, tx| step(s, -1, tx) },
+    Command { id: "predictions.open", name: "Open Prediction", keys: &["enter", "right"], run: open_focused },
+    Command { id: "predictions.approve-trade", name: "Approve Trade…", keys: &["a"], run: |s, _| s.ask_approve_first() },
+    Command { id: "predictions.reject-trade", name: "Reject Trade", keys: &["r"], run: |s, _| s.reject_first() },
     Command {
-        id: CommandId::RefreshPredictions,
-        name: "Refresh Predictions",
-        key: "⌘R",
-        context: Context::Predictions,
-        run: |s| {
-            s.load_predictions();
-            s.load_trades();
-            s.load_sharp();
-            true
-        },
-    },
-    Command {
-        id: CommandId::NextPrediction,
-        name: "Next Prediction",
-        key: "↓ or J",
-        context: Context::Predictions,
-        run: |s| s.step_prediction(1),
-    },
-    Command {
-        id: CommandId::PreviousPrediction,
-        name: "Previous Prediction",
-        key: "↑ or K",
-        context: Context::Predictions,
-        run: |s| s.step_prediction(-1),
-    },
-    Command {
-        id: CommandId::ClosePane,
-        name: "Close Prediction",
-        key: "← or Esc",
-        context: Context::PredictionPane,
-        run: |s| s.close_pane(),
-    },
-    Command { id: CommandId::CashOut, name: "Cash Out…", key: "C", context: Context::PredictionPane, run: |s| s.cash_out_selected() },
-    Command {
-        id: CommandId::ApproveTrade,
-        name: "Approve Trade…",
-        key: "A",
-        context: Context::Predictions,
-        run: |s| s.ask_approve_first(),
-    },
-    Command { id: CommandId::RejectTrade, name: "Reject Trade", key: "R", context: Context::Predictions, run: |s| s.reject_first() },
-    Command {
-        id: CommandId::HowPicksWork,
+        id: "predictions.how-picks-work",
         name: "How Picks Work",
-        key: "?",
-        context: Context::Predictions,
-        run: |s| {
+        keys: &["shift+/"],
+        run: |s, _| {
             s.more.explain = !s.more.explain;
             true
         },
     },
-    Command {
-        id: CommandId::RecordWeek,
-        name: "Record: Last 7 Days",
-        key: "⌥1",
-        context: Context::Predictions,
-        run: |s| {
-            s.set_range(RangeKey::Week);
-            true
-        },
-    },
-    Command {
-        id: CommandId::RecordMonth,
-        name: "Record: Last 30 Days",
-        key: "⌥2",
-        context: Context::Predictions,
-        run: |s| {
-            s.set_range(RangeKey::Month);
-            true
-        },
-    },
-    Command {
-        id: CommandId::RecordAll,
-        name: "Record: All Time",
-        key: "⌥3",
-        context: Context::Predictions,
-        run: |s| {
-            s.set_range(RangeKey::All);
-            true
-        },
-    },
-    Command {
-        id: CommandId::TogglePriceDisplay,
-        name: "Show Prices as Multipliers",
-        key: "⌘⇧M",
-        context: Context::Global,
-        run: |s| {
-            let next = if s.more.price_display == PriceDisplay::Cents { PriceDisplay::Multiplier } else { PriceDisplay::Cents };
-            s.set_price_display(next);
-            true
-        },
-    },
-    Command {
-        id: CommandId::Settings,
-        name: "Settings…",
-        key: "⌘,",
-        context: Context::Global,
-        run: |s| {
-            s.open_settings_tab(SettingsTab::Leagues);
-            true
-        },
-    },
-    Command {
-        id: CommandId::AlertSettings,
-        name: "Alerts",
-        key: "⌘5",
-        context: Context::Global,
-        run: |s| {
-            s.open_settings_tab(SettingsTab::Alerts);
-            true
-        },
-    },
-    Command {
-        id: CommandId::ToggleTheme,
-        name: "Light / Graphite",
-        key: "⌘⇧L",
-        context: Context::Global,
-        run: |s| {
-            // Before a choice, the Mac's appearance; the title bar's key knows which that is.
-            s.set_dark(Some(!s.dark.unwrap_or(false)));
-            true
-        },
-    },
-    Command {
-        id: CommandId::ToggleShortcutHints,
-        name: "Show Shortcuts on Buttons",
-        key: "⌘⇧/",
-        context: Context::Global,
-        run: |s| {
-            let on = !s.more.show_shortcut_hints;
-            s.set_shortcut_hints(on);
-            true
-        },
-    },
+    Command { id: "predictions.record-week", name: "Record: Last 7 Days", keys: &["alt+1"], run: |s, _| range(s, RangeKey::Week) },
+    Command { id: "predictions.record-month", name: "Record: Last 30 Days", keys: &["alt+2"], run: |s, _| range(s, RangeKey::Month) },
+    Command { id: "predictions.record-all", name: "Record: All Time", keys: &["alt+3"], run: |s, _| range(s, RangeKey::All) },
 ];
 
-pub fn command(id: CommandId) -> &'static Command {
-    COMMANDS.iter().find(|c| c.id == id).unwrap_or(&COMMANDS[0])
+/// While a Prediction is open in the pane.
+pub const PREDICTION_PANE: &[Command] = &[
+    Command { id: "predictions.close-pane", name: "Close Prediction", keys: &["left"], run: close },
+    Command { id: "predictions.cash-out", name: "Cash Out…", keys: &["c"], run: |s, _| s.cash_out_selected() },
+];
+
+fn range(s: &mut State, key: RangeKey) -> bool {
+    s.set_range(key);
+    true
 }
 
-/// Run a command by id.
-pub fn run(s: &mut State, id: CommandId) -> bool {
-    (command(id).run)(s)
+/// Walk the list; the pane follows and the row takes focus.
+fn step(s: &mut State, by: i32, tx: &mut Tx) -> bool {
+    let did = s.step_prediction(by);
+    if did && let Some(sel) = s.pred_sel.clone() {
+        tx.focus(row_key(s, &sel), true);
+    }
+    did
+}
+
+/// Return or → on a Prediction's row: open it in the pane (focus stays in the list).
+fn open_focused(s: &mut State, tx: &mut Tx) -> bool {
+    let id = tx.focused().and_then(|f| f.strip_prefix("pred-").or_else(|| f.strip_prefix("settled-"))).map(str::to_string);
+    match id {
+        Some(id) => {
+            s.open_prediction(id);
+            true
+        }
+        None => false,
+    }
+}
+
+/// ←: close the pane, focus back on its row.
+fn close(s: &mut State, tx: &mut Tx) -> bool {
+    let back = s.pred_sel.clone().map(|id| row_key(s, &id));
+    if !s.close_pane() {
+        return false;
+    }
+    if let Some(k) = back {
+        tx.focus(k, true);
+    }
+    true
+}
+
+/// The element key of a Prediction's row in the list.
+pub fn row_key(s: &State, id: &str) -> String {
+    let open = s.preds.ready().and_then(|(p, _)| p.predictions.iter().find(|p| p.id == id)).is_some_and(|p| p.status == "open");
+    if open { format!("pred-{id}") } else { format!("settled-{id}") }
 }
 
 impl State {
@@ -279,42 +163,33 @@ mod tests {
     use crate::config::Config;
 
     #[test]
-    fn every_command_has_one_id_and_a_key() {
-        let mut ids: Vec<CommandId> = COMMANDS.iter().map(|c| c.id).collect();
-        ids.dedup();
-        assert_eq!(ids.len(), COMMANDS.len());
-        assert!(COMMANDS.iter().all(|c| !c.key.is_empty() && !c.name.is_empty()));
-        assert_eq!(command(CommandId::CashOut).key, "C");
-    }
-
-    #[test]
-    fn arrows_walk_the_list_and_c_cashes_out_only_an_open_one() {
+    fn the_list_walks_and_c_cashes_out_only_an_open_one() {
         let mut s = State::demo(Config::from_env());
         s.go(Tab::Predictions);
-        assert!(run(&mut s, CommandId::NextPrediction));
+        assert!(s.step_prediction(1));
         assert_eq!(s.pred_sel.as_deref(), Some("pr_1"));
-        run(&mut s, CommandId::NextPrediction);
-        run(&mut s, CommandId::PreviousPrediction);
+        s.step_prediction(1);
+        s.step_prediction(-1);
         assert_eq!(s.pred_sel.as_deref(), Some("pr_1"));
-        assert!(run(&mut s, CommandId::CashOut));
+        assert!(s.cash_out_selected());
         assert!(s.cash.is_some());
         s.close_cash_out();
         for _ in 0..10 {
-            run(&mut s, CommandId::NextPrediction);
+            s.step_prediction(1);
         }
         assert_eq!(s.pred_sel.as_deref(), Some("pr_6"), "stops at the end");
-        assert!(!run(&mut s, CommandId::CashOut), "a settled one can't be cashed out");
+        assert!(!s.cash_out_selected(), "a settled one can't be cashed out");
         assert!(s.cash.is_none());
     }
 
     #[test]
-    fn a_asks_before_approving_and_r_rejects() {
+    fn approve_asks_first_and_reject_rejects() {
         let mut s = State::demo(Config::from_env());
         s.go(Tab::Predictions);
-        assert!(run(&mut s, CommandId::ApproveTrade));
+        assert!(s.ask_approve_first());
         assert_eq!(s.desk.confirm.as_deref(), Some("tp_demo"), "asks first; nothing sent");
         s.desk.confirm = None;
-        assert!(run(&mut s, CommandId::RejectTrade));
+        assert!(s.reject_first());
         assert!(s.desk.outcome.as_ref().is_some_and(|(_, o)| o.contains("Rejected")));
     }
 }

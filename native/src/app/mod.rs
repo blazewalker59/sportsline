@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rune::{App, AppSpec, KeyEvent, MenuItem, Titlebar, Tx};
+use rune::{App, AppSpec, KeyEvent, Titlebar, Tx};
 
 use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
 use crate::api::actions::{MoveOptions, Scope, Trading};
@@ -42,7 +42,7 @@ pub enum Auth {
     Waiting,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     Timeline,
     Predictions,
@@ -148,6 +148,9 @@ pub struct State {
     pub play_open: Option<String>,
     /// Sharp picks, the Record, odds windows, Alerts, display settings (app/extras.rs).
     pub more: extras::More,
+    /// The keymap's own state: the ⌘K palette, the ⌘/ help, hints while ⌘ is held, the pane's
+    /// history (keys/).
+    pub keys: crate::keys::KeyState,
 
     pub signin_cancel: Option<Arc<AtomicBool>>,
     pub signin_url: Option<String>,
@@ -200,6 +203,7 @@ impl State {
             notice: None,
             play_open: None,
             more: extras::More::new(),
+            keys: crate::keys::KeyState::default(),
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
@@ -262,6 +266,8 @@ impl State {
         self.notice = None;
         self.play_open = None;
         self.more = extras::More::new();
+        self.keys.close_overlays();
+        self.keys.history = crate::keys::History::default();
     }
 
     pub fn start_demo(&mut self) {
@@ -557,6 +563,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));
     }
+    changed |= crate::keys::poll(s, now, tx);
     changed | demo_tick(s, now, tx)
 }
 
@@ -587,9 +594,11 @@ fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-/// Esc closes the open pane, as on the web; then the screen's keys (WS3: the Timeline's).
+/// Keys the focused control passed on (or with nothing focused): the keymap's plain keys for
+/// what's live (Esc closes the topmost thing; the screen's letters and arrows). Chords with ⌘
+/// or ⌃ went through `keys::capture` first.
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    (matches!(ev.key, rune::Key::Escape) && s.dismiss()) || s.timeline_key(ev, tx)
+    crate::keys::plain(s, ev, tx)
 }
 
 /// Sign in with the env token, if there is one. Headless tooling (which runs its scene before
@@ -645,13 +654,20 @@ pub fn spec() -> AppSpec<State> {
     }
 }
 
-/// The app: its spec, its own title bar (the traffic lights over its leading inset) and menu.
+/// The app: its spec, its own title bar (the traffic lights over its leading inset), the
+/// keymap (capture hook, ⌘ held for hints, Tab through every control) and the menu bar the
+/// keymap generates (the poll keeps its enabled and checked states current).
 pub fn build() -> App<State> {
-    App::new(spec())
+    let mut app = App::new(spec())
         .titlebar(Titlebar::new(crate::ui::TITLEBAR_H))
         .on_power(timeline::on_power)
-        .menu_item(MenuItem::new("Sign Out", |s: &mut State, _| sign_in::sign_out(s)).id("sign-out"))
-        .menu_item(MenuItem::new("Try the Demo", |s: &mut State, _| s.start_demo()).id("demo"))
+        .on_key_capture(crate::keys::capture)
+        .on_modifiers(crate::keys::on_modifiers)
+        .tab_visits_controls(true);
+    for item in crate::keys::menu::items(None) {
+        app = app.menu_item(item);
+    }
+    app
 }
 
 /// Run the app (the window, or headless tooling when its flags are given).

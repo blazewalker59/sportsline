@@ -268,16 +268,22 @@ fn display(s: &State, ui: Ui) -> El {
 
 fn keyboard(s: &State, k: Sig) -> El {
     let on = s.more.show_shortcut_hints;
+    // Every shortcut, from the keymap (the ⌘/ help's groups, this screen's first).
     let mut list = col().key("shortcut-list").w_full().gap(4.0);
-    for c in crate::app::commands::COMMANDS {
-        list = list.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(text(c.name).font(SMALL).color(k.fg).w(0.0).grow(1.0).truncate())
-                .child(text(c.key).font(LABEL).color(k.fg).px(7.0).py(3.0).radius(6.0).fill(k.well).border(1.0, k.border)),
-        );
+    for g in crate::keys::help::groups(s, "") {
+        list = list.child(section(g.title.to_uppercase(), k));
+        for r in g.rows {
+            let mut caps = row().gap(4.0).center_y();
+            for (i, key) in r.keys.iter().take(2).enumerate() {
+                if i > 0 {
+                    caps = caps.child(text("or").font(LABEL_LIGHT).color(k.muted));
+                }
+                caps = caps.child(super::keys::keycap(key.clone(), k));
+            }
+            list = list.child(
+                row().w_full().gap(8.0).center_y().child(text(r.name).font(SMALL).color(k.fg).w(0.0).grow(1.0).truncate()).child(caps),
+            );
+        }
     }
     col()
         .key("keyboard")
@@ -295,9 +301,25 @@ fn keyboard(s: &State, k: Sig) -> El {
                     |s, v| s.set_shortcut_hints(v),
                     k,
                 ))
-                .child(wrapping("Show each button’s key beside it. Remembered on this Mac.").font(SMALL).color(k.muted)),
+                .child(
+                    wrapping("Show each button’s key beside it. Remembered on this Mac. Hold ⌘ to see them for a moment, or press ⇧⌘/.")
+                        .font(SMALL)
+                        .color(k.muted),
+                ),
         )
-        .child(card(k).key("shortcuts").child(text("PREDICTIONS AND SETTINGS").font(LABEL).color(k.muted)).child(list))
+        .child(
+            card(k)
+                .key("shortcuts")
+                .child(
+                    row().w_full().center_y().child(text("KEYBOARD SHORTCUTS").font(LABEL).color(k.muted).w(0.0).grow(1.0)).child(
+                        super::keys::hinted_pill("shortcuts-open", "SEARCH SHORTCUTS", "help.shortcuts", super::keys::At::Corner, s, k)
+                            .on_press_tx(|s: &mut State, tx| {
+                                s.open_help(tx);
+                            }),
+                    ),
+                )
+                .child(list),
+        )
 }
 
 /// Cents or Multiplier (the web's PriceDisplayToggle).

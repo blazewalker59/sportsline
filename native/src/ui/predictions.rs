@@ -3,11 +3,12 @@
 //! odds since you got in (the web's PredictionsScreen and PredictionSheet), Open in Kalshi and
 //! Cash out.
 //!
-//! Keys (app/commands.rs): ↑/↓ or K/J walk the Predictions and the pane follows; Return or →
-//! opens the focused one; ← closes the pane; C cashes out the open one; A and R approve (asks
-//! first) and reject the waiting trade.
+//! Keys (app/commands.rs, bound by the keymap): ↑/↓ or K/J walk the Predictions and the pane
+//! follows; Return or → opens the focused one; ← closes the pane; C cashes out the open one; A
+//! and R approve (asks first) and reject the waiting trade. The list and the pane hear them
+//! before their roving groups do (`keys::plain`).
 
-use rune::{Color, El, Key, KeyEvent, LineCap, Shape, Tx, col, el, row, text};
+use rune::{Color, El, LineCap, Shape, col, el, row, text};
 
 use super::format::*;
 use super::record::ring;
@@ -16,68 +17,16 @@ use super::{Ui, list_column, loading_or_error, page, side_pane};
 use crate::api::GameSummary;
 use crate::api::accounts::{Point, Prediction};
 use crate::api::record::{OddsWindow, PredictionMove};
-use crate::app::commands::{self, CommandId};
 use crate::app::{Load, State};
 
-fn header(k: Sig) -> El {
-    row().w_full().justify_between().center_y().child(text("PREDICTIONS · KALSHI").font(LABEL).color(k.fg)).child(
-        ring(pill("refresh-predictions", "REFRESH", k)).on_press(|s: &mut State| {
-            commands::run(s, CommandId::RefreshPredictions);
-        }),
-    )
-}
-
-/// The element key of a Prediction's row in the list.
-fn row_key(s: &State, id: &str) -> String {
-    let open = s.preds.ready().and_then(|(p, _)| p.predictions.iter().find(|p| p.id == id)).is_some_and(|p| p.status == "open");
-    if open { format!("pred-{id}") } else { format!("settled-{id}") }
-}
-
-/// The screen's keys, wherever focus is in the list or the pane (not in a text field).
-fn screen_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
-        return false;
-    }
-    let letter = |c: &str| matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case(c));
-    let id = if matches!(ev.key, Key::Down) || letter("j") {
-        CommandId::NextPrediction
-    } else if matches!(ev.key, Key::Up) || letter("k") {
-        CommandId::PreviousPrediction
-    } else if letter("c") {
-        CommandId::CashOut
-    } else if letter("a") {
-        CommandId::ApproveTrade
-    } else if letter("r") {
-        CommandId::RejectTrade
-    } else if matches!(ev.key, Key::Left) && s.pred_sel.is_some() {
-        let back = s.pred_sel.clone().map(|id| row_key(s, &id));
-        s.close_pane();
-        if let Some(k) = back {
-            tx.focus(k, true);
-        }
-        return true;
-    } else {
-        return false;
-    };
-    let did = commands::run(s, id);
-    if did
-        && matches!(id, CommandId::NextPrediction | CommandId::PreviousPrediction)
-        && let Some(sel) = s.pred_sel.clone()
-    {
-        tx.focus(row_key(s, &sel), true);
-    }
-    did
-}
-
-/// Return or → on a Prediction: open it in the pane (focus stays in the list).
-fn open_keys(id: String) -> impl Fn(&mut State, &KeyEvent, &mut Tx) -> bool {
-    move |s: &mut State, ev: &KeyEvent, _| match ev.key {
-        Key::Enter | Key::Right if !ev.mods.cmd => {
-            s.open_prediction(id.clone());
-            true
-        }
-        _ => false,
-    }
+fn header(s: &State, k: Sig) -> El {
+    row().w_full().justify_between().center_y().child(text("PREDICTIONS · KALSHI").font(LABEL).color(k.fg)).child(ring(
+        super::keys::hinted_pill("refresh-predictions", "REFRESH", "view.refresh", super::keys::At::Corner, s, k).on_press_tx(
+            |s: &mut State, tx| {
+                crate::keys::run(s, "view.refresh", tx);
+            },
+        ),
+    ))
 }
 
 /// "Link it in the web app": the page there where linking lives.
@@ -108,7 +57,7 @@ fn stat(label: &str, value: String, color: Color, k: Sig) -> El {
 
 pub fn list(s: &State, ui: Ui) -> El {
     let k = ui.k;
-    let mut list = page("predictions").child(header(k));
+    let mut list = page("predictions").child(header(s, k));
     let (p, record) = match &s.preds {
         Load::Ready(v) => (&v.0, &v.1),
         other => {
@@ -181,7 +130,7 @@ pub fn list(s: &State, ui: Ui) -> El {
     for p in settled {
         list = list.child(settled_row(p, s.pred_sel.as_deref() == Some(&p.id), k));
     }
-    list_column("predictions-col", None, list.on_key(screen_keys))
+    list_column("predictions-col", None, list.on_key(crate::keys::plain))
 }
 
 fn settled_row(p: &Prediction, selected: bool, k: Sig) -> El {
@@ -205,7 +154,6 @@ fn settled_row(p: &Prediction, selected: bool, k: Sig) -> El {
         .hover_fill(k.surface)
         .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
         .focus_ring(2.0, 2.0, signal())
-        .on_key(open_keys(p.id.clone()))
         .on_press(move |s: &mut State| s.select_prediction(id.clone()))
         .child(
             text(p.result.clone().unwrap_or_else(|| p.status.clone()).to_uppercase())
@@ -245,7 +193,6 @@ fn prediction_card(p: &Prediction, selected: bool, k: Sig) -> El {
     let id = p.id.clone();
     let mut c = selectable(card(k).key(format!("pred-{}", p.id)).label(p.title.clone()), selected, k)
         .focus_ring(2.0, 2.0, signal())
-        .on_key(open_keys(p.id.clone()))
         .on_press(move |s: &mut State| s.select_prediction(id.clone()))
         .child(
             row()
@@ -513,6 +460,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     let (preds, _) = s.preds.ready()?;
     let Some(p) = preds.predictions.iter().find(|p| &p.id == id) else {
         return Some(side_pane(
+            s,
             "prediction-pane",
             "Prediction".into(),
             None,
@@ -579,7 +527,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         }
     }
     let mut body = col().w_full().gap(14.0).child(head);
-    body = body.child(super::actions::kalshi_actions(p, !settled, k));
+    body = body.child(super::actions::kalshi_actions(s, p, !settled, k));
     if let Some(ch) = odds_chart(s, p, k) {
         body = body.child(ch);
     }
@@ -641,5 +589,13 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         }
         body = body.child(leg);
     }
-    Some(side_pane("prediction-pane", if combo { "Combo".into() } else { "Prediction".into() }, None, None, body.on_key(screen_keys), k))
+    Some(side_pane(
+        s,
+        "prediction-pane",
+        if combo { "Combo".into() } else { "Prediction".into() },
+        None,
+        None,
+        body.on_key(crate::keys::plain),
+        k,
+    ))
 }

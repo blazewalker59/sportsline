@@ -305,6 +305,11 @@ static HANDLE: OnceLock<AppHandle<State>> = OnceLock::new();
 static SESSION: AtomicU64 = AtomicU64::new(0);
 
 /// Called once, before the app runs, so threads can reach the UI.
+/// The running app's handle (None in tests and headless tooling until `install`).
+pub fn handle() -> Option<&'static AppHandle<State>> {
+    HANDLE.get()
+}
+
 pub fn install(handle: AppHandle<State>) {
     let _ = HANDLE.set(handle);
 }

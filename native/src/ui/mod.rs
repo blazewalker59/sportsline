@@ -9,6 +9,7 @@ mod actions;
 mod alerts;
 mod fantasy;
 pub mod format;
+pub mod keys;
 mod predictions;
 mod record;
 mod settings;
@@ -53,6 +54,9 @@ impl Ui {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.dark.unwrap_or_else(|| cx.system_dark());
     let ui = Ui { k: sig(dark), dark, width: cx.window_size().0, inset: cx.titlebar_inset() };
+    // One keyboard ring everywhere (Signal: 2pt accent, 2pt out), shown only for keyboard
+    // focus; controls with their own corner radius or offset still set theirs.
+    cx.focus_ring(2.0, 2.0, signal());
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
         return col().key("root").w_full().h_full().fill(ui.k.bg).child(drag_band(ui)).child(sign_in::view(s, ui));
     }
@@ -71,6 +75,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(o) = overlay {
         root = root.child(o);
     }
+    // The keyboard's overlays: ⌘K Quick Jump and the ⌘/ shortcuts.
+    if let Some(o) = keys::palette(s, ui).or_else(|| keys::help_sheet(s, ui)) {
+        root = root.child(o);
+    }
     root
 }
 
@@ -84,28 +92,32 @@ fn drag_band(ui: Ui) -> El {
 fn top_bar(s: &State, ui: Ui) -> El {
     let k = ui.k;
     let dark = ui.dark;
-    let mut nav = row().key("nav").gap(2.0).role("tablist").label("Screens").shrink().min_w(0.0);
-    for (tab, key, label) in [
-        (Tab::Timeline, "nav-timeline", "TIMELINE"),
-        (Tab::Predictions, "nav-predictions", "PREDICTIONS"),
-        (Tab::Fantasy, "nav-fantasy", "FANTASY"),
+    // The screens: one tab bar (← → move between them), each with its ⌘1 ⌘2 ⌘3 hint.
+    let mut nav = row().key("nav").gap(2.0).role("tablist").label("Screens").focus_group().shrink().min_w(0.0);
+    for (tab, key, label, id) in [
+        (Tab::Timeline, "nav-timeline", "TIMELINE", "go.timeline"),
+        (Tab::Predictions, "nav-predictions", "PREDICTIONS", "go.predictions"),
+        (Tab::Fantasy, "nav-fantasy", "FANTASY", "go.fantasy"),
     ] {
         let on = s.tab == tab;
-        nav = nav.child(
-            text(label)
+        nav = nav.child(keys::shortcut(
+            row()
                 .key(key)
                 .role("tab")
                 .label(label)
                 .checked(on)
                 .focusable(true)
-                .font(LABEL)
-                .color(if on { k.fg } else { k.muted })
+                .focus_selected(on)
+                .center_y()
                 .px(9.0)
                 .py(7.0)
                 .radius(9.0)
                 .fill(if on { k.well } else { k.bg })
+                .child(text(label).font(LABEL).color(if on { k.fg } else { k.muted }))
+                .child(keys::hint_at(s, id, keys::At::Under, k))
                 .on_press(move |s: &mut State| s.go(tab)),
-        );
+            id,
+        ));
     }
     let mut brand = row().key("brand").gap(10.0).center_y().child(led(s.conn == Conn::Live || s.conn == Conn::Demo));
     if ui.width >= 900.0 {
@@ -115,22 +127,38 @@ fn top_bar(s: &State, ui: Ui) -> El {
     if ui.width >= 1100.0 && !s.is_demo() {
         right = right.child(text(s.config.host().to_string()).key("host").font(LABEL_LIGHT).color(k.muted).mr(4.0));
     }
+    // Quick Jump and the shortcuts, where a mouse user finds the keyboard's features.
+    let jump = keys::hinted_pill("quick-jump", "⌕ JUMP", "go.palette", keys::At::Under, s, k).label("Quick jump").on_press_tx(
+        |s: &mut State, tx| {
+            s.open_palette(tx);
+        },
+    );
+    let help = keys::hinted_pill("help-button", "?", "help.shortcuts", keys::At::Under, s, k).label("Keyboard shortcuts").on_press_tx(
+        |s: &mut State, tx| {
+            s.open_help(tx);
+        },
+    );
     // Light or Graphite, remembered on this Mac (Settings › Display also offers the Mac's own).
-    let theme = pill("theme-toggle", if dark { "☀" } else { "☾" }, k)
+    let theme = keys::hinted_pill("theme-toggle", if dark { "☀" } else { "☾" }, "view.theme", keys::At::Under, s, k)
         .label(if dark { "Light appearance" } else { "Graphite appearance" })
         .on_press(move |s: &mut State| s.set_dark(Some(!dark)));
     let on_settings = s.tab == Tab::Settings;
-    let gear = pill("settings", "⚙", k).label("Settings").checked(on_settings).on_press(move |s: &mut State| {
-        if on_settings {
-            s.go(Tab::Timeline)
-        } else {
-            let last = s.more.settings_tab;
-            s.open_settings_tab(last)
-        }
-    });
-    right = right.child(timeline::conn_pill(s, k)).child(gear).child(theme).child(account_key(s, k));
+    let gear = keys::hinted_pill("settings", "⚙", "app.settings", keys::At::Under, s, k).label("Settings").checked(on_settings).on_press(
+        move |s: &mut State| {
+            if on_settings {
+                s.go(Tab::Timeline)
+            } else {
+                let last = s.more.settings_tab;
+                s.open_settings_tab(last)
+            }
+        },
+    );
+    right = right.child(timeline::conn_pill(s, k)).child(jump).child(help).child(gear).child(theme).child(account_key(s, k));
     row()
         .key("titlebar")
+        // A landmark F6 visits: the screens and the window's controls.
+        .role("banner")
+        .label("Title bar")
         .w_full()
         .h(TITLEBAR_H)
         .center_y()
@@ -169,20 +197,38 @@ pub fn split(list: El, pane: Option<El>, ui: Ui) -> El {
 pub fn list_column(key: &'static str, header: Option<El>, page: El) -> El {
     let mut c = col().key(key).w(0.0).grow(1.0).min_w(0.0).h_full().min_h(0.0);
     if let Some(h) = header {
-        c = c.child(h);
+        c = c.child(header_region(h));
     }
-    c.child(col().key("list-scroll").w_full().grow(1.0).min_h(0.0).items_center().child(page).scroll(ScrollSpec::default()))
+    c.child(
+        col()
+            .key("list-scroll")
+            // The main landmark F6 visits.
+            .role("main")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .items_center()
+            .child(page)
+            .scroll(ScrollSpec::default()),
+    )
+}
+
+/// A screen's pinned header (the Timeline's Scopes and controls): a landmark of its own, so
+/// F6 stops there between the title bar and the list.
+fn header_region(h: El) -> El {
+    col().key("screen-header").role("region").label("Screen controls").w_full().min_w(0.0).child(h)
 }
 
 /// `list_column` that pages back on its own when scrolled near the end.
 pub fn list_column_paged(key: &'static str, header: Option<El>, page: El) -> El {
     let mut c = col().key(key).w(0.0).grow(1.0).min_w(0.0).h_full().min_h(0.0);
     if let Some(h) = header {
-        c = c.child(h);
+        c = c.child(header_region(h));
     }
     c.child(
         col()
             .key("list-scroll")
+            .role("main")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -208,10 +254,11 @@ pub fn page(key: &'static str) -> El {
 /// The detail pane every screen opens beside its list (the web's DetailPane / GamePane): a
 /// header with the title, an optional action and Close (Esc closes it too), an optional pinned
 /// part, then content that scrolls on its own.
-pub fn side_pane(key: &'static str, title: String, action: Option<El>, pinned: Option<El>, body: El, k: Sig) -> El {
-    let close = pill("close-pane", "CLOSE ×", k).label("Close").on_press(|s: &mut State| {
-        s.close_pane();
-    });
+pub fn side_pane(s: &State, key: &'static str, title: String, action: Option<El>, pinned: Option<El>, body: El, k: Sig) -> El {
+    let close =
+        keys::hinted_pill("close-pane", "CLOSE ×", "app.dismiss", keys::At::Corner, s, k).label("Close").on_press(|s: &mut State| {
+            s.close_pane();
+        });
     let mut head = row()
         .w_full()
         .gap(10.0)
@@ -222,7 +269,8 @@ pub fn side_pane(key: &'static str, title: String, action: Option<El>, pinned: O
     }
     let mut pane = col()
         .key(key)
-        .role("dialog")
+        // Beside the list, not modal: the landmark F6 reaches last.
+        .role("complementary")
         .label(title)
         .w(PANE_W)
         .h_full()

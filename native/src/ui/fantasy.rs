@@ -17,14 +17,13 @@ pub fn list(s: &State, ui: Ui) -> El {
     if let Some((id, load)) = &s.league {
         return league_page(s, id, load, k);
     }
-    let mut list = page("fantasy").child(
-        row()
-            .w_full()
-            .justify_between()
-            .center_y()
-            .child(text("FANTASY").font(LABEL).color(k.fg))
-            .child(pill("refresh-fantasy", "REFRESH", k).on_press(|s: &mut State| s.load_fantasy())),
-    );
+    let mut list = page("fantasy").child(row().w_full().justify_between().center_y().child(text("FANTASY").font(LABEL).color(k.fg)).child(
+        super::keys::hinted_pill("refresh-fantasy", "REFRESH", "view.refresh", super::keys::At::Corner, s, k).on_press_tx(
+            |s: &mut State, tx| {
+                crate::keys::run(s, "view.refresh", tx);
+            },
+        ),
+    ));
     let f = match &s.fantasy {
         Load::Ready(f) => f,
         other => {
@@ -406,7 +405,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         .child(scoreboard(m, k));
     // Adding a Player: the Available players browser takes the pane's body.
     if let Some(panel) = s.players.as_ref().filter(|p| &p.league_id == id).and_then(|_| super::actions::players_panel(s, k)) {
-        return Some(side_pane("matchup-pane", l.name.clone(), action, Some(pinned), panel, k));
+        return Some(side_pane(s, "matchup-pane", l.name.clone(), action, Some(pinned), panel, k));
     }
     let mut body = col().w_full().gap(12.0);
     let (mine_on, mine_bench) = split_lineup(&m.mine.lineup);
@@ -451,5 +450,5 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
             .child(t)
             .child(wrapping("Scores only: other Matchups' Lineups open in the web app.").font(LABEL_LIGHT).color(k.muted));
     }
-    Some(side_pane("matchup-pane", l.name.clone(), action, Some(pinned), body, k))
+    Some(side_pane(s, "matchup-pane", l.name.clone(), action, Some(pinned), body, k))
 }

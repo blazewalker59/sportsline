@@ -4,7 +4,7 @@
 //! reconnecting when the Mac wakes, and the screen's commands (`COMMANDS`): what its keys and
 //! buttons run, for the app's keymap to bind (native-keyboard-spec.md).
 
-use rune::{Chord, KeyEvent, PointerButton, PowerEvent, Tx};
+use rune::{PointerButton, PowerEvent, Tx};
 
 use super::{Detail, Load, State, Tab};
 use crate::api::{ItemKind, Side, TimelineEvent, TimelineItem, TimelinePage, TimelineQuery};
@@ -75,6 +75,20 @@ impl State {
                 self.request(Request::Day { query, day });
             }
             None => self.request(Request::Timeline(query)),
+        }
+    }
+
+    /// ⌘R: the day shown again (its first page and Games), and the open Game.
+    pub fn refresh_timeline(&mut self) {
+        let Some(query) = self.query.clone() else { return };
+        let day = self.view.sports_day().to_string();
+        if day.is_empty() {
+            return;
+        }
+        self.page_loading = true;
+        self.request(Request::Day { query, day });
+        if let Some(id) = self.selected.clone() {
+            self.request(Request::Game(id));
         }
     }
 
@@ -178,18 +192,6 @@ impl State {
         let Some(next) = at.checked_add_signed(by as isize).and_then(|i| stops.get(i)).cloned() else { return false };
         self.select_scope(&next);
         true
-    }
-
-    /// The Timeline's keys, from `COMMANDS` (on the Timeline, with nothing else taking them).
-    pub(super) fn timeline_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.tab != Tab::Timeline {
-            return false;
-        }
-        self.view.by_key = true;
-        let done =
-            COMMANDS.iter().filter(|c| c.keys.iter().any(|k| Chord::parse(k).is_ok_and(|ch| ch.matches(ev)))).any(|c| (c.run)(self, tx));
-        self.view.by_key = false;
-        done
     }
 
     /// Whether focus moved by a command shows its ring: from a key, or while the keyboard drives.
@@ -456,19 +458,13 @@ pub fn item_key(id: &str) -> String {
     format!("item-{id}")
 }
 
-/// One of the Timeline's commands: what its keys and buttons run. The app's keymap binds these
-/// ids (the menu bar, the ⌘/ help, keycap hints); `keys` are suggestions in `rune::Chord`
-/// syntax, the first the one to show.
-pub struct Command {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub keys: &'static [&'static str],
-    pub run: fn(&mut State, &mut Tx) -> bool,
-}
+/// The Timeline's commands share the keymap's shape (registered in `keys::REGISTRY`, which binds
+/// their keys, lists them in the menu bar and the ⌘/ help, and draws their keycap hints).
+pub use crate::keys::Command;
 
 /// Run the command `id` (a button's press). Whether it did anything.
 pub fn run(s: &mut State, id: &str, tx: &mut Tx) -> bool {
-    COMMANDS.iter().find(|c| c.id == id).is_some_and(|c| (c.run)(s, tx))
+    crate::keys::run(s, id, tx)
 }
 
 pub fn command(id: &str) -> Option<&'static Command> {
@@ -555,6 +551,8 @@ pub const COMMANDS: &[Command] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use rune::Chord;
 
     #[test]
     fn every_command_has_a_unique_id_and_keys_that_parse() {

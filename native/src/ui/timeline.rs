@@ -26,9 +26,9 @@ fn ring(e: El, radius: f32) -> El {
     e.focus_ring(2.0, 2.0, signal()).focus_ring_radius(radius + 2.0)
 }
 
-/// A control that runs the Timeline command `id`: its name as the label, and a trailing slot
-/// where the keymap's keycap hint can go (`hint-<id>`, empty for now).
-fn command_pill(id: &'static str, text_: String, on: bool, k: Sig) -> El {
+/// A control that runs the Timeline command `id`: its name as the label, and its keycap hint
+/// (`hint-<id>`) from the keymap.
+fn command_pill(s: &State, id: &'static str, text_: String, on: bool, k: Sig) -> El {
     let name = command(id).map_or(id, |c| c.name);
     let r = row()
         .key(id.replace('.', "-"))
@@ -45,11 +45,11 @@ fn command_pill(id: &'static str, text_: String, on: bool, k: Sig) -> El {
         .border(1.0, if on { k.fg } else { k.border })
         .press_scale(0.97)
         .child(text(text_).font(LABEL).color(if on { k.bg } else { k.fg }))
-        .child(el().key(format!("hint-{id}")))
+        .child(super::keys::hint(s, id, k))
         .on_press_tx(move |s: &mut State, tx| {
             run(s, id, tx);
         });
-    ring(r, 10.0)
+    ring(super::keys::shortcut(r, id), 10.0)
 }
 
 /// The connection, in the title bar. In the demo, it starts and stops the ticker.
@@ -303,17 +303,19 @@ fn controls(s: &State, ix: &StakeIndex, k: Sig) -> El {
     let mut r = row().key("timeline-controls").gap(6.0).center_y().role("toolbar").label("Timeline controls").focus_group().flex_wrap();
     if !day.is_empty() {
         r = r.child(command_pill(
+            s,
             "timeline.sports-day",
             format!("◷ {day} {}", if s.view.day_picker { "▴" } else { "▾" }),
             s.view.day_picker,
             k,
         ));
     }
-    r = r.child(command_pill("timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
+    r = r.child(command_pill(s, "timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
     if ix.any() {
-        r = r.child(command_pill("timeline.affects-me", "AFFECTS ME".into(), s.view.mine, k));
+        r = r.child(command_pill(s, "timeline.affects-me", "AFFECTS ME".into(), s.view.mine, k));
     }
     r.child(el().grow(1.0)).child(command_pill(
+        s,
         "timeline.board-layout",
         if s.view.board_row { "☰ ROW".into() } else { "▦ GRID".into() },
         false,
@@ -504,7 +506,7 @@ fn catch_up_card(s: &State, k: Sig) -> Option<El> {
                     .color(k.fg),
             ),
         )
-        .child(el().key("hint-timeline.catch-up"))
+        .child(super::keys::hint(s, "timeline.catch-up", k))
         .on_press_tx(|s: &mut State, tx| {
             run(s, "timeline.catch-up", tx);
         });
@@ -542,6 +544,7 @@ fn catch_up_pane(s: &State, k: Sig) -> El {
     let mut body = col().gap(10.0).w_full().role("list").label("Catch-up").focus_group();
     let Some(c) = s.catch_up() else {
         return side_pane(
+            s,
             "catchup-pane",
             "Catch-up".into(),
             None,
@@ -593,11 +596,11 @@ fn catch_up_pane(s: &State, k: Sig) -> El {
             body = body.child(entry(it, false));
         }
     }
-    let dismiss = command_pill("timeline.dismiss-catch-up", "DISMISS".into(), false, k);
+    let dismiss = command_pill(s, "timeline.dismiss-catch-up", "DISMISS".into(), false, k);
     let since = wrapping(format!("{} since you looked, in {} Game{}.", c.line(), c.game_count, if c.game_count == 1 { "" } else { "s" }))
         .font(SMALL)
         .color(k.muted);
-    side_pane("catchup-pane", "Catch-up".into(), Some(dismiss), Some(since), body, k)
+    side_pane(s, "catchup-pane", "Catch-up".into(), Some(dismiss), Some(since), body, k)
 }
 
 /// Under a bubble: whose Starter the Play named, and which of the Viewer's Legs it moved.
@@ -995,7 +998,7 @@ fn game_pane(s: &State, d: &crate::app::Detail, k: Sig) -> El {
         Load::Ready(data) => data,
         other => {
             let msg = loading_or_error(other, k).unwrap_or_else(|| text(""));
-            return side_pane("game-pane", "Game".into(), None, None, msg, k);
+            return side_pane(s, "game-pane", "Game".into(), None, None, msg, k);
         }
     };
     // The Timeline's copy of the Game is fresher when `/live` updated it.
@@ -1121,5 +1124,5 @@ fn game_pane(s: &State, d: &crate::app::Detail, k: Sig) -> El {
         .child(board)
         .child(follows)
         .child(text(format!("PLAYS · {}", data.items.len())).font(LABEL).color(k.muted));
-    side_pane("game-pane", format!("Game · {} @ {}", g.away_team.abbreviation, g.home_team.abbreviation), None, Some(pinned), plays, k)
+    side_pane(s, "game-pane", format!("Game · {} @ {}", g.away_team.abbreviation, g.home_team.abbreviation), None, Some(pinned), plays, k)
 }

@@ -7,6 +7,7 @@
 //! - `backend`, `live`: requests on a worker thread and the `/live` socket, as `Response`s.
 //! - `auth`: signing in through the browser and the Keychain.
 //! - `app`: state, actions and the reducer; `ui`: the views.
+//! - `keys`: the one keymap (key handling, the menu bar, ⌘K, the ⌘/ help, keycap hints).
 //! - `demo`: sample data for demo mode and tests.
 
 pub mod api;
@@ -16,6 +17,7 @@ pub mod backend;
 pub mod cashout;
 pub mod config;
 pub mod demo;
+pub mod keys;
 pub mod live;
 pub mod log;
 pub mod net;
