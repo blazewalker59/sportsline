@@ -11,7 +11,7 @@ import type { League } from './types'
  * College football's major conferences: a Game records each team's, to
  * show beside it. Not a Scope or a Follow (college is opt-in by Game).
  */
-const CONFERENCES = ['sec', 'big10', 'big12', 'acc'] as const
+export const CONFERENCES = ['sec', 'big10', 'big12', 'acc'] as const
 export type Conference = (typeof CONFERENCES)[number]
 
 /** Anything with a place on the League row: the Leagues. */

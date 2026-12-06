@@ -1,0 +1,192 @@
+{
+  "title": "me.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Me",
+  "$defs": {
+    "Me": {
+      "type": "object",
+      "properties": {
+        "viewer": {
+          "$ref": "#/$defs/ViewerProfile"
+        },
+        "follows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "follow": {
+                "$ref": "#/$defs/ViewerFollow"
+              },
+              "label": {
+                "type": "string"
+              },
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "league": {
+                "$ref": "#/$defs/League"
+              },
+              "logoUrl": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "headshotUrl": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "follow",
+              "label",
+              "detail",
+              "league",
+              "logoUrl"
+            ]
+          }
+        },
+        "readAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leagues": {
+          "type": "object",
+          "properties": {
+            "order": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/League"
+              }
+            },
+            "hidden": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/League"
+              }
+            }
+          },
+          "required": [
+            "order",
+            "hidden"
+          ]
+        },
+        "isAdmin": {
+          "type": "boolean"
+        },
+        "priceDisplay": {
+          "type": "string",
+          "enum": [
+            "cents",
+            "multiplier"
+          ]
+        },
+        "firstRunDone": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "viewer",
+        "follows",
+        "readAt",
+        "leagues"
+      ]
+    },
+    "ViewerProfile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "image": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "image",
+        "email"
+      ]
+    },
+    "ViewerFollow": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "league"
+            },
+            "league": {
+              "$ref": "#/$defs/League"
+            }
+          },
+          "required": [
+            "kind",
+            "league"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "team"
+            },
+            "teamId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "teamId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "player"
+            },
+            "playerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "playerId"
+          ]
+        }
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    }
+  }
+}

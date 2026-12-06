@@ -1,0 +1,205 @@
+{
+  "title": "games.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Games",
+  "$defs": {
+    "Games": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GameSummary"
+      }
+    },
+    "GameSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "sportsDay": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "startsAt": {
+          "type": "string"
+        },
+        "awayTeam": {
+          "$ref": "#/$defs/NamedTeamRef"
+        },
+        "homeTeam": {
+          "$ref": "#/$defs/NamedTeamRef"
+        },
+        "score": {
+          "$ref": "#/$defs/Score"
+        },
+        "situation": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "segmentLabel": {
+                  "type": "string"
+                },
+                "detail": {
+                  "$ref": "#/$defs/Json"
+                }
+              },
+              "required": [
+                "segmentLabel",
+                "detail"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "league",
+        "sportsDay",
+        "status",
+        "startsAt",
+        "awayTeam",
+        "homeTeam",
+        "score",
+        "situation"
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    },
+    "NamedTeamRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "abbreviation": {
+          "type": "string"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "primary": {
+                  "type": "string"
+                },
+                "secondary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "primary",
+                "secondary"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rank": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "conference": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "sec",
+                "big10",
+                "big12",
+                "acc"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "abbreviation",
+        "logoUrl",
+        "name"
+      ]
+    },
+    "Score": {
+      "type": "object",
+      "properties": {
+        "away": {
+          "type": "number"
+        },
+        "home": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "away",
+        "home"
+      ]
+    },
+    "Json": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      ]
+    }
+  }
+}

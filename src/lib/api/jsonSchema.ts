@@ -1,0 +1,42 @@
+/**
+ * The `/api/v1` contract as JSON Schema (draft 2020-12), one document per
+ * file in api/schema/, for the native client to generate or check its
+ * types against (docs/adr/0013). Written by scripts/export-api-schema.ts;
+ * a test fails when the committed files fall behind. Pure.
+ */
+
+import { z } from 'zod'
+import { API_SCHEMAS } from './schemas'
+import { gamesInput, timelineInput } from '@/lib/timeline/read'
+import { gameDetailInput } from '@/lib/games/read'
+
+/** The handlers' own input schemas, as the routes parse them. */
+const API_INPUTS = {
+  'timeline.input': timelineInput,
+  'games.input': gamesInput,
+  'game-detail.input': gameDetailInput,
+} as const
+
+/** File name (without `.json`) → its contents. */
+export function apiJsonSchemas(): Record<string, string> {
+  const files: Record<string, string> = {}
+  const write = (name: string, schema: z.ZodType, io: 'input' | 'output') => {
+    const json = z.toJSONSchema(schema, {
+      io,
+      unrepresentable: 'throw',
+      // Each named type (`.meta({ id })`) sits once under $defs. Answers
+      // may gain fields within v1, so a client must ignore ones it doesn't
+      // know: the schema doesn't forbid them.
+      override: ({ jsonSchema }) => {
+        if (io === 'output' && jsonSchema.additionalProperties === false)
+          delete jsonSchema.additionalProperties
+      },
+    })
+    files[name] = `${JSON.stringify({ title: name, ...json }, null, 2)}\n`
+  }
+  for (const [name, schema] of Object.entries(API_SCHEMAS))
+    write(name, schema, 'output')
+  for (const [name, schema] of Object.entries(API_INPUTS))
+    write(name, schema, 'input')
+  return files
+}

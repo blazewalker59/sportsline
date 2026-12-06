@@ -20,7 +20,7 @@ export const COLLEGE_LEAGUES: ReadonlyArray<League> = ['cfb', 'cbb']
 export const isCollege = (league: League): boolean =>
   COLLEGE_LEAGUES.includes(league)
 
-const SIGNIFICANCES = ['scoring', 'notable', 'routine'] as const
+export const SIGNIFICANCES = ['scoring', 'notable', 'routine'] as const
 export type Significance = (typeof SIGNIFICANCES)[number]
 
 export type Side = 'away' | 'home'
