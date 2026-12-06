@@ -1,0 +1,1168 @@
+{
+ "id": "fl_espn_nfl",
+ "name": "Gridiron Gurus",
+ "teamName": "Stafford Infection",
+ "matchup": {
+  "sport": "football",
+  "leagueName": "Gridiron Gurus",
+  "scoringType": "H2H_POINTS",
+  "matchupPeriod": 1,
+  "scoringPeriod": 1,
+  "mine": {
+   "teamId": 6,
+   "name": "Stafford Infection",
+   "abbrev": "STAF",
+   "logo": null,
+   "record": "9-3",
+   "score": 83.25,
+   "projected": 114.35,
+   "lineup": [
+    {
+     "espnId": 12483,
+     "name": "Matthew Stafford",
+     "slot": "QB",
+     "slotId": 0,
+     "positionId": 1,
+     "starter": true,
+     "points": 11.15,
+     "projected": 24.19,
+     "proTeamId": 14,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Pass Yds",
+       "value": 167,
+       "points": 6.68
+      },
+      {
+       "statId": 0,
+       "label": "Pass TD",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 5,
+       "points": 0.5
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "LAR"
+    },
+    {
+     "espnId": 4567048,
+     "name": "Kenneth Walker III",
+     "slot": "RB",
+     "slotId": 2,
+     "positionId": 2,
+     "starter": true,
+     "points": 6.28,
+     "projected": 13.32,
+     "proTeamId": 12,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 37,
+       "points": 3.71
+      },
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 16,
+       "points": 1.59
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 2,
+       "points": 1
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "KC"
+    },
+    {
+     "espnId": 4575131,
+     "name": "Jacory Croskey-Merritt",
+     "slot": "RB",
+     "slotId": 2,
+     "positionId": 2,
+     "starter": true,
+     "points": 6.37,
+     "projected": 7.81,
+     "proTeamId": 28,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 31,
+       "points": 3.08
+      },
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 13,
+       "points": 1.32
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 4,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "WSH"
+    },
+    {
+     "espnId": 4430878,
+     "name": "Jaxon Smith-Njigba",
+     "slot": "WR",
+     "slotId": 4,
+     "positionId": 3,
+     "starter": true,
+     "points": 13.39,
+     "projected": 15.53,
+     "proTeamId": 26,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 54,
+       "points": 5.4
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 4,
+       "points": 2
+      },
+      {
+       "statId": 0,
+       "label": "Rec TD",
+       "value": 1,
+       "points": 6
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "SEA"
+    },
+    {
+     "espnId": 4612826,
+     "name": "Ladd McConkey",
+     "slot": "WR",
+     "slotId": 4,
+     "positionId": 3,
+     "starter": true,
+     "points": 17.43,
+     "projected": 11.47,
+     "proTeamId": 24,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 89,
+       "points": 8.9
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 5,
+       "points": 2.5
+      },
+      {
+       "statId": 0,
+       "label": "Rec TD",
+       "value": 1,
+       "points": 6
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "LAC"
+    },
+    {
+     "espnId": 5083076,
+     "name": "Harold Fannin Jr.",
+     "slot": "TE",
+     "slotId": 6,
+     "positionId": 4,
+     "starter": true,
+     "points": 13.24,
+     "projected": 8.65,
+     "proTeamId": 5,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 37,
+       "points": 3.7
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 7,
+       "points": 3.5
+      },
+      {
+       "statId": 0,
+       "label": "Rec TD",
+       "value": 1,
+       "points": 6
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "CLE"
+    },
+    {
+     "espnId": 16800,
+     "name": "Davante Adams",
+     "slot": "FLEX",
+     "slotId": 23,
+     "positionId": 3,
+     "starter": true,
+     "points": 7.36,
+     "projected": 11.8,
+     "proTeamId": 14,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 44,
+       "points": 4.4
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 6,
+       "points": 3
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "LAR"
+    },
+    {
+     "espnId": 4360761,
+     "name": "Michael Wilson",
+     "slot": "FLEX",
+     "slotId": 23,
+     "positionId": 3,
+     "starter": true,
+     "points": 4.03,
+     "projected": 8.34,
+     "proTeamId": 22,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 20,
+       "points": 2
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 4,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "ARI"
+    },
+    {
+     "espnId": -16021,
+     "name": "Eagles D/ST",
+     "slot": "D/ST",
+     "slotId": 16,
+     "positionId": 16,
+     "starter": true,
+     "points": 4,
+     "projected": 6.25,
+     "proTeamId": 21,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Sacks",
+       "value": 1,
+       "points": 1
+      },
+      {
+       "statId": 0,
+       "label": "INT",
+       "value": 1,
+       "points": 2
+      },
+      {
+       "statId": 0,
+       "label": "Pts Allowed 14-17",
+       "value": 1,
+       "points": 1
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "PHI"
+    },
+    {
+     "espnId": 3051909,
+     "name": "Daniel Carlson",
+     "slot": "K",
+     "slotId": 17,
+     "positionId": 5,
+     "starter": true,
+     "points": null,
+     "projected": 6.98,
+     "proTeamId": 18,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "NO"
+    },
+    {
+     "espnId": 4569587,
+     "name": "Wan'Dale Robinson",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 3,
+     "starter": false,
+     "points": 6.67,
+     "projected": 8.1,
+     "proTeamId": 10,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 27,
+       "points": 2.7
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 8,
+       "points": 4
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "TEN"
+    },
+    {
+     "espnId": 3139477,
+     "name": "Patrick Mahomes",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 1,
+     "starter": false,
+     "points": 11.81,
+     "projected": 20.38,
+     "proTeamId": 12,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Pass Yds",
+       "value": 177,
+       "points": 7.08
+      },
+      {
+       "statId": 0,
+       "label": "Pass TD",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 7,
+       "points": 0.7
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "KC"
+    },
+    {
+     "espnId": 3054850,
+     "name": "Alvin Kamara",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 2,
+     "starter": false,
+     "points": null,
+     "projected": 0,
+     "proTeamId": 18,
+     "injury": "QUESTIONABLE",
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "NO"
+    },
+    {
+     "espnId": 3126486,
+     "name": "Deebo Samuel Sr.",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 3,
+     "starter": false,
+     "points": 4.82,
+     "projected": 7.35,
+     "proTeamId": 25,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 18,
+       "points": 1.8
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 6,
+       "points": 3
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "SF"
+    },
+    {
+     "espnId": 4870612,
+     "name": "Zachariah Branch",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 3,
+     "starter": false,
+     "points": 1.67,
+     "projected": 3.71,
+     "proTeamId": 1,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 0,
+       "points": 0
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 4,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "ATL"
+    },
+    {
+     "espnId": 4361411,
+     "name": "Pat Freiermuth",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 4,
+     "starter": false,
+     "points": 10.16,
+     "projected": 6.69,
+     "proTeamId": 23,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 82,
+       "points": 8.2
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 4,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "PIT"
+    },
+    {
+     "espnId": 3116389,
+     "name": "Samaje Perine",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 2,
+     "starter": false,
+     "points": 3.06,
+     "projected": 5.38,
+     "proTeamId": 4,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 18,
+       "points": 1.82
+      },
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 8,
+       "points": 0.78
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 1,
+       "points": 0.5
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "CIN"
+    }
+   ]
+  },
+  "opponent": {
+   "teamId": 5,
+   "name": "Maye Day",
+   "abbrev": "MAYE",
+   "logo": null,
+   "record": "8-4",
+   "score": 114.19,
+   "projected": 120.45,
+   "lineup": [
+    {
+     "espnId": 4431452,
+     "name": "Drake Maye",
+     "slot": "QB",
+     "slotId": 0,
+     "positionId": 1,
+     "starter": true,
+     "points": 29.04,
+     "projected": 20.92,
+     "proTeamId": 17,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Pass Yds",
+       "value": 436,
+       "points": 17.44
+      },
+      {
+       "statId": 0,
+       "label": "Pass TD",
+       "value": 2,
+       "points": 8
+      },
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 36,
+       "points": 3.6
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "NE"
+    },
+    {
+     "espnId": 4890973,
+     "name": "Ashton Jeanty",
+     "slot": "RB",
+     "slotId": 2,
+     "positionId": 2,
+     "starter": true,
+     "points": 9.55,
+     "projected": 16.34,
+     "proTeamId": 13,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 60,
+       "points": 6.02
+      },
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 26,
+       "points": 2.58
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 2,
+       "points": 1
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "LV"
+    },
+    {
+     "espnId": 4430737,
+     "name": "Kyren Williams",
+     "slot": "RB",
+     "slotId": 2,
+     "positionId": 2,
+     "starter": true,
+     "points": 4.87,
+     "projected": 12.68,
+     "proTeamId": 14,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 31,
+       "points": 3.08
+      },
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 13,
+       "points": 1.32
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 1,
+       "points": 0.5
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "LAR"
+    },
+    {
+     "espnId": 4374302,
+     "name": "Amon-Ra St. Brown",
+     "slot": "WR",
+     "slotId": 4,
+     "positionId": 3,
+     "starter": true,
+     "points": 18.73,
+     "projected": 15.44,
+     "proTeamId": 8,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 87,
+       "points": 8.7
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 8,
+       "points": 4
+      },
+      {
+       "statId": 0,
+       "label": "Rec TD",
+       "value": 1,
+       "points": 6
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "DET"
+    },
+    {
+     "espnId": 3121422,
+     "name": "Terry McLaurin",
+     "slot": "WR",
+     "slotId": 4,
+     "positionId": 3,
+     "starter": true,
+     "points": 14.1,
+     "projected": 10.01,
+     "proTeamId": 28,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 66,
+       "points": 6.6
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 3,
+       "points": 1.5
+      },
+      {
+       "statId": 0,
+       "label": "Rec TD",
+       "value": 1,
+       "points": 6
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "WSH"
+    },
+    {
+     "espnId": 4242355,
+     "name": "Jake Ferguson",
+     "slot": "TE",
+     "slotId": 6,
+     "positionId": 4,
+     "starter": true,
+     "points": 5.54,
+     "projected": 7.64,
+     "proTeamId": 6,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 20,
+       "points": 2
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 7,
+       "points": 3.5
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "DAL"
+    },
+    {
+     "espnId": 4696981,
+     "name": "Cam Skattebo",
+     "slot": "FLEX",
+     "slotId": 23,
+     "positionId": 2,
+     "starter": true,
+     "points": 12.52,
+     "projected": 12.33,
+     "proTeamId": 19,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rush Yds",
+       "value": 42,
+       "points": 4.2
+      },
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 18,
+       "points": 1.8
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 1,
+       "points": 0.5
+      },
+      {
+       "statId": 0,
+       "label": "Rush TD",
+       "value": 1,
+       "points": 6
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "NYG"
+    },
+    {
+     "espnId": 4035687,
+     "name": "Michael Pittman Jr.",
+     "slot": "FLEX",
+     "slotId": 23,
+     "positionId": 3,
+     "starter": true,
+     "points": 10.84,
+     "projected": 9.73,
+     "proTeamId": 23,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 88,
+       "points": 8.8
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 4,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "PIT"
+    },
+    {
+     "espnId": -16008,
+     "name": "Lions D/ST",
+     "slot": "D/ST",
+     "slotId": 16,
+     "positionId": 16,
+     "starter": true,
+     "points": 4,
+     "projected": 7.36,
+     "proTeamId": 8,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Sacks",
+       "value": 1,
+       "points": 1
+      },
+      {
+       "statId": 0,
+       "label": "INT",
+       "value": 1,
+       "points": 2
+      },
+      {
+       "statId": 0,
+       "label": "Pts Allowed 14-17",
+       "value": 1,
+       "points": 1
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "DET"
+    },
+    {
+     "espnId": 4689936,
+     "name": "Jake Bates",
+     "slot": "K",
+     "slotId": 17,
+     "positionId": 5,
+     "starter": true,
+     "points": 5,
+     "projected": 8.01,
+     "proTeamId": 8,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "FG Made",
+       "value": 1,
+       "points": 3
+      },
+      {
+       "statId": 0,
+       "label": "PAT Made",
+       "value": 2,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "DET"
+    },
+    {
+     "espnId": 4701936,
+     "name": "Matthew Golden",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 3,
+     "starter": false,
+     "points": null,
+     "projected": 9.05,
+     "proTeamId": 9,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "GB"
+    },
+    {
+     "espnId": 4360078,
+     "name": "Alec Pierce",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 3,
+     "starter": false,
+     "points": 5.4,
+     "projected": 8.13,
+     "proTeamId": 11,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "Rec Yds",
+       "value": 29,
+       "points": 2.9
+      },
+      {
+       "statId": 0,
+       "label": "Rec",
+       "value": 5,
+       "points": 2.5
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "IND"
+    },
+    {
+     "espnId": 3042519,
+     "name": "Aaron Jones Sr.",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 2,
+     "starter": false,
+     "points": null,
+     "projected": 8.9,
+     "proTeamId": 16,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "MIN"
+    },
+    {
+     "espnId": 4038441,
+     "name": "Justice Hill",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 2,
+     "starter": false,
+     "points": null,
+     "projected": 5.97,
+     "proTeamId": 33,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "BAL"
+    },
+    {
+     "espnId": 4597500,
+     "name": "Adonai Mitchell",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 3,
+     "starter": false,
+     "points": null,
+     "projected": 6.75,
+     "proTeamId": 20,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "NYJ"
+    },
+    {
+     "espnId": 3149687,
+     "name": "Chris Brooks",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 2,
+     "starter": false,
+     "points": null,
+     "projected": 6.79,
+     "proTeamId": 9,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "GB"
+    },
+    {
+     "espnId": 4360939,
+     "name": "Rashod Bateman",
+     "slot": "Bench",
+     "slotId": 20,
+     "positionId": 3,
+     "starter": false,
+     "points": null,
+     "projected": 6.17,
+     "proTeamId": 33,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "BAL"
+    },
+    {
+     "espnId": 4361529,
+     "name": "Isiah Pacheco",
+     "slot": "IR",
+     "slotId": 21,
+     "positionId": 2,
+     "starter": false,
+     "points": null,
+     "projected": 5.62,
+     "proTeamId": 8,
+     "injury": "INJURY_RESERVE",
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "DET"
+    },
+    {
+     "espnId": 4366031,
+     "name": "Tank Dell",
+     "slot": "IR",
+     "slotId": 21,
+     "positionId": 3,
+     "starter": false,
+     "points": null,
+     "projected": 0,
+     "proTeamId": 34,
+     "injury": "INJURY_RESERVE",
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "HOU"
+    }
+   ]
+  },
+  "others": [
+   {
+    "left": {
+     "teamId": 1,
+     "name": "Jeanty Bouquet",
+     "abbrev": "JEAN",
+     "logo": null,
+     "record": "10-2",
+     "score": 102.86
+    },
+    "right": {
+     "teamId": 2,
+     "name": "Kupp of Joe",
+     "abbrev": "KUPP",
+     "logo": null,
+     "record": "6-6",
+     "score": 88.14
+    }
+   },
+   {
+    "left": {
+     "teamId": 3,
+     "name": "Bijan Mustard",
+     "abbrev": "BIJ",
+     "logo": null,
+     "record": "7-5",
+     "score": 79.5
+    },
+    "right": {
+     "teamId": 4,
+     "name": "Puka Shells",
+     "abbrev": "PUKA",
+     "logo": null,
+     "record": "5-7",
+     "score": 93.02
+    }
+   },
+   {
+    "left": {
+     "teamId": 7,
+     "name": "Hurts Donut",
+     "abbrev": "HURT",
+     "logo": null,
+     "record": "4-8",
+     "score": 61.3
+    },
+    "right": {
+     "teamId": 8,
+     "name": "Kittle Me This",
+     "abbrev": "KIT",
+     "logo": null,
+     "record": "6-6",
+     "score": 74.66
+    }
+   }
+  ]
+ },
+ "race": [
+  {
+   "ago": 330,
+   "mine": 0,
+   "opponent": 0
+  },
+  {
+   "ago": 300,
+   "mine": 9.99,
+   "opponent": 22.84
+  },
+  {
+   "ago": 270,
+   "mine": 19.98,
+   "opponent": 35.4
+  },
+  {
+   "ago": 240,
+   "mine": 31.64,
+   "opponent": 41.11
+  },
+  {
+   "ago": 210,
+   "mine": 39.13,
+   "opponent": 59.38
+  },
+  {
+   "ago": 180,
+   "mine": 45.79,
+   "opponent": 69.66
+  },
+  {
+   "ago": 150,
+   "mine": 51.62,
+   "opponent": 75.37
+  },
+  {
+   "ago": 120,
+   "mine": 58.28,
+   "opponent": 77.65
+  },
+  {
+   "ago": 90,
+   "mine": 64.94,
+   "opponent": 84.5
+  },
+  {
+   "ago": 60,
+   "mine": 71.6,
+   "opponent": 97.06
+  },
+  {
+   "ago": 30,
+   "mine": 78.26,
+   "opponent": 102.77
+  },
+  {
+   "ago": 2,
+   "mine": 83.25,
+   "opponent": 114.19
+  }
+ ]
+}

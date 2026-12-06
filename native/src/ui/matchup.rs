@@ -1,0 +1,1529 @@
+//! A Fantasy Matchup in full, as the web's MatchupDetail lays it out (src/components/fantasy/
+//! MatchupSheet.tsx, MatchupHero.tsx's MatchupScoreboard, MatchupDays, CategoryBars, Lineup.tsx's
+//! LineupRows and PlayerCell, CategoryLineup's box score, Breakdown): the score pinned under the
+//! league's name, then a category Matchup's days and categories or a points Matchup's race, then
+//! both Lineups: a points league mirrored slot by slot (Starters, then Bench), a category league
+//! as a box score one side at a time. The league's other Matchups follow, then where it's from.
+//!
+//! The pane sits beside the list (wider when the window has room) or, in a narrow window, takes
+//! the window with its content kept to the web sheet's measure.
+
+use std::collections::HashMap;
+
+use rune::{Color, El, ScrollSpec, Spring, Transition, col, el, row, text};
+
+use super::fantasy_extras as fx;
+use super::format::*;
+use super::signal::*;
+use super::theme::*;
+use super::{LIST_MIN_W, PANE_W, Ui, loading_or_error};
+use crate::api::GameSummary;
+use crate::api::League;
+use crate::api::accounts::{CategoryResult, FantasyLeague, LineupPlayer, Matchup};
+use crate::app::fantasy_extras::LeagueExtras;
+use crate::app::{Load, State};
+
+/// The Matchup pane's width beside a list when there's room for it (the web sheet's measure,
+/// less its padding); else `PANE_W`.
+pub const MATCHUP_PANE_W: f32 = 500.0;
+/// The widest the Matchup's content gets when the pane takes the window.
+pub const MATCHUP_MAX_W: f32 = 600.0;
+
+/// How wide the Matchup pane is beside the list in this window.
+pub fn pane_width(ui: Ui) -> f32 {
+    if ui.width >= LIST_MIN_W + MATCHUP_PANE_W { MATCHUP_PANE_W } else { PANE_W }
+}
+
+// ---------------------------------------------------------------- Reading a Matchup
+
+/// A side's score as the web shows it: categories as whole numbers, points to one place.
+pub fn score_text(m: &Matchup, n: f64) -> String {
+    if m.categories.is_some() { format!("{}", n.round() as i64) } else { format!("{n:.1}") }
+}
+
+/// Points to one place, or "—" (format.ts `pts`).
+pub fn pts(n: Option<f64>) -> String {
+    n.map(|n| format!("{n:.1}")).unwrap_or_else(|| "—".into())
+}
+
+/// "Week 12" in football, else "Matchup 6".
+pub fn period_label(m: &Matchup) -> String {
+    format!("{} {}", if m.sport == "football" { "Week" } else { "Matchup" }, num(m.matchup_period))
+}
+
+/// "J. Smith-Njigba"; team defenses as they are (format.ts `shortName`).
+pub fn short_name(p: &LineupPlayer) -> String {
+    if p.espn_id.is_some_and(|i| i < 0) || p.name.ends_with("D/ST") {
+        return p.name.clone();
+    }
+    let mut words = p.name.split_whitespace();
+    match (words.next(), words.clone().next()) {
+        (Some(first), Some(_)) => {
+            format!("{}. {}", first.chars().next().unwrap_or(' '), words.collect::<Vec<_>>().join(" "))
+        }
+        _ => p.name.clone(),
+    }
+}
+
+/// ESPN's default position ids, per sport (lib/fantasy/positions.ts).
+pub fn position(sport: &str, id: Option<i64>) -> Option<&'static str> {
+    Some(match (sport, id?) {
+        ("football", 1) => "QB",
+        ("football", 2) => "RB",
+        ("football", 3) => "WR",
+        ("football", 4) => "TE",
+        ("football", 5) => "K",
+        ("football", 16) => "D/ST",
+        ("basketball", 1) => "PG",
+        ("basketball", 2) => "SG",
+        ("basketball", 3) => "SF",
+        ("basketball", 4) => "PF",
+        ("basketball", 5) => "C",
+        ("baseball", 1) => "SP",
+        ("baseball", 2) => "C",
+        ("baseball", 3) => "1B",
+        ("baseball", 4) => "2B",
+        ("baseball", 5) => "3B",
+        ("baseball", 6) => "SS",
+        ("baseball", 7..=9) => "OF",
+        ("baseball", 10) => "DH",
+        ("baseball", 11) => "RP",
+        _ => return None,
+    })
+}
+
+/// Injury statuses as Sleeper's letters: Q, D, O, IR (format.ts `INJURY_ABBREV`).
+pub fn injury_abbrev(status: &str) -> String {
+    match status {
+        "QUESTIONABLE" => "Q".into(),
+        "DOUBTFUL" => "D".into(),
+        "OUT" => "O".into(),
+        "INJURY_RESERVE" => "IR".into(),
+        "SUSPENSION" => "SUSP".into(),
+        "DAY_TO_DAY" => "DTD".into(),
+        "PROBABLE" => "P".into(),
+        s => s.chars().take(4).collect(),
+    }
+}
+
+/// "Questionable", "Day-to-day", "Ir" → the web's `injuryLabel`.
+pub fn injury_label(status: &str) -> String {
+    let s = status.replace("INJURY_RESERVE", "IR").replace("DAY_TO_DAY", "Day-to-day").to_lowercase().replace('_', " ");
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// Maybe (yellow) or out (red).
+pub fn injury_color(status: &str, k: Sig) -> Color {
+    if ["QUESTIONABLE", "DAY_TO_DAY", "PROBABLE"].iter().any(|q| status.contains(q)) { k.warning } else { k.negative }
+}
+
+/// A Player's figure: points, or in a category league their day's headline (PTS, H/AB, IP).
+pub fn player_figure(p: &LineupPlayer) -> String {
+    match &p.day_line {
+        None => pts(p.points),
+        Some(line) => line
+            .iter()
+            .find(|l| l.label == "PTS")
+            .or_else(|| line.iter().find(|l| l.label == "H/AB" || l.label == "IP"))
+            .map(|l| l.value.clone())
+            .unwrap_or_else(|| "—".into()),
+    }
+}
+
+fn sport_league(sport: &str) -> Option<League> {
+    match sport {
+        "football" => Some(League::Nfl),
+        "basketball" => Some(League::Nba),
+        "baseball" => Some(League::Mlb),
+        _ => None,
+    }
+}
+
+/// A Lineup Player's Game today, and how it stands (gameState.ts).
+pub struct GameState<'a> {
+    pub game: &'a GameSummary,
+    /// The Player's team is at home.
+    pub home: bool,
+    pub live: bool,
+    pub upcoming: bool,
+}
+
+impl GameState<'_> {
+    pub fn status(&self) -> String {
+        game_status(self.game)
+    }
+}
+
+/// The Player's Game among today's, by their Team (or its abbreviation) in the Matchup's sport.
+pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer) -> Option<GameState<'a>> {
+    let league = sport_league(sport)?;
+    let by_id = |g: &&GameSummary| p.team_id.as_deref().is_some_and(|t| g.home_team.id == t || g.away_team.id == t);
+    let by_abbr =
+        |g: &&GameSummary| p.team_abbrev.as_deref().is_some_and(|a| g.home_team.abbreviation == a || g.away_team.abbreviation == a);
+    let games = s.tl.games.values().filter(|g| g.league == league);
+    let g = games.clone().find(by_id).or_else(|| games.clone().find(by_abbr))?;
+    let home =
+        p.team_id.as_deref().map(|t| g.home_team.id == t).unwrap_or_else(|| p.team_abbrev.as_deref() == Some(&g.home_team.abbreviation));
+    Some(GameState {
+        game: g,
+        home,
+        live: matches!(g.status.as_str(), "live" | "delayed"),
+        upcoming: matches!(g.status.as_str(), "scheduled" | "postponed"),
+    })
+}
+
+/// The Viewer's Starters whose Game is on now, and those still to come.
+pub fn starters_in_play(s: &State, m: &Matchup) -> (usize, usize) {
+    let mut live = 0;
+    let mut to_go = 0;
+    for p in m.mine.lineup.iter().filter(|p| p.starter) {
+        match game_state(s, &m.sport, p) {
+            Some(g) if g.live => live += 1,
+            Some(g) if g.upcoming => to_go += 1,
+            _ => {}
+        }
+    }
+    (live, to_go)
+}
+
+/// Categories won, lost and tied, from the Viewer's side.
+pub fn tally(cats: &[CategoryResult]) -> (usize, usize, usize) {
+    let count = |w: &str| cats.iter().filter(|c| c.leader.as_deref() == Some(w)).count();
+    (count("mine"), count("opponent"), count("tie"))
+}
+
+/// "6–2–1" (ties only when there are any).
+pub fn record_text(w: usize, l: usize, t: usize) -> String {
+    if t > 0 { format!("{w}–{l}–{t}") } else { format!("{w}–{l}") }
+}
+
+/// How far a category leans toward its leader (categories.ts `categoryLean`): 1 the Viewer's
+/// all the way, −1 the opponent's, at least a sliver either way once someone leads.
+pub fn category_lean(c: &CategoryResult) -> f64 {
+    let sign = match c.leader.as_deref() {
+        Some("mine") => 1.0,
+        Some("opponent") => -1.0,
+        _ => return 0.0,
+    };
+    let size = match (c.mine_value, c.opponent_value) {
+        (Some(a), Some(b)) => {
+            let scale = a.abs().max(b.abs());
+            if scale == 0.0 { 0.0 } else { (a - b).abs() / scale }
+        }
+        _ => 1.0,
+    };
+    sign * size.sqrt().clamp(0.12, 1.0)
+}
+
+/// A Matchup day's date: today's, shifted by how far the day is from the Matchup's current one.
+fn day_date(m: &Matchup, day: i64) -> chrono::NaiveDate {
+    let today = chrono::Local::now().date_naive();
+    today + chrono::Duration::days(day - m.scoring_period.unwrap_or(day))
+}
+
+/// "Today", "Yesterday", "Tomorrow", else "Sat, Oct 11" (format.ts `dayLabel`).
+pub fn day_label(m: &Matchup, day: i64) -> String {
+    match day - m.scoring_period.unwrap_or(day) {
+        0 => "Today".into(),
+        -1 => "Yesterday".into(),
+        1 => "Tomorrow".into(),
+        _ => day_date(m, day).format("%a, %b %-d").to_string(),
+    }
+}
+
+// ---------------------------------------------------------------- The scoreboard
+
+/// Both sides' names, records and scores facing each other, and the meter with its label row
+/// under them (MatchupScoreboard): the Viewer's points against their projection, else their
+/// share of the points or categories. `in_play`: the Viewer's Starters live and to go.
+pub fn scoreboard(m: &Matchup, own: bool, in_play: Option<(usize, usize)>, compact: bool, colors: Option<(Color, Color)>, k: Sig) -> El {
+    let theirs = m.opponent.as_ref();
+    let leading = theirs.is_some_and(|o| m.mine.score > o.score);
+    let big = if compact { NUM_COMPACT } else { NUM_HERO };
+    let record = rune::tok::TextStyle::new(11.0, 400.0).features("\"tnum\"");
+    let side = |name: String, rec: Option<&String>, score: String, ink: Color, lit: bool, right: bool| {
+        let mut c = col().w(0.0).grow(1.0).min_w(0.0).gap(2.0);
+        if right {
+            c = c.items_end();
+        }
+        c = c.child(text(name.to_uppercase()).font(LABEL_3XS).color(ink).truncate().shrink().min_w(0.0));
+        if let Some(r) = rec {
+            c = c.child(text(r.clone()).font(record).color(k.muted));
+        }
+        c.child(text(score).font(big).color(if lit { k.live } else { k.fg }).mt(6.0))
+    };
+    let (mine_ink, their_ink) = colors.unwrap_or((k.muted, k.muted));
+    let you = if own { " · you" } else { "" };
+    let mut top = row().w_full().items_end().child(side(
+        format!("{}{you}", m.mine.name),
+        m.mine.record.as_ref(),
+        score_text(m, m.mine.score),
+        mine_ink,
+        own && leading,
+        false,
+    ));
+    top = top.child(label("vs", k).px(6.0).pb(8.0));
+    top = match theirs {
+        Some(o) => top.child(side(o.name.clone(), o.record.as_ref(), score_text(m, o.score), their_ink, false, true)),
+        None => top.child(col().w(0.0).grow(1.0).items_end().child(label("Bye week", k).pb(8.0))),
+    };
+    let mut c = col()
+        .key("scoreboard")
+        .role("group")
+        .label(match theirs {
+            Some(o) => format!("{} {}, {} {}", m.mine.name, score_text(m, m.mine.score), o.name, score_text(m, o.score)),
+            None => format!("{}, bye week", m.mine.name),
+        })
+        .w_full()
+        .child(top);
+    let Some(o) = theirs else { return c };
+    // The meter and what its ends say (MatchupHero.tsx `meterReading`).
+    let (value, left, right) = match (m.categories.is_some(), m.mine.projected) {
+        (false, Some(p)) if p > 0.0 => {
+            (m.mine.score / p, format!("Projected {}", pts(Some(p))), o.projected.map(|p| pts(Some(p))).unwrap_or_default())
+        }
+        _ => {
+            let total = m.mine.score + o.score + if m.categories.is_some() { m.ties.unwrap_or(0) as f64 } else { 0.0 };
+            (if total > 0.0 { m.mine.score / total } else { 0.5 }, m.mine.abbrev.clone(), o.abbrev.clone())
+        }
+    };
+    let middle = if m.categories.is_some() {
+        format!("{} categories", record_text(m.mine.score as usize, o.score as usize, m.ties.unwrap_or(0) as usize))
+    } else {
+        match in_play {
+            Some((live, to_go)) if live + to_go > 0 => {
+                let mut parts = vec![];
+                if live > 0 {
+                    parts.push(format!("{live} in play"));
+                }
+                if to_go > 0 {
+                    parts.push(format!("{to_go} to go"));
+                }
+                parts.join(" · ")
+            }
+            _ => String::new(),
+        }
+    };
+    c = c.child(segmented_meter(value, 24, compact, k).mt(if compact { 10.0 } else { 14.0 }));
+    let mut labels = row().w_full().gap(8.0).justify_between().mt(6.0).child(label(left, k).truncate().shrink().min_w(0.0));
+    if !middle.is_empty() {
+        labels = labels.child(label(middle, k).key("in-play").truncate().shrink().min_w(0.0));
+    }
+    c.child(labels.child(label(right, k).truncate().shrink().min_w(0.0)))
+}
+
+/// The pinned header: a light while the Viewer has Starters in play, the provider, the period,
+/// then the scoreboard.
+fn pinned_header(s: &State, l: &FantasyLeague, m: &Matchup, own: bool, colors: (Color, Color), k: Sig) -> El {
+    let in_play = own.then(|| starters_in_play(s, m));
+    let source = if l.provider == "sleeper" { "Sleeper" } else { "ESPN Fantasy" };
+    let mut lead = row().gap(8.0).center_y().min_w(0.0);
+    if in_play.is_some_and(|(live, _)| live > 0) {
+        lead = lead.child(led_lit(8.0).key("in-play-led").role("img").label("Starters in play"));
+    }
+    lead = lead.child(label(source, k).truncate());
+    col()
+        .key("matchup-score")
+        .w_full()
+        .gap(8.0)
+        .child(row().w_full().justify_between().center_y().child(lead).child(label(period_label(m), k)))
+        .child(scoreboard(m, own, in_play, true, Some(colors), k))
+}
+
+// ---------------------------------------------------------------- Categories
+
+/// One category's figures either side of its name, and the lean under them (CategoryBars).
+fn category_row(c: &CategoryResult, shown: Option<&CategoryResult>, loading: bool, mine: Color, theirs: Color, k: Sig) -> El {
+    let leader = shown.and_then(|r| r.leader.as_deref());
+    let figure = |side_mine: bool| -> El {
+        let v = if loading {
+            "…".to_string()
+        } else {
+            shown.map(|r| if side_mine { r.mine.clone() } else { r.opponent.clone() }).unwrap_or_else(|| "—".into())
+        };
+        let leads = leader == Some(if side_mine { "mine" } else { "opponent" });
+        let trails = leader == Some(if side_mine { "opponent" } else { "mine" });
+        let ink = if leads {
+            if side_mine { mine } else { theirs }
+        } else if trails {
+            k.fg.alpha(0.55)
+        } else {
+            k.fg
+        };
+        text(v).font(if leads { FIGURE_BOLD } else { FIGURE }).color(ink)
+    };
+    let lean = shown.map(category_lean).unwrap_or(0.0);
+    let who = match leader {
+        Some("mine") => "you lead",
+        Some("opponent") => "they lead",
+        Some("tie") => "tied",
+        _ => "no stats yet",
+    };
+    let fig = |s: bool| shown.map(|r| if s { r.mine.clone() } else { r.opponent.clone() }).unwrap_or_default();
+    col()
+        .key(format!("category-{}", c.label))
+        .role("listitem")
+        .label(format!("{}{}: {} to {}, {who}", c.label, if c.reverse { " (lower is better)" } else { "" }, fig(true), fig(false)))
+        .w_full()
+        .gap(6.0)
+        .px(6.0)
+        .py(6.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_end()
+                .child(row().w(0.0).grow(1.0).justify_end().child(figure(true)))
+                .child(label(c.label.clone(), k).w(48.0).center().pb(2.0))
+                .child(row().w(0.0).grow(1.0).child(figure(false))),
+        )
+        .child(lean_meter(lean, mine, theirs, k))
+}
+
+/// The categories in a panel: a legend, the Matchup's record (or the toggle between the
+/// Matchup's totals and the day's), a row per category.
+fn category_bars(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, colors: (Color, Color), k: Sig) -> Option<El> {
+    let cats = m.categories.as_ref().filter(|c| !c.is_empty())?;
+    let summary = e.is_some_and(|e| e.summary);
+    let day = e.and_then(|e| e.day);
+    // The day the toggle can show: today's (from the Matchup), or the day in view once read.
+    let day_cats: Option<(String, Option<&Vec<CategoryResult>>)> = if summary {
+        None
+    } else {
+        match day {
+            None => m.today.as_ref().map(|t| ("Today".to_string(), Some(t))),
+            Some(d) => Some((
+                day_label(m, d),
+                match e.and_then(|e| e.day_load(d)) {
+                    Some(Load::Ready(Some(r))) => Some(&r.categories),
+                    _ => None,
+                },
+            )),
+        }
+    };
+    let show_day = day_cats.is_some() && e.is_some_and(|e| e.day_view);
+    let (w, l, t) = tally(cats);
+    let headline: El = match &day_cats {
+        Some((name, cats_day)) => {
+            let opt = |key: &'static str, on: bool, title: String, rec: String, to_day: bool| {
+                let id = id.to_string();
+                segment(
+                    row()
+                        .key(key)
+                        .role("radio")
+                        .label(format!("{title} {rec}"))
+                        .focusable(true)
+                        .press_on_return()
+                        .gap(5.0)
+                        .child(label(title, k).color(if on { k.fg } else { k.muted }))
+                        .child(text(rec).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted }))
+                        .on_press(move |s: &mut State| s.set_day_view(&id, to_day)),
+                    on,
+                    k,
+                )
+            };
+            let day_rec = cats_day.map(|c| {
+                let (w, l, t) = tally(c);
+                record_text(w, l, t)
+            });
+            well(
+                row().key("category-view").role("radiogroup").label("Show categories for").focus_group().gap(2.0).padding(3.0).radius(10.0),
+                k,
+            )
+            .child(opt("category-view-matchup", !show_day, "Matchup".into(), record_text(w, l, t), false))
+            .child(opt("category-view-day", show_day, name.clone(), day_rec.unwrap_or_else(|| "…".into()), true))
+        }
+        None => text(record_text(w, l, t)).font(TEXT_XS_SEMI).color(k.fg),
+    };
+    let swatch =
+        |c: Color, name: &str| row().gap(5.0).center_y().child(el().size(8.0, 8.0).radius(2.0).fill(c)).child(label(name.to_string(), k));
+    let mut legend = row().gap(10.0).center_y().child(swatch(colors.0, &m.mine.abbrev));
+    if let Some(o) = &m.opponent {
+        legend = legend.child(swatch(colors.1, &o.abbrev));
+    }
+    let mut list = col().key("categories").role("list").label("Categories").w_full().gap(4.0).pt(4.0);
+    let loading = show_day && day_cats.as_ref().is_some_and(|(_, c)| c.is_none());
+    for c in cats {
+        let shown = if show_day {
+            day_cats
+                .as_ref()
+                .and_then(|(_, d)| d.and_then(|d| d.iter().find(|x| x.stat_id.is_some() && x.stat_id == c.stat_id || x.label == c.label)))
+        } else {
+            Some(c)
+        };
+        list = list.child(category_row(c, shown, loading, colors.0, colors.1, k));
+    }
+    let _ = s;
+    Some(
+        col().key("category-bars").w_full().child(section_label("Categories", None, None, k)).child(
+            panel(k)
+                .px(12.0)
+                .py(12.0)
+                .gap(6.0)
+                .child(row().w_full().justify_between().center_y().gap(8.0).child(legend).child(headline))
+                .child(list),
+        ),
+    )
+}
+
+// ---------------------------------------------------------------- Days
+
+/// Which part of a category Matchup is in view, stepped with ‹ › ([ and ]) or picked from
+/// every day at once (MatchupDays).
+fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, k: Sig) -> Option<El> {
+    m.categories.as_ref()?;
+    let mut days: Vec<i64> = m.days.clone().unwrap_or_default();
+    days.extend(m.scoring_period);
+    days.sort_unstable();
+    days.dedup();
+    if days.is_empty() {
+        return None;
+    }
+    let today = m.scoring_period;
+    let summary = e.is_some_and(|e| e.summary);
+    let cur = e.and_then(|e| e.day).or(today);
+    let at = if summary { None } else { cur.and_then(|d| days.iter().position(|x| *x == d)) };
+    let name = if summary { "Summary".to_string() } else { cur.map(|d| day_label(m, d)).unwrap_or_else(|| "Today".into()) };
+    let detail = if summary {
+        "The whole matchup so far".to_string()
+    } else {
+        match (cur, m.days.as_ref()) {
+            (Some(d), Some(ds)) if ds.contains(&d) => format!("Day {} of {}", ds.iter().position(|x| *x == d).unwrap_or(0) + 1, ds.len()),
+            _ => "Before the matchup".into(),
+        }
+    };
+    let open = e.is_some_and(|e| e.days_open);
+    let arrow = |key: &'static str, glyph: &str, cmd: &'static str, on: bool| {
+        let name = fx::command(cmd).map(|c| c.name).unwrap_or(glyph);
+        let b = row()
+            .key(key)
+            .role("button")
+            .label(name.to_string())
+            .focusable(on)
+            .disabled(!on)
+            .press_on_return()
+            .size(36.0, 36.0)
+            .radius(10.0)
+            .center()
+            .opacity(if on { 1.0 } else { 0.3 })
+            .child(text(glyph.to_string()).font(rune::tok::TextStyle::new(20.0, 600.0)).color(k.fg))
+            .child(super::keys::hint(cmd, k))
+            .on_press_tx(move |s: &mut State, tx| {
+                crate::keys::run(s, cmd, tx);
+            });
+        super::keys::shortcut(key_cap(b, false, k), cmd)
+    };
+    let toggle_id = id.to_string();
+    let middle = col()
+        .key("day-label")
+        .role("button")
+        .label(format!("{name}: choose a day or the summary"))
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .w(0.0)
+        .grow(1.0)
+        .items_center()
+        .gap(1.0)
+        .py(2.0)
+        .radius(10.0)
+        .child(
+            row()
+                .gap(4.0)
+                .center_y()
+                .child(text(name.clone()).key("day-name").role("status").label(name.clone()).font(TEXT_SM_SEMI).color(k.fg))
+                .child(text(if open { "▴" } else { "▾" }).font(LABEL_3XS).color(k.muted)),
+        )
+        .child(label(detail, k))
+        .on_press(move |s: &mut State| s.toggle_days(&toggle_id));
+    let nav = well(row().key("day-stepper").role("toolbar").label("Matchup day").w_full().gap(6.0).padding(6.0).radius(14.0).center_y(), k)
+        .child(arrow("day-prev", "‹", "fantasy.day.previous", at.is_some_and(|i| i > 0)))
+        .child(middle)
+        .child(arrow("day-next", "›", "fantasy.day.next", at.is_some_and(|i| i + 1 < days.len())));
+    let mut c = col().key("days").w_full().gap(6.0).child(nav);
+    if open {
+        let has_summary = m.mine.summary.is_some();
+        let mut pills = row().key("day-pills").role("listbox").label("Matchup days").focus_group().gap(6.0).padding(6.0).pb(8.0);
+        let pill =
+            |key: String, top: String, bottom: String, selected: bool, is_today: bool| {
+                key_cap(
+                    col()
+                        .key(key)
+                        .role("option")
+                        .label(format!("{top} {bottom}"))
+                        .checked(selected)
+                        .focusable(true)
+                        .focus_selected(selected)
+                        .press_on_return()
+                        .items_center()
+                        .px(10.0)
+                        .py(4.0)
+                        .radius(10.0)
+                        .child(
+                            text(top.to_uppercase())
+                                .font(if selected { LABEL_3XS_BOLD } else { LABEL_3XS })
+                                .color(if selected || is_today { k.fg } else { k.muted }),
+                        )
+                        .child(text(bottom).font(LABEL_3XS).color(k.muted)),
+                    selected,
+                    k,
+                )
+            };
+        if has_summary {
+            let id = id.to_string();
+            pills = pills.child(
+                pill("day-pill-summary".into(), "Summary".into(), "All days".into(), summary, false)
+                    .on_press(move |s: &mut State| s.show_summary(&id)),
+            );
+        }
+        for d in &days {
+            let date = day_date(m, *d);
+            let is_today = Some(*d) == today;
+            let top = if is_today { "Today".to_string() } else { date.format("%a").to_string() };
+            let (id, d) = (id.to_string(), *d);
+            pills = pills.child(
+                pill(format!("day-pill-{d}"), top, date.format("%b %-d").to_string(), !summary && cur == Some(d), is_today)
+                    .on_press(move |s: &mut State| s.set_day(&id, Some(d))),
+            );
+        }
+        c = c.child(well(col().w_full().radius(14.0), k).child(pills.scroll_x()));
+    }
+    let _ = s;
+    Some(c)
+}
+
+// ---------------------------------------------------------------- Points Lineups
+
+/// Everything a Lineup row needs to know about where it sits.
+struct Rows<'a> {
+    s: &'a State,
+    id: &'a str,
+    sport: &'a str,
+    /// The league, when the left side is the Viewer's own (⌫ on it asks to drop the Player).
+    owner: Option<&'a str>,
+    open: Option<&'a str>,
+    k: Sig,
+}
+
+/// The Player's Game across the bottom of their cell: their team and score, the opponent's,
+/// and its state; quieter before kickoff, warm while live (Lineup.tsx `GameStrip`).
+fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
+    let game = g.game;
+    let (ours, theirs) = if g.home { (&game.home_team, &game.away_team) } else { (&game.away_team, &game.home_team) };
+    let (our_score, their_score) = if g.home { (game.score.home, game.score.away) } else { (game.score.away, game.score.home) };
+    let started = !g.upcoming;
+    let strip = rune::tok::TextStyle::new(11.0, 600.0).features("\"tnum\"");
+    let mut left = row().gap(4.0).center_y().w(0.0).grow(1.0).min_w(0.0).child(team_pip(Some(team_color(ours)), 8.0, k)).child(
+        text(p.team_abbrev.clone().unwrap_or_else(|| ours.abbreviation.clone())).font(strip).color(k.fg).truncate().shrink().min_w(0.0),
+    );
+    let mut right = row().gap(4.0).center_y().w(0.0).grow(1.0).min_w(0.0).justify_end();
+    if started {
+        left = left.child(text(num(our_score)).font(strip).color(k.fg));
+        right = right.child(text(num(their_score)).font(strip).color(k.fg));
+    }
+    right = right.child(text(theirs.abbreviation.clone()).font(strip).color(k.fg).truncate().shrink().min_w(0.0)).child(team_pip(
+        Some(team_color(theirs)),
+        8.0,
+        k,
+    ));
+    let mid = if started {
+        "-"
+    } else if g.home {
+        "vs"
+    } else {
+        "@"
+    };
+    let mut status = row().gap(4.0).center_y().justify_center().w_full();
+    if g.live {
+        status = status.child(led_lit(6.0));
+    }
+    status = status.child(text(g.status().to_uppercase()).font(LABEL_3XS).color(if g.live { k.live } else { k.muted }));
+    well(col().key("game-strip").w_full().gap(4.0).px(6.0).py(4.0).radius(10.0), k)
+        .opacity(if g.upcoming { 0.8 } else { 1.0 })
+        .child(row().w_full().gap(4.0).center_y().child(left).child(text(mid).font(strip).color(k.muted)).child(right))
+        .child(status)
+}
+
+/// One side of a Lineup row (PlayerCell): avatar, name and figure abreast; position · team ·
+/// injury under the name, the projection under the figure; the Game as a strip.
+fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String, open_key: String, owner: Option<&str>) -> El {
+    let k = r.k;
+    let cell = col().key(cell_key).w(0.0).grow(1.0).min_w(0.0).gap(4.0).px(4.0).py(6.0).radius(10.0);
+    let Some(p) = p else { return cell.min_h(56.0) };
+    let state = game_state(r.s, r.sport, p);
+    let in_play = p.starter && state.as_ref().is_some_and(|g| g.live);
+    let unplayed = if p.day_line.is_none() {
+        state.as_ref().is_some_and(|g| g.upcoming) || (state.is_none() && p.points.unwrap_or(0.0) == 0.0)
+    } else {
+        state.as_ref().is_some_and(|g| g.upcoming)
+    };
+    let pos = position(r.sport, p.position_id);
+    let open = r.open == Some(open_key.as_str());
+    let short = short_name(p);
+    let name_font = if short.chars().count() > 14 {
+        NAME_XS
+    } else if short.chars().count() > 11 {
+        NAME_SM
+    } else {
+        NAME
+    };
+    let name = text(short.clone()).font(name_font).color(k.fg).truncate().shrink().min_w(0.0);
+    let mut meta = row().gap(4.0).center_y().min_w(0.0);
+    if right {
+        meta = meta.justify_end();
+    }
+    if let Some(pos) = pos {
+        meta = meta.child(text(pos).font(META_BOLD).color(position_color(pos, k).unwrap_or(k.muted)));
+    }
+    if pos.is_some() && p.team_abbrev.is_some() {
+        meta = meta.child(text("·").font(META).color(k.muted.alpha(0.6)));
+    }
+    if let Some(t) = &p.team_abbrev {
+        let pip = state.as_ref().map(|g| team_color(if g.home { &g.game.home_team } else { &g.game.away_team }));
+        meta = meta.child(row().gap(3.0).center_y().child(team_pip(pip, 6.0, k)).child(text(t.clone()).font(META).color(k.muted)));
+    }
+    if let Some(i) = &p.injury {
+        meta = meta.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).help(injury_label(i)));
+    }
+    let mut who = col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(name).child(meta);
+    if right {
+        who = who.items_end();
+    }
+    let mut figure_row = row().gap(6.0).center_y();
+    let figure = text(player_figure(p)).font(NUM_CELL).color(if unplayed { k.muted.alpha(0.6) } else { k.fg });
+    figure_row = if right {
+        let mut r = row().gap(6.0).center_y().child(figure);
+        if in_play {
+            r = r.child(led_lit(8.0).key("in-play").role("img").label("In play"));
+        }
+        r
+    } else {
+        if in_play {
+            figure_row = figure_row.child(led_lit(8.0).key("in-play").role("img").label("In play"));
+        }
+        figure_row.child(figure)
+    };
+    let mut fig = col().gap(4.0).px(2.0).py(2.0).radius(10.0).fill(if open { k.well } else { Color::TRANSPARENT }).child(figure_row);
+    fig = if right { fig.items_start() } else { fig.items_end() };
+    if p.day_line.is_none()
+        && let Some(pr) = p.projected
+    {
+        fig = fig.child(text(pts(Some(pr))).font(rune::tok::TextStyle::new(11.0, 400.0).features("\"tnum\"")).color(k.muted));
+    }
+    let avatar = avatar(&p.name, 22.0, k);
+    let top = if right {
+        row().w_full().gap(4.0).items_start().child(fig).child(who).child(avatar)
+    } else {
+        row().w_full().gap(4.0).items_start().child(avatar).child(who).child(fig)
+    };
+    let label = format!(
+        "{}, {}{}, {}{}{}. {}",
+        p.name,
+        if p.slot == "Bench" { "bench".to_string() } else { p.slot.clone() },
+        p.team_abbrev.as_deref().map(|t| format!(", {t}")).unwrap_or_default(),
+        if p.day_line.is_none() { format!("{} points", pts(p.points)) } else { format!("today {}", player_figure(p)) },
+        p.projected.filter(|_| p.day_line.is_none()).map(|x| format!(", projected {}", pts(Some(x)))).unwrap_or_default(),
+        p.injury.as_deref().map(|i| format!(", {}", injury_label(i))).unwrap_or_default(),
+        if open { "Hide breakdown" } else { "Show breakdown" }
+    );
+    let id = r.id.to_string();
+    let toggle = open_key.clone();
+    let mut cell = cell
+        .role("listitem")
+        .label(label)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .focus_fill(k.well)
+        .child(top)
+        .on_press(move |s: &mut State| s.toggle_cell(&id, &toggle));
+    if let Some(g) = &state {
+        cell = cell.child(game_strip(p, g, k));
+    }
+    if let Some(league) = owner {
+        let (league, player) =
+            (league.to_string(), crate::api::actions::MovePlayer { espn_id: p.espn_id.unwrap_or(0), name: p.name.clone() });
+        cell = cell
+            .on_focus_change(move |s: &mut State, on, _| {
+                if on {
+                    s.fx.focused = Some((league.clone(), player.clone()));
+                } else if s.fx.focused.as_ref().is_some_and(|(_, f)| f.name == player.name) {
+                    s.fx.focused = None;
+                }
+            })
+            // ⌫ drops (the keymap's fantasy.drop-player), before the Lineup's roving focus.
+            .on_key(crate::keys::plain);
+    }
+    cell
+}
+
+/// A Lineup Player's breakdown under their row (Breakdown.tsx): a points league's stats and
+/// points as a table, or a category league's day as values over labels.
+pub fn breakdown(p: &LineupPlayer, k: Sig) -> El {
+    let mut head = row().gap(8.0).items_end().child(text(p.name.clone()).font(TEXT_XS_SEMI).color(k.fg));
+    if let Some(i) = &p.injury {
+        head = head.child(text(injury_label(i)).font(TEXT_XS_SEMI).color(injury_color(i, k)));
+    }
+    let mut c = col()
+        .key("breakdown")
+        .role("group")
+        .label(format!("{}'s breakdown", p.name))
+        .w_full()
+        .gap(8.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(10.0)
+        .fill(k.well)
+        .child(head);
+    let tnum = rune::tok::TextStyle::new(12.0, 400.0).features("\"tnum\"");
+    let tnum_semi = rune::tok::TextStyle::new(12.0, 600.0).features("\"tnum\"");
+    let tnum_bold = rune::tok::TextStyle::new(12.0, 700.0).features("\"tnum\"");
+    match &p.day_line {
+        Some(line) if line.is_empty() => c = c.child(text("No stats today.").font(TEXT_XS).color(k.muted)),
+        Some(line) => {
+            let mut grid = row().w_full().gap(8.0).flex_wrap();
+            for l in line {
+                grid = grid.child(
+                    col()
+                        .w(48.0)
+                        .items_center()
+                        .child(text(l.value.clone()).font(TEXT_SM_BOLD).color(k.fg))
+                        .child(label(l.label.clone(), k)),
+                );
+            }
+            c = c.child(grid);
+        }
+        None if p.breakdown.is_empty() => {
+            c = c.child(
+                text(format!("No points yet{}", p.projected.map(|x| format!(" · projected {}", pts(Some(x)))).unwrap_or_default()))
+                    .font(TEXT_XS)
+                    .color(k.muted),
+            )
+        }
+        None => {
+            let line = |a: El, b: El, cc: El| {
+                row()
+                    .w_full()
+                    .gap(12.0)
+                    .center_y()
+                    .child(a.w(0.0).grow(1.0).min_w(0.0))
+                    .child(b.w(56.0).items_end())
+                    .child(cc.w(56.0).items_end())
+            };
+            let right = |t: El| row().justify_end().child(t);
+            c = c.child(line(label("Stat", k), right(label("Value", k)), right(label("Pts", k))));
+            for b in &p.breakdown {
+                c = c.child(line(
+                    text(b.label.clone().unwrap_or_else(|| "Stat".into())).font(TEXT_XS).color(k.fg.alpha(0.8)).truncate(),
+                    right(text(if b.value == 0.0 { "—".into() } else { num(b.value) }).font(tnum).color(k.muted)),
+                    right(
+                        text(format!("{}{}", if b.points > 0.0 { "+" } else { "" }, pts(Some(b.points))))
+                            .font(tnum_semi)
+                            .color(if b.points < 0.0 { k.negative } else { k.fg }),
+                    ),
+                ));
+            }
+            c = c.child(
+                line(text("Total").font(TEXT_XS_SEMI).color(k.fg), el(), right(text(pts(p.points)).font(tnum_bold).color(k.fg))).mt(4.0),
+            );
+            if let Some(pr) = p.projected {
+                c = c.child(line(
+                    text("Projected").font(TEXT_XS).color(k.muted),
+                    el(),
+                    right(text(pts(Some(pr))).font(tnum).color(k.muted)),
+                ));
+            }
+        }
+    }
+    c
+}
+
+/// Both Lineups slot by slot (LineupRows): the Viewer's Player left, the opponent's right, the
+/// slot's chip between them; a cell opens its breakdown under the row. `section`: "starters" |
+/// "bench", for keys.
+fn lineup_rows(r: &Rows, section: &str, mine: &[&LineupPlayer], theirs: &[&LineupPlayer]) -> El {
+    let k = r.k;
+    let mut list = col()
+        .key(format!("lineup-{section}"))
+        .role("list")
+        .label(if section == "bench" { "Bench" } else { "Starters" })
+        .directional_focus()
+        .w_full()
+        .px(4.0)
+        .gap(0.0);
+    let n = mine.len().max(theirs.len());
+    for i in 0..n {
+        let slot = mine.get(i).or(theirs.get(i)).map(|p| p.slot.clone()).unwrap_or_default();
+        // Keys keep the slot so a row's focus survives a refresh.
+        let row_key = if section == "bench" { format!("bench-{i}-{slot}") } else { format!("lineup-{i}-{slot}") };
+        let cell_key =
+            |side: &str| if section == "bench" { format!("bench-cell-{i}-{slot}-{side}") } else { format!("cell-{i}-{slot}-{side}") };
+        let (ml, tl) = (format!("{section}-m{i}"), format!("{section}-t{i}"));
+        let mut item = col().key(row_key).w_full().border_sides([0.0, 0.0, if i + 1 < n { 1.0 } else { 0.0 }, 0.0], k.border).child(
+            row()
+                .w_full()
+                .gap(2.0)
+                .px(2.0)
+                .py(4.0)
+                .items_start()
+                .child(player_cell(r, mine.get(i).copied(), false, cell_key("l"), ml.clone(), r.owner))
+                .child(col().w(40.0).pt(8.0).child(slot_chip(&slot, k)))
+                .child(player_cell(r, theirs.get(i).copied(), true, cell_key("r"), tl.clone(), None)),
+        );
+        let expanded = if r.open == Some(ml.as_str()) {
+            mine.get(i)
+        } else if r.open == Some(tl.as_str()) {
+            theirs.get(i)
+        } else {
+            None
+        };
+        if let Some(p) = expanded {
+            item = item.child(col().w_full().px(8.0).pb(8.0).child(breakdown(p, k)));
+        }
+        list = list.child(item);
+    }
+    panel(k).child(list)
+}
+
+// ---------------------------------------------------------------- Category box score
+
+/// A box-score column: a shooting category as makes/attempts, else the category's own figure.
+struct BoxCol {
+    stat: i64,
+    label: String,
+    reverse: bool,
+    made: Option<(&'static str, &'static str)>,
+}
+
+fn box_columns(sport: &str, cats: &[CategoryResult]) -> Vec<BoxCol> {
+    cats.iter()
+        .map(|c| {
+            let stat = c.stat_id.unwrap_or(-1);
+            let made = match (sport, stat) {
+                ("basketball", 19) => Some(("FG", ("13", "14"))),
+                ("basketball", 20) => Some(("FT", ("15", "16"))),
+                ("basketball", 21) => Some(("3P", ("17", "18"))),
+                ("baseball", 2) => Some(("H/AB", ("1", "0"))),
+                _ => None,
+            };
+            BoxCol {
+                stat,
+                label: made.map(|m| m.0.to_string()).unwrap_or_else(|| c.label.clone()),
+                reverse: c.reverse,
+                made: made.map(|m| m.1),
+            }
+        })
+        .collect()
+}
+
+type Stats = HashMap<String, f64>;
+
+fn played(s: Option<&Stats>) -> bool {
+    s.is_some_and(|s| s.values().any(|v| *v > 0.0))
+}
+
+fn box_value(col: &BoxCol, s: &Stats) -> Option<f64> {
+    match col.made {
+        Some((m, a)) => {
+            let att = s.get(a).copied().unwrap_or(0.0);
+            (att > 0.0).then(|| s.get(m).copied().unwrap_or(0.0) / att)
+        }
+        None => Some(s.get(&col.stat.to_string()).copied().unwrap_or(0.0)),
+    }
+}
+
+fn box_cell(col: &BoxCol, s: Option<&Stats>) -> String {
+    let Some(s) = s.filter(|s| played(Some(s))) else { return "–".into() };
+    match col.made {
+        Some((m, a)) => format!("{}/{}", num(s.get(m).copied().unwrap_or(0.0)), num(s.get(a).copied().unwrap_or(0.0))),
+        None => box_value(col, s).map(num).unwrap_or_else(|| "—".into()),
+    }
+}
+
+/// Who leads a column among the Starters who played (shared on a tie; nobody when all agree).
+fn box_leaders(col: &BoxCol, rows: &[(usize, Option<&Stats>)]) -> Vec<usize> {
+    let values: Vec<(usize, f64)> = rows
+        .iter()
+        .filter(|(_, s)| played(*s))
+        .filter_map(|(i, s)| box_value(col, s.unwrap()).filter(|v| v.is_finite()).map(|v| (*i, v)))
+        .collect();
+    if values.len() < 2 {
+        return vec![];
+    }
+    let best = if col.reverse {
+        values.iter().map(|v| v.1).fold(f64::INFINITY, f64::min)
+    } else {
+        values.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max)
+    };
+    let leaders: Vec<usize> = values.iter().filter(|v| v.1 == best).map(|v| v.0).collect();
+    if leaders.len() == values.len() { vec![] } else { leaders }
+}
+
+/// A category league's Lineup as a box score (CategoryLineup): one side at a time, a row per
+/// Player and a column per category, each column's leader among the Starters ringed in the
+/// side's color, the Starters' totals under them, the bench dimmed. The Player column stays put
+/// while the stats scroll sideways.
+fn box_score(
+    r: &Rows,
+    m: &Matchup,
+    mine: &[LineupPlayer],
+    theirs: &[LineupPlayer],
+    summary: bool,
+    opponent: bool,
+    colors: (Color, Color),
+) -> El {
+    let k = r.k;
+    let cats = m.categories.as_deref().unwrap_or_default();
+    let cols = box_columns(r.sport, cats);
+    let showing_opponent = opponent && m.opponent.is_some();
+    let shown = if showing_opponent { theirs } else { mine };
+    let color = if showing_opponent { colors.1 } else { colors.0 };
+    let starters: Vec<&LineupPlayer> = shown.iter().filter(|p| p.starter).collect();
+    let bench: Vec<&LineupPlayer> = shown.iter().filter(|p| !p.starter).collect();
+    let starter_stats: Vec<(usize, Option<&Stats>)> = starters.iter().enumerate().map(|(i, p)| (i, p.day_stats.as_ref())).collect();
+    let leaders: Vec<Vec<usize>> = cols.iter().map(|c| box_leaders(c, &starter_stats)).collect();
+    let mut totals: Stats = HashMap::new();
+    for (_, s) in starter_stats.iter().filter(|(_, s)| played(*s)) {
+        for (k2, v) in s.unwrap() {
+            *totals.entry(k2.clone()).or_default() += v;
+        }
+    }
+    // The toggle: whose Lineup.
+    let id = r.id.to_string();
+    let tab = |key: &'static str, on: bool, abbrev: &str, c: Color, to_opp: bool| {
+        let id = id.clone();
+        segment(
+            row()
+                .key(key)
+                .role("tab")
+                .label(format!("{abbrev}'s lineup"))
+                .focusable(true)
+                .focus_selected(on)
+                .press_on_return()
+                .gap(6.0)
+                .w(0.0)
+                .grow(1.0)
+                .child(el().size(8.0, 8.0).radius(2.0).fill(c))
+                .child(
+                    text(abbrev.to_uppercase())
+                        .font(if on { LABEL_3XS_BOLD } else { LABEL_3XS })
+                        .color(if on { k.fg } else { k.muted })
+                        .truncate(),
+                )
+                .on_press(move |s: &mut State| s.set_box_side(&id, to_opp)),
+            on,
+            k,
+        )
+    };
+    let mut head = row().w_full().justify_between().center_y().gap(12.0).child(text("LINEUP").font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)));
+    if let Some(o) = &m.opponent {
+        head = head.child(
+            well(
+                row()
+                    .key("box-side")
+                    .role("tablist")
+                    .label("Whose lineup")
+                    .focus_group()
+                    .focus_follows()
+                    .w(176.0)
+                    .gap(2.0)
+                    .padding(3.0)
+                    .radius(10.0),
+                k,
+            )
+            .child(tab("box-side-mine", !showing_opponent, &m.mine.abbrev, colors.0, false))
+            .child(tab("box-side-opponent", showing_opponent, &o.abbrev, colors.1, true)),
+        );
+    }
+    const ROW_H: f32 = 44.0;
+    const HEAD_H: f32 = 30.0;
+    const COL_W: f32 = 46.0;
+    const NAME_W: f32 = 158.0;
+    let side_name = if showing_opponent { m.opponent.as_ref().map(|o| o.name.clone()).unwrap_or_default() } else { m.mine.name.clone() };
+    let mut names = col().key("box-names").w(NAME_W).border_sides([0.0, 1.0, 0.0, 0.0], k.border).child(
+        row()
+            .h(HEAD_H)
+            .px(8.0)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
+            .child(label(side_name, k).truncate().shrink().min_w(0.0)),
+    );
+    let mut stats = col().key("box-stats");
+    let mut header = row().h(HEAD_H).border_sides([0.0, 0.0, 1.0, 0.0], k.border);
+    for c in &cols {
+        header = header.child(label(c.label.clone(), k).w(COL_W).center());
+    }
+    stats = stats.child(header);
+    let player_row = |p: &LineupPlayer, idx: Option<usize>| -> (El, El) {
+        let state = game_state(r.s, r.sport, p);
+        let idle = !p.starter || (state.is_none() && !played(p.day_stats.as_ref()));
+        let in_play = !summary && p.starter && state.as_ref().is_some_and(|g| g.live);
+        let mut name_line =
+            row().gap(4.0).center_y().min_w(0.0).child(text(short_name(p)).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0));
+        if in_play {
+            name_line = name_line.child(led_lit(8.0).role("img").label("In play"));
+        }
+        if !summary && !p.starter {
+            name_line = name_line.child(
+                text(if p.slot == "Bench" { "BN".to_string() } else { p.slot.clone() })
+                    .font(LABEL_3XS_BOLD)
+                    .color(k.muted)
+                    .px(4.0)
+                    .radius(6.0)
+                    .fill(k.well),
+            );
+        }
+        if let Some(i) = &p.injury {
+            name_line = name_line.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).help(injury_label(i)));
+        }
+        let mut meta = vec![];
+        if let Some(pos) = position(r.sport, p.position_id) {
+            meta.push(pos.to_string());
+        }
+        if let Some(t) = &p.team_abbrev {
+            meta.push(t.clone());
+        }
+        let mut meta_line = row().gap(0.0).center_y().min_w(0.0).child(text(meta.join(" · ")).font(META).color(k.muted));
+        if let Some(g) = &state {
+            let them = if g.home { &g.game.away_team } else { &g.game.home_team };
+            let (ours, theirs) = if g.home { (g.game.score.home, g.game.score.away) } else { (g.game.score.away, g.game.score.home) };
+            meta_line = meta_line
+                .child(text(format!(" · {}{} ", if g.home { "vs" } else { "@" }, them.abbreviation)).font(META).color(k.fg.alpha(0.8)))
+                .child(text(g.status()).font(META).color(if g.live { k.live } else { k.muted }));
+            if !g.upcoming {
+                meta_line = meta_line.child(text(format!(" {}-{}", num(ours), num(theirs))).font(META_BOLD).color(k.fg));
+            }
+        }
+        let label_text = format!(
+            "{}{}: {}",
+            p.name,
+            if p.starter { String::new() } else { format!(" ({})", if p.slot == "Bench" { "bench" } else { p.slot.as_str() }) },
+            cols.iter().map(|c| format!("{} {}", box_cell(c, p.day_stats.as_ref()), c.label)).collect::<Vec<_>>().join(", ")
+        );
+        let left = row()
+            .key(format!("box-row-{}", p.espn_id.unwrap_or(0)))
+            .role("listitem")
+            .label(label_text)
+            .focusable(true)
+            .focus_fill(k.well)
+            .h(ROW_H)
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
+            .opacity(if idle { 0.5 } else { 1.0 })
+            .child(avatar(&p.name, 24.0, k))
+            .child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name_line).child(meta_line.clip_rounded(0.0)));
+        let mut cells = row().h(ROW_H).border_sides([0.0, 0.0, 1.0, 0.0], k.border).opacity(if idle { 0.5 } else { 1.0 });
+        for (ci, c) in cols.iter().enumerate() {
+            let v = box_cell(c, p.day_stats.as_ref());
+            let leads = p.starter && idx.is_some_and(|i| leaders[ci].contains(&i));
+            let t = text(v.clone())
+                .font(if leads { TEXT_XS_BOLD } else { TEXT_XS })
+                .color(if v == "–" {
+                    k.muted.alpha(0.5)
+                } else if leads {
+                    color
+                } else {
+                    k.fg.alpha(0.8)
+                })
+                .px(4.0)
+                .py(2.0)
+                .radius(8.0);
+            cells = cells.child(row().w(COL_W).center().child(if leads { t.border(1.0, color) } else { t }));
+        }
+        (left, cells)
+    };
+    for (i, p) in starters.iter().enumerate() {
+        let (l, c) = player_row(p, Some(i));
+        names = names.child(l);
+        stats = stats.child(c);
+    }
+    names = names.child(
+        row()
+            .key("box-totals")
+            .h(32.0)
+            .px(8.0)
+            .center_y()
+            .fill(k.well)
+            .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
+            .child(text(if summary { "MATCHUP" } else { "STARTERS" }).font(LABEL_3XS_BOLD).color(k.fg)),
+    );
+    let mut total_cells = row().h(32.0).fill(k.well.alpha(0.6)).border_sides([0.0, 0.0, 1.0, 0.0], k.border);
+    for c in &cols {
+        total_cells = total_cells.child(text(box_cell(c, Some(&totals))).font(TEXT_XS_SEMI).color(k.fg).w(COL_W).center());
+    }
+    stats = stats.child(total_cells);
+    for p in &bench {
+        let (l, c) = player_row(p, None);
+        names = names.child(l);
+        stats = stats.child(c);
+    }
+    col().key("box-score").w_full().gap(8.0).child(head).child(
+        panel(k)
+            .clip_rounded(18.0)
+            .child(row().w_full().items_start().child(names).child(col().w(0.0).grow(1.0).min_w(0.0).child(stats).scroll_x())),
+    )
+}
+
+// ---------------------------------------------------------------- League matchups
+
+/// What pressing a League Matchups row does.
+type OpenOther = Box<dyn Fn(&mut State)>;
+
+/// The league's Matchups this period, the Viewer's first: each opens in this one's place; the
+/// one showing is marked (LeagueMatchupList).
+fn league_matchups(id: &str, own: &Matchup, current: Option<i64>, k: Sig) -> Option<El> {
+    let others = own.others.as_ref().filter(|o| !o.is_empty())?;
+    let row_of = |key: String, here: bool, left: (&str, f64), right: Option<(&str, f64)>, open: Option<OpenOther>| {
+        let lead = match right {
+            Some((_, r)) if left.1 > r => Some(true),
+            Some((_, r)) if left.1 < r => Some(false),
+            _ => None,
+        };
+        let tnum = rune::tok::TextStyle::new(14.0, 400.0).features("\"tnum\"");
+        let tbold = rune::tok::TextStyle::new(14.0, 700.0).features("\"tnum\"");
+        let mut r = row()
+            .key(key)
+            .role("listitem")
+            .label(match right {
+                Some((n, s)) => format!("{} {}, {n} {}", left.0, score_text(own, left.1), score_text(own, s)),
+                None => format!("{}, bye week", left.0),
+            })
+            .checked(here)
+            .w_full()
+            .gap(8.0)
+            .px(12.0)
+            .py(10.0)
+            .center_y()
+            .fill(if here { k.well } else { Color::TRANSPARENT })
+            .child(
+                text(left.0.to_string())
+                    .font(if lead == Some(true) { TEXT_SM_BOLD } else { TEXT_SM })
+                    .color(if lead == Some(true) { k.fg } else { k.fg.alpha(0.75) })
+                    .truncate()
+                    .w(0.0)
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(text(score_text(own, left.1)).font(if lead == Some(true) { tbold } else { tnum }).color(k.fg))
+            .child(text("–").font(tnum).color(k.muted));
+        r = match right {
+            Some((n, s)) => r.child(text(score_text(own, s)).font(if lead == Some(false) { tbold } else { tnum }).color(k.fg)).child(
+                row().w(0.0).grow(1.0).min_w(0.0).justify_end().child(
+                    text(n.to_string())
+                        .font(if lead == Some(false) { TEXT_SM_BOLD } else { TEXT_SM })
+                        .color(if lead == Some(false) { k.fg } else { k.fg.alpha(0.75) })
+                        .truncate(),
+                ),
+            ),
+            None => r.child(row().w(0.0).grow(1.0).justify_end().child(text("Bye").font(TEXT_SM).color(k.muted))),
+        };
+        if let (Some(f), false) = (open, here) {
+            r = r.focusable(true).press_on_return().focus_fill(k.well).hover_fill(k.well).on_press(move |s: &mut State| f(s));
+        }
+        r
+    };
+    let mut list = col().key("others").role("list").label("League matchups").focus_group().w_full();
+    let back: OpenOther = Box::new(|s: &mut State| {
+        s.close_other_matchup();
+    });
+    list = list.child(row_of(
+        "other-own".into(),
+        current.is_none(),
+        (&own.mine.name, own.mine.score),
+        own.opponent.as_ref().map(|o| (o.name.as_str(), o.score)),
+        Some(back),
+    ));
+    for (i, o) in others.iter().enumerate() {
+        let here = current.is_some() && current == o.left.team_id;
+        let open: Option<OpenOther> = o.left.team_id.map(|team| {
+            let id = id.to_string();
+            Box::new(move |s: &mut State| s.open_other(&id, team)) as OpenOther
+        });
+        list = list.child(
+            row_of(format!("other-{i}"), here, (&o.left.name, o.left.score), o.right.as_ref().map(|r| (r.name.as_str(), r.score)), open)
+                .border_sides([1.0, 0.0, 0.0, 0.0], k.border),
+        );
+    }
+    Some(col().w_full().child(section_label("League matchups", None, None, k)).child(panel(k).clip_rounded(18.0).child(list)))
+}
+
+// ---------------------------------------------------------------- The pane
+
+fn find_league<'a>(s: &'a State, id: &str) -> Option<&'a FantasyLeague> {
+    if let Some(l) = s.fantasy.ready().and_then(|f| f.leagues.iter().find(|l| l.id == id)) {
+        return Some(l);
+    }
+    match &s.league {
+        Some((_, Load::Ready(pg))) if pg.league.id == id => Some(&pg.league),
+        _ => None,
+    }
+}
+
+/// The pane's frame (the web's Sheet, as a pane): the matchup's two colors as a crown fading
+/// into the page, the league's name with LEAGUE › and DONE, what's pinned, then the content
+/// scrolling on its own.
+fn frame(ui: Ui, title: &str, action: Option<El>, pinned: Option<El>, body: El, colors: (Color, Color), k: Sig) -> El {
+    let close = key("close-pane", "Done", k).label("Close").child(super::keys::hint("app.dismiss", k)).on_press(|s: &mut State| {
+        s.close_pane();
+    });
+    let close = super::keys::shortcut(close, "app.dismiss");
+    let mut head =
+        row().w_full().gap(12.0).center_y().child(
+            text(title.to_string()).key("pane-title").role("heading").font(TITLE).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0),
+        );
+    if let Some(a) = action {
+        head = head.child(a);
+    }
+    head = head.child(close);
+    let alone = !ui.wide();
+    let measure = |e: El| if alone { col().w_full().items_center().child(e.max_w(MATCHUP_MAX_W)) } else { e };
+    // The crown: both colors across the top (the Viewer's left), fading into the page by the
+    // end of what's pinned (styles.css `.subject-crown--split`).
+    let a = if k.dark { 0.26 } else { 0.16 };
+    let mut top = col()
+        .key("crown-fade")
+        .w_full()
+        .gap(14.0)
+        .px(16.0)
+        .pt(10.0)
+        .pb(4.0)
+        .linear_gradient(std::f32::consts::PI, [(0.0, k.bg.alpha(0.0)), (0.3, k.bg.alpha(0.0)), (1.0, k.bg)]);
+    top = top.child(measure(head.w_full()));
+    if let Some(p) = pinned {
+        top = top.child(measure(p.w_full()));
+    }
+    let top = col()
+        .key("crown")
+        .w_full()
+        .linear_gradient(
+            std::f32::consts::FRAC_PI_2,
+            [(0.0, colors.0.alpha(a)), (0.38, colors.0.alpha(a)), (0.62, colors.1.alpha(a)), (1.0, colors.1.alpha(a))],
+        )
+        .fill(k.bg)
+        .child(top);
+    let width = pane_width(ui);
+    let mut pane = col()
+        .key("matchup-pane")
+        // Beside the list, not modal: the landmark F6 reaches last.
+        .role("complementary")
+        .label(title.to_string())
+        .h_full()
+        .min_h(0.0)
+        .gap(6.0)
+        .fill(k.bg)
+        .border_sides([0.0, 0.0, 0.0, 1.0], k.border)
+        .transition(Transition::offset(40.0, 0.0))
+        .transition_motion(Spring::new(0.4, 0.15), Spring::new(0.25, 0.0))
+        .child(top);
+    if !alone {
+        pane = pane.w(width);
+    }
+    pane.child(
+        col()
+            .key("pane-scroll")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .child(measure(body.w_full().min_w(0.0).px(16.0).pb(32.0)))
+            .scroll(ScrollSpec::default()),
+    )
+    // The pane hears its keymap keys ([ and ] for the days, ⌫ to drop) before its roving groups.
+    .on_key(crate::keys::plain)
+}
+
+/// A Matchup in full, beside the list: the Viewer's own, or another in the league once read.
+/// ⌘N adds a Player; [ and ] step a category Matchup's days; Esc goes back to the Viewer's.
+pub fn pane(s: &State, ui: Ui) -> Option<El> {
+    let k = ui.k;
+    let id = s.matchup_sel.as_ref()?;
+    let l = find_league(s, id)?;
+    let own_m = l.matchup.as_ref()?;
+    let e = s.fx.leagues.get(id);
+    let on_league_page = s.league.as_ref().is_some_and(|(open, _)| open == id);
+    let action = (!on_league_page).then(|| {
+        let id = id.clone();
+        text("LEAGUE ›")
+            .key("pane-league")
+            .role("button")
+            .label("Open the league")
+            .focusable(true)
+            .press_on_return()
+            .font(LABEL_3XS_BOLD)
+            .color(k.muted)
+            .px(6.0)
+            .py(6.0)
+            .on_press(move |s: &mut State| s.open_league(id.clone()))
+    });
+    let other = e.and_then(|e| e.other.as_ref());
+    let own = other.is_none();
+    let m = match other {
+        Some((_, Load::Ready(m))) => m,
+        _ => own_m,
+    };
+    let colors = matchup_colors(m.mine.team_id, m.opponent.as_ref().and_then(|o| o.team_id), own, k);
+    let title = m.league_name.clone().unwrap_or_else(|| l.name.clone());
+    // Another Matchup on its way: the way back, and what's happening.
+    if let Some((team, load)) = other
+        && !matches!(load, Load::Ready(_))
+    {
+        let mut body = col().w_full().gap(20.0).child(fx::other_header(s, id, k).unwrap_or_else(el));
+        if let Some(e) = loading_or_error(load, k) {
+            body = body.child(e);
+        }
+        if let Some(list) = league_matchups(id, own_m, Some(*team), k) {
+            body = body.child(list);
+        }
+        return Some(frame(ui, &title, action, None, body, colors, k));
+    }
+    let pinned = pinned_header(s, l, m, own, colors, k);
+    // Adding a Player: the Available players browser takes the pane's body.
+    if own && let Some(panel) = s.players.as_ref().filter(|p| &p.league_id == id).and_then(|_| super::actions::players_panel(s, k)) {
+        return Some(frame(ui, &title, action, Some(pinned), panel, colors, k));
+    }
+    let mut body = col().w_full().gap(20.0);
+    if let Some(back) = fx::other_header(s, id, k) {
+        body = body.child(back);
+    }
+    let summary = e.is_some_and(|e| e.summary);
+    let day = e.and_then(|e| e.day);
+    if let Some(days) = day_nav(s, id, m, e, k) {
+        body = body.child(days);
+    }
+    if let Some(bars) = category_bars(s, id, m, e, colors, k) {
+        body = body.child(bars);
+    } else if own && let Some(race) = fx::race_card(s, id, m, colors, k) {
+        body = body.child(race);
+    }
+    let rows = Rows { s, id, sport: &m.sport, owner: own.then_some(id.as_str()), open: e.and_then(|e| e.open_cell.as_deref()), k };
+    // The Lineups in view: the summary's, the day's once read, or today's.
+    let day_read = day.and_then(|d| e.and_then(|e| e.day_load(d)));
+    let lineups: Option<(Vec<LineupPlayer>, Vec<LineupPlayer>)> = if summary {
+        Some((m.mine.summary.clone().unwrap_or_default(), m.opponent.as_ref().and_then(|o| o.summary.clone()).unwrap_or_default()))
+    } else if day.is_some() {
+        match day_read {
+            Some(Load::Ready(Some(d))) => Some((d.mine.clone(), d.opponent.clone().unwrap_or_default())),
+            Some(Load::Ready(None)) => {
+                body = body.child(note("ESPN has nothing for this day.", k));
+                None
+            }
+            Some(other) => {
+                body = body.child(loading_or_error(other, k).unwrap_or_else(el));
+                None
+            }
+            None => {
+                body = body.child(loading_or_error::<()>(&Load::Loading, k).unwrap_or_else(el));
+                None
+            }
+        }
+    } else {
+        Some((m.mine.lineup.clone(), m.opponent.as_ref().map(|o| o.lineup.clone()).unwrap_or_default()))
+    };
+    if let Some((mine, theirs)) = lineups {
+        let mut lineup = col().key(day.map(|d| format!("day-{d}")).unwrap_or_else(|| "lineups".into())).w_full().gap(20.0);
+        if m.categories.is_some() {
+            lineup = lineup.child(box_score(&rows, m, &mine, &theirs, summary, e.is_some_and(|e| e.box_opponent), colors));
+        } else {
+            let (mine_on, mine_bench): (Vec<&LineupPlayer>, Vec<&LineupPlayer>) = mine.iter().partition(|p| p.starter);
+            let (theirs_on, theirs_bench): (Vec<&LineupPlayer>, Vec<&LineupPlayer>) = theirs.iter().partition(|p| p.starter);
+            lineup = lineup.child(
+                col().w_full().child(section_label("Starters", None, None, k)).child(lineup_rows(&rows, "starters", &mine_on, &theirs_on)),
+            );
+            if !mine_bench.is_empty() || !theirs_bench.is_empty() {
+                lineup = lineup.child(col().w_full().child(section_label("Bench", None, None, k)).child(lineup_rows(
+                    &rows,
+                    "bench",
+                    &mine_bench,
+                    &theirs_bench,
+                )));
+            }
+        }
+        body = body.child(lineup);
+    }
+    if own && let Some(roster) = super::actions::roster_section(s, id, k) {
+        body = body.child(roster);
+    }
+    if let Some(list) = league_matchups(id, own_m, other.map(|(t, _)| *t), k) {
+        body = body.child(list);
+    }
+    let source = if l.provider == "sleeper" { "Sleeper" } else { "ESPN Fantasy" };
+    body = body.child(
+        text(if m.categories.is_some() {
+            format!("From {source}: through yesterday plus today’s starters, every couple of minutes.")
+        } else {
+            format!("From {source}, every couple of minutes.")
+        })
+        .key("matchup-source")
+        .font(TEXT_XS)
+        .color(k.muted)
+        .wrap()
+        .shrink()
+        .min_w(0.0),
+    );
+    Some(frame(ui, &title, action, Some(pinned), body, colors, k))
+}
+
+fn note(t: &str, k: Sig) -> El {
+    well(text(t.to_string()).key("extras-note").font(LABEL_3XS).color(k.muted).wrap().shrink().min_w(0.0).px(16.0).py(20.0).radius(18.0), k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn player(name: &str) -> LineupPlayer {
+        serde_json::from_value(serde_json::json!({ "name": name, "slot": "QB", "starter": true, "points": 1.0, "projected": null, "injury": null, "espnId": 7 })).unwrap()
+    }
+
+    #[test]
+    fn names_shorten_like_the_web() {
+        assert_eq!(short_name(&player("Jaxon Smith-Njigba")), "J. Smith-Njigba");
+        assert_eq!(short_name(&player("Kenneth Walker III")), "K. Walker III");
+        assert_eq!(short_name(&player("Eagles D/ST")), "Eagles D/ST");
+        assert_eq!(short_name(&player("Prince")), "Prince");
+    }
+
+    #[test]
+    fn injuries_read_as_letters_and_words() {
+        assert_eq!(injury_abbrev("QUESTIONABLE"), "Q");
+        assert_eq!(injury_abbrev("INJURY_RESERVE"), "IR");
+        assert_eq!(injury_label("DAY_TO_DAY"), "Day-to-day");
+        assert_eq!(injury_label("INJURY_RESERVE"), "Ir");
+        assert_eq!(injury_label("OUT"), "Out");
+    }
+
+    #[test]
+    fn a_category_leans_as_far_as_its_lead_is_decisive() {
+        let c = |leader: Option<&str>, a: f64, b: f64| -> CategoryResult {
+            serde_json::from_value(
+                serde_json::json!({ "label": "PTS", "mine": "", "opponent": "", "leader": leader, "mineValue": a, "opponentValue": b }),
+            )
+            .unwrap()
+        };
+        assert_eq!(category_lean(&c(None, 0.0, 0.0)), 0.0);
+        assert_eq!(category_lean(&c(Some("tie"), 4.0, 4.0)), 0.0);
+        assert!((category_lean(&c(Some("mine"), 100.0, 0.0)) - 1.0).abs() < 1e-9);
+        assert!(category_lean(&c(Some("opponent"), 99.0, 100.0)) <= -0.12);
+        assert!((category_lean(&c(Some("mine"), 100.0, 75.0)) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shooting_reads_as_makes_and_attempts() {
+        let cats: Vec<CategoryResult> = serde_json::from_value(serde_json::json!([
+            { "label": "FG%", "mine": "", "opponent": "", "leader": null, "statId": 19 },
+            { "label": "TO", "mine": "", "opponent": "", "leader": null, "statId": 11, "reverse": true }
+        ]))
+        .unwrap();
+        let cols = box_columns("basketball", &cats);
+        assert_eq!(cols[0].label, "FG");
+        let a: Stats = [("13".to_string(), 11.0), ("14".to_string(), 22.0), ("11".to_string(), 2.0)].into();
+        let b: Stats = [("13".to_string(), 4.0), ("14".to_string(), 12.0), ("11".to_string(), 5.0)].into();
+        assert_eq!(box_cell(&cols[0], Some(&a)), "11/22");
+        assert_eq!(box_cell(&cols[0], None), "–");
+        assert_eq!(box_leaders(&cols[0], &[(0, Some(&a)), (1, Some(&b))]), vec![0]);
+        assert_eq!(box_leaders(&cols[1], &[(0, Some(&a)), (1, Some(&b))]), vec![0], "fewer turnovers lead");
+        assert!(box_leaders(&cols[1], &[(0, Some(&a)), (1, Some(&a))]).is_empty(), "nobody leads when all agree");
+    }
+}

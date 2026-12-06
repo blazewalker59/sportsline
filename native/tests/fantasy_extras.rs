@@ -68,7 +68,8 @@ fn hoops(s: &mut State) {
 
 fn assert_fits(rt: &Runtime<State>, width: f32, what: &str) {
     // Strips meant to scroll sideways (the Timeline's tiles, as tests/ui.rs).
-    const SIDEWAYS: [&str; 3] = ["tiles", "league-row", "linescore"];
+    // The box score's stats and the day picker scroll sideways too, as the web's do.
+    const SIDEWAYS: [&str; 5] = ["tiles", "league-row", "linescore", "box-stats", "day-pills"];
     for e in rt.elements() {
         if e.exiting || e.rect[2] <= 0.0 || SIDEWAYS.iter().any(|k| e.path.split('/').any(|p| p == *k)) {
             continue;
@@ -228,15 +229,23 @@ fn backspace_asks_to_drop_and_command_n_adds_from_the_pane() {
 fn brackets_step_a_category_matchup_through_its_days() {
     let mut rt = demo_rt((1440.0, 900.0));
     act(&mut rt, hoops);
-    click(&mut rt, "cell-0-SF-l");
+    // A Player's row in the box score (the web's CategoryLineup), as the keyboard's place.
+    rt.update(|_, tx| tx.focus("box-row-1", true));
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focus(&rt).as_deref(), Some("box-row-1"));
+    // Today (43) first, as the web's MatchupDays opens; ] and [ a day either way.
     key(&mut rt, Key::Text("]".into()), Mods::default());
-    assert_eq!(read(&mut rt, |s| s.fx.leagues[demo::HOOPS].day), Some(39));
-    assert!(rt.find("day-39").is_some());
-    key(&mut rt, Key::Text("]".into()), Mods::default());
+    assert_eq!(read(&mut rt, |s| s.fx.leagues[demo::HOOPS].day), Some(44));
+    assert!(rt.find("day-44").is_some());
     key(&mut rt, Key::Text("[".into()), Mods::default());
-    assert_eq!(read(&mut rt, |s| s.fx.leagues[demo::HOOPS].day), Some(39));
+    assert_eq!(read(&mut rt, |s| s.fx.leagues[demo::HOOPS].day), None, "back to today");
     key(&mut rt, Key::Text("[".into()), Mods::default());
-    assert_eq!(read(&mut rt, |s| s.fx.leagues[demo::HOOPS].day), None, "back to the whole Matchup");
+    assert_eq!(read(&mut rt, |s| s.fx.leagues[demo::HOOPS].day), Some(42));
+    for _ in 0..5 {
+        key(&mut rt, Key::Text("[".into()), Mods::default());
+    }
+    assert_eq!(read(&mut rt, |s| s.fx.leagues[demo::HOOPS].day), Some(39), "the first day stays");
 }
 
 #[test]

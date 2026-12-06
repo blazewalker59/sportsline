@@ -880,15 +880,21 @@ fn league_json() -> Value {
 }
 
 pub fn fantasy() -> std::result::Result<Fantasy, Error> {
-    decode(json!({
+    let mut f: Fantasy = decode(json!({
         "linked": true,
         "espn": { "status": "ok", "lastError": null, "syncedAt": iso_ago(2), "movesEnabled": false },
         "sleeper": null,
         "leagues": [league_json()]
-    }))
+    }))?;
+    // The web's ESPN fixtures, read by the web's own code: an NFL and an NBA Matchup.
+    f.leagues.extend(crate::api::fantasy_extras::demo::fixture_leagues());
+    Ok(f)
 }
 
 pub fn fantasy_league(id: &str) -> std::result::Result<FantasyLeaguePage, Error> {
+    if let Some(league) = crate::api::fantasy_extras::demo::fixture_league(id) {
+        return Ok(FantasyLeaguePage { league, standings: None, leaders: None });
+    }
     if id != "fl_mock_1" {
         return Err(not_found("Fantasy league"));
     }

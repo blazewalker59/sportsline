@@ -28,6 +28,17 @@ pub struct Sig {
     /// A card's lit top edge.
     pub highlight: Color,
     pub gain: Color,
+    /// Health: a doubtful or day-to-day Player (Q, DTD).
+    pub warning: Color,
+    /// Health: out (O, IR); money lost.
+    pub negative: Color,
+    /// A key's cap, top to bottom, its darker edge, the shade under it and its lit top edge.
+    pub key_top: Color,
+    pub key_bottom: Color,
+    pub key_edge: Color,
+    pub key_shade: Color,
+    pub key_highlight: Color,
+    pub dark: bool,
 }
 
 /// Signal orange: the LED, the meter.
@@ -48,6 +59,14 @@ pub fn sig(dark: bool) -> Sig {
             notable: rgb(0xc4c3bd),
             highlight: Color::WHITE.alpha(0.06),
             gain: rgb(0x3fb26b),
+            warning: rgb(0xe0bd4a),
+            negative: rgb(0xff7586),
+            key_top: rgb(0x2e2e2e),
+            key_bottom: rgb(0x222222),
+            key_edge: rgb(0x050505),
+            key_shade: Color::BLACK.alpha(0.6),
+            key_highlight: Color::WHITE.alpha(0.07),
+            dark: true,
         }
     } else {
         Sig {
@@ -61,6 +80,14 @@ pub fn sig(dark: bool) -> Sig {
             notable: rgb(0x3b3b38),
             highlight: Color::WHITE.alpha(0.8),
             gain: rgb(0x1d7a44),
+            warning: rgb(0x80600a),
+            negative: rgb(0xa3182f),
+            key_top: rgb(0xffffff),
+            key_bottom: rgb(0xe4e3dd),
+            key_edge: rgb(0xbdbcb4),
+            key_shade: Color::BLACK.alpha(0.16),
+            key_highlight: Color::WHITE.alpha(0.8),
+            dark: false,
         }
     }
 }

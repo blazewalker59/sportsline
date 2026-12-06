@@ -82,8 +82,18 @@ pub struct LeagueExtras {
     pub history: Load<Option<LeagueHistory>>,
     /// The race (points leagues). Kept while a fresh read is on its way.
     pub race: Load<Vec<RacePoint>>,
-    /// A category Matchup's day in view (None: the whole Matchup).
+    /// A category Matchup's day in view (None: today, the Matchup's current scoring period).
     pub day: Option<i64>,
+    /// A category Matchup's whole matchup so far (the web's Summary) in place of a day.
+    pub summary: bool,
+    /// The day picker's choices are open (every day, and the Summary).
+    pub days_open: bool,
+    /// The categories show the day in view rather than the whole Matchup's totals.
+    pub day_view: bool,
+    /// The box score shows the opponent's Lineup (else the Viewer's side).
+    pub box_opponent: bool,
+    /// The Lineup cell whose breakdown is open ("starters-m3", "bench-t0").
+    pub open_cell: Option<String>,
     /// Days read, by Matchup (None: the Viewer's; else another's left team) and day.
     pub days: HashMap<(Option<i64>, i64), Load<Option<MatchupDay>>>,
     /// Another Matchup open in the pane: its left team, and its read.
@@ -101,6 +111,11 @@ impl Default for LeagueExtras {
             history: Load::Idle,
             race: Load::Idle,
             day: None,
+            summary: false,
+            days_open: false,
+            day_view: false,
+            box_opponent: false,
+            open_cell: None,
             days: HashMap::new(),
             other: None,
             what_if_sort: None,
@@ -117,6 +132,16 @@ impl LeagueExtras {
 
     pub fn day_load(&self, day: i64) -> Option<&Load<Option<MatchupDay>>> {
         self.days.get(&(self.other_team(), day))
+    }
+
+    /// Back to a Matchup's opening view: today, its totals, the Viewer's side, nothing open.
+    pub fn reset_view(&mut self) {
+        self.day = None;
+        self.summary = false;
+        self.days_open = false;
+        self.day_view = false;
+        self.box_opponent = false;
+        self.open_cell = None;
     }
 }
 
@@ -267,7 +292,7 @@ impl State {
             .is_some_and(|m| points_league(&m.scoring_type) && m.opponent.is_some());
         let e = self.league_extras(id);
         e.other = None;
-        e.day = None;
+        e.reset_view();
         if points {
             if !matches!(e.race, Load::Ready(_)) {
                 e.race = Load::Loading;
@@ -290,7 +315,7 @@ impl State {
         let Some(id) = self.matchup_sel.clone() else { return false };
         let Some(e) = self.fx.leagues.get_mut(&id) else { return false };
         if e.other.take().is_some() {
-            e.day = None;
+            e.reset_view();
             return true;
         }
         false
@@ -348,10 +373,16 @@ impl State {
 
     // ------------------------------------------------------------ Matchup pane
 
-    /// Step a category Matchup through its days (None: the whole Matchup).
+    /// Show a category Matchup's day (None: today), leaving the Summary.
     pub fn set_day(&mut self, id: &str, day: Option<i64>) {
+        let today = crate::ui::fantasy_extras::matchup_in_view(self, id).and_then(|m| m.scoring_period);
         let e = self.league_extras(id);
+        // Today is the Matchup as read: no day to fetch.
+        let day = day.filter(|d| Some(*d) != today);
         e.day = day;
+        e.summary = false;
+        e.days_open = false;
+        e.open_cell = None;
         let Some(d) = day else { return };
         let team = e.other_team();
         if matches!(e.days.get(&(team, d)), None | Some(Load::Failed(_))) {
@@ -360,10 +391,15 @@ impl State {
         }
     }
 
-    /// The day before or after the one in view (`days` from the Matchup in view).
+    /// The day before or after the one in view (`days` from the Matchup in view). The Summary
+    /// isn't a day: from it neither steps (the web's arrows are off there too).
     pub fn step_day(&mut self, id: &str, days: &[i64], forward: bool) -> bool {
-        let cur = self.fx.leagues.get(id).and_then(|e| e.day);
-        let next = step(days, cur, forward);
+        let today = crate::ui::fantasy_extras::matchup_in_view(self, id).and_then(|m| m.scoring_period);
+        let (cur, summary) = self.fx.leagues.get(id).map(|e| (e.day, e.summary)).unwrap_or_default();
+        if summary {
+            return false;
+        }
+        let next = step(days, cur, today, forward);
         if next == cur {
             return false;
         }
@@ -371,11 +407,42 @@ impl State {
         true
     }
 
+    /// The whole matchup so far (the web's Summary), from the day picker.
+    pub fn show_summary(&mut self, id: &str) {
+        let e = self.league_extras(id);
+        e.day = None;
+        e.summary = true;
+        e.days_open = false;
+        e.open_cell = None;
+    }
+
+    /// Open or close the day picker's choices.
+    pub fn toggle_days(&mut self, id: &str) {
+        let e = self.league_extras(id);
+        e.days_open = !e.days_open;
+    }
+
+    /// The categories' toggle: the whole Matchup's totals, or the day in view.
+    pub fn set_day_view(&mut self, id: &str, day: bool) {
+        self.league_extras(id).day_view = day;
+    }
+
+    /// The box score's toggle: the Viewer's side or the opponent's.
+    pub fn set_box_side(&mut self, id: &str, opponent: bool) {
+        self.league_extras(id).box_opponent = opponent;
+    }
+
+    /// Open a Lineup cell's breakdown, or close it (one at a time, as the web's).
+    pub fn toggle_cell(&mut self, id: &str, cell: &str) {
+        let e = self.league_extras(id);
+        e.open_cell = if e.open_cell.as_deref() == Some(cell) { None } else { Some(cell.to_string()) };
+    }
+
     /// Open another Matchup in the pane (by its left team), read now.
     pub fn open_other(&mut self, id: &str, team: i64) {
         let e = self.league_extras(id);
         e.other = Some((team, Load::Loading));
-        e.day = None;
+        e.reset_view();
         self.extra(ExtraRequest::Other { league_id: id.into(), team_id: team });
     }
 
@@ -561,14 +628,22 @@ impl State {
 }
 
 /// The next day along: None (the whole Matchup) comes before the first day.
-pub fn step(days: &[i64], cur: Option<i64>, forward: bool) -> Option<i64> {
-    let i = cur.and_then(|d| days.iter().position(|x| *x == d));
-    match (i, forward) {
-        (None, true) => days.first().copied(),
-        (None, false) => None,
-        (Some(i), true) => days.get(i + 1).copied().or(cur),
-        (Some(0), false) => None,
-        (Some(i), false) => days.get(i - 1).copied(),
+/// The day before or after `cur` (None: today) among the Matchup's days and today (the web's
+/// MatchupDays, which lists today even before the first day). Today comes back as None; at
+/// either end it stays where it is.
+pub fn step(days: &[i64], cur: Option<i64>, today: Option<i64>, forward: bool) -> Option<i64> {
+    let mut all: Vec<i64> = days.iter().copied().chain(today).collect();
+    all.sort_unstable();
+    all.dedup();
+    let Some(at) = cur.or(today).and_then(|d| all.iter().position(|x| *x == d)) else {
+        // No today to start from: the first day forward, nothing back.
+        return if forward { all.first().copied().or(cur) } else { cur };
+    };
+    let next = if forward { all.get(at + 1) } else { at.checked_sub(1).and_then(|i| all.get(i)) };
+    match next {
+        Some(d) if Some(*d) == today => None,
+        Some(d) => Some(*d),
+        None => cur,
     }
 }
 

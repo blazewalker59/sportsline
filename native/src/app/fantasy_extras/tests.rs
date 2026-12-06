@@ -90,17 +90,30 @@ fn category_days_step_through_and_read_each_day_once() {
     let id = demo::HOOPS;
     s.select_matchup(id.into());
     let days = vec![39, 40, 41, 42, 43, 44, 45];
-    assert_eq!(step(&days, None, true), Some(39));
-    assert_eq!(step(&days, Some(39), false), None, "before the first day: the whole Matchup");
-    assert_eq!(step(&days, Some(45), true), Some(45), "the last day stays");
-    assert_eq!(step(&days, None, false), None);
-    assert!(s.step_day(id, &days, true));
-    assert_eq!(s.fx.leagues[id].day, Some(39));
-    assert!(matches!(s.fx.leagues[id].day_load(39), Some(Load::Ready(Some(d))) if d.scoring_period == 39));
+    // The web's MatchupDays: today (43, None) to start, a day either side, stopping at the ends.
+    assert_eq!(step(&days, None, Some(43), true), Some(44));
+    assert_eq!(step(&days, None, Some(43), false), Some(42));
+    assert_eq!(step(&days, Some(44), Some(43), false), None, "back onto today");
+    assert_eq!(step(&days, Some(45), Some(43), true), Some(45), "the last day stays");
+    assert_eq!(step(&days, Some(39), Some(43), false), Some(39), "the first day stays");
+    // Before the matchup (ESPN's day 0), today still leads the list.
+    assert_eq!(step(&days, None, Some(38), true), Some(39));
+    assert_eq!(step(&days, None, Some(38), false), None);
     assert!(s.step_day(id, &days, false));
+    assert_eq!(s.fx.leagues[id].day, Some(42));
+    assert!(matches!(s.fx.leagues[id].day_load(42), Some(Load::Ready(Some(d))) if d.scoring_period == 42));
+    assert!(s.step_day(id, &days, true));
+    assert_eq!(s.fx.leagues[id].day, None, "today again");
+    // The Summary isn't a day: neither arrow moves from it.
+    s.show_summary(id);
+    assert!(!s.step_day(id, &days, true));
+    assert!(s.fx.leagues[id].summary);
+    // Picking today is today, read as the Matchup is (nothing fetched).
+    s.set_day(id, Some(43));
     assert_eq!(s.fx.leagues[id].day, None);
-    assert!(!s.step_day(id, &days, false), "nothing before the whole Matchup");
-    // Opening the Matchup again starts from the whole of it.
+    assert!(!s.fx.leagues[id].summary);
+    assert!(s.fx.leagues[id].day_load(43).is_none());
+    // Opening the Matchup again starts from today.
     s.set_day(id, Some(41));
     s.close_pane();
     s.select_matchup(id.into());

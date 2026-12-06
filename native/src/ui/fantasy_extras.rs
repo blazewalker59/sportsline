@@ -14,7 +14,7 @@ use rune::{Color, El, LineCap, Shape, canvas_with, col, el, row, text};
 use super::format::*;
 use super::theme::*;
 use super::{Ui, loading_or_error};
-use crate::api::accounts::{CategoryResult, FantasyLeague, Matchup};
+use crate::api::accounts::{FantasyLeague, Matchup};
 use crate::api::actions::MoveDraft;
 use crate::api::fantasy_extras::{
     ActivityEntry, ActivityItem, LeagueActivity, LeagueHistory, LeagueWhatIf, ManagerRow, RacePoint, ScoreRecord, WhoHasView,
@@ -80,19 +80,18 @@ fn command_key_on(key: impl Into<String>, id: &'static str, label: &str, on: boo
         .press_on_return()
         .gap(6.0)
         .center_y()
+        .h(32.0)
         .px(10.0)
-        .py(6.0)
         .radius(10.0)
-        .fill(k.surface)
-        .border(1.0, k.border)
-        .child(text(label.to_string()).font(LABEL).color(if on { k.fg } else { k.muted }))
+        .opacity(if on { 1.0 } else { 0.5 })
+        .child(text(label.to_string()).font(super::signal::LABEL_3XS_BOLD).color(k.fg))
         .on_press_tx(move |s: &mut State, tx| {
             run(s, id, tx);
         });
     if let Some(b) = badge_slot(id, k) {
         r = r.child(b);
     }
-    super::keys::shortcut(r, id)
+    super::keys::shortcut(super::signal::key_cap(r, false, k), id)
 }
 
 fn refresh_matchup(s: &mut State) -> bool {
@@ -842,9 +841,11 @@ pub fn race_axis(times: &[i64]) -> (Vec<(i64, f64)>, Vec<f64>) {
     (at.into_iter().map(|(t, x)| (t, x / total)).collect(), breaks.into_iter().map(|b| b / total).collect())
 }
 
-/// The race chart (points leagues): both sides' score over the period as step lines, each
-/// side's projection a faint dashed rule, the Viewer's in signal orange.
-pub fn race_card(s: &State, id: &str, m: &Matchup, k: Sig) -> Option<El> {
+/// The race (points leagues, the web's MatchupRace): both sides' scores over the period as
+/// step lines in their colors, each side's projection a faint dashed rule, now lit orange; how
+/// often the lead changed hands, and when.
+pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Sig) -> Option<El> {
+    use super::signal::{LABEL_3XS, TEXT_XS, TEXT_XS_SEMI, label, panel, section_label};
     let o = m.opponent.as_ref()?;
     if !points_league(&m.scoring_type) {
         return None;
@@ -852,15 +853,52 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, k: Sig) -> Option<El> {
     let load = &s.fx.leagues.get(id)?.race;
     let mut points: Vec<RacePoint> = match load {
         Load::Ready(p) => p.clone(),
-        Load::Loading => return Some(card(k).key("race").child(text("RACE · LOADING…").font(LABEL_LIGHT).color(k.muted))),
+        Load::Loading => {
+            return Some(
+                col()
+                    .key("race")
+                    .w_full()
+                    .child(section_label("The race", None, None, k))
+                    .child(panel(k).padding(12.0).child(text("Loading…").font(TEXT_XS).color(k.muted))),
+            );
+        }
         _ => return None,
     };
     // The race so far ends at the score the sheet shows now.
     if points.last().is_none_or(|l| l.mine != m.mine.score || l.opponent != o.score) {
         points.push(RacePoint { at: chrono::Utc::now().to_rfc3339(), mine: m.mine.score, opponent: o.score });
     }
+    let (me_c, them_c) = colors;
+    let swatch = |c: Color, name: &str, dot: bool| {
+        row()
+            .gap(5.0)
+            .center_y()
+            .child(if dot { el().size(7.0, 7.0).radius(3.5).fill(c) } else { el().size(12.0, 2.0).radius(1.0).fill(c) })
+            .child(label(name.to_string(), k))
+    };
+    let mut legend = row().gap(10.0).center_y().child(swatch(me_c, &m.mine.abbrev, false)).child(swatch(them_c, &o.abbrev, false));
+    if points.len() >= 2 {
+        legend = legend.child(swatch(signal(), "Now", true));
+    }
+    if m.mine.projected.is_some() || o.projected.is_some() {
+        legend = legend.child(swatch(k.muted, "Projected", false));
+    }
+    let changes = lead_changes(&points);
+    let headline = match changes {
+        0 => "No lead changes".to_string(),
+        1 => "Lead changed 1 time".to_string(),
+        n => format!("Lead changed {n} times"),
+    };
+    let mut card = panel(k).padding(12.0).gap(10.0).child(
+        row().w_full().gap(8.0).center_y().justify_between().child(legend).child(if points.len() >= 2 {
+            text(headline.clone()).font(TEXT_XS_SEMI).color(k.fg)
+        } else {
+            text("")
+        }),
+    );
     if points.len() < 2 {
-        return None;
+        card = card.child(text("The race fills in as the week’s games are played.").font(TEXT_XS).color(k.fg).w_full().center().py(16.0));
+        return Some(col().key("race").w_full().child(section_label("The race", None, None, k)).child(card));
     }
     let mine = race_steps(&points, true);
     let theirs = race_steps(&points, false);
@@ -868,224 +906,72 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, k: Sig) -> Option<El> {
     let (axis, breaks) = race_axis(&times);
     let axis: HashMap<i64, f64> = axis.into_iter().collect();
     let top = [m.mine.score, o.score, m.mine.projected.unwrap_or(0.0), o.projected.unwrap_or(0.0)].into_iter().fold(1.0, f64::max) * 1.08;
-    let (me_c, them_c, rule) = (signal(), k.muted, k.border);
+    let (rule, muted) = (k.border, k.muted);
     let (proj_me, proj_them) = (m.mine.projected, o.projected);
     let chart = canvas_with(move |[w, h], _| {
-        let x = |t: i64| (axis.get(&t).copied().unwrap_or(1.0) * w as f64) as f32;
+        let x = |t: i64| (axis.get(&t).copied().unwrap_or(1.0) * (w - 6.0) as f64) as f32;
         let y = |v: f64| (h as f64 - v / top * h as f64) as f32;
-        let mut shape = Shape::new().line([0.0, h - 0.5], [w, h - 0.5], 1.0, LineCap::Butt, rule);
+        let mut shape = Shape::new();
+        // Gridlines at quarters, the baseline solid.
+        for q in 1..4 {
+            let yy = h * q as f32 / 4.0;
+            shape = shape.line([0.0, yy], [w, yy], 1.0, LineCap::Butt, rule.alpha(0.6));
+        }
+        shape = shape.line([0.0, h - 0.5], [w, h - 0.5], 1.0, LineCap::Butt, rule);
         // A quiet stretch squeezed out of the axis: a faint break.
         for b in &breaks {
-            let bx = (*b * w as f64) as f32;
+            let bx = (*b * (w - 6.0) as f64) as f32;
             let mut yy = 0.0;
             while yy < h {
                 shape = shape.line([bx, yy], [bx, (yy + 3.0).min(h)], 1.0, LineCap::Butt, rule);
                 yy += 6.0;
             }
         }
-        for (p, c) in [(proj_me, me_c), (proj_them, them_c)] {
-            if let Some(v) = p {
-                let yy = y(v);
-                let mut xx = 0.0;
-                while xx < w {
-                    shape = shape.line([xx, yy], [(xx + 4.0).min(w), yy], 1.0, LineCap::Butt, c.alpha(0.45));
-                    xx += 8.0;
-                }
+        for v in [proj_me, proj_them].into_iter().flatten() {
+            let yy = y(v);
+            let mut xx = 0.0;
+            while xx < w {
+                shape = shape.line([xx, yy], [(xx + 4.0).min(w), yy], 1.0, LineCap::Butt, muted.alpha(0.55));
+                xx += 8.0;
             }
         }
         let line = |v: &[(i64, f64)]| v.iter().map(|(t, s)| [x(*t), y(*s)]).collect::<Vec<[f32; 2]>>();
-        shape = shape.stroke(line(&theirs), 2.0, them_c).stroke(line(&mine), 2.5, me_c);
+        shape = shape.stroke(line(&theirs), 2.0, them_c).stroke(line(&mine), 2.0, me_c);
         if let Some(&(t, v)) = mine.last() {
-            shape = shape.rounded_rect([x(t) - 3.5, y(v) - 3.5, 7.0, 7.0], 3.5, me_c);
+            shape = shape.rounded_rect([x(t) - 3.5, y(v) - 3.5, 7.0, 7.0], 3.5, signal());
         }
         shape
     });
-    let lead = m.mine.score - o.score;
-    let changes = lead_changes(&points);
-    let summary = if lead > 0.0 {
-        format!("You lead by {}", num((lead * 10.0).round() / 10.0))
-    } else if lead < 0.0 {
-        format!("{} leads by {}", o.name, num((-lead * 10.0).round() / 10.0))
-    } else {
-        "All square".into()
-    };
-    let changes_text = match changes {
-        0 => "no lead changes".to_string(),
-        1 => "1 lead change".to_string(),
-        n => format!("{n} lead changes"),
-    };
     let span = match (local(&points[0].at), local(&points[points.len() - 1].at)) {
         (Some(a), Some(b)) => format!("{} – {}", a.format("%a %-I:%M %p"), b.format("%a %-I:%M %p")),
         _ => String::new(),
     };
-    let legend = |c: Color, name: &str, score: f64| {
-        row()
-            .gap(6.0)
-            .center_y()
-            .child(el().size(10.0, 3.0).radius(1.5).fill(c))
-            .child(text(format!("{} {}", name.to_uppercase(), num(score))).font(LABEL_LIGHT).color(k.fg))
+    let lead = m.mine.score - o.score;
+    let summary = if lead > 0.0 {
+        format!("{} by {:.1}", m.mine.abbrev, lead)
+    } else if lead < 0.0 {
+        format!("{} by {:.1}", o.abbrev, -lead)
+    } else {
+        "Level".into()
     };
     Some(
-        card(k)
-            .key("race")
-            .role("img")
-            .label(format!("Race: {summary}, {changes_text}. You {}, {} {}.", num(m.mine.score), o.name, num(o.score)))
-            .focusable(true)
-            .child(row().w_full().justify_between().center_y().child(text("RACE").font(LABEL).color(k.muted)).child(
-                text(format!("{summary} · {changes_text}").to_uppercase()).font(LABEL_LIGHT).color(k.muted).truncate().shrink().min_w(0.0),
-            ))
-            .child(chart.w_full().h(96.0))
-            .child(
-                row()
-                    .w_full()
-                    .gap(12.0)
-                    .center_y()
-                    .child(legend(me_c, "You", m.mine.score))
-                    .child(legend(them_c, &o.abbrev, o.score))
-                    .child(row().grow(1.0))
-                    .child(text(span).font(LABEL_LIGHT).color(k.muted)),
-            ),
-    )
-}
-
-// ---------------------------------------------------------------- Category day-by-day
-
-/// ‹ WHOLE MATCHUP › / ‹ DAY 3 OF 7 ›: a category Matchup's days, stepped with [ and ].
-pub fn day_stepper(s: &State, id: &str, m: &Matchup, k: Sig) -> Option<El> {
-    m.categories.as_ref()?;
-    let days = m.days.as_ref().filter(|d| !d.is_empty())?;
-    let cur = s.fx.leagues.get(id).and_then(|e| e.day);
-    let idx = cur.and_then(|d| days.iter().position(|x| *x == d));
-    let label = match idx {
-        Some(i) => format!("DAY {} OF {}{}", i + 1, days.len(), if Some(&days[i]) == m.scoring_period.as_ref() { " · TODAY" } else { "" }),
-        None => "WHOLE MATCHUP".into(),
-    };
-    let can_back = cur.is_some();
-    let can_fwd = idx.is_none_or(|i| i + 1 < days.len());
-    let arrow = |key: &'static str, glyph: &str, id: &'static str, on: bool| command_key_on(key, id, glyph, on, k);
-    Some(
-        row()
-            .key("day-stepper")
-            .role("toolbar")
-            .label("Matchup days")
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .child(arrow("day-prev", "‹", "fantasy.day.previous", can_back))
-            .child(text(label.clone()).key("day-label").role("status").label(label).font(LABEL).color(k.fg).w(0.0).grow(1.0).center())
-            .child(arrow("day-next", "›", "fantasy.day.next", can_fwd)),
-    )
-}
-
-/// One category's line: mine, the label, theirs (the leader's side in ink).
-pub fn category_rows(cats: &[CategoryResult], k: Sig) -> El {
-    let mut c = col().key("categories").role("list").label("Categories").w_full().gap(4.0);
-    for cat in cats {
-        let lead = cat.leader.as_deref();
-        let who = match lead {
-            Some("mine") => "you lead",
-            Some("opponent") => "they lead",
-            Some("tie") => "tied",
-            _ => "no stats yet",
-        };
-        c = c.child(
-            row()
-                .role("listitem")
-                .label(format!("{}: {} to {}, {who}", cat.label, cat.mine, cat.opponent))
-                .w_full()
-                .justify_between()
-                .child(text(cat.mine.clone()).font(LABEL).color(if lead == Some("mine") { k.fg } else { k.muted }).w(64.0))
-                .child(text(cat.label.clone()).font(LABEL_LIGHT).color(k.muted))
-                .child(
-                    text(cat.opponent.clone()).font(LABEL).color(if lead == Some("opponent") { k.fg } else { k.muted }).w(64.0).items_end(),
-                ),
-        );
-    }
-    c
-}
-
-/// A day's categories and lineups, or what's loading.
-pub fn day_body(s: &State, id: &str, sport: &str, k: Sig) -> Option<El> {
-    let e = s.fx.leagues.get(id)?;
-    let d = e.day?;
-    let body = match e.day_load(d) {
-        Some(Load::Ready(Some(day))) => {
-            let mine: Vec<_> = day.mine.iter().collect();
-            let theirs: Vec<_> = day.opponent.iter().flatten().collect();
-            let (mine_on, mine_bench): (Vec<_>, Vec<_>) = mine.into_iter().partition(|p| p.starter);
-            let (theirs_on, theirs_bench): (Vec<_>, Vec<_>) = theirs.into_iter().partition(|p| p.starter);
-            let mut c = col()
-                .w_full()
-                .gap(12.0)
-                .child(category_rows(&day.categories, k))
-                .child(section("STARTERS".into(), k))
-                .child(super::fantasy::mirrored(s, sport, &mine_on, &theirs_on, k));
-            if !mine_bench.is_empty() || !theirs_bench.is_empty() {
-                c = c.child(section("BENCH".into(), k)).child(super::fantasy::mirrored(s, sport, &mine_bench, &theirs_bench, k));
-            }
-            c
-        }
-        Some(Load::Ready(None)) => note("ESPN has nothing for this day.", k),
-        Some(other) => loading_or_error(other, k).unwrap_or_else(|| text("")),
-        None => loading_or_error::<()>(&Load::Loading, k).unwrap_or_else(|| text("")),
-    };
-    Some(col().key(format!("day-{d}")).w_full().child(body))
-}
-
-// ---------------------------------------------------------------- Other Matchups
-
-/// The league's other Matchups: each opens in full in the pane (by its left team).
-pub fn other_matchups(id: &str, m: &Matchup, k: Sig) -> Option<El> {
-    let others = m.others.as_ref().filter(|o| !o.is_empty())?;
-    let mut t = col().key("others").role("list").label("League Matchups").focus_group().w_full();
-    for (i, o) in others.iter().enumerate() {
-        let right = o.right.as_ref();
-        let label = format!(
-            "{} {} vs {} {}",
-            o.left.name,
-            num(o.left.score),
-            right.map(|r| r.name.as_str()).unwrap_or("bye"),
-            right.map(|r| num(r.score)).unwrap_or_default()
-        );
-        let mut r = row()
-            .key(format!("other-{i}"))
-            .role("listitem")
-            .label(label)
-            .w_full()
-            .gap(8.0)
-            .py(8.0)
-            .px(6.0)
-            .radius(8.0)
-            .center_y()
-            .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
-            .child(text(o.left.name.clone()).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0))
-            .child(
-                text(format!("{} – {}", num(o.left.score), right.map(|r| num(r.score)).unwrap_or_else(|| "BYE".into())))
-                    .font(LABEL)
-                    .color(k.fg),
-            )
-            .child(
-                text(right.map(|r| r.name.clone()).unwrap_or_default())
-                    .font(SMALL)
-                    .color(k.fg)
-                    .truncate()
-                    .w(0.0)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .items_end(),
-            );
-        if let Some(team) = o.left.team_id {
-            let id = id.to_string();
-            r = r
+        col().key("race").w_full().child(section_label("The race", None, None, k)).child(
+            card.role("img")
+                .label(format!("{} {:.1} to {} {:.1}; the lead changed {changes} times", m.mine.abbrev, m.mine.score, o.abbrev, o.score))
                 .focusable(true)
-                .focus_fill(k.well)
-                .child(text("›").font(LABEL).color(k.muted))
-                .on_press(move |s: &mut State| s.open_other(&id, team));
-        }
-        t = t.child(r);
-    }
-    Some(col().w_full().gap(4.0).child(section("LEAGUE MATCHUPS".into(), k)).child(t))
+                .child(chart.w_full().h(150.0))
+                .child(
+                    row()
+                        .w_full()
+                        .justify_between()
+                        .child(text(span).font(LABEL_3XS).color(k.muted))
+                        .child(text(summary.to_uppercase()).font(LABEL_3XS).color(k.muted)),
+                ),
+        ),
+    )
 }
+
+// ---------------------------------------------------------------- Another Matchup
 
 /// Above another Matchup in the pane: the way back to the Viewer's.
 pub fn other_header(s: &State, id: &str, k: Sig) -> Option<El> {
@@ -1096,6 +982,7 @@ pub fn other_header(s: &State, id: &str, k: Sig) -> Option<El> {
         .gap(8.0)
         .center_y()
         .child(command_key("other-back", "fantasy.matchup.back", "‹ YOUR MATCHUP", k).autofocus());
+    // The Viewer's own Matchup is a row in LEAGUE MATCHUPS too; this is the keyboard's way back.
     if let Some(e) = loading_or_error(load, k) {
         r = r.child(e.w(0.0).grow(1.0));
     } else {

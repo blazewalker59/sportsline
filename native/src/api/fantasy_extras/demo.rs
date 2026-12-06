@@ -12,6 +12,67 @@ const LEAGUE: &str = "fl_mock_1";
 /// The demo's category league (basketball), for day-by-day.
 pub const HOOPS: &str = "fl_mock_hoops";
 
+/// Leagues read from the web's own ESPN test fixtures by the web's own `readMatchup`
+/// (scripts/fantasy-demo-data.ts): a football points league on a Sunday afternoon, a
+/// basketball category league, and the same basketball league scored for points.
+pub const NFL: &str = "fl_espn_nfl";
+pub const NBA: &str = "fl_espn_nba";
+pub const NBA_POINTS: &str = "fl_espn_nba_points";
+
+fn fixture(id: &str) -> Option<Value> {
+    let raw = match id {
+        NFL => include_str!("../../demo/fantasy/nfl.json"),
+        NBA => include_str!("../../demo/fantasy/nba.json"),
+        NBA_POINTS => include_str!("../../demo/fantasy/nba-points.json"),
+        _ => return None,
+    };
+    serde_json::from_str(raw).ok()
+}
+
+/// A fixture league as the server lists it, stamped now. Its other Matchups aren't in the
+/// fixtures, so they're listed but don't open.
+pub fn fixture_league(id: &str) -> Option<FantasyLeague> {
+    let f = fixture(id)?;
+    let mut matchup = f["matchup"].clone();
+    matchup["asOf"] = json!(ago(1));
+    if let Some(others) = matchup["others"].as_array_mut() {
+        for o in others {
+            o["left"]["teamId"] = Value::Null;
+        }
+    }
+    let sport = matchup["sport"].clone();
+    decode(json!({
+        "id": id, "sport": sport, "provider": "espn", "name": f["name"], "teamName": f["teamName"],
+        "enabled": true, "whoHasEnabled": false, "lastError": null, "updatedAt": ago(1), "matchup": matchup
+    }))
+    .ok()
+}
+
+/// Every fixture league, in the order the demo lists them.
+pub fn fixture_leagues() -> Vec<FantasyLeague> {
+    [NFL, NBA, NBA_POINTS].iter().filter_map(|id| fixture_league(id)).collect()
+}
+
+fn fixture_race(id: &str) -> Option<Vec<RacePoint>> {
+    let f = fixture(id)?;
+    let points = f["race"].as_array()?;
+    Some(
+        points
+            .iter()
+            .map(|p| RacePoint {
+                at: ago(p["ago"].as_i64().unwrap_or(0)),
+                mine: p["mine"].as_f64().unwrap_or(0.0),
+                opponent: p["opponent"].as_f64().unwrap_or(0.0),
+            })
+            .collect(),
+    )
+}
+
+fn fixture_day(id: &str, scoring_period: i64) -> Result<Option<MatchupDay>, Error> {
+    let day = fixture(id).map(|f| f["days"][scoring_period.to_string()].clone()).unwrap_or(Value::Null);
+    decode(day)
+}
+
 fn decode<T: DeserializeOwned>(v: Value) -> Result<T, Error> {
     serde_json::from_value(v).map_err(|e| Error::Transport(format!("demo data: {e}")))
 }
@@ -27,11 +88,17 @@ fn ago(mins: i64) -> String {
 pub fn respond(r: ExtraRequest) -> ExtraResponse {
     match r {
         ExtraRequest::Race(id) => {
-            let r = if id == LEAGUE { Ok(race()) } else { Err(not_found()) };
+            let r = if id == LEAGUE { Ok(race()) } else { fixture_race(&id).ok_or_else(not_found) };
             ExtraResponse::Race(id, r)
         }
         ExtraRequest::Day { league_id, team_id, scoring_period } => {
-            let result = if league_id == HOOPS { decode(day(scoring_period)) } else { Ok(None) };
+            let result = if league_id == HOOPS {
+                decode(day(scoring_period))
+            } else if team_id.is_none() && fixture(&league_id).is_some() {
+                fixture_day(&league_id, scoring_period)
+            } else {
+                Ok(None)
+            };
             ExtraResponse::Day { league_id, team_id, scoring_period, result }
         }
         ExtraRequest::Other { league_id, team_id } => {

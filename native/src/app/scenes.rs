@@ -329,6 +329,71 @@ pub const SCENES: &[Scene] = &[
         s.dark = Some(true);
         super::fantasy_extras::scenes::bid(s);
     }),
+    // The Matchup pane against the web's MatchupDetail (screenshots/fantasy-web/), each with a dark twin.
+    ("fx-matchup-nfl", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nfl(s);
+    }),
+    ("fx-matchup-nfl-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nfl(s);
+    }),
+    ("fx-matchup-nfl-breakdown", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nfl_breakdown(s);
+    }),
+    ("fx-matchup-nfl-breakdown-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nfl_breakdown(s);
+    }),
+    ("fx-matchup-nfl-bench", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nfl_bench(s);
+    }),
+    ("fx-matchup-nfl-bench-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nfl_bench(s);
+    }),
+    ("fx-matchup-nba", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nba(s);
+    }),
+    ("fx-matchup-nba-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nba(s);
+    }),
+    ("fx-matchup-nba-today", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nba_today(s);
+    }),
+    ("fx-matchup-nba-today-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nba_today(s);
+    }),
+    ("fx-matchup-nba-day", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nba_day(s);
+    }),
+    ("fx-matchup-nba-day-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nba_day(s);
+    }),
+    ("fx-matchup-nba-summary", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nba_summary(s);
+    }),
+    ("fx-matchup-nba-summary-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nba_summary(s);
+    }),
+    ("fx-matchup-nba-points", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::nba_points(s);
+    }),
+    ("fx-matchup-nba-points-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::nba_points(s);
+    }),
     // The entity pane (WS2): Game visuals, Play, Player and Team.
     ("game-visuals", |s| super::entity::scene(s, "gm_kc_buf", None)),
     ("game-visuals-dark", |s| super::entity::scene_dark(s, "gm_kc_buf", None)),

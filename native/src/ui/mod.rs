@@ -11,11 +11,13 @@ mod fantasy;
 pub mod fantasy_extras;
 pub mod format;
 pub mod keys;
+pub mod matchup;
 mod predictions;
 mod record;
 mod settings;
 mod sharp;
 mod sign_in;
+pub mod signal;
 pub mod theme;
 mod timeline;
 mod updates;
@@ -80,7 +82,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (list, pane) = match s.tab {
         Tab::Timeline => (timeline::list(s, ui), entity::view(s, ui).or_else(|| timeline::pane(s, ui))),
         Tab::Predictions => (predictions::list(s, ui), predictions::pane(s, ui)),
-        Tab::Fantasy => (fantasy::list(s, ui), fantasy::pane(s, ui)),
+        Tab::Fantasy => (fantasy::list(s, ui), matchup::pane(s, ui)),
         Tab::Settings => (settings::view(s, ui), None),
     };
     let mut root = col().key("root").w_full().h_full().fill(ui.k.bg).child(top_bar(s, ui)).child(split(list, pane, ui));

@@ -91,3 +91,57 @@ pub fn bid(s: &mut State) {
     );
     s.set_bid(17);
 }
+
+// ---------------------------------------------------------------- The Matchup pane (web parity)
+
+fn matchup(s: &mut State, id: &str) {
+    s.go(Tab::Fantasy);
+    s.select_matchup(id.into());
+}
+
+/// The web fixtures' NFL points Matchup, a Sunday afternoon.
+pub fn nfl(s: &mut State) {
+    matchup(s, demo::NFL);
+}
+
+/// The NFL Matchup with a Starter's breakdown open.
+pub fn nfl_breakdown(s: &mut State) {
+    nfl(s);
+    s.toggle_cell(demo::NFL, "starters-m0");
+}
+
+/// The NFL Matchup scrolled to its Bench (IR included).
+pub fn nfl_bench(s: &mut State) {
+    nfl(s);
+    s.toggle_cell(demo::NFL, "bench-t0");
+}
+
+/// The web fixtures' NBA category Matchup, today.
+pub fn nba(s: &mut State) {
+    matchup(s, demo::NBA);
+}
+
+/// The NBA category Matchup: the day's categories, the opponent's box score.
+pub fn nba_today(s: &mut State) {
+    nba(s);
+    s.set_day_view(demo::NBA, true);
+    s.set_box_side(demo::NBA, true);
+}
+
+/// The NBA category Matchup stepped back a day, the day picker open.
+pub fn nba_day(s: &mut State) {
+    nba(s);
+    s.set_day(demo::NBA, Some(83));
+    s.toggle_days(demo::NBA);
+}
+
+/// The NBA category Matchup's whole matchup so far (Summary).
+pub fn nba_summary(s: &mut State) {
+    nba(s);
+    s.show_summary(demo::NBA);
+}
+
+/// The same basketball league scored for points: mirrored Lineups.
+pub fn nba_points(s: &mut State) {
+    matchup(s, demo::NBA_POINTS);
+}

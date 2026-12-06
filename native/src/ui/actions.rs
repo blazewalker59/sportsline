@@ -623,53 +623,69 @@ pub fn trade_confirm_sheet(s: &State, ui: Ui) -> Option<El> {
 
 /// The Matchup pane's roster moves: drop a Player, or add one from Available players.
 pub fn roster_section(s: &State, league_id: &str, k: Sig) -> Option<El> {
+    use super::signal::{TEXT_SM, key, label, panel, section_label, slot_chip};
     let load = s.moves.get(league_id)?;
-    let mut c = col().key("roster").w_full().gap(8.0).child(section("ROSTER MOVES".into(), k));
+    let head = |trailing: Option<El>| section_label("Roster moves", None, trailing, k);
+    let c = col().key("roster").w_full();
     let m: &MoveOptions = match load {
         Load::Ready(m) => m,
         Load::Locked(scope) => {
-            return Some(c.child(scope_card(s, *scope, "Adding and dropping Players changes your ESPN team from this Mac.", k)));
+            return Some(c.child(head(None)).child(scope_card(
+                s,
+                *scope,
+                "Adding and dropping Players changes your ESPN team from this Mac.",
+                k,
+            )));
         }
-        other => return Some(c.child(loading_or_error(other, k).unwrap_or_else(|| text("")))),
+        other => return Some(c.child(head(None)).child(loading_or_error(other, k).unwrap_or_else(|| text("")))),
     };
     if !m.enabled {
         return Some(
-            c.child(wrapping("Moves are off for ESPN. Turn them on on the Fantasy page in the web app.").font(SMALL).color(k.muted)),
-        );
-    }
-    if let Some(b) = &m.budget {
-        c = c.child(
-            text(format!("FAAB ${} OF ${} LEFT · MIN BID ${}", num(b.left), num(b.total), num(b.minimum))).font(LABEL_LIGHT).color(k.muted),
+            c.child(head(None)).child(
+                wrapping("Turn on roster moves for ESPN on the Fantasy page in the web app to add, drop and claim players here.")
+                    .font(SMALL)
+                    .color(k.muted),
+            ),
         );
     }
     let id = league_id.to_string();
-    c = c.child(pill("browse-players", "ADD A PLAYER", k).on_press(move |s: &mut State| s.browse_players(&id)));
-    for p in &m.roster {
+    let add = key("browse-players", "Add a player", k).on_press(move |s: &mut State| s.browse_players(&id));
+    let mut c = c.child(head(Some(add)));
+    if let Some(b) = &m.budget {
+        c = c.child(label(format!("FAAB ${} of ${} left · min bid ${}", num(b.left), num(b.total), num(b.minimum)), k).pb(6.0));
+    }
+    let mut list = col().role("list").label("Your roster").focus_group().w_full();
+    let n = m.roster.len();
+    for (i, p) in m.roster.iter().enumerate() {
         let (league, player) = (league_id.to_string(), crate::api::actions::MovePlayer { espn_id: p.espn_id, name: p.name.clone() });
-        c = c.child(
+        list = list.child(
             row()
                 .key(format!("roster-{}", p.espn_id))
+                .role("listitem")
+                .label(p.name.clone())
                 .w_full()
-                .gap(8.0)
+                .gap(10.0)
+                .px(12.0)
                 .py(6.0)
                 .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
-                .child(text(p.slot.clone()).font(LABEL_LIGHT).color(k.muted).w(34.0))
+                .border_sides([0.0, 0.0, if i + 1 < n { 1.0 } else { 0.0 }, 0.0], k.border)
+                .child(col().w(40.0).child(slot_chip(&p.slot, k)))
                 .child(
                     text(format!("{}{}", p.name, p.team_abbrev.as_deref().map(|t| format!(" · {t}")).unwrap_or_default()))
-                        .font(SMALL)
+                        .font(TEXT_SM)
                         .color(k.fg)
                         .truncate()
                         .w(0.0)
                         .grow(1.0),
                 )
-                .child(pill_keyed(format!("drop-{}", p.espn_id), "DROP", k).on_press(move |s: &mut State| {
+                .child(key(format!("drop-{}", p.espn_id), "Drop", k).label(format!("Drop {}", p.name)).on_press(move |s: &mut State| {
                     s.open_move(league.clone(), MoveDraft::Drop { player: player.clone() });
                 })),
         );
     }
+    c = c.child(panel(k).child(list));
     for mv in m.moves.iter().take(5) {
-        c = c.child(wrapping(move_outcome(mv)).font(LABEL_LIGHT).color(k.muted));
+        c = c.child(wrapping(move_outcome(mv)).font(LABEL_LIGHT).color(k.muted).pt(6.0));
     }
     Some(c)
 }
