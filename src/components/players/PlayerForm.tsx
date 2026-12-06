@@ -15,6 +15,7 @@ import type { PlayerOverview } from '@/lib/model/types'
 import { CHART_COLORS, ChartCard } from '@/components/charts/ChartCard'
 import { shortDate } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
+import { pluralize } from '@/lib/plural'
 
 type Game = PlayerOverview['recent'][number]
 
@@ -152,7 +153,7 @@ export function PlayerForm({
         definition={definition}
         height={130}
         initialWidth={340}
-        ariaLabel={`${form.label} in the last ${bars.length} games${
+        ariaLabel={`${form.label} in the last ${pluralize(bars.length, 'game')}${
           form.average !== null
             ? `, against a ${form.averageLabel.toLowerCase()} of ${show(form.average)}`
             : ''

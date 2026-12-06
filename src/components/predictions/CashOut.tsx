@@ -31,6 +31,7 @@ import {
 } from '@/lib/kalshi/cashOutServer'
 import { syncKalshiNow } from '@/lib/kalshi/server'
 import { cn } from '@/lib/utils'
+import { plural } from '@/lib/plural'
 
 /** How long a Combo waits for a market maker's price. */
 export const QUOTE_WAIT_MS = 45_000
@@ -240,7 +241,7 @@ function Outcome({ v }: { v: CashOutView }) {
             : 'Checking with Kalshi'
   const line =
     v.status === 'filled' || v.status === 'partial'
-      ? `${fmtCount(filled)}${v.status === 'partial' ? ` of ${fmtCount(v.count)}` : ''} contracts${v.avgPriceDollars !== null ? ` at ${cents(v.avgPriceDollars)}` : ''}.${v.status === 'partial' ? ' The rest are still yours.' : ''}`
+      ? `${fmtCount(filled)}${v.status === 'partial' ? ` of ${fmtCount(v.count)}` : ''} ${plural(v.status === 'partial' ? v.count : filled, 'contract')}${v.avgPriceDollars !== null ? ` at ${cents(v.avgPriceDollars)}` : ''}.${v.status === 'partial' ? ' The rest are still yours.' : ''}`
       : v.status === 'unfilled'
         ? (v.error ??
           'The price moved before it filled, so nothing was sold. Look again.')

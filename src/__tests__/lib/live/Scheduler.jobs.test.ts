@@ -74,7 +74,10 @@ vi.mock('@/lib/live/roster', () => ({
 }))
 
 vi.mock('@/lib/live/retention', () => ({
-  pruneTimelineChanges: vi.fn(() => Promise.resolve(0)),
+  pruneTimelineChanges: () => {
+    state.order.push('change-log')
+    return Promise.resolve(0)
+  },
   trimRoutinePlays: () => {
     state.order.push('retention')
     if (state.trimThrow) return Promise.reject(new Error('trim down'))
@@ -193,6 +196,7 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
       'roster:nhl',
       'retention',
       'prune',
+      'change-log',
       'sharp-slate',
       'sharp-recheck',
       'trend-picks',
@@ -206,6 +210,7 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
       'roster:cbb',
       'roster:nhl',
       'retention',
+      'change-log',
       'sharp-slate',
       'sharp-recheck',
       'trend-picks',
@@ -218,6 +223,19 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
     expect(state.order).toEqual(['schedules'])
   })
 
+  it('prunes the change log hourly, apart from the daily retention', async () => {
+    const loop = scheduler()
+    await loop.alarm()
+    state.order = []
+    vi.setSystemTime(TEN_AM_ET + 59 * MINUTE)
+    await loop.alarm()
+    expect(state.order).not.toContain('change-log')
+    vi.setSystemTime(TEN_AM_ET + 60 * MINUTE)
+    await loop.alarm()
+    expect(state.order).toContain('change-log')
+    expect(state.order).not.toContain('retention')
+  })
+
   it('keeps going when one job fails, and retries that job after 15 minutes', async () => {
     state.schedulesThrow = true
     state.rosterOk = false
@@ -226,6 +244,8 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
     await loop.alarm()
     expect(state.order).toContain('sharp-recheck')
     expect(state.order).not.toContain('prune')
+    // A failed trim doesn't hold up the change log.
+    expect(state.order).toContain('change-log')
     expect(state.errors.map((error) => error.scope)).toEqual([
       'job:schedules',
       'job:roster',

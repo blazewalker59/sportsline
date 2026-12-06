@@ -17,6 +17,7 @@ import {
 } from '@/components/chat/ChatParts'
 import { gameSearch } from '@/lib/timeline/gameLink'
 import { cn } from '@/lib/utils'
+import { pluralize } from '@/lib/plural'
 
 /** When an entry happened: its first bubble's time (for the read divider). */
 export function entryTime(entry: FeedEntry): string {
@@ -179,7 +180,7 @@ export function TypingSummary({
     <button
       type="button"
       onClick={onOpen}
-      aria-label={`${typing.length} games in progress. Show them`}
+      aria-label={`${pluralize(typing.length, 'game')} in progress. Show them`}
       className="flex items-end gap-2 text-left"
     >
       {/*
@@ -214,7 +215,7 @@ export function TypingSummary({
       <span className="flex min-w-0 flex-col gap-1">
         <span className="truncate px-1 font-label text-3xs text-muted">
           <span className="font-bold text-foreground/80">
-            {typing.length} games live
+            {pluralize(typing.length, 'game')} live
           </span>{' '}
           · tap to see all
         </span>

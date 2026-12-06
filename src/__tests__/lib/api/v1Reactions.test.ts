@@ -189,12 +189,56 @@ describe.skipIf(!isBun)('Reactions over /api/v1', () => {
     for (const i of page.items)
       expect(i.reactions).toEqual(tallies[i.id] ?? { counts: [], mine: null })
 
-    // And the web's own Timeline page is the same, Reactions and all.
+    // And the web's own Timeline page is the same, less the tallies: the
+    // web reads those once per Sports Day (above), not again per page.
     const web = await asWeb(
       (await provider('timeline')).getTimeline_createServerFn_handler,
       { sportsDay: DAY, scope: 'league:nfl', includeRoutine: true },
     )
-    expect(page).toEqual(web)
+    expect(web).toEqual({
+      ...page,
+      items: page.items.map(({ reactions: _reactions, ...item }) => item),
+    })
+  })
+
+  it('reads Reactions once for a web Timeline, and once more per page for /api/v1', async () => {
+    const reads: Array<string> = []
+    const prepare = sqlite.prepare.bind(sqlite) as (sql: string) => unknown
+    const spy = vi.spyOn(sqlite, 'prepare').mockImplementation(((
+      sql: string,
+    ) => {
+      if (/from "reactions"/i.test(sql)) reads.push(sql)
+      return prepare(sql)
+    }) as never)
+    try {
+      const counted = async (read: () => Promise<unknown>) => {
+        reads.length = 0
+        await read()
+        return reads.length
+      }
+      // The web: its Timeline page reads no Reactions…
+      expect(
+        await counted(async () =>
+          asWeb(
+            (await provider('timeline')).getTimeline_createServerFn_handler,
+            { sportsDay: DAY, scope: 'league:nfl', includeRoutine: true },
+          ),
+        ),
+      ).toBe(0)
+      // …its Sports Day's tallies are one query.
+      expect(
+        await counted(async () =>
+          asWeb(
+            (await provider('reactions')).getReactions_createServerFn_handler,
+            { sportsDay: DAY },
+          ),
+        ),
+      ).toBe(1)
+      // /api/v1 carries them on the page: one query (per 80 items).
+      expect(await counted(timeline)).toBe(1)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('puts them on Game Detail’s items too, only that Game’s', async () => {

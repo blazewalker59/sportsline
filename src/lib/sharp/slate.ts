@@ -42,6 +42,7 @@ import { reportError } from '@/lib/ops/errors'
 import { vapidKeys } from '@/lib/push/deliver'
 import { sendPush } from '@/lib/push/webpush'
 import { zonedParts } from '@/lib/time/format'
+import { pluralize } from '@/lib/plural'
 
 /** The slate goes out at this hour, Eastern. */
 export const PUBLISH_HOUR_ET = 10
@@ -241,7 +242,7 @@ async function announce(env: CloudflareEnv, rows: ReadonlyArray<PickRow>) {
   // Each Viewer sees the price as they choose (cents or multiplier).
   const message = (display: PriceDisplay) =>
     JSON.stringify({
-      title: `SHARP PICKS · ${rows.filter((r) => r.kind === 'single').length} picks${rows.some((r) => r.kind === 'combo') ? ' + combo' : ''}`,
+      title: `SHARP PICKS · ${pluralize(rows.filter((r) => r.kind === 'single').length, 'pick')}${rows.some((r) => r.kind === 'combo') ? ' + combo' : ''}`,
       body: `#1 ${top.title} (${top.gameLabel}) · ${(top.edge * 100).toFixed(1)} pts edge at ${formatPrice(top.price, display)}${strong > 0 ? ` · ${strong} strong` : ''}`,
       url: '/predictions',
       tag: 'sharp-picks',

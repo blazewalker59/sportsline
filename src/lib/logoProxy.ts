@@ -41,6 +41,39 @@ function matches(ifNoneMatch: string | null, etag: string): boolean {
     .some((tag) => tag.trim() === '*' || bare(tag) === bare(etag))
 }
 
+const MAX_REDIRECTS = 3
+
+function allowed(url: URL): boolean {
+  return url.protocol === 'https:' && ALLOWED_HOSTS.has(url.hostname)
+}
+
+/**
+ * Fetch an allowed URL, following a redirect only to another allowed one
+ * (each hop checked, at most MAX_REDIRECTS), so an upstream redirect can't
+ * make this a proxy for any other host. Null when a redirect leads off the
+ * list or goes on too long.
+ */
+async function fetchAllowed(target: URL): Promise<Response | null> {
+  let url = target
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const response = await fetch(url.toString(), {
+      redirect: 'manual',
+      cf: { cacheTtl: MAX_AGE, cacheEverything: true },
+    } as RequestInit)
+    const location = response.headers.get('location')
+    if (response.status < 300 || response.status > 399 || !location)
+      return response
+    await response.body?.cancel()
+    try {
+      url = new URL(location, url)
+    } catch {
+      return null
+    }
+    if (!allowed(url)) return null
+  }
+  return null
+}
+
 export async function serveLogo(
   url: URL,
   request?: Request,
@@ -51,12 +84,11 @@ export async function serveLogo(
   } catch {
     return new Response('Bad logo URL', { status: 400 })
   }
-  if (target.protocol !== 'https:' || !ALLOWED_HOSTS.has(target.hostname)) {
+  if (!allowed(target)) {
     return new Response('Logo host not allowed', { status: 403 })
   }
-  const upstream = await fetch(target.toString(), {
-    cf: { cacheTtl: MAX_AGE, cacheEverything: true },
-  } as RequestInit)
+  const upstream = await fetchAllowed(target)
+  if (!upstream) return new Response('Logo unavailable', { status: 502 })
   const type = upstream.headers.get('content-type') ?? ''
   if (!upstream.ok || !type.startsWith('image/')) {
     return new Response('Logo unavailable', { status: 502 })

@@ -185,8 +185,8 @@ describe.skipIf(!isBun)('syncLeague', () => {
     expect(state.batches).toEqual([2])
     const rows = await db.select().from(games).orderBy(games.startsAt)
     expect(rows.map((r) => [r.startsAt, r.updatedAt])).toEqual([
-      ['2026-10-02T17:00:00.000Z', now.toISOString()],
-      ['2026-10-02T18:00:00.000Z', later.toISOString()],
+      ['2026-10-02T17:00:00Z', now.toISOString()],
+      ['2026-10-02T18:00:00Z', later.toISOString()],
     ])
     const logos = (await db.select().from(teams)).map((t) => t.logoUrl)
     expect(logos).toContain('https://logos/new.png')
@@ -290,9 +290,32 @@ describe.skipIf(!isBun)('syncLeague', () => {
     )
     await sync()
     const rows = await db.select().from(games)
-    expect(rows.every((r) => r.startsAt === '2026-10-02T18:00:00.000Z')).toBe(
-      true,
-    )
+    expect(rows.every((r) => r.startsAt === '2026-10-02T18:00:00Z')).toBe(true)
+  })
+
+  it('stores every start time in one form, and leaves an equal one alone', async () => {
+    state.scheduled = [
+      game(1, { startsAt: '2026-10-02T18:00Z' }),
+      game(2, { startsAt: '2026-10-02T18:00:30.250Z' }),
+      game(3, { startsAt: '2026-10-02T14:00:00-04:00' }),
+    ]
+    await sync()
+    const starts = async () =>
+      (await db.select().from(games)).map((r) => r.startsAt).sort()
+    expect(await starts()).toEqual([
+      '2026-10-02T18:00:00Z',
+      '2026-10-02T18:00:00Z',
+      '2026-10-02T18:00:30Z',
+    ])
+    // The same times in another Source form: nothing to write.
+    state.scheduled = [
+      game(1, { startsAt: '2026-10-02T18:00:00.000Z' }),
+      game(2, { startsAt: '2026-10-02T18:00:30Z' }),
+      game(3, { startsAt: '2026-10-02T18:00Z' }),
+    ]
+    state.batches = []
+    await sync()
+    expect(state.batches).toEqual([])
   })
 
   it('reports a LiveGame that fails to wake by its Game, and wakes the rest', async () => {

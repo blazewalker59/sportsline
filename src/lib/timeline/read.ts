@@ -28,6 +28,7 @@ import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 import { inChunks } from '@/lib/kalshi/inChunks'
 import { withItemsReactions } from '@/lib/reactions/read'
+import { compareStarts } from '@/lib/time/instant'
 
 const PAGE_SIZE = 100
 export const SPORTS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -53,10 +54,16 @@ export const gamesInput = z.object({ sportsDay: SPORTS_DAY.optional() })
 
 export type TimelinePage = z.output<typeof timelinePageSchema>
 
-/** One page of a Sports Day's Timeline for a Scope, newest first. */
+/**
+ * One page of a Sports Day's Timeline for a Scope, newest first. `withReactions` puts each item's tally on it, for
+ * `/api/v1` clients; the web leaves it off, since it reads a whole Sports
+ * Day's tallies at once (and polls them) through `getReactions`, so tallies
+ * on the page would cost a query per 80 items that nothing reads.
+ */
 export async function readTimeline(
   { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
   data: z.output<typeof timelineInput>,
+  { withReactions = false }: { withReactions?: boolean } = {},
 ): Promise<TimelinePage> {
   const sportsDay = data.sportsDay ?? sportsDayOf(new Date())
   const scope = parseTimelineScope(data.scope)!
@@ -93,12 +100,13 @@ export async function readTimeline(
     .limit(PAGE_SIZE + 1)
 
   const page = rows.slice(0, PAGE_SIZE)
-  return withItemsReactions(db, viewer.id, {
+  const result: TimelinePage = {
     ...read,
     items: withItemStakes(page.map(toItem), stakes),
     nextBefore:
       rows.length > PAGE_SIZE ? (page.at(-1)?.item.occurredAt ?? null) : null,
-  })
+  }
+  return withReactions ? withItemsReactions(db, viewer.id, result) : result
 }
 
 /** Items with their Teams (colors, and their Game's ranks): add a where. */
@@ -202,8 +210,11 @@ export async function readDayGames(
     .innerJoin(away, eq(away.id, games.awayTeamId))
     .innerJoin(home, eq(home.id, games.homeTeamId))
     .where(eq(games.sportsDay, sportsDay))
-    .orderBy(games.startsAt)
-  return rows.map((r) => toGameSummary(r.game, r.away, r.home))
+    .orderBy(games.startsAt, games.id)
+  // By time, not text: older rows may store a start in another form.
+  return rows
+    .map((r) => toGameSummary(r.game, r.away, r.home))
+    .sort((a, b) => compareStarts(a.startsAt, b.startsAt))
 }
 
 function withColors(t: {

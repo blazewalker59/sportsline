@@ -16,6 +16,7 @@ import { teamColors } from '@/lib/brand/teamColors'
 import { games, players, sourceIds, teams } from '@/lib/db/schema'
 import { sourceFor } from '@/lib/sources'
 import { reportError } from '@/lib/ops/errors'
+import { canonicalStart, compareStarts } from '@/lib/time/instant'
 
 export type TeamPage = z.output<typeof teamPageSchema>
 export type TeamGame = TeamPage['games'][number]
@@ -118,7 +119,7 @@ export async function readTeamPage(
       scheduleError = true
     }
   }
-  schedule.sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  schedule.sort((a, b) => compareStarts(a.startsAt, b.startsAt))
 
   const sideOf = (g: ScheduledGame): boolean =>
     g.home.sourceId === source?.sourceId
@@ -143,7 +144,7 @@ export async function readTeamPage(
       sourceGameId: g.sourceGameId,
       gameId: gameIds.get(g.sourceGameId) ?? null,
       sportsDay: g.sportsDay,
-      startsAt: g.startsAt,
+      startsAt: canonicalStart(g.startsAt),
       status: g.status,
       home,
       opponent: {

@@ -41,7 +41,24 @@ export const DELETE_ITEMS = `delete from timeline_items where id in (${TRIMMABLE
  */
 export const CHANGES_RETENTION_HOURS = 48
 
-/** Drop change-log rows past CHANGES_RETENTION_HOURS; returns how many. */
+/** Change-log rows per delete, and deletes per run (hourly: see Scheduler). */
+const CHANGES_BATCH = 1000
+const CHANGES_MAX_BATCHES = 50
+
+/**
+ * One batch of change-log rows past the cutoff, oldest first, found through
+ * timeline_changes_changed_at_idx.
+ */
+export const DELETE_CHANGES = `delete from timeline_changes where seq in (
+  select seq from timeline_changes
+  where changed_at < ?1
+  order by changed_at
+  limit ${CHANGES_BATCH})`
+
+/**
+ * Drop change-log rows past CHANGES_RETENTION_HOURS, a bounded number of
+ * batches per run (a backlog clears over the next runs); returns how many.
+ */
 export async function pruneTimelineChanges(
   env: Pick<CloudflareEnv, 'DB'>,
   now: Date,
@@ -49,12 +66,14 @@ export async function pruneTimelineChanges(
   const cutoff = new Date(
     now.getTime() - CHANGES_RETENTION_HOURS * 3_600_000,
   ).toISOString()
-  const result = await env.DB.prepare(
-    'delete from timeline_changes where changed_at < ?1',
-  )
-    .bind(cutoff)
-    .run()
-  return result.meta.changes
+  let total = 0
+  for (let i = 0; i < CHANGES_MAX_BATCHES; i++) {
+    const result = await env.DB.prepare(DELETE_CHANGES).bind(cutoff).run()
+    const deleted = result.meta.changes
+    total += deleted
+    if (deleted < CHANGES_BATCH) break
+  }
+  return total
 }
 
 /** Trim Routine Plays past the cutoff; returns how many were deleted. */

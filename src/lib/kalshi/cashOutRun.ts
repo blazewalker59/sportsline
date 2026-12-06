@@ -58,6 +58,7 @@ import { fillStatus, tradeAccount, tradeKeyRow } from '@/lib/agents/trading'
 import { fillsOf, findOrder } from '@/lib/agents/reconcile'
 import { reportError } from '@/lib/ops/errors'
 import { PriceConflict, TryAgain, UserError } from '@/lib/userError'
+import { pluralize } from '@/lib/plural'
 
 type Env = Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>
 type CashOutRow = typeof cashOuts.$inferSelect
@@ -295,7 +296,9 @@ export async function sellSingle(
   const p = await openPrediction(db, viewerId, input.predictionId)
   if (p.kind !== 'single') throw new UserError('A Combo cashes out by quote.')
   if (!validCount(input.count, p.contracts)) {
-    throw new UserError(`You can sell up to ${p.contracts} contracts.`)
+    throw new UserError(
+      `You can sell up to ${pluralize(p.contracts, 'contract')}.`,
+    )
   }
   const account = await trader(env, db, viewerId)
   // The price moved more than the allowance since it was shown: show it again.
@@ -310,7 +313,7 @@ export async function sellSingle(
   if (cents === null) throw new UserError('No one’s buying this right now.')
   if (input.floorCents !== undefined && cents < input.floorCents) {
     throw new PriceConflict(
-      'The price has moved. Look again before you cash out.',
+      'The price moved before it sold. Nothing was sold.',
       'price_moved',
     )
   }
@@ -321,7 +324,7 @@ export async function sellSingle(
     input.limitCents < cents - MAX_ALLOWANCE_CENTS
   ) {
     throw new PriceConflict(
-      'The price has moved. Look again before you cash out.',
+      'The price moved before it sold. Nothing was sold.',
       'price_moved',
     )
   }
@@ -443,7 +446,7 @@ export async function requestQuote(
   if (!validCount(input.count, held)) {
     throw new UserError(
       held > 0
-        ? `You can sell up to ${held} contracts.`
+        ? `You can sell up to ${pluralize(held, 'contract')}.`
         : 'Kalshi shows no position here to sell.',
     )
   }

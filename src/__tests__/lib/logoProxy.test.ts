@@ -109,6 +109,46 @@ describe('serveLogo', () => {
     expect(await changed.text()).toBe('PNG')
   })
 
+  it('follows a redirect only to an allowed host', async () => {
+    const hops = (locations: Array<string>) => {
+      const fetch = vi.fn((_url: string, _init?: RequestInit) => {
+        const location = locations.shift()
+        return Promise.resolve(
+          location
+            ? new Response(null, { status: 302, headers: { location } })
+            : new Response('PNG', { headers: { 'content-type': 'image/png' } }),
+        )
+      })
+      vi.stubGlobal('fetch', fetch)
+      return fetch
+    }
+
+    // Off the list (or off https): refused, never fetched.
+    for (const away of [
+      'https://evil.example/x.png',
+      'http://a.espncdn.com/i/kc.png',
+    ]) {
+      const fetch = hops([away])
+      expect((await serveLogo(logoUrl(KC))).status, away).toBe(502)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(fetch.mock.calls[0]![1]).toMatchObject({ redirect: 'manual' })
+    }
+
+    // Within the list, relative or not: followed.
+    const fetch = hops(['/i/teamlogos/nfl/500/kc.png'])
+    const res = await serveLogo(logoUrl(KC))
+    expect(res.status).toBe(200)
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      KC,
+      'https://a.espncdn.com/i/teamlogos/nfl/500/kc.png',
+    ])
+
+    // A loop gives up.
+    const loop = hops(Array.from({ length: 10 }, () => KC))
+    expect((await serveLogo(logoUrl(KC))).status).toBe(502)
+    expect(loop).toHaveBeenCalledTimes(4)
+  })
+
   it('says 502 when the upstream has no image', async () => {
     upstream({ 'content-type': 'text/html' }, 404)
     expect((await serveLogo(logoUrl(KC))).status).toBe(502)

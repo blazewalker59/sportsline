@@ -17,6 +17,7 @@ import type {
 import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
 import type { FantasyStarters } from '@/lib/model/scope'
 import type { PredictionView } from '@/lib/kalshi/read'
+import { compareStarts } from '@/lib/time/instant'
 
 export type FantasySide = z.output<typeof fantasySideSchema>
 
@@ -190,7 +191,7 @@ export function boardOrder(
       (a, b) =>
         rank(a.g) - rank(b.g) ||
         Number(staked(b.g)) - Number(staked(a.g)) ||
-        (rank(a.g) === 1 ? a.g.startsAt.localeCompare(b.g.startsAt) : 0) ||
+        (rank(a.g) === 1 ? compareStarts(a.g.startsAt, b.g.startsAt) : 0) ||
         a.i - b.i,
     )
     .map((x) => x.g)

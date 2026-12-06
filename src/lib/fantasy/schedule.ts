@@ -22,6 +22,7 @@ import { toGameSummary } from '@/lib/live/rows'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { LEAGUES } from '@/lib/model/types'
 import { sourceFor } from '@/lib/sources'
+import { compareStarts } from '@/lib/time/instant'
 
 /** Days of the window: football's NFL week, else today and a few ahead. */
 export function matchupWindow(
@@ -77,7 +78,7 @@ export function pickGame(
 ): GameSummary | undefined {
   return (
     candidates.find((g) => g.status === 'live' || g.status === 'delayed') ??
-    [...candidates].sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0]
+    [...candidates].sort((a, b) => compareStarts(a.startsAt, b.startsAt))[0]
   )
 }
 

@@ -351,7 +351,14 @@ describe.skipIf(!isBun)('/api/v1', () => {
         ),
         env,
       )
-      expect(await native.json()).toEqual(web.result)
+      // The same page; only /api/v1 carries each item's Reactions (the
+      // web reads a Sports Day's tallies once, through getReactions).
+      const page = timelinePageSchema.parse(await native.json())
+      expect(page.items.every((i) => i.reactions)).toBe(true)
+      expect({
+        ...page,
+        items: page.items.map(({ reactions: _reactions, ...item }) => item),
+      }).toEqual(web.result)
     })
 
     it('lists a day’s Games and opens one', async () => {
@@ -367,6 +374,39 @@ describe.skipIf(!isBun)('/api/v1', () => {
       const detail = gameDetailSchema.parse(await res.json())
       expect(detail.game.awayTeam.name).toBe('A')
       expect(detail.items.map((i) => i.id)).toEqual(['it_1', 'it_2'])
+    })
+
+    it('lists Games by start time, in one form, however they were stored', async () => {
+      const day = '2026-10-20'
+      // As text, '…18:00:15.000Z' < '…18:00:30Z' < '…18:00Z'.
+      const { games: table } = await import('@/lib/db/schema')
+      const row = (id: string, startsAt: string) => ({
+        id,
+        league: 'nfl' as const,
+        sportsDay: day,
+        startsAt,
+        status: 'scheduled' as const,
+        awayTeamId: 'tm_a',
+        homeTeamId: 'tm_b',
+        updatedAt: '',
+      })
+      await (state.db as AppDb)
+        .insert(table)
+        .values([
+          row('gm_x', `${day}T18:00:30Z`),
+          row('gm_y', `${day}T18:00Z`),
+          row('gm_z', `${day}T18:00:15.000Z`),
+        ])
+      const games = gamesSchema.parse(
+        await (
+          await serveApiV1(get(`/api/v1/games?sportsDay=${day}`, bearer()), env)
+        ).json(),
+      )
+      expect(games.map((g) => [g.id, g.startsAt])).toEqual([
+        ['gm_y', `${day}T18:00:00Z`],
+        ['gm_z', `${day}T18:00:15Z`],
+        ['gm_x', `${day}T18:00:30Z`],
+      ])
     })
   })
 

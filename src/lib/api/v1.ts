@@ -199,6 +199,7 @@ const ROUTES: Array<Route> = [
         includeRoutine: flag(param(url, 'includeRoutine')),
         before: param(url, 'before'),
       }),
+      { withReactions: true },
     ),
   ),
   get(/^\/timeline\/scopes$/, ({ ctx }) => readScopeTabs(ctx)),

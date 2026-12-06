@@ -8,6 +8,7 @@ import type {
   TimelineEvent,
   TimelineItem,
 } from '@/lib/model/timeline'
+import { compareStarts } from '@/lib/time/instant'
 
 export interface TimelineState {
   sportsDay: string
@@ -85,7 +86,7 @@ export function orderedGames(state: TimelineState): Array<GameSummary> {
   return [...state.games.values()].sort(
     (a, b) =>
       (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) ||
-      a.startsAt.localeCompare(b.startsAt),
+      compareStarts(a.startsAt, b.startsAt),
   )
 }
 
