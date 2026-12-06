@@ -211,6 +211,77 @@ describe('coverScope (the server’s Scopes)', () => {
     })
   }
 
+  it('narrows to one Prediction: its Player Legs’ Players, the others’ Games', () => {
+    const basis = {
+      ...nobody,
+      kalshiLinked: true,
+      prediction: {
+        legs: [
+          { playerId: 'pl_a', game: { id: 'gm_1' } },
+          { playerId: null, game: { id: 'gm_2' } },
+          { playerId: 'pl_a', game: { id: 'gm_1' } },
+          { playerId: null, game: null },
+        ],
+      },
+    }
+    expect(coverScope('prediction:p1', basis)).toEqual({
+      follows: [
+        { kind: 'player', playerId: 'pl_a' },
+        { kind: 'game', gameId: 'gm_2' },
+      ],
+      setup: null,
+    })
+    expect(coverScope('prediction:p1', { ...basis, prediction: null })).toEqual(
+      { follows: [], setup: null },
+    )
+    expect(
+      coverScope('prediction:p1', { ...basis, kalshiLinked: false }),
+    ).toEqual({ follows: [], setup: 'predictions' })
+  })
+
+  it('narrows to one Matchup: either side’s Starters', () => {
+    const lineup = (ids: Array<[string | null, boolean]>) =>
+      ids.map(([playerId, starts]) => ({ playerId, starter: starts }))
+    const league: FantasyStarters = {
+      enabled: true,
+      matchup: {
+        mine: {
+          lineup: lineup([
+            ['pl_a', true],
+            ['pl_bench', false],
+          ]),
+        },
+        opponent: {
+          lineup: lineup([
+            ['pl_b', true],
+            [null, true],
+            ['pl_a', true],
+          ]),
+        },
+      },
+    }
+    const basis = { ...nobody, fantasyLinked: true, matchup: league }
+    expect(param(coverScope('matchup:fl_1', basis).follows)).toBe(
+      'player:pl_a,player:pl_b',
+    )
+    // No Starter matched yet: an id that covers nothing, not every play.
+    const empty = {
+      ...league,
+      matchup: { mine: { lineup: [] }, opponent: null },
+    }
+    expect(
+      coverScope('matchup:fl_1', { ...basis, matchup: empty }).follows,
+    ).toEqual([{ kind: 'player', playerId: 'pl_none' }])
+    expect(coverScope('matchup:fl_1', { ...basis, matchup: null })).toEqual({
+      follows: [],
+      setup: null,
+    })
+    // Its league needn't have its Matchup in for the Scope to be set up.
+    expect(
+      coverScope('matchup:fl_1', { ...basis, fantasyLinked: false }).setup,
+    ).toBe('fantasy')
+  })
+
   it('covers one Game as a Game Follow', () => {
     expect(coverScope('game:gm_1', nobody)).toEqual({
       follows: [{ kind: 'game', gameId: 'gm_1' }],
@@ -261,13 +332,26 @@ describe('the API’s scope parameter', () => {
     ['league:nfl', 'nfl'],
     ['league:cfb', 'cfb'],
     ['game:gm_abc123', 'game:gm_abc123'],
+    [
+      'prediction:u1~KXNFLGAME-26OCT17KCBUF-KC',
+      'prediction:u1~KXNFLGAME-26OCT17KCBUF-KC',
+    ],
+    ['matchup:fl_1', 'matchup:fl_1'],
   ])('reads %s', (value, scope) => {
     expect(parseTimelineScope(value)).toBe(scope)
     expect(timelineScopeParam(parseTimelineScope(value)!)).toBe(value)
   })
 
-  it.each(['nfl', 'league:xfl', 'game:', 'game:x y', 'everything', ''])(
-    'refuses %j',
-    (value) => expect(parseTimelineScope(value)).toBeUndefined(),
-  )
+  it.each([
+    'nfl',
+    'league:xfl',
+    'game:',
+    'game:x y',
+    'prediction:',
+    'prediction:a,b',
+    'matchup:a b',
+    `matchup:${'x'.repeat(201)}`,
+    'everything',
+    '',
+  ])('refuses %j', (value) => expect(parseTimelineScope(value)).toBeUndefined())
 })

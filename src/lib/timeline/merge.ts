@@ -103,6 +103,19 @@ export function readMarkerIndex(
   return index > 0 ? index : null
 }
 
+/**
+ * An upsert of an item already held: `/live` carries no Viewer's Stakes,
+ * so what the server said the item did for them stays.
+ */
+export function keepStakes(
+  held: TimelineItem,
+  incoming: TimelineItem,
+): TimelineItem {
+  return incoming.stakes === undefined && held.stakes !== undefined
+    ? { ...incoming, stakes: held.stakes }
+    : incoming
+}
+
 /** Apply live events to cached Timeline pages (newest page first). */
 export function applyEventsToPages<
   TPage extends { items: Array<TimelineItem> },
@@ -119,7 +132,7 @@ export function applyEventsToPages<
         items: p.items.map((i) => {
           if (i.id !== event.item.id) return i
           replaced = true
-          return event.item
+          return keepStakes(i, event.item)
         }),
       }))
       if (!replaced && next.length > 0) next[0].items.unshift(event.item)

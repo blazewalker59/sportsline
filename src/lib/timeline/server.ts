@@ -15,6 +15,8 @@ import {
   timelineInput,
 } from './read'
 import { readTimelineChanges, timelineChangesInput } from './changes'
+import { readTimelineStakes, timelineStakesInput } from './stakesRead'
+import type { TimelineStakes } from './stakesRead'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { TimelinePage } from './read'
 import type { TimelineChanges } from './changes'
@@ -28,6 +30,7 @@ import { reportError } from '@/lib/ops/errors'
 
 export type { TimelinePage } from './read'
 export type { TimelineChanges } from './changes'
+export type { TimelineStakes } from './stakesRead'
 
 // The reads themselves live in ./read, shared with /api/v1 (docs/adr/0013).
 export const getTimeline = createServerFn({ method: 'GET' })
@@ -50,8 +53,18 @@ export const getTimelineChanges = createServerFn({ method: 'GET' })
 export const getGames = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator((data: z.input<typeof gamesInput>) => gamesInput.parse(data))
-  .handler(({ data, context: { db } }): Promise<Array<GameSummary>> =>
-    readGames({ db }, data),
+  .handler(({ data, context: { db, viewer } }): Promise<Array<GameSummary>> =>
+    readGames({ db, viewer }, data),
+  )
+
+/** What these items did for the Viewer: `/live` upserts carry no Stakes. */
+export const getTimelineStakes = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .validator((data: z.input<typeof timelineStakesInput>) =>
+    timelineStakesInput.parse(data),
+  )
+  .handler(({ data, context: { db, viewer } }): Promise<TimelineStakes> =>
+    readTimelineStakes({ db, viewer }, data),
   )
 
 /**

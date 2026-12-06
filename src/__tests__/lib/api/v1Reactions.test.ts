@@ -129,9 +129,7 @@ describe.skipIf(!isBun)('Reactions over /api/v1', () => {
     )
   const timeline = async () =>
     timelinePageSchema.parse(
-      await get(
-        `/timeline?sportsDay=${DAY}&follows=league:nfl&includeRoutine=1`,
-      ),
+      await get(`/timeline?sportsDay=${DAY}&scope=league:nfl&includeRoutine=1`),
     )
 
   beforeAll(async () => {
@@ -194,7 +192,7 @@ describe.skipIf(!isBun)('Reactions over /api/v1', () => {
     // And the web's own Timeline page is the same, Reactions and all.
     const web = await asWeb(
       (await provider('timeline')).getTimeline_createServerFn_handler,
-      { sportsDay: DAY, follows: 'league:nfl', includeRoutine: true },
+      { sportsDay: DAY, scope: 'league:nfl', includeRoutine: true },
     )
     expect(page).toEqual(web)
   })

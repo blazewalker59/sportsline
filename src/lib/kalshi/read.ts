@@ -39,10 +39,15 @@ export type PredictionView = z.output<typeof predictionViewSchema>
 const HISTORY_MS = 24 * 3_600_000
 const SETTLED_SHOWN = 100
 
-export async function readPredictions({
-  db,
-  viewer,
-}: Pick<ViewerContext, 'db' | 'viewer'>): Promise<Array<PredictionView>> {
+/**
+ * The Viewer's Predictions, open first then the latest settled. `openOnly`
+ * (the Timeline's Stakes): just the open ones, without their chance's
+ * history.
+ */
+export async function readPredictions(
+  { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
+  { openOnly = false }: { openOnly?: boolean } = {},
+): Promise<Array<PredictionView>> {
   const viewerId = viewer.id
   const [open, settled] = await Promise.all([
     db
@@ -52,17 +57,19 @@ export async function readPredictions({
         and(eq(predictions.viewerId, viewerId), eq(predictions.status, 'open')),
       )
       .orderBy(desc(predictions.openedAt)),
-    db
-      .select()
-      .from(predictions)
-      .where(
-        and(
-          eq(predictions.viewerId, viewerId),
-          inArray(predictions.status, ['settled', 'closed']),
-        ),
-      )
-      .orderBy(desc(predictions.settledAt), desc(predictions.updatedAt))
-      .limit(SETTLED_SHOWN),
+    openOnly
+      ? []
+      : db
+          .select()
+          .from(predictions)
+          .where(
+            and(
+              eq(predictions.viewerId, viewerId),
+              inArray(predictions.status, ['settled', 'closed']),
+            ),
+          )
+          .orderBy(desc(predictions.settledAt), desc(predictions.updatedAt))
+          .limit(SETTLED_SHOWN),
   ])
   const all = [...open, ...settled]
   if (all.length === 0) return []
@@ -106,22 +113,20 @@ export async function readPredictions({
         .innerJoin(home, eq(home.id, games.homeTeamId))
         .where(inArray(games.id, part)),
     ),
-    inChunks(
-      open.map((p) => p.marketTicker),
-      (part) =>
-        db
-          .select()
-          .from(kalshiPrices)
-          .where(
-            and(
-              inArray(kalshiPrices.ticker, part),
-              gte(
-                kalshiPrices.at,
-                new Date(Date.now() - HISTORY_MS).toISOString().slice(0, 16),
-              ),
+    inChunks(openOnly ? [] : open.map((p) => p.marketTicker), (part) =>
+      db
+        .select()
+        .from(kalshiPrices)
+        .where(
+          and(
+            inArray(kalshiPrices.ticker, part),
+            gte(
+              kalshiPrices.at,
+              new Date(Date.now() - HISTORY_MS).toISOString().slice(0, 16),
             ),
-          )
-          .orderBy(kalshiPrices.at),
+          ),
+        )
+        .orderBy(kalshiPrices.at),
     ),
   ])
   const marketBy = new Map(marketRows.map((m) => [m.ticker, m]))

@@ -1,20 +1,20 @@
 /**
- * The Timeline's Scope and what it covers: the Viewer's Follows, their open
- * Predictions and Fantasy Matchups, the one selected (if any), and the
- * Follows the feed is read with. Selecting a Prediction or Matchup is a
- * navigation, so it lives in the URL like the Scope.
+ * The Timeline's Scope and what it reads: the Viewer's Follows, their open
+ * Predictions and Fantasy Matchups (for the board's cards), the one
+ * selected (if any), and the Scope the feed is read with, which the server
+ * turns into Follows, setup and Stakes (docs/adr/0013). Selecting a
+ * Prediction or Matchup is a navigation, so it lives in the URL like the
+ * Scope.
  */
 
 import { useNavigate } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo } from 'react'
-import {
-  matchupFollows,
-  predictionFollows,
-  readStoredScope,
-  storeScope,
-} from './timelineScope'
-import type { Scope, ScopeSetup } from '@/lib/model/scope'
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { readStoredScope, storeScope } from './timelineScope'
+import type { Scope, TimelineScope } from '@/lib/model/scope'
 import type { TimelineSource } from '@/lib/timeline/queries'
+import type { FantasyLeagueView } from '@/lib/fantasy/server'
+import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import { useDeviceValue } from '@/lib/useDeviceValue'
 import { useFantasy, useFantasyConnected } from '@/lib/fantasy/useFantasy'
 import {
@@ -36,7 +36,62 @@ import {
 } from '@/lib/model/leagues'
 import { useViewer } from '@/lib/viewer/useViewer'
 
+/** Every Sports Day's Games (gamesKey's prefix). */
+const GAMES_KEY = ['games'] as const
+
 export type { ScopeSetup } from '@/lib/model/scope'
+
+/**
+ * What the Timeline's Stakes depend on, without the Legs' counts: whose
+ * Starters, and the Legs on Players and Games.
+ */
+function stakesKey(
+  leagues: ReadonlyArray<FantasyLeagueView>,
+  open: ReadonlyArray<PredictionView>,
+): string {
+  const starters = leagues.flatMap((l) =>
+    [
+      ...(l.matchup?.mine.lineup ?? []).map((p) => ['mine', p] as const),
+      ...(l.matchup?.opponent?.lineup ?? []).map(
+        (p) => ['opponent', p] as const,
+      ),
+    ]
+      .filter(([, p]) => p.starter)
+      .map(([side, p]) => [side, p.playerId ?? null, p.teamId ?? null]),
+  )
+  const legs = open.flatMap((p) =>
+    p.legs.map((l) => [p.id, l.playerId, l.game?.id ?? null, l.status]),
+  )
+  return JSON.stringify([starters, legs])
+}
+
+/**
+ * The server tags plays and Games with the Viewer's Stakes as it reads
+ * them. When those change here (a Starter swapped in, a Prediction opened,
+ * a Leg decided), the day's pages and Games are read again, so the tags
+ * follow; a Leg's count moving alone doesn't.
+ */
+function useStakesRefresh(
+  leagues: ReadonlyArray<FantasyLeagueView>,
+  open: ReadonlyArray<PredictionView>,
+  /** Both lists are in (until then there's nothing to compare). */
+  ready: boolean,
+): void {
+  const queryClient = useQueryClient()
+  const key = useMemo(
+    () => (ready ? stakesKey(leagues, open) : null),
+    [leagues, open, ready],
+  )
+  const last = useRef<string | null>(null)
+  useEffect(() => {
+    if (key === null) return
+    const before = last.current
+    last.current = key
+    if (before === null || before === key) return
+    void queryClient.invalidateQueries({ queryKey: ['timeline'] })
+    void queryClient.invalidateQueries({ queryKey: GAMES_KEY })
+  }, [key, queryClient])
+}
 
 export function useTimelineScope({
   requestedScope,
@@ -96,23 +151,6 @@ export function useTimelineScope({
     predictionId,
     matchupId,
   })
-  // A Scope with nothing behind it yet: the Timeline offers to set it up
-  // (its nav tab is always there) instead of an empty or borrowed feed.
-  const setup: ScopeSetup | null =
-    scope === 'following' && viewerFollows.length === 0
-      ? 'following'
-      : scope === 'predictions' && !kalshi.data && !kalshi.isPending
-        ? 'predictions'
-        : scope === 'fantasy' &&
-            !fantasyConnection.connected &&
-            !fantasyConnection.pending
-          ? 'fantasy'
-          : scope === 'fantasy' &&
-              !matchupId &&
-              fantasy.isSuccess &&
-              fantasyLeagues.length === 0
-            ? 'fantasy-matchups'
-            : null
   // The Viewer's row in their order, hidden items left out; All covers
   // the visible Leagues.
   const settings = data?.leagues ?? DEFAULT_LEAGUE_SETTINGS
@@ -125,41 +163,55 @@ export function useTimelineScope({
     () => optInsOf(openPredictions, followed ?? []),
     [openPredictions, followed],
   )
-  // What the feed reads: nothing until the Scope is set up (Following
-  // would otherwise borrow All's Follows); one selected Prediction's or
-  // Matchup's own Follows; otherwise the Scope itself, which the server
-  // turns into Follows from what it knows of the Viewer (coverScope). Its
-  // cache key is what those Follows depend on, so the page is read again
-  // when one of them changes here (a Follow, a Prediction, a Starter).
-  const source = useMemo(
-    (): TimelineSource =>
-      setup
-        ? { follows: [] }
-        : selectedPrediction
-          ? { follows: predictionFollows(selectedPrediction) }
-          : selectedMatchup
-            ? { follows: matchupFollows(selectedMatchup) }
-            : {
-                scope,
-                basis: scopeBasisKey(scope, {
-                  viewerFollows,
-                  leagues,
-                  predictionGames,
-                  fantasyPlayers,
-                  optIns,
-                }),
-              },
-    [
-      setup,
-      selectedPrediction,
-      selectedMatchup,
-      scope,
-      viewerFollows,
-      leagues,
-      predictionGames,
-      fantasyPlayers,
-      optIns,
-    ],
+  // What the feed reads: the Scope, or the one Prediction or Matchup it is
+  // narrowed to, which the server turns into Follows from what it knows
+  // of the Viewer (coverScope), with what an empty one still needs
+  // (`setup`, on the page). The cache key is what those Follows depend on,
+  // so the page is read again when one of them changes here (a Follow, a
+  // Prediction, a Starter).
+  const source = useMemo((): TimelineSource => {
+    const read: TimelineScope = predictionId
+      ? `prediction:${predictionId}`
+      : matchupId
+        ? `matchup:${matchupId}`
+        : scope
+    return {
+      scope: read,
+      basis: predictionId
+        ? '' // A Prediction's Legs don't change.
+        : matchupId
+          ? JSON.stringify(
+              selectedMatchup ? fantasyStartersOf([selectedMatchup]) : null,
+            )
+          : scopeBasisKey(scope, {
+              viewerFollows,
+              leagues,
+              predictionGames,
+              fantasyPlayers,
+              optIns,
+            }),
+    }
+  }, [
+    predictionId,
+    matchupId,
+    selectedMatchup,
+    scope,
+    viewerFollows,
+    leagues,
+    predictionGames,
+    fantasyPlayers,
+    optIns,
+  ])
+  // Stakes: what a page's tags were read from, once both lists are in.
+  const predictionsLoading =
+    kalshi.isPending || (Boolean(kalshi.data) && predictionList.isPending)
+  const fantasyLoading =
+    fantasyConnection.pending ||
+    (fantasyConnection.connected && fantasy.isPending)
+  useStakesRefresh(
+    fantasyLeagues,
+    openPredictions,
+    !predictionsLoading && !fantasyLoading,
   )
   const navigate = useNavigate()
   /** Select a Prediction (narrowing the Timeline to it), or clear it. */
@@ -201,14 +253,10 @@ export function useTimelineScope({
 
   return {
     scope,
-    setup,
     /** The Viewer's Predictions are still being read. */
-    predictionsLoading:
-      kalshi.isPending || (Boolean(kalshi.data) && predictionList.isPending),
+    predictionsLoading,
     /** Their Fantasy leagues are still being read. */
-    fantasyLoading:
-      fantasyConnection.pending ||
-      (fantasyConnection.connected && fantasy.isPending),
+    fantasyLoading,
     source,
     viewerFollows,
     rowItems,

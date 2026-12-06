@@ -15,10 +15,6 @@
           "type": "string",
           "maxLength": 220
         },
-        "follows": {
-          "type": "string",
-          "maxLength": 20000
-        },
         "includeRoutine": {
           "type": "boolean"
         },

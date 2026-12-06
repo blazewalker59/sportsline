@@ -15,12 +15,15 @@ import type { ViewerContext } from '@/lib/viewer/context'
 import type { ScopeBasis, ScopeSetup, TimelineScope } from '@/lib/model/scope'
 import type { Follow } from '@/lib/model/timeline'
 import type { League } from '@/lib/model/types'
+import type { FantasyLeagueView } from '@/lib/fantasy/read'
 import { games, predictionLegs, predictions } from '@/lib/db/schema'
 import {
   SCOPE_TABS,
   SCOPE_TAB_LABELS,
   coverScope,
   defaultScope,
+  matchupLeagues,
+  narrowedTo,
   scopeSetup,
 } from '@/lib/model/scope'
 import { LEAGUE_LABELS, visibleRowItems } from '@/lib/model/leagues'
@@ -72,6 +75,35 @@ export async function readOpenPredictionGames({
   return [...byPrediction.values()].map((legs) => ({ legs }))
 }
 
+/**
+ * One of the Viewer's Predictions (any status) as narrowing to it reads
+ * it: its Legs' Players and Games, in order. Null if they have none by
+ * that id.
+ */
+export async function readPredictionLegs(
+  { db, viewer }: Reader,
+  id: string,
+): Promise<NonNullable<ScopeBasis['prediction']> | null> {
+  const rows = await db
+    .select({
+      predictionId: predictions.id,
+      playerId: predictionLegs.playerId,
+      gameId: predictionLegs.gameId,
+    })
+    .from(predictions)
+    .leftJoin(predictionLegs, eq(predictionLegs.predictionId, predictions.id))
+    .where(and(eq(predictions.viewerId, viewer.id), eq(predictions.id, id)))
+    .orderBy(predictionLegs.position)
+  if (rows.length === 0) return null
+  // No Legs at all reads as one row of nulls, which covers nothing either.
+  return {
+    legs: rows.map((r) => ({
+      playerId: r.playerId,
+      game: r.gameId ? { id: r.gameId } : null,
+    })),
+  }
+}
+
 /** Is any Fantasy provider linked (ESPN or Sleeper)? */
 async function fantasyLinked(reader: Reader): Promise<boolean> {
   const [espn, sleeper] = await Promise.all([
@@ -94,22 +126,33 @@ export async function readScopeBasis(
 ): Promise<ScopeBasis> {
   const { db, viewer } = reader
   const college = isCollege(scope as League)
+  const narrowed = narrowedTo(scope)
   const needs = {
     followed: scope === 'all' || scope === 'following' || college,
     leagues: scope === 'all' || scope === 'following',
     predictions: scope === 'all' || scope === 'predictions' || college,
-    kalshi: scope === 'predictions',
-    fantasy: scope === 'fantasy',
+    kalshi: scope === 'predictions' || narrowed?.kind === 'prediction',
+    fantasy: scope === 'fantasy' || narrowed?.kind === 'matchup',
   }
-  const [followed, leagues, openPredictions, kalshi, fantasyLeagues, linked] =
-    await Promise.all([
-      needs.followed ? followEntries(db, viewer.id) : none<never>(),
-      needs.leagues ? readLeagueSettings(db, viewer.id) : null,
-      needs.predictions ? readOpenPredictionGames(reader) : none<never>(),
-      needs.kalshi ? readKalshiConnection(reader) : null,
-      needs.fantasy ? readFantasyLeagues(reader) : none<never>(),
-      needs.fantasy ? fantasyLinked(reader) : false,
-    ])
+  const [
+    followed,
+    leagues,
+    openPredictions,
+    kalshi,
+    fantasyLeagues,
+    linked,
+    prediction,
+  ] = await Promise.all([
+    needs.followed ? followEntries(db, viewer.id) : none<never>(),
+    needs.leagues ? readLeagueSettings(db, viewer.id) : null,
+    needs.predictions ? readOpenPredictionGames(reader) : none<never>(),
+    needs.kalshi ? readKalshiConnection(reader) : null,
+    needs.fantasy ? readFantasyLeagues(reader) : none<never>(),
+    needs.fantasy ? fantasyLinked(reader) : false,
+    narrowed?.kind === 'prediction'
+      ? readPredictionLegs(reader, narrowed.id)
+      : null,
+  ])
   return {
     followed,
     leagues: leagues ?? { order: [], hidden: [] },
@@ -117,6 +160,14 @@ export async function readScopeBasis(
     fantasyLeagues,
     kalshiLinked: kalshi !== null,
     fantasyLinked: linked,
+    ...(narrowed?.kind === 'prediction' && { prediction }),
+    // The Fantasy Scope's own rule: a league that's on, with a Matchup.
+    ...(narrowed?.kind === 'matchup' && {
+      matchup:
+        matchupLeagues<FantasyLeagueView>(fantasyLeagues).find(
+          (l) => l.id === narrowed.id,
+        ) ?? null,
+    }),
   }
 }
 

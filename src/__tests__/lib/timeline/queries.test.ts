@@ -46,9 +46,8 @@ describe('openingSource', () => {
     expect(timelineSourceKey(shown!)).not.toBe(timelineSourceKey(everything!))
   })
 
-  it('has nothing to read for Following with nothing followed', () => {
-    // The Timeline offers to set Following up instead of a feed.
-    expect(openingSource(state([]), 'following')).toBeNull()
+  it('reads Following with nothing followed: the server says to set it up', () => {
+    expect(scopeOf(openingSource(state([]), 'following'))).toBe('following')
   })
 
   it('takes the Scope asked for', () => {

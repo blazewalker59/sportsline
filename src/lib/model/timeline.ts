@@ -213,3 +213,22 @@ function gameCovered(game: GameSummary, filter: TimelineFilter): boolean {
     }
   })
 }
+
+/**
+ * Is this Game one these Follows cover as a whole (a League, either
+ * Team, or the Game itself)? Player Follows can't say from the Game alone.
+ */
+export function followsGame(
+  game: GameSummary,
+  follows: ReadonlyArray<Follow>,
+): boolean {
+  return follows.some((f) =>
+    f.kind === 'league'
+      ? f.league === game.league
+      : f.kind === 'team'
+        ? f.teamId === game.awayTeam.id || f.teamId === game.homeTeam.id
+        : f.kind === 'game'
+          ? f.gameId === game.id
+          : false,
+  )
+}
