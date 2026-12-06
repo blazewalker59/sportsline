@@ -71,8 +71,54 @@ ring, each row is one roving group, and the Plays are a list. Timeline keys:
 | F | Follow |
 | G | Board as grid or row |
 
-Two-finger swipes also step through the Scopes. The full list is `app::timeline::COMMANDS`: id,
-name, suggested keys and handler, for the app keymap to bind.
+Two-finger swipes also step through the Scopes. The full list is `app::timeline::COMMANDS`,
+registered with the app keymap (below).
+
+## Keyboard
+
+One keymap (`src/keys/`) holds every command in the app: its id, name, keys (`rune::Chord`
+strings), where it applies and which menu lists it. The key handling, the menu bar, ⌘K, the ⌘/
+help and the keycap hints on buttons are all generated from it, so none can drift from the real
+binding. Tab and Shift-Tab visit every control in visual order (title bar → the screen's header
+→ the list → the pane); F6 / ⇧F6 jump between those regions; the keyboard focus ring is one
+Signal ring everywhere, shown only for keyboard focus.
+
+| Keys | Action |
+|---|---|
+| ⌘1 ⌘2 ⌘3 | Timeline, Predictions, Fantasy |
+| ⌘4 ⌘5 | Follows (Settings › Leagues), Alerts |
+| ⌘K | Quick Jump: screens, actions (with their keys), and the loaded Games, Teams, Players, Leagues, Predictions, Matchups |
+| ⌘F | The screen's search field (college filter, Available players), else Quick Jump |
+| ⌘R | Refresh the screen (a Fantasy league or Matchup refreshes itself) |
+| ⌘, | Settings |
+| ⌘/ | Keyboard Shortcuts: grouped, this pane and screen first, type to filter (by name or key), Return runs one |
+| ⌘[ ⌘] | Back / forward in the pane (Play → Player → Team), then through the panes opened before |
+| ⌘\ | Close the pane, or open again the one closed last |
+| ⌘W | Close Quick Jump, the help, a sheet, then the pane; with none open, the window |
+| ⇧⌘L | Light / Graphite |
+| ⇧⌘/ | Show shortcuts on buttons (also Settings › Keyboard; hold ⌘ for half a second to see them for a moment) |
+| Esc | Close the topmost thing: a sheet, a notice, the pane's step, the pane, a filter |
+| F6 / ⇧F6 | Next / previous region |
+
+The menu bar has Edit (Find), View, Go, Timeline, Predictions, Fantasy and Help → Keyboard
+Shortcuts, each item with its key and enabled only where it applies. A more specific context
+shadows a general one: while the entity pane is open F follows what it shows (at its base Game,
+the selected Play), and in a Fantasy Matchup ⌘R refreshes that Matchup; the menu moves the key to
+the item that has it.
+
+**Adding a screen's commands** is one line in `keys::REGISTRY`:
+
+```rust
+Registry::new(Context::Pane(Pane::Game), Menu::Timeline, crate::app::entity::COMMANDS),
+```
+
+with the list in the shared shape (`keys::Command { id, name, keys: &["mod+n"], run: |s, tx| … }`;
+`run` returns whether it did anything, so a key it declines passes on). `Context` is where the
+keys work (`Anywhere`, `Global`, `Screen(Tab)`, `Pane(Pane)`, `AnyPane`, `Sheet`); a list that
+spans several names the others by id prefix in `keys::PLACE_BY_PREFIX` (context and/or menu).
+Buttons run commands by id (`keys::run`) and put `ui::keys::hint(id, k)` in their row for the
+badge; `ui::keys::shortcut(el, id)` gives assistive technology the key. `cargo test` fails if two
+commands that can be live at once, at the same level, share a key.
 
 ## Actions
 
@@ -112,7 +158,7 @@ native"), each with a fresh `Idempotency-Key` and retried with the same one when
 - **Appearance**: the Mac's, Light or Graphite (☾/☀ or Settings › Display), and Settings ›
   Keyboard's "Show shortcuts on buttons", remembered on this Mac
   (`~/Library/Application Support/Sportsline/settings.json`; never written by tests or tooling).
-- **Keys** (app/commands.rs lists them for the keymap): ↑/↓ or K/J walk the Predictions and the
+- **Keys** (app/commands.rs, registered with the keymap): ↑/↓ or K/J walk the Predictions and the
   pane follows; Return or → opens; ← closes; C cashes out; A asks to approve and R rejects the
   waiting trade; arrows move segmented controls and the custom range's days; sheets keep focus
   and hand it back; Esc closes the sheet, then the pane, and clears the college filter.
@@ -198,14 +244,16 @@ twin: `fx-race`, `fx-other`, `fx-category`, `fx-day`, `fx-activity`, `fx-what-if
 `-nhl`, `-nba`), `game-box` (`-dark`), `play-mlb` (`-dark`), `play-nfl`, `play-nhl` (`-dark`),
 `player` (`-dark`), `team` (`-dark`), `team-roster` (`-dark`) (screenshots in
 `screenshots/entities/`; `scripts/pane-scroll.json`, `pane-scroll-end.json` and `box-focus.json`
-scroll the pane and show a box-score cell's keyboard focus).
+scroll the pane and show a box-score cell's keyboard focus); the keyboard: `palette`,
+`palette-query`, `help`, `help-filter`, `hints`, `hints-predictions`, `hints-pane` (screenshots
+in `screenshots/keyboard/`, 1440×900, `--theme light|dark`).
 
 ### Fantasy extras and local Alerts
 
 `api/fantasy_extras.rs` reads a league's race, category days, other Matchups, Activity, What-if
 and History, and Who Has? (decode tests run against the generated `../api/schema/*.json`);
 `app/fantasy_extras.rs` holds their state; `ui/fantasy_extras.rs` draws them and lists their
-commands (`COMMANDS`: id, name, suggested key, handler) for the keymap. `notify.rs` turns `/live`
+commands (`COMMANDS`, registered with the keymap). `notify.rs` turns `/live`
 events and catch-up changes into local notifications with the web's Alert rules (items older
 than 15 minutes never alert; each Game is capped) at the account's Alert levels, the same ones
 Settings → Alerts (`ui/alerts.rs`) shows and saves; macOS asks permission the first time there's
@@ -246,6 +294,10 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   409/422/403 handling); `src/cashout.rs`: cash out as a state machine.
 - `src/app/`: state, actions, and the one reducer every answer goes through (`State::apply`,
   `app/act.rs` for actions); sign-in; tooling scenes.
+- `src/keys/`: the keymap (`REGISTRY`, contexts, dispatch from the capture hook and `on_key`),
+  the menu bar it generates, ⌘K (`palette.rs`), the ⌘/ help's groups (`help.rs`), the pane's
+  history for ⌘[ ⌘] (`history.rs`); `src/ui/keys.rs` draws the keycap, hints, Quick Jump and
+  the help. `tests/keymap.rs`: key sequences across the app.
 - `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
   (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
 - The entity pane (Play → Player → Team → Game, with back and forward in the split pane):
@@ -294,8 +346,11 @@ Not production-ready yet, and not fixed in this round:
 - **Predictions**: no live Progress updates; the odds chart has no tap-for-the-nearest-play or
   overview scrubber (the web's); the price display can't be saved to the account from the Mac
   yet (no endpoint).
-- **Keyboard**: the app-wide keymap, menu items, ⌘K and the ⌘/ help come later; the
-  Predictions, Settings and Alerts commands are in app/commands.rs for it.
+- **Keyboard**: shortcuts aren't user-configurable yet (the keymap is data; a settings file
+  could override `keys`). The menu's key equivalents are AppKit's, matched by the character
+  typed, while in-app keys follow the layout through `Chord::matches_tx`; on unusual layouts a
+  symbol key (⌘[ ⌘\ ⇧⌘/) may need its US position. Fantasy has no list walking (↑↓ J K) of its
+  own yet.
 - **Fantasy**: other Matchups in a league are scores only (their Lineups aren't served by
   `/api/v1`); no category day-by-day, Who Has or history. Lineup changes (start/sit) aren't
   offered: the server's moves are add, claim and drop. No FAAB bid on claims yet.
