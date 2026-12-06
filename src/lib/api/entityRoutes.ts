@@ -1,0 +1,212 @@
+/**
+ * `/api/v1` routes for the entity screens (docs/api-v1.md, "Entity
+ * screens"): a Play, a Player, a Team, the Follows search and Alert levels.
+ * Each runs the web's own read (or action) as the Viewer, the same plain
+ * function its server function wraps (docs/adr/0013); ./v1 serves them
+ * alongside its own routes, with the same auth, scopes, rate limit and
+ * Idempotency-Key handling. Answers are described in ./entitySchemas.
+ */
+
+import { eq } from 'drizzle-orm'
+import type { z } from 'zod'
+import type { TokenScope } from '@/lib/agents/tokens'
+import type { ViewerContext } from '@/lib/viewer/context'
+import type {
+  openedGameSchema,
+  playerScreenSchema,
+  teamScreenSchema,
+} from './entitySchemas'
+import { UserError } from '@/lib/userError'
+import { teams } from '@/lib/db/schema'
+import { playDetailInput, readPlayDetail } from '@/lib/games/playDetail'
+import {
+  playerIdInput,
+  playerPageInput,
+  readPlayerDetail,
+  readPlayerPage,
+} from '@/lib/players/read'
+import { readTeamPage, teamIdInput } from '@/lib/teams/read'
+import { OpenTeamGameInput, openGame } from '@/lib/teams/games'
+import {
+  followablesSearchInput,
+  leagueFollowablesInput,
+  readFollowables,
+  readLeagueFollowables,
+} from '@/lib/viewer/followables'
+import {
+  alertLevelsInput,
+  readAlertLevels,
+  saveAlertLevels,
+} from '@/lib/push/levels'
+import { readKalshiConnection, readPredictions } from '@/lib/kalshi/read'
+import { readFantasyLeagues } from '@/lib/fantasy/read'
+import { fantasyEntries, predictionsOn } from '@/lib/model/entityStakes'
+
+/** Opening a Team's Game: the Team's League is the Game's. */
+export const teamGameInput = OpenTeamGameInput.omit({ league: true })
+
+/** What an entity route is given (a subset of ./v1's call). */
+interface EntityCall {
+  ctx: ViewerContext
+  url: URL
+  /** The path's captured segments, decoded. */
+  params: Array<string>
+  /** A POST's JSON body ({} when empty). */
+  body: unknown
+}
+
+/** A route as ./v1 serves it. */
+export interface EntityRoute {
+  method: 'GET' | 'POST'
+  pattern: RegExp
+  scope: TokenScope
+  handle: (call: EntityCall) => unknown
+}
+
+const get = (pattern: RegExp, handle: EntityRoute['handle']): EntityRoute => ({
+  method: 'GET',
+  pattern,
+  scope: 'read',
+  handle,
+})
+
+const found = <T>(value: T | null, what: string): T => {
+  if (value === null) throw new UserError(`No such ${what}`, 404)
+  return value
+}
+
+const param = (url: URL, name: string) =>
+  url.searchParams.get(name) ?? undefined
+
+export const ENTITY_ROUTES: Array<EntityRoute> = [
+  // A Play: its Game and its Involved Players' lines (the web's Play sheet).
+  get(/^\/plays\/([^/]+)$/, async ({ ctx, params: [playId] }) =>
+    found(await readPlayDetail(ctx, playDetailInput.parse({ playId })), 'Play'),
+  ),
+
+  // A Player: the first load, a further page of Plays, the Source's detail.
+  get(/^\/players\/([^/]+)$/, async ({ ctx, params: [playerId] }) =>
+    found(
+      await readPlayerScreen(ctx, playerIdInput.parse({ playerId })),
+      'Player',
+    ),
+  ),
+  get(/^\/players\/([^/]+)\/plays$/, async ({ ctx, url, params: [playerId] }) =>
+    found(
+      await readPlayerPage(
+        ctx,
+        playerPageInput.parse({ playerId, before: param(url, 'before') }),
+      ),
+      'Player',
+    ),
+  ),
+  get(/^\/players\/([^/]+)\/detail$/, async ({ ctx, params: [playerId] }) =>
+    found(
+      await readPlayerDetail(ctx, playerIdInput.parse({ playerId })),
+      'Player',
+    ),
+  ),
+
+  // A Team, and opening one of its Games that isn't stored yet: a read of
+  // the Source that stores the Game (and backfills it, if played), as the
+  // web's Team page does before going to it.
+  get(/^\/teams\/([^/]+)$/, async ({ ctx, params: [teamId] }) =>
+    found(await readTeamScreen(ctx, teamIdInput.parse({ teamId })), 'Team'),
+  ),
+  get(
+    /^\/teams\/([^/]+)\/games\/([^/]+)$/,
+    async ({
+      ctx,
+      url,
+      params: [teamId, sourceGameId],
+    }): Promise<z.output<typeof openedGameSchema>> => {
+      const { teamId: id } = teamIdInput.parse({ teamId })
+      const team = await ctx.db
+        .select({ league: teams.league })
+        .from(teams)
+        .where(eq(teams.id, id))
+        .get()
+      if (!team) throw new UserError('No such Team', 404)
+      const game = teamGameInput.parse({
+        sourceGameId,
+        sportsDay: param(url, 'sportsDay'),
+      })
+      const opened = await openGame(
+        ctx,
+        { ...game, league: team.league },
+        new Date(),
+      )
+      // Not found by its Source, or outside the days that can be opened.
+      return found(opened, 'Game to open')
+    },
+  ),
+
+  // Follows to offer: a search, and the first-run picker's Teams.
+  get(/^\/follows\/search$/, ({ ctx, url }) =>
+    readFollowables(ctx, followablesSearchInput.parse({ q: param(url, 'q') })),
+  ),
+  get(/^\/follows\/teams$/, ({ ctx, url }) =>
+    readLeagueFollowables(
+      ctx,
+      leagueFollowablesInput.parse({
+        leagues: (param(url, 'leagues') ?? '')
+          .split(',')
+          .map((l) => l.trim())
+          .filter(Boolean),
+      }),
+    ),
+  ),
+
+  // Alert levels: read, and change (the Viewer's own, like Follows).
+  get(/^\/alerts$/, ({ ctx }) => readAlertLevels(ctx)),
+  {
+    method: 'POST',
+    pattern: /^\/alerts$/,
+    scope: 'account',
+    handle: ({ ctx, body }) =>
+      saveAlertLevels(ctx, alertLevelsInput.parse(body)),
+  },
+]
+
+/** The Viewer's open Predictions, or none without a Kalshi link. */
+async function openPredictions(ctx: ViewerContext) {
+  return (await readKalshiConnection(ctx)) ? readPredictions(ctx) : []
+}
+
+/**
+ * The Player screen's first load, as the web composes it: the Player and
+ * their latest Plays (getPlayerPage), and the Viewer's Predictions and
+ * Fantasy Matchups with them in (the screen's own filters, entityStakes).
+ */
+export async function readPlayerScreen(
+  ctx: ViewerContext,
+  data: z.output<typeof playerIdInput>,
+): Promise<z.output<typeof playerScreenSchema> | null> {
+  const [page, predictions, leagues] = await Promise.all([
+    readPlayerPage(ctx, data),
+    openPredictions(ctx),
+    readFantasyLeagues(ctx),
+  ])
+  if (!page) return null
+  return {
+    ...page,
+    predictions: predictionsOn(predictions, { playerId: data.playerId }),
+    fantasy: fantasyEntries(leagues, data.playerId),
+  }
+}
+
+/** The Team page (getTeamPage) and the Viewer's Predictions on the Team. */
+export async function readTeamScreen(
+  ctx: ViewerContext,
+  data: z.output<typeof teamIdInput>,
+): Promise<z.output<typeof teamScreenSchema> | null> {
+  const [page, predictions] = await Promise.all([
+    readTeamPage(ctx, data),
+    openPredictions(ctx),
+  ])
+  if (!page) return null
+  return {
+    ...page,
+    predictions: predictionsOn(predictions, { teamId: data.teamId }),
+  }
+}

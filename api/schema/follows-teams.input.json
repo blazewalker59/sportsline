@@ -1,0 +1,26 @@
+{
+  "title": "follows-teams.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "leagues": {
+      "minItems": 1,
+      "maxItems": 6,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "mlb",
+          "nba",
+          "nfl",
+          "cfb",
+          "cbb",
+          "nhl"
+        ]
+      }
+    }
+  },
+  "required": [
+    "leagues"
+  ]
+}

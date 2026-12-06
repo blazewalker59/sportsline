@@ -23,6 +23,7 @@ import {
   releaseKey,
   sha256,
 } from './idempotency'
+import { ENTITY_ROUTES } from './entityRoutes'
 import type { Authenticated } from './auth'
 import type { Device, TokenScope } from '@/lib/agents/tokens'
 import type {
@@ -301,6 +302,9 @@ const ROUTES: Array<Route> = [
       })
     },
   ),
+
+  // ─── Entity screens: Plays, Players, Teams, Follows search, Alerts ──────
+  ...ENTITY_ROUTES,
 ]
 
 /** One of the Viewer's Fantasy leagues, by its id. */

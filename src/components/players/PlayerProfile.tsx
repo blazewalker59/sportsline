@@ -9,8 +9,6 @@ import { Link } from '@tanstack/react-router'
 import { Fragment, useMemo, useState } from 'react'
 import { PredictionsSection } from './PredictionsSection'
 import { Section } from './Section'
-import type { FantasyLeagueView } from '@/lib/fantasy/server'
-import type { LineupPlayer } from '@/lib/fantasy/matchup'
 import type { PlayerLine } from '@/lib/players/detail'
 import type { PlayerProfile } from '@/lib/players/server'
 import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
@@ -37,6 +35,7 @@ import {
 import { teamSubject } from '@/lib/brand/subject'
 import { SPORTS } from '@/lib/fantasy/sports'
 import { useFantasy } from '@/lib/fantasy/useFantasy'
+import { fantasyEntries } from '@/lib/model/entityStakes'
 import { usePlayerDetail, usePlayerFirstPage } from '@/lib/players/usePlayer'
 import { cn } from '@/lib/utils'
 import { useViewer } from '@/lib/viewer/useViewer'
@@ -664,28 +663,4 @@ function FantasySection({ playerId }: { playerId: string }) {
       </ul>
     </Section>
   )
-}
-
-function fantasyEntries(
-  leagues: ReadonlyArray<FantasyLeagueView>,
-  playerId: string,
-): Array<{
-  league: FantasyLeagueView
-  side: 'mine' | 'opponent'
-  team: string
-  player: LineupPlayer
-}> {
-  return leagues.flatMap((league) => {
-    const m = league.matchup
-    if (!league.enabled || !m) return []
-    return (
-      [
-        ['mine', m.mine],
-        ['opponent', m.opponent],
-      ] as const
-    ).flatMap(([side, team]) => {
-      const player = team?.lineup.find((p) => p.playerId === playerId)
-      return player && team ? [{ league, side, team: team.name, player }] : []
-    })
-  })
 }

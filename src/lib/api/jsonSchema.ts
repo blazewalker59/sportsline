@@ -7,6 +7,7 @@
 
 import { z } from 'zod'
 import { API_SCHEMAS } from './schemas'
+import { ENTITY_INPUTS, ENTITY_SCHEMAS } from './entityInputs'
 import { gamesInput, timelineInput } from '@/lib/timeline/read'
 import { gameDetailInput } from '@/lib/games/read'
 import {
@@ -61,9 +62,15 @@ export function apiJsonSchemas(): Record<string, string> {
     })
     files[name] = `${JSON.stringify({ title: name, ...json }, null, 2)}\n`
   }
-  for (const [name, schema] of Object.entries(API_SCHEMAS))
+  for (const [name, schema] of Object.entries({
+    ...API_SCHEMAS,
+    ...ENTITY_SCHEMAS,
+  }))
     write(name, schema, 'output')
-  for (const [name, schema] of Object.entries(API_INPUTS))
+  for (const [name, schema] of Object.entries({
+    ...API_INPUTS,
+    ...ENTITY_INPUTS,
+  }))
     write(name, schema, 'input')
   return files
 }
