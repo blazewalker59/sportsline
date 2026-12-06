@@ -4,6 +4,11 @@
 
 pub mod accounts;
 pub mod actions;
+pub mod detail;
+pub mod entity;
+pub mod players;
+pub mod plays;
+pub mod teams;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
