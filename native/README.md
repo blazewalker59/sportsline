@@ -26,13 +26,35 @@ browser, you pick your account, and the browser hands the app a read-only device
 it keeps in your Keychain. It's listed on the web's Agents page under "Mac apps", where you can
 revoke it. **Sign Out** is in the app menu and the title bar.
 
+## Actions
+
+What the web app does, from the Mac (docs/api-v1.md "Actions", docs/adr/0013 "Actions from
+native"), each with a fresh `Idempotency-Key` and retried with the same one when that's safe:
+
+- **Account** (on for every Mac): ☆/★ Follow a Team (Game pane) or a Player (open a Play in the
+  Game pane), and Leagues (⚙ settings); React to a Play (open it in the Game pane); the Read
+  Marker moves up as items scroll into view and is saved 3 seconds after the last one ("New since
+  you looked" marks where it stood); League order and which Leagues All shows (⚙).
+- **Cash out** (needs "Can cash out" for this Mac on the web's Agents page): from the
+  Prediction pane. A single quotes at once (good 30 s, counted down); a Combo asks Kalshi's
+  market makers and shows their best quote as it arrives (the request is closed when you leave).
+  Hold the key to sell. A moved price or expired quote says so and offers a new one; a sale
+  whose answer is lost is read back, never sent twice.
+- **Agents' trades** (same switch): "Waiting for you" above Predictions; Approve asks first.
+- **Roster moves** (needs "Can make roster moves"; ESPN leagues with moves on): in the Matchup
+  pane, Drop a Player, or ADD A PLAYER from Available players (search, position, last 15 days,
+  sort by column, pages of 50): Add, or Claim when they're on waivers, optionally dropping
+  someone. Each asks first.
+
+Without a switch, the screen says which to turn on and opens the Agents page.
+
 ## Develop
 
 ```sh
 cd native
 cargo run                 # debug build: talks to http://localhost:3000
 cargo run --release       # release build: talks to https://sportsline.dev
-cargo test                # unit + headless UI tests
+cargo test                # unit + headless UI tests (demo data; no server)
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
 
@@ -87,7 +109,18 @@ that server (loading synchronously, as headless time is virtual). Scenes (`--lis
 frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live` frame),
 `reconnecting`, `ticking`, `predictions`, `predictions-dark`, `predictions-pane`,
 `predictions-pane-combo`, `predictions-pane-dark`, `fantasy`, `fantasy-pane`, `fantasy-league`,
-`fantasy-league-pane`, `signin`, `signin-error`, `signin-waiting`, `checking`.
+`fantasy-league-pane`, `signin`, `signin-error`, `signin-waiting`, `checking`; actions:
+`cash-out`, `cash-out-combo`, `cash-out-asking`, `cash-out-sold`, `cash-out-moved`,
+`cash-out-scope`, `trades`, `trade-confirm`, `trades-locked`, `roster`, `roster-drop`,
+`roster-locked`, `players`, `players-add`, `settings`, `game-actions`, `notice-scope`
+(screenshots in `screenshots/actions/`).
+
+Actions against a real server (local only; it puts back what it changes), with a device token
+holding `read` and `account`:
+
+```sh
+SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test live_actions
+```
 
 ```sh
 cargo run -- --snap out.png --scene predictions-pane --size 1280x800 --chrome --settle
@@ -112,8 +145,10 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   arrive through `AppHandle::update`), inline for tooling and tests, or the demo.
 - `src/live.rs`: the `/live` socket: 25s ping, jittered backoff, a gap refetch after reconnects.
 - `src/auth.rs`: the loopback sign-in and the Keychain (`rune::credentials`).
-- `src/app/`: state, actions, and the one reducer every answer goes through (`State::apply`);
-  sign-in; tooling scenes.
+- `src/api/actions.rs`: the action types and the one POST client (idempotency keys, retries,
+  409/422/403 handling); `src/cashout.rs`: cash out as a state machine.
+- `src/app/`: state, actions, and the one reducer every answer goes through (`State::apply`,
+  `app/act.rs` for actions); sign-in; tooling scenes.
 - `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
   (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
 - `src/demo.rs`: demo data, as API types.
@@ -147,11 +182,18 @@ Not production-ready yet, and not fixed in this round:
   for the next reconnect's refetch.
 - **Paging**: a LOAD OLDER button, not on scroll.
 - **Predictions**: odds history is the last day from `/predictions` (the web's chart reads
-  more); no Record ranges or calibration, Sharp picks, or live Progress updates. Cash-out stays
-  in the web app by design.
+  more); no Record ranges or calibration, Sharp picks, or live Progress updates. Cash out sells
+  all or half (the web also takes a typed count); no "Open in Kalshi".
 - **Fantasy**: other Matchups in a league are scores only (their Lineups aren't served by
-  `/api/v1`); no category day-by-day, Who Has, history or available players. Roster moves stay
-  in the web app by design.
+  `/api/v1`); no category day-by-day, Who Has or history. Lineup changes (start/sit) aren't
+  offered: the server's moves are add, claim and drop. No FAAB bid on claims yet.
+- **Reactions**: `/api/v1` sets them but doesn't serve tallies, so the Mac shows only the
+  Reactions it made this session, not counts or ones made elsewhere.
+- **Actions across a relaunch**: an action's Idempotency-Key lives in memory; if the app quits
+  mid-request, its retry after relaunch is a new action (cash outs and moves still can't repeat:
+  each carries its own id).
+- **Hold to confirm** needs a pointer; a keyboard or VoiceOver user can't hold the key yet.
+- **Agents' trades**: pending ones only (no history, limits or the trade key itself).
 - **Assets**: no team logos or headshots (colours and abbreviations stand in).
 - **Accessibility**: roles and labels are set, but VoiceOver hasn't been walked through.
 - **Rate limits**: 429s are shown, not retried with `Retry-After`.
