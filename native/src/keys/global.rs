@@ -123,6 +123,9 @@ fn close(s: &mut State) -> bool {
         s.keys.close_overlays();
         return true;
     }
+    if s.dismiss_update() {
+        return true;
+    }
     if s.move_sheet.take().is_some() || s.desk.confirm.take().is_some() {
         return true;
     }

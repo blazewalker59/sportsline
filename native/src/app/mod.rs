@@ -162,6 +162,8 @@ pub struct State {
     pub signin_url: Option<String>,
 
     pub ticker: Ticker,
+    /// In-app updates (update/): this copy, the checks, the update sheet. Kept across sign-in.
+    pub update: crate::update::Updater,
     /// Set by tooling scenes that inject data, shown in the header so screenshots don't lie.
     pub note: Option<&'static str>,
 }
@@ -215,6 +217,7 @@ impl State {
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
+            update: crate::update::Updater::new(),
             note: None,
         }
     }
@@ -542,6 +545,9 @@ impl State {
 
     /// Esc: the topmost thing open closes (a sheet, a notice, then the pane).
     pub fn dismiss(&mut self) -> bool {
+        if self.dismiss_update() {
+            return true;
+        }
         if self.move_sheet.take().is_some() || self.desk.confirm.take().is_some() {
             return true;
         }
@@ -590,6 +596,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(due.saturating_duration_since(clock));
     }
     changed |= crate::keys::poll(s, now, tx);
+    changed |= crate::update::poll(s, tx);
     changed | demo_tick(s, now, tx)
 }
 
@@ -644,6 +651,7 @@ fn setup(s: &mut State, _: rune::Waker) {
         return;
     }
     crate::notify::install();
+    crate::update::setup(s);
     if s.config.token.is_some() {
         start(s);
         return;

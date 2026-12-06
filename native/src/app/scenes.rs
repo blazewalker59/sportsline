@@ -232,6 +232,22 @@ pub const SCENES: &[Scene] = &[
     }),
     ("settings-display", |s| s.open_settings_tab(super::extras::SettingsTab::Display)),
     ("settings-keyboard", |s| s.open_settings_tab(super::extras::SettingsTab::Keyboard)),
+    // In-app updates (update/scenes.rs; screenshots in screenshots/updates/).
+    ("update-available", crate::update::scenes::available),
+    ("update-downloading", crate::update::scenes::downloading),
+    ("update-installing", crate::update::scenes::installing),
+    ("update-up-to-date", crate::update::scenes::up_to_date),
+    ("update-failed", crate::update::scenes::failed),
+    ("update-offline", crate::update::scenes::offline),
+    ("update-cant-install", crate::update::scenes::cant_install),
+    ("update-dev-build", crate::update::scenes::dev_build),
+    ("update-updated", crate::update::scenes::updated),
+    ("update-rolled-back", crate::update::scenes::rolled_back),
+    ("settings-updates", crate::update::scenes::settings),
+    ("update-signin", |s| {
+        s.signed_out(None);
+        crate::update::scenes::available(s);
+    }),
     // Fantasy extras (app/extras/scenes.rs), each with a dark twin.
     ("fx-race", |s| {
         s.dark = Some(false);

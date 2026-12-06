@@ -1,0 +1,4 @@
+# Sportsline's update signing key (Ed25519 public key, base64), compiled into the app.
+# Not set yet: run `native/scripts/make-update-key.sh` (README "Updates"), which replaces
+# this file with the public key and keeps the private one in native/.secrets/. Until then
+# builds say updates aren't set up.

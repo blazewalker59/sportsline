@@ -26,6 +26,7 @@ pub enum SettingsTab {
     Alerts,
     Display,
     Keyboard,
+    Updates,
 }
 
 /// The Record's breakdown table.

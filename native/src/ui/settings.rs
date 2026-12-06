@@ -1,6 +1,7 @@
 //! Settings (⚙): Leagues (the League row's order, which Leagues All shows, League Follows, and
 //! college opt-ins), Alerts (their levels), Display (how Kalshi prices read, and the theme:
-//! Light or Graphite, as the web's, or the Mac's own), and Keyboard (shortcut hints).
+//! Light or Graphite, as the web's, or the Mac's own), Keyboard (shortcut hints) and Updates
+//! (this copy's version and channel, automatic checks).
 
 use rune::{El, col, el, row, text};
 
@@ -14,11 +15,12 @@ use crate::app::State;
 use crate::app::act::follow_target;
 use crate::app::extras::SettingsTab;
 
-const TABS: [(SettingsTab, &str); 4] = [
+const TABS: [(SettingsTab, &str); 5] = [
     (SettingsTab::Leagues, "LEAGUES"),
     (SettingsTab::Alerts, "ALERTS"),
     (SettingsTab::Display, "DISPLAY"),
     (SettingsTab::Keyboard, "KEYBOARD"),
+    (SettingsTab::Updates, "UPDATES"),
 ];
 
 pub fn view(s: &State, ui: Ui) -> El {
@@ -34,6 +36,7 @@ pub fn view(s: &State, ui: Ui) -> El {
         SettingsTab::Alerts => list.child(super::alerts::panel(s, k)),
         SettingsTab::Display => list.child(display(s, ui)),
         SettingsTab::Keyboard => list.child(keyboard(s, k)),
+        SettingsTab::Updates => list.child(super::updates::panel(s, k)),
     };
     list_column("settings-col", None, list)
 }

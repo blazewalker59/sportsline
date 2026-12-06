@@ -9,6 +9,7 @@
 //! - `app`: state, actions and the reducer; `ui`: the views.
 //! - `keys`: the one keymap (key handling, the menu bar, ⌘K, the ⌘/ help, keycap hints).
 //! - `demo`: sample data for demo mode and tests.
+//! - `update`: in-app updates (Check for Updates…, the signed manifest, install and rollback).
 
 pub mod api;
 pub mod app;
@@ -26,3 +27,4 @@ pub mod prefs;
 pub mod stakes;
 pub mod timeline;
 pub mod ui;
+pub mod update;

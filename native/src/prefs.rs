@@ -40,6 +40,14 @@ pub struct Prefs {
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 
+    // Updates (update/)
+    /// Check for updates at launch and every 6 hours; absent: on.
+    pub updates_auto: Option<bool>,
+    /// When updates were last checked (Unix seconds).
+    pub updates_last_checked: Option<i64>,
+    /// The build "Skip This Version" skipped: automatic checks don't offer it (or older).
+    pub updates_skipped_build: Option<u64>,
+
     /// Keys this build doesn't know (a newer one's): written back as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,

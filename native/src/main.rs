@@ -10,6 +10,11 @@ use sportsline::{app, auth, live};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The updater's helper (update/helper.rs): no window, no config, just the install.
+    if args.first().map(String::as_str) == Some(sportsline::update::helper::FLAG) {
+        let Some(plan) = args.get(1) else { return ExitCode::from(2) };
+        return ExitCode::from(sportsline::update::run_helper(std::path::Path::new(plan)) as u8);
+    }
     let config = Config::from_env();
     if args.iter().any(|a| a == "--sign-out") {
         auth::forget(&config.base);

@@ -3497,13 +3497,16 @@ dependencies = [
 name = "sportsline-mac"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "chrono",
  "getrandom 0.2.17",
  "libc",
+ "ring",
  "rune",
  "rune-notify",
  "serde",
  "serde_json",
+ "tempfile",
  "tungstenite",
  "ureq",
 ]

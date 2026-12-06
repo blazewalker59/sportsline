@@ -138,7 +138,11 @@ pub fn items(s: &State, query: &str) -> Vec<Item> {
         }
         push(&mut out, q, (Kind::Screen, e.name().to_string(), "Go to".into()), e.label(), Target::Command(e.id()), 30);
     }
-    for (tab, name) in [(SettingsTab::Display, "Display Settings"), (SettingsTab::Keyboard, "Keyboard Settings")] {
+    for (tab, name) in [
+        (SettingsTab::Display, "Display Settings"),
+        (SettingsTab::Keyboard, "Keyboard Settings"),
+        (SettingsTab::Updates, "Update Settings"),
+    ] {
         push(&mut out, q, (Kind::Screen, name.into(), "Settings".into()), None, Target::Settings(tab), 25);
     }
     // Commands that apply here (not the palette itself, Esc or the system's).

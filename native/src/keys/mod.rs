@@ -225,6 +225,8 @@ impl Registry {
 
 /// Every command in the app. Adding a screen's commands is one line here.
 pub const REGISTRY: &[Registry] = &[
+    // Check for Updates…, first in the app menu after About; on the sign-in screen too.
+    Registry::new(Context::Anywhere, Menu::App, crate::update::COMMANDS),
     Registry::new(Context::Global, Menu::App, global::APP),
     Registry::new(Context::Global, Menu::Edit, global::EDIT),
     Registry::new(Context::Global, Menu::View, global::VIEW),
@@ -603,7 +605,11 @@ impl KeyState {
 impl State {
     /// A sheet or confirmation is up.
     pub fn sheet_open(&self) -> bool {
-        self.cash.is_some() || self.move_sheet.is_some() || self.desk.confirm.is_some() || self.fx.who_has.showing()
+        self.update.sheet.is_some()
+            || self.cash.is_some()
+            || self.move_sheet.is_some()
+            || self.desk.confirm.is_some()
+            || self.fx.who_has.showing()
     }
 
     /// Whether keycap hints show on buttons: the setting, or ⌘ held.

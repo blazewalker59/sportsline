@@ -18,6 +18,7 @@ mod sharp;
 mod sign_in;
 pub mod theme;
 mod timeline;
+mod updates;
 // The entity pane (Play, Player, Team, Game visuals).
 mod boxscore;
 mod charts;
@@ -69,7 +70,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.focus_ring(2.0, 2.0, signal());
     keys::begin_frame(s);
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
-        return col().key("root").w_full().h_full().fill(ui.k.bg).child(drag_band(ui)).child(sign_in::view(s, ui));
+        let mut root = col().key("root").w_full().h_full().fill(ui.k.bg).child(drag_band(ui)).child(sign_in::view(s, ui));
+        // Check for Updates… works before signing in too.
+        if let Some(o) = updates::sheet(s, ui) {
+            root = root.child(o);
+        }
+        return root;
     }
     let (list, pane) = match s.tab {
         Tab::Timeline => (timeline::list(s, ui), entity::view(s, ui).or_else(|| timeline::pane(s, ui))),
@@ -82,7 +88,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(n);
     }
     // Sheets over everything (one at a time: the newest action's).
-    let overlay = actions::move_sheet(s, ui)
+    let overlay = updates::sheet(s, ui)
+        .or_else(|| actions::move_sheet(s, ui))
         .or_else(|| actions::trade_confirm_sheet(s, ui))
         .or_else(|| actions::cash_out_sheet(s, ui))
         .or_else(|| fantasy_extras::who_has_sheet(s, ui));

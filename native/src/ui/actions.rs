@@ -64,12 +64,17 @@ pub fn notice_bar(s: &State, k: Sig) -> Option<El> {
 
 /// A modal sheet over the window: dimmed backdrop, the card centred.
 pub fn modal(key: &'static str, title: &str, body: El, ui: Ui, close: fn(&mut State)) -> El {
+    modal_w(key, title, body, ui, close, 440.0)
+}
+
+/// [`modal`] with its card `width` wide (at most the window less a margin).
+pub fn modal_w(key: &'static str, title: &str, body: El, ui: Ui, close: fn(&mut State), width: f32) -> El {
     let k = ui.k;
     let card = col()
         .key(key)
         .role("dialog")
         .label(title.to_string())
-        .w(440.0)
+        .w(width)
         .max_w(ui.width - 32.0)
         .min_w(0.0)
         .padding(20.0)
