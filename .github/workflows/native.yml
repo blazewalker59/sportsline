@@ -1,0 +1,54 @@
+name: Native
+
+# The macOS client in native/ (docs/adr/0013): format, lint, test and a
+# release build. Runs only when native/ or the API contract it's typed
+# against (api/schema/) changes. Its own workflow, with no deploy step and
+# nothing the CI/CD workflow's deploy job waits on, so it can never hold up
+# or trigger a production deploy.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'api/schema/**'
+      - '.github/workflows/native.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'api/schema/**'
+      - '.github/workflows/native.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native (macOS)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v7
+      # The toolchain native/rust-toolchain.toml pins, with its components.
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
