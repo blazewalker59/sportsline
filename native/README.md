@@ -14,8 +14,8 @@ itself; the first build compiles Rune, a few minutes):
 native/scripts/bundle.sh --install
 ```
 
-That builds a release, assembles `native/dist/Sportsline.app` (icon, Info.plist, ad-hoc
-signature), and installs it into `/Applications`, replacing an older copy safely (Rune's
+That builds a release, assembles `native/dist/Sportsline.app` (icon, Info.plist, signed with
+"Sportsline Local Signing" if it's in your keychain, else ad hoc; see Updates), and installs it into `/Applications`, replacing an older copy safely (Rune's
 installer: the new bundle is staged beside the old one, swapped in atomically, and the old one
 comes back if the new one doesn't start). It opens the app; afterwards launch it from
 /Applications or Spotlight ("Sportsline"). `native/scripts/bundle.sh` alone just builds the
@@ -25,6 +25,105 @@ The installed app talks to https://sportsline.dev. Sign in with Google: the app 
 browser, you pick your account, and the browser hands the app a read-only device token, which
 it keeps in your Keychain. It's listed on the web's Agents page under "Mac apps", where you can
 revoke it. **Sign Out** is in the app menu and the title bar.
+
+## Updates
+
+**Sportsline → Check for Updates…** (also in ⌘K, and Settings › Updates › CHECK NOW) checks
+for a newer build; the app also checks at launch and every 6 hours unless Settings › Updates ›
+Check automatically is OFF. A newer build opens a sheet with its version, size and notes:
+**Install and Relaunch** (Return), **Later** (Esc) or **Skip This Version** (automatic checks
+stay quiet about that build). Installing downloads the zip with progress, then the app quits
+and comes back as the new version; if the new one doesn't start, the old one is put back and
+says why. Settings › Updates shows this copy's version, build, channel and the last check.
+
+**Channels.** Every push to `native-rune` that touches `native/` publishes a **beta** build, every
+push to `main` a **stable** one (`.github/workflows/native.yml`, job `release`). An app follows the
+channel it was built for (`SportslineUpdateChannel` in its Info.plist: `bundle.sh` writes
+`stable` on main, else `beta`, or `UPDATE_CHANNEL=beta|stable|none`). The build number
+(`CFBundleVersion`) is CI's run number and decides what "newer" means; a local `bundle.sh`
+build is 0, so any release replaces it. `cargo run` and copies built with `UPDATE_CHANNEL=none`
+don't update (the menu item says why).
+
+**A release** (the `release` job, after fmt, clippy and tests pass):
+
+1. `bundle.sh` with `BUILD_NUMBER=$GITHUB_RUN_NUMBER`, signed with the stable identity
+   (imported from `NATIVE_SIGNING_P12` into a temporary keychain, deleted after).
+2. `ditto -c -k --keepParent` → `Sportsline-<version>-<build>.zip`.
+3. `sportsline-update sign` (`src/bin/sportsline-update.rs`, the app's own verification code)
+   writes `<channel>.json`: `{schema, channel, version, build, url, size, sha256, signature,
+   notes, minimumSystemVersion, publishedAt}`. The notes are the commit subjects under `native/`
+   since the channel's last release. It refuses a private key that doesn't match the committed
+   `update-key.pub`.
+4. A GitHub Release `mac-<channel>-<build>` (a prerelease for beta) with the zip and manifest,
+   and the manifest uploaded over the one on the rolling release `mac-<channel>-latest`. The
+   app reads that one fixed URL:
+   `https://github.com/blazewalker59/sportsline/releases/download/mac-<channel>-latest/<channel>.json`.
+
+Without `NATIVE_UPDATE_KEY` the job publishes nothing (a warning). With it but no signing
+identity it fails rather than publish an update installed copies would refuse. The 7-day
+`Sportsline-<sha>` artifact from the `native` job is unchanged (ad hoc signed).
+
+**What the app checks** (`src/update/`; any failure stops the update before anything changes):
+
+- the manifest's Ed25519 signature against the public key compiled into the app
+  (`update-key.pub`). The signature covers channel, version, build, size, SHA-256 of the zip,
+  minimum macOS and SHA-256 of the notes (`Manifest::signed_message`), so whoever can publish
+  a GitHub Release still can't ship code, change the notes, or offer another channel's build;
+- its channel is the app's, its build is newer, this Mac meets `minimumSystemVersion`;
+- the download's size and SHA-256 as it arrives (HTTPS only, at most the signed size);
+- the unzipped bundle (staged beside the app in `.Sportsline.app.install-*`): exactly one
+  `Sportsline.app`, the same `CFBundleIdentifier` and executable, the signed build (newer than
+  the installed one: no downgrades), and `codesign --verify --strict`, with the running app's
+  designated requirement when it names a certificate (the same signing identity). An ad-hoc
+  signed app can't pin one, so it accepts any intact signature; the Ed25519 check is the root
+  of trust either way.
+
+**The swap** follows Rune's install protocol (`scripts/vendor`, in Rust in
+`src/update/swap.rs` so the app needs no Python): the `.Sportsline.app.install.lock` flock, one
+`renamex_np(RENAME_SWAP)`, the old bundle kept until the new one writes its Rune ready receipt
+(30 s; at once if it quits), then swapped back and reopened if it doesn't. The swap runs in a
+helper, the old binary started as `sportsline --apply-update PLAN`, after the app quits; it
+re-checks the bundle under the lock and takes the signing identity from its own bundle, not
+the plan. It logs to `~/Library/Logs/Sportsline/update.log`; the next launch shows what
+happened. A copy that can't be replaced where it runs (opened from Downloads, so macOS runs a
+read-only translocated copy; a disk image; a folder you can't write) offers **Install in
+Applications** when it can, else shows the path to move it from. Offline, the check says so.
+
+**Signing identity.** Ad-hoc signatures change every build, so macOS would ask for Keychain
+access after every update and the updater couldn't tell builds from the same developer apart.
+`scripts/make-signing-cert.sh` makes a self-signed code-signing identity, "Sportsline Local
+Signing" (RSA 3072, 10 years), as `native/.secrets/signing.p12` with its password; `--import`
+adds it to your login keychain so `bundle.sh` signs local builds with it too. It isn't trusted
+by Gatekeeper: that's fine for updates (the app downloads them itself, so they carry no
+quarantine flag) and for local installs, but a copy downloaded with a browser still warns. A
+Developer ID Application certificate with notarization (`--options runtime --timestamp`,
+`xcrun notarytool`, stapling) replaces it for wider distribution. Switching identities is a
+key rotation (below).
+
+**Keys and secrets** (`native/.secrets/` is gitignored; never commit or print its contents):
+
+```sh
+native/scripts/make-update-key.sh      # .secrets/update-key (private) + update-key.pub (commit this)
+native/scripts/make-signing-cert.sh    # .secrets/signing.p12 + .secrets/signing.p12.password
+gh secret set NATIVE_UPDATE_KEY < native/.secrets/update-key
+base64 -i native/.secrets/signing.p12 | gh secret set NATIVE_SIGNING_P12
+gh secret set NATIVE_SIGNING_P12_PASSWORD < native/.secrets/signing.p12.password
+```
+
+**Rotating the update key.** The app accepts a manifest signed by any key in `update-key.pub`,
+so a rotation overlaps: (1) `make-update-key.sh --force` makes a new pair, keeps the old private
+key as `.secrets/update-key.old` and adds the new public key below the old one; (2) commit
+`update-key.pub` and let a release go out on each channel (still signed with the old key, which
+is still listed), so installed copies learn the new key; (3) `gh secret set NATIVE_UPDATE_KEY <
+native/.secrets/update-key`, so releases are signed with the new key; (4) once every copy runs a
+build from step 2, delete the old line and `update-key.old`. If a private key leaked, skip the
+overlap: list only the new key, set the secret, delete the releases signed with the old key,
+and reinstall copies that can't verify the new key by hand.
+
+**Rotating the signing identity** (or moving to Developer ID) changes the designated
+requirement, so installed copies refuse builds from the new identity: reinstall them once with
+`bundle.sh --install` (or a downloaded zip) and expect one Keychain prompt. Then update
+`NATIVE_SIGNING_P12` and `NATIVE_SIGNING_P12_PASSWORD`.
 
 ## Timeline
 
@@ -200,6 +299,7 @@ Debug builds (or `--features dev`) also take:
 | `SPORTSLINE_CONNECT_URL` | Serve `/native/connect` from elsewhere. |
 | `SPORTSLINE_AUTOSIGNIN=1` | Start signing in as soon as the sign-in screen shows. |
 | `SPORTSLINE_SELFTEST=1` | After loading, page back once and open a Game, without clicks. |
+| `SPORTSLINE_UPDATE_URL` | Read the update manifest from here (plain HTTP allowed on localhost) instead of the channel's release. |
 
 Command line: `sportsline --sign-out` forgets the saved sign-in for `SPORTSLINE_URL`;
 `sportsline --probe-live` prints raw `/live` frames (needs `SPORTSLINE_TOKEN`).
@@ -246,7 +346,10 @@ twin: `fx-race`, `fx-other`, `fx-category`, `fx-day`, `fx-activity`, `fx-what-if
 `screenshots/entities/`; `scripts/pane-scroll.json`, `pane-scroll-end.json` and `box-focus.json`
 scroll the pane and show a box-score cell's keyboard focus); the keyboard: `palette`,
 `palette-query`, `help`, `help-filter`, `hints`, `hints-predictions`, `hints-pane` (screenshots
-in `screenshots/keyboard/`, 1440×900, `--theme light|dark`).
+in `screenshots/keyboard/`, 1440×900, `--theme light|dark`); updates: `update-available`,
+`update-downloading`, `update-installing`, `update-up-to-date`, `update-failed`, `update-offline`,
+`update-cant-install`, `update-dev-build`, `update-updated`, `update-rolled-back`, `update-signin`,
+`settings-updates` (screenshots in `screenshots/updates/`, 1440×900, light and dark).
 
 ### Fantasy extras and local Alerts
 
@@ -317,6 +420,12 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   API branches); once those merge, point the tests at `../api/schema/` and drop the copies.
 - `scripts/bundle.sh`: the app bundle; `scripts/vendor/`: Rune's installer (MIT), with an
   `--applications DIR` option added.
+- `src/update/`: in-app updates (README "Updates"): `manifest.rs` and `sig.rs` (the signed
+  manifest), `bundle.rs` (Info.plist, code signature, writability), `install.rs` (download,
+  unzip, checks, staging), `swap.rs` (lock, exchange, rollback), `helper.rs` (`--apply-update`),
+  `scenes.rs`; `src/ui/updates.rs` (the sheet, Settings › Updates); `src/bin/sportsline-update.rs`
+  (key pair, sign, verify); `scripts/make-update-key.sh`, `scripts/make-signing-cert.sh`;
+  `tests/updates.rs` (the sheet's keys, the menu item, Settings).
 
 Rune is pinned to `dev` rev `804d4a0910a3ed623ff244e72fc20490cdb98ce3`. When bumping it, update
 every line in `[patch.crates-io]` in `Cargo.toml` to the same rev.
@@ -325,16 +434,17 @@ every line in `[patch.crates-io]` in `Cargo.toml` to the same rev.
 
 Not production-ready yet, and not fixed in this round:
 
-- **Signing**: the bundle is ad-hoc signed. A distributed build needs a Developer ID
-  Application identity (`SIGN_IDENTITY=…`, `--options runtime --timestamp`), notarization
-  (`xcrun notarytool`) and stapling. Gatekeeper warns about ad-hoc apps that come from elsewhere.
+- **Signing**: releases are signed with the self-signed "Sportsline Local Signing" identity
+  (README "Updates"), local builds with it when it's imported, else ad hoc. A distributed build
+  needs a Developer ID Application identity (`SIGN_IDENTITY=…`, `--options runtime --timestamp`),
+  notarization (`xcrun notarytool`) and stapling; Gatekeeper warns about a downloaded copy until
+  then.
 - **Keychain across builds**: the token lives in the login keychain with the default access
-  list, which trusts the signature that saved it. Ad-hoc signatures change with every build, so
-  after installing a new build (or switching between `cargo run` and the bundle) macOS asks once
-  to allow access to "dev.sportsline.native …" (choose Always Allow), or, if denied, the app
-  shows the sign-in screen and you sign in again. A stable Developer ID signature (or the data
-  protection keychain with an access group) removes this. Not exercised end to end here, to
-  avoid Keychain prompts on the build machine.
+  list, which trusts the signature that saved it. Builds signed with the same identity keep that
+  trust; an ad-hoc build (or switching between `cargo run` and the bundle, or to the identity
+  the first time) makes macOS ask once to allow access to "dev.sportsline.native …" (choose
+  Always Allow), or, if denied, the app shows the sign-in screen. Not exercised end to end here,
+  to avoid Keychain prompts on the build machine.
 - **Notifications**: none yet.
 - **Past days**: a Sports Day the server never loaded comes back empty (the web asks the
   server to backfill it; `/api/v1` has no way to yet).
@@ -364,5 +474,9 @@ Not production-ready yet, and not fixed in this round:
 - **Assets**: no team logos or headshots (colours and abbreviations stand in).
 - **Accessibility**: roles and labels are set, but VoiceOver hasn't been walked through.
 - **Rate limits**: 429s are shown, not retried with `Retry-After`.
-- **Updates**: no auto-update; reinstall with `bundle.sh --install`.
-- **CI**: no native workflow yet (build, test, clippy, bundle as an artifact).
+- **Updates**: not yet run end to end through the GUI against a published release (no release
+  exists yet; tested: manifest, signatures, download and checks against a local server, bundle
+  checks with real signatures, and the helper's swap, relaunch and rollback with stand-in
+  bundles). The manifest is replaced with `--clobber`, so a check in that moment gets a 404
+  (shown as "not published yet"; the next check finds it). No delta updates; the whole zip
+  (~20 MB) downloads each time. The Installing state's CLOSE does nothing (the swap is seconds).

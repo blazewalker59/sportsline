@@ -5,9 +5,15 @@ name: Native
 # against (api/schema/) changes. Its own workflow, with no deploy step and
 # nothing the CI/CD workflow's deploy job waits on, so it can never hold up
 # or trigger a production deploy.
+#
+# Pushes to native-rune (the beta channel) and main (stable) also publish
+# an update the installed apps offer (native/README.md "Updates"): the
+# bundle signed with the stable identity, zipped, the zip signed with the
+# update key, as a GitHub Release `mac-<channel>-<build>` plus the channel
+# manifest on the rolling release `mac-<channel>-latest`.
 on:
   push:
-    branches: [main]
+    branches: [main, native-rune]
     paths:
       - 'native/**'
       - 'api/schema/**'
@@ -51,9 +57,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      # The release build, as the app bundle: native/dist/Sportsline.app, ad-hoc signed.
+      # The release build, as the app bundle: native/dist/Sportsline.app, ad-hoc signed
+      # (no secrets in this job; pull requests run it too).
       - name: Bundle Sportsline.app
         run: scripts/bundle.sh
+        env:
+          SIGN_IDENTITY: '-'
       - name: Zip the bundle
         run: ditto -c -k --keepParent dist/Sportsline.app dist/Sportsline.zip
       - uses: actions/upload-artifact@v7
@@ -62,3 +71,134 @@ jobs:
           path: native/dist/Sportsline.zip
           retention-days: 7
           if-no-files-found: error
+
+  release:
+    name: Release (macOS, ${{ github.ref_name == 'main' && 'stable' || 'beta' }})
+    needs: native
+    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'native-rune')
+    runs-on: macos-latest
+    # Only this job can write releases; it runs on pushes, never on pull requests.
+    permissions:
+      contents: write
+    # One release at a time per channel, none cancelled halfway.
+    concurrency:
+      group: native-release-${{ github.ref_name }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: native
+    env:
+      CHANNEL: ${{ github.ref_name == 'main' && 'stable' || 'beta' }}
+      BUILD_NUMBER: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the notes: commits since the channel's last release tag
+      - name: Check the release secrets
+        id: secrets
+        env:
+          NATIVE_UPDATE_KEY: ${{ secrets.NATIVE_UPDATE_KEY }}
+          NATIVE_SIGNING_P12: ${{ secrets.NATIVE_SIGNING_P12 }}
+          NATIVE_SIGNING_P12_PASSWORD: ${{ secrets.NATIVE_SIGNING_P12_PASSWORD }}
+        run: |
+          if [ -z "$NATIVE_UPDATE_KEY" ]; then
+            echo "::warning::NATIVE_UPDATE_KEY isn't set: no update published (native/README.md \"Updates\")."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Without the stable identity an update would be ad-hoc signed, and installed apps
+          # (which pin the identity) would refuse it: fail rather than publish one.
+          if [ -z "$NATIVE_SIGNING_P12" ] || [ -z "$NATIVE_SIGNING_P12_PASSWORD" ]; then
+            echo "::error::NATIVE_SIGNING_P12 / NATIVE_SIGNING_P12_PASSWORD aren't set."
+            exit 1
+          fi
+          if ! grep -Eq '^[A-Za-z0-9+/]{43}=$' update-key.pub; then
+            echo "::error::native/update-key.pub has no key: run native/scripts/make-update-key.sh and commit it."
+            exit 1
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+      - name: Read the pinned toolchain
+        if: steps.secrets.outputs.publish == 'true'
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        if: steps.secrets.outputs.publish == 'true'
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2
+        if: steps.secrets.outputs.publish == 'true'
+        with:
+          workspaces: native
+      # The identity goes into a keychain of its own, unlocked for this job only and deleted
+      # at the end; only codesign may use the key.
+      - name: Import the signing identity
+        if: steps.secrets.outputs.publish == 'true'
+        env:
+          NATIVE_SIGNING_P12: ${{ secrets.NATIVE_SIGNING_P12 }}
+          NATIVE_SIGNING_P12_PASSWORD: ${{ secrets.NATIVE_SIGNING_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/sportsline-signing.keychain-db"
+          kc_pass="$(openssl rand -hex 24)"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          printf '%s' "$NATIVE_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -f pkcs12 -P "$NATIVE_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain" > /dev/null
+          echo "SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+      - name: Bundle Sportsline.app (signed)
+        if: steps.secrets.outputs.publish == 'true'
+        env:
+          SIGN_IDENTITY: Sportsline Local Signing
+          UPDATE_CHANNEL: ${{ env.CHANNEL }}
+        run: |
+          scripts/bundle.sh
+          codesign -d -r- dist/Sportsline.app 2>&1 | grep -q 'certificate leaf' || { echo "::error::not signed with the identity"; exit 1; }
+      - name: Zip, sign and write the manifest
+        if: steps.secrets.outputs.publish == 'true'
+        env:
+          NATIVE_UPDATE_KEY: ${{ secrets.NATIVE_UPDATE_KEY }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          tag="mac-$CHANNEL-$BUILD_NUMBER"
+          zip="Sportsline-$version-$BUILD_NUMBER.zip"
+          ditto -c -k --keepParent dist/Sportsline.app "dist/$zip"
+          # What changed since the channel's last release (native/ only), newest first.
+          prev="$(git tag -l "mac-$CHANNEL-[0-9]*" | sed "s/^mac-$CHANNEL-//" | sort -n | tail -1)"
+          if [ -n "$prev" ]; then range="mac-$CHANNEL-$prev..HEAD"; else range="-n 20 HEAD"; fi
+          # shellcheck disable=SC2086
+          git log --no-merges --format='- %s' $range -- . | head -40 > dist/notes.txt
+          [ -s dist/notes.txt ] || echo "- Maintenance build" > dist/notes.txt
+          cargo build --release --bin sportsline-update
+          target/release/sportsline-update sign \
+            --zip "dist/$zip" --channel "$CHANNEL" --version "$version" --build "$BUILD_NUMBER" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$zip" \
+            --notes-file dist/notes.txt \
+            --min-system "$(plutil -extract LSMinimumSystemVersion raw dist/Sportsline.app/Contents/Info.plist)" \
+            --out "dist/$CHANNEL.json"
+          target/release/sportsline-update verify --manifest "dist/$CHANNEL.json" --zip "dist/$zip" --channel "$CHANNEL"
+          { echo "TAG=$tag"; echo "ZIP=$zip"; echo "VERSION=$version"; } >> "$GITHUB_ENV"
+      - name: Publish the release
+        if: steps.secrets.outputs.publish == 'true'
+        run: |
+          prerelease=""
+          [ "$CHANNEL" = beta ] && prerelease="--prerelease"
+          # shellcheck disable=SC2086
+          gh release create "$TAG" "dist/$ZIP" "dist/$CHANNEL.json" \
+            --target "$GITHUB_SHA" $prerelease --latest=false \
+            --title "Sportsline for Mac $VERSION (build $BUILD_NUMBER, $CHANNEL)" \
+            --notes-file dist/notes.txt
+          # The channel's fixed manifest URL the app polls:
+          # releases/download/mac-<channel>-latest/<channel>.json
+          latest="mac-$CHANNEL-latest"
+          if ! gh release view "$latest" > /dev/null 2>&1; then
+            gh release create "$latest" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Sportsline for Mac: $CHANNEL channel" \
+              --notes "The $CHANNEL channel's update manifest ($CHANNEL.json), replaced by every release. Download the app from the newest mac-$CHANNEL-<build> release."
+          fi
+          gh release upload "$latest" "dist/$CHANNEL.json" --clobber
+      - name: Remove the signing keychain
+        if: always() && env.SIGN_KEYCHAIN != ''
+        run: security delete-keychain "$SIGN_KEYCHAIN" || true
