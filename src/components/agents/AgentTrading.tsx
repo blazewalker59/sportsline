@@ -15,6 +15,7 @@ import {
   approveTradeProposal,
   connectTradeKey,
   disconnectTradeKey,
+  getDecidedProposal,
   rejectTradeProposal,
   setTradeCaps,
 } from '@/lib/agents/server'
@@ -25,13 +26,46 @@ import { cn } from '@/lib/utils'
 
 // ─── Proposals waiting on you ───────────────────────────────────────────────
 
+/** What an approval leads to: the order sent, or decided by it. */
+const APPROVED: ReadonlyArray<TradeView['status']> = [
+  'placing',
+  'unknown',
+  'filled',
+  'partial',
+  'unfilled',
+  'failed',
+]
+
+/**
+ * Approve once. If the answer is an error (no reply, a timeout, "already
+ * decided"), the order may still have been sent, so the proposal is read
+ * rather than the error shown: approved, its outcome shows under Orders
+ * (and is read again there until Kalshi settles it). Never approved twice.
+ */
+export async function approveOnce(id: string): Promise<TradeView> {
+  try {
+    return await approveTradeProposal({ data: { id } })
+  } catch (error) {
+    let found: TradeView | null
+    try {
+      found = await getDecidedProposal({ data: { id } })
+    } catch {
+      throw new Error(
+        'Couldn’t confirm this approval with Sportsline, so the order may have been sent. Check your orders below before approving again; it is never sent twice.',
+      )
+    }
+    if (found && APPROVED.includes(found.status)) return found
+    throw error
+  }
+}
+
 export function Pending({ trades }: { trades: Array<TradeView> }) {
   const display = usePriceDisplay()
   const queryClient = useQueryClient()
   const now = useNow(5_000)
   const refresh = () => queryClient.invalidateQueries({ queryKey: TRADING_KEY })
   const approve = useMutation({
-    mutationFn: (id: string) => approveTradeProposal({ data: { id } }),
+    mutationFn: (id: string) => approveOnce(id),
     onSettled: refresh,
   })
   const reject = useMutation({

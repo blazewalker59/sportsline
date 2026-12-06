@@ -208,16 +208,38 @@ async function update(
   return row
 }
 
-/** Insert the record first: the same id can never be sent twice. */
+/** A cash out recorded under an id already used: the first one stands. */
+export const ALREADY_SENT = 'This cash out was already sent.'
+
+/**
+ * Insert the record first: the same id can never be sent twice. Only the
+ * id already on record is "already sent"; any other failure to write it
+ * (D1 didn't answer, say) sent nothing, so it's TryAgain: the web may hold
+ * again with the same id, and `/api/v1` hands the Idempotency-Key back
+ * rather than replay a refusal that was never true.
+ */
 async function record(
+  env: Env,
   db: Database,
   row: Omit<CashOutRow, 'updatedAt'>,
 ): Promise<void> {
+  let inserted: Array<{ id: string }>
   try {
-    await db.insert(cashOuts).values({ ...row, updatedAt: row.createdAt })
-  } catch {
-    throw new UserError('This cash out was already sent.')
+    inserted = await db
+      .insert(cashOuts)
+      .values({ ...row, updatedAt: row.createdAt })
+      .onConflictDoNothing({ target: cashOuts.id })
+      .returning({ id: cashOuts.id })
+  } catch (error) {
+    await reportError(env as CloudflareEnv, 'cash-out', error, {
+      step: 'record',
+      id: row.id,
+    })
+    throw new TryAgain(
+      'Couldn’t save this cash out, so nothing was sent. Try again.',
+    )
   }
+  if (inserted.length === 0) throw new UserError(ALREADY_SENT)
 }
 
 /**
@@ -304,7 +326,7 @@ export async function sellSingle(
     )
   }
 
-  await record(db, {
+  await record(env, db, {
     id: input.id,
     viewerId,
     predictionId: p.id,
@@ -425,7 +447,7 @@ export async function requestQuote(
         : 'Kalshi shows no position here to sell.',
     )
   }
-  await record(db, {
+  await record(env, db, {
     id: input.id,
     viewerId,
     predictionId: p.id,
@@ -521,6 +543,24 @@ export async function sentCashOut(
     .where(and(eq(cashOuts.id, id), eq(cashOuts.viewerId, viewerId)))
     .get()
   return row && row.status !== 'quoting' ? view(row) : undefined
+}
+
+/**
+ * A cash out as recorded, or null if nothing is under its id (so nothing
+ * was sent). Reads only D1, never Kalshi: the web checks this after a sale
+ * whose answer it lost, and again while it's being looked up.
+ */
+export async function findCashOut(
+  env: Pick<Env, 'DB'>,
+  viewerId: string,
+  id: string,
+): Promise<CashOutView | null> {
+  const row = await dbFromD1(env.DB)
+    .select()
+    .from(cashOuts)
+    .where(and(eq(cashOuts.id, id), eq(cashOuts.viewerId, viewerId)))
+    .get()
+  return row ? view(row) : null
 }
 
 async function ownCashOut(db: Database, viewerId: string, id: string) {
