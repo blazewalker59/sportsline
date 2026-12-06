@@ -842,6 +842,14 @@ export const apiTokens = sqliteTable(
     scopes: text('scopes', { mode: 'json' })
       .$type<Array<'read' | 'trade'>>()
       .notNull(),
+    /**
+     * `agent`: made on the Agents page for an Agent (/mcp, and /api/v1).
+     * `device`: made by a native app's sign-in (/native/connect) for
+     * /api/v1 and /live only (docs/adr/0013).
+     */
+    kind: text('kind', { enum: ['agent', 'device'] })
+      .notNull()
+      .default('agent'),
     createdAt: text('created_at').notNull(),
     lastUsedAt: text('last_used_at'),
     revokedAt: text('revoked_at'),

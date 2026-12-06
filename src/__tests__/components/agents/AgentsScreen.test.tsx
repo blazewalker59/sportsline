@@ -23,6 +23,7 @@ const TOKEN: ApiTokenRow = {
   name: 'Grok',
   prefix: 'sl_ab12',
   scopes: ['read'],
+  kind: 'agent',
   createdAt: '2026-11-01T12:00:00Z',
   lastUsedAt: null,
 }
@@ -63,6 +64,19 @@ describe('AgentsScreen', () => {
     ).toBeTruthy()
     expect(server.getTrading).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('lists Mac apps’ sign-ins apart from Agents’ tokens', async () => {
+    server.getApiTokens.mockResolvedValue([
+      TOKEN,
+      { ...TOKEN, id: 't2', name: 'Studio Mac', kind: 'device' },
+    ])
+    renderScreen(AgentsScreen)
+    const macs = (await screen.findByText('Mac apps')).closest('section')!
+    expect(within(macs).getByText('Studio Mac')).toBeTruthy()
+    expect(within(macs).getByText('Mac app')).toBeTruthy()
+    expect(within(macs).queryByText('Grok')).toBeNull()
+    expect(within(macs).getByRole('button', { name: 'Revoke' })).toBeTruthy()
   })
 
   it('a failed tokens read says so instead of “None yet”, and retries', async () => {

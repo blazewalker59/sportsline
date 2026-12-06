@@ -16,6 +16,13 @@ const TOUCH_EVERY_MS = 60_000
 
 export type TokenScope = 'read' | 'trade'
 
+/**
+ * Who a token is for: an Agent (made on the Agents page; /mcp and
+ * /api/v1), or a device a native app signed in on (made by
+ * /native/connect; /api/v1 and /live, never /mcp). docs/adr/0013.
+ */
+export type TokenKind = 'agent' | 'device'
+
 /** A new random token: "sl_" and 32 random bytes, base64url. */
 export function newToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
@@ -50,16 +57,20 @@ export async function createToken(
   name: string,
   scopes: Array<TokenScope> = ['read'],
   now = new Date(),
+  kind: TokenKind = 'agent',
+  /** Its id, when the caller needs one it chose (native/connect.ts). */
+  id: string = crypto.randomUUID(),
 ): Promise<{ id: string; token: string }> {
   const token = newToken()
-  const id = crypto.randomUUID()
   await db.insert(apiTokens).values({
     id,
     viewerId,
     name,
     tokenHash: await hashToken(token),
     prefix: token.slice(0, SHOWN_CHARS),
-    scopes,
+    // A device only reads: it never proposes trades.
+    scopes: kind === 'device' ? ['read'] : scopes,
+    kind,
     createdAt: now.toISOString(),
   })
   return { id, token }
@@ -71,6 +82,7 @@ export interface Caller {
   agentName: string
   viewerId: string
   scopes: Array<TokenScope>
+  kind: TokenKind
 }
 
 /** Whose token this is and what it may do, or null if unknown or revoked. */
@@ -102,5 +114,6 @@ export async function verifyToken(
     agentName: row.name,
     viewerId: row.viewerId,
     scopes: row.scopes,
+    kind: row.kind,
   }
 }

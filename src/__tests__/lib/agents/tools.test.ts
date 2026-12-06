@@ -44,6 +44,7 @@ describe('find_bet wording', () => {
       agentName: 'Grok',
       viewerId: 'v',
       scopes: ['read'],
+      kind: 'agent',
     }
     const tools = sportslineTools({} as CloudflareEnv, {} as Database, caller)
     const find = tools.find((t) => t.name === 'find_bet')

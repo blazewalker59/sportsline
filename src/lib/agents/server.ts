@@ -33,6 +33,8 @@ export interface ApiTokenRow {
   name: string
   prefix: string
   scopes: Array<string>
+  /** An Agent's, or a Mac app's from its sign-in (docs/adr/0013). */
+  kind: 'agent' | 'device'
   createdAt: string
   lastUsedAt: string | null
 }
@@ -47,6 +49,7 @@ export const getApiTokens = createServerFn({ method: 'GET' })
         name: apiTokens.name,
         prefix: apiTokens.prefix,
         scopes: apiTokens.scopes,
+        kind: apiTokens.kind,
         createdAt: apiTokens.createdAt,
         lastUsedAt: apiTokens.lastUsedAt,
       })
@@ -67,10 +70,17 @@ export const createApiToken = createServerFn({ method: 'POST' })
       .parse(data),
   )
   .handler(async ({ data, context: { db, viewerId } }) => {
+    // Mac apps' tokens have their own allowance (src/lib/native/connect.ts).
     const active = await db
       .select({ id: apiTokens.id })
       .from(apiTokens)
-      .where(and(eq(apiTokens.viewerId, viewerId), isNull(apiTokens.revokedAt)))
+      .where(
+        and(
+          eq(apiTokens.viewerId, viewerId),
+          eq(apiTokens.kind, 'agent'),
+          isNull(apiTokens.revokedAt),
+        ),
+      )
     if (active.length >= MAX_ACTIVE_TOKENS) {
       throw new UserError(
         `You have ${MAX_ACTIVE_TOKENS} tokens: revoke one to make another`,
