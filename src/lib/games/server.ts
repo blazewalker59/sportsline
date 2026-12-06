@@ -42,8 +42,8 @@ export const getGameDetail = createServerFn({ method: 'GET' })
   .validator((data: z.input<typeof gameDetailInput>) =>
     gameDetailInput.parse(data),
   )
-  .handler(({ data, context: { db } }): Promise<GameDetail | null> =>
-    readGameDetail({ db, env: getCloudflareEnv() }, data),
+  .handler(({ data, context: { db, viewer } }): Promise<GameDetail | null> =>
+    readGameDetail({ db, env: getCloudflareEnv(), viewer }, data),
   )
 
 export const getPlayDetail = createServerFn({ method: 'GET' })

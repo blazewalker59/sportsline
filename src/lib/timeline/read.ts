@@ -18,6 +18,7 @@ import { sportsDayOf } from '@/lib/model/sportsDay'
 import { followsFromParam, followsToParam } from '@/lib/model/timeline'
 import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
+import { withItemsReactions } from '@/lib/reactions/read'
 
 const PAGE_SIZE = 100
 export const SPORTS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -123,7 +124,7 @@ export async function readTimeline(
     .limit(PAGE_SIZE + 1)
 
   const page = rows.slice(0, PAGE_SIZE)
-  return {
+  return withItemsReactions(db, viewer.id, {
     ...read,
     items: page.map((r) =>
       toTimelineItem(
@@ -142,7 +143,7 @@ export async function readTimeline(
     ),
     nextBefore:
       rows.length > PAGE_SIZE ? (page.at(-1)?.item.occurredAt ?? null) : null,
-  }
+  })
 }
 
 /** Every Game on a Sports Day, by start time. */

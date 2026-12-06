@@ -1,0 +1,389 @@
+{
+  "title": "reactions.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/MyReactions",
+  "$defs": {
+    "MyReactions": {
+      "type": "object",
+      "properties": {
+        "reactions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "$ref": "#/$defs/TimelineItem"
+              },
+              "emoji": {
+                "$ref": "#/$defs/Reaction"
+              },
+              "reactedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "item",
+              "emoji",
+              "reactedAt"
+            ]
+          }
+        },
+        "nextBefore": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reactions",
+        "nextBefore"
+      ]
+    },
+    "TimelineItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "gameId": {
+          "type": "string"
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "sportsDay": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "play",
+            "milestone",
+            "overturn"
+          ]
+        },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Side"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "occurredAt": {
+          "type": "string"
+        },
+        "segmentLabel": {
+          "type": "string"
+        },
+        "score": {
+          "$ref": "#/$defs/Score"
+        },
+        "awayTeam": {
+          "$ref": "#/$defs/TeamRef"
+        },
+        "homeTeam": {
+          "$ref": "#/$defs/TeamRef"
+        },
+        "description": {
+          "type": "string"
+        },
+        "playType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "significance": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "scoring",
+                "notable",
+                "routine"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "milestone": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "start",
+                "segment_end",
+                "final",
+                "delay",
+                "postponed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "overturned"
+          ]
+        },
+        "revisedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "overturnOf": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "role"
+            ]
+          }
+        },
+        "detail": {
+          "$ref": "#/$defs/Json"
+        },
+        "reactions": {
+          "$ref": "#/$defs/ItemReactions"
+        }
+      },
+      "required": [
+        "id",
+        "gameId",
+        "league",
+        "sportsDay",
+        "kind",
+        "side",
+        "sequence",
+        "occurredAt",
+        "segmentLabel",
+        "score",
+        "awayTeam",
+        "homeTeam",
+        "description",
+        "playType",
+        "significance",
+        "milestone",
+        "status",
+        "revisedAt",
+        "overturnOf",
+        "players",
+        "detail"
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    },
+    "Side": {
+      "type": "string",
+      "enum": [
+        "away",
+        "home"
+      ]
+    },
+    "Score": {
+      "type": "object",
+      "properties": {
+        "away": {
+          "type": "integer"
+        },
+        "home": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "away",
+        "home"
+      ]
+    },
+    "TeamRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "abbreviation": {
+          "type": "string"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "primary": {
+                  "type": "string"
+                },
+                "secondary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "primary",
+                "secondary"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conference": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "sec",
+                "big10",
+                "big12",
+                "acc"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "abbreviation",
+        "logoUrl"
+      ]
+    },
+    "Json": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      ]
+    },
+    "ItemReactions": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "emoji": {
+                "$ref": "#/$defs/Reaction"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "emoji",
+              "count"
+            ]
+          }
+        },
+        "mine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reaction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "counts",
+        "mine"
+      ]
+    },
+    "Reaction": {
+      "type": "string",
+      "enum": [
+        "🔥",
+        "😱",
+        "😭",
+        "💀",
+        "🐐",
+        "👏"
+      ]
+    }
+  }
+}

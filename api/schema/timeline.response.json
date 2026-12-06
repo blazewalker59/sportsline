@@ -185,6 +185,9 @@
         },
         "detail": {
           "$ref": "#/$defs/Json"
+        },
+        "reactions": {
+          "$ref": "#/$defs/ItemReactions"
         }
       },
       "required": [
@@ -342,6 +345,54 @@
             "$ref": "#/$defs/__schema0"
           }
         }
+      ]
+    },
+    "ItemReactions": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "emoji": {
+                "$ref": "#/$defs/Reaction"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "emoji",
+              "count"
+            ]
+          }
+        },
+        "mine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reaction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "counts",
+        "mine"
+      ]
+    },
+    "Reaction": {
+      "type": "string",
+      "enum": [
+        "🔥",
+        "😱",
+        "😭",
+        "💀",
+        "🐐",
+        "👏"
       ]
     },
     "ScopeSetup": {
