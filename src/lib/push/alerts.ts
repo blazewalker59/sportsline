@@ -8,7 +8,7 @@
  */
 
 import type { TimelineItem } from '@/lib/model/timeline'
-import { notableLead, scoringHeadline } from '@/lib/timeline/chat'
+import { itemHeadline } from '@/lib/timeline/chat'
 import { segmentDescription } from '@/lib/timeline/format'
 import {
   BASKETBALL_MILESTONE_CREDIT,
@@ -219,9 +219,7 @@ function scoreLine(item: TimelineItem): string {
 
 /** What happened, briefly: "Touchdown", "Home run", "38 yards". */
 function headline(item: TimelineItem): string {
-  if (item.kind === 'overturn' || item.significance === 'scoring')
-    return scoringHeadline(item)
-  return notableLead(item) ?? 'Big play'
+  return itemHeadline(item) ?? 'Big play'
 }
 
 function playText(item: TimelineItem): string {

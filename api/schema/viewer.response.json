@@ -1,0 +1,290 @@
+{
+  "title": "viewer.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Viewer",
+  "$defs": {
+    "Viewer": {
+      "type": "object",
+      "properties": {
+        "viewer": {
+          "$ref": "#/$defs/ViewerProfile"
+        },
+        "follows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FollowEntry"
+          }
+        },
+        "readAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leagues": {
+          "$ref": "#/$defs/LeagueSettings"
+        },
+        "priceDisplay": {
+          "type": "string",
+          "enum": [
+            "cents",
+            "multiplier"
+          ]
+        },
+        "scopes": {
+          "$ref": "#/$defs/TimelineScopes"
+        }
+      },
+      "required": [
+        "viewer",
+        "follows",
+        "readAt",
+        "leagues",
+        "priceDisplay",
+        "scopes"
+      ]
+    },
+    "ViewerProfile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "image": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "image",
+        "email"
+      ]
+    },
+    "FollowEntry": {
+      "type": "object",
+      "properties": {
+        "follow": {
+          "$ref": "#/$defs/ViewerFollow"
+        },
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headshotUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "follow",
+        "label",
+        "detail",
+        "league",
+        "logoUrl"
+      ]
+    },
+    "ViewerFollow": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "league"
+            },
+            "league": {
+              "$ref": "#/$defs/League"
+            }
+          },
+          "required": [
+            "kind",
+            "league"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "team"
+            },
+            "teamId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "teamId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "player"
+            },
+            "playerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "playerId"
+          ]
+        }
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    },
+    "LeagueSettings": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/League"
+          }
+        },
+        "hidden": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/League"
+          }
+        }
+      },
+      "required": [
+        "order",
+        "hidden"
+      ]
+    },
+    "TimelineScopes": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "enum": [
+            "following",
+            "all"
+          ]
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tab": {
+                "type": "string",
+                "enum": [
+                  "following",
+                  "all",
+                  "predictions",
+                  "fantasy"
+                ]
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "following",
+                  "all",
+                  "predictions",
+                  "fantasy"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "setup": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ScopeSetup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "tab",
+              "scope",
+              "label",
+              "setup"
+            ]
+          }
+        },
+        "leagues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string"
+              },
+              "league": {
+                "$ref": "#/$defs/League"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "league",
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "default",
+        "tabs",
+        "leagues"
+      ]
+    },
+    "ScopeSetup": {
+      "type": "string",
+      "enum": [
+        "following",
+        "predictions",
+        "fantasy",
+        "fantasy-matchups"
+      ]
+    }
+  }
+}

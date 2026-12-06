@@ -67,11 +67,24 @@ JSON Schemas for every answer, the `/live` frame, the error and each endpoint's 
 
 ## Endpoints
 
-### `GET /api/v1/me`
+### `GET /api/v1/viewer`
 
-Who the Viewer is, their Follows, Read Marker and League order. Schema: `me.response.json`.
+Who the Viewer is and what every client shows the same way. Schema: `viewer.response.json`.
 
-`leagues.order` is the League row's order and `leagues.hidden` the Leagues left out of All. `follows[].follow` is a `ViewerFollow`: `{kind:"league",league}`, `{kind:"team",teamId}` or `{kind:"player",playerId}`. Also carries web preferences (`priceDisplay`, `firstRunDone`, `isAdmin`) a native client can ignore.
+```json
+{ "viewer": { "id": "…", "name": "…", "image": null, "email": "…" },
+  "follows": [ { "follow": { "kind": "team", "teamId": "tm_…" }, "label": "Phillies", "detail": null, "league": "mlb", "logoUrl": "…" } ],
+  "readAt": "2026-12-05T22:34:32.900Z",
+  "leagues": { "order": ["nfl", "nba", …], "hidden": ["cbb"] },
+  "priceDisplay": "cents",
+  "scopes": { "default": "following", "tabs": […], "leagues": […] } }
+```
+
+`leagues.order` is the League row's order and `leagues.hidden` the Leagues left out of All. `follows[].follow` is a `ViewerFollow`: `{kind:"league",league}`, `{kind:"team",teamId}` or `{kind:"player",playerId}`. `priceDisplay` is how the Viewer reads Kalshi prices: `cents` (61¢) or `multiplier` (1.6×). `scopes` is [`/timeline/scopes`](#get-apiv1timelinescopes)' answer.
+
+### `GET /api/v1/me` (deprecated)
+
+The web app's ViewerState: `/viewer`'s `viewer`, `follows`, `readAt`, `leagues` and `priceDisplay`, plus web-only preferences (`firstRunDone`, `isAdmin`), without `scopes`. Unchanged and still served; use `/viewer` instead. Schema: `me.response.json`.
 
 ### `GET /api/v1/timeline`
 
@@ -109,6 +122,23 @@ The Viewer's Timeline tabs, as the web's navigation shows them. Schema: `timelin
 ### `GET /api/v1/games`
 
 Every Game on a Sports Day (`?sportsDay=`, default today's), by start time, with score and Situation. Schema: `games.response.json`.
+
+A live Game's `situation` is `{ segmentLabel, detail }`, `detail` tagged by `league` (`SituationDetail` in the schema):
+
+| `league` | `detail` |
+| --- | --- |
+| `mlb` | `outs`, `balls`, `strikes`, `onFirst`/`onSecond`/`onThird` (booleans), `batter`, `pitcher` (names) |
+| `nfl`, `cfb` | `downDistance` ("3rd & 4 at KC 38"), `possession` (the team's abbreviation) |
+| `nba`, `cbb` | `onCourt`: Player ids on the court (absent at halftime) |
+| `nhl` | `strength` ("BOS power play (5 on 4)", "5 on 5"), `intermission` |
+
+## Items
+
+A `TimelineItem` (on `/timeline`, `/games/{id}` and `/live`) is a Play, a Game Milestone (`kind: "milestone"`) or an Overturn (`kind: "overturn"`). Besides its facts:
+
+- `headline`: the big line the web shows on its card, so clients needn't map `playType`: a Scoring Play's or Overturn's ("Touchdown", "Pick six", "Home run", "RBI double", "Power-play goal", "Three-pointer", "Overturned"), a Notable Play's short lead ("Sack", "36 yards", "Stolen base", "Fight"), else null.
+- `summary`: a Scoring Play's or Overturn's short "who did what" ("Mahomes → Kelce · 23 yds", "Judge homers"), else null.
+- `detail`: the Play's League-specific detail, tagged by `league` (`PlayDetail` in the schema); null for Milestones. `mlb`: `event`, `rbi`, `outs`, `basesBefore`/`basesAfter` (`{first, second, third}`: names or null), `pitches` (each with `type`, `mph`, `call`, `px`/`pz`, the count after), `hit` (`exitVelocity`, `launchAngle`, `distance`, `trajectory`). `nfl`/`cfb`: `type`, `yards`, `down`, `distance`, `before`/`after` (down and distance), `isPenalty`, `isTurnover`, `drive`. `nba`/`cbb`: `type`, `points`, `shot`, `x`/`y`. `nhl`: `shotType`, `strength`, `zone`, `x`/`y`, `reason`, `penalty` (`{infraction, minutes}`), `shotsOnGoal`. Any League: `credits` (`[{id, credit}]`, Players credited without being named). Fields are optional (older items may lack newer ones), and more may appear.
 
 ### `GET /api/v1/games/{gameId}`
 

@@ -22,6 +22,15 @@ export type TeamRef = z.output<typeof teamRefSchema>
 
 export type TimelineItem = z.output<typeof timelineItemSchema>
 
+/** An item before the server adds how the web presents it (headline, summary). */
+export type ItemFacts = Omit<TimelineItem, 'headline' | 'summary'>
+
+/** League-specific Play Detail, as it leaves the server (with its `league`). */
+export type PlayDetail = NonNullable<TimelineItem['detail']>
+
+/** League-specific Situation detail, as it leaves the server. */
+export type SituationDetail = NonNullable<GameSummary['situation']>['detail']
+
 export type Follow =
   | { kind: 'league'; league: League }
   | { kind: 'team'; teamId: string }

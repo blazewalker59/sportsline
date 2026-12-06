@@ -24,9 +24,6 @@ export const leagueSchema = z.enum(LEAGUES).meta({ id: 'League' })
 
 const sideSchema = z.enum(['away', 'home']).meta({ id: 'Side' })
 
-/** League-specific payloads (Play Detail, Situation): any JSON. */
-export const jsonSchema = z.json().meta({ id: 'Json' })
-
 const scoreSchema = z.object({ away: int(), home: int() }).meta({ id: 'Score' })
 
 /** How a Team is shown wherever it appears: logo plus abbreviation. */
@@ -47,6 +44,195 @@ export const teamRefSchema = z
 const namedTeamSchema = teamRefSchema
   .extend({ name: z.string() })
   .meta({ id: 'NamedTeamRef' })
+
+// ─── League-specific payloads ──────────────────────────────────────────────
+// Play Detail and a Game's Situation, by League: each carries its `league`
+// (the discriminator, set as the item leaves the server), then what that
+// League's adapter records. Fields are optional because rows stored by an
+// older adapter may lack ones added since; unknown fields may appear.
+
+const leagueField = <TLeague extends (typeof LEAGUES)[number]>(l: TLeague) =>
+  z.literal(l)
+
+/** Players credited by a Play without being named in it (Sportsline ids). */
+const creditsSchema = z
+  .array(z.object({ id: z.string(), credit: z.string() }))
+  .optional()
+
+/** Who's on each base (names), before or after a plate appearance. */
+const basesSchema = z.object({
+  first: z.string().nullable(),
+  second: z.string().nullable(),
+  third: z.string().nullable(),
+})
+
+const pitchSchema = z.object({
+  number: int().nullable(),
+  type: z.string().nullable(),
+  typeCode: z.string().nullable(),
+  mph: z.number().nullable(),
+  call: z.string().nullable(),
+  isStrike: z.boolean(),
+  isBall: z.boolean(),
+  isInPlay: z.boolean(),
+  /** Where it crossed the plate (feet from the middle; height in feet). */
+  px: z.number().nullable(),
+  pz: z.number().nullable(),
+  zone: int().nullable(),
+  zoneTop: z.number().nullable(),
+  zoneBottom: z.number().nullable(),
+  /** The count after it. */
+  balls: int().nullable(),
+  strikes: int().nullable(),
+})
+
+const mlbPlayDetailSchema = z
+  .object({
+    league: leagueField('mlb'),
+    /** MLB's event name ("Home Run", "Stolen Base 2B"). */
+    event: z.string().nullish(),
+    rbi: int().optional(),
+    outs: int().nullish(),
+    batSide: z.string().nullish(),
+    pitchHand: z.string().nullish(),
+    menOnBase: z.string().nullish(),
+    reviewed: z.boolean().optional(),
+    basesBefore: basesSchema.optional(),
+    basesAfter: basesSchema.optional(),
+    pitches: z.array(pitchSchema).optional(),
+    hit: z
+      .object({
+        exitVelocity: z.number().nullable(),
+        launchAngle: z.number().nullable(),
+        distance: z.number().nullable(),
+        trajectory: z.string().nullable(),
+      })
+      .nullish(),
+    credits: creditsSchema,
+  })
+  .meta({ id: 'MlbPlayDetail' })
+
+const basketballPlayDetail = {
+  /** ESPN's play type ("Jump Shot", "Free Throw - 1 of 2"). */
+  type: z.string().optional(),
+  points: int().optional(),
+  shot: z.boolean().optional(),
+  /** Where on the court (ESPN's coordinates), when given. */
+  x: z.number().nullish(),
+  y: z.number().nullish(),
+  credits: creditsSchema,
+}
+
+const footballPlayDetail = {
+  /** ESPN's play type ("Pass Reception", "Rushing Touchdown"). */
+  type: z.string().optional(),
+  yards: int().nullish(),
+  /** Down and distance before and after ("1st & 10 at KC 25"). */
+  before: z.string().nullish(),
+  after: z.string().nullish(),
+  down: int().nullish(),
+  distance: int().nullish(),
+  isPenalty: z.boolean().optional(),
+  isTurnover: z.boolean().optional(),
+  drive: z
+    .object({
+      number: int(),
+      description: z.string().nullable(),
+      result: z.string().nullable(),
+    })
+    .nullish(),
+  credits: creditsSchema,
+}
+
+const nhlPlayDetailSchema = z
+  .object({
+    league: leagueField('nhl'),
+    shotType: z.string().nullish(),
+    /** "power play", "shorthanded", "empty net", or null at even strength. */
+    strength: z.string().nullish(),
+    zone: z.string().nullish(),
+    x: z.number().nullish(),
+    y: z.number().nullish(),
+    reason: z.string().nullish(),
+    penalty: z
+      .object({ infraction: z.string(), minutes: int().nullable() })
+      .nullish(),
+    shotsOnGoal: z.object({ away: int(), home: int() }).nullish(),
+    credits: creditsSchema,
+  })
+  .meta({ id: 'NhlPlayDetail' })
+
+/**
+ * A Play's League-specific detail, by `league` (null for Game Milestones).
+ */
+export const playDetailSchema = z
+  .discriminatedUnion('league', [
+    mlbPlayDetailSchema,
+    z
+      .object({ league: leagueField('nba'), ...basketballPlayDetail })
+      .meta({ id: 'NbaPlayDetail' }),
+    z
+      .object({ league: leagueField('cbb'), ...basketballPlayDetail })
+      .meta({ id: 'CbbPlayDetail' }),
+    z
+      .object({ league: leagueField('nfl'), ...footballPlayDetail })
+      .meta({ id: 'NflPlayDetail' }),
+    z
+      .object({ league: leagueField('cfb'), ...footballPlayDetail })
+      .meta({ id: 'CfbPlayDetail' }),
+    nhlPlayDetailSchema,
+  ])
+  .meta({ id: 'PlayDetail' })
+
+const basketballSituation = {
+  /** The Players on the court (Sportsline ids); absent at halftime. */
+  onCourt: z.array(z.string()).optional(),
+}
+const footballSituation = {
+  /** "3rd & 4 at KC 38". */
+  downDistance: z.string().nullish(),
+  /** The abbreviation of the team with the ball. */
+  possession: z.string().nullish(),
+}
+
+/** A live Game's League-specific Situation, by `league`. */
+export const situationDetailSchema = z
+  .discriminatedUnion('league', [
+    z
+      .object({
+        league: leagueField('mlb'),
+        outs: int().optional(),
+        balls: int().optional(),
+        strikes: int().optional(),
+        onFirst: z.boolean().optional(),
+        onSecond: z.boolean().optional(),
+        onThird: z.boolean().optional(),
+        batter: z.string().nullish(),
+        pitcher: z.string().nullish(),
+      })
+      .meta({ id: 'MlbSituation' }),
+    z
+      .object({ league: leagueField('nba'), ...basketballSituation })
+      .meta({ id: 'NbaSituation' }),
+    z
+      .object({ league: leagueField('cbb'), ...basketballSituation })
+      .meta({ id: 'CbbSituation' }),
+    z
+      .object({ league: leagueField('nfl'), ...footballSituation })
+      .meta({ id: 'NflSituation' }),
+    z
+      .object({ league: leagueField('cfb'), ...footballSituation })
+      .meta({ id: 'CfbSituation' }),
+    z
+      .object({
+        league: leagueField('nhl'),
+        /** "BOS power play (5 on 4)", "TOR goalie pulled", "5 on 5". */
+        strength: z.string().nullish(),
+        intermission: z.boolean().optional(),
+      })
+      .meta({ id: 'NhlSituation' }),
+  ])
+  .meta({ id: 'SituationDetail' })
 
 export const timelinePlayerSchema = z.object({
   id: z.string(),
@@ -83,7 +269,20 @@ export const timelineItemSchema = z
     /** For an `overturn` item, the Play it overturns. */
     overturnOf: z.string().nullable(),
     players: z.array(timelinePlayerSchema),
-    detail: jsonSchema,
+    /** The Play's League-specific detail (null for Game Milestones). */
+    detail: playDetailSchema.nullable(),
+    /**
+     * The big line the web shows on the item's card: a Scoring Play's or
+     * Overturn's ("Touchdown", "Power-play goal", "Overturned"), a Notable
+     * Play's short lead ("Sack", "36 yards"), else null. The web's own
+     * itemHeadline (src/lib/timeline/chat.ts), computed on the server.
+     */
+    headline: z.string().nullable(),
+    /**
+     * A Scoring Play's short "who did what" ("Mahomes → Kelce · 23 yds"),
+     * as the web's card shows it under the headline, else null.
+     */
+    summary: z.string().nullable(),
   })
   .meta({ id: 'TimelineItem' })
 
@@ -98,8 +297,9 @@ export const gameSummarySchema = z
     awayTeam: namedTeamSchema,
     homeTeam: namedTeamSchema,
     score: scoreSchema,
+    /** A live Game's Situation (null otherwise). */
     situation: z
-      .object({ segmentLabel: z.string(), detail: jsonSchema })
+      .object({ segmentLabel: z.string(), detail: situationDetailSchema })
       .nullable(),
   })
   .meta({ id: 'GameSummary' })
@@ -289,6 +489,27 @@ export const meSchema = z
     firstRunDone: z.boolean().optional(),
   })
   .meta({ id: 'Me' })
+
+/**
+ * `GET /api/v1/viewer`: who the Viewer is and what every client shows the
+ * same way: their Follows, Read Marker, League row, how prices read, and
+ * their Timeline tabs. (`/me` is the web's ViewerState, with its own
+ * preferences; deprecated for other clients.)
+ */
+export const viewerSchema = z
+  .object({
+    viewer: viewerProfileSchema,
+    follows: z.array(followEntrySchema),
+    /** occurredAt of the newest item the Viewer had seen, if any. */
+    readAt: z.string().nullable(),
+    /** League order on the Scope row, and which Leagues are hidden. */
+    leagues: leagueSettingsSchema,
+    /** Kalshi prices as cents (61¢) or as a payout multiplier (1.6×). */
+    priceDisplay: z.enum(['cents', 'multiplier']),
+    /** Their Timeline tabs, as `GET /api/v1/timeline/scopes` answers. */
+    scopes: scopesSchema,
+  })
+  .meta({ id: 'Viewer' })
 
 /** What a Viewer's socket receives as the Timeline changes. */
 export const timelineEventSchema = z
@@ -1118,6 +1339,7 @@ export type ApiError = z.output<typeof apiErrorSchema>
 /** Everything api/schema/ holds, by file name. */
 export const API_SCHEMAS = {
   'me.response': meSchema,
+  'viewer.response': viewerSchema,
   'timeline.response': timelinePageSchema,
   'timeline-scopes.response': scopesSchema,
   'games.response': gamesSchema,

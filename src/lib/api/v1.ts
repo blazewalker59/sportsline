@@ -47,7 +47,7 @@ import {
 } from '@/lib/timeline/read'
 import { readScopeTabs } from '@/lib/timeline/scopes'
 import { PriceConflict, UserError } from '@/lib/userError'
-import { readViewerState } from '@/lib/viewer/read'
+import { readViewerState, viewerView } from '@/lib/viewer/read'
 import { apiScopes } from '@/lib/agents/tokens'
 import {
   followInput,
@@ -132,7 +132,15 @@ const SCOPE_SWITCH: Record<TokenScope, string> = {
 }
 
 const ROUTES: Array<Route> = [
+  // Deprecated for clients other than the web: /viewer is the shared part.
   get(/^\/me$/, ({ ctx }) => readViewerState(ctx)),
+  get(/^\/viewer$/, async ({ ctx }) => {
+    const [state, scopes] = await Promise.all([
+      readViewerState(ctx),
+      readScopeTabs(ctx),
+    ])
+    return viewerView(state, scopes)
+  }),
   get(/^\/timeline$/, ({ ctx, url }) =>
     readTimeline(
       ctx,

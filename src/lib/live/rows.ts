@@ -6,6 +6,9 @@
 import type { games, teams, timelineItems } from '@/lib/db/schema'
 import type {
   GameSummary,
+  ItemFacts,
+  PlayDetail,
+  SituationDetail,
   TeamRef,
   TimelineItem,
   TimelinePlayer,
@@ -18,6 +21,7 @@ import type {
   SourcePlay,
 } from '@/lib/model/types'
 import { teamColors } from '@/lib/brand/teamColors'
+import { itemHeadline, itemSummary } from '@/lib/timeline/chat'
 
 export type ItemRow = typeof timelineItems.$inferSelect
 type GameRow = typeof games.$inferSelect
@@ -92,11 +96,48 @@ function withCredits(
   return { ...base, credits: resolved }
 }
 
+/**
+ * A stored payload as it leaves the server: an object gains its
+ * `league` (the API's discriminator, docs/api-v1.md); anything else (a
+ * Milestone's null) is null.
+ */
+function withLeague<TOut>(
+  league: League,
+  payload: Json | undefined,
+): TOut | null {
+  return payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? ({ ...payload, league } as TOut)
+    : null
+}
+
+/** A Situation as it leaves the server, its detail tagged by League. */
+export function apiSituation(
+  league: League,
+  situation: Situation | null,
+): GameSummary['situation'] {
+  if (!situation) return null
+  return {
+    segmentLabel: situation.segmentLabel,
+    detail: withLeague<SituationDetail>(league, situation.detail) ?? {
+      league,
+    },
+  }
+}
+
 export function toTimelineItem(
   row: ItemRow,
   away: TeamRef,
   home: TeamRef,
 ): TimelineItem {
+  const facts = itemFacts(row, away, home)
+  return {
+    ...facts,
+    headline: itemHeadline(facts),
+    summary: itemSummary(facts),
+  }
+}
+
+function itemFacts(row: ItemRow, away: TeamRef, home: TeamRef): ItemFacts {
   return {
     id: row.id,
     gameId: row.gameId,
@@ -118,7 +159,7 @@ export function toTimelineItem(
     revisedAt: row.revisedAt,
     overturnOf: row.overturnOf,
     players: row.players,
-    detail: row.detail,
+    detail: withLeague<PlayDetail>(row.league, row.detail),
   }
 }
 
@@ -144,7 +185,7 @@ export function toGameSummary(
       conference: row.homeConference ?? null,
     },
     score: { away: row.awayScore, home: row.homeScore },
-    situation: row.situation ?? null,
+    situation: apiSituation(row.league, row.situation ?? null),
   }
 }
 

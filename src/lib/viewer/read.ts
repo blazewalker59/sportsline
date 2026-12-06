@@ -7,7 +7,11 @@
 
 import { and, eq, sql } from 'drizzle-orm'
 import type { z } from 'zod'
-import type { followEntrySchema, meSchema } from '@/lib/api/schemas'
+import type {
+  followEntrySchema,
+  meSchema,
+  viewerSchema,
+} from '@/lib/api/schemas'
 import type { ViewerContext } from './context'
 import type { ViewerProfile } from './session'
 import type { CloudflareEnv, Database } from '@/lib/db'
@@ -150,6 +154,27 @@ function keepSyncing(env: CloudflareEnv, viewerId: string): void {
   void startViewerSync(env, viewerId).catch((error: unknown) =>
     reportError(env, 'viewer-sync', error, { viewerId }),
   )
+}
+
+export type ViewerView = z.output<typeof viewerSchema>
+
+/**
+ * `/api/v1/viewer`: the part of a Viewer's state every client shares (who,
+ * Follows, Read Marker, League row, price display) and their Timeline tabs.
+ * The web-only rest of ViewerState (isAdmin, firstRunDone) stays with /me.
+ */
+export function viewerView(
+  state: ViewerState & { viewer: ViewerProfile },
+  scopes: ViewerView['scopes'],
+): ViewerView {
+  return {
+    viewer: state.viewer,
+    follows: state.follows,
+    readAt: state.readAt,
+    leagues: state.leagues,
+    priceDisplay: state.priceDisplay ?? 'cents',
+    scopes,
+  }
 }
 
 /**

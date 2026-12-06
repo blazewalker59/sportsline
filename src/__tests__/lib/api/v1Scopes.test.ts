@@ -18,8 +18,10 @@ import type { TimelineScope } from '@/lib/model/scope'
 import type { Follow } from '@/lib/model/timeline'
 import {
   apiErrorSchema,
+  meSchema,
   scopesSchema,
   timelinePageSchema,
+  viewerSchema,
 } from '@/lib/api/schemas'
 import { coverScope } from '@/lib/model/scope'
 import { followsFromParam, followsToParam } from '@/lib/model/timeline'
@@ -463,6 +465,38 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       expect(res.status, query).toBe(400)
       expect(apiErrorSchema.parse(res.body).error.code).toBe('bad_request')
     }
+  })
+
+  it('splits /me: /viewer is the shared part, with the tabs', async () => {
+    const res = await api('/api/v1/viewer')
+    expect(res.status).toBe(200)
+    const viewer = viewerSchema.parse(res.body)
+    const me = meSchema.parse((await api('/api/v1/me')).body)
+    // /me is untouched, web preferences and all (deprecated for native).
+    expect(me).toHaveProperty('firstRunDone')
+    expect(viewer).toEqual({
+      viewer: me.viewer,
+      follows: me.follows,
+      readAt: me.readAt,
+      leagues: me.leagues,
+      priceDisplay: me.priceDisplay,
+      scopes: (await api('/api/v1/timeline/scopes')).body,
+    })
+    expect(viewer).not.toHaveProperty('firstRunDone')
+    expect(viewer).not.toHaveProperty('isAdmin')
+  })
+
+  it('sends each item’s headline and summary', async () => {
+    const page = timelinePageSchema.parse(
+      (
+        await api(
+          `/api/v1/timeline?sportsDay=${DAY}&scope=league:nfl&includeRoutine=1`,
+        )
+      ).body,
+    )
+    const td = page.items.find((i) => i.id === 'it_nfl_td')
+    expect(td).toMatchObject({ headline: 'Score', summary: null })
+    expect(page.items.find((i) => i.id === 'it_nfl_run')?.headline).toBeNull()
   })
 
   it('lists the Viewer’s tabs and League row', async () => {

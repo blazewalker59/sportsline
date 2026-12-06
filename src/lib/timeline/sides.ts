@@ -5,7 +5,11 @@
  * player is on the other side). Pure.
  */
 
-import type { TimelineItem, TimelinePlayer } from '@/lib/model/timeline'
+import type {
+  ItemFacts,
+  TimelineItem,
+  TimelinePlayer,
+} from '@/lib/model/timeline'
 import type { League, Side } from '@/lib/model/types'
 
 /** Roles played by the side opposite the Play's acting team, per League. */
@@ -90,14 +94,14 @@ function lastName(name: string): string {
 }
 
 function byRole(
-  item: TimelineItem,
+  item: ItemFacts,
   ...roles: Array<string>
 ): Array<TimelinePlayer> {
   return item.players.filter((p) => roles.includes(p.role))
 }
 
 /** A Scoring Play's short "who did what" line, or null when there's no good one. */
-export function scoringSummary(item: TimelineItem): string | null {
+export function scoringSummary(item: ItemFacts): string | null {
   const text = item.description
   const first = (...roles: Array<string>) => byRole(item, ...roles)[0]
   switch (item.league) {

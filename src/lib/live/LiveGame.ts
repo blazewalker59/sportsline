@@ -23,7 +23,7 @@ import {
   nextPollDelay,
   retryAfterFailure,
 } from './pacing'
-import { itemRow, storedSituation, toTimelineItem } from './rows'
+import { apiSituation, itemRow, storedSituation, toTimelineItem } from './rows'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { SeenItem } from './diff'
 import type { ItemRow, TrackedGame } from './rows'
@@ -575,7 +575,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
                 awayTeam: away,
                 homeTeam: home,
                 score: snapshot.score,
-                situation,
+                situation: apiSituation(game.league, situation),
               },
             },
           ]
