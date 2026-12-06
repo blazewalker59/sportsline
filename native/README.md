@@ -113,7 +113,11 @@ frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live
 `cash-out`, `cash-out-combo`, `cash-out-asking`, `cash-out-sold`, `cash-out-moved`,
 `cash-out-scope`, `trades`, `trade-confirm`, `trades-locked`, `roster`, `roster-drop`,
 `roster-locked`, `players`, `players-add`, `settings`, `game-actions`, `notice-scope`
-(screenshots in `screenshots/actions/`).
+(screenshots in `screenshots/actions/`); the entity pane: `game-visuals` (`-dark`, `-mlb`,
+`-nhl`, `-nba`), `game-box` (`-dark`), `play-mlb` (`-dark`), `play-nfl`, `play-nhl` (`-dark`),
+`player` (`-dark`), `team` (`-dark`), `team-roster` (`-dark`) (screenshots in
+`screenshots/entities/`; `scripts/pane-scroll.json`, `pane-scroll-end.json` and `box-focus.json`
+scroll the pane and show a box-score cell's keyboard focus).
 
 Actions against a real server (local only; it puts back what it changes), with a device token
 holding `read` and `account`:
@@ -151,6 +155,14 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   `app/act.rs` for actions); sign-in; tooling scenes.
 - `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
   (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
+- The entity pane (Play → Player → Team → Game, with back and forward in the split pane):
+  `src/api/{plays,players,teams,entity,detail}.rs` (the `/api/v1` entity reads and the typed
+  per-League Play detail and Situation), `src/app/entity.rs` (the pane's history, its reducer,
+  the Player's 30 s live re-read, its keys and `COMMANDS`, the command list buttons are bound
+  to), `src/ui/{entity,game,play,player,team,boxscore,charts,field}.rs` (the views: the Game's
+  Situation, linescore, flow chart, box score and Plays by segment; Play detail with the strike
+  zone, bases and rink; Player and Team pages), `src/demo/entities.rs` (their demo data) and
+  `tests/entities.rs` (keyboard, focus and layout).
 - `src/demo.rs`: demo data, as API types.
 - `tests/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc).
 - `scripts/bundle.sh`: the app bundle; `scripts/vendor/`: Rune's installer (MIT), with an
