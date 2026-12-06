@@ -1,13 +1,13 @@
 //! The Viewer's settings that live on the server: Alert levels (`GET`/`POST /api/v1/alerts`,
 //! the web's getAlertLevels / setAlertLevels; api/schema/alerts.*.json), the price display
-//! (`/viewer`'s `priceDisplay`; written with `POST /api/v1/price-display`, not served yet), and
+//! (`/viewer`'s `priceDisplay`; written with `POST /api/v1/price-display`, price-display.*.json), and
 //! the Teams to follow (`/follows/teams`, `/follows/search`; followables.response.json) for
 //! college opt-ins. Writes are actions: a fresh Idempotency-Key each, through `actions::post`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::actions::{ActionError, post};
+use super::actions::{ActionError, Transport, post};
 use super::sharp::PriceDisplay;
 use super::{Client, Error, League, MeFollow};
 
@@ -105,8 +105,8 @@ pub const FANTASY: [Choice<FantasyLevel>; 3] = [
     Choice { value: FantasyLevel::Off, short: "Off", label: "Off", hint: "" },
 ];
 
-/// Where the price display is saved. Not in `/api/v1` yet (docs/api-v1.md lists only the read);
-/// until it is, a 404 here keeps the choice on this Mac for the session.
+/// Where the price display is saved (`{priceDisplay}` in, the saved `{priceDisplay}` back). A
+/// server older than the route answers 404: the choice then stays on this Mac for the session.
 pub const PRICE_DISPLAY_PATH: &str = "/api/v1/price-display";
 
 impl Client {
@@ -132,10 +132,14 @@ impl Client {
     }
 
     pub fn set_price_display(&self, key: &str, display: PriceDisplay) -> Result<PriceDisplay, ActionError> {
-        let v = post(self, PRICE_DISPLAY_PATH, key, &json!({ "priceDisplay": display }))?;
-        // `{priceDisplay}` back, or a 204: either way it's what was sent.
-        Ok(v.and_then(|v| serde_json::from_value(v["priceDisplay"].clone()).ok()).unwrap_or(display))
+        save_price_display(self, key, display)
     }
+}
+
+fn save_price_display<T: Transport + ?Sized>(t: &T, key: &str, display: PriceDisplay) -> Result<PriceDisplay, ActionError> {
+    let v = post(t, PRICE_DISPLAY_PATH, key, &json!({ "priceDisplay": display }))?;
+    // The saved `{priceDisplay}` back (or, from a proxy, nothing): either way it's what was sent.
+    Ok(v.and_then(|v| serde_json::from_value(v["priceDisplay"].clone()).ok()).unwrap_or(display))
 }
 
 fn decode<T: serde::de::DeserializeOwned>(v: Option<serde_json::Value>) -> Result<T, ActionError> {
@@ -146,7 +150,7 @@ fn decode<T: serde::de::DeserializeOwned>(v: Option<serde_json::Value>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::actions::{Raw, Transport};
+    use crate::api::actions::Raw;
     use std::cell::RefCell;
 
     #[test]
@@ -220,5 +224,24 @@ mod tests {
         let sent = f.0.borrow();
         assert_eq!(sent.len(), 1);
         assert_eq!((sent[0].0.as_str(), sent[0].1.as_str()), ("/api/v1/alerts", "k1"));
+    }
+
+    /// The price display's input and answer are `{priceDisplay}`, in the schema's words.
+    #[test]
+    fn the_price_display_matches_its_schemas_and_saves_once_with_its_key() {
+        for name in ["price-display.input", "price-display.response"] {
+            let s = schema(name);
+            let def = s["$ref"].as_str().and_then(|r| r.strip_prefix("#/$defs/")).unwrap();
+            let obj = &s["$defs"][def];
+            let words: Vec<&str> =
+                obj["properties"]["priceDisplay"]["enum"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+            assert_eq!(words, ["cents", "multiplier"], "{name}");
+            assert_eq!(obj["required"], json!(["priceDisplay"]), "{name}");
+        }
+        let f = Fake(RefCell::new(vec![]), Raw { status: 200, retry_after: None, body: r#"{"priceDisplay":"multiplier"}"#.into() });
+        assert!(matches!(save_price_display(&f, "k2", PriceDisplay::Multiplier), Ok(PriceDisplay::Multiplier)));
+        let sent = f.0.borrow();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0], (PRICE_DISPLAY_PATH.into(), "k2".into(), json!({ "priceDisplay": "multiplier" })));
     }
 }

@@ -15,6 +15,7 @@ import { gameDetailInput } from '@/lib/games/read'
 import {
   followInput,
   leagueSettingsInput,
+  priceDisplayInput,
   readMarkerInput,
 } from '@/lib/viewer/actions'
 import { reactionInput } from '@/lib/reactions/actions'
@@ -35,6 +36,7 @@ const API_INPUTS = {
   'reaction.input': reactionInput,
   'read-marker.input': readMarkerInput,
   'league-order.input': leagueSettingsInput,
+  'price-display.input': priceDisplayInput,
   'cash-out-quote.input': cashOutQuoteInput,
   'cash-out.input': cashOutInput,
   'roster-move.input': moveInput,

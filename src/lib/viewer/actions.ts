@@ -1,6 +1,6 @@
 /**
  * The Viewer's own account changes (CONTEXT.md, "Viewer"): Follows, the
- * Read Marker and League order. Plain functions of `(ViewerContext,
+ * Read Marker, League order and price display. Plain functions of `(ViewerContext,
  * validated input)`, shared by the web app's server functions
  * (./server.ts) and `/api/v1` (docs/adr/0013, "Actions from native"), so
  * both validate and behave the same. Server only.
@@ -16,7 +16,13 @@ import type { FollowEntry } from './read'
 import type { ViewerContext } from './context'
 import type { League } from '@/lib/model/types'
 import type { LeagueSettings } from '@/lib/model/leagues'
-import { follows, leagueSettings, readMarkers } from '@/lib/db/schema'
+import type { PriceDisplay } from '@/lib/model/price'
+import {
+  follows,
+  leagueSettings,
+  readMarkers,
+  viewerSettings,
+} from '@/lib/db/schema'
 import { LEAGUES, isCollege } from '@/lib/model/types'
 import { ROW_ITEMS, normalizeLeagueSettings } from '@/lib/model/leagues'
 import { markFirstRunDone } from '@/lib/viewer/prefs'
@@ -135,4 +141,23 @@ export async function setLeagueSettings(
       set: { ...settings, updatedAt: now },
     })
   return settings
+}
+
+export const priceDisplayInput = z
+  .object({ priceDisplay: z.enum(['cents', 'multiplier']) })
+  .meta({ id: 'SetPriceDisplayInput' })
+
+/** Show Kalshi prices as cents or as a payout multiplier, everywhere. */
+export async function setPriceDisplay(
+  { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
+  data: z.output<typeof priceDisplayInput>,
+): Promise<{ priceDisplay: PriceDisplay }> {
+  await db
+    .insert(viewerSettings)
+    .values({ viewerId: viewer.id, priceDisplay: data.priceDisplay })
+    .onConflictDoUpdate({
+      target: viewerSettings.viewerId,
+      set: { priceDisplay: data.priceDisplay },
+    })
+  return { priceDisplay: data.priceDisplay }
 }

@@ -28,6 +28,7 @@ import {
   followsSchema,
   leagueSettingsSchema,
   moveOptionsSchema,
+  priceDisplaySchema,
   tradeDecisionSchema,
   tradingSchema,
 } from '@/lib/api/schemas'
@@ -1345,6 +1346,48 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
   })
 
   describe('account', () => {
+    it('sets the price display as the web does, for every client', async () => {
+      const viewer = await provider('viewer')
+      const stored = () =>
+        sqlite.query('SELECT price_display FROM viewer_settings').all()
+
+      const web = await asWeb(viewer.setPriceDisplay_createServerFn_handler, {
+        display: 'multiplier',
+      })
+      expect(web.result).toBe('multiplier')
+      expect(stored()).toEqual([{ price_display: 'multiplier' }])
+
+      const key = uuid()
+      const send = () =>
+        serve(
+          call('POST', '/price-display', {
+            body: { priceDisplay: 'cents' },
+            key,
+          }),
+        )
+      const native = await send()
+      expect(native.status).toBe(200)
+      expect(priceDisplaySchema.parse(await native.json())).toEqual({
+        priceDisplay: 'cents',
+      })
+      expect(stored()).toEqual([{ price_display: 'cents' }])
+      const viewerView = (await (
+        await serve(call('GET', '/viewer'))
+      ).json()) as { priceDisplay: string }
+      expect(viewerView.priceDisplay).toBe('cents')
+
+      // A retry with the same key gets the same answer, and runs nothing.
+      const retry = await send()
+      expect(retry.headers.get('idempotent-replayed')).toBe('true')
+      expect(await retry.json()).toEqual({ priceDisplay: 'cents' })
+
+      const bad = await serve(
+        call('POST', '/price-display', { body: { priceDisplay: 'decimal' } }),
+      )
+      expect(bad.status).toBe(400)
+      expect(stored()).toEqual([{ price_display: 'cents' }])
+    })
+
     it('follows, reacts, marks read and orders Leagues as the web does', async () => {
       const viewer = await provider('viewer')
       const follow = { kind: 'league', target: 'nhl', following: true }

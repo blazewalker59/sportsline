@@ -515,6 +515,11 @@ export const meSchema = z
   })
   .meta({ id: 'Me' })
 
+/** `POST /api/v1/price-display`'s answer: what was saved. */
+export const priceDisplaySchema = z
+  .object({ priceDisplay: z.enum(['cents', 'multiplier']) })
+  .meta({ id: 'PriceDisplaySetting' })
+
 /**
  * `GET /api/v1/viewer`: who the Viewer is and what every client shows the
  * same way: their Follows, Read Marker, League row, how prices read, and
@@ -1434,6 +1439,7 @@ export const API_SCHEMAS = {
   'reactions.response': myReactionsSchema,
   'reaction.response': itemReactionsSchema,
   'league-order.response': leagueSettingsSchema,
+  'price-display.response': priceDisplaySchema,
   'cash-out-quote.response': cashOutQuoteSchema,
   'cash-out.response': cashOutViewSchema,
   'trades.response': tradingSchema,

@@ -16,6 +16,7 @@ import {
   readMarkerInput,
   setFollow as saveFollow,
   setLeagueSettings as saveLeagueSettings,
+  setPriceDisplay as savePriceDisplay,
   markRead as saveReadMarker,
 } from './actions'
 import {
@@ -28,7 +29,6 @@ import type { Followable } from './followables'
 import type { FollowEntry, ViewerState } from './read'
 import type { LeagueSettings } from '@/lib/model/leagues'
 import { getCloudflareEnv } from '@/lib/db'
-import { viewerSettings } from '@/lib/db/schema'
 import { DEFAULT_LEAGUE_SETTINGS } from '@/lib/model/leagues'
 import { markFirstRunDone } from '@/lib/viewer/prefs'
 
@@ -62,15 +62,12 @@ export const setPriceDisplay = createServerFn({ method: 'POST' })
   .validator((data: { display: string }) =>
     z.object({ display: z.enum(['cents', 'multiplier']) }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    await db
-      .insert(viewerSettings)
-      .values({ viewerId, priceDisplay: data.display })
-      .onConflictDoUpdate({
-        target: viewerSettings.viewerId,
-        set: { priceDisplay: data.display },
-      })
-    return data.display
+  .handler(async ({ data, context: { db, viewer } }) => {
+    const saved = await savePriceDisplay(
+      { db, viewer },
+      { priceDisplay: data.display },
+    )
+    return saved.priceDisplay
   })
 
 /** Save how the Viewer arranges Leagues; returns the normalized settings. */

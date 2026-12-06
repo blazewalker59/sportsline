@@ -59,9 +59,11 @@ import {
   followInput,
   leagueSettingsInput,
   markRead,
+  priceDisplayInput,
   readMarkerInput,
   setFollow,
   setLeagueSettings,
+  setPriceDisplay,
 } from '@/lib/viewer/actions'
 import { reactionInput, setReaction } from '@/lib/reactions/actions'
 import {
@@ -257,6 +259,9 @@ const ROUTES: Array<Route> = [
   ),
   post(/^\/league-order$/, 'account', ({ ctx, body }) =>
     setLeagueSettings(ctx, leagueSettingsInput.parse(body)),
+  ),
+  post(/^\/price-display$/, 'account', ({ ctx, body }) =>
+    setPriceDisplay(ctx, priceDisplayInput.parse(body)),
   ),
 
   // ─── trade: cash out (docs/adr/0012), Agents' proposals (0008) ──────────

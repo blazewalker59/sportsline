@@ -1,6 +1,6 @@
 # Sportsline API v1
 
-The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Reactions, Predictions and their Fantasy leagues; Sharp picks; a Prediction's odds and the Record for a range; a league's race, days, other Matchups, Activity, What-if, History and Who Has?. [Actions](#actions): Follows, Reactions, the Read Marker, League order and Who Has? answers; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
+The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Reactions, Predictions and their Fantasy leagues; Sharp picks; a Prediction's odds and the Record for a range; a league's race, days, other Matchups, Activity, What-if, History and Who Has?. [Actions](#actions): Follows, Reactions, the Read Marker, League order, price display and Who Has? answers; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
 
 Base URL: `https://sportsline.dev` (locally `http://localhost:3000`). Domain words (Scope, Follow, Sports Day, Game Milestone…) are as CONTEXT.md defines them.
 
@@ -268,7 +268,7 @@ The same actions as the web app, through the same functions with the same valida
 | Scope | What | A new Mac app |
 | --- | --- | --- |
 | `read` | every `GET` above | on |
-| `account` | Follows, Reactions, Read Marker, League order, Who Has? answers, Alert levels | on |
+| `account` | Follows, Reactions, Read Marker, League order, price display, Who Has? answers, Alert levels | on |
 | `trade` | cash out; Agents' trades (list, approve, reject) | **off** |
 | `roster` | ESPN roster moves | **off** |
 
@@ -293,6 +293,7 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204; with `Prefer: return=representation`, 200 and the item's `ItemReactions` after the change (`reaction.response.json`) |
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
 | `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
+| `POST /api/v1/price-display` | `{priceDisplay}`: `cents` or `multiplier` | the saved `{priceDisplay}` (`price-display.response.json`); every client shows Kalshi prices this way (`/viewer`'s `priceDisplay`) |
 | `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
 
 `target` is a League (`nfl`…; college Leagues are followed by Team), a Team id or a Player id.
