@@ -19,12 +19,16 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import football from '../../src/__tests__/fixtures/fantasy/football-matchup-2026-week-1.json'
 import basketball from '../../src/__tests__/fixtures/fantasy/basketball-category-matchup.json'
 import { readMatchup, readMatchupDay } from '../../src/lib/fantasy/matchup'
 import type { LineupPlayer, MatchupView, WireLeague } from '../../src/lib/fantasy/matchup'
 
-const OUT = path.join(import.meta.dir, '../src/demo/fantasy')
+const OUT = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../src/demo/fantasy',
+)
 
 const NFL: Record<number, string> = {
   1: 'ATL', 2: 'BUF', 3: 'CHI', 4: 'CIN', 5: 'CLE', 6: 'DAL', 7: 'DEN', 8: 'DET', 9: 'GB', 10: 'TEN', 11: 'IND',
