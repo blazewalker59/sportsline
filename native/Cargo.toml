@@ -1,0 +1,19 @@
+[package]
+name = "sportsline-rune"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }

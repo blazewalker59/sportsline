@@ -1,0 +1,5 @@
+{"events": [
+  {"t": 0.3, "type": "tap", "key": "chip-nhl", "hold": 0.05},
+  {"t": 1.2, "type": "tap", "key": "tile-tor-mtl", "hold": 0.05},
+  {"t": 2.2, "type": "tap", "key": "theme-toggle", "hold": 0.05}
+]}
