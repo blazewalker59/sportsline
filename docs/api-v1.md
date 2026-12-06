@@ -199,10 +199,12 @@ The Viewer switches `trade` ("Can cash out") and `roster` ("Can make roster move
 
 Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . : -` (a UUID). Make a fresh key for each action the Viewer takes, and send the **same** key when retrying it (a timeout, a lost connection, the app relaunching mid-request).
 
-- The first request with a key runs. Its answer (success or refusal) is kept for **24 hours**; a retry with the same key and the same body gets that answer back, with `Idempotent-Replayed: true`, and nothing runs again.
+- The first request with a key runs. Its answer (success or refusal: a bad request, `price_moved`, `quote_expired`, …) is kept for **24 hours**; a retry with the same key and the same body gets that answer back, with `Idempotent-Replayed: true`, and nothing runs again.
 - A retry while the first is still running: 409 `idempotency_in_progress`, `Retry-After: 1`.
 - The same key with another endpoint or body: 422 `idempotency_mismatch`.
-- A 500 isn't kept: retrying with the same key runs it again. A cash out or roster move still can't happen twice: each carries its own id (`cashOutId`, `moveId`), which the server refuses to send a second time.
+- Not kept, so retrying with the same key runs it again: a 500, and a 400 that says Kalshi or ESPN didn't answer or another move in the league is still on its way (nothing was done; it may work in a moment). A request that never answered (the server went away mid-run) can be retried with the same key after 2 minutes; until then it's 409 `idempotency_in_progress`.
+- When a retry runs again, a cash out (`POST …/cash-out`) or a proposal decision (`POST /trades/:id/approve|reject`) that already got as far as its record is answered with that record as it stands (`CashOut`, `TradeDecision`; for a cash out, maybe still `placing` or `unknown`: follow it with `GET /cash-outs/:id`), and nothing is sent again. A refusal kept for such an action is replayed the same way, as its record. A roster move answers with the move under its `moveId`.
+- A cash out or roster move can't happen twice even under a fresh key: each carries its own id (`cashOutId`, `moveId`), which the server refuses to send a second time.
 
 ### Account (`account`)
 

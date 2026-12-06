@@ -6,6 +6,12 @@
  * A retry while the first is still running is told to wait (409); the same
  * key with a different request is refused (422).
  *
+ * Not every answer is kept: our own failure (5xx) or an upstream that
+ * didn't answer (`TryAgain`) hands the key back, so a retry with it runs
+ * again, as a takeover. So does a claim whose Worker went away. A takeover
+ * first asks whether the action already has its record (src/lib/api/v1.ts)
+ * and answers with that, as it stands, rather than run again.
+ *
  * The domain keeps its own guard under this one: a cash out's id is its
  * client order id and a roster move's id is the sheet's, so even a request
  * whose answer was never kept can't send twice.
@@ -33,7 +39,8 @@ export interface IdempotentRequest {
 }
 
 export type Claim =
-  | { kind: 'run' }
+  /** `takeover`: the key was claimed before and never answered (or handed back). */
+  | { kind: 'run'; takeover: boolean }
   | { kind: 'replay'; status: number; body: string }
   | { kind: 'busy' }
   | { kind: 'mismatch' }
@@ -68,7 +75,7 @@ export async function claimKey(
     .values({ ...req, status: 'pending', createdAt: now.toISOString() })
     .onConflictDoNothing()
     .returning({ key: apiIdempotency.key })
-  if (claimed.length > 0) return { kind: 'run' }
+  if (claimed.length > 0) return { kind: 'run', takeover: false }
 
   const held = await db
     .select()
@@ -92,7 +99,8 @@ export async function claimKey(
     }
   if (now.getTime() - Date.parse(held.createdAt) < PENDING_STALE_MS)
     return { kind: 'busy' }
-  // The first request's Worker went away mid-run: take the claim over, once.
+  // The first request's Worker went away mid-run, or it handed the key
+  // back (releaseKey): take the claim over, once.
   const taken = await db
     .update(apiIdempotency)
     .set({ createdAt: now.toISOString() })
@@ -105,7 +113,7 @@ export async function claimKey(
       ),
     )
     .returning({ key: apiIdempotency.key })
-  return taken.length > 0 ? { kind: 'run' } : { kind: 'busy' }
+  return taken.length > 0 ? { kind: 'run', takeover: true } : { kind: 'busy' }
 }
 
 /** Keep the answer, to replay to a retry. */
@@ -124,14 +132,22 @@ export async function keepAnswer(
     )
 }
 
-/** Give the key up (our own failure): a retry runs afresh. */
+/**
+ * Hand the key back (our own failure, or an upstream that didn't answer):
+ * the claim is left as if its Worker had gone, so a retry with the key
+ * takes it over at once, and is told the action's record if it has one.
+ */
 export async function releaseKey(
   db: Database,
   tokenId: string,
   key: string,
+  now = new Date(),
 ): Promise<void> {
   await db
-    .delete(apiIdempotency)
+    .update(apiIdempotency)
+    .set({
+      createdAt: new Date(now.getTime() - PENDING_STALE_MS).toISOString(),
+    })
     .where(
       and(
         eq(apiIdempotency.tokenId, tokenId),

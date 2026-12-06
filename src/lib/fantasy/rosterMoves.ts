@@ -28,7 +28,7 @@ import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
 import { espnAccounts, fantasyMoves } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
-import { UserError } from '@/lib/userError'
+import { TryAgain, UserError } from '@/lib/userError'
 
 type LeagueRow = typeof fantasyLeagues.$inferSelect
 type Env = Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>
@@ -194,7 +194,7 @@ export async function sendMove(
         Date.parse(m.updatedAt) > stuck,
     )
   )
-    throw new UserError('Another move in this league is still on its way.')
+    throw new TryAgain('Another move in this league is still on its way.')
   const session = await loadSession(env, viewerId)
   if (!session) throw new UserError('Connect ESPN again to make moves.')
   const league = await leagueRosters(
@@ -203,7 +203,7 @@ export async function sendMove(
     row.season,
     row.leagueId,
   ).catch(() => {
-    throw new UserError('Couldn’t read the league from ESPN. Nothing was sent.')
+    throw new TryAgain('Couldn’t read the league from ESPN. Nothing was sent.')
   })
   const teamId = myTeamId(league, session.swid, row.teamId)
   if (teamId === null)

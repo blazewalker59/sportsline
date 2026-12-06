@@ -35,6 +35,20 @@ export class PriceConflict extends UserError {
   }
 }
 
+/**
+ * Nothing was done because something upstream (Kalshi, ESPN) didn't answer,
+ * or another step is still on its way: the same request may well work in
+ * a moment. The web shows the message; `/api/v1` answers it as any other
+ * refusal (400) but doesn't keep it for its Idempotency-Key, so a retry
+ * with the same key runs again (docs/api-v1.md).
+ */
+export class TryAgain extends UserError {
+  constructor(message: string) {
+    super(message, 400)
+    this.name = 'TryAgain'
+  }
+}
+
 /** The session is missing or over: a 401, which shows the Landing. */
 export class SignInRequired extends UserError {
   constructor() {
