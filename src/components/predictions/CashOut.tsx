@@ -14,6 +14,7 @@ import type { CashOutView } from '@/lib/kalshi/cashOutServer'
 import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import { Sheet } from '@/components/chat/Sheet'
 import { HoldKey } from '@/components/signal/HoldKey'
+import { KeyHint } from '@/components/keys/Keyboard'
 import { Meter } from '@/components/signal/Meter'
 import { Num } from '@/components/signal/Num'
 import { Segmented } from '@/components/signal/Segmented'
@@ -77,8 +78,12 @@ export function KalshiActions({
           <button
             type="button"
             onClick={() => setCashing(true)}
-            className={cn(KEY, 'key-ink')}
+            // C opens this sheet from the keyboard; it never confirms.
+            data-command="prediction.cash-out"
+            aria-keyshortcuts="C"
+            className={cn(KEY, 'key-ink relative')}
           >
+            <KeyHint command="prediction.cash-out" />
             Cash out
             {p.value !== null && (
               <span className="font-sans tracking-normal normal-case">

@@ -45,6 +45,7 @@ import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import type { ChangeDisplay } from '@/lib/kalshi/server'
 import type { IconName } from '@/components/layout/NavIcon'
 import type { GameStake } from '@/lib/timeline/stakes'
+import { KeyHint, useAriaShortcuts } from '@/components/keys/Keyboard'
 import { startersInPlay } from '@/components/fantasy/MatchupHero'
 import { NavGlyph } from '@/components/layout/NavIcon'
 import { isLiveGame } from '@/lib/timeline/stakes'
@@ -554,6 +555,7 @@ export function NarrowedBar({
 }) {
   const timeZone = useTimeZone()
   const summary = narrowingSummary(page, timeZone)
+  const shortcuts = useAriaShortcuts('timeline.clear-narrowing')
   return (
     <div
       role="status"
@@ -580,10 +582,12 @@ export function NarrowedBar({
         type="button"
         onClick={onClear}
         aria-label="Show everything"
-        aria-keyshortcuts="Meta+Backspace Control+Backspace"
-        className={cn(KEY, 'h-9 shrink-0 px-2.5')}
+        aria-keyshortcuts={shortcuts}
+        data-command="timeline.clear-narrowing"
+        className={cn(KEY, 'relative h-9 shrink-0 px-2.5')}
       >
         Show all ✕
+        <KeyHint command="timeline.clear-narrowing" />
       </button>
     </div>
   )

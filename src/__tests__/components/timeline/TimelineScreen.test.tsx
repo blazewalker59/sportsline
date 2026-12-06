@@ -8,6 +8,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  Outlet,
   RouterProvider,
   createMemoryHistory,
   createRootRoute,
@@ -38,6 +39,7 @@ import { sportsDayOf } from '@/lib/model/sportsDay'
 import { VIEWER_KEY } from '@/lib/viewer/queries'
 import { DEFAULT_LEAGUE_SETTINGS } from '@/lib/model/leagues'
 import { parseScope } from '@/lib/model/scope'
+import { KeyboardProvider } from '@/components/keys/Keyboard'
 
 const day = sportsDayOf(new Date())
 const fx = timelineFixture(day)
@@ -211,12 +213,25 @@ function setWide(wide: boolean, { rail = wide }: { rail?: boolean } = {}) {
   )
 }
 
-function renderTimeline(url: string, viewer = viewerState()) {
+function renderTimeline(
+  url: string,
+  viewer = viewerState(),
+  { keyboard = false }: { keyboard?: boolean } = {},
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   queryClient.setQueryData(VIEWER_KEY, viewer)
-  const rootRoute = createRootRoute()
+  // The app's keyboard (__root.tsx), for the keyboard's tests.
+  const rootRoute = keyboard
+    ? createRootRoute({
+        component: () => (
+          <KeyboardProvider>
+            <Outlet />
+          </KeyboardProvider>
+        ),
+      })
+    : createRootRoute()
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
   const timeline = createRoute({
     getParentRoute: () => rootRoute,
@@ -1005,5 +1020,128 @@ describe('TimelineScreen, narrow: the home board', () => {
       expect(document.querySelector('[data-scope-prompt]')).toBeTruthy(),
     )
     expect(board()).toBeNull()
+  })
+})
+
+describe('TimelineScreen, the keyboard', () => {
+  const key = (k: string, init: Record<string, unknown> = {}) =>
+    fireEvent.keyDown(document.activeElement ?? window, { key: k, ...init })
+  const mod = () =>
+    /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+  it('} and { step through what the board narrows to; ⌘⌫ shows everything', async () => {
+    setWide(false)
+    const { router } = renderTimeline('/?scope=all', viewerState(), {
+      keyboard: true,
+    })
+    await waitFor(() => expect(board()).toBeTruthy())
+    key('}', { shiftKey: true })
+    await waitFor(() => expect(narrowed()).toBeTruthy())
+    const first = search(router).game
+    expect(first).toBeTruthy()
+    key('}', { shiftKey: true })
+    await waitFor(() => expect(search(router).game).not.toBe(first))
+    key('{', { shiftKey: true })
+    await waitFor(() => expect(search(router).game).toBe(first))
+    key('Backspace', mod())
+    await waitFor(() => expect(narrowed()).toBeNull())
+    expect(search(router).game).toBeUndefined()
+  })
+
+  it('Esc closes the wide pane first, then shows everything', async () => {
+    setWide(true)
+    scopeOver.current = predictionsScope({
+      selectedPrediction: null,
+      fromAddress: true,
+    })
+    const { router } = renderTimeline(
+      '/?scope=predictions&prediction=pred_1&detail=prediction:pred_1',
+      viewerState(),
+      { keyboard: true },
+    )
+    await waitFor(() => expect(detailPane()).toBeTruthy())
+    key('Escape')
+    await waitFor(() => expect(detailPane()).toBeNull())
+    expect(search(router).prediction).toBe('pred_1')
+    key('Escape')
+    await waitFor(() => expect(search(router).prediction).toBeUndefined())
+  })
+
+  it('[ and ] step through the tabs', async () => {
+    setWide(false)
+    const { router } = renderTimeline('/?scope=all', viewerState(), {
+      keyboard: true,
+    })
+    await waitFor(() => expect(board()).toBeTruthy())
+    key(']')
+    await waitFor(() => expect(search(router).scope).toBe('predictions'))
+    key('[')
+    await waitFor(() => expect(search(router).scope).toBe('all'))
+  })
+
+  it('H toggles Highlights; D opens the day picker', async () => {
+    setWide(false)
+    renderTimeline('/?scope=all', viewerState(), { keyboard: true })
+    await waitFor(() => expect(board()).toBeTruthy())
+    const highlights = screen.getByRole('button', { name: /Highlights/ })
+    const before = highlights.getAttribute('aria-pressed')
+    key('h')
+    await waitFor(() =>
+      expect(highlights.getAttribute('aria-pressed')).not.toBe(before),
+    )
+    const picker = screen.getByRole('button', { name: /Choose a day/ })
+    expect(picker.getAttribute('aria-expanded')).toBe('false')
+    key('d')
+    await waitFor(() =>
+      expect(picker.getAttribute('aria-expanded')).toBe('true'),
+    )
+  })
+
+  it('J/K move through the plays, the wide pane’s Game following', async () => {
+    setWide(true)
+    const { router } = renderTimeline('/?game=g_mlb', viewerState(), {
+      keyboard: true,
+    })
+    await waitFor(() => expect(gamePane()).toBeTruthy())
+    const plays = [
+      ...scopeFeed()!.querySelectorAll<HTMLElement>('[data-nav-item]'),
+    ]
+    expect(plays.length).toBeGreaterThan(1)
+    // From one of the open Game's plays, J (or K) to another Game's.
+    plays.find((p) => p.dataset.gameId === 'g_mlb')!.focus()
+    const active = () => document.activeElement as HTMLElement
+    for (const k of ['j', 'k'])
+      for (
+        let i = 0;
+        i < plays.length && active().dataset.gameId === 'g_mlb';
+        i++
+      )
+        key(k)
+    const to = active().dataset.gameId
+    expect(active().matches('[data-nav-item]')).toBe(true)
+    expect(to).not.toBe('g_mlb')
+    await waitFor(() => expect(search(router).game).toBe(to))
+    await waitFor(() => expect(gamePane()!.dataset.gamePane).toBe(to))
+  })
+
+  it('closing the pane hands the keyboard back to the tile that opened it', async () => {
+    setWide(true)
+    renderTimeline('/?scope=all', viewerState(), { keyboard: true })
+    await waitFor(() => expect(board()).toBeTruthy())
+    const opener = tile(/^KC 14, BUF 10/)
+    opener.focus()
+    fireEvent.click(opener)
+    await waitFor(() => expect(gamePane()).toBeTruthy())
+    const close = screen.getByRole('link', { name: 'Close game' })
+    close.focus()
+    fireEvent.click(close)
+    await waitFor(() => expect(gamePane()).toBeNull())
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-page')).toBe(
+        'game:g_nfl',
+      ),
+    )
   })
 })

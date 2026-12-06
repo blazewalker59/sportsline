@@ -31,6 +31,7 @@ import { followsGame, inScope } from './timelineScope'
 import { usePastDay } from './usePastDay'
 import { useTimelineScope } from './useTimelineScope'
 import { useWideTimeline } from './useWideTimeline'
+import { useTimelineKeys } from './useTimelineKeys'
 import {
   FeedFilter,
   HeroLead,
@@ -75,6 +76,7 @@ import { useLiveTimeline } from '@/lib/timeline/useLiveTimeline'
 import { useToday } from '@/lib/timeline/useToday'
 import { useReadMarkerWriter, useViewer } from '@/lib/viewer/useViewer'
 import { viewerQuery } from '@/lib/viewer/queries'
+import { useFocusReturn } from '@/components/keys/Keyboard'
 import { cn } from '@/lib/utils'
 
 export function TimelineScreen({
@@ -616,6 +618,34 @@ function Timeline({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [paneOpen, wide, showDetail])
+
+  // A pane closing hands the keyboard back to the tile or play that opened it.
+  useFocusReturn(paneOpen && wide)
+  useTimelineKeys({
+    scope,
+    lastLeague,
+    goToScope,
+    boardPages,
+    currentPage,
+    narrowed: Boolean(narrowedTo),
+    // Narrowing from the keyboard never toggles it off, as a second tap does.
+    narrow: (page) =>
+      wide && page.kind !== 'game'
+        ? selectWide(page.kind, page.id)
+        : pickPage(page),
+    clear: () => pickPage({ kind: 'all' }),
+    paneOpen: paneOpen && wide,
+    closePane: () => showDetail(null),
+    gameId,
+    games: timeline.games,
+    items: timeline.items,
+    predictions: s.openPredictions,
+    leagues: s.fantasyLeagues,
+    rowItems: s.rowItems,
+    openPrediction: (id) =>
+      wide ? selectWide('prediction', id) : openPrediction(id),
+    openMatchup: (id) => (wide ? selectWide('matchup', id) : openMatchup(id)),
+  })
 
   const feedFooter = (
     <FeedFooter

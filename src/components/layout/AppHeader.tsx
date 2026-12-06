@@ -7,6 +7,13 @@ import type { IconName } from './NavIcon'
 import { Wordmark } from '@/components/signal/Logo'
 import { signIn, signOutClient } from '@/lib/auth/client'
 import { VIEWER_KEY, useViewer } from '@/lib/viewer/useViewer'
+import {
+  HINTS_KEY,
+  KeyHint,
+  useAriaShortcuts,
+  useKeyboard,
+} from '@/components/keys/Keyboard'
+import { useStoredValue } from '@/lib/useStoredValue'
 import { cn } from '@/lib/utils'
 
 /** Sticky top bar shared by every screen. `children` sits next to the wordmark. */
@@ -41,6 +48,7 @@ export function AppHeader({
         {children}
         <div className="ml-auto flex items-center gap-1.5">
           {right}
+          <ShortcutsKey />
           <ThemeButton />
           <AccountButton />
         </div>
@@ -182,6 +190,7 @@ function AccountButton() {
                 hint="Let an AI agent read your picks"
                 onPick={() => setOpen(false)}
               />
+              <KeyboardSetting />
               {data.isAdmin && (
                 <MenuItem
                   to="/admin"
@@ -211,6 +220,66 @@ function AccountButton() {
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * The shortcuts help, from the header: only with a pointer and keyboard
+ * (a desktop), where shortcuts mean anything.
+ */
+function ShortcutsKey() {
+  const keyboard = useKeyboard()
+  const shortcuts = useAriaShortcuts('app.help')
+  if (!keyboard) return null
+  return (
+    <button
+      type="button"
+      onClick={() => keyboard.openHelp()}
+      aria-label="Keyboard shortcuts"
+      aria-keyshortcuts={shortcuts}
+      title="Keyboard shortcuts"
+      className="key relative hidden size-10 shrink-0 items-center justify-center rounded-full text-sm font-bold [@media(any-pointer:fine)]:inline-flex"
+    >
+      ?
+      <KeyHint command="app.help" />
+    </button>
+  )
+}
+
+/**
+ * Settings → Keyboard: show each button's shortcut on it, on this device
+ * (as the board's layout is kept). Holding ⌘/Ctrl peeks at them anyway.
+ */
+function KeyboardSetting() {
+  const [value, set] = useStoredValue(HINTS_KEY)
+  const on = value === '1'
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => set(on ? null : '1')}
+      className="hidden w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-background [@media(any-pointer:fine)]:flex"
+    >
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-notice font-label text-xs font-bold text-muted">
+        ⌘
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">Keyboard</span>
+        <span className="block truncate text-2xs text-muted">
+          Show shortcuts on buttons
+        </span>
+      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors',
+          on ? 'justify-end bg-foreground' : 'well justify-start',
+        )}
+      >
+        <span className="size-4 rounded-full bg-surface shadow-[0_1px_2px_var(--key-shade)]" />
+      </span>
+    </button>
   )
 }
 
