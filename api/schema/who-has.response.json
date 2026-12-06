@@ -1,0 +1,154 @@
+{
+  "title": "who-has.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/WhoHas",
+  "$defs": {
+    "WhoHas": {
+      "type": "object",
+      "properties": {
+        "encounter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WhoHasEncounter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record": {
+          "$ref": "#/$defs/WhoHasRecord"
+        }
+      },
+      "required": [
+        "encounter",
+        "record"
+      ]
+    },
+    "WhoHasEncounter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sport": {
+          "type": "string",
+          "enum": [
+            "football",
+            "basketball",
+            "baseball"
+          ]
+        },
+        "leagueName": {
+          "type": "string"
+        },
+        "player": {
+          "type": "object",
+          "properties": {
+            "espnId": {
+              "type": "integer"
+            },
+            "sourcePlayerId": {
+              "type": "string"
+            },
+            "headshot": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "playerId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "positionId": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "proTeamId": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "teamId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "teamAbbrev": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "teamLogo": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "espnId",
+            "name",
+            "positionId",
+            "proTeamId"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "teamId",
+              "name"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "sport",
+        "leagueName",
+        "player",
+        "status",
+        "options"
+      ]
+    },
+    "WhoHasRecord": {
+      "type": "object",
+      "properties": {
+        "right": {
+          "type": "integer"
+        },
+        "answered": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "right",
+        "answered"
+      ]
+    }
+  }
+}

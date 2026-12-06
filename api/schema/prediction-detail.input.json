@@ -1,0 +1,23 @@
+{
+  "title": "prediction-detail.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400
+    },
+    "window": {
+      "default": "life",
+      "type": "string",
+      "enum": [
+        "life",
+        "day"
+      ]
+    }
+  },
+  "required": [
+    "id"
+  ]
+}

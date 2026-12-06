@@ -4,37 +4,36 @@
  */
 
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, eq, gte, isNull, sql } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { EspnError, bracedSwid, fanProfile } from './client'
 import { discoverConnectedLeagues } from './discoverNow'
 import { leagueFromUrl } from './discovery'
 import { seasonOf } from './sports'
-import {
-  leagueRowId,
-  loadSession,
-  readActivity,
-  readDay,
-  readLeagueMatchup,
-  syncAccount,
-  syncLeague,
-} from './sync'
+import { leagueRowId, loadSession, syncAccount, syncLeague } from './sync'
 import { sleeperUser } from './sleeper/client'
-import {
-  readActivity as readSleeperActivity,
-  readLeagueMatchup as readSleeperLeagueMatchup,
-  sleeperLeagueRowId,
-  syncAccount as syncSleeper,
-} from './sleeper/sync'
-import { WHO_HAS_FOR_MS } from './whoHas'
+import { sleeperLeagueRowId, syncAccount as syncSleeper } from './sleeper/sync'
 import {
   readEspnConnection,
   readFantasyLeague,
   readFantasyLeagues,
   readSleeperConnection,
 } from './read'
-import { readWhatIf } from './whatIfRead'
-import { readHistory } from './historyRead'
+import {
+  answerWhoHas as answerWhoHasAs,
+  leagueIdInput,
+  leagueMatchupInput,
+  matchupDayInput,
+  readLeagueActivity,
+  readLeagueHistory,
+  readLeagueWhatIf,
+  readMatchupDay,
+  readMatchupRace,
+  readOtherMatchup,
+  readWhoHas,
+  whoHasAnswerInput,
+  whoHasIdInput,
+} from './extrasRead'
 import { moveInput, moveOptions, sendMove } from './rosterMoves'
 import { readAvailablePlayers } from './availableRead'
 import type {
@@ -45,29 +44,23 @@ import type {
 } from './read'
 import type { MatchupDay, MatchupView } from './matchup'
 import type { RacePoint } from './race'
-import type { FantasySport } from './sports'
 import type { LeagueActivity } from './activity'
 import type { AvailablePlayers } from './freeAgents'
 import type { FantasyMove } from './moves'
 import type { MoveOptions } from './rosterMoves'
 import type { LeagueWhatIf } from './whatIfRead'
 import type { LeagueHistory } from './history'
-import type { WhoHasOption, WhoHasPlayer } from './whoHas'
+import type { WhoHasRecord, WhoHasView } from './extrasRead'
 import type { Database } from '@/lib/db'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
-import {
-  espnAccounts,
-  fantasyLeagues,
-  fantasyScorePoints,
-  sleeperAccounts,
-  whoHas,
-} from '@/lib/db/schema'
+import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
 import { seal } from '@/lib/kalshi/vault'
 import { reportError } from '@/lib/ops/errors'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
+export type { WhoHasRecord, WhoHasView } from './extrasRead'
 export type {
   EspnConnection,
   FantasyLeaguePage,
@@ -428,38 +421,11 @@ export const reorderFantasyLeagues = createServerFn({ method: 'POST' })
 export const getMatchupRace = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator((data: { leagueId: string }) =>
-    z.object({ leagueId: z.string().max(300) }).parse(data),
+    z.object({ leagueId: leagueIdInput }).parse(data),
   )
   .handler(
-    async ({ data, context: { db, viewerId } }): Promise<Array<RacePoint>> => {
-      // Only the Viewer's own league, and only its current period.
-      const league = await db
-        .select({ matchup: fantasyLeagues.matchup })
-        .from(fantasyLeagues)
-        .where(
-          and(
-            eq(fantasyLeagues.id, data.leagueId),
-            eq(fantasyLeagues.viewerId, viewerId),
-          ),
-        )
-        .get()
-      const period = league?.matchup?.matchupPeriod
-      if (period === undefined) return []
-      return db
-        .select({
-          at: fantasyScorePoints.at,
-          mine: fantasyScorePoints.mine,
-          opponent: fantasyScorePoints.opponent,
-        })
-        .from(fantasyScorePoints)
-        .where(
-          and(
-            eq(fantasyScorePoints.leagueRowId, data.leagueId),
-            eq(fantasyScorePoints.matchupPeriod, period),
-          ),
-        )
-        .orderBy(asc(fantasyScorePoints.at))
-    },
+    async ({ data, context: { db, viewer } }): Promise<Array<RacePoint>> =>
+      (await readMatchupRace({ db, viewer }, data.leagueId)) ?? [],
   )
 
 /** Another day of a category Matchup, for stepping through its days. */
@@ -467,35 +433,18 @@ export const getMatchupDay = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator(
     (data: { leagueId: string; scoringPeriod: number; teamId?: number }) =>
-      z
-        .object({
-          leagueId: z.string().max(300),
-          scoringPeriod: z.number().int().min(0).max(400),
-          // Another Matchup in the league (its left team), not the Viewer's.
-          teamId: z.number().int().optional(),
-        })
-        .parse(data),
+      matchupDayInput.extend({ leagueId: leagueIdInput }).parse(data),
   )
   .handler(
-    async ({ data, context: { viewerId } }): Promise<MatchupDay | null> => {
-      const env = getCloudflareEnv()
-      try {
-        return await readDay(
-          env,
-          viewerId,
-          data.leagueId,
-          data.scoringPeriod,
-          data.teamId,
-        )
-      } catch (error) {
-        await reportError(env, 'espn', error, {
-          viewerId,
-          step: 'day',
-          scoringPeriod: data.scoringPeriod,
-        })
-        throw new UserError('Couldn’t read that day from ESPN.')
-      }
-    },
+    async ({
+      data: { leagueId, ...input },
+      context: { db, viewer },
+    }): Promise<MatchupDay | null> =>
+      (await readMatchupDay(
+        { db, env: getCloudflareEnv(), viewer },
+        leagueId,
+        input,
+      )) ?? null,
   )
 
 /**
@@ -506,40 +455,18 @@ export const getMatchupDay = createServerFn({ method: 'GET' })
 export const getLeagueMatchup = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator((data: { leagueId: string; teamId: number }) =>
-    z
-      .object({ leagueId: z.string().max(300), teamId: z.number().int() })
-      .parse(data),
+    leagueMatchupInput.extend({ leagueId: leagueIdInput }).parse(data),
   )
   .handler(
     async ({
-      data,
-      context: { db, viewerId },
-    }): Promise<MatchupView | null> => {
-      const env = getCloudflareEnv()
-      const row = await db
-        .select()
-        .from(fantasyLeagues)
-        .where(
-          and(
-            eq(fantasyLeagues.id, data.leagueId),
-            eq(fantasyLeagues.viewerId, viewerId),
-          ),
-        )
-        .get()
-      if (!row) return null
-      const provider = row.provider === 'sleeper' ? 'Sleeper' : 'ESPN'
-      try {
-        return row.provider === 'sleeper'
-          ? await readSleeperLeagueMatchup(db, row, data.teamId)
-          : await readLeagueMatchup(env, viewerId, row, data.teamId)
-      } catch (error) {
-        await reportError(env, row.provider, error, {
-          viewerId,
-          step: 'league-matchup',
-        })
-        throw new UserError(`Couldn’t read that matchup from ${provider}.`)
-      }
-    },
+      data: { leagueId, ...input },
+      context: { db, viewer },
+    }): Promise<MatchupView | null> =>
+      (await readOtherMatchup(
+        { db, env: getCloudflareEnv(), viewer },
+        leagueId,
+        input,
+      )) ?? null,
   )
 
 /**
@@ -556,21 +483,6 @@ export const getFantasyLeague = createServerFn({ method: 'GET' })
       readFantasyLeague({ db, viewer }, data.leagueId),
   )
 
-/** A Who Has? encounter as it's offered: the Player and four teams. */
-export interface WhoHasView {
-  id: string
-  sport: FantasySport
-  leagueName: string
-  player: WhoHasPlayer
-  status: string
-  options: Array<WhoHasOption>
-}
-
-export interface WhoHasRecord {
-  right: number
-  answered: number
-}
-
 /**
  * A Who Has? encounter to offer now, if any: one of the Viewer's open
  * ones (fresh, unanswered, in a league they show and opted into Who
@@ -579,57 +491,11 @@ export interface WhoHasRecord {
 export const getWhoHas = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .handler(
-    async ({
-      context: { db, viewerId },
-    }): Promise<{ encounter: WhoHasView | null; record: WhoHasRecord }> => {
-      const since = new Date(Date.now() - WHO_HAS_FOR_MS).toISOString()
-      const [open, record] = await Promise.all([
-        db
-          .select({
-            id: whoHas.id,
-            sport: fantasyLeagues.sport,
-            leagueName: fantasyLeagues.name,
-            player: whoHas.player,
-            status: whoHas.status,
-            options: whoHas.options,
-          })
-          .from(whoHas)
-          .innerJoin(fantasyLeagues, eq(fantasyLeagues.id, whoHas.leagueRowId))
-          .where(
-            and(
-              eq(whoHas.viewerId, viewerId),
-              isNull(whoHas.answeredAt),
-              gte(whoHas.createdAt, since),
-              eq(fantasyLeagues.enabled, true),
-              eq(fantasyLeagues.whoHasEnabled, true),
-            ),
-          )
-          .limit(20),
-        whoHasRecord(db, viewerId),
-      ])
-      const encounter =
-        open.length === 0 ? null : open[Math.floor(Math.random() * open.length)]
-      return { encounter, record }
-    },
+    ({
+      context: { db, viewer },
+    }): Promise<{ encounter: WhoHasView | null; record: WhoHasRecord }> =>
+      readWhoHas({ db, viewer }),
   )
-
-async function whoHasRecord(
-  db: Database,
-  viewerId: string,
-): Promise<WhoHasRecord> {
-  const row = await db
-    .select({
-      answered: sql<number>`count(${whoHas.guessTeamId})`,
-      right: sql<number>`coalesce(sum(${whoHas.guessTeamId} = ${whoHas.ownerTeamId}), 0)`,
-    })
-    .from(whoHas)
-    .where(eq(whoHas.viewerId, viewerId))
-    .get()
-  return {
-    right: Number(row?.right ?? 0),
-    answered: Number(row?.answered ?? 0),
-  }
-}
 
 /**
  * Answer a Who Has? encounter (or pass on it, with no team): it's never
@@ -638,40 +504,16 @@ async function whoHasRecord(
 export const answerWhoHas = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
   .validator((data: { id: string; teamId: number | null }) =>
-    z
-      .object({
-        id: z.string().max(400),
-        teamId: z.number().int().nullable(),
-      })
-      .parse(data),
+    whoHasAnswerInput.extend({ id: whoHasIdInput }).parse(data),
   )
   .handler(
-    async ({
-      data,
-      context: { db, viewerId },
-    }): Promise<{ ownerTeamId: number; record: WhoHasRecord } | null> => {
-      const row = await db
-        .select()
-        .from(whoHas)
-        .where(and(eq(whoHas.id, data.id), eq(whoHas.viewerId, viewerId)))
-        .get()
-      if (!row) return null
-      if (row.answeredAt === null)
-        await db
-          .update(whoHas)
-          .set({
-            answeredAt: new Date().toISOString(),
-            guessTeamId: data.teamId,
-          })
-          .where(eq(whoHas.id, row.id))
-      return {
-        ownerTeamId: row.ownerTeamId,
-        record: await whoHasRecord(db, viewerId),
-      }
-    },
+    ({
+      data: { id, ...input },
+      context: { db, viewer },
+    }): Promise<{ ownerTeamId: number; record: WhoHasRecord } | null> =>
+      answerWhoHasAs({ db, viewer }, id, input),
   )
 
-/** The columns a league's view reads (not its Standings, leaders or rosters). */
 /**
  * A Viewer's league's Activity, read from its provider while they look
  * (never stored).
@@ -679,40 +521,14 @@ export const answerWhoHas = createServerFn({ method: 'POST' })
 export const getLeagueActivity = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator((data: { leagueId: string }) =>
-    z.object({ leagueId: z.string().max(300) }).parse(data),
+    z.object({ leagueId: leagueIdInput }).parse(data),
   )
   .handler(
-    async ({
-      data,
-      context: { db, viewerId },
-    }): Promise<LeagueActivity | null> => {
-      const env = getCloudflareEnv()
-      const row = await db
-        .select()
-        .from(fantasyLeagues)
-        .where(
-          and(
-            eq(fantasyLeagues.id, data.leagueId),
-            eq(fantasyLeagues.viewerId, viewerId),
-          ),
-        )
-        .get()
-      if (!row) return null
-      const provider = row.provider === 'sleeper' ? 'Sleeper' : 'ESPN'
-      try {
-        return row.provider === 'sleeper'
-          ? await readSleeperActivity(db, row)
-          : await readActivity(env, viewerId, row)
-      } catch (error) {
-        await reportError(env, row.provider, error, {
-          viewerId,
-          step: 'league-activity',
-        })
-        throw new UserError(
-          `Couldn’t read the league’s activity from ${provider}.`,
-        )
-      }
-    },
+    async ({ data, context: { db, viewer } }): Promise<LeagueActivity | null> =>
+      (await readLeagueActivity(
+        { db, env: getCloudflareEnv(), viewer },
+        data.leagueId,
+      )) ?? null,
   )
 
 /**
@@ -796,36 +612,14 @@ export const makeMove = createServerFn({ method: 'POST' })
 export const getWhatIf = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator((data: { leagueId: string }) =>
-    z.object({ leagueId: z.string().max(300) }).parse(data),
+    z.object({ leagueId: leagueIdInput }).parse(data),
   )
   .handler(
-    async ({
-      data,
-      context: { db, viewerId },
-    }): Promise<LeagueWhatIf | null> => {
-      const env = getCloudflareEnv()
-      const row = await db
-        .select()
-        .from(fantasyLeagues)
-        .where(
-          and(
-            eq(fantasyLeagues.id, data.leagueId),
-            eq(fantasyLeagues.viewerId, viewerId),
-          ),
-        )
-        .get()
-      if (!row) return null
-      try {
-        return await readWhatIf(env, viewerId, row)
-      } catch (error) {
-        await reportError(env, row.provider, error, {
-          viewerId,
-          step: 'what-if',
-        })
-        const provider = row.provider === 'sleeper' ? 'Sleeper' : 'ESPN'
-        throw new UserError(`Couldn’t read past weeks from ${provider}.`)
-      }
-    },
+    async ({ data, context: { db, viewer } }): Promise<LeagueWhatIf | null> =>
+      (await readLeagueWhatIf(
+        { db, env: getCloudflareEnv(), viewer },
+        data.leagueId,
+      )) ?? null,
   )
 
 /**
@@ -835,38 +629,14 @@ export const getWhatIf = createServerFn({ method: 'GET' })
 export const getLeagueHistory = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator((data: { leagueId: string }) =>
-    z.object({ leagueId: z.string().max(300) }).parse(data),
+    z.object({ leagueId: leagueIdInput }).parse(data),
   )
   .handler(
-    async ({
-      data,
-      context: { db, viewerId },
-    }): Promise<LeagueHistory | null> => {
-      const env = getCloudflareEnv()
-      const row = await db
-        .select()
-        .from(fantasyLeagues)
-        .where(
-          and(
-            eq(fantasyLeagues.id, data.leagueId),
-            eq(fantasyLeagues.viewerId, viewerId),
-          ),
-        )
-        .get()
-      if (!row) return null
-      try {
-        return await readHistory(env, viewerId, row)
-      } catch (error) {
-        await reportError(env, row.provider, error, {
-          viewerId,
-          step: 'league-history',
-        })
-        const provider = row.provider === 'sleeper' ? 'Sleeper' : 'ESPN'
-        throw new UserError(
-          `Couldn’t read the league’s history from ${provider}.`,
-        )
-      }
-    },
+    async ({ data, context: { db, viewer } }): Promise<LeagueHistory | null> =>
+      (await readLeagueHistory(
+        { db, env: getCloudflareEnv(), viewer },
+        data.leagueId,
+      )) ?? null,
   )
 
 export const getFantasy = createServerFn({ method: 'GET' })

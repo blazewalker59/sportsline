@@ -1,0 +1,80 @@
+{
+  "title": "prediction-detail.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/PredictionDetail",
+  "$defs": {
+    "PredictionDetail": {
+      "type": "object",
+      "properties": {
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "chance": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "at",
+              "chance"
+            ]
+          }
+        },
+        "entryChance": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PredictionMove"
+          }
+        }
+      },
+      "required": [
+        "history",
+        "entryChance",
+        "moves"
+      ]
+    },
+    "PredictionMove": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "headline": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "team": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "headline",
+        "description",
+        "team",
+        "color"
+      ]
+    }
+  }
+}

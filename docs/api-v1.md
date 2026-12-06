@@ -1,6 +1,6 @@
 # Sportsline API v1
 
-The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Predictions and their Fantasy leagues. [Actions](#actions): Follows, Reactions, the Read Marker and League order; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
+The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Predictions and their Fantasy leagues; Sharp picks; a Prediction's odds and the Record for a range; a league's race, days, other Matchups, Activity, What-if, History and Who Has?. [Actions](#actions): Follows, Reactions, the Read Marker, League order and Who Has? answers; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
 
 Base URL: `https://sportsline.dev` (locally `http://localhost:3000`). Domain words (Scope, Follow, Sports Day, Game Milestone…) are as CONTEXT.md defines them.
 
@@ -180,6 +180,70 @@ Players come most rostered first on ESPN (`order: "owned"`), by this week's proj
 
 Linking Kalshi, ESPN or Sleeper stays in the web app.
 
+### `GET /api/v1/sharp`
+
+Today's Sharp picks (docs/adr/0006), or the latest slate before today (before 10am Eastern, yesterday's): `{ day, picks }`, picks by `rank`, or `null` before the first slate. The same for every Viewer; re-checked through the day (`currentPrice`, `currentEdge`, `checkedAt`), so read it again every few minutes. Schema: `sharp.response.json`.
+
+A `single` has its `marketTicker`, `side` and `marketKind`; the day's `combo` (at most one) has `legs` and `worthItUnder` instead. `grade` is `strong` (3+ points of edge), `edge` (1–3) or `thin` (under 1). `form` is the Teams' recent form (`lean` in points, negative against the pick). The web's "Open in Kalshi" goes to the pick's Game: `https://kalshi.com/markets/<series>/<slug>/<event>`, where `series` is the ticker's first part with a trailing `SPREAD`/`TOTAL` made `GAME`, `event` that plus `-` and the ticker's second part, and `slug` the lowercased `gameTitle` with accents and punctuation dropped and spaces as `-` (`game` when there's no `gameTitle`): src/lib/sharp/view.ts.
+
+### `GET /api/v1/sharp/history`
+
+Every pick so far, compactly (`id`, `day`, `kind`, `grade`, `price`, `fair`, `closingPrice`, `result`), newest day first, for the picks' track record (the web builds it on the device). Schema: `sharp-history.response.json`.
+
+On-demand trend picks (docs/adr/0009) are an Agent's `find_bet` over `/mcp`, not a web screen: there's no endpoint for them here.
+
+### `GET /api/v1/predictions/{predictionId}`
+
+One Prediction's odds and what moved them, as the web's Prediction sheet draws them: `history` (the Viewer's side's chance, a point a minute, oldest first; a settled one ends at 1 or 0), `entryChance` (what they paid per contract) and `moves` (up to 60 Scoring Plays in its Games, each with its `headline`, `description` and the scoring team's abbreviation and `color`). 404 if it isn't one of theirs. Schemas: `prediction-detail.input.json`, `prediction-detail.response.json`.
+
+| Query | |
+| --- | --- |
+| `window` | `life` (default; the sheet's): since it was made, to its settlement or now. `day`: its last 24 hours (the card's line, as `/predictions`' `history`). |
+
+The web opens the chart on the latest burst of action and scans the rest in an overview underneath (src/components/charts/timeWindow.ts): that's drawing, done on the device from `life`.
+
+### `GET /api/v1/predictions/record/summary`
+
+The Viewer's Record for a range, built as the web's Record view builds it on the device from `/predictions/record` (src/lib/kalshi/record.ts and recordRange.ts run for both): totals, streak, by sport, market and Combo size, Legs, near misses, the trend's `days` and the `insights` in the words the web shows, plus the calibration ("Are you beating the odds?"). `linked: false` (and an empty Record) until Kalshi is linked. Schemas: `prediction-record-summary.input.json`, `prediction-record-summary.response.json`.
+
+| Query | |
+| --- | --- |
+| `range` | `7d` (default), `30d`, `all` or `custom`: the web's switch. `7d` and `30d` count back from now. |
+| `from`, `to` | `custom`'s first and last days, `YYYY-MM-DD`, in `tz`, both included (default: the last 14 days, as the web). |
+| `tz` | The Viewer's IANA zone (default `UTC`): custom days and the trend's `days` are in it. Send the Mac's. |
+
+`range` echoes what was counted: `from` inclusive, `to` exclusive (ISO, null when open). A Record with `totals.count` 0 is "No predictions in this range."
+
+### `GET /api/v1/fantasy/{leagueId}/race`
+
+Both sides' points over the current matchup period, oldest first (`[{at, mine, opponent}]`), for the Matchup sheet's race chart (points leagues; a point whenever the score moved, or every 10 minutes). Empty before a Matchup is stored. Schema: `fantasy-race.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/day?scoringPeriod=<n>[&teamId=<n>]`
+
+One day of a category Matchup (ESPN), for stepping through its `days` (`Matchup.days`): its `categories` and both sides' lineups for that day, or `null` when ESPN has none. `teamId` is another Matchup's left team (from `Matchup.others`); the Viewer's by default. Read from ESPN while the Viewer looks; a past day doesn't change. 400 with words to show if ESPN can't be read. Schemas: `fantasy-day.input.json`, `fantasy-day.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/matchups/{teamId}`
+
+Another Matchup in the league, in full (both Lineups, as `Matchup`): `teamId` is its left team in `Matchup.others`. Read from ESPN or Sleeper now, never stored; the web re-reads it every 2 minutes while its sheet is open. 404 if it isn't one of the league's Matchups this week. Schema: `fantasy-matchup.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/activity`
+
+The league's latest moves (up to 50, newest first), read from ESPN or Sleeper while the Viewer looks: adds, drops, waiver claims (`bid`, the winning FAAB bid, and the competing `claims`) and trades, with `teams` to name each `teamId`. Schema: `fantasy-activity.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/what-if`
+
+A football points league's What-if standings: each team's record had it started its best lineup each finished week, points left on the bench, and the losses a best lineup (`flips`) or one swap (`oneMoveFlips`) would have won. `null` for any other league. Finished weeks are read once and kept. Schema: `fantasy-what-if.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/history`
+
+The league's History over every season its provider keeps: champions, every manager's all-time record, the Viewer's rivals head to head, and the records (highest, lowest, blowout, closest; points seasons only). `missing` lists seasons the provider wouldn't answer for. Schema: `fantasy-history.response.json`.
+
+Each Fantasy read above is 404 for a league that isn't the Viewer's, and 400 (in words to show) when ESPN or Sleeper can't be read.
+
+### `GET /api/v1/who-has`
+
+A Who Has? encounter to offer now, across the Viewer's leagues (fresh: under 48 hours since the Player's injury news; unanswered; from a league they show and opted into Who Has?), picked at random, and their record: `{ encounter, record: {right, answered} }`, `encounter` null when there's none. The web asks once each time it opens and never again mid-visit. Answer it with [`POST /who-has/{id}/answer`](#account-account). Schema: `who-has.response.json`.
+
 ## Actions
 
 The same actions as the web app, through the same functions with the same validation (docs/adr/0013, "Actions from native"). All are `POST` with a JSON body (`content-type: application/json`, at most 16 KB), from a **device token** holding the endpoint's scope. Input schemas are `*.input.json` in `api/schema/`.
@@ -189,7 +253,7 @@ The same actions as the web app, through the same functions with the same valida
 | Scope | What | A new Mac app |
 | --- | --- | --- |
 | `read` | every `GET` above | on |
-| `account` | Follows, Reactions, Read Marker, League order | on |
+| `account` | Follows, Reactions, Read Marker, League order, Who Has? answers | on |
 | `trade` | cash out; Agents' trades (list, approve, reject) | **off** |
 | `roster` | ESPN roster moves | **off** |
 
@@ -212,6 +276,7 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204 |
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
 | `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
+| `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
 
 `target` is a League (`nfl`…; college Leagues are followed by Team), a Team id or a Player id.
 
@@ -251,7 +316,7 @@ Approving what Agents propose (docs/adr/0008).
 ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in the web app (docs/adr/0010).
 
 - `GET /api/v1/fantasy/{leagueId}/moves` → `{enabled, roster, budget, moves}` (`roster-moves.response.json`): whether moves are on, the Viewer's Players (to drop), a budget league's `{left, total, minimum}` (read from ESPN now), and the latest moves. 404 for a Sleeper league or one that isn't theirs.
-- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` (`add` from [`/players`](#get-apiv1fantasyleagueidplayers), `dropId` an `espnId` from the move options' `roster`) → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` returns the move as it stands and sends nothing. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
+- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` (`add` from [`/players`](#get-apiv1fantasyleagueidplayers), `dropId` an `espnId` from the move options' `roster`) (`bid`: a claim's FAAB bid in a budget league, whole dollars from `budget.minimum` to `budget.left`; 0 when left out; null elsewhere) → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` returns the move as it stands and sends nothing. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
 
 Every cash out, roster move and trade decision a Mac app makes is kept with that Mac's name and token id, as the web's are kept.
 
