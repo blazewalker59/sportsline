@@ -212,6 +212,7 @@ pub fn palette(s: &State, ui: Ui) -> Option<El> {
             .radius(10.0)
             .fill(if on { k.well } else { k.surface })
             .child(text(it.kind.tag()).font(LABEL_LIGHT).color(k.muted).w(78.0).truncate())
+            .child(palette_mark(it.mark.as_ref(), k))
             .child(
                 col()
                     .w(0.0)
@@ -241,6 +242,22 @@ pub fn palette(s: &State, ui: Ui) -> Option<El> {
         .child(col().key("palette-scroll").w_full().max_h(400.0).min_h(0.0).child(list).scroll(ScrollSpec::default()))
         .child(legend(&[("↑↓", "move"), ("↩", "open"), ("esc", "close")], k));
     Some(layer("palette-layer", s, card, 96.0))
+}
+
+/// A Quick Jump row's logo or face, in a 24 pt box (empty for screens and actions, so the
+/// names line up).
+fn palette_mark(m: Option<&palette::Mark>, k: Sig) -> El {
+    use super::images;
+    match m {
+        Some(palette::Mark::League(l)) => images::league_logo(*l, 24.0),
+        Some(palette::Mark::Team(t)) => images::team_logo(t, 24.0),
+        Some(palette::Mark::Game(a, h)) => el()
+            .size(24.0, 24.0)
+            .child(el().absolute(0.0, 0.0).child(images::team_logo(a, 16.0)))
+            .child(el().absolute(8.0, 8.0).child(images::team_logo(h, 16.0))),
+        Some(palette::Mark::Player { name, team }) => images::player_avatar(name, None, team.as_ref(), 24.0, k),
+        None => el().size(24.0, 24.0),
+    }
 }
 
 /// ⌘/: the keyboard shortcuts, this screen's first.

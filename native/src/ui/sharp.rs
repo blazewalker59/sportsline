@@ -86,7 +86,7 @@ fn pick_row(s: &State, p: &SharpPick, last: bool, k: Sig) -> El {
     let id = p.id.clone();
     let mut head = row().w_full().gap(8.0).center_y().min_w(0.0);
     if let Some(l) = p.league {
-        head = head.child(el().size(10.0, 10.0).radius(2.0).fill(league_color(l)));
+        head = head.child(super::images::league_logo(l, 14.0));
     }
     head = head
         .child(text(p.title.clone()).font(BODY_BOLD).color(k.fg).truncate().shrink().min_w(0.0))
@@ -229,7 +229,7 @@ fn combo_row(s: &State, p: &SharpPick, k: Sig) -> El {
                     .w_full()
                     .gap(8.0)
                     .center_y()
-                    .child(el().size(8.0, 8.0).radius(2.0).fill(league_color(l.league)))
+                    .child(super::images::league_logo(l.league, 12.0))
                     .child(text(format!("{} {}", l.title, l.game_label)).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0))
                     .child(text(format!("{mark}{} · {}", format_price(l.price, display), pct1(l.fair))).font(LABEL_LIGHT).color(k.muted))
                     .child(open_url(format!("combo-kalshi-{i}"), "Kalshi", kalshi_event_url(&l.market_ticker, l.game_title.as_deref()), k)),

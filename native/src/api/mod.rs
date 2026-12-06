@@ -341,6 +341,12 @@ pub struct MeFollow {
     pub label: String,
     pub detail: Option<String>,
     pub league: League,
+    /// The Team's logo, or a Player's current Team's (`FollowEntry.logoUrl`).
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    /// A Player's headshot, when the roster sync has one.
+    #[serde(default)]
+    pub headshot_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -496,12 +502,14 @@ impl Error {
     }
 }
 
+/// The app's HTTP agent (rustls, its User-Agent), for the API and for images (`media`).
+pub fn agent(timeout: std::time::Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(timeout).user_agent(concat!("sportsline-mac/", env!("CARGO_PKG_VERSION"))).build()
+}
+
 impl Client {
     pub fn new(base: &str, token: &str) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(15))
-            .user_agent(concat!("sportsline-mac/", env!("CARGO_PKG_VERSION")))
-            .build();
+        let agent = agent(std::time::Duration::from_secs(15));
         Client { base: base.trim_end_matches('/').to_string(), token: token.to_string(), agent }
     }
 

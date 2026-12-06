@@ -3,7 +3,7 @@
 //! badge), section labels, readouts, avatars and team marks. Signal styling throughout; every
 //! control is focusable with a role and label, and shows a 2pt accent ring for keyboard focus.
 
-use rune::{Color, El, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, row, text};
 
 use super::format::*;
 use super::theme::*;
@@ -201,27 +201,15 @@ pub fn value(t: impl Into<String>, k: Sig) -> El {
     text(t.into()).font(BODY_BOLD).color(k.fg).truncate().shrink().min_w(0.0)
 }
 
-/// Initials in a circle of the team's colour (headshots aren't loaded in the native app).
-pub fn avatar(name: &str, team: Option<&TeamRef>, size: f32, k: Sig) -> El {
-    let initials: String = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
-    let fill = team.map(team_color).unwrap_or(k.well);
-    el().size(size, size)
-        .radius(size / 2.0)
-        .fill(fill)
-        .border(1.0, k.border)
-        .center()
-        .child(text(initials).font(rune::tok::TextStyle::new(size * 0.36, 800.0)).color(Color::WHITE))
-        .role("img")
-        .label(name.to_string())
+/// A Player in a circle: their headshot once it's loaded, else initials on their Team's colour,
+/// with the Team's logo as a badge (`images::player_avatar`).
+pub fn avatar(name: &str, headshot: Option<&str>, team: Option<&TeamRef>, size: f32, k: Sig) -> El {
+    super::images::player_avatar(name, headshot, team, size, k)
 }
 
-/// A team's colour chip and abbreviation.
+/// A team's logo (its colour chip until the logo loads) and abbreviation.
 pub fn team_mark(t: &TeamRef, k: Sig) -> El {
-    row()
-        .gap(6.0)
-        .center_y()
-        .child(el().size(14.0, 14.0).radius(4.0).fill(team_color(t)))
-        .child(text(t.abbreviation.clone()).font(LABEL).color(k.fg))
+    row().gap(6.0).center_y().child(super::images::team_logo(t, 18.0)).child(text(t.abbreviation.clone()).font(LABEL).color(k.fg))
 }
 
 /// Something that opens an entity in the pane when pressed (Return / Space from the keyboard),

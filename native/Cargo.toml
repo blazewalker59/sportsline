@@ -40,6 +40,8 @@ base64 = "0.22"
 
 [dev-dependencies]
 tempfile = "3"
+# Encodes the test images the media tests decode (already in the tree through Rune).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }

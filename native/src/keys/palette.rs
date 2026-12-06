@@ -63,7 +63,27 @@ pub struct Item {
     /// The command's key, as shown ("⌘R").
     pub key: Option<String>,
     pub target: Target,
+    /// The logo or face beside it.
+    pub mark: Option<Mark>,
     score: i32,
+}
+
+/// What a row shows beside its name (`ui::images`).
+#[derive(Clone, Debug)]
+pub enum Mark {
+    League(crate::api::League),
+    Team(crate::api::TeamRef),
+    Game(crate::api::TeamRef, crate::api::TeamRef),
+    Player { name: String, team: Option<crate::api::TeamRef> },
+}
+
+/// Give the row `push` just added (if it did) its mark.
+fn mark(out: &mut [Item], before: usize, mark: Mark) {
+    if out.len() > before
+        && let Some(it) = out.last_mut()
+    {
+        it.mark = Some(mark);
+    }
 }
 
 /// How many rows the palette shows at most.
@@ -110,7 +130,7 @@ pub fn fuzzy(query: &str, text: &str) -> Option<i32> {
 /// decides, with a little of it left to break near-ties.
 fn push(out: &mut Vec<Item>, query: &str, (kind, title, detail): (Kind, String, String), key: Option<String>, target: Target, bias: i32) {
     if query.is_empty() {
-        out.push(Item { kind, title, detail, key, target, score: bias });
+        out.push(Item { kind, title, detail, key, target, mark: None, score: bias });
         return;
     }
     let score = match (fuzzy(query, &title), fuzzy(query, &format!("{title} {detail}"))) {
@@ -123,7 +143,7 @@ fn push(out: &mut Vec<Item>, query: &str, (kind, title, detail): (Kind, String, 
     let exact = if title.eq_ignore_ascii_case(query.trim()) { 40 } else { 0 };
     let typed = query.trim().chars().count() as i32;
     let coverage = 12 * typed.min(40) / (title.chars().count() as i32).max(1);
-    out.push(Item { kind, title, detail, key, target, score: score + exact + coverage + bias / 5 });
+    out.push(Item { kind, title, detail, key, target, mark: None, score: score + exact + coverage + bias / 5 });
 }
 
 /// The rows for `query`, best first. An empty query lists the screens and this screen's
@@ -170,7 +190,9 @@ fn entities(s: &State, q: &str, out: &mut Vec<Item>) {
     // Leagues and Scopes (the Timeline's tabs and League row).
     if let Some(sc) = &s.scopes {
         for l in &sc.leagues {
+            let n = out.len();
             push(out, q, (Kind::League, l.label.clone(), "Timeline".into()), None, Target::Scope(l.scope.clone()), 6);
+            mark(out, n, Mark::League(l.league));
         }
         for t in sc.tabs.iter().filter(|t| t.scope != "all") {
             push(out, q, (Kind::Screen, format!("Timeline: {}", t.label), "Scope".into()), None, Target::Scope(t.scope.clone()), 4);
@@ -181,6 +203,7 @@ fn entities(s: &State, q: &str, out: &mut Vec<Item>) {
     for g in s.tl.ordered_games() {
         let name = |t: &crate::api::TeamRef| t.name.clone().unwrap_or_else(|| t.abbreviation.clone());
         let when = crate::ui::format::game_status(g);
+        let n = out.len();
         push(
             out,
             q,
@@ -193,10 +216,13 @@ fn entities(s: &State, q: &str, out: &mut Vec<Item>) {
             Target::Game(g.id.clone()),
             2,
         );
+        mark(out, n, Mark::Game(g.away_team.clone(), g.home_team.clone()));
         for t in [&g.away_team, &g.home_team] {
             if teams.insert(t.id.clone()) {
                 let detail = format!("{} · {}", g.league.label(), t.abbreviation);
+                let n = out.len();
                 push(out, q, (Kind::Team, name(t), detail), None, Target::Game(g.id.clone()), 3);
+                mark(out, n, Mark::Team(t.clone()));
             }
         }
     }
@@ -206,6 +232,7 @@ fn entities(s: &State, q: &str, out: &mut Vec<Item>) {
         for p in &it.players {
             if players.insert(p.id.clone()) {
                 let team = s.tl.games.get(&it.game_id).map(|g| g.league.label()).unwrap_or_default();
+                let n = out.len();
                 push(
                     out,
                     q,
@@ -214,6 +241,7 @@ fn entities(s: &State, q: &str, out: &mut Vec<Item>) {
                     Target::Play { game: it.game_id.clone(), item: it.id.clone() },
                     1,
                 );
+                mark(out, n, Mark::Player { name: p.name.clone(), team: None });
             }
         }
     }

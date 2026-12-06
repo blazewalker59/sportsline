@@ -9,6 +9,7 @@
 //! - `app`: state, actions and the reducer; `ui`: the views.
 //! - `keys`: the one keymap (key handling, the menu bar, ⌘K, the ⌘/ help, keycap hints).
 //! - `demo`: sample data for demo mode and tests.
+//! - `media`: team logos, headshots and League marks (async loader, disk cache, `/logo`).
 //! - `update`: in-app updates (Check for Updates…, the signed manifest, install and rollback).
 
 pub mod api;
@@ -21,6 +22,7 @@ pub mod demo;
 pub mod keys;
 pub mod live;
 pub mod log;
+pub mod media;
 pub mod net;
 pub mod notify;
 pub mod prefs;
