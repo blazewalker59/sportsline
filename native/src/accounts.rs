@@ -52,6 +52,9 @@ pub struct Prediction {
     /// won | lost | void
     pub result: Option<String>,
     pub pnl: Option<f64>,
+    /// What a settled one paid.
+    #[serde(default)]
+    pub payout: Option<f64>,
     pub opened_at: String,
     pub chance: Option<f64>,
     pub entry_chance: Option<f64>,
@@ -111,6 +114,12 @@ pub struct SleeperConnection { pub username: String, pub status: String, pub las
 #[serde(rename_all = "camelCase")]
 pub struct LineupPlayer {
     pub name: String,
+    /// Points by stat: what "Show breakdown" lists on the web.
+    #[serde(default)]
+    pub breakdown: Vec<StatPoints>,
+    /// A category league's line for the day ("2 PTS · 1 REB").
+    #[serde(default)]
+    pub day_line: Option<Vec<DayStat>>,
     pub slot: String,
     pub starter: bool,
     pub points: Option<f64>,
@@ -119,6 +128,19 @@ pub struct LineupPlayer {
     #[serde(default)]
     pub team_abbrev: Option<String>,
 }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StatPoints { #[serde(default)] pub label: Option<String>, pub value: f64, pub points: f64 }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DayStat { pub label: String, pub value: String }
+
+/// Another Matchup in the league: scores only (its Lineups aren't served).
+#[derive(Clone, Debug, Deserialize)]
+pub struct OtherSide { pub name: String, pub record: Option<String>, pub score: f64 }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct LeagueMatchup { pub left: OtherSide, pub right: Option<OtherSide> }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct MatchupSide {
@@ -146,6 +168,8 @@ pub struct Matchup {
     pub categories: Option<Vec<CategoryResult>>,
     #[serde(default)]
     pub as_of: Option<String>,
+    #[serde(default)]
+    pub others: Option<Vec<LeagueMatchup>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -255,14 +279,16 @@ mod tests {
             for f in fields { assert!(s["$defs"][def]["properties"].get(*f).is_some(), "{def}.{f}"); }
         };
         let s = read("predictions.response");
-        has(&s, "Prediction", &["id", "kind", "side", "title", "contracts", "cost", "status", "result", "pnl", "openedAt", "chance", "entryChance", "value", "history", "legs"]);
+        has(&s, "Prediction", &["payout", "id", "kind", "side", "title", "contracts", "cost", "status", "result", "pnl", "openedAt", "chance", "entryChance", "value", "history", "legs"]);
         has(&s, "Leg", &["title", "side", "chance", "status", "game", "playerName", "progress"]);
         has(&s, "KalshiConnection", &["status", "lastError", "syncedAt"]);
         let s = read("fantasy-league.response");
         has(&s, "FantasyLeague", &["id", "sport", "provider", "name", "teamName", "enabled", "lastError", "matchup"]);
         has(&s, "Matchup", &["sport", "scoringType", "matchupPeriod", "mine", "opponent", "categories", "asOf"]);
         has(&s, "MatchupSide", &["name", "abbrev", "record", "score", "projected", "lineup"]);
-        has(&s, "LineupPlayer", &["name", "slot", "starter", "points", "projected", "injury", "teamAbbrev"]);
+        has(&s, "LineupPlayer", &["name", "slot", "starter", "points", "projected", "injury", "teamAbbrev", "breakdown", "dayLine"]);
+        has(&s, "Matchup", &["others"]);
+        has(&s, "LeagueMatchup", &["left", "right"]);
         has(&s, "LeaderPlayer", &["name", "points", "fantasyTeam", "mine", "teamAbbrev"]);
         has(&s, "ScoringLeaders", &["scoringPeriod", "players"]);
         let rows = &s["$defs"]["Standings"]["properties"]["rows"]["items"]["properties"];

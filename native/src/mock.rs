@@ -186,8 +186,17 @@ pub fn predictions() -> (Predictions, PredictionRecord) {
 }
 
 fn player(name: &str, slot: &str, team: &str, pts: f64, proj: f64) -> Value {
+    // A plausible breakdown that adds up to the points.
+    let breakdown = match slot {
+        "QB" => json!([{ "statId": 3, "label": "Pass Yds", "value": 241, "points": 9.6 }, { "statId": 4, "label": "Pass TD", "value": 2, "points": 8.0 },
+                       { "statId": 24, "label": "Rush Yds", "value": 32, "points": 3.2 }, { "statId": 25, "label": "Rush TD", "value": 1, "points": pts - 20.8 }]),
+        "RB" => json!([{ "statId": 24, "label": "Rush Yds", "value": 58, "points": 5.8 }, { "statId": 53, "label": "Rec", "value": 3, "points": pts - 5.8 }]),
+        "WR" | "TE" => json!([{ "statId": 53, "label": "Rec", "value": 4, "points": 2.0 }, { "statId": 42, "label": "Rec Yds", "value": 47, "points": pts - 2.0 }]),
+        _ => json!([]),
+    };
+    let injury = if name == "CeeDee Lamb" { json!("QUESTIONABLE") } else { Value::Null };
     json!({ "espnId": 1, "name": name, "slot": slot, "slotId": 0, "positionId": null, "starter": slot != "BE",
-            "points": pts, "projected": proj, "proTeamId": null, "injury": null, "breakdown": [], "teamAbbrev": team })
+            "points": pts, "projected": proj, "proTeamId": null, "injury": injury, "breakdown": breakdown, "teamAbbrev": team })
 }
 
 fn league_json() -> Value {
@@ -204,7 +213,13 @@ fn league_json() -> Value {
             "opponent": { "teamId": 2, "name": "Bijan Mustard", "abbrev": "BIJ", "logo": null, "record": "7-5", "score": 76.0, "projected": 109.7,
                 "lineup": [ player("Patrick Mahomes", "QB", "KC", 18.2, 21.0), player("James Cook", "RB", "BUF", 14.0, 14.2),
                             player("A.J. Brown", "WR", "PHI", 8.9, 15.1), player("Dallas Goedert", "TE", "PHI", 4.4, 8.3) ] },
-            "categories": null
+            "categories": null,
+            "others": [
+                { "left": { "teamId": 3, "name": "Waddle Waddle", "abbrev": "WAD", "logo": null, "record": "9-3", "score": 101.3 },
+                  "right": { "teamId": 4, "name": "Puka Shells", "abbrev": "PUK", "logo": null, "record": "7-5", "score": 64.9 } },
+                { "left": { "teamId": 5, "name": "Kittle Me This", "abbrev": "KIT", "logo": null, "record": "5-7", "score": 70.2 },
+                  "right": { "teamId": 6, "name": "Hurts Donut", "abbrev": "HUR", "logo": null, "record": "4-8", "score": 88.0 } }
+            ]
         }
     })
 }

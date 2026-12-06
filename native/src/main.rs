@@ -128,6 +128,10 @@ pub struct State {
     pub fantasy: Load<Fantasy>,
     /// The Fantasy league page open, by id.
     pub league: Option<(String, Load<FantasyLeaguePage>)>,
+    /// The Prediction open in the pane, by id.
+    pub pred_sel: Option<String>,
+    /// The Fantasy league whose Matchup is open in the pane, by id.
+    pub matchup_sel: Option<String>,
     base: String,
     signin_cancel: Option<Arc<AtomicBool>>,
     signin_url: Option<String>,
@@ -181,6 +185,8 @@ impl State {
             preds: Load::Idle,
             fantasy: Load::Idle,
             league: None,
+            pred_sel: None,
+            matchup_sel: None,
             signin_cancel: None,
             signin_url: None,
             mock: token.is_none() && headless(),
@@ -257,6 +263,29 @@ impl State {
         self.preds = Load::Idle;
         self.fantasy = Load::Idle;
         self.league = None;
+        self.pred_sel = None;
+        self.matchup_sel = None;
+    }
+
+    /// Close whichever pane the screen has open (Close, or Esc).
+    pub fn close_pane(&mut self) -> bool {
+        match self.tab {
+            Tab::Timeline if self.detail.is_some() => self.select(None),
+            Tab::Predictions if self.pred_sel.is_some() => self.pred_sel = None,
+            Tab::Fantasy if self.matchup_sel.is_some() => self.matchup_sel = None,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Open a Prediction in the pane; again closes it.
+    pub fn select_prediction(&mut self, id: String) {
+        self.pred_sel = if self.pred_sel.as_deref() == Some(&id) { None } else { Some(id) };
+    }
+
+    /// Open a league's Matchup in the pane; again closes it.
+    pub fn select_matchup(&mut self, id: String) {
+        self.matchup_sel = if self.matchup_sel.as_deref() == Some(&id) { None } else { Some(id) };
     }
 
     fn go(&mut self, tab: Tab) {
@@ -496,10 +525,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         Tab::Fantasy => col().key("fantasy-col").grow(1.0).min_w(0.0).min_h(0.0).h_full()
             .child(top_bar(s, k, dark)).child(screens::fantasy(s, k)),
     };
-    let mut body = row().key("body").w_full().h_full().fill(k.bg).child(main);
-    if s.tab != Tab::Timeline { return body; }
-    if let Some(d) = &s.detail { body = body.child(game_pane(s, d, k)); }
-    body
+    let pane = match s.tab {
+        Tab::Timeline => s.detail.as_ref().map(|d| game_pane(s, d, k)),
+        Tab::Predictions => screens::prediction_pane(s, k),
+        Tab::Fantasy => screens::matchup_pane(s, k),
+    };
+    split(main, pane, k)
 }
 
 fn led(lit: bool) -> El {
@@ -729,16 +760,38 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
 }
 
 /// Game Detail beside the feed: scoreboard, Situation, linescore, and every Play (newest first).
-fn game_pane(s: &State, d: &Detail, k: Sig) -> El {
-    let mut pane = col().key("game-pane").role("dialog").label("Game detail").w(400.0).h_full().padding(16.0).gap(14.0)
+/// How wide the detail pane is beside a list, on every screen.
+pub const PANE_W: f32 = 400.0;
+
+/// The detail pane every screen opens beside its list (the web's DetailPane/GamePane from `lg`):
+/// a header with the title, an optional action and Close (Esc closes it too), an optional
+/// pinned part, then content that scrolls on its own. Close goes to `State::close_pane`.
+fn side_pane(key: &'static str, title: String, action: Option<El>, pinned: Option<El>, body: El, k: Sig) -> El {
+    let close = text("CLOSE ×").key("close-pane").role("button").label("Close").font(LABEL).color(k.fg)
+        .px(10.0).py(6.0).radius(10.0).fill(k.surface).border(1.0, k.border)
+        .on_press(|s: &mut State| { s.close_pane(); });
+    let mut head = row().w_full().gap(10.0).center_y()
+        .child(text(title.to_uppercase()).font(LABEL).color(k.fg).grow(1.0).shrink().min_w(0.0));
+    if let Some(a) = action { head = head.child(a); }
+    let mut pane = col().key(key).role("dialog").label(title).w(PANE_W).h_full().padding(16.0).gap(14.0)
         .fill(k.bg).border_sides([0.0, 0.0, 0.0, 1.0], k.border)
-        .transition(Transition::offset(40.0, 0.0)).transition_motion(Spring::new(0.4, 0.15), Spring::new(0.25, 0.0));
-    let close = text("CLOSE ×").key("close-pane").font(LABEL).color(k.fg).px(10.0).py(6.0).radius(10.0)
-        .fill(k.surface).border(1.0, k.border).on_press(|s: &mut State| s.select(None));
+        .transition(Transition::offset(40.0, 0.0)).transition_motion(Spring::new(0.4, 0.15), Spring::new(0.25, 0.0))
+        .child(head.child(close));
+    if let Some(p) = pinned { pane = pane.child(p); }
+    pane.child(col().key(format!("{key}-scroll")).grow(1.0).min_h(0.0).w_full().child(body).scroll(ScrollSpec::default()))
+}
+
+/// A list column and, when something is selected, its pane beside it.
+fn split(main: El, pane: Option<El>, k: Sig) -> El {
+    let mut body = row().key("body").w_full().h_full().fill(k.bg).child(main);
+    if let Some(p) = pane { body = body.child(p); }
+    body
+}
+
+fn game_pane(s: &State, d: &Detail, k: Sig) -> El {
     let Some(data) = &d.data else {
         let msg = d.error.clone().map_or("Loading Game…".to_string(), |e| format!("Couldn't load: {e}"));
-        return pane.child(row().w_full().justify_between().center_y().child(text("GAME").font(LABEL).color(k.fg)).child(close))
-            .child(text(msg).font(SMALL).color(k.muted));
+        return side_pane("game-pane", "Game".into(), None, None, text(msg).font(SMALL).color(k.muted), k);
     };
     // The Timeline's copy of the Game is fresher when `/live` updated it.
     let g = s.tl.games.get(&d.id).unwrap_or(&data.game);
@@ -790,13 +843,8 @@ fn game_pane(s: &State, d: &Detail, k: Sig) -> El {
             .child(text(it.segment_label.clone()).font(LABEL_LIGHT).color(k.muted).w(70.0))
             .child(t));
     }
-    pane = pane.child(row().w_full().justify_between().center_y()
-            .child(text(format!("GAME · {} @ {}", g.away_team.abbreviation, g.home_team.abbreviation)).font(LABEL).color(k.fg))
-            .child(close))
-        .child(board)
-        .child(text(format!("PLAYS · {}", data.items.len())).font(LABEL).color(k.muted))
-        .child(col().grow(1.0).min_h(0.0).child(plays).scroll(ScrollSpec::default()));
-    pane
+    let pinned = col().w_full().gap(14.0).child(board).child(text(format!("PLAYS · {}", data.items.len())).font(LABEL).color(k.muted));
+    side_pane("game-pane", format!("Game · {} @ {}", g.away_team.abbreviation, g.home_team.abbreviation), None, Some(pinned), plays.w_full(), k)
 }
 
 // ---------------------------------------------------------------- Sign in
@@ -989,6 +1037,18 @@ fn real_frame(s: &mut State) {
     }
 }
 
+/// Scenes: open the first open Prediction of a kind in the pane.
+fn open_prediction(s: &mut State, kind: &str) {
+    if let Load::Ready((p, _)) = &s.preds {
+        if let Some(p) = p.predictions.iter().find(|p| p.kind == kind && p.status == "open") { let id = p.id.clone(); s.select_prediction(id); }
+    }
+}
+
+/// Esc closes the open pane, as on the web.
+fn on_key(s: &mut State, ev: &rune::KeyEvent, _: &mut Tx) -> bool {
+    matches!(ev.key, rune::Key::Escape) && s.close_pane()
+}
+
 fn main() {
     // `--sign-out`: forget the Keychain token for SPORTSLINE_URL and exit.
     if std::env::args().any(|a| a == "--sign-out") {
@@ -1035,11 +1095,23 @@ fn main() {
                 if let Load::Ready(f) = &s.fantasy { if let Some(l) = f.leagues.first() { let id = l.id.clone(); s.open_league(id); } }
             }),
             ("predictions-dark", |s| { s.dark = Some(true); s.go(Tab::Predictions); }),
+            ("predictions-pane", |s| { s.go(Tab::Predictions); open_prediction(s, "single"); }),
+            ("predictions-pane-combo", |s| { s.go(Tab::Predictions); open_prediction(s, "combo"); }),
+            ("predictions-pane-dark", |s| { s.dark = Some(true); s.go(Tab::Predictions); open_prediction(s, "single"); }),
+            ("fantasy-pane", |s| {
+                s.go(Tab::Fantasy);
+                if let Load::Ready(f) = &s.fantasy { if let Some(l) = f.leagues.first() { let id = l.id.clone(); s.select_matchup(id); } }
+            }),
+            ("fantasy-league-pane", |s| {
+                s.go(Tab::Fantasy);
+                if let Load::Ready(f) = &s.fantasy { if let Some(l) = f.leagues.first() { let id = l.id.clone(); s.open_league(id.clone()); s.select_matchup(id); } }
+            }),
             ("signin", |s| s.signed_out(None)),
             ("signin-error", |s| s.signed_out(Some("timed out waiting for the browser".into()))),
             ("signin-waiting", |s| { s.signed_out(None); sign_in(s, None); }),
         ],
         poll: Some(poll),
+        on_key: Some(on_key),
         ..AppSpec::new("Sportsline", (1120.0, 860.0), State::init, view)
     };
     let app = App::new(spec)
