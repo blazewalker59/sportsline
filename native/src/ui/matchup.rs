@@ -38,12 +38,21 @@ pub fn pane_width(ui: Ui) -> f32 {
 
 /// A side's score as the web shows it: categories as whole numbers, points to one place.
 pub fn score_text(m: &Matchup, n: f64) -> String {
-    if m.categories.is_some() { format!("{}", n.round() as i64) } else { format!("{n:.1}") }
+    if m.categories.is_some() { format!("{}", n.round() as i64) } else { one_place(n) }
+}
+
+/// To one place as JavaScript's `toFixed(1)` does: the nearest of the exact value, an exact
+/// half rounded up (83.25 → 83.3, where Rust rounds ties to even), 114.35 (stored a hair under)
+/// down.
+fn one_place(n: f64) -> String {
+    let exact = format!("{:.40}", n.abs());
+    let tie = exact.split_once('.').is_some_and(|(_, f)| f.len() > 2 && &f[1..2] == "5" && f[2..].bytes().all(|b| b == b'0'));
+    if tie { format!("{:.1}", n + 0.05f64.copysign(n)) } else { format!("{n:.1}") }
 }
 
 /// Points to one place, or "—" (format.ts `pts`).
 pub fn pts(n: Option<f64>) -> String {
-    n.map(|n| format!("{n:.1}")).unwrap_or_else(|| "—".into())
+    n.map(one_place).unwrap_or_else(|| "—".into())
 }
 
 /// "Week 12" in football, else "Matchup 6".
@@ -147,11 +156,26 @@ pub struct GameState<'a> {
     pub home: bool,
     pub live: bool,
     pub upcoming: bool,
+    /// Their unit on the field (football: the ball's, or the defense without it), or the
+    /// Player on the court (basketball).
+    pub on_field: bool,
+    /// On the field inside the opponent's 20.
+    pub red_zone: bool,
 }
 
 impl GameState<'_> {
+    /// "Q2 0:03" while live, "Final", else when it starts ("Sun 4:25 PM").
     pub fn status(&self) -> String {
-        game_status(self.game)
+        let g = self.game;
+        if self.live {
+            return g.situation.as_ref().map(|s| s.segment_label.clone()).unwrap_or_else(|| "Live".into());
+        }
+        if g.status == "final" {
+            return "Final".into();
+        }
+        chrono::DateTime::parse_from_rfc3339(&g.starts_at)
+            .map(|t| t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
+            .unwrap_or_else(|_| game_status(g))
     }
 }
 
@@ -165,12 +189,28 @@ pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer) -> Option<Gam
     let g = games.clone().find(by_id).or_else(|| games.clone().find(by_abbr))?;
     let home =
         p.team_id.as_deref().map(|t| g.home_team.id == t).unwrap_or_else(|| p.team_abbrev.as_deref() == Some(&g.home_team.abbreviation));
-    Some(GameState {
-        game: g,
-        home,
-        live: matches!(g.status.as_str(), "live" | "delayed"),
-        upcoming: matches!(g.status.as_str(), "scheduled" | "postponed"),
-    })
+    let live = matches!(g.status.as_str(), "live" | "delayed");
+    let (mut on_field, mut red_zone) = (false, false);
+    if live {
+        use crate::api::detail::SituationDetail as D;
+        match g.situation.as_ref().and_then(|s| s.detail.as_deref()) {
+            Some(D::Nba(c) | D::Cbb(c)) => on_field = p.player_id.as_ref().is_some_and(|id| c.on_court.contains(id)),
+            Some(D::Nfl(f) | D::Cfb(f)) => {
+                if let Some(ball) = &f.possession {
+                    let ours = if home { &g.home_team.abbreviation } else { &g.away_team.abbreviation };
+                    let has_ball = ball == p.team_abbrev.as_ref().unwrap_or(ours);
+                    // The defense is on the field when the other team has the ball.
+                    on_field = if p.position_id == Some(16) { !has_ball } else { has_ball };
+                    // "2nd & 7 at BUF 14": inside the 20 on the defending team's side.
+                    let spot = f.down_distance.as_deref().and_then(|d| d.rsplit_once(" at ")).and_then(|(_, at)| at.split_once(' '));
+                    red_zone =
+                        on_field && spot.is_some_and(|(side, yard)| side != ball && yard.trim().parse::<u32>().is_ok_and(|y| y <= 20));
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(GameState { game: g, home, live, upcoming: !live && g.status != "final", on_field, red_zone })
 }
 
 /// The Viewer's Starters whose Game is on now, and those still to come.
@@ -216,19 +256,24 @@ pub fn category_lean(c: &CategoryResult) -> f64 {
     sign * size.sqrt().clamp(0.12, 1.0)
 }
 
-/// A Matchup day's date: today's, shifted by how far the day is from the Matchup's current one.
-fn day_date(m: &Matchup, day: i64) -> chrono::NaiveDate {
-    let today = chrono::Local::now().date_naive();
+/// Today's Sports Day (the server's, rolling over at 6am Eastern), else the Mac's date.
+pub fn sports_today(s: &State) -> chrono::NaiveDate {
+    chrono::NaiveDate::parse_from_str(&s.view.today, "%Y-%m-%d").unwrap_or_else(|_| chrono::Local::now().date_naive())
+}
+
+/// A Matchup day's Sports Day: today's, shifted by how far the day is from the Matchup's
+/// current one (format.ts `daySportsDay`).
+fn day_date(m: &Matchup, day: i64, today: chrono::NaiveDate) -> chrono::NaiveDate {
     today + chrono::Duration::days(day - m.scoring_period.unwrap_or(day))
 }
 
 /// "Today", "Yesterday", "Tomorrow", else "Sat, Oct 11" (format.ts `dayLabel`).
-pub fn day_label(m: &Matchup, day: i64) -> String {
+pub fn day_label(m: &Matchup, day: i64, today: chrono::NaiveDate) -> String {
     match day - m.scoring_period.unwrap_or(day) {
         0 => "Today".into(),
         -1 => "Yesterday".into(),
         1 => "Tomorrow".into(),
-        _ => day_date(m, day).format("%a, %b %-d").to_string(),
+        _ => day_date(m, day, today).format("%a, %b %-d").to_string(),
     }
 }
 
@@ -308,7 +353,7 @@ pub fn scoreboard(m: &Matchup, own: bool, in_play: Option<(usize, usize)>, compa
     c = c.child(segmented_meter(value, 24, compact, k).mt(if compact { 10.0 } else { 14.0 }));
     let mut labels = row().w_full().gap(8.0).justify_between().mt(6.0).child(label(left, k).truncate().shrink().min_w(0.0));
     if !middle.is_empty() {
-        labels = labels.child(label(middle, k).key("in-play").truncate().shrink().min_w(0.0));
+        labels = labels.child(label(middle, k).key("in-play-count").truncate().shrink().min_w(0.0));
     }
     c.child(labels.child(label(right, k).truncate().shrink().min_w(0.0)))
 }
@@ -394,7 +439,7 @@ fn category_bars(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, col
         match day {
             None => m.today.as_ref().map(|t| ("Today".to_string(), Some(t))),
             Some(d) => Some((
-                day_label(m, d),
+                day_label(m, d, sports_today(s)),
                 match e.and_then(|e| e.day_load(d)) {
                     Some(Load::Ready(Some(r))) => Some(&r.categories),
                     _ => None,
@@ -454,7 +499,6 @@ fn category_bars(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, col
         };
         list = list.child(category_row(c, shown, loading, colors.0, colors.1, k));
     }
-    let _ = s;
     Some(
         col().key("category-bars").w_full().child(section_label("Categories", None, None, k)).child(
             panel(k)
@@ -484,7 +528,8 @@ fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, k: Sig) -
     let summary = e.is_some_and(|e| e.summary);
     let cur = e.and_then(|e| e.day).or(today);
     let at = if summary { None } else { cur.and_then(|d| days.iter().position(|x| *x == d)) };
-    let name = if summary { "Summary".to_string() } else { cur.map(|d| day_label(m, d)).unwrap_or_else(|| "Today".into()) };
+    let name =
+        if summary { "Summary".to_string() } else { cur.map(|d| day_label(m, d, sports_today(s))).unwrap_or_else(|| "Today".into()) };
     let detail = if summary {
         "The whole matchup so far".to_string()
     } else {
@@ -578,7 +623,7 @@ fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, k: Sig) -
             );
         }
         for d in &days {
-            let date = day_date(m, *d);
+            let date = day_date(m, *d, sports_today(s));
             let is_today = Some(*d) == today;
             let top = if is_today { "Today".to_string() } else { date.format("%a").to_string() };
             let (id, d) = (id.to_string(), *d);
@@ -589,7 +634,6 @@ fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, k: Sig) -
         }
         c = c.child(well(col().w_full().radius(14.0), k).child(pills.scroll_x()));
     }
-    let _ = s;
     Some(c)
 }
 
@@ -649,7 +693,7 @@ fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
 /// injury under the name, the projection under the figure; the Game as a strip.
 fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String, open_key: String, owner: Option<&str>) -> El {
     let k = r.k;
-    let cell = col().key(cell_key).w(0.0).grow(1.0).min_w(0.0).gap(4.0).px(4.0).py(6.0).radius(10.0);
+    let mut cell = col().key(cell_key).w(0.0).grow(1.0).min_w(0.0).gap(4.0).px(4.0).py(6.0).radius(10.0);
     let Some(p) = p else { return cell.min_h(56.0) };
     let state = game_state(r.s, r.sport, p);
     let in_play = p.starter && state.as_ref().is_some_and(|g| g.live);
@@ -668,7 +712,9 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     } else {
         NAME
     };
-    let name = text(short.clone()).font(name_font).color(k.fg).truncate().shrink().min_w(0.0);
+    // Their own team's ink, from their Game.
+    let ink = state.as_ref().and_then(|g| team_ink((if g.home { &g.game.home_team } else { &g.game.away_team }).colors.as_ref(), k));
+    let name = text(short.clone()).font(name_font).color(ink.unwrap_or(k.fg)).truncate().shrink().min_w(0.0);
     let mut meta = row().gap(4.0).center_y().min_w(0.0);
     if right {
         meta = meta.justify_end();
@@ -729,9 +775,40 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     );
     let id = r.id.to_string();
     let toggle = open_key.clone();
+    if let Some(g) = state.as_ref().filter(|g| g.on_field) {
+        // styles.css `.field-state`: the side's edge lit, a wash fading in from it.
+        let c = if g.red_zone {
+            k.live
+        } else if k.dark {
+            rgb(0xf5c451)
+        } else {
+            rgb(0xd99a06)
+        };
+        let a = if k.dark { 0.26 } else { 0.18 };
+        let angle = if right { 3.0 * std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+        cell = cell.linear_gradient(angle, [(0.0, c.alpha(a)), (0.85, c.alpha(0.0)), (1.0, c.alpha(0.0))]).box_shadow(rune::Shadow {
+            x: if right { -3.0 } else { 3.0 },
+            y: 0.0,
+            blur: 0.0,
+            spread: 0.0,
+            color: c,
+            inset: true,
+        });
+    }
+    let field = match &state {
+        Some(g) if g.red_zone => ", in the red zone",
+        Some(g) if g.on_field => {
+            if r.sport == "basketball" {
+                ", on the court"
+            } else {
+                ", on the field"
+            }
+        }
+        _ => "",
+    };
     let mut cell = cell
         .role("listitem")
-        .label(label)
+        .label(format!("{label}{field}"))
         .expanded(open)
         .focusable(true)
         .press_on_return()
@@ -1050,7 +1127,7 @@ fn box_score(
             .child(label(side_name, k).truncate().shrink().min_w(0.0)),
     );
     let mut stats = col().key("box-stats");
-    let mut header = row().h(HEAD_H).border_sides([0.0, 0.0, 1.0, 0.0], k.border);
+    let mut header = row().h(HEAD_H).center_y().border_sides([0.0, 0.0, 1.0, 0.0], k.border);
     for c in &cols {
         header = header.child(label(c.label.clone(), k).w(COL_W).center());
     }
@@ -1280,6 +1357,7 @@ fn frame(ui: Ui, title: &str, action: Option<El>, pinned: Option<El>, body: El, 
     head = head.child(close);
     let alone = !ui.wide();
     let measure = |e: El| if alone { col().w_full().items_center().child(e.max_w(MATCHUP_MAX_W)) } else { e };
+    let measure_body = |e: El| if alone { e.max_w(MATCHUP_MAX_W) } else { e };
     // The crown: both colors across the top (the Viewer's left), fading into the page by the
     // end of what's pinned (styles.css `.subject-crown--split`).
     let a = if k.dark { 0.26 } else { 0.16 };
@@ -1327,7 +1405,7 @@ fn frame(ui: Ui, title: &str, action: Option<El>, pinned: Option<El>, body: El, 
             .grow(1.0)
             .min_h(0.0)
             .w_full()
-            .child(measure(body.w_full().min_w(0.0).px(16.0).pb(32.0)))
+            .child(col().w_full().px(16.0).pb(32.0).items_center().child(measure_body(body.w_full().min_w(0.0))))
             .scroll(ScrollSpec::default()),
     )
     // The pane hears its keymap keys ([ and ] for the days, ⌫ to drop) before its roving groups.
@@ -1483,6 +1561,15 @@ mod tests {
         assert_eq!(short_name(&player("Kenneth Walker III")), "K. Walker III");
         assert_eq!(short_name(&player("Eagles D/ST")), "Eagles D/ST");
         assert_eq!(short_name(&player("Prince")), "Prince");
+    }
+
+    #[test]
+    fn halves_round_up_as_the_web_rounds_them() {
+        assert_eq!(pts(Some(83.25)), "83.3");
+        assert_eq!(pts(Some(114.35)), "114.3", "114.35 is stored a hair under");
+        assert_eq!(pts(Some(0.05)), "0.1");
+        assert_eq!(pts(Some(76.0)), "76.0");
+        assert_eq!(pts(None), "—");
     }
 
     #[test]

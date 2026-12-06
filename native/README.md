@@ -340,7 +340,11 @@ frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live
 `settings-college`, `settings-alerts`, `settings-display`, `settings-keyboard` (screenshots in
 `screenshots/predictions/`, 1440×900, `--theme light|dark`); Fantasy extras, each with a `-dark`
 twin: `fx-race`, `fx-other`, `fx-category`, `fx-day`, `fx-activity`, `fx-what-if`, `fx-history`,
-`fx-who-has`, `fx-who-has-answered`, `fx-bid` (screenshots in `screenshots/fantasy-extras/`); the entity pane: `game-visuals` (`-dark`, `-mlb`,
+`fx-who-has`, `fx-who-has-answered`, `fx-bid` (screenshots in `screenshots/fantasy-extras/`); the
+Matchup pane against the web's, each with a `-dark` twin: `fx-matchup-nfl`, `fx-matchup-nfl-breakdown`,
+`fx-matchup-nfl-bench`, `fx-matchup-nba`, `fx-matchup-nba-today`, `fx-matchup-nba-day`,
+`fx-matchup-nba-summary`, `fx-matchup-nba-points` (screenshots in `screenshots/fantasy-web/`, web
+references in `screenshots/fantasy-web-ref/`, side by side in `screenshots/fantasy-web/compare/`); the entity pane: `game-visuals` (`-dark`, `-mlb`,
 `-nhl`, `-nba`), `game-box` (`-dark`), `play-mlb` (`-dark`), `play-nfl`, `play-nhl` (`-dark`),
 `player` (`-dark`), `team` (`-dark`), `team-roster` (`-dark`) (screenshots in
 `screenshots/entities/`; `scripts/pane-scroll.json`, `pane-scroll-end.json` and `box-focus.json`
@@ -350,6 +354,28 @@ in `screenshots/keyboard/`, 1440×900, `--theme light|dark`); updates: `update-a
 `update-downloading`, `update-installing`, `update-up-to-date`, `update-failed`, `update-offline`,
 `update-cant-install`, `update-dev-build`, `update-updated`, `update-rolled-back`, `update-signin`,
 `settings-updates` (screenshots in `screenshots/updates/`, 1440×900, light and dark).
+
+### The Matchup pane
+
+`ui/matchup.rs` lays a Matchup out as the web's MatchupDetail (src/components/fantasy/MatchupSheet.tsx
+and the parts it uses), from Signal's parts in `ui/signal.rs` (keys, wells, the segmented and lean
+meters, section labels, lights, avatars, slot chips, manager colors): the league's name with
+LEAGUE › and DONE over the two managers' colors; the scoreboard pinned; a category Matchup's days
+(‹ › or `[` `]`, the day's name opening every day and the Summary) and categories (the Matchup's
+totals or the day's); a points Matchup's race; then the Lineups, a points league's mirrored slot by
+slot (Return or a click on a cell opens its breakdown; ⌫ on yours asks to drop) and a category
+league's as a box score one side at a time. Beside the list it's 500 wide when the window has room
+(else 400); in a narrow window it takes the window and keeps the web sheet's measure.
+
+The demo carries the web's own ESPN test fixtures, read by the web's own `readMatchup`
+(`bun native/scripts/fantasy-demo-data.ts` regenerates `src/demo/fantasy/*.json`): an NFL points
+Matchup on a Sunday afternoon (`fl_espn_nfl`), an NBA category Matchup (`fl_espn_nba`) and the same
+league scored for points (`fl_espn_nba_points`), with a slate of Games for their teams
+(`games.json`) that the `fx-matchup-*` scenes add.
+
+Team logos and Player headshots are placeholders until the `media` module lands: `signal::avatar`
+(initials where the web shows a headshot) and `signal::team_pip` (a color chip where the web shows a
+team's logo, in each Game strip and meta line).
 
 ### Fantasy extras and local Alerts
 

@@ -95,6 +95,10 @@ pub fn bid(s: &mut State) {
 // ---------------------------------------------------------------- The Matchup pane (web parity)
 
 fn matchup(s: &mut State, id: &str) {
+    // The fixture teams' Games, so each Player's Game shows as the web's references show it.
+    for g in demo::fixture_games(crate::demo::SPORTS_DAY) {
+        s.tl.games.insert(g.id.clone(), g);
+    }
     s.go(Tab::Fantasy);
     s.select_matchup(id.into());
 }

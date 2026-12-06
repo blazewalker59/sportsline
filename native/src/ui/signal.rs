@@ -318,6 +318,37 @@ pub fn matchup_colors(left: Option<i64>, right: Option<i64>, left_mine: bool, k:
     (l, if r == l { manager_color(right.map(|t| t + 1), false, k) } else { r })
 }
 
+/// A name in its team's ink (styles.css `.team-name`, timeline/chat.ts `nameColors`): the
+/// team's primary toward black on light; on Graphite the brighter of its two colors toward
+/// white, so a navy team still reads.
+pub fn team_ink(colors: Option<&crate::api::Colors>, k: Sig) -> Option<Color> {
+    let c = colors?;
+    let hex = |s: &str| u32::from_str_radix(s.trim_start_matches('#'), 16).ok();
+    let primary = hex(&c.primary)?;
+    let lum = |h: u32| {
+        let ch = |v: u32| {
+            let c = (v & 0xff) as f64 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(h >> 16) + 0.7152 * ch(h >> 8) + 0.0722 * ch(h)
+    };
+    // color-mix(in srgb, base, toward), per channel.
+    let mix = |base: u32, toward: u32, amount: f64| {
+        let ch = |sh: u32| {
+            let (a, b) = (((base >> sh) & 0xff) as f64, ((toward >> sh) & 0xff) as f64);
+            ((a * amount + b * (1.0 - amount)).round() as u32) << sh
+        };
+        ch(16) | ch(8) | ch(0)
+    };
+    Some(rgb(if k.dark {
+        let secondary = hex(&c.secondary).unwrap_or(primary);
+        let base = if lum(secondary) > lum(primary) { secondary } else { primary };
+        mix(base, 0xffffff, 0.68)
+    } else {
+        mix(primary, 0x000000, 0.72)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +369,15 @@ mod tests {
         assert_eq!(slot_tone("WR", k), slot_tone("PG", k));
         assert!(slot_tone("Bench", k).is_none());
         assert!(slot_tone("IR", k).is_none());
+    }
+
+    #[test]
+    fn names_take_their_teams_ink() {
+        let navy = crate::api::Colors { primary: "#002244".into(), secondary: "#69be28".into() };
+        assert_eq!(team_ink(Some(&navy), sig(false)), Some(rgb(0x001831)), "72% navy, 28% black");
+        // On Graphite the brighter green, toward white.
+        assert_eq!(team_ink(Some(&navy), sig(true)), Some(rgb(0x99d36d)));
+        assert_eq!(team_ink(None, sig(false)), None);
     }
 
     #[test]

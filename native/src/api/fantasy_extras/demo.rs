@@ -351,3 +351,25 @@ pub fn hoops_league() -> FantasyLeague {
     }))
     .expect("demo category league")
 }
+
+/// The fixture teams' Games (finals, live ones with the ball and the red zone, those still to
+/// come), for the Matchup scenes: the same slate the web's references are drawn with.
+pub fn fixture_games(sports_day: &str) -> Vec<crate::api::GameSummary> {
+    let raw: Vec<Value> = serde_json::from_str(include_str!("../../demo/fantasy/games.json")).unwrap_or_default();
+    let team = |t: &Value| {
+        let abbr = t[0].as_str().unwrap_or_default();
+        json!({ "id": format!("tm_{}", abbr.to_lowercase()), "abbreviation": abbr, "name": abbr, "logoUrl": null,
+                "colors": { "primary": t[1], "secondary": "#ffffff" } })
+    };
+    raw.iter()
+        .filter_map(|g| {
+            let situation = g.get("segment").map(|s| json!({ "segmentLabel": s, "detail": g["detail"] }));
+            decode(json!({
+                "id": g["id"], "league": g["league"], "sportsDay": sports_day, "status": g["status"], "startsAt": g["startsAt"],
+                "awayTeam": team(&g["away"]), "homeTeam": team(&g["home"]),
+                "score": { "away": g["score"][0], "home": g["score"][1] }, "situation": situation
+            }))
+            .ok()
+        })
+        .collect()
+}

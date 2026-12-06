@@ -905,17 +905,40 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
     let times: Vec<i64> = mine.iter().chain(theirs.iter()).map(|p| p.0).collect();
     let (axis, breaks) = race_axis(&times);
     let axis: HashMap<i64, f64> = axis.into_iter().collect();
-    let top = [m.mine.score, o.score, m.mine.projected.unwrap_or(0.0), o.projected.unwrap_or(0.0)].into_iter().fold(1.0, f64::max) * 1.08;
+    let most = [m.mine.score, o.score, m.mine.projected.unwrap_or(0.0), o.projected.unwrap_or(0.0)].into_iter().fold(1.0, f64::max);
+    // A round top the axis can name (200 over 120, 50 over 38), halved for the middle tick.
+    let step = if most > 100.0 {
+        100.0
+    } else if most > 50.0 {
+        50.0
+    } else {
+        25.0
+    };
+    let top = (most / step).ceil() * step;
+    // Times under the axis, a third of the way apart along it (quiet stretches squeezed out).
+    let at: Vec<(i64, f64)> = {
+        let mut v: Vec<(i64, f64)> = axis.iter().map(|(t, x)| (*t, *x)).collect();
+        v.sort_by(|a, b| a.1.total_cmp(&b.1));
+        v
+    };
+    let tick_times: Vec<String> = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+        .iter()
+        .filter_map(|f| at.iter().min_by(|a, b| (a.1 - f).abs().total_cmp(&(b.1 - f).abs())).map(|p| p.0))
+        .map(|t| {
+            chrono::DateTime::from_timestamp_millis(t)
+                .map(|d| d.with_timezone(&chrono::Local).format("%-I:%M %p").to_string())
+                .unwrap_or_default()
+        })
+        .collect();
     let (rule, muted) = (k.border, k.muted);
     let (proj_me, proj_them) = (m.mine.projected, o.projected);
     let chart = canvas_with(move |[w, h], _| {
         let x = |t: i64| (axis.get(&t).copied().unwrap_or(1.0) * (w - 6.0) as f64) as f32;
         let y = |v: f64| (h as f64 - v / top * h as f64) as f32;
         let mut shape = Shape::new();
-        // Gridlines at quarters, the baseline solid.
-        for q in 1..4 {
-            let yy = h * q as f32 / 4.0;
-            shape = shape.line([0.0, yy], [w, yy], 1.0, LineCap::Butt, rule.alpha(0.6));
+        // Gridlines at the top and middle ticks, the baseline solid.
+        for yy in [0.5, h / 2.0] {
+            shape = shape.line([0.0, yy], [w, yy], 1.0, LineCap::Butt, rule.alpha(0.7));
         }
         shape = shape.line([0.0, h - 0.5], [w, h - 0.5], 1.0, LineCap::Butt, rule);
         // A quiet stretch squeezed out of the axis: a faint break.
@@ -946,27 +969,35 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
         (Some(a), Some(b)) => format!("{} – {}", a.format("%a %-I:%M %p"), b.format("%a %-I:%M %p")),
         _ => String::new(),
     };
-    let lead = m.mine.score - o.score;
-    let summary = if lead > 0.0 {
-        format!("{} by {:.1}", m.mine.abbrev, lead)
-    } else if lead < 0.0 {
-        format!("{} by {:.1}", o.abbrev, -lead)
-    } else {
-        "Level".into()
-    };
     Some(
         col().key("race").w_full().child(section_label("The race", None, None, k)).child(
             card.role("img")
                 .label(format!("{} {:.1} to {} {:.1}; the lead changed {changes} times", m.mine.abbrev, m.mine.score, o.abbrev, o.score))
                 .focusable(true)
-                .child(chart.w_full().h(150.0))
                 .child(
                     row()
                         .w_full()
-                        .justify_between()
-                        .child(text(span).font(LABEL_3XS).color(k.muted))
-                        .child(text(summary.to_uppercase()).font(LABEL_3XS).color(k.muted)),
-                ),
+                        .gap(6.0)
+                        .child(
+                            col()
+                                .w(28.0)
+                                .h(150.0)
+                                .justify_between()
+                                .items_end()
+                                .child(text(num(top)).font(LABEL_3XS).color(k.muted).mt(-6.0))
+                                .child(text(num(top / 2.0)).font(LABEL_3XS).color(k.muted))
+                                .child(text("0").font(LABEL_3XS).color(k.muted).mb(-6.0)),
+                        )
+                        .child(chart.w(0.0).grow(1.0).h(150.0)),
+                )
+                .child({
+                    let mut r = row().w_full().pl(34.0).justify_between();
+                    for t in tick_times {
+                        r = r.child(text(t).font(LABEL_3XS).color(k.muted));
+                    }
+                    r
+                })
+                .child(text(span).font(LABEL_3XS).color(k.muted)),
         ),
     )
 }
