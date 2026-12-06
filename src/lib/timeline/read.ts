@@ -22,6 +22,7 @@ import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 import { inChunks } from '@/lib/kalshi/inChunks'
 import { withItemsReactions } from '@/lib/reactions/read'
+import { compareStarts } from '@/lib/time/instant'
 
 const PAGE_SIZE = 100
 export const SPORTS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -207,8 +208,11 @@ export async function readGames(
     .innerJoin(away, eq(away.id, games.awayTeamId))
     .innerJoin(home, eq(home.id, games.homeTeamId))
     .where(eq(games.sportsDay, sportsDay))
-    .orderBy(games.startsAt)
-  return rows.map((r) => toGameSummary(r.game, r.away, r.home))
+    .orderBy(games.startsAt, games.id)
+  // By time, not text: older rows may store a start in another form.
+  return rows
+    .map((r) => toGameSummary(r.game, r.away, r.home))
+    .sort((a, b) => compareStarts(a.startsAt, b.startsAt))
 }
 
 function withColors(t: {

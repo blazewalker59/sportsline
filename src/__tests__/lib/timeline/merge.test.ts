@@ -117,6 +117,21 @@ describe('Timeline merge', () => {
     ])
     expect(orderedGames(s).map((g) => g.id)).toEqual(['live', 'later', 'final'])
   })
+
+  it('orders upcoming Games by time, whatever form each start is in', () => {
+    const s = applyEvents(
+      emptyState(DAY),
+      [
+        ['b', '2026-10-01T23:00:30Z'],
+        ['a', '2026-10-01T23:00Z'],
+        ['c', '2026-10-01T23:01:00.000Z'],
+      ].map(([id, startsAt]) => ({
+        type: 'game' as const,
+        game: game(id, 'scheduled', startsAt),
+      })),
+    )
+    expect(orderedGames(s).map((g) => g.id)).toEqual(['a', 'b', 'c'])
+  })
 })
 
 describe('readMarkerIndex', () => {

@@ -33,6 +33,7 @@ import {
 import { isCollege } from '@/lib/model/types'
 import { dbFromD1 } from '@/lib/db'
 import { reportError } from '@/lib/ops/errors'
+import { canonicalStart } from '@/lib/time/instant'
 
 /** Should a LiveGame be polling this Game right now? */
 export function needsTracking(
@@ -162,7 +163,7 @@ export async function syncLeague(
       id,
       league,
       sportsDay: g.sportsDay,
-      startsAt: g.startsAt,
+      startsAt: canonicalStart(g.startsAt),
       status: g.status,
       awayTeamId: teamIds.get(g.away.sourceId)!,
       homeTeamId: teamIds.get(g.home.sourceId)!,
