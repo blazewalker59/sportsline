@@ -222,6 +222,46 @@ describe.skipIf(!isBun)('cash out', () => {
       expect(state.placed).toHaveLength(1)
     })
 
+    it('reads a sale whose answer was lost as it stands', async () => {
+      expect(await run.findCashOut(env, 'u1', id(1))).toBeNull()
+      await run.sellSingle(
+        env,
+        'u1',
+        { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 },
+        NOW,
+      )
+      expect(await run.findCashOut(env, 'u1', id(1))).toMatchObject({
+        id: id(1),
+        status: 'filled',
+        filledCount: 120,
+      })
+      // Only the Viewer's own.
+      expect(await run.findCashOut(env, 'u2', id(1))).toBeNull()
+    })
+
+    it('calls a failed write of the record retryable, not "already sent"', async () => {
+      const { cashOuts } = await import('@/lib/db/schema')
+      const { TryAgain } = await import('@/lib/userError')
+      const db = state.db as { insert: (table: unknown) => unknown }
+      const insert = db.insert.bind(db)
+      db.insert = (table) => {
+        if (table !== cashOuts) return insert(table)
+        db.insert = insert
+        throw new Error('D1_ERROR: Network connection lost.')
+      }
+      const sale = { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 }
+      const failed = run.sellSingle(env, 'u1', sale, NOW)
+      await expect(failed).rejects.toBeInstanceOf(TryAgain)
+      await expect(failed).rejects.toThrow('nothing was sent')
+      expect(state.placed).toHaveLength(0)
+      expect(rows()).toHaveLength(0)
+      // The same id again: recorded and sent, once.
+      expect(await run.sellSingle(env, 'u1', sale, NOW)).toMatchObject({
+        status: 'filled',
+      })
+      expect(state.placed).toHaveLength(1)
+    })
+
     it('sells part of a position, never more than held', async () => {
       await run.sellSingle(
         env,

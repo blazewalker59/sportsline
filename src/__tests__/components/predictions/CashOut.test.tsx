@@ -3,7 +3,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderScreen } from '../screenHarness'
 import type { PredictionView } from '@/lib/kalshi/predictionViews'
-import { CashOutSheet, KalshiActions } from '@/components/predictions/CashOut'
+import {
+  CHECK_FOR_MS,
+  CashOutSheet,
+  KalshiActions,
+} from '@/components/predictions/CashOut'
 import { HoldKey } from '@/components/signal/HoldKey'
 
 const server = vi.hoisted(() => ({
@@ -12,6 +16,7 @@ const server = vi.hoisted(() => ({
   cashOutSingle: vi.fn(),
   requestCashOutQuote: vi.fn(),
   getCashOut: vi.fn(),
+  lookUpCashOut: vi.fn(),
   acceptCashOutQuote: vi.fn(),
   cancelCashOutQuote: vi.fn(() => Promise.resolve({})),
 }))
@@ -23,6 +28,7 @@ vi.mock('@/lib/kalshi/server', () => ({
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 const prediction = (over: Partial<PredictionView> = {}): PredictionView => ({
@@ -261,5 +267,211 @@ describe('HoldKey', () => {
     vi.advanceTimersByTime(16 * 12)
     expect(confirm).toHaveBeenCalledTimes(1)
     vi.useRealTimers()
+  })
+})
+
+/** A single's cash out as recorded. */
+const sale = (over: object = {}) => ({
+  id: 'x',
+  status: 'filled',
+  kind: 'single',
+  side: 'yes',
+  count: 120,
+  filledCount: 120,
+  avgPriceDollars: 0.6,
+  feesDollars: 2.02,
+  quote: null,
+  error: null,
+  ...over,
+})
+
+async function holdToCashOut() {
+  renderScreen(() => (
+    <CashOutSheet prediction={prediction()} onClose={() => {}} />
+  ))
+  const hold = await screen.findByRole('button', { name: /Hold to cash out/ })
+  fireEvent.click(hold)
+  fireEvent.click(hold)
+}
+
+describe('a sale whose answer was lost', () => {
+  it('shows it sold when it went through, never sending it again', async () => {
+    server.getCashOutPreview.mockResolvedValue(preview())
+    server.cashOutSingle.mockRejectedValue(new Error('Failed to fetch'))
+    server.lookUpCashOut.mockResolvedValue(sale())
+    await holdToCashOut()
+    expect(await screen.findByText('Sold')).toBeTruthy()
+    expect(screen.getByText('$69.98')).toBeTruthy()
+    expect(screen.queryByText('Failed to fetch')).toBeNull()
+    expect(server.cashOutSingle).toHaveBeenCalledTimes(1)
+    const id = server.cashOutSingle.mock.calls[0][0].data.id
+    expect(server.lookUpCashOut).toHaveBeenCalledWith({ data: { id } })
+  })
+
+  it('shows the record a second send was refused for', async () => {
+    server.getCashOutPreview.mockResolvedValue(preview())
+    server.cashOutSingle.mockRejectedValue(
+      new Error('This cash out was already sent.'),
+    )
+    server.lookUpCashOut.mockResolvedValue(
+      sale({ status: 'partial', filledCount: 50 }),
+    )
+    await holdToCashOut()
+    expect(await screen.findByText('Partly sold')).toBeTruthy()
+    expect(screen.queryByText(/already sent/)).toBeNull()
+  })
+
+  it('shows the error when nothing was sent, and sends again under the same id', async () => {
+    server.getCashOutPreview.mockResolvedValue(preview())
+    server.cashOutSingle
+      .mockRejectedValueOnce(
+        new Error(
+          'Couldn’t save this cash out, so nothing was sent. Try again.',
+        ),
+      )
+      .mockResolvedValueOnce(sale())
+    server.lookUpCashOut.mockResolvedValue(null)
+    await holdToCashOut()
+    expect(await screen.findByText(/nothing was sent/)).toBeTruthy()
+    const hold = screen.getByRole('button', { name: /Hold to cash out/ })
+    fireEvent.click(hold)
+    fireEvent.click(hold)
+    expect(await screen.findByText('Sold')).toBeTruthy()
+    const [first, second] = server.cashOutSingle.mock.calls
+    expect(second[0].data.id).toBe(first[0].data.id)
+  })
+
+  it('keeps checking while its record can’t be read, then shows what it did', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.getCashOutPreview.mockResolvedValue(preview())
+    server.cashOutSingle.mockRejectedValue(new Error('Failed to fetch'))
+    server.lookUpCashOut
+      .mockRejectedValueOnce(new Error('Failed to fetch'))
+      .mockRejectedValueOnce(new Error('Failed to fetch'))
+      .mockResolvedValue(sale())
+    await holdToCashOut()
+    expect(await screen.findByText('Checking with Kalshi…')).toBeTruthy()
+    expect(screen.queryByText('Failed to fetch')).toBeNull()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(await screen.findByText('Sold')).toBeTruthy()
+    expect(server.cashOutSingle).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Checking with Kalshi', () => {
+  it('reads the record until it settles, then stops', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.getCashOutPreview.mockResolvedValue(preview())
+    server.cashOutSingle.mockResolvedValue(
+      sale({ status: 'unknown', filledCount: null, avgPriceDollars: null }),
+    )
+    server.lookUpCashOut
+      .mockResolvedValueOnce(
+        sale({ status: 'unknown', filledCount: null, avgPriceDollars: null }),
+      )
+      .mockResolvedValue(sale())
+    await holdToCashOut()
+    expect(await screen.findByText('Checking with Kalshi')).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(1_000 + 2_000)
+    expect(await screen.findByText('Sold')).toBeTruthy()
+    const reads = server.lookUpCashOut.mock.calls.length
+    expect(reads).toBe(2)
+    await vi.advanceTimersByTimeAsync(CHECK_FOR_MS)
+    expect(server.lookUpCashOut).toHaveBeenCalledTimes(reads)
+    expect(server.cashOutSingle).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives up after a while, sending the Viewer to Kalshi', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.getKalshiLinks.mockResolvedValue({
+      market: 'https://kalshi.com/markets/kxnflgame/kxnflgame-26nov26kcbuf',
+      portfolio: 'https://kalshi.com/portfolio',
+      legs: {},
+    })
+    server.getCashOutPreview.mockResolvedValue(preview())
+    const unknown = sale({
+      status: 'unknown',
+      filledCount: null,
+      avgPriceDollars: null,
+    })
+    server.cashOutSingle.mockResolvedValue(unknown)
+    server.lookUpCashOut.mockResolvedValue(unknown)
+    await holdToCashOut()
+    expect(await screen.findByText('Checking with Kalshi')).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(CHECK_FOR_MS)
+    expect(await screen.findByText('Couldn’t confirm')).toBeTruthy()
+    expect(
+      screen
+        .getByRole('link', { name: /Check on Kalshi/ })
+        .getAttribute('href'),
+    ).toBe('https://kalshi.com/markets/kxnflgame/kxnflgame-26nov26kcbuf')
+    const reads = server.lookUpCashOut.mock.calls.length
+    // Backing off: well under one read a second.
+    expect(reads).toBeLessThan(CHECK_FOR_MS / 10_000)
+    await vi.advanceTimersByTimeAsync(CHECK_FOR_MS)
+    expect(server.lookUpCashOut).toHaveBeenCalledTimes(reads)
+    expect(server.cashOutSingle).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a Combo sale whose answer was lost', () => {
+  const quoting = {
+    id: 'x',
+    status: 'quoting',
+    kind: 'combo',
+    side: 'yes',
+    count: 20,
+    filledCount: null,
+    avgPriceDollars: null,
+    feesDollars: null,
+    quote: null,
+    error: null,
+  }
+
+  async function holdToAccept() {
+    server.getCashOutPreview.mockResolvedValue(
+      preview({ kind: 'combo', held: 20, single: null }),
+    )
+    server.requestCashOutQuote.mockResolvedValue(quoting)
+    server.getCashOut.mockResolvedValue({
+      ...quoting,
+      quote: { id: 'q2', price: 0.312, gross: 6.24, fees: 0.31, net: 5.93 },
+    })
+    renderScreen(() => (
+      <CashOutSheet
+        prediction={prediction({ kind: 'combo', contracts: 20, value: 6.6 })}
+        onClose={() => {}}
+      />
+    ))
+    fireEvent.click(await screen.findByRole('button', { name: 'Get a price' }))
+    const hold = await screen.findByRole('button', {
+      name: /Hold to sell at 31¢/,
+    })
+    fireEvent.click(hold)
+    fireEvent.click(hold)
+  }
+
+  it('shows it sold when the accept went through', async () => {
+    server.acceptCashOutQuote.mockRejectedValue(new Error('Failed to fetch'))
+    server.lookUpCashOut.mockResolvedValue({
+      ...quoting,
+      status: 'filled',
+      filledCount: 20,
+      avgPriceDollars: 0.312,
+      feesDollars: 0.31,
+    })
+    await holdToAccept()
+    expect(await screen.findByText('Sold')).toBeTruthy()
+    expect(server.acceptCashOutQuote).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the error when the quote was never accepted', async () => {
+    server.acceptCashOutQuote.mockRejectedValue(
+      new Error('That price was withdrawn. Wait for the next one.'),
+    )
+    server.lookUpCashOut.mockResolvedValue(quoting)
+    await holdToAccept()
+    expect(await screen.findByText(/That price was withdrawn/)).toBeTruthy()
+    expect(screen.queryByText('Sold')).toBeNull()
   })
 })

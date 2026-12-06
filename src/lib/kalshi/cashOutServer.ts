@@ -6,8 +6,10 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
+  UNSETTLED_CASH_OUTS,
   acceptQuote,
   dropQuote,
+  findCashOut,
   kalshiGuarded,
   kalshiLinks,
   previewCashOut,
@@ -17,6 +19,7 @@ import {
 } from './cashOutRun'
 import type { CashOutPreview, CashOutView, KalshiLinks } from './cashOutRun'
 import { getCloudflareEnv } from '@/lib/db'
+import { startViewerSync } from '@/lib/live/startViewerSync'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 
 export type { CashOutPreview, CashOutView, KalshiLinks }
@@ -95,6 +98,30 @@ export const getCashOut = createServerFn({ method: 'GET' })
     guarded('read', viewerId, () =>
       readCashOut(getCloudflareEnv(), viewerId, data.id),
     ),
+  )
+
+/**
+ * A cash out as recorded, or null if nothing was recorded under its id
+ * (so nothing was sent). The web reads it after a sale whose answer was
+ * lost, never sending again; it reads only D1. One still in flight starts
+ * the Viewer's ViewerSync, which looks it up on Kalshi (reconcileCashOuts).
+ */
+export const lookUpCashOut = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .validator((data: { id: string }) => z.object({ id: cashOutId }).parse(data))
+  .handler(
+    async ({ data, context: { viewerId } }): Promise<CashOutView | null> => {
+      const env = getCloudflareEnv()
+      const found = await findCashOut(env, viewerId, data.id)
+      if (
+        found &&
+        found.status !== 'quoting' &&
+        UNSETTLED_CASH_OUTS.includes(found.status)
+      ) {
+        await startViewerSync(env, viewerId).catch(() => undefined)
+      }
+      return found
+    },
   )
 
 export const acceptCashOutQuote = createServerFn({ method: 'POST' })
