@@ -1,9 +1,56 @@
-//! Mock mode (no SPORTSLINE_TOKEN): the spike's hard-coded slate, now expressed as the real API
-//! types so mock and server data share one render path.
+//! Demo mode: a built-in sample slate, Predictions and a Fantasy league, as the real API types,
+//! so the app can be tried (and its screens tested) without a server or an account. It is
+//! labelled DEMO wherever it shows; nothing here reaches a signed-in session.
 
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
 use crate::api::*;
+use crate::backend::{Boot, Request, Response};
+
+fn decode<T: DeserializeOwned>(v: Value) -> std::result::Result<T, Error> {
+    serde_json::from_value(v).map_err(|e| Error::Transport(format!("demo data: {e}")))
+}
+
+fn not_found(what: &str) -> Error {
+    Error::Api { status: 404, code: "not_found".into(), message: format!("No such {what}") }
+}
+
+/// Answer a request from the demo data.
+pub fn respond(req: Request) -> Option<Response> {
+    Some(match req {
+        Request::Boot => Response::Booted(boot()),
+        Request::Older { .. } => return None,
+        Request::Game(id) => {
+            let r = detail(&id);
+            Response::Game(id, r)
+        }
+        Request::Predictions => Response::Predictions(predictions()),
+        Request::Fantasy => Response::Fantasy(fantasy()),
+        Request::League(id) => {
+            let r = fantasy_league(&id);
+            Response::League(id, r)
+        }
+    })
+}
+
+pub fn boot() -> std::result::Result<Boot, Error> {
+    let me: Me = decode(json!({
+        "viewer": { "id": "demo", "name": "Demo", "image": null, "email": "" },
+        "follows": [], "readAt": null,
+        "leagues": { "order": ["mlb", "nba", "nfl", "nhl"], "hidden": [] }
+    }))?;
+    let leagues = row_leagues(&me);
+    let follows = all_follows(&leagues);
+    Ok(Boot {
+        me,
+        leagues,
+        follows,
+        page: TimelinePage { sports_day: SPORTS_DAY.into(), items: items(), next_before: None },
+        games: games(),
+    })
+}
 
 pub const SPORTS_DAY: &str = "2026-12-05";
 
@@ -33,21 +80,29 @@ const GAMES: [G; 8] = [
 ];
 
 pub fn games() -> Vec<GameSummary> {
-    GAMES.iter().map(|&(id, league, a, h, (sa, sh), seg, sit)| GameSummary {
-        id: id.into(),
-        league,
-        sports_day: SPORTS_DAY.into(),
-        status: "live".into(),
-        starts_at: "2026-12-05T23:00:00Z".into(),
-        away_team: team(a.0, a.1),
-        home_team: team(h.0, h.1),
-        score: Score { away: sa, home: sh },
-        situation: Some(Situation { segment_label: seg.into(), detail: json!({ "text": sit }) }),
-    }).collect()
+    GAMES
+        .iter()
+        .map(|&(id, league, a, h, (sa, sh), seg, sit)| GameSummary {
+            id: id.into(),
+            league,
+            sports_day: SPORTS_DAY.into(),
+            status: "live".into(),
+            starts_at: "2026-12-05T23:00:00Z".into(),
+            away_team: team(a.0, a.1),
+            home_team: team(h.0, h.1),
+            score: Score { away: sa, home: sh },
+            situation: Some(Situation { segment_label: seg.into(), detail: json!({ "text": sit }) }),
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum K { N, Revised, Overturned, Overturn }
+enum K {
+    N,
+    Revised,
+    Overturned,
+    Overturn,
+}
 use K::*;
 use Significance::*;
 
@@ -56,7 +111,18 @@ fn iso_ago(mins: i64) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn item(id: u32, game: &str, home: bool, seg: &str, mins: i64, sig: Significance, k: K, play_type: &str, desc: &str, score: (u32, u32)) -> TimelineItem {
+fn item(
+    id: u32,
+    game: &str,
+    home: bool,
+    seg: &str,
+    mins: i64,
+    sig: Significance,
+    k: K,
+    play_type: &str,
+    desc: &str,
+    score: (u32, u32),
+) -> TimelineItem {
     let g = GAMES.iter().find(|g| g.0 == game).unwrap();
     TimelineItem {
         id: format!("mock-{id}"),
@@ -85,25 +151,201 @@ fn item(id: u32, game: &str, home: bool, seg: &str, mins: i64, sig: Significance
 
 pub fn items() -> Vec<TimelineItem> {
     vec![
-        item(20, "gm_col_vgk", false, "P2 11:40", 0, Scoring, Overturn, "goal", "Goaltender interference on review: Eichel's goal is taken off the board.", (2, 2)),
-        item(19, "gm_bos_nyk", true, "Q4 2:31", 1, Scoring, N, "three-pointer", "Jalen Brunson 27' pull-up three pointer (31 PTS), assist Hart.", (101, 103)),
-        item(18, "gm_kc_buf", false, "Q3 8:04", 1, Routine, N, "", "P. Mahomes pass short right to T. Kelce to BUF 34 for 9 yards (T. Bernard).", (17, 20)),
-        item(17, "gm_nyy_bos", true, "BOT 8", 2, Notable, N, "stolen-base", "Jarren Duran steals 2nd base. Throw by Wells is late.", (4, 5)),
-        item(16, "gm_tor_mtl", false, "P3 4:22", 3, Notable, N, "penalty", "Juraj Slafkovsky 2 min tripping on Mitch Marner. TOR power play.", (3, 1)),
-        item(15, "gm_col_vgk", true, "P2 12:02", 3, Scoring, Overturned, "goal", "Jack Eichel wrist shot from the slot (14), assists Marchessault, Theodore.", (2, 3)),
-        item(14, "gm_lal_den", true, "Q3 5:12", 4, Routine, Revised, "", "Nikola Jokic 3' hook shot (22 PTS). Rescored from a two-point jumper.", (78, 84)),
-        item(13, "gm_bos_nyk", false, "Q4 3:05", 4, Notable, N, "lead-change", "Jayson Tatum driving layup (29 PTS). BOS lead 101-100.", (101, 100)),
-        item(12, "gm_phi_dal", false, "Q2 1:10", 5, Scoring, N, "touchdown", "Jalen Hurts right end for 12 yards, TOUCHDOWN. J. Elliott kick is good.", (14, 7)),
-        item(11, "gm_lad_sf", false, "TOP 6", 6, Scoring, N, "home-run", "Shohei Ohtani homers (38) on a fly ball to right center field. 431 ft.", (2, 1)),
-        item(10, "gm_kc_buf", true, "Q3 9:30", 7, Notable, N, "sack", "J. Allen sacked at BUF 28 for -6 yards (C. Jones). Fumble recovered by BUF.", (17, 20)),
+        item(
+            20,
+            "gm_col_vgk",
+            false,
+            "P2 11:40",
+            0,
+            Scoring,
+            Overturn,
+            "goal",
+            "Goaltender interference on review: Eichel's goal is taken off the board.",
+            (2, 2),
+        ),
+        item(
+            19,
+            "gm_bos_nyk",
+            true,
+            "Q4 2:31",
+            1,
+            Scoring,
+            N,
+            "three-pointer",
+            "Jalen Brunson 27' pull-up three pointer (31 PTS), assist Hart.",
+            (101, 103),
+        ),
+        item(
+            18,
+            "gm_kc_buf",
+            false,
+            "Q3 8:04",
+            1,
+            Routine,
+            N,
+            "",
+            "P. Mahomes pass short right to T. Kelce to BUF 34 for 9 yards (T. Bernard).",
+            (17, 20),
+        ),
+        item(
+            17,
+            "gm_nyy_bos",
+            true,
+            "BOT 8",
+            2,
+            Notable,
+            N,
+            "stolen-base",
+            "Jarren Duran steals 2nd base. Throw by Wells is late.",
+            (4, 5),
+        ),
+        item(
+            16,
+            "gm_tor_mtl",
+            false,
+            "P3 4:22",
+            3,
+            Notable,
+            N,
+            "penalty",
+            "Juraj Slafkovsky 2 min tripping on Mitch Marner. TOR power play.",
+            (3, 1),
+        ),
+        item(
+            15,
+            "gm_col_vgk",
+            true,
+            "P2 12:02",
+            3,
+            Scoring,
+            Overturned,
+            "goal",
+            "Jack Eichel wrist shot from the slot (14), assists Marchessault, Theodore.",
+            (2, 3),
+        ),
+        item(
+            14,
+            "gm_lal_den",
+            true,
+            "Q3 5:12",
+            4,
+            Routine,
+            Revised,
+            "",
+            "Nikola Jokic 3' hook shot (22 PTS). Rescored from a two-point jumper.",
+            (78, 84),
+        ),
+        item(
+            13,
+            "gm_bos_nyk",
+            false,
+            "Q4 3:05",
+            4,
+            Notable,
+            N,
+            "lead-change",
+            "Jayson Tatum driving layup (29 PTS). BOS lead 101-100.",
+            (101, 100),
+        ),
+        item(
+            12,
+            "gm_phi_dal",
+            false,
+            "Q2 1:10",
+            5,
+            Scoring,
+            N,
+            "touchdown",
+            "Jalen Hurts right end for 12 yards, TOUCHDOWN. J. Elliott kick is good.",
+            (14, 7),
+        ),
+        item(
+            11,
+            "gm_lad_sf",
+            false,
+            "TOP 6",
+            6,
+            Scoring,
+            N,
+            "home-run",
+            "Shohei Ohtani homers (38) on a fly ball to right center field. 431 ft.",
+            (2, 1),
+        ),
+        item(
+            10,
+            "gm_kc_buf",
+            true,
+            "Q3 9:30",
+            7,
+            Notable,
+            N,
+            "sack",
+            "J. Allen sacked at BUF 28 for -6 yards (C. Jones). Fumble recovered by BUF.",
+            (17, 20),
+        ),
         item(9, "gm_nyy_bos", false, "TOP 8", 8, Routine, N, "", "Aaron Judge strikes out swinging. 3-2 count, 98 mph four-seam.", (4, 5)),
-        item(8, "gm_tor_mtl", false, "P3 6:48", 9, Scoring, N, "goal", "Auston Matthews wrist shot (41), assist Nylander. Power-play goal.", (3, 1)),
+        item(
+            8,
+            "gm_tor_mtl",
+            false,
+            "P3 6:48",
+            9,
+            Scoring,
+            N,
+            "goal",
+            "Auston Matthews wrist shot (41), assist Nylander. Power-play goal.",
+            (3, 1),
+        ),
         item(7, "gm_lal_den", false, "Q3 6:01", 10, Routine, N, "", "LeBron James defensive rebound.", (76, 82)),
-        item(6, "gm_bos_nyk", true, "Q4 4:40", 11, Routine, Revised, "", "Josh Hart offensive rebound. Previously credited to Mitchell Robinson.", (96, 98)),
-        item(5, "gm_phi_dal", true, "Q2 3:22", 12, Notable, N, "interception", "D. Prescott pass deep left intended for C. Lamb INTERCEPTED by D. Slay at PHI 8.", (7, 7)),
+        item(
+            6,
+            "gm_bos_nyk",
+            true,
+            "Q4 4:40",
+            11,
+            Routine,
+            Revised,
+            "",
+            "Josh Hart offensive rebound. Previously credited to Mitchell Robinson.",
+            (96, 98),
+        ),
+        item(
+            5,
+            "gm_phi_dal",
+            true,
+            "Q2 3:22",
+            12,
+            Notable,
+            N,
+            "interception",
+            "D. Prescott pass deep left intended for C. Lamb INTERCEPTED by D. Slay at PHI 8.",
+            (7, 7),
+        ),
         item(4, "gm_col_vgk", false, "P2 15:10", 13, Routine, N, "", "Cale Makar shot blocked by Shea Theodore.", (2, 2)),
-        item(3, "gm_nyy_bos", true, "BOT 7", 15, Scoring, N, "double", "Rafael Devers doubles to deep left. Duran and Story score.", (4, 5)),
-        item(2, "gm_lad_sf", true, "BOT 5", 17, Routine, N, "", "Matt Chapman grounds out, shortstop Betts to first baseman Freeman.", (1, 1)),
+        item(
+            3,
+            "gm_nyy_bos",
+            true,
+            "BOT 7",
+            15,
+            Scoring,
+            N,
+            "double",
+            "Rafael Devers doubles to deep left. Duran and Story score.",
+            (4, 5),
+        ),
+        item(
+            2,
+            "gm_lad_sf",
+            true,
+            "BOT 5",
+            17,
+            Routine,
+            N,
+            "",
+            "Matt Chapman grounds out, shortstop Betts to first baseman Freeman.",
+            (1, 1),
+        ),
         item(1, "gm_kc_buf", false, "Q3 11:02", 19, Routine, N, "", "I. Pacheco up the middle to KC 41 for 4 yards (M. Milano).", (17, 17)),
     ]
 }
@@ -112,10 +354,43 @@ pub fn items() -> Vec<TimelineItem> {
 pub fn live_pool(n: u32) -> TimelineItem {
     let pool = [
         item(0, "gm_tor_mtl", true, "P3 4:01", 0, Routine, N, "", "Nick Suzuki faceoff win in the TOR zone.", (3, 1)),
-        item(0, "gm_bos_nyk", false, "Q4 2:09", 0, Scoring, N, "three-pointer", "Jayson Tatum 24' three point jumper (32 PTS), assist White.", (104, 103)),
-        item(0, "gm_kc_buf", false, "Q3 7:20", 0, Notable, N, "turnover-on-downs", "P. Mahomes pass incomplete short left to X. Worthy. Turnover on downs.", (17, 20)),
+        item(
+            0,
+            "gm_bos_nyk",
+            false,
+            "Q4 2:09",
+            0,
+            Scoring,
+            N,
+            "three-pointer",
+            "Jayson Tatum 24' three point jumper (32 PTS), assist White.",
+            (104, 103),
+        ),
+        item(
+            0,
+            "gm_kc_buf",
+            false,
+            "Q3 7:20",
+            0,
+            Notable,
+            N,
+            "turnover-on-downs",
+            "P. Mahomes pass incomplete short left to X. Worthy. Turnover on downs.",
+            (17, 20),
+        ),
         item(0, "gm_nyy_bos", true, "BOT 8", 0, Routine, N, "", "Trevor Story flies out to center fielder Bellinger.", (4, 5)),
-        item(0, "gm_lad_sf", false, "TOP 6", 0, Scoring, N, "home-run", "Freddie Freeman homers (24) on a line drive to right field.", (3, 1)),
+        item(
+            0,
+            "gm_lad_sf",
+            false,
+            "TOP 6",
+            0,
+            Scoring,
+            N,
+            "home-run",
+            "Freddie Freeman homers (24) on a line drive to right field.",
+            (3, 1),
+        ),
     ];
     let mut it = pool[n as usize % pool.len()].clone();
     it.id = format!("mock-live-{n}");
@@ -123,29 +398,31 @@ pub fn live_pool(n: u32) -> TimelineItem {
     it
 }
 
-pub fn detail(game_id: &str, items: &[&TimelineItem]) -> Option<GameDetail> {
-    let game = games().into_iter().find(|g| g.id == game_id)?;
-    let mut items: Vec<TimelineItem> = items.iter().filter(|i| i.game_id == game_id).map(|i| (*i).clone()).collect();
+pub fn detail(game_id: &str) -> std::result::Result<GameDetail, Error> {
+    let game = games().into_iter().find(|g| g.id == game_id).ok_or_else(|| not_found("Game"))?;
+    let mut items: Vec<TimelineItem> = items().into_iter().filter(|i| i.game_id == game_id).collect();
     items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
-    Some(GameDetail { game, box_score: None, items })
+    Ok(GameDetail { game, box_score: None, items })
 }
 
 // ---------------------------------------------------------------- Predictions and Fantasy (mock)
 
-use crate::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
-
 fn game_json(id: &str) -> Value {
-    serde_json::to_value(games().into_iter().find(|g| g.id == id).unwrap()).unwrap()
+    games().into_iter().find(|g| g.id == id).and_then(|g| serde_json::to_value(g).ok()).unwrap_or(Value::Null)
 }
 
 fn history(from: f64, to: f64) -> Value {
-    Value::Array((0..12).map(|i| {
-        let t = i as f64 / 11.0;
-        json!({ "at": iso_ago(60 * (12 - i)), "chance": from + (to - from) * t + if i % 3 == 0 { 0.03 } else { 0.0 } })
-    }).collect())
+    Value::Array(
+        (0..12)
+            .map(|i| {
+                let t = i as f64 / 11.0;
+                json!({ "at": iso_ago(60 * (12 - i)), "chance": from + (to - from) * t + if i % 3 == 0 { 0.03 } else { 0.0 } })
+            })
+            .collect(),
+    )
 }
 
-pub fn predictions() -> (Predictions, PredictionRecord) {
+pub fn predictions() -> std::result::Result<(Predictions, PredictionRecord), Error> {
     let p = json!({
         "linked": true,
         "connection": { "keyId": "mock", "status": "ok", "lastError": null, "syncedAt": iso_ago(1), "changeDisplay": "dollars" },
@@ -174,7 +451,11 @@ pub fn predictions() -> (Predictions, PredictionRecord) {
               "chance": null, "entryChance": 0.56, "value": null, "history": [], "legs": [] },
             { "id": "pr_5", "kind": "single", "side": "yes", "title": "Bills cover -3.5", "contracts": 20, "cost": 10.4,
               "status": "settled", "result": "lost", "payout": 0, "pnl": -10.4, "openedAt": iso_ago(3000), "settledAt": iso_ago(1500),
-              "chance": null, "entryChance": 0.52, "value": null, "history": [], "legs": [] }
+              "chance": null, "entryChance": 0.52, "value": null, "history": [], "legs": [] },
+            { "id": "pr_6", "kind": "combo", "side": "yes",
+              "title": "St. John's wins · Arizona St. wins · Florida St. wins · Louisville wins · Baylor wins · Providence wins · Full Game: Over 5.5 goals scored · Full Game: Over 5.5 goals scored",
+              "contracts": 400, "cost": 1489.0, "status": "settled", "result": "lost", "payout": 0, "pnl": -1489.0, "openedAt": iso_ago(6000), "settledAt": iso_ago(4000),
+              "chance": null, "entryChance": 0.01, "value": null, "history": [], "legs": [] }
         ]
     });
     let r = json!({ "linked": true, "record": [
@@ -182,16 +463,22 @@ pub fn predictions() -> (Predictions, PredictionRecord) {
         { "id": "pr_5", "kind": "single", "title": "x", "cost": 10.4, "status": "settled", "result": "lost", "pnl": -10.4, "madeAt": iso_ago(3000), "settledAt": iso_ago(1500), "legs": [] },
         { "id": "pr_6", "kind": "combo", "title": "x", "cost": 5.0, "status": "settled", "result": "won", "pnl": 22.5, "madeAt": iso_ago(5000), "settledAt": iso_ago(4000), "legs": [] }
     ]});
-    (serde_json::from_value(p).unwrap(), serde_json::from_value(r).unwrap())
+    Ok((decode(p)?, decode(r)?))
 }
 
 fn player(name: &str, slot: &str, team: &str, pts: f64, proj: f64) -> Value {
     // A plausible breakdown that adds up to the points.
     let breakdown = match slot {
-        "QB" => json!([{ "statId": 3, "label": "Pass Yds", "value": 241, "points": 9.6 }, { "statId": 4, "label": "Pass TD", "value": 2, "points": 8.0 },
-                       { "statId": 24, "label": "Rush Yds", "value": 32, "points": 3.2 }, { "statId": 25, "label": "Rush TD", "value": 1, "points": pts - 20.8 }]),
-        "RB" => json!([{ "statId": 24, "label": "Rush Yds", "value": 58, "points": 5.8 }, { "statId": 53, "label": "Rec", "value": 3, "points": pts - 5.8 }]),
-        "WR" | "TE" => json!([{ "statId": 53, "label": "Rec", "value": 4, "points": 2.0 }, { "statId": 42, "label": "Rec Yds", "value": 47, "points": pts - 2.0 }]),
+        "QB" => {
+            json!([{ "statId": 3, "label": "Pass Yds", "value": 241, "points": 9.6 }, { "statId": 4, "label": "Pass TD", "value": 2, "points": 8.0 },
+                       { "statId": 24, "label": "Rush Yds", "value": 32, "points": 3.2 }, { "statId": 25, "label": "Rush TD", "value": 1, "points": pts - 20.8 }])
+        }
+        "RB" => {
+            json!([{ "statId": 24, "label": "Rush Yds", "value": 58, "points": 5.8 }, { "statId": 53, "label": "Rec", "value": 3, "points": pts - 5.8 }])
+        }
+        "WR" | "TE" => {
+            json!([{ "statId": 53, "label": "Rec", "value": 4, "points": 2.0 }, { "statId": 42, "label": "Rec Yds", "value": 47, "points": pts - 2.0 }])
+        }
         _ => json!([]),
     };
     let injury = if name == "CeeDee Lamb" { json!("QUESTIONABLE") } else { Value::Null };
@@ -224,24 +511,30 @@ fn league_json() -> Value {
     })
 }
 
-pub fn fantasy() -> Fantasy {
-    serde_json::from_value(json!({
+pub fn fantasy() -> std::result::Result<Fantasy, Error> {
+    decode(json!({
         "linked": true,
         "espn": { "status": "ok", "lastError": null, "syncedAt": iso_ago(2), "movesEnabled": false },
         "sleeper": null,
         "leagues": [league_json()]
-    })).unwrap()
+    }))
 }
 
-pub fn fantasy_league(id: &str) -> Option<FantasyLeaguePage> {
-    if id != "fl_mock_1" { return None; }
-    let row = |rank: u32, name: &str, w: u32, l: u32, pf: f64, streak: &str, mine: bool| json!({
+pub fn fantasy_league(id: &str) -> std::result::Result<FantasyLeaguePage, Error> {
+    if id != "fl_mock_1" {
+        return Err(not_found("Fantasy league"));
+    }
+    let row = |rank: u32, name: &str, w: u32, l: u32, pf: f64, streak: &str, mine: bool| {
+        json!({
         "teamId": rank, "name": name, "abbrev": "X", "logo": null, "rank": rank, "wins": w, "losses": l, "ties": 0,
-        "pointsFor": pf, "pointsAgainst": 1200.0, "streak": streak, "mine": mine });
-    let leader = |name: &str, team: &str, pts: f64, ft: &str, mine: bool| json!({
+        "pointsFor": pf, "pointsAgainst": 1200.0, "streak": streak, "mine": mine })
+    };
+    let leader = |name: &str, team: &str, pts: f64, ft: &str, mine: bool| {
+        json!({
         "espnId": 1, "name": name, "positionId": null, "proTeamId": null, "starter": true, "points": pts,
-        "fantasyTeamId": 1, "fantasyTeam": ft, "mine": mine, "teamAbbrev": team });
-    serde_json::from_value(json!({
+        "fantasyTeamId": 1, "fantasyTeam": ft, "mine": mine, "teamAbbrev": team })
+    };
+    decode(json!({
         "league": league_json(),
         "standings": { "playoffTeams": 4, "rows": [
             row(1, "Waddle Waddle", 9, 3, 1488.2, "W3", false), row(2, "Tua Legit", 8, 4, 1452.9, "W1", true),
@@ -251,5 +544,5 @@ pub fn fantasy_league(id: &str) -> Option<FantasyLeaguePage> {
             leader("Jalen Hurts", "PHI", 24.6, "Tua Legit", true), leader("Patrick Mahomes", "KC", 18.2, "Bijan Mustard", false),
             leader("Saquon Barkley", "PHI", 17.5, "Waddle Waddle", false), leader("James Cook", "BUF", 14.0, "Bijan Mustard", false),
             leader("Travis Kelce", "KC", 11.2, "Tua Legit", true) ] }
-    })).ok()
+    }))
 }

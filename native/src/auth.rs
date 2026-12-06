@@ -11,38 +11,81 @@ use std::time::{Duration, Instant};
 
 use rune::credentials::Credentials;
 
+use crate::log;
+
 pub const TIMEOUT: Duration = Duration::from_secs(300);
 
 /// One Keychain item per server, so a local dev token never stands in for production.
-pub fn service(base: &str) -> String { format!("dev.sportsline.native {}", base.trim_end_matches('/')) }
+pub fn service(base: &str) -> String {
+    format!("dev.sportsline.native {}", base.trim_end_matches('/'))
+}
 
-pub fn read_token(base: &str) -> Option<String> {
+/// The token saved for `base`, if any. Blocks (the Keychain may prompt): never on the UI thread.
+pub fn saved_token(base: &str) -> Option<String> {
     match Credentials::system().read(&service(base)) {
-        Ok(Some(c)) => String::from_utf8(c.secret().to_vec()).ok().filter(|t| !t.is_empty()),
+        Ok(Some(c)) => String::from_utf8(c.secret().to_vec()).ok().filter(|t| t.starts_with("sl_")),
         Ok(None) => None,
-        Err(e) => { eprintln!("sportsline: keychain read failed: {e:?}"); None }
+        Err(e) => {
+            log::warn("auth", format!("keychain read failed: {e:?}"));
+            None
+        }
     }
 }
 
-pub fn write_token(base: &str, token: &str) -> Result<(), String> {
+pub fn save(base: &str, token: &str) -> Result<(), String> {
     Credentials::system().write(&service(base), "token", token.as_bytes()).map_err(|e| format!("keychain: {e:?}"))
 }
 
-pub fn delete_token(base: &str) {
-    if let Err(e) = Credentials::system().delete(&service(base)) { eprintln!("sportsline: keychain delete failed: {e:?}"); }
+/// Forget the token saved for `base` (sign-out, or the server refused it).
+pub fn forget(base: &str) {
+    if let Err(e) = Credentials::system().delete(&service(base)) {
+        log::warn("auth", format!("keychain delete failed: {e:?}"));
+    }
 }
 
-pub fn random_state() -> String {
+/// The `state` the app checks on the way back: 32 hex characters (the server takes 8–256 of
+/// `[A-Za-z0-9_.~-]`).
+pub fn random_state() -> std::io::Result<String> {
     let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).expect("random");
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    getrandom::getrandom(&mut b).map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Why a sign-in didn't finish.
+#[derive(Debug, PartialEq)]
+pub enum SignInError {
+    /// The Viewer pressed Cancel (or signed in another way meanwhile).
+    Cancelled,
+    /// The server said `error=access_denied`: Google sign-in cancelled or refused.
+    Denied,
+    /// Another error from the server.
+    Server(String),
+    TimedOut,
+    /// The callback came back without a token.
+    NoToken,
+    Io(String),
+}
+
+impl SignInError {
+    pub fn user_message(&self) -> Option<String> {
+        match self {
+            SignInError::Cancelled => None,
+            SignInError::Denied => Some("Sign-in was cancelled in the browser.".into()),
+            SignInError::Server(e) => Some(format!("The server couldn't sign you in ({e}).")),
+            SignInError::TimedOut => Some("Timed out waiting for the browser. Try again.".into()),
+            SignInError::NoToken => Some("The browser came back without a sign-in. Try again.".into()),
+            SignInError::Io(e) => Some(format!("Couldn't wait for the browser: {e}")),
+        }
+    }
 }
 
 fn encode(s: &str) -> String {
-    s.bytes().map(|b| match b {
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-        _ => format!("%{b:02X}"),
-    }).collect()
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn decode(s: &str) -> String {
@@ -51,14 +94,24 @@ fn decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'%' if i + 2 < b.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
-                    Ok(v) => { out.push(v); i += 3; }
-                    Err(_) => { out.push(b'%'); i += 1; }
+            b'%' if i + 2 < b.len() => match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 3;
                 }
+                Err(_) => {
+                    out.push(b'%');
+                    i += 1;
+                }
+            },
+            b'+' => {
+                out.push(b' ');
+                i += 1;
             }
-            b'+' => { out.push(b' '); i += 1; }
-            c => { out.push(c); i += 1; }
+            c => {
+                out.push(c);
+                i += 1;
+            }
         }
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -73,11 +126,16 @@ pub fn connect_url(base: &str, port: u16, state: &str, name: &str) -> String {
 
 /// The Mac's name as Sharing settings shows it ("Blaze's MacBook Pro"), else the host name.
 pub fn device_name() -> String {
-    let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let run = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
     run("scutil", &["--get", "ComputerName"]).or_else(|| run("hostname", &[])).unwrap_or_else(|| "Mac".into())
 }
 
@@ -93,7 +151,7 @@ pub fn begin() -> std::io::Result<Pending> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
-    Ok(Pending { listener, port, state: random_state(), cancel: Arc::new(AtomicBool::new(false)) })
+    Ok(Pending { listener, port, state: random_state()?, cancel: Arc::new(AtomicBool::new(false)) })
 }
 
 fn query_param(query: &str, key: &str) -> Option<String> {
@@ -109,29 +167,45 @@ fn respond(mut stream: TcpStream, status: &str, body: &str) {
          <body style=\"font:16px system-ui;background:#111;color:#ecebe6;display:grid;place-items:center;height:90vh\">\
          <div><b style=\"font-family:ui-monospace;letter-spacing:2px\">SPORTSLINE</b><p>{body}</p></div>"
     );
-    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+        html.len()
+    );
 }
 
 /// Wait for the browser's redirect (blocking, off the UI thread). Requests to other paths or with
 /// the wrong `state` are answered and ignored; a `?error=` from the server ends the attempt.
-pub fn wait(p: Pending) -> Result<String, String> {
+pub fn wait(p: Pending) -> Result<String, SignInError> {
     let start = Instant::now();
     loop {
-        if p.cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
-        if start.elapsed() > TIMEOUT { return Err("timed out waiting for the browser".into()); }
+        if p.cancel.load(Ordering::Relaxed) {
+            return Err(SignInError::Cancelled);
+        }
+        if start.elapsed() > TIMEOUT {
+            return Err(SignInError::TimedOut);
+        }
         let stream = match p.listener.accept() {
             Ok((s, _)) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => { std::thread::sleep(Duration::from_millis(150)); continue; }
-            Err(e) => return Err(e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(150));
+                continue;
+            }
+            Err(e) => return Err(SignInError::Io(e.to_string())),
         };
         stream.set_nonblocking(false).ok();
         stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
         let mut line = String::new();
-        if BufReader::new(&stream).read_line(&mut line).is_err() { continue; }
+        if BufReader::new(&stream).read_line(&mut line).is_err() {
+            continue;
+        }
         // "GET /callback?token=…&state=… HTTP/1.1"
         let target = line.split_whitespace().nth(1).unwrap_or("");
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        if path != "/callback" { respond(stream, "404 Not Found", "Not here."); continue; }
+        if path != "/callback" {
+            respond(stream, "404 Not Found", "Not here.");
+            continue;
+        }
         if query_param(query, "state").as_deref() != Some(p.state.as_str()) {
             respond(stream, "400 Bad Request", "This sign-in link doesn't match the app's request. Start again from the app.");
             continue;
@@ -139,14 +213,17 @@ pub fn wait(p: Pending) -> Result<String, String> {
         // The server sends `error=access_denied` for a cancelled or failed Google sign-in.
         if let Some(err) = query_param(query, "error") {
             respond(stream, "200 OK", "Sign-in didn’t finish — you can close this tab and try again from the app.");
-            return Err(if err == "access_denied" { "sign-in was cancelled or Google said no".into() } else { format!("the server said {err}") });
+            return Err(if err == "access_denied" { SignInError::Denied } else { SignInError::Server(err) });
         }
         match query_param(query, "token").filter(|t| t.starts_with("sl_")) {
             Some(token) => {
                 respond(stream, "200 OK", "Signed in — you can close this tab.");
                 return Ok(token);
             }
-            None => { respond(stream, "400 Bad Request", "No token in the callback."); return Err("callback had no token".into()); }
+            None => {
+                respond(stream, "400 Bad Request", "No token in the callback.");
+                return Err(SignInError::NoToken);
+            }
         }
     }
 }
@@ -188,13 +265,13 @@ mod tests {
         let t = std::thread::spawn(move || wait(p));
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         write!(s, "GET /callback?error=access_denied&state={state} HTTP/1.1\r\n\r\n").unwrap();
-        assert!(t.join().unwrap().unwrap_err().contains("cancelled"));
+        assert_eq!(t.join().unwrap().unwrap_err(), SignInError::Denied);
     }
 
     #[test]
     fn cancel_stops_waiting() {
         let p = begin().unwrap();
         p.cancel.store(true, Ordering::Relaxed);
-        assert_eq!(wait(p).unwrap_err(), "cancelled");
+        assert_eq!(wait(p).unwrap_err(), SignInError::Cancelled);
     }
 }

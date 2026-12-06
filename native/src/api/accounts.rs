@@ -18,7 +18,11 @@ pub struct KalshiConnection {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct Progress { pub current: f64, pub target: f64, pub label: String }
+pub struct Progress {
+    pub current: f64,
+    pub target: f64,
+    pub label: String,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,7 +38,10 @@ pub struct Leg {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct Point { pub at: String, pub chance: f64 }
+pub struct Point {
+    pub at: String,
+    pub chance: f64,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,17 +89,29 @@ pub struct RecordEntry {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct PredictionRecord { pub linked: bool, pub record: Vec<RecordEntry> }
+pub struct PredictionRecord {
+    pub linked: bool,
+    pub record: Vec<RecordEntry>,
+}
 
 /// The Record's headline: settled wins and losses, and net profit.
-pub struct RecordSummary { pub won: usize, pub lost: usize, pub pnl: f64, pub staked: f64 }
+pub struct RecordSummary {
+    pub won: usize,
+    pub lost: usize,
+    pub pnl: f64,
+    pub staked: f64,
+}
 
 impl PredictionRecord {
     pub fn summary(&self) -> RecordSummary {
         let settled = self.record.iter().filter(|r| r.status == "settled");
         let mut s = RecordSummary { won: 0, lost: 0, pnl: 0.0, staked: 0.0 };
         for r in settled {
-            match r.result.as_deref() { Some("won") => s.won += 1, Some("lost") => s.lost += 1, _ => {} }
+            match r.result.as_deref() {
+                Some("won") => s.won += 1,
+                Some("lost") => s.lost += 1,
+                _ => {}
+            }
             s.pnl += r.pnl.unwrap_or(0.0);
             s.staked += r.cost;
         }
@@ -104,11 +123,18 @@ impl PredictionRecord {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EspnConnection { pub status: String, pub last_error: Option<String> }
+pub struct EspnConnection {
+    pub status: String,
+    pub last_error: Option<String>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SleeperConnection { pub username: String, pub status: String, pub last_error: Option<String> }
+pub struct SleeperConnection {
+    pub username: String,
+    pub status: String,
+    pub last_error: Option<String>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,17 +156,32 @@ pub struct LineupPlayer {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct StatPoints { #[serde(default)] pub label: Option<String>, pub value: f64, pub points: f64 }
+pub struct StatPoints {
+    #[serde(default)]
+    pub label: Option<String>,
+    pub value: f64,
+    pub points: f64,
+}
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct DayStat { pub label: String, pub value: String }
+pub struct DayStat {
+    pub label: String,
+    pub value: String,
+}
 
 /// Another Matchup in the league: scores only (its Lineups aren't served).
 #[derive(Clone, Debug, Deserialize)]
-pub struct OtherSide { pub name: String, pub record: Option<String>, pub score: f64 }
+pub struct OtherSide {
+    pub name: String,
+    pub record: Option<String>,
+    pub score: f64,
+}
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct LeagueMatchup { pub left: OtherSide, pub right: Option<OtherSide> }
+pub struct LeagueMatchup {
+    pub left: OtherSide,
+    pub right: Option<OtherSide>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct MatchupSide {
@@ -154,7 +195,12 @@ pub struct MatchupSide {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CategoryResult { pub label: String, pub mine: String, pub opponent: String, pub leader: Option<String> }
+pub struct CategoryResult {
+    pub label: String,
+    pub mine: String,
+    pub opponent: String,
+    pub leader: Option<String>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -209,7 +255,10 @@ pub struct StandingRow {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Standings { pub rows: Vec<StandingRow>, pub playoff_teams: Option<f64> }
+pub struct Standings {
+    pub rows: Vec<StandingRow>,
+    pub playoff_teams: Option<f64>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -224,7 +273,10 @@ pub struct LeaderPlayer {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ScoringLeaders { pub scoring_period: f64, pub players: Vec<LeaderPlayer> }
+pub struct ScoringLeaders {
+    pub scoring_period: f64,
+    pub players: Vec<LeaderPlayer>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct FantasyLeaguePage {
@@ -234,9 +286,15 @@ pub struct FantasyLeaguePage {
 }
 
 impl Client {
-    pub fn predictions(&self) -> Result<Predictions, Error> { self.get("/api/v1/predictions", &[]) }
-    pub fn prediction_record(&self) -> Result<PredictionRecord, Error> { self.get("/api/v1/predictions/record", &[]) }
-    pub fn fantasy(&self) -> Result<Fantasy, Error> { self.get("/api/v1/fantasy", &[]) }
+    pub fn predictions(&self) -> Result<Predictions, Error> {
+        self.get("/api/v1/predictions", &[])
+    }
+    pub fn prediction_record(&self) -> Result<PredictionRecord, Error> {
+        self.get("/api/v1/predictions/record", &[])
+    }
+    pub fn fantasy(&self) -> Result<Fantasy, Error> {
+        self.get("/api/v1/fantasy", &[])
+    }
     pub fn fantasy_league(&self, id: &str) -> Result<FantasyLeaguePage, Error> {
         self.get(&format!("/api/v1/fantasy/{id}"), &[])
     }
@@ -259,12 +317,12 @@ mod tests {
 
     #[test]
     fn mock_linked_answers_deserialize() {
-        let (p, r) = crate::mock::predictions();
+        let (p, r) = crate::demo::predictions().expect("demo predictions decode");
         assert!(p.linked && p.predictions.len() >= 3);
         assert!(r.summary().won > 0);
-        let f = crate::mock::fantasy();
+        let f = crate::demo::fantasy().expect("demo fantasy decodes");
         assert!(f.linked && !f.leagues.is_empty());
-        let page = crate::mock::fantasy_league(&f.leagues[0].id).unwrap();
+        let page = crate::demo::fantasy_league(&f.leagues[0].id).expect("demo league decodes");
         assert!(page.standings.is_some() && page.leaders.is_some());
     }
 
@@ -276,10 +334,33 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
         };
         let has = |s: &serde_json::Value, def: &str, fields: &[&str]| {
-            for f in fields { assert!(s["$defs"][def]["properties"].get(*f).is_some(), "{def}.{f}"); }
+            for f in fields {
+                assert!(s["$defs"][def]["properties"].get(*f).is_some(), "{def}.{f}");
+            }
         };
         let s = read("predictions.response");
-        has(&s, "Prediction", &["payout", "id", "kind", "side", "title", "contracts", "cost", "status", "result", "pnl", "openedAt", "chance", "entryChance", "value", "history", "legs"]);
+        has(
+            &s,
+            "Prediction",
+            &[
+                "payout",
+                "id",
+                "kind",
+                "side",
+                "title",
+                "contracts",
+                "cost",
+                "status",
+                "result",
+                "pnl",
+                "openedAt",
+                "chance",
+                "entryChance",
+                "value",
+                "history",
+                "legs",
+            ],
+        );
         has(&s, "Leg", &["title", "side", "chance", "status", "game", "playerName", "progress"]);
         has(&s, "KalshiConnection", &["status", "lastError", "syncedAt"]);
         let s = read("fantasy-league.response");
@@ -292,6 +373,8 @@ mod tests {
         has(&s, "LeaderPlayer", &["name", "points", "fantasyTeam", "mine", "teamAbbrev"]);
         has(&s, "ScoringLeaders", &["scoringPeriod", "players"]);
         let rows = &s["$defs"]["Standings"]["properties"]["rows"]["items"]["properties"];
-        for f in ["name", "rank", "wins", "losses", "ties", "pointsFor", "streak", "mine"] { assert!(rows.get(f).is_some(), "rows.{f}"); }
+        for f in ["name", "rank", "wins", "losses", "ties", "pointsFor", "streak", "mine"] {
+            assert!(rows.get(f).is_some(), "rows.{f}");
+        }
     }
 }

@@ -2,6 +2,8 @@
 //! a blocking HTTP client, and just enough Scope logic to build `follows`.
 //! Unknown fields are ignored (v1 answers may gain fields).
 
+pub mod accounts;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -9,33 +11,59 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum League { Mlb, Nba, Nfl, Cfb, Cbb, Nhl }
+pub enum League {
+    Mlb,
+    Nba,
+    Nfl,
+    Cfb,
+    Cbb,
+    Nhl,
+}
 
 impl League {
     pub fn label(self) -> &'static str {
         match self {
-            League::Mlb => "MLB", League::Nba => "NBA", League::Nfl => "NFL",
-            League::Cfb => "CFB", League::Cbb => "CBB", League::Nhl => "NHL",
+            League::Mlb => "MLB",
+            League::Nba => "NBA",
+            League::Nfl => "NFL",
+            League::Cfb => "CFB",
+            League::Cbb => "CBB",
+            League::Nhl => "NHL",
         }
     }
     pub fn slug(self) -> &'static str {
         match self {
-            League::Mlb => "mlb", League::Nba => "nba", League::Nfl => "nfl",
-            League::Cfb => "cfb", League::Cbb => "cbb", League::Nhl => "nhl",
+            League::Mlb => "mlb",
+            League::Nba => "nba",
+            League::Nfl => "nfl",
+            League::Cfb => "cfb",
+            League::Cbb => "cbb",
+            League::Nhl => "nhl",
         }
     }
-    pub fn is_college(self) -> bool { matches!(self, League::Cfb | League::Cbb) }
+    pub fn is_college(self) -> bool {
+        matches!(self, League::Cfb | League::Cbb)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Side { Away, Home }
+pub enum Side {
+    Away,
+    Home,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
-pub struct Score { pub away: f64, pub home: f64 }
+pub struct Score {
+    pub away: f64,
+    pub home: f64,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Colors { pub primary: String, pub secondary: String }
+pub struct Colors {
+    pub primary: String,
+    pub secondary: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,18 +84,33 @@ pub struct TeamRef {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ItemKind { Play, Milestone, Overturn }
+pub enum ItemKind {
+    Play,
+    Milestone,
+    Overturn,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Significance { Scoring, Notable, Routine }
+pub enum Significance {
+    Scoring,
+    Notable,
+    Routine,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ItemStatus { Active, Overturned }
+pub enum ItemStatus {
+    Active,
+    Overturned,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Player { pub id: String, pub name: String, pub role: String }
+pub struct Player {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,7 +142,11 @@ pub struct TimelineItem {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Situation { pub segment_label: String, #[serde(default)] pub detail: Value }
+pub struct Situation {
+    pub segment_label: String,
+    #[serde(default)]
+    pub detail: Value,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,13 +183,26 @@ pub struct Linescore {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct BoxRowPlayer { pub id: Option<String>, pub name: String }
+pub struct BoxRowPlayer {
+    pub id: Option<String>,
+    pub name: String,
+}
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct BoxRow { pub player: BoxRowPlayer, pub note: Option<String>, pub sub: bool, pub values: Vec<Value> }
+pub struct BoxRow {
+    pub player: BoxRowPlayer,
+    pub note: Option<String>,
+    pub sub: bool,
+    pub values: Vec<Value>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct BoxTable { pub side: Side, pub title: String, pub columns: Vec<String>, pub rows: Vec<BoxRow> }
+pub struct BoxTable {
+    pub side: Side,
+    pub title: String,
+    pub columns: Vec<String>,
+    pub rows: Vec<BoxRow>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,7 +224,9 @@ pub struct GameDetail {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ViewerFollow {
-    League { league: League },
+    League {
+        league: League,
+    },
     Team {
         #[serde(rename = "teamId")]
         team_id: String,
@@ -177,13 +239,24 @@ pub enum ViewerFollow {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MeFollow { pub follow: ViewerFollow, pub label: String, pub detail: Option<String>, pub league: League }
+pub struct MeFollow {
+    pub follow: ViewerFollow,
+    pub label: String,
+    pub detail: Option<String>,
+    pub league: League,
+}
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct Viewer { pub id: String, pub name: String }
+pub struct Viewer {
+    pub id: String,
+    pub name: String,
+}
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct MeLeagues { pub order: Vec<League>, pub hidden: Vec<League> }
+pub struct MeLeagues {
+    pub order: Vec<League>,
+    pub hidden: Vec<League>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,22 +267,31 @@ pub struct Me {
     pub leagues: MeLeagues,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TimelineEvent {
-    Upsert { item: Box<TimelineItem> },
+    Upsert {
+        item: Box<TimelineItem>,
+    },
     Remove {
         id: String,
         #[serde(rename = "gameId")]
         game_id: String,
     },
-    Game { game: Box<GameSummary> },
+    Game {
+        game: Box<GameSummary>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
-pub struct ApiErrorBody { pub code: String, pub message: String }
+pub struct ApiErrorBody {
+    pub code: String,
+    pub message: String,
+}
 #[derive(Debug, Deserialize)]
-pub struct ApiError { pub error: ApiErrorBody }
+pub struct ApiError {
+    pub error: ApiErrorBody,
+}
 
 // ---------------------------------------------------------------- Scope → follows
 
@@ -243,45 +325,75 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Api { status, code, message } => write!(f, "{status} {code}: {message}"),
-            Error::Transport(m) => write!(f, "{m}"),
+            Error::Transport(m) => write!(f, "{}", crate::log::redact(m)),
+        }
+    }
+}
+
+impl Error {
+    /// The token was refused: sign in again.
+    pub fn is_unauthorized(&self) -> bool {
+        matches!(self, Error::Api { status: 401, .. })
+    }
+
+    /// What to tell the Viewer (the log gets `Display`).
+    pub fn user_message(&self) -> String {
+        match self {
+            Error::Api { status: 401, .. } => "Your sign-in has expired or was revoked.".into(),
+            Error::Api { status: 404, .. } => "That's no longer there.".into(),
+            Error::Api { status: 429, .. } => "Too many requests just now. Try again in a minute.".into(),
+            Error::Api { status, .. } if *status >= 500 => "Sportsline had a problem. Try again shortly.".into(),
+            Error::Api { message, .. } => message.clone(),
+            Error::Transport(_) => "Couldn't reach Sportsline. Check your connection.".into(),
         }
     }
 }
 
 impl Client {
     pub fn new(base: &str, token: &str) -> Self {
-        let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).build();
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(15))
+            .user_agent(concat!("sportsline-mac/", env!("CARGO_PKG_VERSION")))
+            .build();
         Client { base: base.trim_end_matches('/').to_string(), token: token.to_string(), agent }
     }
 
-    pub fn token(&self) -> &str { &self.token }
+    pub fn token(&self) -> &str {
+        &self.token
+    }
 
     pub(crate) fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, Error> {
-        let mut req = self.agent.get(&format!("{}{path}", self.base))
-            .set("Authorization", &format!("Bearer {}", self.token));
-        for (k, v) in query { req = req.query(k, v); }
+        let mut req = self.agent.get(&format!("{}{path}", self.base)).set("Authorization", &format!("Bearer {}", self.token));
+        for (k, v) in query {
+            req = req.query(k, v);
+        }
         match req.call() {
             Ok(res) => res.into_json::<T>().map_err(|e| Error::Transport(format!("decode {path}: {e}"))),
             Err(ureq::Error::Status(status, res)) => {
                 let body = res.into_string().unwrap_or_default();
-                let (code, message) = serde_json::from_str::<ApiError>(&body)
-                    .map(|e| (e.error.code, e.error.message))
-                    .unwrap_or_else(|_| ("?".into(), body));
+                let (code, message) =
+                    serde_json::from_str::<ApiError>(&body).map(|e| (e.error.code, e.error.message)).unwrap_or_else(|_| ("?".into(), body));
                 Err(Error::Api { status, code, message })
             }
             Err(e) => Err(Error::Transport(e.to_string())),
         }
     }
 
-    pub fn me(&self) -> Result<Me, Error> { self.get("/api/v1/me", &[]) }
+    pub fn me(&self) -> Result<Me, Error> {
+        self.get("/api/v1/me", &[])
+    }
 
     pub fn timeline(&self, follows: &str, before: Option<&str>) -> Result<TimelinePage, Error> {
         let mut q = vec![("follows", follows), ("includeRoutine", "true")];
-        if let Some(b) = before { q.push(("before", b)); }
+        if let Some(b) = before {
+            q.push(("before", b));
+        }
         self.get("/api/v1/timeline", &q)
     }
 
-    pub fn games(&self) -> Result<Vec<GameSummary>, Error> { self.get("/api/v1/games", &[]) }
+    pub fn games(&self) -> Result<Vec<GameSummary>, Error> {
+        self.get("/api/v1/games", &[])
+    }
 
     pub fn game(&self, id: &str) -> Result<GameDetail, Error> {
         self.get(&format!("/api/v1/games/{id}"), &[])
@@ -289,9 +401,13 @@ impl Client {
 
     /// `ws(s)://host/live?follows=…&routine=1`
     pub fn live_url(&self, follows: &str) -> String {
-        let ws = if let Some(rest) = self.base.strip_prefix("https://") { format!("wss://{rest}") }
-            else if let Some(rest) = self.base.strip_prefix("http://") { format!("ws://{rest}") }
-            else { self.base.clone() };
+        let ws = if let Some(rest) = self.base.strip_prefix("https://") {
+            format!("wss://{rest}")
+        } else if let Some(rest) = self.base.strip_prefix("http://") {
+            format!("ws://{rest}")
+        } else {
+            self.base.clone()
+        };
         format!("{ws}/live?follows={follows}&routine=1")
     }
 }
@@ -302,18 +418,20 @@ mod tests {
     use std::collections::BTreeSet;
 
     // Real responses recorded from the local dev server (`bun run dev`, local D1), 2026-12-05.
-    const ME: &str = include_str!("../tests/fixtures/me.json");
-    const TIMELINE: &str = include_str!("../tests/fixtures/timeline.json");
-    const GAMES: &str = include_str!("../tests/fixtures/games.json");
-    const DETAIL: &str = include_str!("../tests/fixtures/game-detail.json");
-    const LIVE_FRAME: &str = include_str!("../tests/fixtures/live-frame.json");
+    const ME: &str = include_str!("../../tests/fixtures/me.json");
+    const TIMELINE: &str = include_str!("../../tests/fixtures/timeline.json");
+    const GAMES: &str = include_str!("../../tests/fixtures/games.json");
+    const DETAIL: &str = include_str!("../../tests/fixtures/game-detail.json");
+    const LIVE_FRAME: &str = include_str!("../../tests/fixtures/live-frame.json");
 
     fn schema(name: &str) -> Value {
         let path = format!("{}/../api/schema/{name}.json", env!("CARGO_MANIFEST_DIR"));
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    fn keys(v: &Value) -> BTreeSet<String> { v.as_object().unwrap().keys().cloned().collect() }
+    fn keys(v: &Value) -> BTreeSet<String> {
+        v.as_object().unwrap().keys().cloned().collect()
+    }
 
     fn props(schema: &Value, def: &str, field: &str) -> BTreeSet<String> {
         keys(&schema["$defs"][def][field])
@@ -350,8 +468,8 @@ mod tests {
         assert_eq!(keys(&serde_json::to_value(&games[0]).unwrap()), props(&s, "GameSummary", "properties"));
 
         let s = schema("live.frame");
-        let required: BTreeSet<String> = s["$defs"]["TimelineItem"]["required"].as_array().unwrap()
-            .iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        let required: BTreeSet<String> =
+            s["$defs"]["TimelineItem"]["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
         assert!(required.is_subset(&keys(&item)));
     }
 
@@ -363,7 +481,8 @@ mod tests {
         let frame = serde_json::json!([
             { "type": "upsert", "item": item },
             { "type": "somethingNew", "x": 1 },
-        ]).to_string();
-        assert_eq!(crate::net::parse_frame(&frame).len(), 1);
+        ])
+        .to_string();
+        assert_eq!(crate::live::parse_frame(&frame).len(), 1);
     }
 }

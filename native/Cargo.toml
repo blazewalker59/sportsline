@@ -1,8 +1,21 @@
 [package]
-name = "sportsline-rune"
-version = "0.0.1"
+name = "sportsline-mac"
+version = "0.1.0"
 edition = "2024"
 publish = false
+description = "Sportsline for Mac, on Rune"
+
+[lib]
+name = "sportsline"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sportsline"
+path = "src/main.rs"
+
+[features]
+# Developer switches in release builds (an opener command, another connect page, self-tests).
+dev = []
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }

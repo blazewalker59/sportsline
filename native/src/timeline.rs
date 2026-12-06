@@ -17,17 +17,23 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    pub fn new(sports_day: &str) -> Self { Timeline { sports_day: sports_day.into(), ..Default::default() } }
+    pub fn new(sports_day: &str) -> Self {
+        Timeline { sports_day: sports_day.into(), ..Default::default() }
+    }
 
     pub fn with_items(&mut self, items: impl IntoIterator<Item = TimelineItem>) {
         for item in items {
-            if item.sports_day == self.sports_day { self.items.insert(item.id.clone(), item); }
+            if item.sports_day == self.sports_day {
+                self.items.insert(item.id.clone(), item);
+            }
         }
     }
 
     pub fn with_games(&mut self, games: impl IntoIterator<Item = GameSummary>) {
         for g in games {
-            if g.sports_day == self.sports_day { self.games.insert(g.id.clone(), g); }
+            if g.sports_day == self.sports_day {
+                self.games.insert(g.id.clone(), g);
+            }
         }
     }
 
@@ -39,14 +45,20 @@ impl Timeline {
         for ev in events {
             match ev {
                 TimelineEvent::Upsert { item } => {
-                    if item.sports_day != self.sports_day { continue; }
-                    if !self.items.contains_key(&item.id) { self.live_ids.push(item.id.clone()); }
+                    if item.sports_day != self.sports_day {
+                        continue;
+                    }
+                    if !self.items.contains_key(&item.id) {
+                        self.live_ids.push(item.id.clone());
+                    }
                     self.items.insert(item.id.clone(), *item);
                     changed = true;
                 }
                 TimelineEvent::Remove { id, .. } => changed |= self.items.remove(&id).is_some(),
                 TimelineEvent::Game { game } => {
-                    if game.sports_day != self.sports_day { continue; }
+                    if game.sports_day != self.sports_day {
+                        continue;
+                    }
                     self.games.insert(game.id.clone(), *game);
                     changed = true;
                 }
@@ -64,7 +76,13 @@ impl Timeline {
 
     /// Live Games first, then upcoming by start time, then finished.
     pub fn ordered_games(&self) -> Vec<&GameSummary> {
-        let rank = |s: &str| match s { "live" | "delayed" => 0, "scheduled" => 1, "final" => 2, "postponed" => 3, _ => 9 };
+        let rank = |s: &str| match s {
+            "live" | "delayed" => 0,
+            "scheduled" => 1,
+            "final" => 2,
+            "postponed" => 3,
+            _ => 9,
+        };
         let mut v: Vec<&GameSummary> = self.games.values().collect();
         v.sort_by(|a, b| rank(&a.status).cmp(&rank(&b.status)).then(a.starts_at.cmp(&b.starts_at)));
         v
