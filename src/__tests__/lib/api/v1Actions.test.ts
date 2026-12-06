@@ -1136,6 +1136,22 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(invalid.status).toBe(400)
       expect((await errorOf(invalid)).message).toMatch(/^moveId: /)
       expect(state.espnPosts).toHaveLength(0)
+
+      // A move id from another league: refused, not that league's move.
+      sqlite.run(
+        "INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,team_id,name,updated_at) VALUES ('u1~basketball~8','u1','basketball','8',2027,3,'Home','x')",
+      )
+      const body = move()
+      expect(
+        (await serve(call('POST', `/fantasy/${LEAGUE_ID}/moves`, { body })))
+          .status,
+      ).toBe(200)
+      const elsewhere = await serve(
+        call('POST', '/fantasy/u1~basketball~8/moves', { body }),
+      )
+      expect(elsewhere.status).toBe(422)
+      expect((await errorOf(elsewhere)).code).toBe('idempotency_mismatch')
+      expect(state.espnPosts).toHaveLength(1)
     })
 
     it('makes the same move as the web’s league page', async () => {

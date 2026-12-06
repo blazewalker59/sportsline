@@ -59,7 +59,7 @@ Errors are always:
 | 409 | `price_moved`: the market moved under a cash out; nothing was sent. Quote again |
 | 409 | `quote_expired`: the quote ran out; nothing was sent. Quote again |
 | 409 | `idempotency_in_progress`: the first request with this key is still running; retry with the same key (`Retry-After: 1`) |
-| 422 | `idempotency_mismatch`: the key was used for a different request |
+| 422 | `idempotency_mismatch`: the key was used for a different request (or a roster move's `moveId`, for a move in another league) |
 | 429 | `rate_limited`: see `Retry-After` |
 | 500 | `internal`: reported on our side; try again (with the same `Idempotency-Key`) |
 
@@ -253,7 +253,7 @@ Approving what Agents propose (docs/adr/0008).
 ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in the web app (docs/adr/0010).
 
 - `GET /api/v1/fantasy/{leagueId}/moves` → `{enabled, roster, budget, moves}` (`roster-moves.response.json`): whether moves are on, the Viewer's Players (to drop), a budget league's `{left, total, minimum}` (read from ESPN now), and the latest moves. 404 for a Sleeper league or one that isn't theirs.
-- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` (`add` from [`/players`](#get-apiv1fantasyleagueidplayers), `dropId` an `espnId` from the move options' `roster`) → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` returns the move as it stands and sends nothing. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
+- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` (`add` from [`/players`](#get-apiv1fantasyleagueidplayers), `dropId` an `espnId` from the move options' `roster`) → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` in the same league returns the move as it stands and sends nothing; in another league it's 422 `idempotency_mismatch`. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
 
 Every cash out, roster move and trade decision a Mac app makes is kept with that Mac's name and token id, as the web's are kept.
 

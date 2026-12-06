@@ -139,10 +139,14 @@ export interface MoveRequest {
   device?: Device | null
 }
 
+/** A move id already used in another of the Viewer's leagues. */
+const OTHER_LEAGUE = 'This moveId was used for a move in another league.'
+
 /**
  * Make a move the Viewer confirmed: checked against the league's rosters
  * read now, recorded, then sent to ESPN once. A move already recorded
- * under its id is returned as it stands, never sent again.
+ * under its id in this league is returned as it stands, never sent again;
+ * the id used in another league is refused (422).
  */
 export async function sendMove(
   env: Env,
@@ -164,7 +168,10 @@ export async function sendMove(
       ),
     )
     .get()
-  if (existing) return moveOf(existing)
+  if (existing) {
+    if (existing.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
+    return moveOf(existing)
+  }
   if (!(await movesEnabled(db, viewerId)))
     throw new UserError('Turn on roster moves for ESPN on the Fantasy page.')
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString()
@@ -263,6 +270,7 @@ export async function sendMove(
       .get()
     if (!other || other.viewerId !== viewerId)
       throw new UserError('That move couldn’t be made.')
+    if (other.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
     return moveOf(other)
   }
   const reply = await postMove(session, row.sport, row.season, row.leagueId, {

@@ -642,6 +642,10 @@ async function errorResponse(
   if (error instanceof PriceConflict) {
     return apiError(409, error.code, error.message)
   }
+  // An action's own id (a moveId) already used for something else.
+  if (error instanceof UserError && error.status === 422) {
+    return apiError(422, 'idempotency_mismatch', error.message)
+  }
   if (error instanceof UserError) {
     return apiError(
       error.status === 401 || error.status === 404 ? error.status : 400,

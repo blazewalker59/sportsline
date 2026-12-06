@@ -162,6 +162,26 @@ describe.skipIf(!isBun)('roster moves', () => {
     expect(stored()).toHaveLength(1)
   })
 
+  it('won’t answer a move id with another league’s move', async () => {
+    await moves.sendMove(env, 'u1', row, add())
+    sqlite.run(
+      "INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,team_id,name,updated_at) VALUES ('u1~basketball~8','u1','basketball','8',2027,3,'Home','x')",
+    )
+    const { fantasyLeagues } = await import('@/lib/db/schema')
+    const { eq } = await import('drizzle-orm')
+    const other = (await db
+      .select()
+      .from(fantasyLeagues)
+      .where(eq(fantasyLeagues.id, 'u1~basketball~8'))
+      .get())!
+    await expect(moves.sendMove(env, 'u1', other, add())).rejects.toMatchObject(
+      { status: 422, message: expect.stringMatching(/another league/) },
+    )
+    // The same league still gets its move back, sent once.
+    expect((await moves.sendMove(env, 'u1', row, add())).id).toBe(id(1))
+    expect(state.posts).toHaveLength(1)
+  })
+
   it('stops before sending when the rosters have moved on', async () => {
     await expect(
       moves.sendMove(env, 'u1', row, {
