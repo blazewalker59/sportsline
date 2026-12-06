@@ -1,146 +1,159 @@
-# Sportsline native (experimental)
+# Sportsline for Mac
 
-A throwaway macOS client for the Sportsline live Timeline, built with
+The live Timeline, Predictions and Fantasy as a native macOS app, built with
 [Rune](https://github.com/anomalyco/rune) (GPU-rendered Rust UI). It reads the same API the web
 app's data comes from: `/api/v1` and the `/live` WebSocket (docs/api-v1.md, docs/adr/0013).
-Optional and separate from the web app: nothing in the web build or CI uses it.
+Separate from the web app: nothing in the web build uses it.
 
-Requires Rust via [rustup](https://rustup.rs); the pinned toolchain (`rust-toolchain.toml`)
-installs itself. The first build compiles Rune (a few minutes).
+## Install
 
-## Run it
+On a Mac with [Rust](https://rustup.rs) (the pinned toolchain in `rust-toolchain.toml` installs
+itself; the first build compiles Rune, a few minutes):
+
+```sh
+native/scripts/bundle.sh --install
+```
+
+That builds a release, assembles `native/dist/Sportsline.app` (icon, Info.plist, ad-hoc
+signature), and installs it into `/Applications`, replacing an older copy safely (Rune's
+installer: the new bundle is staged beside the old one, swapped in atomically, and the old one
+comes back if the new one doesn't start). It opens the app; afterwards launch it from
+/Applications or Spotlight ("Sportsline"). `native/scripts/bundle.sh` alone just builds the
+bundle.
+
+The installed app talks to https://sportsline.dev. Sign in with Google: the app opens your
+browser, you pick your account, and the browser hands the app a read-only device token, which
+it keeps in your Keychain. It's listed on the web's Agents page under "Mac apps", where you can
+revoke it. **Sign Out** is in the app menu and the title bar.
+
+## Develop
 
 ```sh
 cd native
-cargo run --release
+cargo run                 # debug build: talks to http://localhost:3000
+cargo run --release       # release build: talks to https://sportsline.dev
+cargo test                # unit + headless UI tests
+cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
 
-With no saved sign-in, the app opens on a sign-in screen:
-
-- **Sign in with Google** binds a one-shot listener on `127.0.0.1:<random port>`, opens your
-  browser on `$SPORTSLINE_URL/native/connect?redirect=http://127.0.0.1:<port>/callback&state=<random>&name=<this Mac's name>`
-  (the server goes straight to Google's account chooser; docs/adr/0013, "Native sign-in"),
-  and waits (5 minutes, or until Cancel) for the redirect back with `?token=sl_…&state=…`, or
-  `?error=access_denied&state=…` if you cancel. The app checks `state`, answers the tab, comes
-  to the front, checks the token with `/api/v1/me` and keeps it in the macOS Keychain (service
-  `dev.sportsline.native <server URL>`, so each server has its own). The token is a read-only
-  device token, listed on the web's Agents page under "Mac apps" by the Mac's name, revocable
-  there. Later launches use it without asking; a token the server rejects (401) is forgotten
-  and the sign-in screen comes back.
-- **Use mock data** runs on a hard-coded slate with a ticker that posts a Play every 4 seconds;
-  no server needed.
-
-**Sign Out** is in the app menu (and the SIGN OUT key in the header): it ends the session and
-removes the Keychain item. `cargo run --release -- --sign-out` does the same from the shell.
+**Try the demo** on the sign-in screen (or the app menu) runs on built-in sample data with no
+server: a slate of Games with a ticker, linked Predictions and a Fantasy league. It is labelled
+DEMO everywhere and never mixes with a signed-in session.
 
 ### Environment
 
 | Variable | |
 | --- | --- |
-| `SPORTSLINE_URL` | Server. Default: `https://sportsline.dev` in release builds, `http://localhost:3000` in debug builds. Shown small in the top bar. |
-| `SPORTSLINE_TOKEN` | Dev override: use this `sl_` token, skip the sign-in screen and Keychain. |
-| `SPORTSLINE_LOG=1` | Log connection, frames, refetches and sign-in to stderr. |
-| `SPORTSLINE_CONNECT_URL` | Dev: serve `/native/connect` from elsewhere (the stub below). |
-| `SPORTSLINE_OPENER` | Dev: run this command with the connect URL instead of opening the browser. |
-| `SPORTSLINE_SELFTEST=1` | Dev: after loading, fetch an older page and open a Game, without clicks. |
-| `SPORTSLINE_AUTOSIGNIN=1` | Dev: start Sign in with Google as soon as the sign-in screen shows. |
+| `SPORTSLINE_URL` | Server. Default `https://sportsline.dev` (release), `http://localhost:3000` (debug). Shown in the title bar. |
+| `SPORTSLINE_TOKEN` | A developer's override: use this `sl_` token, skip sign-in and the Keychain (never stored). |
+| `SPORTSLINE_LOG=1` | Log connection, frames, refetches and sign-in to stderr (tokens are redacted). |
+
+Debug builds (or `--features dev`) also take:
+
+| Variable | |
+| --- | --- |
+| `SPORTSLINE_OPENER` | A program run with the connect URL instead of the browser. |
+| `SPORTSLINE_CONNECT_URL` | Serve `/native/connect` from elsewhere. |
+| `SPORTSLINE_AUTOSIGNIN=1` | Start signing in as soon as the sign-in screen shows. |
+| `SPORTSLINE_SELFTEST=1` | After loading, page back once and open a Game, without clicks. |
+
+Command line: `sportsline --sign-out` forgets the saved sign-in for `SPORTSLINE_URL`;
+`sportsline --probe-live` prints raw `/live` frames (needs `SPORTSLINE_TOKEN`).
 
 ### Against the local dev server
 
-Release builds default to production, so set the URL. Follow "Try it locally" in
-docs/api-v1.md (`bun run dev`, local D1, a test Viewer + token), then either skip sign-in with
-the test token:
+Follow "Try it locally" in docs/api-v1.md (`bun run dev`, local D1, a test Viewer + token):
 
 ```sh
-SPORTSLINE_URL=http://localhost:3000 SPORTSLINE_TOKEN=sl_localNativeTestToken0123456789abcdefghijk cargo run --release
+SPORTSLINE_TOKEN=sl_localNativeTestToken0123456789abcdefghijk cargo run
 ```
 
-or sign in through the real local `/native/connect`. Without real Google credentials,
-`scripts/local-connect.sh` plays the browser and Google (as docs/api-v1.md describes: a fresh
-local session row, Better Auth's signed cookie, `/native/connect/complete`). The dev server
-needs stand-in `GOOGLE_CLIENT_ID=x` / `GOOGLE_CLIENT_SECRET=x` in `.dev.vars` (process env is
-ignored while `.dev.vars` exists):
+To sign in through the real local `/native/connect` without Google, `scripts/local-connect.sh`
+plays the browser and Google (a fresh local session row, Better Auth's signed cookie,
+`/native/connect/complete`). The dev server needs stand-in `GOOGLE_CLIENT_ID=x` and
+`GOOGLE_CLIENT_SECRET=x` in `.dev.vars` (process env is ignored while `.dev.vars` exists):
 
 ```sh
-SPORTSLINE_URL=http://localhost:3000 SPORTSLINE_AUTOSIGNIN=1 \
-  SPORTSLINE_OPENER=$PWD/scripts/local-connect.sh cargo run --release   # DENY=1 to test a cancel
+SPORTSLINE_AUTOSIGNIN=1 SPORTSLINE_OPENER=$PWD/scripts/local-connect.sh cargo run   # DENY=1 to test a cancel
 ```
 
-`scripts/stub-connect.py` is an older stand-in for `/native/connect` itself (no server code;
-it redirects straight back with a token you give it), via `SPORTSLINE_CONNECT_URL`.
+`scripts/stub-connect.py` stands in for `/native/connect` itself (`SPORTSLINE_CONNECT_URL`).
 
-### Production
+### Headless tooling
 
-`cargo run --release` talks to https://sportsline.dev and signs in with Google there. Each
-token gets 60 `/api/v1` requests a minute; the app makes 3 at launch, 2 per reconnect, and one
-per older page, Game, screen load or refresh.
+Debug builds take Rune's headless flags. Without `SPORTSLINE_TOKEN` they run the demo; with it,
+that server (loading synchronously, as headless time is virtual). Scenes (`--list-scenes`):
+`default`, `dark`, `light`, `nhl`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
+frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live` frame),
+`reconnecting`, `ticking`, `predictions`, `predictions-dark`, `predictions-pane`,
+`predictions-pane-combo`, `predictions-pane-dark`, `fantasy`, `fantasy-pane`, `fantasy-league`,
+`fantasy-league-pane`, `signin`, `signin-error`, `signin-waiting`, `checking`.
 
-## What it does
+```sh
+cargo run -- --snap out.png --scene predictions-pane --size 1280x800 --chrome --settle
+cargo run -- --scene predictions --script scripts/pane-esc.json --tree tree.json --at 2
+```
 
-- **Timeline** (`/me` → `/timeline` → `/games`): the All Scope (`league:<l>` for each visible,
-  non-college League in `/me`'s order) and a tab per League, filtered on the client from All's
-  items. LOAD OLDER at the bottom pages back with `nextBefore`.
-- **Live**: `/live?follows=…&routine=1` on its own thread, ping every 25s, jittered backoff to
-  30s, and after every reconnect a refetch of the first page and `/games`, merged by id.
-  Upserts replace in place (Revisions marked "updated"), Overturned Plays are struck through,
-  Overturn items show as their own card, Removals drop the item, `game` events update tiles.
-- **Game Detail** (`/games/{id}`): scoreboard, Situation, linescore and every Play; it takes the
-  same live events for its Game.
-- **Connection status**: LIVE / CONNECTING / RECONNECTING · n / OFFLINE / MOCK in the header.
-- **Predictions** (`/predictions` + `/predictions/record`): open/worth-now/if-cashed-out/record/net
-  strip, a card per open Prediction (odds, move since entry, profit, meter, a prop's Progress,
-  a combo's Legs), settled ones as rows. Read-only: no cash-out.
-- **Fantasy** (`/fantasy`, `/fantasy/{leagueId}`): a card per league with its Matchup
-  (scores, projections, categories); a league page with both starting lineups, Standings
-  (playoff line) and Scoring leaders. Read-only: no moves.
-- Not linked (`linked: false`): a card saying to link Kalshi, or ESPN/Sleeper, in the web app,
-  with a button opening `$SPORTSLINE_URL/predictions` or `/fantasy`, where the Connect forms are.
-  REFRESH reloads after linking.
+`--chrome` draws the traffic lights and reports anything under them. `screenshots/sizes/` has
+every screen with its pane at 1000×700, 1280×800, 1440×900 and 1920×1200; `screenshots/` the
+rest (`live-*` from the local server, `mock-*`/`signin*` from the demo and sign-in screens).
 
-Gaps against the web app: no Following, Predictions or Fantasy Scopes; no college opt-ins; a
-League tab shows All's items rather than refetching its own Scope (fine while All is the union
-of those Leagues, wrong for a hidden League); paging is a button, not on scroll; no Read Marker,
-Highlights, box-score tables, team logos or Sports Day picker; Game Detail doesn't open its
-own `/live?game=` socket. Predictions and Fantasy: no Record ranges or calibration chart, no
-odds history chart, no Sharp picks, no live Progress, no category leagues' days, Who Has,
-history or available players.
+### The icon
+
+`icon/AppIcon-1024.png` is the web app's icon (scripts/icons.ts: the dot S on black) drawn on
+Apple's macOS shape by `icon/make-icon.swift`; `icon/build-icon.sh` makes `Sportsline.icns`
+from it with `sips` and `iconutil` (`--master` redraws the master first). Both are committed.
 
 ## Code
 
-- `src/api.rs`: serde types for the v1 slice, the blocking client (ureq), `follows` for All.
-- `src/model.rs`: merge by id, ordering (port of src/lib/timeline/merge.ts).
-- `src/net.rs`: boot, worker thread, `/live` loop (tungstenite), all landing in Rune state
-  through `AppHandle::update`; each sign-in is a session, and sign-out ends its threads.
-- `src/auth.rs`: loopback sign-in and the Keychain (`rune::credentials`).
-- `src/accounts.rs`, `src/screens.rs`: Predictions and Fantasy types and screens.
-- `src/mock.rs`: mock mode's data, as API types.
-- `src/main.rs`: state, views, scenes.
+- `src/api/`: the v1 types (hand-written against `../api/schema/*.json`) and the HTTP client.
+- `src/timeline.rs`: Timeline items and Games merged by id (port of src/lib/timeline/merge.ts).
+- `src/backend.rs`: `Request`s and `Response`s; a worker thread per signed-in session (answers
+  arrive through `AppHandle::update`), inline for tooling and tests, or the demo.
+- `src/live.rs`: the `/live` socket: 25s ping, jittered backoff, a gap refetch after reconnects.
+- `src/auth.rs`: the loopback sign-in and the Keychain (`rune::credentials`).
+- `src/app/`: state, actions, and the one reducer every answer goes through (`State::apply`);
+  sign-in; tooling scenes.
+- `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
+  (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
+- `src/demo.rs`: demo data, as API types.
+- `tests/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc).
+- `scripts/bundle.sh`: the app bundle; `scripts/vendor/`: Rune's installer (MIT), with an
+  `--applications DIR` option added.
 
-`cargo test` deserializes real responses recorded from the local server
-(`tests/fixtures/`, including a real `/live` frame), checks the types' field names against
-`../api/schema/*.json`, and drives the loopback callback.
+Rune is pinned to `dev` rev `804d4a0910a3ed623ff244e72fc20490cdb98ce3`. When bumping it, update
+every line in `[patch.crates-io]` in `Cargo.toml` to the same rev.
 
-## Headless screenshots
+## Known gaps
 
-Debug builds take Rune's headless flags. Scenes (`--list-scenes`): `default`, `dark`, `light`,
-`nhl`, `nba`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built frame with a Revision,
-Overturn, Removal and Score), `live-real` (waits up to 90s for a real `/live` frame with an
-upsert), `reconnecting`, `ticking`, `predictions`, `predictions-dark`, `fantasy`, `fantasy-league`,
-`signin`, `signin-error`, `signin-waiting`. Without a token, headless runs use mock data, so the
-Predictions and Fantasy scenes show linked mock accounts; with the local token they show the
-unlinked state. Headless runs
-load synchronously and use an in-memory credential store.
+Not production-ready yet, and not fixed in this round:
 
-```sh
-SPORTSLINE_TOKEN=sl_… cargo run -- --snap screenshots/live-detail.png --scene detail --settle
-cargo run -- --scene signin --script scripts/use-mock.json --snap out.png --at 1
-cargo run -- --probe-live   # print raw /live frames (needs SPORTSLINE_TOKEN)
-```
-
-`screenshots/live-*` are from the local dev server on 2026-12-05 (live NHL games),
-`screenshots/signin*` the sign-in screens, `screenshots/mock-*` mock mode (including linked
-Predictions and Fantasy); the numbered ones are
-from the earlier mock-only spike.
-
-Rune is pinned to `dev` rev `804d4a0910a3ed623ff244e72fc20490cdb98ce3`. When bumping it,
-update every line in `[patch.crates-io]` in `Cargo.toml` to the same rev.
+- **Signing**: the bundle is ad-hoc signed. A distributed build needs a Developer ID
+  Application identity (`SIGN_IDENTITY=…`, `--options runtime --timestamp`), notarization
+  (`xcrun notarytool`) and stapling. Gatekeeper warns about ad-hoc apps that come from elsewhere.
+- **Keychain across builds**: the token lives in the login keychain with the default access
+  list, which trusts the signature that saved it. Ad-hoc signatures change with every build, so
+  after installing a new build (or switching between `cargo run` and the bundle) macOS asks once
+  to allow access to "dev.sportsline.native …" (choose Always Allow), or, if denied, the app
+  shows the sign-in screen and you sign in again. A stable Developer ID signature (or the data
+  protection keychain with an access group) removes this. Not exercised end to end here, to
+  avoid Keychain prompts on the build machine.
+- **Notifications**: none yet.
+- **Scopes**: All and per-League tabs only; no Following, Predictions or Fantasy Scopes, college
+  opt-ins, Highlights, Read Marker or Sports Day picker. A League tab filters All's items rather
+  than fetching its own Scope (wrong for a hidden League).
+- **Live**: no `/live?game=` socket for an open Game; no reconnect on wake/network change
+  (only backoff); the first page and the socket open separately, so an event in that gap waits
+  for the next reconnect's refetch.
+- **Paging**: a LOAD OLDER button, not on scroll.
+- **Predictions**: odds history is the last day from `/predictions` (the web's chart reads
+  more); no Record ranges or calibration, Sharp picks, or live Progress updates. Cash-out stays
+  in the web app by design.
+- **Fantasy**: other Matchups in a league are scores only (their Lineups aren't served by
+  `/api/v1`); no category day-by-day, Who Has, history or available players. Roster moves stay
+  in the web app by design.
+- **Assets**: no team logos or headshots (colours and abbreviations stand in).
+- **Accessibility**: roles and labels are set, but VoiceOver hasn't been walked through.
+- **Rate limits**: 429s are shown, not retried with `Retry-After`.
+- **Updates**: no auto-update; reinstall with `bundle.sh --install`.
+- **CI**: no native workflow yet (build, test, clippy, bundle as an artifact).

@@ -441,15 +441,13 @@ fn game_pane(s: &State, d: &crate::app::Detail, k: Sig) -> El {
             }
             r
         };
-        board = board.child(
-            col()
-                .key("linescore")
-                .gap(4.0)
-                .child(hdr)
-                .child(line(&g.away_team, &ls.away, &ls.away_totals))
-                .child(line(&g.home_team, &ls.home, &ls.home_totals))
-                .scroll_x(),
-        );
+        // Extra innings or overtimes scroll sideways rather than widen the pane.
+        let table = col().gap(4.0).child(hdr).child(line(&g.away_team, &ls.away, &ls.away_totals)).child(line(
+            &g.home_team,
+            &ls.home,
+            &ls.home_totals,
+        ));
+        board = board.child(row().key("linescore").w_full().min_w(0.0).child(table).scroll_x());
     }
     let mut plays = col().gap(0.0);
     for it in data.items.iter().rev() {
