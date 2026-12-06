@@ -114,6 +114,20 @@ The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, ea
 
 One league's page: the league with its Matchup, its Standings and its Scoring leaders. 404 if it isn't one of the Viewer's leagues. Schema: `fantasy-league.response.json`.
 
+### `GET /api/v1/fantasy/{leagueId}/players`
+
+A league's Available players (free agents, and ESPN's waiver Players), browsed as the web's Players tab browses them: the same search, position filter, tables, column sort and pages of 50 (src/lib/fantasy/availableView.ts runs for both). Read from ESPN or Sleeper while the Viewer looks, never stored; scope `read`. 404 if it isn't one of the Viewer's leagues; 400 if the provider can't be read. Schemas: `fantasy-players.input.json`, `fantasy-players.response.json`.
+
+| Query | |
+| --- | --- |
+| `q` | Search: every word must start a word of the Player's name or Team (`luka don`, `lal`). |
+| `position` | A label from `positions` (`PG`, `OF`); anything else is all positions (`position: null` in the answer). |
+| `span` | `season` (default) or `recent` (ESPN's last 15 days, when `recentLabel` is set): which stats `cells` and sorting use. |
+| `sort`, `flipped` | A column `key` to sort each table by, best first (lowest first for a `reverse` column); `flipped=1` the other way. A table without that column keeps the list's order (`sort: null`). |
+| `offset`, `limit` | Rows to skip and show **per table** (default 0 and 50, `limit` up to 300). `more` says another page has rows. |
+
+Players come most rostered first on ESPN (`order: "owned"`), by this week's projection on Sleeper (`"projected"`). There's one table, or baseball's `Batters` and `Pitchers`, each with its `columns` (`key`, `label`, `reverse`), its `total` before paging, and its page of Players. Each Player carries `cells`, the strings the web shows in each column for that `span`, and `waivers`. To add one, see [Roster moves](#roster-moves-roster): `kind: "claim"` when `waivers` is true, else `"add"`, with `add: {espnId, name}`.
+
 Linking Kalshi, ESPN or Sleeper stays in the web app.
 
 ## Actions
@@ -187,7 +201,7 @@ Approving what Agents propose (docs/adr/0008).
 ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in the web app (docs/adr/0010).
 
 - `GET /api/v1/fantasy/{leagueId}/moves` → `{enabled, roster, budget, moves}` (`roster-moves.response.json`): whether moves are on, the Viewer's Players (to drop), a budget league's `{left, total, minimum}` (read from ESPN now), and the latest moves. 404 for a Sleeper league or one that isn't theirs.
-- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` returns the move as it stands and sends nothing. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
+- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` (`add` from [`/players`](#get-apiv1fantasyleagueidplayers), `dropId` an `espnId` from the move options' `roster`) → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` returns the move as it stands and sends nothing. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
 
 Every cash out, roster move and trade decision a Mac app makes is kept with that Mac's name and token id, as the web's are kept.
 
