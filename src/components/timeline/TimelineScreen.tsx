@@ -588,6 +588,7 @@ function Timeline({
         onPortfolio={() => setPortfolioOpen(true)}
         display={display}
         boardRef={setBoard}
+        games={timeline.games}
       />
       {narrowedTo && narrowedTo.kind !== 'all' ? (
         <NarrowedBar

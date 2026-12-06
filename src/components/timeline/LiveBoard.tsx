@@ -21,6 +21,14 @@ import { useCallback } from 'react'
 import { gameStatusLabel } from './gameStatus'
 import { pageKey } from './scopePages'
 import {
+  MatchupCardBody,
+  PredictionCardBody,
+  matchupCardLabel,
+  narrowingSummary,
+  predictionCardLabel,
+} from './NarrowingCards'
+import { useRovingFocus } from './useRovingFocus'
+import {
   CHIP,
   CHIP_ON,
   KEY,
@@ -37,23 +45,20 @@ import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import type { ChangeDisplay } from '@/lib/kalshi/server'
 import type { IconName } from '@/components/layout/NavIcon'
 import type { GameStake } from '@/lib/timeline/stakes'
+import { startersInPlay } from '@/components/fantasy/MatchupHero'
 import { NavGlyph } from '@/components/layout/NavIcon'
 import { isLiveGame } from '@/lib/timeline/stakes'
-import { LeagueLogo, leagueLabel } from '@/components/brand/LeagueLogo'
+import { leagueLabel } from '@/components/brand/LeagueLogo'
 import { TeamLogo } from '@/components/brand/TeamMark'
 import { portfolioTotals } from '@/components/predictions/PredictionPortfolio'
 import {
   money,
-  pct,
-  profitOf,
   profitText,
   toneOf,
 } from '@/components/predictions/PredictionParts'
 import { pts, sideRecord } from '@/components/fantasy/format'
-import { SPORTS } from '@/lib/fantasy/sports'
 import { notifyDeviceValue, useDeviceValue } from '@/lib/useDeviceValue'
 import { useTimeZone } from '@/lib/time/useTimeZone'
-import { Meter } from '@/components/signal/Meter'
 import { Num } from '@/components/signal/Num'
 import { SectionLabel } from '@/components/signal/Section'
 import { cn } from '@/lib/utils'
@@ -146,6 +151,7 @@ export function LiveBoard({
   display = 'dollars',
   opensOnPick = false,
   boardRef,
+  games = [],
 }: {
   /** What the tab narrows to, in the board's order (no 'all'). */
   pages: ReadonlyArray<Tiled>
@@ -166,7 +172,12 @@ export function LiveBoard({
   display?: ChangeDisplay
   /** The board, watched for when it scrolls away (the ticker's cue). */
   boardRef?: React.Ref<HTMLElement>
+  /** The day's Games: a Matchup card's Starters in play and to go. */
+  games?: ReadonlyArray<GameSummary>
 }) {
+  // One roving group per row of tiles or chips: arrows move, Tab leaves.
+  const tilesRef = useRovingFocus<HTMLUListElement>()
+  const chipsRef = useRovingFocus<HTMLUListElement>()
   if (pages.length === 0) return null
   const kind = pages[0].kind
   const live = pages.filter((p) => p.kind === 'game' && isLiveGame(p.game))
@@ -199,8 +210,15 @@ export function LiveBoard({
       display={display}
       opensOnPick={opensOnPick}
       onPick={onPick}
+      games={games}
     />
   )
+  // Predictions and Matchups are cards: on a phone always a rail (cards
+  // narrower, the essentials only); wider, a grid using the width unless
+  // collapsed to one row.
+  const cards = kind !== 'game'
+  const rowList =
+    '-mx-4 flex snap-x snap-proximity scroll-px-4 gap-2 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]'
   return (
     <section
       ref={boardRef}
@@ -238,9 +256,37 @@ export function LiveBoard({
           <LayoutToggle layout={layout} onLayout={onLayout} />
         </span>
       </SectionLabel>
-      {layout === 'grid' ? (
+      {cards ? (
+        <ul
+          ref={tilesRef}
+          data-no-swipe=""
+          data-cards={layout}
+          aria-label={
+            kind === 'prediction'
+              ? 'Narrow to a Prediction'
+              : 'Narrow to a Matchup'
+          }
+          className={cn(
+            rowList,
+            layout === 'grid' &&
+              'md:mx-0 md:grid md:grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] md:overflow-visible md:px-0',
+          )}
+        >
+          {tiles.map((p) => (
+            <li
+              key={pageKey(p)}
+              className={cn(
+                'flex w-60 shrink-0 snap-start',
+                layout === 'grid' ? 'md:w-auto' : 'md:w-72',
+              )}
+            >
+              {tile(p)}
+            </li>
+          ))}
+        </ul>
+      ) : layout === 'grid' ? (
         tiles.length > 0 && (
-          <ul className="grid grid-cols-2 gap-2">
+          <ul ref={tilesRef} className="grid grid-cols-2 gap-2">
             {tiles.map((p) => (
               <li key={pageKey(p)} className="flex">
                 {tile(p)}
@@ -249,10 +295,7 @@ export function LiveBoard({
           </ul>
         )
       ) : (
-        <ul
-          data-no-swipe=""
-          className="-mx-4 flex snap-x snap-proximity scroll-px-4 gap-2 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]"
-        >
+        <ul ref={tilesRef} data-no-swipe="" className={rowList}>
           {tiles.map((p) => (
             <li key={pageKey(p)} className="flex w-36 shrink-0 snap-start">
               {tile(p)}
@@ -262,6 +305,7 @@ export function LiveBoard({
       )}
       {chips.length > 0 && (
         <ul
+          ref={chipsRef}
           data-no-swipe=""
           className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]"
         >
@@ -329,10 +373,12 @@ function Tile({
   display,
   opensOnPick,
   onPick,
+  games,
 }: {
   page: Tiled
   here: boolean
   opensOnPick: boolean
+  games: ReadonlyArray<GameSummary>
   stakes: Array<GameStake>
   /** In the one row: stakes as dots, not labels. */
   narrow: boolean
@@ -343,10 +389,17 @@ function Tile({
   const label =
     page.kind === 'game'
       ? `${page.game.awayTeam.abbreviation} ${page.game.score.away}, ${page.game.homeTeam.abbreviation} ${page.game.score.home}, ${gameStatusLabel(page.game, timeZone)}`
-      : pageName(page)
+      : page.kind === 'prediction'
+        ? predictionCardLabel(page.prediction, timeZone)
+        : matchupCardLabel(
+            page.league,
+            startersInPlay(page.league.matchup!, games, timeZone),
+          )
   return (
     <button
       type="button"
+      data-rove=""
+      data-page={pageKey(page)}
       onClick={() => onPick(page)}
       aria-current={here ? 'true' : undefined}
       aria-label={`${label}. ${
@@ -359,7 +412,8 @@ function Tile({
             : 'Show only this'
       }`}
       className={cn(
-        'flex w-full flex-col gap-1.5 rounded-card border bg-surface p-3 text-left tabular-nums transition-transform active:translate-y-px',
+        'flex w-full flex-col rounded-card border bg-surface p-3 text-left tabular-nums transition-transform active:translate-y-px',
+        page.kind === 'game' ? 'gap-1.5' : 'gap-2 md:p-3.5',
         // The chosen tile ringed in ink, as a selected module is.
         here ? 'border-foreground ring-1 ring-foreground' : 'border-border',
       )}
@@ -367,9 +421,9 @@ function Tile({
       {page.kind === 'game' ? (
         <GameTileBody game={page.game} stakes={stakes} dots={narrow} />
       ) : page.kind === 'prediction' ? (
-        <PredictionTileBody prediction={page.prediction} display={display} />
+        <PredictionCardBody prediction={page.prediction} display={display} />
       ) : (
-        <MatchupTileBody league={page.league} />
+        <MatchupCardBody league={page.league} games={games} />
       )}
     </button>
   )
@@ -444,89 +498,6 @@ function GameTileBody({
   )
 }
 
-function PredictionTileBody({
-  prediction: p,
-  display,
-}: {
-  prediction: PredictionView
-  display: ChangeDisplay
-}) {
-  const profit = profitOf(p)
-  const hit = p.legs.filter((l) => l.status === 'won').length
-  return (
-    <>
-      <span className={cn('truncate', LABEL)}>
-        {p.kind === 'combo' ? `Combo · ${hit}/${p.legs.length} hit` : 'Single'}
-      </span>
-      <span className="line-clamp-2 text-xs leading-tight font-semibold">
-        {p.side === 'no' ? 'Not: ' : ''}
-        {p.title}
-      </span>
-      <span className="mt-auto flex items-baseline gap-1.5">
-        {p.chance === null ? (
-          <Num className="text-[26px]">—</Num>
-        ) : (
-          <Num className="text-[26px]" unit="%" title={pct(p.chance)}>
-            {Math.round(p.chance * 100)}
-          </Num>
-        )}
-        {profit && (
-          <span
-            className={cn(
-              'ml-auto text-3xs font-semibold',
-              toneOf(profit.dollars),
-            )}
-          >
-            {profitText(profit, display)}
-          </span>
-        )}
-      </span>
-      {p.chance !== null && (
-        <Meter value={p.chance} segments={16} thin label="Odds" />
-      )}
-    </>
-  )
-}
-
-function MatchupTileBody({ league }: { league: FantasyLeagueView }) {
-  const m = league.matchup!
-  const theirs = m.opponent
-  const lead =
-    theirs && m.mine.score !== theirs.score
-      ? m.mine.score > theirs.score
-        ? 'mine'
-        : 'theirs'
-      : null
-  const side = (
-    s: { abbrev: string; score: number },
-    who: 'mine' | 'theirs',
-  ) => (
-    <span
-      className={cn(
-        'flex items-baseline gap-1 text-sm leading-tight font-semibold',
-        lead && lead !== who && 'text-muted',
-      )}
-    >
-      <span className="min-w-0 flex-1 truncate">{s.abbrev}</span>
-      <Num className="text-[22px]">{m.categories ? s.score : pts(s.score)}</Num>
-    </span>
-  )
-  return (
-    <>
-      <span className={cn('flex items-center gap-1.5 truncate', LABEL)}>
-        <LeagueLogo league={SPORTS[m.sport].league} size={12} />
-        <span className="truncate">{m.leagueName}</span>
-      </span>
-      {side(m.mine, 'mine')}
-      {theirs ? (
-        side(theirs, 'theirs')
-      ) : (
-        <span className="text-xs text-muted">Bye week</span>
-      )}
-    </>
-  )
-}
-
 /** A Game not on now, small: "LAL @ DEN 9:30 PM", or its final score. */
 function GameChip({
   page,
@@ -543,6 +514,8 @@ function GameChip({
   return (
     <button
       type="button"
+      data-rove=""
+      data-page={pageKey(page)}
       onClick={() => onPick(page)}
       aria-current={here ? 'true' : undefined}
       className={cn(
@@ -579,15 +552,20 @@ export function NarrowedBar({
   onOpen?: () => void
   onClear: () => void
 }) {
+  const timeZone = useTimeZone()
+  const summary = narrowingSummary(page, timeZone)
   return (
     <div
       role="status"
       data-narrowed=""
       className="well mb-3 flex items-center gap-2 rounded-card py-1.5 pr-1.5 pl-3"
     >
-      <span className="min-w-0 flex-1 truncate text-xs font-semibold">
-        <span className={LABEL}>Showing </span>
-        {pageName(page)}
+      <span
+        title={summary}
+        className="min-w-0 flex-1 truncate text-xs font-semibold tabular-nums"
+      >
+        <span className={LABEL}>Only </span>
+        {summary}
       </span>
       {onOpen && (
         <button
@@ -602,9 +580,10 @@ export function NarrowedBar({
         type="button"
         onClick={onClear}
         aria-label="Show everything"
-        className={cn(KEY, 'size-9 shrink-0 px-0 text-sm')}
+        aria-keyshortcuts="Meta+Backspace Control+Backspace"
+        className={cn(KEY, 'h-9 shrink-0 px-2.5')}
       >
-        ✕
+        Show all ✕
       </button>
     </div>
   )
