@@ -13,10 +13,10 @@ use rune::{Color, El, Spring, Transition, col, el, row, text};
 
 use super::format::*;
 use super::theme::*;
-use super::{Ui, loading_or_error, page, side_pane};
+use super::{Ui, page, side_pane};
 use crate::api::{GameSummary, ItemKind, ItemStatus, League, Side, Significance, TeamRef, TimelineItem};
+use crate::app::State;
 use crate::app::timeline::{command, item_key, run};
-use crate::app::{Load, State};
 use crate::live::Conn;
 use crate::stakes::{self, GameStake, StakeIndex};
 use crate::timeline::{self as tl, Narrow};
@@ -81,7 +81,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         None => e,
     };
     if let Some(d) = &s.detail {
-        return Some(back(game_pane(s, d, ui.k), s.view.opener.as_ref()));
+        return Some(back(super::game::base(s, d, ui), s.view.opener.as_ref()));
     }
     s.view.catchup_open.then(|| catch_up_pane(s, ui.k).focus_return("catchup-open"))
 }
@@ -987,139 +987,4 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
         }
         b
     }
-}
-
-/// A Game beside the feed: scoreboard, Situation, linescore, and every Play, newest first.
-fn game_pane(s: &State, d: &crate::app::Detail, k: Sig) -> El {
-    let data = match &d.load {
-        Load::Ready(data) => data,
-        other => {
-            let msg = loading_or_error(other, k).unwrap_or_else(|| text(""));
-            return side_pane("game-pane", "Game".into(), None, None, msg, k);
-        }
-    };
-    // The Timeline's copy of the Game is fresher when `/live` updated it.
-    let g = s.tl.games.get(&d.id).unwrap_or(&data.game);
-    let side = |team: &TeamRef, sc: f64| {
-        col()
-            .gap(4.0)
-            .items_center()
-            .child(el().size(28.0, 28.0).radius(6.0).fill(team_color(team)))
-            .child(text(team.abbreviation.clone()).font(LABEL).color(k.muted))
-            .child(text(num(sc)).font(NUM).color(k.fg))
-    };
-    let live = g.status == "live";
-    let mut board = card(k)
-        .gap(10.0)
-        .child(row().gap(8.0).center_y().child(led(live)).child(
-            text(format!("{} · {} · {}", g.league.label(), g.status.to_uppercase(), game_status(g))).font(LABEL).color(if live {
-                k.live
-            } else {
-                k.muted
-            }),
-        ))
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .center_y()
-                .px(12.0)
-                .child(side(&g.away_team, g.score.away))
-                .child(text("@").font(LABEL).color(k.muted))
-                .child(side(&g.home_team, g.score.home)),
-        )
-        .child(
-            wrapping(situation_text(g).to_uppercase()).font(LABEL_LIGHT).color(k.muted).px(10.0).py(8.0).radius(10.0).fill(k.well).w_full(),
-        );
-    if let Some(bx) = &data.box_score {
-        let ls = &bx.linescore;
-        let cell = |t: String, w: f32, c: Color| text(t).font(LABEL_LIGHT).color(c).w(w);
-        let mut hdr = row().child(cell(String::new(), 44.0, k.muted));
-        for seg in &ls.segments {
-            hdr = hdr.child(cell(seg.clone(), 24.0, k.muted));
-        }
-        for t in &ls.total_columns {
-            hdr = hdr.child(cell(t.clone(), 34.0, k.muted));
-        }
-        let line = |team: &TeamRef, by: &[Option<f64>], tot: &[f64]| {
-            let mut r = row().child(cell(team.abbreviation.clone(), 44.0, k.fg));
-            for v in by {
-                r = r.child(cell(v.map(num).unwrap_or_else(|| "-".into()), 24.0, k.fg));
-            }
-            for v in tot {
-                r = r.child(cell(num(*v), 34.0, k.fg));
-            }
-            r
-        };
-        // Extra innings or overtimes scroll sideways rather than widen the pane.
-        let table = col().gap(4.0).child(hdr).child(line(&g.away_team, &ls.away, &ls.away_totals)).child(line(
-            &g.home_team,
-            &ls.home,
-            &ls.home_totals,
-        ));
-        board = board.child(row().key("linescore").w_full().min_w(0.0).child(table).scroll_x());
-    }
-    let mut plays = col().gap(0.0);
-    for it in data.items.iter().rev() {
-        let sig_ = it.significance;
-        let glyph = match (it.kind, sig_) {
-            (ItemKind::Milestone, _) => "■",
-            (ItemKind::Overturn, _) => "↺",
-            (_, Some(Significance::Scoring)) => "●",
-            (_, Some(Significance::Notable)) => "◐",
-            _ => "○",
-        };
-        let mut desc = it.description.clone();
-        if it.revised_at.is_some() {
-            desc.push_str(" · updated");
-        }
-        if let Some(d) = it.detail.as_ref().and_then(|d| d.line()) {
-            desc.push_str(" · ");
-            desc.push_str(&d);
-        }
-        let mut t = wrapping(desc.clone()).font(SMALL).color(if sig_ == Some(Significance::Routine) { k.muted } else { k.fg });
-        if it.status == ItemStatus::Overturned {
-            t = t.strike(0, desc.len(), None);
-        }
-        let open = s.play_open.as_deref() == Some(&it.id);
-        let id = it.id.clone();
-        let mut entry =
-            col().key(format!("pane-item-{}", it.id)).w_full().gap(8.0).py(9.0).border_sides([0.0, 0.0, 1.0, 0.0], k.border).child(
-                row()
-                    .key(format!("pane-play-{}", it.id))
-                    .role("button")
-                    .label(it.description.clone())
-                    .focusable(true)
-                    .checked(open)
-                    .w_full()
-                    .gap(10.0)
-                    .child(text(glyph).font(SMALL).color(if sig_ == Some(Significance::Scoring) { k.live } else { k.muted }).w(12.0))
-                    .child(text(it.segment_label.clone()).font(LABEL_LIGHT).color(k.muted).w(70.0))
-                    .child(t)
-                    .child(text(s.account.reactions.get(&it.id).cloned().flatten().unwrap_or_default()).font(SMALL))
-                    .on_press(move |s: &mut State| s.play_open = if s.play_open.as_deref() == Some(&id) { None } else { Some(id.clone()) }),
-            );
-        // Opened: react to it, follow the Players in it.
-        if open && it.kind == ItemKind::Play {
-            entry = entry.child(super::actions::reaction_strip(s, &it.id, k).ml(22.0));
-            let mut people = row().gap(6.0).ml(22.0);
-            for p in &it.players {
-                people = people.child(super::actions::follow_pill(s, "player", &p.id, &p.name, it.league, k));
-            }
-            entry = entry.child(people.scroll_x());
-        }
-        plays = plays.child(entry);
-    }
-    let follows = row()
-        .key("game-follows")
-        .gap(6.0)
-        .child(super::actions::follow_pill(s, "team", &g.away_team.id, &g.away_team.abbreviation, g.league, k))
-        .child(super::actions::follow_pill(s, "team", &g.home_team.id, &g.home_team.abbreviation, g.league, k));
-    let pinned = col()
-        .w_full()
-        .gap(14.0)
-        .child(board)
-        .child(follows)
-        .child(text(format!("PLAYS · {}", data.items.len())).font(LABEL).color(k.muted));
-    side_pane("game-pane", format!("Game · {} @ {}", g.away_team.abbreviation, g.home_team.abbreviation), None, Some(pinned), plays, k)
 }

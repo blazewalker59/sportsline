@@ -469,6 +469,7 @@ impl State {
                 // Its plays may alert (each item once, so one also on `/live` alerts once).
                 self.alert_on(&events);
                 self.detail_events(&events);
+                self.apply_entity_events(&events); // a Play or the Game open in the entity pane
                 // The Game's score and Situation, for the board too; its plays stay out of a
                 // Scope that doesn't cover them.
                 let games: Vec<TimelineEvent> = events.into_iter().filter(|e| matches!(e, TimelineEvent::Game { .. })).collect();

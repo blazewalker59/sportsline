@@ -194,7 +194,11 @@ frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live
 `settings-college`, `settings-alerts`, `settings-display`, `settings-keyboard` (screenshots in
 `screenshots/predictions/`, 1440×900, `--theme light|dark`); Fantasy extras, each with a `-dark`
 twin: `fx-race`, `fx-other`, `fx-category`, `fx-day`, `fx-activity`, `fx-what-if`, `fx-history`,
-`fx-who-has`, `fx-who-has-answered`, `fx-bid` (screenshots in `screenshots/fantasy-extras/`).
+`fx-who-has`, `fx-who-has-answered`, `fx-bid` (screenshots in `screenshots/fantasy-extras/`); the entity pane: `game-visuals` (`-dark`, `-mlb`,
+`-nhl`, `-nba`), `game-box` (`-dark`), `play-mlb` (`-dark`), `play-nfl`, `play-nhl` (`-dark`),
+`player` (`-dark`), `team` (`-dark`), `team-roster` (`-dark`) (screenshots in
+`screenshots/entities/`; `scripts/pane-scroll.json`, `pane-scroll-end.json` and `box-focus.json`
+scroll the pane and show a box-score cell's keyboard focus).
 
 ### Fantasy extras and local Alerts
 
@@ -244,6 +248,14 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   `app/act.rs` for actions); sign-in; tooling scenes.
 - `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
   (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
+- The entity pane (Play → Player → Team → Game, with back and forward in the split pane):
+  `src/api/{plays,players,teams,entity,detail}.rs` (the `/api/v1` entity reads and the typed
+  per-League Play detail and Situation), `src/app/entity.rs` (the pane's history, its reducer,
+  the Player's 30 s live re-read, its keys and `COMMANDS`, the command list buttons are bound
+  to), `src/ui/{entity,game,play,player,team,boxscore,charts,field}.rs` (the views: the Game's
+  Situation, linescore, flow chart, box score and Plays by segment; Play detail with the strike
+  zone, bases and rink; Player and Team pages), `src/demo/entities.rs` (their demo data) and
+  `tests/entities.rs` (keyboard, focus and layout).
 - `src/demo.rs`: demo data, as API types.
 - `tests/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc);
   `tests/keyboard.rs`: key sequences on the Predictions screens, the cash-out sheet and Settings.

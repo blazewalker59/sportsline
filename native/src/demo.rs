@@ -13,6 +13,8 @@ use crate::api::*;
 use crate::backend::{Act, Boot, Request, Response};
 use crate::cashout::Effect;
 
+mod entities;
+
 fn decode<T: DeserializeOwned>(v: Value) -> std::result::Result<T, Error> {
     serde_json::from_value(v).map_err(|e| Error::Transport(format!("demo data: {e}")))
 }
@@ -46,6 +48,7 @@ pub fn respond(req: Request) -> Option<Response> {
             Response::League(id, r)
         }
         Request::Extra(r) => Response::Extra(crate::api::fantasy_extras::demo::respond(r)),
+        Request::Entity(r) => Response::Entity(Box::new(entities::respond(r))),
         Request::Act(a) => act(a),
     })
 }
@@ -754,6 +757,9 @@ pub fn live_pool(n: u32) -> TimelineItem {
 }
 
 pub fn detail(game_id: &str) -> std::result::Result<GameDetail, Error> {
+    if let Ok(full) = entities::game(game_id) {
+        return Ok(full);
+    }
     let game = games().into_iter().find(|g| g.id == game_id).ok_or_else(|| not_found("Game"))?;
     let mut items: Vec<TimelineItem> = items().into_iter().filter(|i| i.game_id == game_id).collect();
     items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));

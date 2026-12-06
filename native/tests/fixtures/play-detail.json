@@ -1,0 +1,217 @@
+{
+  "item": {
+    "id": "pl_fixture_1",
+    "gameId": "gm_nyy_bos",
+    "league": "mlb",
+    "sportsDay": "2026-12-05",
+    "kind": "play",
+    "side": "home",
+    "sequence": 17,
+    "occurredAt": "2026-12-06T00:42:10.000Z",
+    "segmentLabel": "BOT 7",
+    "score": {
+      "away": 4,
+      "home": 5
+    },
+    "awayTeam": {
+      "id": "tm_nyy",
+      "abbreviation": "NYY",
+      "logoUrl": null,
+      "colors": {
+        "primary": "#0c2340",
+        "secondary": "#ffffff"
+      }
+    },
+    "homeTeam": {
+      "id": "tm_bos",
+      "abbreviation": "BOS",
+      "logoUrl": null,
+      "colors": {
+        "primary": "#bd3039",
+        "secondary": "#ffffff"
+      }
+    },
+    "description": "Rafael Devers doubles to deep left. Duran and Story score.",
+    "playType": "double",
+    "significance": "scoring",
+    "status": "active",
+    "players": [
+      {
+        "id": "pl_devers",
+        "name": "Rafael Devers",
+        "role": "batter"
+      },
+      {
+        "id": "pl_pitcher",
+        "name": "Gerrit Cole",
+        "role": "pitcher"
+      }
+    ],
+    "detail": {
+      "league": "mlb",
+      "event": "double",
+      "rbi": 2,
+      "outs": 1,
+      "reviewed": false,
+      "basesBefore": {
+        "first": "Duran",
+        "second": "Story",
+        "third": null
+      },
+      "basesAfter": {
+        "first": null,
+        "second": "Devers",
+        "third": null
+      },
+      "pitches": [
+        {
+          "number": 1,
+          "type": "Four-Seam Fastball",
+          "typeCode": "FF",
+          "mph": 95.1,
+          "call": "Ball",
+          "isStrike": false,
+          "isBall": true,
+          "isInPlay": false,
+          "px": -0.42,
+          "pz": 2.1,
+          "zone": 5,
+          "zoneTop": 3.5,
+          "zoneBottom": 1.5,
+          "balls": 1,
+          "strikes": 0
+        },
+        {
+          "number": 2,
+          "type": "Slider",
+          "typeCode": "SL",
+          "mph": 87.9,
+          "call": "Strike",
+          "isStrike": true,
+          "isBall": false,
+          "isInPlay": false,
+          "px": 0.08,
+          "pz": 2.6,
+          "zone": 7,
+          "zoneTop": 3.5,
+          "zoneBottom": 1.5,
+          "balls": 1,
+          "strikes": 1
+        },
+        {
+          "number": 3,
+          "type": "Four-Seam Fastball",
+          "typeCode": "FF",
+          "mph": 96.4,
+          "call": "In play, run(s)",
+          "isStrike": false,
+          "isBall": false,
+          "isInPlay": true,
+          "px": 0.31,
+          "pz": 1.9,
+          "zone": 12,
+          "zoneTop": 3.5,
+          "zoneBottom": 1.5,
+          "balls": 1,
+          "strikes": 1
+        }
+      ],
+      "hit": {
+        "exitVelocity": 102.4,
+        "launchAngle": 18.0,
+        "distance": 398,
+        "trajectory": "line_drive"
+      }
+    },
+    "revisedAt": null,
+    "overturnOf": null,
+    "milestone": null,
+    "headline": "RUN-SCORING DOUBLE",
+    "summary": null
+  },
+  "game": {
+    "id": "gm_nyy_bos",
+    "league": "mlb",
+    "sportsDay": "2026-12-05",
+    "status": "live",
+    "startsAt": "2026-12-06T00:00:00Z",
+    "awayTeam": {
+      "id": "tm_nyy",
+      "abbreviation": "NYY",
+      "logoUrl": null,
+      "colors": {
+        "primary": "#0c2340",
+        "secondary": "#ffffff"
+      },
+      "name": "New York Yankees"
+    },
+    "homeTeam": {
+      "id": "tm_bos",
+      "abbreviation": "BOS",
+      "logoUrl": null,
+      "colors": {
+        "primary": "#bd3039",
+        "secondary": "#ffffff"
+      },
+      "name": "Boston Red Sox"
+    },
+    "score": {
+      "away": 4,
+      "home": 5
+    },
+    "situation": {
+      "segmentLabel": "BOT 8",
+      "detail": {
+        "league": "mlb",
+        "outs": 1,
+        "balls": 1,
+        "strikes": 1,
+        "onFirst": false,
+        "onSecond": true,
+        "onThird": false
+      }
+    }
+  },
+  "players": [
+    {
+      "player": {
+        "id": "pl_devers",
+        "name": "Rafael Devers",
+        "role": "batter"
+      },
+      "lines": [
+        "2-4, 2B, 2 RBI"
+      ],
+      "headshotUrl": null,
+      "team": {
+        "id": "tm_bos",
+        "abbreviation": "BOS",
+        "logoUrl": null,
+        "colors": {
+          "primary": "#bd3039",
+          "secondary": "#ffffff"
+        }
+      }
+    },
+    {
+      "player": {
+        "id": "pl_pitcher",
+        "name": "Gerrit Cole",
+        "role": "pitcher"
+      },
+      "lines": [
+        "5.1 IP, 6 H, 4 R, 2 BB, 7 K, 92 P"
+      ],
+      "headshotUrl": null,
+      "team": {
+        "id": "tm_nyy",
+        "abbreviation": "NYY",
+        "logoUrl": null,
+        "colors": {
+          "primary": "#0c2340",
+          "secondary": "#ffffff"
+        }
+      }
+    }
+  ]
+}

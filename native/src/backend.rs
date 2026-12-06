@@ -18,6 +18,7 @@ use crate::api::actions::{
     ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
     Trading,
 };
+use crate::api::entity::{EntityAnswer, EntityRead};
 use crate::api::fantasy_extras::{ExtraAct, ExtraRequest, ExtraResponse};
 use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage, TimelineQuery, TimelineScopes};
 use crate::app::State;
@@ -52,6 +53,8 @@ pub enum Request {
     /// A Fantasy extra (race, days, other Matchups, Activity, What-if, History, Who Has?, Alert
     /// levels): `api::fantasy_extras`.
     Extra(ExtraRequest),
+    /// The entity pane's reads (Play, Player, Team, a Game opened in it).
+    Entity(EntityRead),
     /// An action, or a read that goes with one.
     Act(Act),
 }
@@ -156,6 +159,7 @@ pub enum Response {
     Fantasy(Result<Fantasy>),
     League(String, Result<FantasyLeaguePage>),
     Extra(ExtraResponse),
+    Entity(Box<EntityAnswer>),
     Live(Vec<TimelineEvent>),
     /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
     GameLive(String, Vec<TimelineEvent>),
@@ -308,6 +312,7 @@ fn fetch(client: &Client, req: Request) -> Response {
             Response::League(id, r)
         }
         Request::Extra(r) => Response::Extra(client.extra(r)),
+        Request::Entity(r) => Response::Entity(Box::new(client.read_entity(r))),
         Request::Act(a) => act(client, a),
     }
 }

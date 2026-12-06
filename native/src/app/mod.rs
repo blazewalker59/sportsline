@@ -3,6 +3,7 @@
 
 pub mod act;
 pub mod commands;
+pub mod entity;
 pub mod extras;
 pub mod fantasy_extras;
 mod scenes;
@@ -151,6 +152,8 @@ pub struct State {
     pub play_open: Option<String>,
     /// Sharp picks, the Record, odds windows, Alerts, display settings (app/extras.rs).
     pub more: extras::More,
+    /// The entity pane above the Game: Plays, Players, Teams and Games, with back and forward.
+    pub pane: entity::Pane,
 
     pub signin_cancel: Option<Arc<AtomicBool>>,
     pub signin_url: Option<String>,
@@ -204,6 +207,7 @@ impl State {
             notice: None,
             play_open: None,
             more: extras::More::new(),
+            pane: entity::Pane::default(),
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
@@ -267,6 +271,7 @@ impl State {
         self.notice = None;
         self.play_open = None;
         self.more = extras::More::new();
+        self.pane = entity::Pane::default();
     }
 
     pub fn start_demo(&mut self) {
@@ -387,6 +392,7 @@ impl State {
                 let _ = open;
                 *slot = Load::from(r);
             }
+            Response::Entity(a) => return self.apply_entity(*a),
             Response::Live(events) => {
                 self.frames += 1;
                 self.alert_on(&events);
@@ -407,6 +413,7 @@ impl State {
     pub fn apply_events(&mut self, events: Vec<TimelineEvent>) -> bool {
         self.roll_on_events(&events); // a newer Sports Day began: today moves on
         self.detail_events(&events);
+        self.apply_entity_events(&events); // an open Play, Player or Game in the entity pane
         self.tl.apply(events)
     }
 
@@ -450,6 +457,7 @@ impl State {
 
     /// Open a Game beside the Timeline; the same Game again closes it.
     pub fn select(&mut self, id: Option<String>) {
+        self.pane.reset();
         self.select_game(id);
         self.follow_open_game(); // WS3: its own `/live?game=` socket
     }
@@ -546,6 +554,11 @@ impl State {
 
     /// Close the screen's pane (Close, or Esc). Whether there was one.
     pub fn close_pane(&mut self) -> bool {
+        // The entity pane steps back before the Game closes (Timeline); the other Matchup
+        // closes before the Fantasy pane.
+        if self.tab == Tab::Timeline && self.pane_back(None) {
+            return true;
+        }
         if self.tab == Tab::Fantasy && self.close_other_matchup() {
             return true;
         }
@@ -566,6 +579,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let clock = std::time::Instant::now();
     let mut changed = s.flush_read_marker(clock);
     changed |= s.tick_cash_out(clock, tx);
+    changed |= s.tick_player_detail(clock, tx);
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));
     }
@@ -599,9 +613,10 @@ fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-/// Esc closes the open pane, as on the web; then the screen's keys (WS3: the Timeline's).
+/// Esc closes the open pane, as on the web; the entity pane's keys (back, forward, follow) come
+/// first, then Esc, then the screen's keys (the Timeline's).
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    (matches!(ev.key, rune::Key::Escape) && s.dismiss()) || s.timeline_key(ev, tx)
+    entity::on_key(s, ev, tx) || (matches!(ev.key, rune::Key::Escape) && s.dismiss()) || s.timeline_key(ev, tx)
 }
 
 /// Sign in with the env token, if there is one. Headless tooling (which runs its scene before

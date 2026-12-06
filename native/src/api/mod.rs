@@ -5,12 +5,19 @@
 pub mod accounts;
 pub mod actions;
 pub mod alerts;
+pub mod detail;
+pub mod entity;
 pub mod fantasy_extras;
 pub mod legacy;
+pub mod players;
+pub mod plays;
 pub mod record;
 pub mod sharp;
+pub mod teams;
 
 use serde::{Deserialize, Serialize};
+
+pub use detail::{BasketballPlay, Credit, Drive, FootballPlay, Hit, HockeyPlay, MlbPlay, Penalty, PlayDetail, SituationDetail};
 use serde_json::Value;
 
 // ---------------------------------------------------------------- Types (api/schema $defs)
@@ -181,248 +188,12 @@ fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: 
     Ok(Option::<Value>::deserialize(d)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
-/// Players credited without being named (an assist, a tackle).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Credit {
-    pub id: String,
-    pub credit: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Hit {
-    pub exit_velocity: Option<f64>,
-    pub launch_angle: Option<f64>,
-    pub distance: Option<f64>,
-    pub trajectory: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Drive {
-    pub number: f64,
-    pub description: Option<String>,
-    pub result: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Penalty {
-    pub infraction: String,
-    pub minutes: Option<f64>,
-}
-
-/// `PlayDetail` (docs/api-v1.md, "Items"), tagged by League. Every field is optional: older
-/// items lack newer ones. Fields this build doesn't use are left out (unknown fields are ignored).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "league", rename_all = "lowercase")]
-pub enum PlayDetail {
-    Mlb(MlbPlay),
-    Nfl(FootballPlay),
-    Cfb(FootballPlay),
-    Nba(BasketballPlay),
-    Cbb(BasketballPlay),
-    Nhl(HockeyPlay),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct MlbPlay {
-    pub event: Option<String>,
-    pub rbi: Option<f64>,
-    pub outs: Option<f64>,
-    pub hit: Option<Hit>,
-    pub credits: Vec<Credit>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct FootballPlay {
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
-    pub yards: Option<f64>,
-    /// Down and distance before and after ("1st & 10").
-    pub before: Option<String>,
-    pub after: Option<String>,
-    pub is_penalty: bool,
-    pub is_turnover: bool,
-    pub drive: Option<Drive>,
-    pub credits: Vec<Credit>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct BasketballPlay {
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
-    pub points: Option<f64>,
-    pub shot: bool,
-    pub credits: Vec<Credit>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct HockeyPlay {
-    pub shot_type: Option<String>,
-    pub strength: Option<String>,
-    pub zone: Option<String>,
-    pub reason: Option<String>,
-    pub penalty: Option<Penalty>,
-    pub credits: Vec<Credit>,
-}
-
-/// A number as a stat line shows it: whole numbers without decimals.
-fn stat(v: f64) -> String {
-    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") }
-}
-
-impl PlayDetail {
-    /// The detail worth a line under the Play: "104.2 mph · 28° · 431 ft", "+12 yds · 1st & 10".
-    pub fn line(&self) -> Option<String> {
-        let parts: Vec<String> = match self {
-            PlayDetail::Mlb(p) => p
-                .hit
-                .iter()
-                .flat_map(|h| {
-                    [
-                        h.exit_velocity.map(|v| format!("{} mph", stat(v))),
-                        h.launch_angle.map(|v| format!("{}°", stat(v))),
-                        h.distance.map(|v| format!("{} ft", stat(v))),
-                    ]
-                })
-                .flatten()
-                .collect(),
-            PlayDetail::Nfl(p) | PlayDetail::Cfb(p) => {
-                let yards = p.yards.filter(|y| *y != 0.0).map(|y| format!("{}{} yds", if y > 0.0 { "+" } else { "" }, stat(y)));
-                [yards, p.after.clone(), p.is_turnover.then(|| "Turnover".to_string())].into_iter().flatten().collect()
-            }
-            PlayDetail::Nba(_) | PlayDetail::Cbb(_) => vec![],
-            PlayDetail::Nhl(p) => [
-                p.strength
-                    .clone()
-                    .filter(|s| !s.to_lowercase().starts_with("even") && !s.eq_ignore_ascii_case("ev"))
-                    .map(|s| s.to_uppercase()),
-                p.penalty.as_ref().map(|x| match x.minutes {
-                    Some(m) => format!("{} · {} min", x.infraction, stat(m)),
-                    None => x.infraction.clone(),
-                }),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-        };
-        (!parts.is_empty()).then(|| parts.join(" · "))
-    }
-}
-
-/// A Situation's detail: tagged by League (servers since 3fda26d), or on an older server
-/// untagged, read by the fields it carries (football's and basketball's read alike for either
-/// League). None for a shape this build can't read.
-fn situation_detail<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Box<SituationDetail>>, D::Error> {
-    let Some(v) = Option::<Value>::deserialize(d)? else { return Ok(None) };
-    if let Ok(tagged) = serde_json::from_value::<SituationDetail>(v.clone()) {
-        return Ok(Some(Box::new(tagged)));
-    }
-    let has = |k: &str| v.get(k).is_some();
-    let read = || -> Option<SituationDetail> {
-        Some(if has("outs") || has("balls") || has("onFirst") {
-            SituationDetail::Mlb(serde_json::from_value(v.clone()).ok()?)
-        } else if has("downDistance") || has("possession") {
-            SituationDetail::Nfl(serde_json::from_value(v.clone()).ok()?)
-        } else if has("onCourt") {
-            SituationDetail::Nba(serde_json::from_value(v.clone()).ok()?)
-        } else if has("strength") || has("intermission") {
-            SituationDetail::Nhl(serde_json::from_value(v.clone()).ok()?)
-        } else {
-            return None;
-        })
-    };
-    Ok(read().map(Box::new))
-}
-
-/// A live Game's Situation detail (`SituationDetail`), tagged by League.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "league", rename_all = "lowercase")]
-pub enum SituationDetail {
-    Mlb(MlbSituation),
-    Nfl(FootballSituation),
-    Cfb(FootballSituation),
-    Nba(CourtSituation),
-    Cbb(CourtSituation),
-    Nhl(HockeySituation),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct MlbSituation {
-    pub outs: Option<f64>,
-    pub balls: Option<f64>,
-    pub strikes: Option<f64>,
-    pub on_first: bool,
-    pub on_second: bool,
-    pub on_third: bool,
-    pub batter: Option<String>,
-    pub pitcher: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct FootballSituation {
-    pub down_distance: Option<String>,
-    pub possession: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct CourtSituation {
-    pub on_court: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct HockeySituation {
-    pub strength: Option<String>,
-    pub intermission: bool,
-}
-
-impl SituationDetail {
-    /// In words, after the segment: "2 outs · 1-2 · on 1st, 3rd", "3rd & 4 · KC ball", "PP".
-    pub fn parts(&self) -> Vec<String> {
-        match self {
-            SituationDetail::Mlb(m) => {
-                let bases: Vec<&str> = [(m.on_first, "1st"), (m.on_second, "2nd"), (m.on_third, "3rd")]
-                    .into_iter()
-                    .filter_map(|(on, b)| on.then_some(b))
-                    .collect();
-                [
-                    m.outs.map(|o| format!("{} out{}", stat(o), if o == 1.0 { "" } else { "s" })),
-                    m.balls.zip(m.strikes).map(|(b, s)| format!("{}-{}", stat(b), stat(s))),
-                    (!bases.is_empty()).then(|| format!("on {}", bases.join(", "))),
-                    m.batter.clone().map(|b| format!("{b} up")),
-                ]
-                .into_iter()
-                .flatten()
-                .collect()
-            }
-            SituationDetail::Nfl(f) | SituationDetail::Cfb(f) => {
-                [f.down_distance.clone(), f.possession.clone().map(|p| format!("{p} ball"))].into_iter().flatten().collect()
-            }
-            SituationDetail::Nba(_) | SituationDetail::Cbb(_) => vec![],
-            SituationDetail::Nhl(h) => {
-                let mut v: Vec<String> = h.strength.clone().into_iter().collect();
-                if h.intermission {
-                    v.push("Intermission".into());
-                }
-                v
-            }
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Situation {
     pub segment_label: String,
     /// Boxed: every GameSummary carries one, and most Games aren't live.
-    #[serde(default, deserialize_with = "situation_detail")]
+    #[serde(default, deserialize_with = "detail::situation_or_legacy")]
     pub detail: Option<Box<SituationDetail>>,
 }
 
