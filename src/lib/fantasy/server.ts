@@ -14,7 +14,6 @@ import {
   leagueRowId,
   loadSession,
   readActivity,
-  readAvailable,
   readDay,
   readLeagueMatchup,
   syncAccount,
@@ -23,7 +22,6 @@ import {
 import { sleeperUser } from './sleeper/client'
 import {
   readActivity as readSleeperActivity,
-  readAvailable as readSleeperAvailable,
   readLeagueMatchup as readSleeperLeagueMatchup,
   sleeperLeagueRowId,
   syncAccount as syncSleeper,
@@ -38,6 +36,7 @@ import {
 import { readWhatIf } from './whatIfRead'
 import { readHistory } from './historyRead'
 import { moveInput, moveOptions, sendMove } from './rosterMoves'
+import { readAvailablePlayers } from './availableRead'
 import type {
   EspnConnection,
   FantasyLeaguePage,
@@ -728,34 +727,12 @@ export const getAvailablePlayers = createServerFn({ method: 'GET' })
   .handler(
     async ({
       data,
-      context: { db, viewerId },
+      context: { db, viewer },
     }): Promise<AvailablePlayers | null> => {
-      const env = getCloudflareEnv()
-      const row = await db
-        .select()
-        .from(fantasyLeagues)
-        .where(
-          and(
-            eq(fantasyLeagues.id, data.leagueId),
-            eq(fantasyLeagues.viewerId, viewerId),
-          ),
-        )
-        .get()
-      if (!row) return null
-      const provider = row.provider === 'sleeper' ? 'Sleeper' : 'ESPN'
-      try {
-        return row.provider === 'sleeper'
-          ? await readSleeperAvailable(db, row)
-          : await readAvailable(env, viewerId, row)
-      } catch (error) {
-        await reportError(env, row.provider, error, {
-          viewerId,
-          step: 'available-players',
-        })
-        throw new UserError(
-          `Couldn’t read the league’s available players from ${provider}.`,
-        )
-      }
+      const row = await viewerLeague(db, viewer.id, data.leagueId)
+      return row
+        ? readAvailablePlayers({ db, env: getCloudflareEnv(), viewer }, row)
+        : null
     },
   )
 

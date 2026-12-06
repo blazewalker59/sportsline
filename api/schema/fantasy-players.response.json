@@ -1,0 +1,366 @@
+{
+  "title": "fantasy-players.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/FantasyPlayers",
+  "$defs": {
+    "FantasyPlayers": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "espn",
+            "sleeper"
+          ]
+        },
+        "sport": {
+          "$ref": "#/$defs/FantasySport"
+        },
+        "order": {
+          "type": "string",
+          "enum": [
+            "owned",
+            "projected"
+          ]
+        },
+        "recentLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "perGame": {
+          "type": "boolean"
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "label",
+              "ids"
+            ]
+          }
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "type": "string",
+          "enum": [
+            "season",
+            "recent"
+          ]
+        },
+        "found": {
+          "type": "number"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "reverse": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "label",
+                    "reverse"
+                  ]
+                }
+              },
+              "sort": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "total": {
+                "type": "number"
+              },
+              "players": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "espnId": {
+                      "type": "number"
+                    },
+                    "sourcePlayerId": {
+                      "type": "string"
+                    },
+                    "headshot": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "playerId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "positionId": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "proTeamId": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "teamId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "teamAbbrev": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "teamLogo": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "injury": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "owned": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "ownedChange": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "waivers": {
+                      "type": "boolean"
+                    },
+                    "projected": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "stats": {
+                      "type": "object",
+                      "properties": {
+                        "season": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/SpanStats"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "recent": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/SpanStats"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "season",
+                        "recent"
+                      ]
+                    },
+                    "nextGame": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "startsAt": {
+                              "type": "number"
+                            },
+                            "opponent": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "home": {
+                              "type": "boolean"
+                            },
+                            "tbd": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "startsAt",
+                            "opponent",
+                            "home",
+                            "tbd"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cells": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "espnId",
+                    "name",
+                    "positionId",
+                    "proTeamId",
+                    "injury",
+                    "owned",
+                    "ownedChange",
+                    "waivers",
+                    "projected",
+                    "cells"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "title",
+              "columns",
+              "sort",
+              "total",
+              "players"
+            ]
+          }
+        },
+        "offset": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "sport",
+        "order",
+        "recentLabel",
+        "perGame",
+        "positions",
+        "position",
+        "span",
+        "found",
+        "tables",
+        "offset",
+        "limit",
+        "more"
+      ]
+    },
+    "FantasySport": {
+      "type": "string",
+      "enum": [
+        "football",
+        "basketball",
+        "baseball"
+      ]
+    },
+    "SpanStats": {
+      "type": "object",
+      "properties": {
+        "stats": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "points": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "average": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "stats",
+        "points",
+        "average"
+      ]
+    }
+  }
+}

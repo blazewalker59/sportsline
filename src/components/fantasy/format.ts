@@ -239,27 +239,8 @@ export const SLOT_TONES: Record<string, string> = {
   'F/C': 'bg-slot-8/15 text-slot-8',
 }
 
-/** ESPN's default position ids, per sport. */
-export const POSITIONS: Record<
-  FantasyLeagueView['sport'],
-  Readonly<Record<number, string>>
-> = {
-  football: { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' },
-  basketball: { 1: 'PG', 2: 'SG', 3: 'SF', 4: 'PF', 5: 'C' },
-  baseball: {
-    1: 'SP',
-    2: 'C',
-    3: '1B',
-    4: '2B',
-    5: '3B',
-    6: 'SS',
-    7: 'OF',
-    8: 'OF',
-    9: 'OF',
-    10: 'DH',
-    11: 'RP',
-  },
-}
+// ESPN's default position ids, per sport (shared with the server).
+export { POSITIONS } from '@/lib/fantasy/positions'
 
 /** Sleeper's position colors, so a position reads without reading it. */
 export const POSITION_COLOR: Record<string, string> = {

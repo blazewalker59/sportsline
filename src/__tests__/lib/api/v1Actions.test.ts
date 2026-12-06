@@ -24,6 +24,7 @@ import {
   cashOutQuoteSchema,
   cashOutViewSchema,
   fantasyMoveSchema,
+  fantasyPlayersSchema,
   followsSchema,
   leagueSettingsSchema,
   moveOptionsSchema,
@@ -48,6 +49,7 @@ const state = vi.hoisted(() => ({
   puts: [] as Array<string>,
   league: null as unknown,
   espnPosts: [] as Array<unknown>,
+  available: [] as Array<Record<string, unknown>>,
   syncs: 0,
 }))
 
@@ -136,6 +138,9 @@ vi.mock('@/lib/kalshi/orders', async (original) => ({
 vi.mock('@/lib/fantasy/client', async (original) => ({
   ...(await original<typeof FantasyClient>()),
   leagueRosters: () => Promise.resolve(state.league),
+  availablePlayers: () => Promise.resolve(state.available),
+  // No pro schedule: Players have no next Game (and nothing leaves the process).
+  proSchedule: () => Promise.reject(new Error('offline')),
   postMove: (...args: Array<unknown>) => {
     state.espnPosts.push(args[4])
     return Promise.resolve({ status: 200, body: { status: 'EXECUTED' } })
@@ -179,6 +184,66 @@ const LEAGUE: WireLeague = {
     { id: 4, owners: ['{OTHER}'], roster: { entries: [entry(33, 'Taken')] } },
   ],
 }
+
+/** ESPN's free agents and waiver Players, most rostered first. */
+const AVAILABLE = [
+  {
+    id: 12,
+    status: 'WAIVERS',
+    player: {
+      id: 12,
+      fullName: 'Waiver Guard',
+      proTeamId: 1,
+      defaultPositionId: 1,
+      ownership: { percentOwned: 61.2, percentChange: -3 },
+      stats: [
+        {
+          statSourceId: 0,
+          statSplitTypeId: 0,
+          appliedTotal: 300,
+          appliedAverage: 20,
+        },
+      ],
+    },
+  },
+  {
+    id: 11,
+    status: 'FREEAGENT',
+    player: {
+      id: 11,
+      fullName: 'Keegan Murray',
+      proTeamId: 23,
+      defaultPositionId: 3,
+      ownership: { percentOwned: 44.4, percentChange: 5.5 },
+      stats: [
+        {
+          statSourceId: 0,
+          statSplitTypeId: 0,
+          appliedTotal: 410,
+          appliedAverage: 27.3,
+        },
+      ],
+    },
+  },
+  {
+    id: 14,
+    status: 'FREEAGENT',
+    player: {
+      id: 14,
+      fullName: 'Deep Bench',
+      proTeamId: 5,
+      defaultPositionId: 1,
+      ownership: { percentOwned: 2, percentChange: 0.4 },
+    },
+  },
+  // ESPN still places this one on a team: left out.
+  {
+    id: 33,
+    onTeamId: 4,
+    status: 'ONTEAM',
+    player: { id: 33, fullName: 'Taken' },
+  },
+]
 
 const uuid = () => crypto.randomUUID()
 const cookie = { cookie: 'session=good' }
@@ -286,6 +351,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       puts: [],
       league: structuredClone(LEAGUE),
       espnPosts: [],
+      available: structuredClone(AVAILABLE),
       syncs: 0,
     })
     sqlite.run(
@@ -956,6 +1022,168 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       }: ReturnType<typeof fantasyMoveSchema.parse>) => m
       expect(strip(native)).toEqual(strip(fantasyMoveSchema.parse(web.result)))
       expect(state.espnPosts).toHaveLength(2)
+    })
+  })
+
+  describe('available players', () => {
+    const players = (query = '', token: string | null = device.token) =>
+      serve(call('GET', `/fantasy/${LEAGUE_ID}/players${query}`, { token }))
+
+    it('reads with `read` alone, from any credential, never someone else’s league', async () => {
+      const mine = await players()
+      expect(mine.status).toBe(200)
+      expect((await players('', agent.token)).status).toBe(200)
+      expect(
+        (
+          await serve(
+            call('GET', `/fantasy/${LEAGUE_ID}/players`, {
+              token: null,
+              headers: cookie,
+            }),
+          )
+        ).status,
+      ).toBe(200)
+      expect((await players('', null)).status).toBe(401)
+      expect(
+        (await serve(call('GET', '/fantasy/u2~basketball~7/players'))).status,
+      ).toBe(404)
+      expect(
+        (await serve(call('POST', `/fantasy/${LEAGUE_ID}/players`))).status,
+      ).toBe(405)
+    })
+
+    it('lists them as the web’s Players tab does', async () => {
+      const view = fantasyPlayersSchema.parse(await (await players()).json())
+      expect(view).toMatchObject({
+        provider: 'espn',
+        sport: 'basketball',
+        order: 'owned',
+        found: 3,
+        position: null,
+        more: false,
+        positions: [
+          { label: 'PG', ids: [1] },
+          { label: 'SF', ids: [3] },
+        ],
+      })
+      const [table] = view.tables
+      expect(table!.columns.map((c) => c.key)).toEqual([
+        'fpts',
+        'avg',
+        'owned',
+        'change',
+      ])
+      expect(table!.players.map((p) => [p.name, p.waivers])).toEqual([
+        ['Waiver Guard', true],
+        ['Keegan Murray', false],
+        ['Deep Bench', false],
+      ])
+      expect(table!.players[1]!.cells).toEqual({
+        fpts: '410.0',
+        avg: '27.3',
+        owned: '44.4',
+        change: '+5.5',
+      })
+
+      // The same as the web's server function, browsed by the shared view.
+      const web = await asWeb(
+        (await provider('fantasy')).getAvailablePlayers_createServerFn_handler,
+        { leagueId: LEAGUE_ID },
+      )
+      expect(web.error).toBeUndefined()
+      const { availableView, availableViewInput } =
+        await import('@/lib/fantasy/availableView')
+      expect(view).toEqual(
+        availableView(
+          'basketball',
+          'espn',
+          web.result as never,
+          availableViewInput.parse({}),
+        ),
+      )
+    })
+
+    it('searches, filters by position, sorts and pages', async () => {
+      const names = async (query: string) => {
+        const v = fantasyPlayersSchema.parse(
+          await (await players(query)).json(),
+        )
+        return {
+          v,
+          names: v.tables.flatMap((t) => t.players.map((p) => p.name)),
+        }
+      }
+      expect((await names('?q=keeg')).names).toEqual(['Keegan Murray'])
+      const pg = await names('?position=PG')
+      expect(pg.names).toEqual(['Waiver Guard', 'Deep Bench'])
+      expect(pg.v.position).toBe('PG')
+      const sorted = await names('?sort=fpts')
+      expect(sorted.names).toEqual([
+        'Keegan Murray',
+        'Waiver Guard',
+        'Deep Bench',
+      ])
+      expect(sorted.v.tables[0]!.sort).toBe('fpts')
+      expect((await names('?sort=owned&flipped=1')).names).toEqual([
+        'Deep Bench',
+        'Keegan Murray',
+        'Waiver Guard',
+      ])
+      const first = await names('?limit=2')
+      expect(first.names).toHaveLength(2)
+      expect(first.v.more).toBe(true)
+      const next = await names('?limit=2&offset=2')
+      expect(next.names).toEqual(['Deep Bench'])
+      expect(next.v.more).toBe(false)
+      expect((await players('?limit=0')).status).toBe(400)
+      expect((await players('?span=lately')).status).toBe(400)
+    })
+
+    it('feeds a roster add: add, add with a drop, and a claim', async () => {
+      await allow({ roster: true })
+      const view = fantasyPlayersSchema.parse(await (await players()).json())
+      const pick = (name: string) =>
+        view.tables[0]!.players.find((p) => p.name === name)!
+      const add = async (p: ReturnType<typeof pick>, dropId: number | null) => {
+        const res = await serve(
+          call('POST', `/fantasy/${LEAGUE_ID}/moves`, {
+            body: {
+              moveId: uuid(),
+              kind: p.waivers ? 'claim' : 'add',
+              add: { espnId: p.espnId, name: p.name },
+              dropId,
+              bid: null,
+            },
+          }),
+        )
+        expect(res.status).toBe(200)
+        return fantasyMoveSchema.parse(await res.json())
+      }
+      expect(await add(pick('Keegan Murray'), null)).toMatchObject({
+        kind: 'add',
+        add: { espnId: 11 },
+        drop: null,
+        status: 'done',
+      })
+      expect(await add(pick('Deep Bench'), 23)).toMatchObject({
+        kind: 'add',
+        drop: { espnId: 23, name: 'Bench Guy' },
+      })
+      expect(await add(pick('Waiver Guard'), 22)).toMatchObject({
+        kind: 'claim',
+        add: { espnId: 12 },
+      })
+      const items = (
+        state.espnPosts as Array<{
+          type: string
+          items: Array<{ type: string; playerId: number }>
+        }>
+      ).map((m) => [m.type, m.items.map((i) => `${i.type}:${i.playerId}`)])
+      expect(items).toEqual([
+        ['FREEAGENT', ['ADD:11']],
+        ['FREEAGENT', ['ADD:14', 'DROP:23']],
+        ['WAIVER', ['ADD:12', 'DROP:22']],
+      ])
     })
   })
 

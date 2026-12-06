@@ -52,6 +52,8 @@ import type { TradingState } from '@/lib/agents/trading'
 import type { FantasyMove } from '@/lib/fantasy/moves'
 import type { MoveOptions, RosterPlayer } from '@/lib/fantasy/rosterMoves'
 import type { TokenScope } from '@/lib/agents/tokens'
+import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
+import type { AvailableView } from '@/lib/fantasy/availableView'
 import { CONFERENCES } from '@/lib/model/leagues'
 import { LEAGUES, SIGNIFICANCES } from '@/lib/model/types'
 
@@ -791,6 +793,90 @@ export const moveOptionsSchema = z
   })
   .meta({ id: 'MoveOptions' })
 
+const spanStatsSchema = z
+  .object({
+    stats: z.record(z.string(), z.number()).nullable(),
+    points: z.number().nullable(),
+    average: z.number().nullable(),
+  })
+  .meta({ id: 'SpanStats' })
+
+/** One of a league's Available players: what a roster add picks from. */
+const availablePlayerSchema = lineupPlayerSchema
+  .pick({
+    espnId: true,
+    sourcePlayerId: true,
+    headshot: true,
+    playerId: true,
+    name: true,
+    positionId: true,
+    proTeamId: true,
+    teamId: true,
+    teamAbbrev: true,
+    teamLogo: true,
+    injury: true,
+  })
+  .extend({
+    owned: z.number().nullable(),
+    ownedChange: z.number().nullable(),
+    waivers: z.boolean(),
+    projected: z.number().nullable(),
+    stats: z
+      .object({
+        season: spanStatsSchema.nullable(),
+        recent: spanStatsSchema.nullable(),
+      })
+      .optional(),
+    nextGame: z
+      .object({
+        startsAt: z.number(),
+        opponent: z.string().nullable(),
+        home: z.boolean(),
+        tbd: z.boolean(),
+      })
+      .nullish(),
+  })
+  .meta({ id: 'AvailablePlayer' })
+
+/** `GET /api/v1/fantasy/{leagueId}/players`: a page of the Players tab. */
+export const fantasyPlayersSchema = z
+  .object({
+    provider: z.enum(['espn', 'sleeper']),
+    sport: fantasySportSchema,
+    order: z.enum(['owned', 'projected']),
+    recentLabel: z.string().nullable(),
+    perGame: z.boolean(),
+    positions: z.array(
+      z.object({ label: z.string(), ids: z.array(z.number()) }),
+    ),
+    position: z.string().nullable(),
+    span: z.enum(['season', 'recent']),
+    found: z.number(),
+    tables: z.array(
+      z.object({
+        title: z.string().nullable(),
+        columns: z.array(
+          z.object({
+            key: z.string(),
+            label: z.string(),
+            reverse: z.boolean(),
+          }),
+        ),
+        sort: z.string().nullable(),
+        total: z.number(),
+        players: z.array(
+          availablePlayerSchema.extend({
+            cells: z.record(z.string(), z.string()),
+          }),
+        ),
+      }),
+    ),
+    offset: z.number(),
+    limit: z.number(),
+    more: z.boolean(),
+  })
+  .meta({ id: 'FantasyPlayers' })
+
 export const API_ERROR_CODES = [
   'bad_request',
   'unauthorized',
@@ -837,6 +923,7 @@ export const API_SCHEMAS = {
   'trades.response': tradingSchema,
   'trade-decision.response': tradeDecisionSchema,
   'roster-moves.response': moveOptionsSchema,
+  'fantasy-players.response': fantasyPlayersSchema,
   'roster-move.response': fantasyMoveSchema,
   'live.frame': liveFrameSchema,
   error: apiErrorSchema,
@@ -887,3 +974,5 @@ same<Same<z.output<typeof fantasyMoveSchema>, FantasyMove>>()
 same<Same<z.output<typeof rosterPlayerSchema>, RosterPlayer>>()
 same<Same<z.output<typeof moveOptionsSchema>, MoveOptions>>()
 same<Same<TokenScope, NonNullable<ApiError['error']['scope']>>>()
+same<Same<z.output<typeof availablePlayerSchema>, AvailablePlayer>>()
+same<Same<z.output<typeof fantasyPlayersSchema>, AvailableView>>()

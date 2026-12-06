@@ -67,6 +67,8 @@ import {
 } from '@/lib/kalshi/cashOutQuote'
 import { dropQuote, kalshiGuarded, readCashOut } from '@/lib/kalshi/cashOutRun'
 import { moveInput, moveOptions, sendMove } from '@/lib/fantasy/rosterMoves'
+import { readAvailablePlayers } from '@/lib/fantasy/availableRead'
+import { availableView, availableViewInput } from '@/lib/fantasy/availableView'
 import { readTrading } from '@/lib/agents/trading'
 import {
   approveProposal,
@@ -162,6 +164,24 @@ const ROUTES: Array<Route> = [
     const page = id.length <= 300 ? await readFantasyLeague(ctx, id) : null
     if (!page) throw new UserError('No such Fantasy league', 404)
     return page
+  }),
+
+  // A league's Available players, browsed as the web's Players tab: a read
+  // (ESPN or Sleeper while the Viewer looks), the adds a move picks from.
+  get(/^\/fantasy\/([^/]+)\/players$/, async ({ ctx, url, params: [id] }) => {
+    const input = availableViewInput.parse({
+      q: param(url, 'q'),
+      position: param(url, 'position'),
+      span: param(url, 'span'),
+      sort: param(url, 'sort'),
+      flipped: param(url, 'flipped'),
+      offset: param(url, 'offset'),
+      limit: param(url, 'limit'),
+    })
+    const row = await viewerLeague(ctx, id)
+    const available = row ? await readAvailablePlayers(ctx, row) : null
+    if (!row || !available) throw new UserError('No such Fantasy league', 404)
+    return availableView(row.sport, row.provider, available, input)
   }),
 
   // ─── account: the Viewer's own Follows, Reactions, Read Marker, order ───

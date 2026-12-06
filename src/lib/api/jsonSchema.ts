@@ -17,6 +17,7 @@ import {
 import { reactionInput } from '@/lib/reactions/actions'
 import { cashOutInput, cashOutQuoteInput } from '@/lib/kalshi/cashOutQuote'
 import { moveInput } from '@/lib/fantasy/rosterMoves'
+import { availableViewInput } from '@/lib/fantasy/availableView'
 
 /** The handlers' own input schemas, as the routes parse them. */
 const API_INPUTS = {
@@ -30,6 +31,7 @@ const API_INPUTS = {
   'cash-out-quote.input': cashOutQuoteInput,
   'cash-out.input': cashOutInput,
   'roster-move.input': moveInput,
+  'fantasy-players.input': availableViewInput,
 } as const
 
 /** File name (without `.json`) → its contents. */
