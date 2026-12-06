@@ -2,6 +2,7 @@
 //! server goes through (`State::apply`).
 
 pub mod act;
+pub mod entity;
 mod scenes;
 pub mod sign_in;
 #[cfg(test)]
@@ -130,6 +131,8 @@ pub struct State {
     pub notice: Option<Notice>,
     /// The Play opened in the Game pane (its Reactions and Follows).
     pub play_open: Option<String>,
+    /// The entity pane above the Game: Plays, Players, Teams and Games, with back and forward.
+    pub pane: entity::Pane,
 
     pub signin_cancel: Option<Arc<AtomicBool>>,
     pub signin_url: Option<String>,
@@ -176,6 +179,7 @@ impl State {
             players_search: rune::TextEdit::new(""),
             notice: None,
             play_open: None,
+            pane: entity::Pane::default(),
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
@@ -232,6 +236,7 @@ impl State {
         self.players = None;
         self.notice = None;
         self.play_open = None;
+        self.pane = entity::Pane::default();
     }
 
     pub fn start_demo(&mut self) {
@@ -332,6 +337,7 @@ impl State {
                 let _ = open;
                 *slot = Load::from(r);
             }
+            Response::Entity(a) => return self.apply_entity(*a),
             Response::Live(events) => {
                 self.frames += 1;
                 return self.apply_events(events);
@@ -368,6 +374,7 @@ impl State {
             }
             d.items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
         }
+        self.apply_entity_events(&events);
         self.tl.apply(events)
     }
 
@@ -402,6 +409,7 @@ impl State {
 
     /// Open a Game beside the Timeline; the same Game again closes it.
     pub fn select(&mut self, id: Option<String>) {
+        self.pane.reset();
         if id.is_some() && id == self.selected {
             self.selected = None;
             self.detail = None;
@@ -461,6 +469,9 @@ impl State {
 
     /// Close the screen's pane (Close, or Esc). Whether there was one.
     pub fn close_pane(&mut self) -> bool {
+        if self.tab == Tab::Timeline && self.pane_back(None) {
+            return true;
+        }
         match self.tab {
             Tab::Timeline if self.detail.is_some() => self.select(None),
             Tab::Predictions if self.pred_sel.is_some() => self.pred_sel = None,
@@ -477,6 +488,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let clock = std::time::Instant::now();
     let mut changed = s.flush_read_marker(clock);
     changed |= s.tick_cash_out(clock, tx);
+    changed |= s.tick_player_detail(clock, tx);
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));
     }
@@ -510,9 +522,9 @@ fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-/// Esc closes the open pane, as on the web.
-pub fn on_key(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
-    matches!(ev.key, rune::Key::Escape) && s.dismiss()
+/// Esc closes the open pane, as on the web; the entity pane's keys (back, forward, follow) first.
+pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    entity::on_key(s, ev, tx) || (matches!(ev.key, rune::Key::Escape) && s.dismiss())
 }
 
 /// Sign in with the env token, if there is one. Headless tooling (which runs its scene before

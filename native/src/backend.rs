@@ -18,6 +18,7 @@ use crate::api::actions::{
     ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
     Trading,
 };
+use crate::api::entity::{EntityAnswer, EntityRead};
 use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage};
 use crate::app::State;
 use crate::cashout;
@@ -37,6 +38,8 @@ pub enum Request {
     Predictions,
     Fantasy,
     League(String),
+    /// The entity pane's reads (Play, Player, Team, a Game opened in it).
+    Entity(EntityRead),
     /// An action, or a read that goes with one.
     Act(Act),
 }
@@ -101,6 +104,7 @@ pub enum Response {
     Predictions(Result<(Predictions, PredictionRecord)>),
     Fantasy(Result<Fantasy>),
     League(String, Result<FantasyLeaguePage>),
+    Entity(Box<EntityAnswer>),
     Live(Vec<TimelineEvent>),
     /// After a reconnect: the first page and the Games again, merged by id.
     GapFilled(TimelinePage, Vec<GameSummary>),
@@ -215,6 +219,7 @@ fn fetch(client: &Client, req: Request) -> Response {
             let r = client.fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Entity(r) => Response::Entity(Box::new(client.read_entity(r))),
         Request::Act(a) => act(client, a),
     }
 }
