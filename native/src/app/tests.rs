@@ -96,6 +96,7 @@ fn an_older_page_merges_and_moves_the_cursor() {
     old.id = "older-1".into();
     old.occurred_at = "2026-12-05T19:00:00Z".into();
     let page = TimelinePage {
+        cursor: None,
         sports_day: s.tl.sports_day.clone(),
         items: vec![old],
         next_before: None,
@@ -122,22 +123,27 @@ fn a_failed_page_says_why_in_words() {
 }
 
 #[test]
-fn the_gap_after_a_reconnect_is_merged_by_id() {
+fn a_reset_reads_the_first_page_again_in_place_of_what_was_held() {
     let mut s = demo();
-    let n = s.tl.items.len();
+    let q = s.query.clone().expect("a Scope");
     let mut again = s.tl.ordered()[0].clone();
     again.description = "Same id, fresher".into();
     let page = TimelinePage {
+        cursor: Some(2000),
         sports_day: s.tl.sports_day.clone(),
         items: vec![again.clone()],
-        next_before: None,
+        next_before: Some("2026-12-05T10:00:00.000Z".into()),
         follows: String::new(),
         scope: None,
         setup: None,
     };
-    s.apply(Response::GapFilled(page, vec![]));
-    assert_eq!(s.tl.items.len(), n);
+    let other = crate::api::TimelineQuery::Scope("league:mlb".into());
+    assert!(!s.apply(Response::GapFilled(other, page_for(&s, demo::SPORTS_DAY, vec![]), vec![])), "an earlier Scope's reset");
+    s.apply(Response::GapFilled(q, page, demo::games()));
+    assert_eq!(s.tl.items.len(), 1, "as a fresh load: what was held is gone");
     assert_eq!(s.tl.items[&again.id].description, "Same id, fresher");
+    assert!(s.tl.next_before.is_some(), "older pages come back as the feed scrolls");
+    assert_eq!(s.tl.games.len(), demo::games().len());
     assert_eq!(s.refetches, 1);
 }
 
@@ -423,6 +429,7 @@ fn a_page_for_an_earlier_scope_is_dropped() {
     let mut s = demo();
     s.select_scope("league:nba");
     let stale = crate::api::TimelinePage {
+        cursor: None,
         sports_day: s.tl.sports_day.clone(),
         items: demo::items(),
         next_before: None,
@@ -451,7 +458,15 @@ fn an_older_server_offers_all_and_leagues_by_follows() {
 
 fn page_for(s: &State, day: &str, items: Vec<TimelineItem>) -> TimelinePage {
     let _ = s;
-    TimelinePage { sports_day: day.into(), items, next_before: None, follows: String::new(), scope: Some("all".into()), setup: None }
+    TimelinePage {
+        cursor: None,
+        sports_day: day.into(),
+        items,
+        next_before: None,
+        follows: String::new(),
+        scope: Some("all".into()),
+        setup: None,
+    }
 }
 
 #[test]
@@ -519,10 +534,17 @@ fn after_a_night_asleep_today_moves_on() {
     let tomorrow = crate::timeline::shift_day(&s.view.today, 1).expect("a day");
     let mut it = demo::items()[0].clone();
     it.sports_day = tomorrow.clone();
-    s.apply(Response::GapFilled(page_for(&s, &tomorrow, vec![it]), vec![]));
-    assert_eq!(s.view.today, tomorrow);
+    let q = s.query.clone().expect("a Scope");
+    s.apply(Response::GapFilled(q.clone(), page_for(&s, &tomorrow, vec![it.clone()]), vec![]));
+    assert_eq!(s.view.today, tomorrow, "a reset's page from tomorrow");
     assert_eq!(s.tl.sports_day, tomorrow);
     assert_eq!(s.tl.items.len(), 1);
+    // The catch-up after a night asleep brings the new day's changes, not a page: they roll it.
+    let mut s = demo();
+    s.apply(Response::Changes(q, vec![upsert(it.clone())]));
+    assert_eq!(s.view.today, tomorrow, "a change from tomorrow");
+    assert_eq!(s.tl.sports_day, tomorrow);
+    assert!(s.tl.items.contains_key(&it.id));
 }
 
 #[test]
@@ -586,4 +608,158 @@ fn stakes_data_loads_at_boot_and_the_tabs_still_load_what_they_need() {
     assert!(matches!(s.trades, Load::Idle));
     s.go(Tab::Predictions);
     assert!(!matches!(s.trades, Load::Idle), "the trades still load on the tab");
+}
+
+// ---------------------------------------------------------------- Catch-up (/timeline/changes)
+
+fn reactions(n: u32) -> Option<crate::api::ItemReactions> {
+    Some(crate::api::ItemReactions { counts: vec![crate::api::ReactionCount { emoji: "🔥".into(), count: n }], mine: None })
+}
+
+/// A client that read the first page and one older page of `server`, as the app does.
+fn loaded(server: &[TimelineItem], games: &[crate::api::GameSummary]) -> State {
+    let mut s = demo();
+    let q = s.query.clone().expect("a Scope");
+    let mut sorted: Vec<TimelineItem> = server.to_vec();
+    sorted.sort_by(|a, b| b.occurred_at.cmp(&a.occurred_at).then(b.sequence.total_cmp(&a.sequence)));
+    let (first, older) = sorted.split_at(sorted.len().min(8));
+    let page = |items: &[TimelineItem], next: Option<&str>| TimelinePage {
+        cursor: Some(500),
+        sports_day: demo::SPORTS_DAY.into(),
+        items: items.to_vec(),
+        next_before: next.map(String::from),
+        follows: String::new(),
+        scope: Some("all".into()),
+        setup: None,
+    };
+    // The first page in place of the demo's, then the older one as the feed scrolls.
+    s.apply(Response::GapFilled(q.clone(), page(first, Some("older")), games.to_vec()));
+    s.loading_older = true;
+    s.apply(Response::Older(q, Ok(page(older, None))));
+    s
+}
+
+/// What the server holds: every demo Play, a few with Reactions (pages carry them).
+fn server_items() -> Vec<TimelineItem> {
+    demo::items()
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut it)| {
+            if i % 3 == 0 {
+                it.reactions = reactions(i as u32 + 1);
+            }
+            it
+        })
+        .collect()
+}
+
+#[test]
+fn a_gap_filled_by_changes_ends_as_a_fresh_load() {
+    let before = server_items();
+    let games = demo::games();
+    let mut stale = loaded(&before, &games);
+    let oldest: Vec<TimelineItem> = {
+        let mut v = before.clone();
+        v.sort_by(|a, b| a.occurred_at.cmp(&b.occurred_at));
+        v
+    };
+    assert!(stale.tl.items.contains_key(&oldest[0].id), "the older page is held");
+
+    // While the socket was down: a new Play; a Revision of an item only on the older page; an
+    // Overturn of another (the new item and the struck original); a Removal of a third; a score.
+    let mut after: Vec<TimelineItem> = before.clone();
+    let mut fresh_play = before[0].clone();
+    fresh_play.id = "gap-new".into();
+    fresh_play.occurred_at = "2999-01-01T00:00:00.000Z".into();
+    fresh_play.reactions = None;
+    after.push(fresh_play.clone());
+    let revised_id = oldest[0].id.clone();
+    let overturned_id = oldest[1].id.clone();
+    let removed_id = oldest[2].id.clone();
+    for it in &mut after {
+        if it.id == revised_id {
+            it.description = "Revised while away".into();
+            it.revised_at = Some("2999-01-01T00:00:00.000Z".into());
+        }
+        if it.id == overturned_id {
+            it.status = ItemStatus::Overturned;
+        }
+    }
+    let mut overturn = after.iter().find(|i| i.id == overturned_id).cloned().expect("there");
+    overturn.id = "gap-overturn".into();
+    overturn.kind = ItemKind::Overturn;
+    overturn.status = ItemStatus::Active;
+    overturn.overturn_of = Some(overturned_id.clone());
+    overturn.occurred_at = "2999-01-01T00:00:01.000Z".into();
+    overturn.reactions = None;
+    after.push(overturn.clone());
+    let removed = after.iter().find(|i| i.id == removed_id).cloned().expect("there");
+    after.retain(|i| i.id != removed_id);
+    let mut game = games[0].clone();
+    game.score.home += 7.0;
+    let games_after: Vec<_> = games.iter().map(|g| if g.id == game.id { game.clone() } else { g.clone() }).collect();
+
+    // The changes as /timeline/changes sends them: items as they stand now, without Reactions.
+    let bare = |id: &str| {
+        let mut it = after.iter().find(|i| i.id == id).cloned().expect("there");
+        it.reactions = None;
+        upsert(it)
+    };
+    let changes = vec![
+        bare("gap-new"),
+        bare(&revised_id),
+        bare(&overturned_id),
+        bare("gap-overturn"),
+        TimelineEvent::Remove { id: removed.id.clone(), game_id: removed.game_id.clone() },
+        TimelineEvent::Game { game: Box::new(game.clone()) },
+    ];
+    let q = stale.query.clone().expect("a Scope");
+    let refetches = stale.refetches;
+    assert!(stale.apply(Response::Changes(q, changes)));
+
+    let fresh = loaded(&after, &games_after);
+    assert_eq!(stale.tl.items, fresh.tl.items, "the same Plays, as they stand, with the page's Reactions");
+    assert_eq!(stale.tl.games, fresh.tl.games);
+    assert_eq!(stale.tl.items[&revised_id].description, "Revised while away");
+    assert!(stale.tl.items[&revised_id].reactions.is_some() == before.iter().any(|i| i.id == revised_id && i.reactions.is_some()));
+    assert!(!stale.tl.items.contains_key(&removed_id));
+    assert_eq!(stale.refetches, refetches + 1, "filled by changes, not a page");
+}
+
+#[test]
+fn changes_for_an_earlier_scope_are_dropped() {
+    let mut s = demo();
+    let n = s.tl.items.len();
+    let mut it = demo::items()[0].clone();
+    it.id = "elsewhere".into();
+    assert!(!s.apply(Response::Changes(crate::api::TimelineQuery::Scope("league:mlb".into()), vec![upsert(it)])));
+    assert_eq!(s.tl.items.len(), n);
+}
+
+#[test]
+fn a_reset_ends_as_a_fresh_load() {
+    let before = server_items();
+    let games = demo::games();
+    let mut stale = loaded(&before, &games);
+    // 48 hours away: the server can't say what changed. Its first page now, as a fresh load.
+    let mut after = before.clone();
+    after.truncate(before.len() - 3);
+    let fresh = {
+        let mut s = demo();
+        let q = s.query.clone().expect("a Scope");
+        let mut sorted = after.clone();
+        sorted.sort_by(|a, b| b.occurred_at.cmp(&a.occurred_at).then(b.sequence.total_cmp(&a.sequence)));
+        sorted.truncate(8);
+        let page = TimelinePage { cursor: Some(9000), items: sorted, ..page_for(&s, demo::SPORTS_DAY, vec![]) };
+        s.apply(Response::GapFilled(q, page, games.clone()));
+        s
+    };
+    let q = stale.query.clone().expect("a Scope");
+    let mut sorted = after.clone();
+    sorted.sort_by(|a, b| b.occurred_at.cmp(&a.occurred_at).then(b.sequence.total_cmp(&a.sequence)));
+    sorted.truncate(8);
+    let page = TimelinePage { cursor: Some(9000), items: sorted, ..page_for(&stale, demo::SPORTS_DAY, vec![]) };
+    stale.apply(Response::GapFilled(q, page, games.clone()));
+    assert_eq!(stale.tl.items, fresh.tl.items, "nothing held from before the reset");
+    assert_eq!(stale.tl.games, fresh.tl.games);
 }

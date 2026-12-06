@@ -443,6 +443,10 @@ pub struct GameSummary {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimelinePage {
+    /// The catch-up cursor as the page was read: every change up to it is in the page (None
+    /// from a server older than catch-up).
+    #[serde(default)]
+    pub cursor: Option<u64>,
     pub sports_day: String,
     pub items: Vec<TimelineItem>,
     pub next_before: Option<String>,
@@ -607,6 +611,53 @@ pub enum TimelineEvent {
     },
 }
 
+/// A `/live` event or a `/timeline/changes` change, with its catch-up cursor (`seq`; None from
+/// a server older than catch-up).
+#[derive(Clone, Debug)]
+pub struct Change {
+    pub seq: Option<u64>,
+    pub event: TimelineEvent,
+}
+
+/// Events from raw JSON, in order. Ones of a type this build doesn't know are skipped.
+pub fn changes_from(raw: Vec<Value>) -> Vec<Change> {
+    raw.into_iter()
+        .filter_map(|v| {
+            let seq = v.get("seq").and_then(Value::as_u64);
+            serde_json::from_value(v).ok().map(|event| Change { seq, event })
+        })
+        .collect()
+}
+
+/// `GET /timeline/changes`: what changed after a cursor, in order.
+#[derive(Debug)]
+pub struct TimelineChanges {
+    pub changes: Vec<Change>,
+    /// Send as `since` next.
+    pub cursor: u64,
+    /// Ask again at once.
+    pub more: bool,
+    /// The cursor is older than the changes kept: read `/timeline` and `/games` again.
+    pub reset: bool,
+}
+
+impl<'de> Deserialize<'de> for TimelineChanges {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            changes: Vec<Value>,
+            cursor: u64,
+            #[serde(default)]
+            more: bool,
+            #[serde(default)]
+            reset: bool,
+        }
+        let r = Raw::deserialize(d)?;
+        Ok(TimelineChanges { changes: changes_from(r.changes), cursor: r.cursor, more: r.more, reset: r.reset })
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ApiErrorBody {
     pub code: String,
@@ -725,6 +776,18 @@ impl Client {
             q.push(("sportsDay", d));
         }
         self.get("/api/v1/timeline", &q)
+    }
+
+    /// What changed on `query`'s Timeline after `since` (docs/api-v1.md, "Catch-up").
+    pub fn timeline_changes(&self, since: u64, query: &TimelineQuery) -> Result<TimelineChanges, Error> {
+        let since = since.to_string();
+        let mut q = match query {
+            TimelineQuery::Scope(scope) => vec![("scope", scope.as_str())],
+            TimelineQuery::Follows(follows) => vec![("follows", follows.as_str())],
+        };
+        q.push(("includeRoutine", "true"));
+        q.push(("since", since.as_str()));
+        self.get("/api/v1/timeline/changes", &q)
     }
 
     pub fn timeline_scopes(&self) -> Result<TimelineScopes, Error> {
@@ -899,6 +962,32 @@ mod tests {
         odd["detail"] = serde_json::json!({ "league": "nhl", "strength": 5 });
         let it: TimelineItem = serde_json::from_value(odd).unwrap();
         assert_eq!(it.detail, None);
+    }
+
+    #[test]
+    fn changes_and_cursors_read() {
+        let page: TimelinePage = serde_json::from_str(TIMELINE).unwrap();
+        assert_eq!(page.cursor, None, "a page from before catch-up");
+        let mut raw: Value = serde_json::from_str(TIMELINE).unwrap();
+        raw["cursor"] = 812.into();
+        let page: TimelinePage = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(page.cursor, Some(812));
+        let item = raw["items"][0].clone();
+        let answer = serde_json::json!({
+            "changes": [
+                { "type": "upsert", "seq": 813, "item": item },
+                { "type": "somethingNew", "seq": 814 },
+                { "type": "remove", "seq": 815, "id": "x", "gameId": "g" }
+            ],
+            "cursor": 820, "more": true, "reset": false
+        });
+        let c: TimelineChanges = serde_json::from_value(answer).unwrap();
+        assert_eq!(c.changes.iter().map(|c| c.seq).collect::<Vec<_>>(), [Some(813), Some(815)], "unknown types skipped, order kept");
+        assert_eq!((c.cursor, c.more, c.reset), (820, true, false));
+        let s = schema("timeline-changes.response");
+        let required: BTreeSet<String> =
+            s["$defs"]["TimelineChanges"]["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert_eq!(required, ["changes", "cursor", "more", "reset"].into_iter().map(String::from).collect());
     }
 
     #[test]
