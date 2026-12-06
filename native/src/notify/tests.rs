@@ -39,6 +39,7 @@ fn item() -> TimelineItem {
         summary: None,
         detail: Some(PlayDetail::Nfl(FootballPlay { yards: Some(30.0), ..FootballPlay::default() })),
         reactions: None,
+        stakes: None,
     }
 }
 

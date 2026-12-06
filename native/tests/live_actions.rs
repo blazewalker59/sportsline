@@ -21,7 +21,7 @@ fn client() -> Option<Client> {
 #[test]
 fn account_actions_round_trip_and_replay() {
     let Some(c) = client() else { return };
-    let me = c.me().expect("/me");
+    let me = c.viewer().expect("/viewer");
     let team = c
         .timeline(&sportsline::api::TimelineQuery::Scope("all".into()), None)
         .expect("timeline")

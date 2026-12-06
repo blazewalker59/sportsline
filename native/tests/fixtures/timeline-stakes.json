@@ -1,0 +1,25 @@
+{
+  "hasStakes": true,
+  "items": [
+    {
+      "id": "it_nfl_td",
+      "stakes": {
+        "affectsMe": true,
+        "fantasy": { "side": "mine", "names": ["Kelce"] },
+        "legs": [
+          {
+            "prediction": { "id": "u_local~KXNFLRECYDS-26DEC05KCBUF-KELCE", "title": "Travis Kelce 80+ receiving yards", "kind": "single" },
+            "leg": {
+              "title": "Kelce 80+ rec yds",
+              "playerName": "Travis Kelce",
+              "progress": { "current": 62, "target": 80, "label": "rec yds" },
+              "status": "pending"
+            }
+          }
+        ]
+      }
+    },
+    { "id": "it_nba", "stakes": { "affectsMe": false, "fantasy": { "side": "opponent", "names": ["Tatum"] }, "legs": [] } },
+    { "id": "it_nfl_run", "stakes": null }
+  ]
+}

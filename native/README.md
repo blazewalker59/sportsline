@@ -128,11 +128,14 @@ requirement, so installed copies refuse builds from the new identity: reinstall 
 ## Timeline
 
 The Timeline's tabs (Following, All, Predictions, Fantasy) and the League row under All come
-from the server (`GET /api/v1/timeline/scopes`), each page from `/timeline?scope=…`, and `/live`
-follows the Follows the server resolved for the Scope shown. A Scope that needs setting up (no
-Follows yet, no Kalshi or Fantasy link) says so and points to the web app. Against a server from
-before Scopes (it answers `scope=` with 400), the app falls back to All and the League row by
-`follows=` (`src/api/legacy.rs`).
+from the server (`GET /api/v1/viewer`, then `/timeline/scopes`), each page from
+`/timeline?scope=…`, and `/live` follows the Follows the server resolved for the Scope shown.
+Narrowing to one Prediction or Matchup reads its own page (`scope=prediction:<id>`,
+`matchup:<leagueId>`): the server decides what it covers. A Scope that needs setting up (no
+Follows yet, no Kalshi or Fantasy link) says so (the page's `setup`) and points to the web app.
+What each play and Game has riding on it (★ your Starter, a Leg and its count, the tiles' marks,
+"Affects me") is the server's `stakes`; `/live` upserts carry none, so new ones naming a Player
+are asked for on `/timeline/stakes`.
 
 The Timeline also has:
 - a Sports Day picker (the last 30 days)
@@ -529,9 +532,10 @@ Not production-ready yet, and not fixed in this round:
 - **Notifications**: none yet.
 - **Past days**: a Sports Day the server never loaded comes back empty (the web asks the
   server to backfill it; `/api/v1` has no way to yet).
-- **Older servers**: against a server from before Scopes (production until the next deploy),
-  the Timeline offers All and the League row only, asked for by `follows=` (`src/api/legacy.rs`,
-  to delete once every server has Scopes).
+- **Servers**: this build needs a server with narrowing and Stakes (`scope=prediction:`,
+  `stakes`, `/timeline/stakes`, `/viewer`); there's no fallback for older ones.
+- **Stakes**: a play's Leg count is as the server read it (on its page, or when it arrived), not
+  refreshed as the Leg moves.
 - **Live**: the open Game's socket reads its Game Detail again after a drop (no catch-up per
   Game); Reaction counts don't move until the page is read again.
 - **Predictions**: no live Progress updates; the odds chart has no tap-for-the-nearest-play or

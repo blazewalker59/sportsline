@@ -2,8 +2,8 @@
 //! `/api/v1` and `/live` the web app's data comes from (docs/adr/0013, docs/api-v1.md).
 //!
 //! - `api`: the v1 types and the HTTP client.
-//! - `timeline`: the Timeline's items and Games, merged by id (Revisions, Overturns, Removals).
-//! - `stakes`: what the Viewer has riding on a play or Game (Fantasy Starters, Prediction Legs).
+//! - `timeline`: the Timeline's items and Games, merged by id (Revisions, Overturns, Removals),
+//!   with the Stakes the server tags them with (Fantasy Starters, Prediction Legs).
 //! - `backend`, `live`: requests on a worker thread and the `/live` socket, as `Response`s.
 //! - `auth`: signing in through the browser and the Keychain.
 //! - `app`: state, actions and the reducer; `ui`: the views.
@@ -26,7 +26,6 @@ pub mod media;
 pub mod net;
 pub mod notify;
 pub mod prefs;
-pub mod stakes;
 pub mod timeline;
 pub mod ui;
 pub mod update;

@@ -103,6 +103,7 @@ fn an_older_page_merges_and_moves_the_cursor() {
         follows: String::new(),
         scope: None,
         setup: None,
+        has_stakes: false,
     };
     let q = s.query.clone().expect("a Scope");
     s.apply(Response::Older(q, Ok(page)));
@@ -136,6 +137,7 @@ fn a_reset_reads_the_first_page_again_in_place_of_what_was_held() {
         follows: String::new(),
         scope: None,
         setup: None,
+        has_stakes: false,
     };
     let other = crate::api::TimelineQuery::Scope("league:mlb".into());
     assert!(!s.apply(Response::GapFilled(other, page_for(&s, demo::SPORTS_DAY, vec![]), vec![])), "an earlier Scope's reset");
@@ -436,22 +438,10 @@ fn a_page_for_an_earlier_scope_is_dropped() {
         follows: "league:mlb".into(),
         scope: Some("league:mlb".into()),
         setup: None,
+        has_stakes: false,
     };
     assert!(!s.apply(Response::Page(crate::api::TimelineQuery::Scope("league:mlb".into()), Ok(stale))));
     assert!(s.tl.items.values().all(|i| i.league == crate::api::League::Nba));
-}
-
-#[test]
-fn an_older_server_offers_all_and_leagues_by_follows() {
-    let mut s = demo();
-    let me = crate::demo::boot().expect("demo").me;
-    s.scopes = Some(crate::api::legacy::scopes(&me));
-    s.legacy = true;
-    s.select_scope("following");
-    assert_eq!(s.scope, "all", "Following needs the newer server");
-    assert!(s.notice.is_some());
-    s.select_scope("league:nfl");
-    assert_eq!(s.query, Some(crate::api::TimelineQuery::Follows("league:nfl".into())));
 }
 
 // ---------------------------------------------------------------- The Timeline's view (WS3)
@@ -466,6 +456,7 @@ fn page_for(s: &State, day: &str, items: Vec<TimelineItem>) -> TimelinePage {
         follows: String::new(),
         scope: Some("all".into()),
         setup: None,
+        has_stakes: false,
     }
 }
 
@@ -557,16 +548,19 @@ fn highlights_affects_me_and_narrowing_filter_what_shows() {
     assert!(s.shown().iter().all(|i| crate::timeline::is_highlight(i)));
     s.view.highlights = false;
     s.view.mine = true;
-    let ix = s.stakes();
-    assert!(ix.any(), "the demo's Matchup and Predictions load at boot");
-    assert!(!s.shown().is_empty() && s.shown().iter().all(|i| crate::stakes::affects_viewer(i, &ix)));
+    assert!(s.has_stakes(), "the server says the demo Viewer has Stakes");
+    let affects = |i: &&TimelineItem| i.stakes.as_ref().and_then(Option::as_ref).is_some_and(|st| st.affects_me);
+    assert!(!s.shown().is_empty() && s.shown().iter().all(affects));
     s.view.mine = false;
     s.select_scope("predictions");
     s.narrow(Some(crate::timeline::Narrow::Prediction("pr_2".into())));
+    assert_eq!(s.query, Some(crate::api::TimelineQuery::Scope("prediction:pr_2".into())), "read from the server, narrowed");
+    assert!(!s.shown().is_empty());
     assert!(s.shown().iter().all(|i| i.players.iter().any(|p| p.id == "pl_matthews")), "only the Leg's Player");
-    // Esc widens it again; a Scope switch drops it.
+    // Esc widens it again (the Scope's page again); a Scope switch drops it.
     assert!(s.dismiss());
     assert_eq!(s.view.narrow, None);
+    assert_eq!(s.query, Some(crate::api::TimelineQuery::Scope("predictions".into())));
     s.narrow(Some(crate::timeline::Narrow::Prediction("pr_2".into())));
     s.select_scope("all");
     assert_eq!(s.view.narrow, None);
@@ -631,6 +625,7 @@ fn loaded(server: &[TimelineItem], games: &[crate::api::GameSummary]) -> State {
         follows: String::new(),
         scope: Some("all".into()),
         setup: None,
+        has_stakes: true,
     };
     // The first page in place of the demo's, then the older one as the feed scrolls.
     s.apply(Response::GapFilled(q.clone(), page(first, Some("older")), games.to_vec()));

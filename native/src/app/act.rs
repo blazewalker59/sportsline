@@ -38,7 +38,7 @@ impl Notice {
     }
 }
 
-/// The Viewer's own account, as `/me` says and their actions change it.
+/// The Viewer's own account, as `/viewer` says and their actions change it.
 #[derive(Default)]
 pub struct Account {
     pub follows: Vec<MeFollow>,
@@ -372,14 +372,14 @@ impl State {
             Response::Followed(Err(e)) => {
                 self.fail(&e);
                 // Lost or refused: read the Follows as they are.
-                self.act(Act::Me);
+                self.act(Act::Viewer);
             }
-            Response::Me(Ok(me)) => {
+            Response::Viewer(Ok(me)) => {
                 self.more.price_display = me.price_display;
                 self.account.follows = me.follows;
                 self.account.leagues = Some(LeagueSettings { order: me.leagues.order, hidden: me.leagues.hidden });
             }
-            Response::Me(Err(e)) => log::warn("account", e.to_string()),
+            Response::Viewer(Err(e)) => log::warn("account", e.to_string()),
             Response::Reacted { item_id, emoji, result } => match result {
                 Ok(()) => {}
                 Err(ActionError::Uncertain(_)) => {} // shown as chosen; settled when tallies are served
@@ -405,15 +405,8 @@ impl State {
                 self.account.draft = Some(settings.clone());
                 self.account.leagues = Some(settings.clone());
                 // The League row comes from the server: read the tabs again.
-                if self.legacy {
-                    if let Some(sc) = &mut self.scopes {
-                        sc.leagues.retain(|l| !settings.hidden.contains(&l.league));
-                        sc.leagues.sort_by_key(|l| settings.order.iter().position(|o| *o == l.league).unwrap_or(usize::MAX));
-                    }
-                } else {
-                    for r in self.backend.request(Request::Scopes) {
-                        self.apply(r);
-                    }
+                for r in self.backend.request(Request::Scopes) {
+                    self.apply(r);
                 }
                 self.notice = Some(Notice { text: "Saved. All shows the Leagues you left on, in this order.".into(), scope: None });
             }
