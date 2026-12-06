@@ -5,10 +5,12 @@
  */
 
 import { z } from 'zod'
+import { and, eq, ne } from 'drizzle-orm'
 import { approveTrade, closeTrade } from './trading'
 import type { TradeProposal } from './proposal'
 import type { Device } from './tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import { tradeProposals } from '@/lib/db/schema'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 
 export const proposalIdInput = z.object({ id: z.string().min(1).max(64) })
@@ -40,4 +42,27 @@ export function rejectProposal(
   device: Device | null = null,
 ): Promise<TradeProposal | null> {
   return closeTrade(db, viewerId, id, 'rejected', undefined, new Date(), device)
+}
+
+/**
+ * A proposal once decided (no longer pending), as it stands; undefined
+ * while it waits. An `/api/v1` retry tells the first request's outcome
+ * from it.
+ */
+export async function decidedProposal(
+  db: Database,
+  viewerId: string,
+  id: string,
+): Promise<TradeProposal | undefined> {
+  return db
+    .select()
+    .from(tradeProposals)
+    .where(
+      and(
+        eq(tradeProposals.id, id),
+        eq(tradeProposals.viewerId, viewerId),
+        ne(tradeProposals.status, 'pending'),
+      ),
+    )
+    .get()
 }

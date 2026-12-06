@@ -50,7 +50,7 @@ import {
   readTimelineChanges,
   timelineChangesInput,
 } from '@/lib/timeline/changes'
-import { PriceConflict, UserError } from '@/lib/userError'
+import { PriceConflict, TryAgain, UserError } from '@/lib/userError'
 import { readViewerState, viewerView } from '@/lib/viewer/read'
 import { apiScopes } from '@/lib/agents/tokens'
 import {
@@ -75,13 +75,19 @@ import {
   predictionIdInput,
   quoteCashOut,
 } from '@/lib/kalshi/cashOutQuote'
-import { dropQuote, kalshiGuarded, readCashOut } from '@/lib/kalshi/cashOutRun'
+import {
+  dropQuote,
+  kalshiGuarded,
+  readCashOut,
+  sentCashOut,
+} from '@/lib/kalshi/cashOutRun'
 import { moveInput, moveOptions, sendMove } from '@/lib/fantasy/rosterMoves'
 import { readAvailablePlayers } from '@/lib/fantasy/availableRead'
 import { availableView, availableViewInput } from '@/lib/fantasy/availableView'
 import { readTrading } from '@/lib/agents/trading'
 import {
   approveProposal,
+  decidedProposal,
   proposalIdInput,
   rejectProposal,
 } from '@/lib/agents/decide'
@@ -121,6 +127,12 @@ interface Route {
   scope: TokenScope
   /** Its answer; undefined answers 204. */
   handle: (call: Call) => unknown
+  /**
+   * A POST's record (the cash out, the proposal) once its action has
+   * happened, as it stands; undefined if it hasn't. A retry after a run
+   * that never answered gets this rather than running again.
+   */
+  record?: (call: Call) => Promise<unknown>
 }
 
 const get = (
@@ -132,7 +144,8 @@ const post = (
   pattern: RegExp,
   scope: TokenScope,
   handle: Route['handle'],
-): Route => ({ method: 'POST', pattern, scope, handle })
+  record?: Route['record'],
+): Route => ({ method: 'POST', pattern, scope, handle, record })
 
 /** What each scope is called on the Agents page, for a 403's message. */
 const SCOPE_SWITCH: Record<TokenScope, string> = {
@@ -272,6 +285,12 @@ const ROUTES: Array<Route> = [
           device,
         ),
       ),
+    async ({ ctx, body }) => {
+      const input = cashOutInput.safeParse(body)
+      return input.success
+        ? sentCashOut(ctx.env, ctx.viewer.id, input.data.cashOutId)
+        : undefined
+    },
   ),
   get(
     /^\/cash-outs\/([^/]+)$/,
@@ -298,6 +317,7 @@ const ROUTES: Array<Route> = [
         proposalIdInput.parse({ id }).id,
         device,
       ),
+    ({ ctx, params: [id] }) => decidedProposal(ctx.db, ctx.viewer.id, id),
   ),
   post(
     /^\/trades\/([^/]+)\/reject$/,
@@ -309,6 +329,7 @@ const ROUTES: Array<Route> = [
         proposalIdInput.parse({ id }).id,
         device,
       )) ?? null,
+    ({ ctx, params: [id] }) => decidedProposal(ctx.db, ctx.viewer.id, id),
   ),
 
   // ─── roster: ESPN roster moves (docs/adr/0010) ──────────────────────────
@@ -498,15 +519,29 @@ export async function serveApiV1(
     request: `POST ${url.pathname}${representation ? ' return=representation' : ''}`,
     bodyHash: await sha256(text),
   })
+  const call: Call = { ctx, url, params, body, device, representation }
   if (claim.kind === 'replay') {
-    return new Response(claim.status === 204 ? null : claim.body, {
-      status: claim.status,
-      headers: {
-        'cache-control': 'no-store',
-        'idempotent-replayed': 'true',
-        ...(claim.status === 204 ? {} : { 'content-type': 'application/json' }),
+    // A refusal kept for an action that has its record by now (a run cut
+    // short, kept by an older build): the record as it stands, not the
+    // refusal. A success is replayed as it was.
+    const current =
+      claim.status >= 400 ? await currentRecord(route, call, env) : undefined
+    const status = current === undefined ? claim.status : 200
+    return new Response(
+      status === 204
+        ? null
+        : current === undefined
+          ? claim.body
+          : JSON.stringify(current),
+      {
+        status,
+        headers: {
+          'cache-control': 'no-store',
+          'idempotent-replayed': 'true',
+          ...(status === 204 ? {} : { 'content-type': 'application/json' }),
+        },
       },
-    })
+    )
   }
   if (claim.kind === 'busy') {
     return apiError(
@@ -523,19 +558,41 @@ export async function serveApiV1(
       'This Idempotency-Key was used for a different request. Use a fresh key for a new action.',
     )
   }
+  // Taken over from a run that never answered: if its action got as far
+  // as its record, that's the answer, and nothing runs (or sends) again.
+  const before = claim.takeover
+    ? await currentRecord(route, call, env)
+    : undefined
   let response: Response
-  try {
-    response = answer(
-      await route.handle({ ctx, url, params, body, device, representation }),
-    )
-  } catch (error) {
-    response = await errorResponse(error, env, url, auth.viewer.id)
+  let retryable = false
+  if (before !== undefined) {
+    response = answer(before)
+  } else {
+    try {
+      response = answer(await route.handle(call))
+    } catch (error) {
+      retryable = error instanceof TryAgain
+      response = await errorResponse(error, env, url, auth.viewer.id)
+    }
+    // The run taken over was only slow, and recorded the action under this
+    // one (whose id guard refused it): its record is the answer.
+    const after =
+      claim.takeover && response.status >= 400
+        ? await currentRecord(route, call, env)
+        : undefined
+    if (after !== undefined) {
+      response = answer(after)
+      retryable = false
+    }
   }
-  // Our own failure (a 500) gives the key up, so a retry runs afresh; the
-  // action's own id still keeps it from being sent twice. Anything else,
-  // refusals included, is the answer a retry gets.
+  // Our own failure (a 500), or an upstream that didn't answer, hands the
+  // key back, so a retry runs again (a takeover, above); the action's own
+  // id still keeps it from being sent twice. Anything else, refusals
+  // included (a bad request, price_moved, quote_expired), is the answer a
+  // retry gets.
   try {
-    if (response.status >= 500) await releaseKey(ctx.db, tokenId, key)
+    if (response.status >= 500 || retryable)
+      await releaseKey(ctx.db, tokenId, key)
     else
       await keepAnswer(
         ctx.db,
@@ -548,6 +605,21 @@ export async function serveApiV1(
     await reportError(env, 'api', error, { step: 'idempotency' })
   }
   return response
+}
+
+/** A POST's record, if its action has happened (never throws). */
+async function currentRecord(
+  route: Route,
+  call: Call,
+  env: CloudflareEnv,
+): Promise<unknown> {
+  if (!route.record) return undefined
+  try {
+    return await route.record(call)
+  } catch (error) {
+    await reportError(env, 'api', error, { step: 'idempotency-record' })
+    return undefined
+  }
 }
 
 /**
@@ -615,6 +687,10 @@ async function errorResponse(
   }
   if (error instanceof PriceConflict) {
     return apiError(409, error.code, error.message)
+  }
+  // An action's own id (a moveId) already used for something else.
+  if (error instanceof UserError && error.status === 422) {
+    return apiError(422, 'idempotency_mismatch', error.message)
   }
   if (error instanceof UserError) {
     return apiError(

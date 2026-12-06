@@ -41,6 +41,8 @@ const state = vi.hoisted(() => ({
   db: null as unknown,
   env: null as unknown,
   market: {} as Record<string, unknown>,
+  /** Kalshi doesn't answer a market read. */
+  marketDown: false,
   position: 120,
   placed: [] as Array<{ ticker: string; o: Record<string, unknown> }>,
   quotes: [] as Array<Record<string, unknown>>,
@@ -92,13 +94,15 @@ vi.mock('@/lib/kalshi/client', async (original) => {
   return {
     KalshiError,
     market: (_a: unknown, ticker: string) =>
-      Promise.resolve({
-        ticker,
-        status: 'active',
-        yes_bid_dollars: '0.6100',
-        no_bid_dollars: '0.3700',
-        ...state.market,
-      }),
+      state.marketDown
+        ? Promise.reject(new Error('Kalshi timed out'))
+        : Promise.resolve({
+            ticker,
+            status: 'active',
+            yes_bid_dollars: '0.6100',
+            no_bid_dollars: '0.3700',
+            ...state.market,
+          }),
     positionIn: () => Promise.resolve(state.position),
     event: () => Promise.resolve(null),
     signedGet: (_a: unknown, path: string) => {
@@ -343,6 +347,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
     state.db = fresh.db
     Object.assign(state, {
       market: {},
+      marketDown: false,
       position: 120,
       placed: [],
       quotes: [],
@@ -640,6 +645,142 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       )
       expect(retry.headers.get('idempotent-replayed')).toBe('true')
       expect(cashOutViewSchema.parse(await retry.json()).status).toBe('filled')
+    })
+
+    /** A single quoted for 10, and the cash-out body that takes it. */
+    async function singleSale() {
+      await allow({ trade: true })
+      const quote = cashOutQuoteSchema.parse(
+        await (
+          await serve(
+            call('POST', '/predictions/p1/cash-out/quote', {
+              body: { count: 10 },
+            }),
+          )
+        ).json(),
+      )
+      return {
+        cashOutId: quote.cashOutId,
+        quoteId: quote.quote!.quoteId,
+        minProceeds: quote.quote!.minProceeds,
+      }
+    }
+
+    /** As if the Worker died before keeping its answer, 3 minutes ago. */
+    const workerDied = (key: string) =>
+      sqlite.run(
+        `UPDATE api_idempotency SET status = 'pending', response_status = NULL, response_body = NULL, created_at = '${new Date(Date.now() - 3 * 60_000).toISOString()}' WHERE key = '${key}'`,
+      )
+
+    it('answers a run cut short after sending with the cash out as it stands, never sending again', async () => {
+      const body = await singleSale()
+      const key = uuid()
+      expect(
+        (await serve(call('POST', '/predictions/p1/cash-out', { key, body })))
+          .status,
+      ).toBe(200)
+      // Kalshi's answer never landed: the record still says placing.
+      workerDied(key)
+      sqlite.run(
+        `UPDATE cash_outs SET status = 'placing', order_id = NULL, filled_count = NULL WHERE id = '${body.cashOutId}'`,
+      )
+      const retry = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(retry.status).toBe(200)
+      expect(cashOutViewSchema.parse(await retry.json())).toMatchObject({
+        id: body.cashOutId,
+        status: 'placing',
+      })
+      expect(state.placed).toHaveLength(1)
+
+      // Settled later: a retry now replays the answer the takeover kept.
+      const again = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(again.headers.get('idempotent-replayed')).toBe('true')
+
+      // An older build kept the guard's refusal: replayed as the record.
+      sqlite.run(
+        `UPDATE cash_outs SET status = 'filled', filled_count = 10 WHERE id = '${body.cashOutId}'`,
+      )
+      sqlite.run(
+        `UPDATE api_idempotency SET status = 'done', response_status = 400, response_body = '{"error":{"code":"bad_request","message":"This cash out was already sent."}}' WHERE key = '${key}'`,
+      )
+      const legacy = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(legacy.status).toBe(200)
+      expect(legacy.headers.get('idempotent-replayed')).toBe('true')
+      expect(cashOutViewSchema.parse(await legacy.json())).toMatchObject({
+        status: 'filled',
+        filledCount: 10,
+      })
+      expect(state.placed).toHaveLength(1)
+    })
+
+    it('answers a taken-over approval with the proposal as it stands', async () => {
+      await allow({ trade: true })
+      const now = Date.now()
+      sqlite.run(
+        `INSERT INTO trade_proposals (id,viewer_id,token_id,agent_name,market_ticker,market_title,side,action,count,limit_cents,max_cost_dollars,status,created_at,expires_at) VALUES ('tp1','u1','${agent.id}','Grok','${SINGLE}','Chiefs to win','yes','buy',10,60,6.5,'pending','${new Date(now).toISOString()}','${new Date(now + 600_000).toISOString()}')`,
+      )
+      const key = uuid()
+      expect(
+        (await serve(call('POST', '/trades/tp1/approve', { key }))).status,
+      ).toBe(200)
+      workerDied(key)
+      const retry = await serve(call('POST', '/trades/tp1/approve', { key }))
+      expect(retry.status).toBe(200)
+      expect(tradeDecisionSchema.parse(await retry.json())).toMatchObject({
+        id: 'tp1',
+        status: 'filled',
+      })
+      expect(state.placed).toHaveLength(1)
+    })
+
+    it('lets a retry with the same key run again when Kalshi didn’t answer', async () => {
+      const body = await singleSale()
+      const key = uuid()
+      state.marketDown = true
+      const down = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(down.status).toBe(400)
+      expect((await errorOf(down)).message).toMatch(/Kalshi didn’t answer/)
+      expect(state.placed).toHaveLength(0)
+
+      state.marketDown = false
+      const retry = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(retry.status).toBe(200)
+      expect(retry.headers.get('idempotent-replayed')).toBeNull()
+      expect(cashOutViewSchema.parse(await retry.json())).toMatchObject({
+        status: 'filled',
+        filledCount: 10,
+      })
+      expect(state.placed).toHaveLength(1)
+    })
+
+    it('keeps a moved price the answer for its key', async () => {
+      const body = await singleSale()
+      const key = uuid()
+      state.market = { yes_bid_dollars: '0.5000' }
+      const moved = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(moved.status).toBe(409)
+      expect((await errorOf(moved)).code).toBe('price_moved')
+
+      state.market = {}
+      const retry = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(retry.status).toBe(409)
+      expect(retry.headers.get('idempotent-replayed')).toBe('true')
+      expect((await errorOf(retry)).code).toBe('price_moved')
+      expect(state.placed).toHaveLength(0)
     })
 
     it('replays an answer for 24 hours, then forgets it', async () => {
@@ -995,6 +1136,22 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(invalid.status).toBe(400)
       expect((await errorOf(invalid)).message).toMatch(/^moveId: /)
       expect(state.espnPosts).toHaveLength(0)
+
+      // A move id from another league: refused, not that league's move.
+      sqlite.run(
+        "INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,team_id,name,updated_at) VALUES ('u1~basketball~8','u1','basketball','8',2027,3,'Home','x')",
+      )
+      const body = move()
+      expect(
+        (await serve(call('POST', `/fantasy/${LEAGUE_ID}/moves`, { body })))
+          .status,
+      ).toBe(200)
+      const elsewhere = await serve(
+        call('POST', '/fantasy/u1~basketball~8/moves', { body }),
+      )
+      expect(elsewhere.status).toBe(422)
+      expect((await errorOf(elsewhere)).code).toBe('idempotency_mismatch')
+      expect(state.espnPosts).toHaveLength(1)
     })
 
     it('makes the same move as the web’s league page', async () => {

@@ -19,7 +19,7 @@
  * id becomes the token's id), and only with a session made after it.
  */
 
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm'
 import type { CloudflareEnv } from '@/lib/db'
 import { createToken } from '@/lib/agents/tokens'
 import { getAuth } from '@/lib/auth/server'
@@ -200,14 +200,18 @@ async function complete(
     'device',
     pending.id,
   )
-  await retireOldDevices(env, session.user.id)
+  await retireOldDevices(env, session.user.id, pending.id)
   return back({ token })
 }
 
-/** Past MAX_DEVICES, sign out the Viewer's least recently used Mac apps. */
+/**
+ * Past MAX_DEVICES, sign out the Viewer's least recently used Mac apps,
+ * never the one just signed in (`keepId`).
+ */
 async function retireOldDevices(
   env: CloudflareEnv,
   viewerId: string,
+  keepId: string,
 ): Promise<void> {
   const db = dbFromD1(env.DB)
   const active = await db
@@ -218,11 +222,17 @@ async function retireOldDevices(
         eq(apiTokens.viewerId, viewerId),
         eq(apiTokens.kind, 'device'),
         isNull(apiTokens.revokedAt),
+        ne(apiTokens.id, keepId),
       ),
     )
-    // Never used first, then by last use, then oldest made.
-    .orderBy(asc(apiTokens.lastUsedAt), asc(apiTokens.createdAt))
-  const extra = active.slice(0, Math.max(0, active.length - MAX_DEVICES))
+    // Least recently used first: last use, or when made if never used
+    // (a bare last_used_at would put every never-used token, NULL, first).
+    .orderBy(
+      asc(sql`coalesce(${apiTokens.lastUsedAt}, ${apiTokens.createdAt})`),
+      asc(apiTokens.createdAt),
+    )
+  // The new token counts toward the cap but is never a candidate.
+  const extra = active.slice(0, Math.max(0, active.length + 1 - MAX_DEVICES))
   const at = new Date().toISOString()
   for (const { id } of extra) {
     await db

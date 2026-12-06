@@ -28,7 +28,7 @@ import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
 import { espnAccounts, fantasyMoves } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
-import { UserError } from '@/lib/userError'
+import { TryAgain, UserError } from '@/lib/userError'
 
 type LeagueRow = typeof fantasyLeagues.$inferSelect
 type Env = Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>
@@ -139,10 +139,14 @@ export interface MoveRequest {
   device?: Device | null
 }
 
+/** A move id already used in another of the Viewer's leagues. */
+const OTHER_LEAGUE = 'This moveId was used for a move in another league.'
+
 /**
  * Make a move the Viewer confirmed: checked against the league's rosters
  * read now, recorded, then sent to ESPN once. A move already recorded
- * under its id is returned as it stands, never sent again.
+ * under its id in this league is returned as it stands, never sent again;
+ * the id used in another league is refused (422).
  */
 export async function sendMove(
   env: Env,
@@ -164,7 +168,10 @@ export async function sendMove(
       ),
     )
     .get()
-  if (existing) return moveOf(existing)
+  if (existing) {
+    if (existing.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
+    return moveOf(existing)
+  }
   if (!(await movesEnabled(db, viewerId)))
     throw new UserError('Turn on roster moves for ESPN on the Fantasy page.')
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString()
@@ -194,7 +201,7 @@ export async function sendMove(
         Date.parse(m.updatedAt) > stuck,
     )
   )
-    throw new UserError('Another move in this league is still on its way.')
+    throw new TryAgain('Another move in this league is still on its way.')
   const session = await loadSession(env, viewerId)
   if (!session) throw new UserError('Connect ESPN again to make moves.')
   const league = await leagueRosters(
@@ -203,7 +210,7 @@ export async function sendMove(
     row.season,
     row.leagueId,
   ).catch(() => {
-    throw new UserError('Couldn’t read the league from ESPN. Nothing was sent.')
+    throw new TryAgain('Couldn’t read the league from ESPN. Nothing was sent.')
   })
   const teamId = myTeamId(league, session.swid, row.teamId)
   if (teamId === null)
@@ -263,6 +270,7 @@ export async function sendMove(
       .get()
     if (!other || other.viewerId !== viewerId)
       throw new UserError('That move couldn’t be made.')
+    if (other.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
     return moveOf(other)
   }
   const reply = await postMove(session, row.sport, row.season, row.leagueId, {

@@ -57,7 +57,7 @@ import {
 import { fillStatus, tradeAccount, tradeKeyRow } from '@/lib/agents/trading'
 import { fillsOf, findOrder } from '@/lib/agents/reconcile'
 import { reportError } from '@/lib/ops/errors'
-import { PriceConflict, UserError } from '@/lib/userError'
+import { PriceConflict, TryAgain, UserError } from '@/lib/userError'
 
 type Env = Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>
 type CashOutRow = typeof cashOuts.$inferSelect
@@ -239,7 +239,7 @@ export async function kalshiGuarded<T>(
       step,
       viewerId,
     })
-    throw new UserError('Kalshi didn’t answer. Nothing was sold; try again.')
+    throw new TryAgain('Kalshi didn’t answer. Nothing was sold; try again.')
   }
 }
 
@@ -503,6 +503,24 @@ export async function requestQuote(
     )
     return view(row!)
   }
+}
+
+/**
+ * A cash out once it has gone to Kalshi (or been decided): any single on
+ * record, a Combo once past quoting. Undefined while nothing was sent: an
+ * `/api/v1` retry tells the first request's outcome from it.
+ */
+export async function sentCashOut(
+  env: Pick<Env, 'DB'>,
+  viewerId: string,
+  id: string,
+): Promise<CashOutView | undefined> {
+  const row = await dbFromD1(env.DB)
+    .select()
+    .from(cashOuts)
+    .where(and(eq(cashOuts.id, id), eq(cashOuts.viewerId, viewerId)))
+    .get()
+  return row && row.status !== 'quoting' ? view(row) : undefined
 }
 
 async function ownCashOut(db: Database, viewerId: string, id: string) {
