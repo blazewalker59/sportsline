@@ -7,7 +7,7 @@
 use rune::{PointerButton, PowerEvent, Tx};
 
 use super::{Detail, Load, State, Tab};
-use crate::api::{ItemKind, Side, TimelineEvent, TimelineItem, TimelinePage, TimelineQuery};
+use crate::api::{GameSummary, ItemKind, Side, TimelineEvent, TimelineItem, TimelinePage, TimelineQuery};
 use crate::backend::{self, Request, Response};
 use crate::prefs;
 use crate::stakes::StakeIndex;
@@ -153,6 +153,96 @@ impl State {
     pub fn narrow(&mut self, n: Option<Narrow>) {
         self.select(None);
         self.view.narrow = if n == self.view.narrow { None } else { n };
+    }
+
+    /// What the Predictions or Fantasy Scope can be narrowed to, in order: the open Predictions,
+    /// or the leagues with a Matchup (scopePages.ts). Empty under any other Scope, whose
+    /// narrowing is the board's Games.
+    pub fn narrow_options(&self) -> Vec<Narrow> {
+        match self.scope.as_str() {
+            "predictions" => self
+                .preds
+                .ready()
+                .map(|(p, _)| p.predictions.iter().filter(|p| p.status == "open").map(|p| Narrow::Prediction(p.id.clone())).collect())
+                .unwrap_or_default(),
+            "fantasy" => self
+                .fantasy
+                .ready()
+                .map(|f| f.leagues.iter().filter(|l| l.enabled && l.matchup.is_some()).map(|l| Narrow::Matchup(l.id.clone())).collect())
+                .unwrap_or_default(),
+            _ => vec![],
+        }
+    }
+
+    /// The Games on the board for what the Timeline shows (the Scope's, or the narrowing's), in
+    /// the board's order: the Viewer's stakes first, then by start.
+    pub fn board_games(&self, ix: &StakeIndex) -> Vec<&GameSummary> {
+        let row: Vec<crate::api::League> = self.scopes.as_ref().map(|sc| sc.leagues.iter().map(|l| l.league).collect()).unwrap_or_default();
+        let cover = self.cover();
+        let mut games: Vec<&GameSummary> = self
+            .tl
+            .games
+            .values()
+            .filter(|g| match &cover {
+                Some(c) => c.covers_game(g, &self.tl.items),
+                None => timeline::in_scope(g, &self.scope, &row, &self.account.follows, &self.tl.items, &ix.prediction_games),
+            })
+            .collect();
+        games.sort_by(|a, b| a.starts_at.cmp(&b.starts_at));
+        crate::stakes::board_order(&games, |g| !crate::stakes::game_stakes(g, ix, &self.account.follows).is_empty())
+    }
+
+    /// Step the narrowing (⇧] ⇧[): under Predictions and Fantasy through the cards, under the
+    /// other Scopes through the board's Games (each opens beside the feed, as a tile does). The
+    /// whole Scope is a stop between the last and the first. Whether there was anything to step.
+    fn step_narrowing(&mut self, by: isize, tx: &mut Tx) -> bool {
+        let options = self.narrow_options();
+        if !options.is_empty() {
+            let at = self.view.narrow.as_ref().and_then(|n| options.iter().position(|o| o == n));
+            let next = step_stop(at, by, options.len()).map(|i| options[i].clone());
+            self.select(None);
+            self.view.narrow = next.clone();
+            let key = match &next {
+                Some(n) => narrow_key(n),
+                None => options.first().map(narrow_key).unwrap_or_default(),
+            };
+            tx.scroll_into_view(key.clone());
+            if self.ring(tx) {
+                tx.focus(key, true);
+            }
+            return true;
+        }
+        let ix = self.stakes();
+        let ids: Vec<String> = self.board_games(&ix).iter().map(|g| g.id.clone()).collect();
+        if ids.is_empty() {
+            return false;
+        }
+        let at = self.selected.as_ref().and_then(|g| ids.iter().position(|i| i == g));
+        match step_stop(at, by, ids.len()) {
+            Some(i) => {
+                let key = format!("tile-{}", ids[i]);
+                self.open_game(ids[i].clone(), Some(key.clone()));
+                tx.scroll_into_view(key.clone());
+                if self.ring(tx) {
+                    tx.focus(key, true);
+                }
+            }
+            None => self.select(None),
+        }
+        true
+    }
+
+    /// ⌘⌫ (and Esc in the cards): back to the whole Scope. Whether it was narrowed.
+    pub fn clear_narrowing(&mut self) -> bool {
+        if self.view.narrow.is_some() {
+            self.view.narrow = None;
+            return true;
+        }
+        if self.selected.is_some() && self.tab == Tab::Timeline {
+            self.select(None);
+            return true;
+        }
+        false
     }
 
     /// What the narrowing covers, if there is one to read.
@@ -519,6 +609,23 @@ pub fn item_key(id: &str) -> String {
     format!("item-{id}")
 }
 
+/// A narrowing card's element key.
+pub fn narrow_key(n: &Narrow) -> String {
+    match n {
+        Narrow::Prediction(id) | Narrow::Matchup(id) => format!("narrow-{id}"),
+    }
+}
+
+/// From stop `at` (None: the whole Scope) `by` one, through `len` stops and the whole Scope
+/// between the last and the first.
+fn step_stop(at: Option<usize>, by: isize, len: usize) -> Option<usize> {
+    match at {
+        None if by > 0 => Some(0),
+        None => len.checked_sub(1),
+        Some(i) => i.checked_add_signed(by).filter(|j| *j < len),
+    }
+}
+
 /// The Timeline's commands share the keymap's shape (registered in `keys::REGISTRY`, which binds
 /// their keys, lists them in the menu bar and the ⌘/ help, and draws their keycap hints).
 pub use crate::keys::Command;
@@ -546,6 +653,19 @@ pub const COMMANDS: &[Command] = &[
     Command { id: "timeline.new-since", name: "Go to New Since You Looked", keys: &["n"], run: |s, tx| s.jump_to_read_marker(tx) },
     Command { id: "timeline.next-scope", name: "Next Scope", keys: &["]", "ctrl+tab"], run: |s, _| s.step_scope(1) },
     Command { id: "timeline.previous-scope", name: "Previous Scope", keys: &["[", "ctrl+shift+tab"], run: |s, _| s.step_scope(-1) },
+    Command {
+        id: "timeline.next-narrowing",
+        name: "Next Matchup, Prediction or Game",
+        keys: &["shift+]"],
+        run: |s, tx| s.step_narrowing(1, tx),
+    },
+    Command {
+        id: "timeline.previous-narrowing",
+        name: "Previous Matchup, Prediction or Game",
+        keys: &["shift+["],
+        run: |s, tx| s.step_narrowing(-1, tx),
+    },
+    Command { id: "timeline.clear-narrowing", name: "Show the Whole Scope", keys: &["mod+backspace"], run: |s, _| s.clear_narrowing() },
     Command {
         id: "timeline.highlights",
         name: "Highlights",

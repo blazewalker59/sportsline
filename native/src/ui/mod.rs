@@ -13,6 +13,7 @@ pub mod format;
 pub mod images;
 pub mod keys;
 pub mod matchup;
+pub mod narrowing;
 mod predictions;
 mod record;
 mod settings;

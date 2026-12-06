@@ -44,14 +44,41 @@ pub fn num(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { format!("{n:.1}") }
 }
 
+/// An instant as Sources write it: RFC 3339 ("2026-12-06T18:00:00Z"), or ESPN's without
+/// seconds ("2026-12-06T18:00Z"), or a bare UTC date-time ("2026-12-06 18:00:00").
+pub fn parse_instant(s: &str) -> Option<DateTime<Utc>> {
+    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+        return Some(t.with_timezone(&Utc));
+    }
+    for f in ["%Y-%m-%dT%H:%M%#z", "%Y-%m-%dT%H:%M:%S%.f%#z", "%Y-%m-%d %H:%M:%S%.f%#z", "%Y-%m-%d %H:%M%#z"] {
+        if let Ok(t) = DateTime::parse_from_str(s, f) {
+            return Some(t.with_timezone(&Utc));
+        }
+    }
+    let bare = s.trim_end_matches('Z');
+    ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M"]
+        .iter()
+        .find_map(|f| chrono::NaiveDateTime::parse_from_str(bare, f).ok())
+        .map(|n| n.and_utc())
+}
+
+/// When a Game starts, on this Mac's clock: "1:00 PM" today, else "Sun 1:00 PM" (the web's
+/// `clockTime` and `weekdayTime`).
+pub fn start_time(starts_at: &str) -> Option<String> {
+    let t = parse_instant(starts_at)?.with_timezone(&Local);
+    let today = Local::now().date_naive();
+    Some(if t.date_naive() == today { t.format("%-I:%M %p").to_string() } else { t.format("%a %-I:%M %p").to_string() })
+}
+
+/// A Game's state in a word or two (the web's `gameStatusLabel`): its segment while live,
+/// Final, Ppd, or when it starts.
 pub fn game_status(g: &GameSummary) -> String {
     match g.status.as_str() {
-        "live" | "delayed" => g.situation.as_ref().map(|s| s.segment_label.clone()).unwrap_or_else(|| "LIVE".into()),
+        "live" => g.situation.as_ref().map(|s| s.segment_label.clone()).unwrap_or_else(|| "LIVE".into()),
+        "delayed" => "DELAYED".into(),
         "final" => "FINAL".into(),
-        "scheduled" => DateTime::parse_from_rfc3339(&g.starts_at)
-            .map(|t| t.with_timezone(&Local).format("%-I:%M %p").to_string())
-            .unwrap_or_else(|_| "SCHEDULED".into()),
-        s => s.to_uppercase(),
+        "postponed" => "PPD".into(),
+        _ => start_time(&g.starts_at).unwrap_or_else(|| "SOON".into()),
     }
 }
 
@@ -106,5 +133,23 @@ mod tests {
         assert_eq!(num(3.0), "3");
         assert_eq!(num(87.4), "87.4");
         assert_eq!(pct(0.535), "54%");
+    }
+
+    #[test]
+    fn start_times_read_every_way_sources_write_them() {
+        let want = DateTime::parse_from_rfc3339("2026-12-06T18:00:00Z").map(|t| t.with_timezone(&Utc)).ok();
+        for s in ["2026-12-06T18:00:00Z", "2026-12-06T18:00Z", "2026-12-06T18:00:00.000Z", "2026-12-06 18:00:00", "2026-12-06T13:00-05:00"]
+        {
+            assert_eq!(parse_instant(s), want, "{s}");
+        }
+        assert_eq!(parse_instant("soon"), None);
+        // A scheduled Game says when it starts, never "SCHEDULED".
+        let mut g = crate::demo::games().into_iter().next().expect("a Game");
+        g.status = "scheduled".into();
+        g.starts_at = "2026-12-06T18:00Z".into();
+        let shown = game_status(&g);
+        assert!(shown.ends_with(" AM") || shown.ends_with(" PM"), "{shown}");
+        g.starts_at = Local::now().with_timezone(&Utc).format("%Y-%m-%dT%H:%MZ").to_string();
+        assert_eq!(game_status(&g).split(' ').count(), 2, "today: no weekday, {}", game_status(&g));
     }
 }

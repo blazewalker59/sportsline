@@ -85,23 +85,6 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     s.view.catchup_open.then(|| catch_up_pane(s, ui.k).focus_return("catchup-open"))
 }
 
-/// The Games on the board for what the Timeline shows: the Scope's, or the narrowing's.
-fn board_games<'a>(s: &'a State, ix: &StakeIndex) -> Vec<&'a GameSummary> {
-    let row: Vec<League> = s.scopes.as_ref().map(|sc| sc.leagues.iter().map(|l| l.league).collect()).unwrap_or_default();
-    let cover = s.cover();
-    let games: Vec<&GameSummary> =
-        s.tl.games
-            .values()
-            .filter(|g| match &cover {
-                Some(c) => c.covers_game(g, &s.tl.items),
-                None => tl::in_scope(g, &s.scope, &row, &s.account.follows, &s.tl.items, &ix.prediction_games),
-            })
-            .collect();
-    let mut by_start = games;
-    by_start.sort_by(|a, b| a.starts_at.cmp(&b.starts_at));
-    stakes::board_order(&by_start, |g| !stakes::game_stakes(g, ix, &s.account.follows).is_empty())
-}
-
 /// The Scope's name, as the hero says it.
 fn scope_label(s: &State) -> String {
     s.scopes
@@ -132,7 +115,7 @@ fn header(s: &State, k: Sig) -> El {
     let sub = text(stats).key("stats").font(LABEL_LIGHT).color(k.muted).px(20.0).pb(6.0).truncate().w_full();
 
     let ix = s.stakes();
-    let games = board_games(s, &ix);
+    let games = s.board_games(&ix);
     let live = games.iter().filter(|g| stakes::is_live(g)).count();
     let day =
         if s.view.is_today() { String::new() } else { format!(" · {}", tl::day_title(s.view.sports_day(), &s.view.today).to_uppercase()) };
@@ -161,7 +144,7 @@ fn header(s: &State, k: Sig) -> El {
         hero = hero.child(scoreboard(s, &games, &ix, false, k));
     }
     hero = hero.child(scope_rows(s, k));
-    if let Some(n) = narrow_row(s, k) {
+    if let Some(n) = super::narrowing::section(s, k) {
         hero = hero.child(n);
     }
     hero = hero.child(controls(s, &ix, k));
@@ -238,62 +221,6 @@ fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> E
             .on_press(move |s: &mut State| s.select_scope(&scope)),
         10.0,
     )
-}
-
-/// Under Predictions, the open Predictions; under Fantasy, the Matchups: narrowing to one.
-fn narrow_row(s: &State, k: Sig) -> Option<El> {
-    let options: Vec<(Narrow, String)> = match s.scope.as_str() {
-        "predictions" => s
-            .preds
-            .ready()?
-            .0
-            .predictions
-            .iter()
-            .filter(|p| p.status == "open")
-            .map(|p| (Narrow::Prediction(p.id.clone()), p.title.clone()))
-            .collect(),
-        "fantasy" => s
-            .fantasy
-            .ready()?
-            .leagues
-            .iter()
-            .filter(|l| l.enabled && l.matchup.is_some())
-            .map(|l| {
-                let vs = l.matchup.as_ref().and_then(|m| m.opponent.as_ref()).map(|o| format!(" vs {}", o.name)).unwrap_or_default();
-                (Narrow::Matchup(l.id.clone()), format!("{}{vs}", l.name))
-            })
-            .collect(),
-        _ => return None,
-    };
-    if options.len() < 2 && s.view.narrow.is_none() {
-        return None; // one Prediction or Matchup is the whole Scope already
-    }
-    let label = if s.scope == "predictions" { "Narrow to a Prediction" } else { "Narrow to a Matchup" };
-    let mut r = row().key("narrow-row").gap(6.0).role("toolbar").label(label).focus_group();
-    for (n, title) in options {
-        let on = s.view.narrow.as_ref() == Some(&n);
-        let key = match &n {
-            Narrow::Prediction(id) | Narrow::Matchup(id) => format!("narrow-{id}"),
-        };
-        let short: String =
-            if title.chars().count() > 34 { format!("{}…", title.chars().take(33).collect::<String>()) } else { title.clone() };
-        let c = row()
-            .key(key)
-            .role("button")
-            .label(title)
-            .checked(on)
-            .focusable(true)
-            .focus_selected(on)
-            .h(28.0)
-            .px(10.0)
-            .center_y()
-            .radius(9.0)
-            .fill(if on { k.fg } else { k.well })
-            .child(text(short).font(LABEL_LIGHT).color(if on { k.bg } else { k.fg }))
-            .on_press(move |s: &mut State| s.narrow(Some(n.clone())));
-        r = r.child(ring(c, 9.0));
-    }
-    Some(r.scroll_x())
 }
 
 /// The day, Highlights, "Affects me" and the board's layout: one toolbar.
@@ -401,25 +328,33 @@ fn scoreboard(s: &State, games: &[&GameSummary], ix: &StakeIndex, grid: bool, k:
             .focusable(true)
             .checked(sel)
             .focus_selected(sel)
-            .w(if grid { 132.0 } else { 112.0 })
+            .w(if grid { 148.0 } else { 140.0 })
             .padding(10.0)
             .gap(4.0)
             .radius(12.0)
             .fill(k.well)
             .border(if sel { 1.5 } else { 0.0 }, k.fg)
-            .child(
-                row()
-                    .gap(4.0)
+            .child({
+                // The League's mark and the Game's state: its segment live, else when it starts.
+                let status = game_status(g);
+                let mut head = row().gap(4.0).center_y().min_w(0.0);
+                if g.status == "live" {
+                    head = head.child(led(true));
+                }
+                head.child(super::images::league_logo(g.league, 12.0))
                     .child(
-                        text(format!("{} · {}", g.league.label(), game_status(g)))
+                        text(status.to_uppercase())
+                            .key(format!("tile-status-{}", g.id))
                             .font(LABEL_LIGHT)
                             .color(if g.status == "live" { k.live } else { k.muted })
                             .truncate()
+                            .help_when_truncated(status)
                             .shrink()
                             .min_w(0.0),
                     )
-                    .child(text(marks(&st)).font(LABEL).color(k.live)),
-            )
+                    .child(el().w(0.0).grow(1.0))
+                    .child(text(marks(&st)).font(LABEL).color(k.live))
+            })
             .child(line(&g.away_team, g.score.away, g.score.away >= g.score.home))
             .child(line(&g.home_team, g.score.home, g.score.home >= g.score.away))
             .on_press(move |s: &mut State| {
@@ -439,16 +374,12 @@ fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
             .map(|g| format!("ONLY {} @ {}", g.away_team.abbreviation, g.home_team.abbreviation))
             .unwrap_or_else(|| "ONLY THIS GAME".into())
     } else {
-        match s.view.narrow.as_ref()? {
-            Narrow::Prediction(id) => {
-                let t = s.preds.ready().and_then(|(p, _)| p.predictions.iter().find(|p| &p.id == id)).map(|p| p.title.clone());
-                format!("ONLY {}", t.unwrap_or_else(|| "THIS PREDICTION".into()).to_uppercase())
-            }
-            Narrow::Matchup(id) => {
-                let t = s.fantasy.ready().and_then(|f| f.leagues.iter().find(|l| &l.id == id)).map(|l| l.name.clone());
-                format!("ONLY {}", t.unwrap_or_else(|| "THIS MATCHUP".into()).to_uppercase())
-            }
-        }
+        let n = s.view.narrow.as_ref()?;
+        let fallback = match n {
+            Narrow::Prediction(_) => "this Prediction",
+            Narrow::Matchup(_) => "this Matchup",
+        };
+        format!("ONLY {}", super::narrowing::summary(s, n).unwrap_or_else(|| fallback.into()).to_uppercase())
     };
     let show_all = text("SHOW ALL ×")
         .key("show-all")
@@ -477,8 +408,17 @@ fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
             .py(8.0)
             .radius(10.0)
             .fill(k.well)
-            .child(text(label).font(LABEL).color(k.fg).truncate().shrink().min_w(0.0))
-            .child(ring(show_all, 6.0)),
+            .child(
+                text(label.clone())
+                    .key("narrow-strip-label")
+                    .font(LABEL)
+                    .color(k.fg)
+                    .truncate()
+                    .help_when_truncated(label)
+                    .shrink()
+                    .min_w(0.0),
+            )
+            .child(ring(super::keys::shortcut(show_all, "timeline.clear-narrowing"), 6.0)),
     )
 }
 
@@ -625,7 +565,7 @@ fn feed(s: &State, k: Sig) -> El {
     let mut list = page("timeline").gap(14.0);
     let ix = s.stakes();
     if !s.view.board_row {
-        let games = board_games(s, &ix);
+        let games = s.board_games(&ix);
         list = list.child(scoreboard(s, &games, &ix, true, k));
     }
     if let Some(n) = narrowed_strip(s, k) {

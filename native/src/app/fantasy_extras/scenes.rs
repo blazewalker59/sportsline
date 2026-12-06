@@ -24,13 +24,18 @@ pub fn other(s: &mut State) {
     s.open_other(LEAGUE, 3);
 }
 
-fn hoops(s: &mut State) {
-    s.go(Tab::Fantasy);
+/// The demo's category league among the leagues.
+pub fn with_hoops(s: &mut State) {
     if let Load::Ready(f) = &mut s.fantasy
         && !f.leagues.iter().any(|l| l.id == demo::HOOPS)
     {
         f.leagues.insert(0, demo::hoops_league());
     }
+}
+
+fn hoops(s: &mut State) {
+    s.go(Tab::Fantasy);
+    with_hoops(s);
     s.select_matchup(demo::HOOPS.into());
 }
 

@@ -150,6 +150,8 @@ pub struct View {
     pub opener: Option<String>,
     /// The command running came from a key (its focus shows a ring), not a click.
     pub by_key: bool,
+    /// How wide the narrowing cards' row is laid out (↑ ↓ move a row of cards).
+    pub narrow_w: f32,
 }
 
 impl View {
@@ -173,6 +175,8 @@ pub fn is_highlight(it: &TimelineItem) -> bool {
 pub struct Cover {
     pub players: HashSet<String>,
     pub games: HashSet<String>,
+    /// The Games of the Player Legs: on the board, though only their Players' plays show.
+    pub player_games: HashSet<String>,
 }
 
 impl Cover {
@@ -180,8 +184,11 @@ impl Cover {
         let mut c = Cover::default();
         for leg in &p.legs {
             match (&leg.player_id, &leg.game) {
-                (Some(pl), _) => {
+                (Some(pl), g) => {
                     c.players.insert(pl.clone());
+                    if let Some(g) = g {
+                        c.player_games.insert(g.id.clone());
+                    }
                 }
                 (None, Some(g)) => {
                     c.games.insert(g.id.clone());
@@ -212,7 +219,7 @@ impl Cover {
 
     /// The Games it reaches, of those the plays came from.
     pub fn covers_game(&self, g: &GameSummary, items: &HashMap<String, TimelineItem>) -> bool {
-        self.games.contains(&g.id) || items.values().any(|it| it.game_id == g.id && self.covers(it))
+        self.games.contains(&g.id) || self.player_games.contains(&g.id) || items.values().any(|it| it.game_id == g.id && self.covers(it))
     }
 }
 

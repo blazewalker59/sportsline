@@ -7,6 +7,8 @@ pub mod entity;
 pub mod extras;
 pub mod fantasy_extras;
 mod scenes;
+/// The narrowing cards' scenes, for the headless tests.
+pub use scenes::{narrow_fantasy, narrow_following, narrow_predictions};
 pub mod sign_in;
 #[cfg(test)]
 mod tests;

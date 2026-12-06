@@ -137,7 +137,13 @@ before Scopes (it answers `scope=` with 400), the app falls back to All and the 
 The Timeline also has:
 - a Sports Day picker (the last 30 days)
 - Highlights, and "Affects me" (the Plays that move a Starter or a Leg)
-- narrowing to one Prediction or Matchup
+- narrowing to one Prediction or Matchup: cards in the hero (`ui/narrowing.rs`) that wrap to as
+  many rows as the width needs (a sideways rail past eight). A Matchup's card names its league
+  (sport mark, provider), both teams with avatars, the live score with the leader in ink, the
+  meter or the categories won, and Starters in play and to go; a Prediction's its title or
+  legs, odds and their move since entry, worth and payout, stat progress and its Games' state.
+  The "ONLY …" bar over the feed says it in a line. Under Following and All the board's Games
+  are what the Timeline narrows to
 - Catch-up since the Read Marker
 - Stakes tags on Plays (★ your Starter, the Leg and its count) and marks on Games
 - the board as a grid or a row (saved in `~/Library/Application Support/Sportsline/prefs.json`)
@@ -162,6 +168,9 @@ ring, each row is one roving group, and the Plays are a list. Timeline keys:
 | ← | Close the Game |
 | N | Go to "New since you looked" |
 | [ ] or ⌃Tab / ⌃⇧Tab | Previous / next Scope |
+| { } (⇧[ ⇧]) | Previous / next Matchup, Prediction or Game (the whole Scope between last and first) |
+| ⌘⌫ | Show the whole Scope (Esc too, once nothing else is open) |
+| ← → ↑ ↓ Home End in the cards | Move between cards (↑ ↓ a row); Return or Space narrows, Esc widens |
 | H | Highlights |
 | M | Affects me |
 | D | Sports Day picker (← → move through the days) |
@@ -393,7 +402,10 @@ scroll the pane and show a box-score cell's keyboard focus); the keyboard: `pale
 in `screenshots/keyboard/`, 1440×900, `--theme light|dark`); updates: `update-available`,
 `update-downloading`, `update-installing`, `update-up-to-date`, `update-failed`, `update-offline`,
 `update-cant-install`, `update-dev-build`, `update-updated`, `update-rolled-back`, `update-signin`,
-`settings-updates` (screenshots in `screenshots/updates/`, 1440×900, light and dark).
+`settings-updates` (screenshots in `screenshots/updates/`, 1440×900, light and dark); the
+Timeline's narrowing cards, each with a `-dark` twin: `narrow-fantasy`, `narrow-predictions`
+(sample NFL Sunday Predictions), `narrow-following` (screenshots in `screenshots/narrowing/`,
+1440×900 and 2000×1000).
 
 ### The Matchup pane
 

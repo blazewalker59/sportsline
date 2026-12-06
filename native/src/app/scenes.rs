@@ -449,6 +449,13 @@ pub const SCENES: &[Scene] = &[
         s.dark = None;
         s.more.show_shortcut_hints = true;
     }),
+    // The Timeline's narrowing cards (screenshots/narrowing/), each with a `-dark` twin.
+    ("narrow-fantasy", |s| narrow_fantasy(s, false)),
+    ("narrow-fantasy-dark", |s| narrow_fantasy(s, true)),
+    ("narrow-predictions", |s| narrow_predictions(s, false)),
+    ("narrow-predictions-dark", |s| narrow_predictions(s, true)),
+    ("narrow-following", |s| narrow_following(s, false)),
+    ("narrow-following-dark", |s| narrow_following(s, true)),
     ("signin", |s| s.signed_out(None)),
     ("signin-error", |s| s.signed_out(Some("Timed out waiting for the browser. Try again.".into()))),
     ("signin-waiting", |s| {
@@ -460,6 +467,117 @@ pub const SCENES: &[Scene] = &[
         s.auth = Auth::Checking;
     }),
 ];
+
+/// The web fixtures' Games on the board (their Teams are the Matchups' and Predictions').
+fn fixture_games(s: &mut State) {
+    for g in crate::api::fantasy_extras::demo::fixture_games(&s.tl.sports_day.clone()) {
+        s.tl.games.insert(g.id.clone(), g);
+    }
+}
+
+/// Fantasy narrowed to the NFL Matchup, among every demo league (the web's ESPN fixtures, a
+/// category league among them) with their Games on.
+pub fn narrow_fantasy(s: &mut State, dark: bool) {
+    s.dark = Some(dark);
+    super::fantasy_extras::scenes::with_hoops(s);
+    s.go(Tab::Timeline);
+    s.select_scope("fantasy");
+    s.setup = None; // the demo's Fantasy page predates its fixture leagues
+    fixture_games(s);
+    s.view.board_row = true;
+    s.narrow(Some(crate::timeline::Narrow::Matchup(crate::api::fantasy_extras::demo::NFL.into())));
+}
+
+/// Open Predictions as a Kalshi account holds them on an NFL Sunday: a five-leg combo, a Player
+/// props combo and a single with its stat's progress, over the fixtures' Games (one with its
+/// start as ESPN writes it, without seconds).
+pub fn production_predictions(s: &mut State) {
+    use serde_json::json;
+    fixture_games(s);
+    let mut game = |id: &str, status: &str, score: [f64; 2], segment: Option<&str>| {
+        let g = s.tl.games.get_mut(id)?;
+        g.status = status.into();
+        g.score.away = score[0];
+        g.score.home = score[1];
+        g.situation = segment.map(|seg| crate::api::Situation { segment_label: seg.into(), detail: None });
+        if status == "scheduled" {
+            g.starts_at = format!("{}Z", &g.starts_at[..16]);
+        }
+        serde_json::to_value(&*g).ok()
+    };
+    let cin = game("gm_fx_cin_cle", "live", [13.0, 10.0], Some("Q3 4:12"));
+    let det = game("gm_fx_sea_det", "final", [24.0, 27.0], None);
+    let gb = game("gm_fx_gb_no", "scheduled", [0.0, 0.0], None);
+    let chi = game("gm_fx_nyj_chi", "scheduled", [0.0, 0.0], None);
+    let den = game("gm_fx_atl_den", "live", [3.0, 10.0], Some("Q2 3:15"));
+    let leg = |title: &str,
+               chance: f64,
+               status: &str,
+               game: &Option<serde_json::Value>,
+               team: &str,
+               player: Option<(&str, &str)>,
+               progress: Option<(f64, f64, &str)>| {
+        json!({ "title": title, "side": "yes", "chance": chance, "status": status, "game": game, "teamId": team,
+                "playerId": player.map(|p| p.0), "playerName": player.map(|p| p.1),
+                "progress": progress.map(|(c, t, l)| json!({ "current": c, "target": t, "label": l })) })
+    };
+    let history = |from: f64, to: f64| -> Vec<serde_json::Value> {
+        (0..12).map(|i| json!({ "at": "2026-12-06T18:00", "chance": from + (to - from) * i as f64 / 11.0 })).collect()
+    };
+    let preds = json!([
+        { "id": "pr_nfl_combo", "kind": "combo", "side": "yes",
+          "title": "Cincinnati wins · Detroit wins · Green Bay wins · Chicago wins · Denver wins",
+          "contracts": 250, "cost": 9.5, "status": "open", "openedAt": "2026-12-06T16:00:00Z",
+          "chance": 0.087, "entryChance": 0.038, "value": 21.75, "history": history(0.038, 0.087),
+          "legs": [ leg("Cincinnati wins", 0.62, "pending", &cin, "tm_cin", None, None),
+                    leg("Detroit wins", 1.0, "won", &det, "tm_det", None, None),
+                    leg("Green Bay wins", 0.55, "pending", &gb, "tm_gb", None, None),
+                    leg("Chicago wins", 0.48, "pending", &chi, "tm_chi", None, None),
+                    leg("Denver wins", 0.71, "pending", &den, "tm_den", None, None) ] },
+        { "id": "pr_burrow_combo", "kind": "combo", "side": "yes",
+          "title": "Joe Burrow: 225+ passing yards · Ja'Marr Chase: 75+ receiving yards",
+          "contracts": 80, "cost": 24.0, "status": "open", "openedAt": "2026-12-06T17:30:00Z",
+          "chance": 0.41, "entryChance": 0.30, "value": 32.8, "history": history(0.30, 0.41),
+          "legs": [ leg("Joe Burrow: 225+ passing yards", 0.64, "pending", &cin, "tm_cin", Some(("pl_burrow", "Joe Burrow")), Some((180.0, 225.0, "PASS YDS"))),
+                    leg("Ja'Marr Chase: 75+ receiving yards", 0.58, "pending", &cin, "tm_cin", Some(("pl_chase", "Ja'Marr Chase")), Some((52.0, 75.0, "REC YDS"))) ] },
+        { "id": "pr_burrow_td", "kind": "single", "side": "yes", "title": "Joe Burrow: 2+ passing touchdowns",
+          "contracts": 50, "cost": 26.0, "status": "open", "openedAt": "2026-12-06T17:45:00Z",
+          "chance": 0.44, "entryChance": 0.52, "value": 22.0, "history": history(0.52, 0.44),
+          "legs": [ leg("Joe Burrow: 2+ passing touchdowns", 0.44, "pending", &cin, "tm_cin", Some(("pl_burrow", "Joe Burrow")), Some((1.0, 2.0, "PASS TD"))) ] }
+    ]);
+    let Ok(extra) = serde_json::from_value::<Vec<crate::api::accounts::Prediction>>(preds) else { return };
+    if let super::Load::Ready((p, _)) = &mut s.preds {
+        p.predictions.retain(|p| p.status != "open");
+        p.predictions.splice(0..0, extra);
+    }
+    s.note = Some("SAMPLE NFL SUNDAY PREDICTIONS");
+}
+
+/// Predictions narrowed to the Player props combo.
+pub fn narrow_predictions(s: &mut State, dark: bool) {
+    s.dark = Some(dark);
+    production_predictions(s);
+    s.go(Tab::Timeline);
+    s.select_scope("predictions");
+    s.view.board_row = true;
+    s.narrow(Some(crate::timeline::Narrow::Prediction("pr_burrow_combo".into())));
+}
+
+/// Following: the board's Games are what it narrows to (⇧] ⇧[ step through them).
+pub fn narrow_following(s: &mut State, dark: bool) {
+    use crate::api::League;
+    s.dark = Some(dark);
+    for (team, label, league) in
+        [("tm_kc", "KC", League::Nfl), ("tm_nyk", "NYK", League::Nba), ("tm_tor", "TOR", League::Nhl), ("tm_lad", "LAD", League::Mlb)]
+    {
+        if !s.is_following("team", team) {
+            s.toggle_follow("team", team.into(), label.into(), league);
+        }
+    }
+    s.go(Tab::Timeline);
+    s.select_scope("following");
+    s.view.board_row = true;
+}
 
 /// As if the Viewer last looked `mins` ago (the Catch-up counts from there).
 fn catch_up_since(s: &mut State, mins: i64) {

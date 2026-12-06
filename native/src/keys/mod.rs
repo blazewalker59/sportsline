@@ -344,6 +344,8 @@ pub fn label(ch: &Chord) -> String {
     match ch.key() {
         ChordKey::Escape if !command_chord(ch) => "esc".into(),
         ChordKey::Char('/') if shifted_only => "?".into(),
+        ChordKey::Char('[') if shifted_only => "{".into(),
+        ChordKey::Char(']') if shifted_only => "}".into(),
         _ => ch.label_on(KeyPlatform::Mac),
     }
 }

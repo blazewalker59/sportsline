@@ -201,9 +201,9 @@ impl GameState<'_> {
         if g.status == "final" {
             return "Final".into();
         }
-        chrono::DateTime::parse_from_rfc3339(&g.starts_at)
+        parse_instant(&g.starts_at)
             .map(|t| t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
-            .unwrap_or_else(|_| game_status(g))
+            .unwrap_or_else(|| game_status(g))
     }
 }
 
