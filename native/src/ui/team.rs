@@ -31,10 +31,18 @@ pub fn view(s: &State, t: &TeamPane, page: &TeamPage, ui: Ui) -> El {
         .fill(k.surface)
         .border(1.0, k.border)
         .center()
-        .child(text(team.abbreviation.clone()).font(NUM_SM).color(k.fg))
+        .child(match crate::media::logo(team.logo_url.as_deref(), 56.0) {
+            Some(logo) => super::images::fitted(&logo, 56.0).mb(4.0),
+            None => el()
+                .size(56.0, 56.0)
+                .mb(4.0)
+                .center()
+                .child(text(team.abbreviation.clone()).font(NUM_SM).color(k.fg))
+                .test_id(super::images::FALLBACK),
+        })
         .child(el().absolute(0.0, 78.0).size(84.0, 6.0).fill(color))
         .role("img")
-        .label(format!("{} colours", team.name));
+        .label(format!("{} logo and colours", team.name));
     let mut name = row().gap(6.0).min_w(0.0);
     if let Some(r) = team.rank {
         name = name.child(text(format!("#{r}")).font(BODY_BOLD).color(k.muted));
@@ -202,7 +210,10 @@ fn game_row(g: &TeamGame, t: &TeamPane, k: Sig) -> El {
         .gap(8.0)
         .center_y()
         .child(text(if g.home { "vs" } else { "@" }).font(LABEL_LIGHT).color(k.muted).w(18.0))
-        .child(el().size(18.0, 18.0).radius(5.0).fill(k.well).border(1.0, k.border))
+        .child(match crate::media::logo(g.opponent.logo_url.as_deref(), 18.0) {
+            Some(logo) => super::images::fitted(&logo, 18.0),
+            None => el().size(18.0, 18.0).radius(5.0).fill(k.well).border(1.0, k.border).test_id(super::images::FALLBACK),
+        })
         .child(
             text(format!("{}{}", g.opponent.rank.map(|r| format!("{r} ")).unwrap_or_default(), g.opponent.abbreviation))
                 .font(BODY_BOLD)
@@ -298,7 +309,7 @@ fn roster(roster: &[RosterPlayer], k: Sig) -> El {
                     .center_y()
                     .px(12.0)
                     .py(8.0)
-                    .child(avatar(&p.name, None, 32.0, k))
+                    .child(avatar(&p.name, p.headshot_url.as_deref(), None, 32.0, k))
                     .child(text(p.name.clone()).font(BODY_BOLD).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0))
                     .child(text(p.position.clone().unwrap_or_default()).font(LABEL_LIGHT).color(k.muted))
                     .child(chevron(k));

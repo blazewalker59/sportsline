@@ -51,8 +51,15 @@ pub fn view(s: &State, p: &PlayerPane, screen: &PlayerScreen, ui: Ui) -> El {
         who.name
     ));
     info = info.child(row().child(follow));
-    body =
-        body.child(row().key("player-head").w_full().min_w(0.0).gap(14.0).child(avatar(&who.name, who.team.as_ref(), 72.0, k)).child(info));
+    body = body.child(
+        row()
+            .key("player-head")
+            .w_full()
+            .min_w(0.0)
+            .gap(14.0)
+            .child(avatar(&who.name, who.headshot_url.as_deref(), who.team.as_ref(), 72.0, k))
+            .child(info),
+    );
 
     // Their Game and the Source's detail (read apart; slow).
     match &p.detail {

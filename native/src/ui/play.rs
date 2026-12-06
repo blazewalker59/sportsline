@@ -136,7 +136,7 @@ pub fn view(s: &State, d: &PlayView, ui: Ui) -> El {
                     .min_w(0.0)
                     .gap(12.0)
                     .center_y()
-                    .child(avatar(&pp.player.name, pp.team.as_ref(), 40.0, k))
+                    .child(avatar(&pp.player.name, pp.headshot_url.as_deref(), pp.team.as_ref(), 40.0, k))
                     .child(who);
                 row()
                     .w_full()

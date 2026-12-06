@@ -331,11 +331,90 @@ fn past_day(query: &TimelineQuery, day: &str) -> std::result::Result<(TimelinePa
     Ok((page, games))
 }
 
-fn team(abbr: &str, color: &str) -> TeamRef {
+/// The logo the server would store for a demo Team (src/lib/sources/*): ESPN's resized dark
+/// marks for the NFL and NBA (by ESPN's abbreviation), MLB's cap marks by team id, NHL's SVGs.
+pub fn logo_url(league: League, abbr: &str) -> Option<String> {
+    let espn = |l: &str, a: &str| format!("https://a.espncdn.com/combiner/i?img=/i/teamlogos/{l}/500-dark/{a}.png&w=80&h=80");
+    Some(match (league, abbr) {
+        (League::Nba, "NYK") => espn("nba", "ny"),
+        (League::Nba, a) => espn("nba", &a.to_lowercase()),
+        (League::Nfl, a) => espn("nfl", &a.to_lowercase()),
+        (League::Mlb, a) => {
+            let id = match a {
+                "NYY" => 147,
+                "BOS" => 111,
+                "LAD" => 119,
+                "SF" => 137,
+                _ => return None,
+            };
+            format!("https://www.mlbstatic.com/team-logos/team-cap-on-dark/{id}.svg")
+        }
+        (League::Nhl, a) => format!("https://assets.nhle.com/logos/nhl/svg/{a}_dark.svg"),
+        _ => return None,
+    })
+}
+
+/// The headshot the roster sync would store for a demo Player, where the Source has one (the
+/// rest show initials, as Players without a headshot do).
+pub fn headshot_url(player_id: &str) -> Option<String> {
+    let espn = |l: &str, id: u32| format!("https://a.espncdn.com/combiner/i?img=/i/headshots/{l}/players/full/{id}.png&w=128&h=93");
+    let mlb = |id: u32| {
+        format!(
+            "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/{id}/headshot/silo/current"
+        )
+    };
+    let nhl = |team: &str, id: u32| format!("https://assets.nhle.com/mugs/nhl/20252026/{team}/{id}.png");
+    Some(match player_id {
+        "pl_judge" => mlb(592450),
+        "pl_soto" => mlb(665742),
+        "pl_stanton" => mlb(519317),
+        "pl_cole" => mlb(543037),
+        "pl_devers" => mlb(646240),
+        "pl_story" => mlb(596115),
+        "pl_ohtani" => mlb(660271),
+        "pl_mahomes" => espn("nfl", 3139477),
+        "pl_kelce" => espn("nfl", 15847),
+        "pl_allen" => espn("nfl", 3918298),
+        "pl_hurts" => espn("nfl", 4040715),
+        "pl_lamb" => espn("nfl", 4241389),
+        "pl_tatum" => espn("nba", 4065648),
+        "pl_brown" => espn("nba", 3917376),
+        "pl_brunson" => espn("nba", 3934672),
+        "pl_towns" => espn("nba", 3136195),
+        "pl_matthews" => nhl("TOR", 8479318),
+        "pl_nylander" => nhl("TOR", 8477939),
+        "pl_suzuki" => nhl("MTL", 8480018),
+        "pl_caufield" => nhl("MTL", 8481540),
+        _ => return None,
+    })
+}
+
+/// Every image the demo shows (the fixture fetch in tests/image_fixtures.rs reads these): its
+/// Teams' logos (both marks), the Leagues' marks and the Players' headshots.
+pub fn image_urls() -> Vec<String> {
+    let mut out = vec![];
+    for g in games() {
+        for t in [&g.away_team, &g.home_team] {
+            if let Some(u) = &t.logo_url {
+                out.extend(crate::media::source::light_logo(u));
+                out.push(u.clone());
+            }
+        }
+    }
+    for l in [League::Mlb, League::Nba, League::Nfl, League::Nhl, League::Cfb] {
+        out.push(crate::media::source::league_logo(l).to_string());
+    }
+    out.extend(entities::player_ids().iter().filter_map(|id| headshot_url(id)));
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn team(league: League, abbr: &str, color: &str) -> TeamRef {
     TeamRef {
         id: format!("tm_{}", abbr.to_lowercase()),
         abbreviation: abbr.into(),
-        logo_url: None,
+        logo_url: logo_url(league, abbr),
         colors: Some(Colors { primary: color.into(), secondary: "#ffffff".into() }),
         rank: None,
         conference: None,
@@ -413,8 +492,8 @@ pub fn games() -> Vec<GameSummary> {
             sports_day: SPORTS_DAY.into(),
             status: "live".into(),
             starts_at: "2026-12-05T23:00:00Z".into(),
-            away_team: team(a.0, a.1),
-            home_team: team(h.0, h.1),
+            away_team: team(league, a.0, a.1),
+            home_team: team(league, h.0, h.1),
             score: Score { away: sa, home: sh },
             situation: Some(Situation { segment_label: seg.into(), detail: serde_json::from_str(sit).ok() }),
         })
@@ -460,8 +539,8 @@ fn item(
         occurred_at: iso_ago(mins),
         segment_label: seg.into(),
         score: Score { away: score.0 as f64, home: score.1 as f64 },
-        away_team: team(g.2.0, g.2.1),
-        home_team: team(g.3.0, g.3.1),
+        away_team: team(g.1, g.2.0, g.2.1),
+        home_team: team(g.1, g.3.0, g.3.1),
         description: desc.into(),
         play_type: (!play_type.is_empty()).then(|| play_type.into()),
         significance: Some(sig),

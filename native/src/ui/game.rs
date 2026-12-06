@@ -50,7 +50,7 @@ fn side(team: &TeamRef, score: f64, trailing: bool, home: bool, k: Sig) -> El {
     let mark = col()
         .gap(4.0)
         .items_center()
-        .child(el().size(28.0, 28.0).radius(7.0).fill(team_color(team)))
+        .child(super::images::team_logo_or(team, 28.0, el().size(28.0, 28.0).radius(7.0).fill(team_color(team))))
         .child(text(team.abbreviation.clone()).font(LABEL).color(k.muted));
     let mut r = row().gap(12.0).center_y().padding(4.0).radius(12.0);
     let num_el = text(num(score)).font(NUM).color(if trailing { k.fg.alpha(0.55) } else { k.fg });

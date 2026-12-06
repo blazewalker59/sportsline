@@ -269,6 +269,45 @@ native"), each with a fresh `Idempotency-Key` and retried with the same one when
 
 Without a switch, the screen says which to turn on and opens the Agents page.
 
+## Images
+
+Team logos, player headshots and League marks show wherever the web shows them: the Timeline's
+avatars, Game tiles and score lines, the League row, the Game pane's scoreboard and box score,
+Play, Player and Team pages (roster headshots, schedule opponents), Prediction cards and the
+pane, Sharp picks, Settings' Leagues and Follows, and ⌘K. The URLs are the ones the API already
+returns (`TeamRef.logoUrl`, `headshotUrl`, a Follow's `logoUrl`/`headshotUrl`); League marks
+are the web's LeagueLogo addresses.
+
+`src/media/` loads them: views ask `media::team_logo(team, size)`, `logo(url, size)`,
+`headshot(url, size)` or `league_logo(league, size)` every frame and get decoded pixels once
+they're ready, else `None`, and `ui/images.rs` draws the old fallback (team colour, initials) in
+the same box, so nothing moves when an image lands or fails. Behind that:
+
+- **Never on the UI thread.** A miss queues the URL once; 4 worker threads fetch, Rune decodes
+  (`ImageCache::load_scaled`: SVG rasterized at the size drawn, rasters downsampled), and the
+  UI is woken once per batch. A failure is remembered (60 s for transient errors, 6 h for a 404
+  or bad bytes), so nothing is refetched every frame.
+- **Where from.** Only the image hosts the web's CSP lists, over HTTPS, through the server's
+  `/logo` copy (no sign-in needed), falling back to the CDN when the copy refuses the host (403)
+  or can't be reached. Light mode asks for a Source's light-background mark first, like the web.
+- **Caches.** Decoded pixels per (URL, device-pixel size) in an LRU capped at 96 MB; bytes on
+  disk in `~/Library/Caches/Sportsline/images` (100 MB cap, least recently used out first),
+  fresh for the response's `max-age`, then revalidated with `If-None-Match` /
+  `If-Modified-Since`; a stale copy still shows offline.
+- **HiDPI.** Sizes are points; each image is decoded at `size × scale` (a headshot a little
+  larger, since the circle crops its sides).
+
+Headless tooling shows images only from `SPORTSLINE_IMAGE_CACHE` (offline, on the view's thread,
+so screenshots are deterministic). `cargo test --test image_fixtures -- --ignored` fetches the
+demo's real images once into `tests/fixtures/images/real/` (gitignored: they're the leagues',
+teams' and Sources' artwork, so the repo doesn't carry them; the tests use generated images):
+
+```sh
+SPORTSLINE_IMAGE_CACHE=tests/fixtures/images/real cargo run -- --snap out.png --scene detail --settle
+```
+
+`screenshots/images/` was made that way (`fallback-detail.png` without the cache).
+
 ## Develop
 
 ```sh
@@ -290,6 +329,7 @@ DEMO everywhere and never mixes with a signed-in session.
 | `SPORTSLINE_URL` | Server. Default `https://sportsline.dev` (release), `http://localhost:3000` (debug). Shown in the title bar. |
 | `SPORTSLINE_TOKEN` | A developer's override: use this `sl_` token, skip sign-in and the Keychain (never stored). |
 | `SPORTSLINE_LOG=1` | Log connection, frames, refetches and sign-in to stderr (tokens are redacted). |
+| `SPORTSLINE_IMAGE_CACHE` | Headless tooling only: show images from this cache directory, offline (see Images). |
 
 Debug builds (or `--features dev`) also take:
 
@@ -419,6 +459,7 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
 - `src/live.rs`: the `/live` socket: 25s ping, jittered backoff, catch-up from the cursor after
   every connect (`catch_up`), frames already caught up dropped (`fresh`).
 - `src/auth.rs`: the loopback sign-in and the Keychain (`rune::credentials`).
+- `src/media/`: logos and headshots (loader, disk cache, `/logo` routing); `src/ui/images.rs` draws them.
 - `src/api/actions.rs`: the action types and the one POST client (idempotency keys, retries,
   409/422/403 handling); `src/cashout.rs`: cash out as a state machine.
 - `src/app/`: state, actions, and the one reducer every answer goes through (`State::apply`,

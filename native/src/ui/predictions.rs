@@ -191,17 +191,17 @@ fn prediction_card(p: &Prediction, selected: bool, k: Sig) -> El {
     };
     let live = game.is_some_and(|g| g.status == "live");
     let id = p.id.clone();
+    let mut head_row = row().gap(8.0).center_y().min_w(0.0).child(led(live));
+    // A single's Game: its League's and Teams' marks, as the web's PredictionCard shows them.
+    if let (Some(g), false) = (game, p.kind == "combo") {
+        head_row = head_row
+            .child(super::images::league_logo(g.league, 14.0))
+            .child(row().gap(2.0).child(super::images::team_logo(&g.away_team, 16.0)).child(super::images::team_logo(&g.home_team, 16.0)));
+    }
     let mut c = selectable(card(k).key(format!("pred-{}", p.id)).label(p.title.clone()), selected, k)
         .focus_ring(2.0, 2.0, signal())
         .on_press(move |s: &mut State| s.select_prediction(id.clone()))
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .min_w(0.0)
-                .child(led(live))
-                .child(text(head).font(LABEL).color(if live { k.live } else { k.muted }).truncate().shrink().min_w(0.0)),
-        )
+        .child(head_row.child(text(head).font(LABEL).color(if live { k.live } else { k.muted }).truncate().shrink().min_w(0.0)))
         .child(wrapping(format!("{}{}", if p.side == "no" { "Not: " } else { "" }, p.title)).font(BODY_BOLD).color(k.fg));
     let mut side = col().gap(2.0).items_end().shrink().min_w(0.0);
     if let Some(d) = p.value.map(|v| v - p.cost) {
@@ -434,6 +434,9 @@ fn game_line(g: &GameSummary, k: Sig) -> El {
         .radius(10.0)
         .fill(k.well)
         .child(led(live))
+        .child(super::images::league_logo(g.league, 14.0))
+        .child(super::images::team_logo(&g.away_team, 16.0))
+        .child(super::images::team_logo(&g.home_team, 16.0))
         .child(
             text(format!(
                 "{} · {} {} – {} {}",

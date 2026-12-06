@@ -49,6 +49,11 @@ pub fn respond(r: EntityRead) -> EntityAnswer {
 // ---------------------------------------------------------------- People
 
 /// (id, name, team abbreviation, position)
+/// Every demo Player's id.
+pub fn player_ids() -> Vec<&'static str> {
+    PLAYERS.iter().map(|p| p.0).collect()
+}
+
 const PLAYERS: &[(&str, &str, &str, &str)] = &[
     ("pl_judge", "Aaron Judge", "NYY", "RF"),
     ("pl_soto", "Juan Soto", "NYY", "LF"),
@@ -119,7 +124,7 @@ fn team_of(abbr: &str) -> Option<(TeamRef, &'static str, League)> {
         if nba != (g.1 == League::Nba) && abbr == "BOS" {
             return None;
         }
-        let mut t = team(side.0, side.1);
+        let mut t = team(g.1, side.0, side.1);
         if g.1 == League::Nba && abbr == "BOS" {
             t.id = "tm_bos_nba".into();
         }
@@ -719,7 +724,7 @@ fn final_game(source: &str) -> R<GameDetail> {
     let me = TeamRef {
         id: page.team.id.clone(),
         abbreviation: page.team.abbreviation.clone(),
-        logo_url: None,
+        logo_url: page.team.logo_url.clone(),
         colors: page.team.colors.clone(),
         rank: None,
         conference: None,
@@ -728,7 +733,7 @@ fn final_game(source: &str) -> R<GameDetail> {
     let them = TeamRef {
         id: tg.opponent.id.clone().unwrap_or_else(|| format!("tm_x{n}")),
         abbreviation: tg.opponent.abbreviation.clone(),
-        logo_url: None,
+        logo_url: tg.opponent.logo_url.clone(),
         colors: None,
         rank: None,
         conference: None,
@@ -815,7 +820,7 @@ pub fn play(id: &str) -> R<PlayView> {
         .map(|p| {
             let team = person(&p.id).and_then(|(_, _, t, _)| team_of(t)).map(|t| t.0);
             let lines = if item.league == League::Mlb { mlb_line(&p.id, &p.role) } else { vec![] };
-            crate::api::plays::PlayPlayer { player: p.clone(), lines, headshot_url: None, team }
+            crate::api::plays::PlayPlayer { player: p.clone(), lines, headshot_url: super::headshot_url(&p.id), team }
         })
         .collect();
     Ok(PlayView { item, game: detail.game, players })
@@ -847,7 +852,7 @@ fn mlb_line(id: &str, role: &str) -> Vec<String> {
 fn profile(id: &str) -> R<Value> {
     let (_, name, abbr, pos) = person(id).ok_or_else(|| not_found("Player"))?;
     let (team, _, league) = team_of(abbr).ok_or_else(|| not_found("Player"))?;
-    Ok(json!({ "id": id, "name": name, "league": league, "position": pos, "headshotUrl": null, "team": team }))
+    Ok(json!({ "id": id, "name": name, "league": league, "position": pos, "headshotUrl": super::headshot_url(id), "team": team }))
 }
 
 fn plays_of(id: &str) -> Vec<TimelineItem> {
@@ -1022,14 +1027,14 @@ pub fn team_page(id: &str) -> R<TeamPage> {
         games_v.push(json!({
             "sourceGameId": format!("{id}-{i}"), "gameId": null, "sportsDay": day.to_string(), "startsAt": format!("{day}T23:00:00Z"),
             "status": "final", "home": i % 2 == 0,
-            "opponent": { "id": if i % 4 == 2 { Value::Null } else { Value::from(o.id.clone()) }, "name": team_name(&o.id), "abbreviation": o.abbreviation, "logoUrl": null, "rank": null },
+            "opponent": { "id": if i % 4 == 2 { Value::Null } else { Value::from(o.id.clone()) }, "name": team_name(&o.id), "abbreviation": o.abbreviation, "logoUrl": o.logo_url, "rank": null },
             "score": { "team": us, "opponent": them }, "result": if won { "W" } else { "L" }
         }));
     }
     games_v.push(json!({
         "sourceGameId": format!("{id}-live"), "gameId": game_id, "sportsDay": SPORTS_DAY, "startsAt": today.starts_at,
         "status": "live", "home": home,
-        "opponent": { "id": opp.id, "name": team_name(&opp.id), "abbreviation": opp.abbreviation, "logoUrl": null, "rank": null },
+        "opponent": { "id": opp.id, "name": team_name(&opp.id), "abbreviation": opp.abbreviation, "logoUrl": opp.logo_url, "rank": null },
         "score": { "team": mine, "opponent": theirs }, "result": null
     }));
     for i in 0..4 {
@@ -1039,12 +1044,15 @@ pub fn team_page(id: &str) -> R<TeamPage> {
         games_v.push(json!({
             "sourceGameId": format!("{id}-next{i}"), "gameId": null, "sportsDay": day.to_string(), "startsAt": format!("{day}T18:00:00Z"),
             "status": "scheduled", "home": i % 2 == 1,
-            "opponent": { "id": o.id, "name": team_name(&o.id), "abbreviation": o.abbreviation, "logoUrl": null, "rank": null },
+            "opponent": { "id": o.id, "name": team_name(&o.id), "abbreviation": o.abbreviation, "logoUrl": o.logo_url, "rank": null },
             "score": { "team": 0, "opponent": 0 }, "result": null
         }));
     }
-    let roster: Vec<Value> =
-        PLAYERS.iter().filter(|p| p.2 == abbr).map(|p| json!({ "id": p.0, "name": p.1, "position": p.3, "headshotUrl": null })).collect();
+    let roster: Vec<Value> = PLAYERS
+        .iter()
+        .filter(|p| p.2 == abbr)
+        .map(|p| json!({ "id": p.0, "name": p.1, "position": p.3, "headshotUrl": super::headshot_url(p.0) }))
+        .collect();
     let city = team_name(&t.id).split(' ').next_back().unwrap_or_default().to_string();
     let preds: Vec<crate::api::accounts::Prediction> = predictions()
         .map(|(p, _)| p.predictions)
@@ -1055,7 +1063,7 @@ pub fn team_page(id: &str) -> R<TeamPage> {
     let wins = games_v.iter().filter(|g| g["result"] == "W").count();
     let losses = games_v.iter().filter(|g| g["result"] == "L").count();
     let mut page: TeamPage = decode(json!({
-        "team": { "id": t.id, "name": team_name(&t.id), "abbreviation": t.abbreviation, "logoUrl": null, "league": league,
+        "team": { "id": t.id, "name": team_name(&t.id), "abbreviation": t.abbreviation, "logoUrl": t.logo_url, "league": league,
                   "colors": t.colors, "rank": null, "conference": null, "record": format!("{wins}–{losses}") },
         "games": games_v, "roster": roster, "scheduleError": false, "predictions": []
     }))?;

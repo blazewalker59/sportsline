@@ -710,5 +710,7 @@ pub fn run() {
     crate::prefs::enable(); // this Mac's preferences, one file for every screen
     let app = build();
     backend::install(app.handle());
+    // Logos and headshots: worker threads and the disk cache (headless: the fixture cache only).
+    crate::media::start(&Config::from_env().base);
     app.run();
 }

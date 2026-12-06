@@ -8,7 +8,6 @@
 //! `COMMANDS` (app/timeline.rs); buttons run commands by id, with a trailing slot for the
 //! keymap's keycap hint.
 
-use rune::tok::TextStyle;
 use rune::{Color, El, Spring, Transition, col, el, row, text};
 
 use super::format::*;
@@ -212,7 +211,7 @@ fn scope_rows(s: &State, k: Sig) -> El {
     col().gap(8.0).min_w(0.0).child(if has_tabs { chips.scroll_x() } else { el() }).child(row_.scroll_x())
 }
 
-/// A Scope chip: a tab, or a League with its colour.
+/// A Scope chip: a tab, or a League with its mark (its colour until the mark loads).
 fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> El {
     let key = scope.replace(':', "-");
     let mut r = row()
@@ -231,7 +230,7 @@ fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> E
         .border(1.0, if on { k.fg } else { k.border })
         .motion(Spring::new(0.25, 0.1));
     if let Some(l) = league {
-        r = r.child(el().size(10.0, 10.0).radius(2.0).fill(league_color(l)));
+        r = r.child(super::images::league_logo(l, 16.0));
     }
     let scope = scope.to_string();
     ring(
@@ -384,7 +383,7 @@ fn scoreboard(s: &State, games: &[&GameSummary], ix: &StakeIndex, grid: bool, k:
             row()
                 .gap(6.0)
                 .center_y()
-                .child(el().size(9.0, 9.0).radius(2.0).fill(team_color(team)))
+                .child(super::images::team_logo(team, 16.0))
                 .child(text(team.abbreviation.clone()).font(LABEL).color(if lead { k.fg } else { k.muted }).w(34.0))
                 .child(text(num(sc)).font(NUM_SM).color(if lead { k.fg } else { k.muted }))
         };
@@ -828,13 +827,8 @@ fn cluster(s: &State, it: &TimelineItem, ix: &StakeIndex, k: Sig) -> El {
         Some(Side::Away) => Some(&it.away_team),
         None => None,
     };
-    let (abbr, fill) = team.map_or((it.league.label().to_string(), league_color(it.league)), |t| (t.abbreviation.clone(), team_color(t)));
-    let avatar = el()
-        .size(32.0, 32.0)
-        .center()
-        .radius(16.0)
-        .fill(fill)
-        .child(text(abbr.clone()).font(TextStyle::new(10.0, 800.0)).color(Color::WHITE));
+    let abbr = team.map_or_else(|| it.league.label().to_string(), |t| t.abbreviation.clone());
+    let avatar = super::images::team_avatar(team, it.league, 32.0, k);
     let fresh = s.tl.live_ids.iter().rev().take(50).any(|id| id == &it.id);
     let mut label = row()
         .px(4.0)
@@ -924,7 +918,7 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
                 .gap(8.0)
                 .center_y()
                 .border_sides([1.0, 0.0, 0.0, 0.0], ink.alpha(0.15))
-                .child(el().size(9.0, 9.0).radius(2.0).fill(team_color(&it.away_team)))
+                .child(super::images::team_logo_on(&it.away_team, 14.0, crate::media::dark() == overturn))
                 .child(
                     text(format!(
                         "{} {} – {} {}",
@@ -936,7 +930,7 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
                     .font(LABEL)
                     .color(ink),
                 )
-                .child(el().size(9.0, 9.0).radius(2.0).fill(team_color(&it.home_team))),
+                .child(super::images::team_logo_on(&it.home_team, 14.0, crate::media::dark() == overturn)),
         )
     } else {
         let team = if it.side == Some(Side::Home) { &it.home_team } else { &it.away_team };

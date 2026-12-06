@@ -89,7 +89,7 @@ async function route(
   }
 
   if (url.pathname === LOGO_PATH && request.method === 'GET') {
-    return serveLogo(url)
+    return serveLogo(url, request)
   }
 
   if (url.pathname === CSP_REPORT_PATH) return receiveCspReport(request)

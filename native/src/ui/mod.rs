@@ -10,6 +10,7 @@ mod alerts;
 mod fantasy;
 pub mod fantasy_extras;
 pub mod format;
+pub mod images;
 pub mod keys;
 pub mod matchup;
 mod predictions;
@@ -71,6 +72,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // focus; controls with their own corner radius or offset still set theirs.
     cx.focus_ring(2.0, 2.0, signal());
     keys::begin_frame(s);
+    crate::media::begin_frame(cx.env().scale, dark);
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
         let mut root = col().key("root").w_full().h_full().fill(ui.k.bg).child(drag_band(ui)).child(sign_in::view(s, ui));
         // Check for Updates… works before signing in too.

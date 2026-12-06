@@ -3,10 +3,9 @@
 //! Light or Graphite, as the web's, or the Mac's own), Keyboard (shortcut hints) and Updates
 //! (this copy's version and channel, automatic checks).
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 
 use super::actions::{chip_key_owned, follow_pill, pill_keyed};
-use super::format::*;
 use super::record::segmented;
 use super::theme::*;
 use super::{Ui, list_column, page};
@@ -68,7 +67,7 @@ fn leagues(s: &State, mut list: El, k: Sig) -> El {
             .py(8.0)
             .center_y()
             .border_sides([0.0, 0.0, if i + 1 < n { 1.0 } else { 0.0 }, 0.0], k.border)
-            .child(el().size(10.0, 10.0).radius(2.0).fill(league_color(l)))
+            .child(super::images::league_logo(l, 20.0))
             .child(name);
         if i > 0 {
             r = r.child(
@@ -110,6 +109,7 @@ fn leagues(s: &State, mut list: El, k: Sig) -> El {
                 .w_full()
                 .gap(8.0)
                 .center_y()
+                .child(super::images::follow_mark(f, 24.0, k))
                 .child(text(f.label.clone()).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0))
                 .child(text(f.detail.clone().unwrap_or_default()).font(LABEL_LIGHT).color(k.muted))
                 .child(follow_pill(s, kind, &target, "", f.league, k)),
@@ -135,7 +135,7 @@ fn college_card(s: &State, k: Sig) -> El {
                     .w_full()
                     .gap(8.0)
                     .center_y()
-                    .child(el().size(8.0, 8.0).radius(2.0).fill(league_color(f.league)))
+                    .child(super::images::follow_mark(f, 20.0, k))
                     .child(text(format!("{} · {}", f.label, f.league.label())).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0))
                     .child(follow_pill(s, kind, &target, "", f.league, k)),
             );
@@ -196,7 +196,7 @@ fn college_card(s: &State, k: Sig) -> El {
                 .py(6.0)
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
-                .child(el().size(8.0, 8.0).radius(2.0).fill(league_color(t.league)))
+                .child(super::images::follow_mark(t, 20.0, k))
                 .child(text(t.label.clone()).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0))
                 .child(
                     text(format!("{}{}", t.league.label(), t.detail.as_deref().map(|d| format!(" · {d}")).unwrap_or_default()))
