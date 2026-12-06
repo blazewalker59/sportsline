@@ -423,7 +423,15 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       const native = await api(
         `/api/v1/timeline?sportsDay=${DAY}&scope=${scope}&includeRoutine=true`,
       )
-      expect(native.body, scope).toEqual(web.result)
+      // Only /api/v1 carries each item's Reactions.
+      const page = native.body as { items: Array<{ reactions?: unknown }> }
+      expect(
+        {
+          ...page,
+          items: page.items.map(({ reactions: _reactions, ...item }) => item),
+        },
+        scope,
+      ).toEqual(web.result)
     }
   })
 

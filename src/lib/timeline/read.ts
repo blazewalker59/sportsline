@@ -63,11 +63,15 @@ export type TimelinePage = z.output<typeof timelinePageSchema>
 
 /**
  * One page of a Sports Day's Timeline for a Scope (or, deprecated, these
- * Follows), newest first.
+ * Follows), newest first. `withReactions` puts each item's tally on it, for
+ * `/api/v1` clients; the web leaves it off, since it reads a whole Sports
+ * Day's tallies at once (and polls them) through `getReactions`, so tallies
+ * on the page would cost a query per 80 items that nothing reads.
  */
 export async function readTimeline(
   { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
   data: z.output<typeof timelineInput>,
+  { withReactions = false }: { withReactions?: boolean } = {},
 ): Promise<TimelinePage> {
   const sportsDay = data.sportsDay ?? sportsDayOf(new Date())
   const scope = data.scope ? parseTimelineScope(data.scope) : undefined
@@ -104,12 +108,13 @@ export async function readTimeline(
     .limit(PAGE_SIZE + 1)
 
   const page = rows.slice(0, PAGE_SIZE)
-  return withItemsReactions(db, viewer.id, {
+  const result: TimelinePage = {
     ...read,
     items: page.map(toItem),
     nextBefore:
       rows.length > PAGE_SIZE ? (page.at(-1)?.item.occurredAt ?? null) : null,
-  })
+  }
+  return withReactions ? withItemsReactions(db, viewer.id, result) : result
 }
 
 /** Items with their Teams (colors, and their Game's ranks): add a where. */

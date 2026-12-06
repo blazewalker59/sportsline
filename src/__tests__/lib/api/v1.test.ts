@@ -354,7 +354,14 @@ describe.skipIf(!isBun)('/api/v1', () => {
         ),
         env,
       )
-      expect(await native.json()).toEqual(web.result)
+      // The same page; only /api/v1 carries each item's Reactions (the
+      // web reads a Sports Day's tallies once, through getReactions).
+      const page = timelinePageSchema.parse(await native.json())
+      expect(page.items.every((i) => i.reactions)).toBe(true)
+      expect({
+        ...page,
+        items: page.items.map(({ reactions: _reactions, ...item }) => item),
+      }).toEqual(web.result)
     })
 
     it('lists a day’s Games and opens one', async () => {
