@@ -19,6 +19,16 @@ export type Conference = (typeof CONFERENCES)[number]
 /** Anything with a place on the League row: the Leagues. */
 export type RowItem = League
 
+/** Each League's short name, as the League row and its logos label it. */
+export const LEAGUE_LABELS: Record<League, string> = {
+  mlb: 'MLB',
+  nba: 'NBA',
+  nfl: 'NFL',
+  cfb: 'CFB',
+  cbb: 'CBB',
+  nhl: 'NHL',
+}
+
 /** The default row: every League, in the app's order. */
 export const ROW_ITEMS: ReadonlyArray<RowItem> = [...LEAGUES]
 

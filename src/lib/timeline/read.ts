@@ -7,6 +7,7 @@
 import { aliasedTable, and, desc, eq, lt } from 'drizzle-orm'
 import { z } from 'zod'
 import { coverageWhere } from './coverage'
+import { resolveScope } from './scopes'
 import type { timelinePageSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
 import type { GameSummary, TeamRef } from '@/lib/model/timeline'
@@ -14,35 +15,72 @@ import type { League } from '@/lib/model/types'
 import { teamColors } from '@/lib/brand/teamColors'
 import { games, teams, timelineItems } from '@/lib/db/schema'
 import { sportsDayOf } from '@/lib/model/sportsDay'
-import { followsFromParam } from '@/lib/model/timeline'
+import { followsFromParam, followsToParam } from '@/lib/model/timeline'
+import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 
 const PAGE_SIZE = 100
 export const SPORTS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
-export const timelineInput = z.object({
-  sportsDay: SPORTS_DAY.optional(),
-  follows: z.string().max(20_000),
-  includeRoutine: z.boolean().optional(),
-  /** Cursor: load items strictly older than this occurredAt. */
-  before: z.string().optional(),
-})
+export const timelineInput = z
+  .object({
+    sportsDay: SPORTS_DAY.optional(),
+    /**
+     * A Scope, turned into Follows here from what's known of the Viewer:
+     * `all`, `following`, `predictions`, `fantasy`, `league:<league>` or
+     * `game:<gameId>` (src/lib/timeline/scopes.ts).
+     */
+    scope: z
+      .string()
+      .max(220)
+      .refine((s) => parseTimelineScope(s) !== undefined, 'Unknown scope')
+      .optional(),
+    /** Deprecated: Follows built by the client (`league:nfl,team:tm_x`). */
+    follows: z.string().max(20_000).optional(),
+    includeRoutine: z.boolean().optional(),
+    /** Cursor: load items strictly older than this occurredAt. */
+    before: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if ((data.scope === undefined) === (data.follows === undefined))
+      ctx.addIssue({
+        code: 'custom',
+        path: [data.scope === undefined ? 'scope' : 'follows'],
+        message:
+          data.scope === undefined
+            ? 'Send scope (or the deprecated follows)'
+            : 'Send scope or follows, not both',
+      })
+  })
 
 export const gamesInput = z.object({ sportsDay: SPORTS_DAY.optional() })
 
 export type TimelinePage = z.output<typeof timelinePageSchema>
 
-/** One page of a Sports Day's Timeline for these Follows, newest first. */
+/**
+ * One page of a Sports Day's Timeline for a Scope (or, deprecated, these
+ * Follows), newest first.
+ */
 export async function readTimeline(
   { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
   data: z.output<typeof timelineInput>,
 ): Promise<TimelinePage> {
   const sportsDay = data.sportsDay ?? sportsDayOf(new Date())
-  const covered = coverageWhere(followsFromParam(data.follows), {
+  const scope = data.scope ? parseTimelineScope(data.scope) : undefined
+  const { follows, setup } = scope
+    ? await resolveScope({ db, viewer }, scope)
+    : { follows: followsFromParam(data.follows), setup: null }
+  const read = {
+    sportsDay,
+    follows: followsToParam(follows),
+    scope: scope ? timelineScopeParam(scope) : null,
+    setup,
+  }
+  const covered = coverageWhere(follows, {
     includeRoutine: data.includeRoutine,
     viewerId: viewer.id,
   })
-  if (!covered) return { sportsDay, items: [], nextBefore: null }
+  if (!covered) return { ...read, items: [], nextBefore: null }
 
   const t = timelineItems
   const away = aliasedTable(teams, 'away')
@@ -86,7 +124,7 @@ export async function readTimeline(
 
   const page = rows.slice(0, PAGE_SIZE)
   return {
-    sportsDay,
+    ...read,
     items: page.map((r) =>
       toTimelineItem(
         r.item,

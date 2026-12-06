@@ -4,10 +4,12 @@
  */
 
 import { DEFAULT_FOLLOWS } from './timeline'
-import { isRowItem } from './leagues'
+import { isRowItem, visibleLeagues } from './leagues'
 import { isCollege } from './types'
-import type { Follow } from './timeline'
-import type { RowItem } from './leagues'
+import type { scopeSetupSchema } from '@/lib/api/schemas'
+import type { z } from 'zod'
+import type { Follow, ViewerFollow } from './timeline'
+import type { LeagueSettings, RowItem } from './leagues'
 import type { League } from './types'
 
 /**
@@ -84,6 +86,215 @@ export function scopeFollows(
   }
 }
 
+// ─── What a Scope covers, from what the Viewer has ─────────────────────────
+// One rule for the web (useTimelineScope, from what it has loaded) and the
+// server (src/lib/timeline/scopes.ts, from D1): the same inputs give the
+// same Follows (docs/adr/0013, "Scopes on the server").
+
+/**
+ * What a Scope still needs before it has anything to show: Follows, a
+ * Kalshi connection, a Fantasy connection, or (connected) a Matchup.
+ */
+export type ScopeSetup = z.output<typeof scopeSetupSchema>
+
+/** An open Prediction, as far as its Scope cares: its Legs' Games. */
+export interface PredictionGames {
+  legs: ReadonlyArray<{ game: { id: string; league: League } | null }>
+}
+
+/** A Fantasy league, as far as its Scope cares: its Matchup's Lineups. */
+export interface FantasyStarters {
+  enabled: boolean
+  matchup: {
+    mine: { lineup: ReadonlyArray<Starter> }
+    opponent: { lineup: ReadonlyArray<Starter> } | null
+  } | null
+}
+interface Starter {
+  starter: boolean
+  playerId?: string | null
+}
+
+/** The Games the Viewer's open Predictions depend on, each once. */
+export function predictionGamesOf(
+  open: ReadonlyArray<PredictionGames>,
+): Array<string> {
+  return [
+    ...new Set(
+      open.flatMap((p) => p.legs.flatMap((l) => (l.game ? [l.game.id] : []))),
+    ),
+  ]
+}
+
+/** The leagues a Fantasy Scope reads: on, and with a Matchup. */
+export function matchupLeagues<T extends FantasyStarters>(
+  leagues: ReadonlyArray<T>,
+): Array<T> {
+  return leagues.filter((l) => l.enabled && l.matchup)
+}
+
+/** The Players starting on either side of those Matchups, each once. */
+export function fantasyStartersOf(
+  leagues: ReadonlyArray<FantasyStarters>,
+): Array<string> {
+  return [
+    ...new Set(
+      matchupLeagues(leagues).flatMap((l) =>
+        [...l.matchup!.mine.lineup, ...(l.matchup!.opponent?.lineup ?? [])]
+          .filter((p) => p.starter && p.playerId)
+          .map((p) => p.playerId!),
+      ),
+    ),
+  ]
+}
+
+/**
+ * The college Games and Teams the Viewer opted into (CONTEXT.md,
+ * "Opt-in"): an open Prediction's Games, and their followed Teams.
+ */
+export function optInsOf(
+  open: ReadonlyArray<PredictionGames>,
+  followed: ReadonlyArray<{ follow: ViewerFollow; league: League }>,
+): Array<OptIn> {
+  const out = new Map<string, OptIn>()
+  for (const p of open)
+    for (const leg of p.legs)
+      if (leg.game && isCollege(leg.game.league))
+        out.set(leg.game.id, {
+          league: leg.game.league,
+          follow: { kind: 'game', gameId: leg.game.id },
+        })
+  for (const f of followed)
+    if (f.follow.kind === 'team' && isCollege(f.league))
+      out.set(f.follow.teamId, { league: f.league, follow: f.follow })
+  return [...out.values()]
+}
+
+/** Everything a Scope's Follows are made from. */
+export interface ScopeBasis {
+  /** The Viewer's Follows, each with its League. */
+  followed: ReadonlyArray<{ follow: ViewerFollow; league: League }>
+  /** Their League row: All covers the visible Leagues. */
+  leagues: LeagueSettings
+  /** Their open Predictions. */
+  openPredictions: ReadonlyArray<PredictionGames>
+  /** Their Fantasy leagues. */
+  fantasyLeagues: ReadonlyArray<FantasyStarters>
+  kalshiLinked: boolean
+  fantasyLinked: boolean
+}
+
+/**
+ * A Timeline's Scope as the API names it: a Scope, with a League as
+ * `league:<league>`, or one Game (`game:<gameId>`).
+ */
+export type TimelineScope = Scope | `game:${string}`
+
+/** `all`, `following`, `predictions`, `fantasy`, `league:nfl`, `game:gm_…`. */
+export function parseTimelineScope(value: unknown): TimelineScope | undefined {
+  if (typeof value !== 'string') return undefined
+  if (value.startsWith('league:')) {
+    const league = value.slice('league:'.length)
+    return isRowItem(league) ? league : undefined
+  }
+  if (/^game:gm_\w+$/.test(value)) return value as `game:${string}`
+  return value === 'all' ||
+    value === 'following' ||
+    value === 'predictions' ||
+    value === 'fantasy'
+    ? value
+    : undefined
+}
+
+/** A Scope as the API's `scope=` parameter names it. */
+export function timelineScopeParam(scope: TimelineScope): string {
+  return isRowItem(scope) ? `league:${scope}` : scope
+}
+
+/**
+ * What a Scope still needs before it has anything to show, when
+ * everything about the Viewer is known (the web's hook also waits on what
+ * is still loading).
+ */
+export function scopeSetup(
+  scope: TimelineScope,
+  basis: Pick<ScopeBasis, 'followed' | 'kalshiLinked' | 'fantasyLinked'> & {
+    fantasyLeagues: ReadonlyArray<FantasyStarters>
+  },
+): ScopeSetup | null {
+  if (scope === 'following' && basis.followed.length === 0) return 'following'
+  if (scope === 'predictions' && !basis.kalshiLinked) return 'predictions'
+  if (scope === 'fantasy' && !basis.fantasyLinked) return 'fantasy'
+  if (scope === 'fantasy' && matchupLeagues(basis.fantasyLeagues).length === 0)
+    return 'fantasy-matchups'
+  return null
+}
+
+/**
+ * What a Scope covers for this Viewer: its Follows, or what it still
+ * needs (and no Follows) when there's nothing behind it yet.
+ */
+export function coverScope(
+  scope: TimelineScope,
+  basis: ScopeBasis,
+): { follows: ReadonlyArray<Follow>; setup: ScopeSetup | null } {
+  const setup = scopeSetup(scope, basis)
+  if (setup) return { follows: [], setup }
+  if (scope.startsWith('game:'))
+    return {
+      follows: [{ kind: 'game', gameId: scope.slice('game:'.length) }],
+      setup: null,
+    }
+  return {
+    follows: scopeFollows(
+      scope as Scope,
+      basis.followed.map((f) => f.follow),
+      visibleLeagues(basis.leagues),
+      predictionGamesOf(basis.openPredictions),
+      fantasyStartersOf(basis.fantasyLeagues),
+      optInsOf(basis.openPredictions, basis.followed),
+    ),
+    setup: null,
+  }
+}
+
+/**
+ * What a Scope's Follows depend on, as a string: the web's cache key for a
+ * Scope's Timeline, so a page is read again when (only when) something
+ * behind it changes. The inputs coverScope reads for that Scope, not the
+ * Follows it makes from them.
+ */
+export function scopeBasisKey(
+  scope: Scope,
+  inputs: {
+    viewerFollows: ReadonlyArray<Follow>
+    leagues: ReadonlyArray<League>
+    predictionGames: ReadonlyArray<string>
+    fantasyPlayers: ReadonlyArray<string>
+    optIns: ReadonlyArray<OptIn>
+  },
+): string {
+  const optIns = inputs.optIns.map((o) => [o.league, o.follow])
+  switch (scope) {
+    case 'all':
+      return JSON.stringify([inputs.leagues, optIns])
+    case 'following':
+      return JSON.stringify(
+        inputs.viewerFollows.length > 0
+          ? [inputs.viewerFollows]
+          : [inputs.leagues, optIns],
+      )
+    case 'predictions':
+      return JSON.stringify(inputs.predictionGames)
+    case 'fantasy':
+      return JSON.stringify(inputs.fantasyPlayers)
+    default:
+      return isCollege(scope)
+        ? JSON.stringify(optIns.filter(([league]) => league === scope))
+        : ''
+  }
+}
+
 /**
  * The four tabs of the main navigation, each a way into the Timeline
  * (CONTEXT.md, "Scope"), in the order the nav shows them. All stands for
@@ -97,6 +308,14 @@ export const SCOPE_TABS: ReadonlyArray<ScopeTab> = [
   'predictions',
   'fantasy',
 ]
+
+/** Each tab's label, as the nav shows it. */
+export const SCOPE_TAB_LABELS: Record<ScopeTab, string> = {
+  following: 'Following',
+  all: 'All',
+  predictions: 'Predictions',
+  fantasy: 'Fantasy',
+}
 
 /** The tab a Scope sits under: All for any League-shaped Scope. */
 export function scopeTab(scope: Scope): ScopeTab {
@@ -113,7 +332,7 @@ export function scopeTab(scope: Scope): ScopeTab {
  * behind it yet (no Follows, no Kalshi, no Fantasy) is still that Scope:
  * the Timeline offers to set it up rather than quietly showing another.
  */
-export function resolveScope({
+export function chooseScope({
   requested,
   stored,
   viewerFollows,

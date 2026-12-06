@@ -13,15 +13,22 @@ import {
   readStoredScope,
   storeScope,
 } from './timelineScope'
-import type { OptIn, Scope } from '@/lib/model/scope'
-import { isCollege } from '@/lib/model/types'
+import type { Scope, ScopeSetup } from '@/lib/model/scope'
+import type { TimelineSource } from '@/lib/timeline/queries'
 import { useDeviceValue } from '@/lib/useDeviceValue'
 import { useFantasy, useFantasyConnected } from '@/lib/fantasy/useFantasy'
 import {
   useKalshiConnection,
   usePredictions,
 } from '@/lib/kalshi/usePredictions'
-import { resolveScope, scopeFollows } from '@/lib/model/scope'
+import {
+  chooseScope,
+  fantasyStartersOf,
+  matchupLeagues,
+  optInsOf,
+  predictionGamesOf,
+  scopeBasisKey,
+} from '@/lib/model/scope'
 import {
   DEFAULT_LEAGUE_SETTINGS,
   visibleLeagues,
@@ -29,12 +36,7 @@ import {
 } from '@/lib/model/leagues'
 import { useViewer } from '@/lib/viewer/useViewer'
 
-/**
- * What a Scope still needs before it has anything to show: Follows, a
- * Kalshi connection, a Fantasy connection, or (connected) a Matchup.
- */
-export type ScopeSetup =
-  'following' | 'predictions' | 'fantasy' | 'fantasy-matchups'
+export type { ScopeSetup } from '@/lib/model/scope'
 
 export function useTimelineScope({
   requestedScope,
@@ -59,13 +61,7 @@ export function useTimelineScope({
     [predictionList.data],
   )
   const predictionGames = useMemo(
-    () => [
-      ...new Set(
-        openPredictions.flatMap((p) =>
-          p.legs.flatMap((l) => (l.game ? [l.game.id] : [])),
-        ),
-      ),
-    ],
+    () => predictionGamesOf(openPredictions),
     [openPredictions],
   )
   // Fantasy (CONTEXT.md, "Matchup"): enabled leagues' Matchups, and the
@@ -73,19 +69,11 @@ export function useTimelineScope({
   const fantasyConnection = useFantasyConnected()
   const fantasy = useFantasy()
   const fantasyLeagues = useMemo(
-    () => (fantasy.data ?? []).filter((l) => l.enabled && l.matchup),
+    () => matchupLeagues(fantasy.data ?? []),
     [fantasy.data],
   )
   const fantasyPlayers = useMemo(
-    () => [
-      ...new Set(
-        fantasyLeagues.flatMap((l) =>
-          [...l.matchup!.mine.lineup, ...(l.matchup!.opponent?.lineup ?? [])]
-            .filter((p) => p.starter && p.playerId)
-            .map((p) => p.playerId!),
-        ),
-      ),
-    ],
+    () => fantasyStartersOf(fantasyLeagues),
     [fantasyLeagues],
   )
   const selectedMatchup = matchupId
@@ -101,7 +89,7 @@ export function useTimelineScope({
   useEffect(() => {
     if (requestedScope) storeScope(requestedScope)
   }, [requestedScope])
-  const scope: Scope = resolveScope({
+  const scope: Scope = chooseScope({
     requested: requestedScope,
     stored: storedScope,
     viewerFollows,
@@ -133,38 +121,34 @@ export function useTimelineScope({
   // The college Games and Teams the Viewer opted into (CONTEXT.md,
   // "Opt-in"): an open Prediction's Games, and their followed Teams. All
   // and a college League's Scope cover only these of college's Games.
-  const optIns = useMemo((): Array<OptIn> => {
-    const out = new Map<string, OptIn>()
-    for (const p of openPredictions)
-      for (const leg of p.legs)
-        if (leg.game && isCollege(leg.game.league))
-          out.set(leg.game.id, {
-            league: leg.game.league,
-            follow: { kind: 'game', gameId: leg.game.id },
-          })
-    for (const f of followed ?? [])
-      if (f.follow.kind === 'team' && isCollege(f.league))
-        out.set(f.follow.teamId, { league: f.league, follow: f.follow })
-    return [...out.values()]
-  }, [openPredictions, followed])
-  const follows = useMemo(
-    () =>
-      // Nothing to read until the Scope is set up (Following would
-      // otherwise borrow All's Follows).
+  const optIns = useMemo(
+    () => optInsOf(openPredictions, followed ?? []),
+    [openPredictions, followed],
+  )
+  // What the feed reads: nothing until the Scope is set up (Following
+  // would otherwise borrow All's Follows); one selected Prediction's or
+  // Matchup's own Follows; otherwise the Scope itself, which the server
+  // turns into Follows from what it knows of the Viewer (coverScope). Its
+  // cache key is what those Follows depend on, so the page is read again
+  // when one of them changes here (a Follow, a Prediction, a Starter).
+  const source = useMemo(
+    (): TimelineSource =>
       setup
-        ? []
+        ? { follows: [] }
         : selectedPrediction
-          ? predictionFollows(selectedPrediction)
+          ? { follows: predictionFollows(selectedPrediction) }
           : selectedMatchup
-            ? matchupFollows(selectedMatchup)
-            : scopeFollows(
+            ? { follows: matchupFollows(selectedMatchup) }
+            : {
                 scope,
-                viewerFollows,
-                leagues,
-                predictionGames,
-                fantasyPlayers,
-                optIns,
-              ),
+                basis: scopeBasisKey(scope, {
+                  viewerFollows,
+                  leagues,
+                  predictionGames,
+                  fantasyPlayers,
+                  optIns,
+                }),
+              },
     [
       setup,
       selectedPrediction,
@@ -225,7 +209,7 @@ export function useTimelineScope({
     fantasyLoading:
       fantasyConnection.pending ||
       (fantasyConnection.connected && fantasy.isPending),
-    follows,
+    source,
     viewerFollows,
     rowItems,
     leagues,

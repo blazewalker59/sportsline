@@ -45,7 +45,7 @@ JSON, `cache-control: no-store`. Answers may gain fields within v1: ignore field
 Errors are always:
 
 ```json
-{ "error": { "code": "bad_request", "message": "follows: Invalid input: expected string, received undefined" } }
+{ "error": { "code": "bad_request", "message": "scope: Send scope (or the deprecated follows)" } }
 ```
 
 | Status | `code` |
@@ -75,16 +75,36 @@ Who the Viewer is, their Follows, Read Marker and League order. Schema: `me.resp
 
 ### `GET /api/v1/timeline`
 
-One page (up to 100 items, newest first) of a Sports Day's Timeline. Schema: `timeline.response.json`.
+One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope. Schema: `timeline.response.json`.
 
 | Query | |
 | --- | --- |
-| `follows` | **Required** (may be empty, which returns nothing). Comma-separated Follows: `league:nfl`, `team:tm_…`, `player:pl_…`, `game:gm_…`. |
+| `scope` | **Required** (or the deprecated `follows`, not both). `all`, `following`, `predictions`, `fantasy`, `league:<league>` (`league:nfl`) or `game:<gameId>`. The server turns it into Follows from what it knows of the Viewer, exactly as the web app's Timeline does: Following is their Follows; All is every visible League in their order, with college (`cfb`, `cbb`) only as the Games and Teams they opted into (an open Prediction's Game, a followed Team); a college League likewise; Predictions is the Games their open Predictions depend on; Fantasy the Players starting on either side of their Matchups. |
+| `follows` | **Deprecated** (use `scope`; kept working until the native app has moved). Comma-separated Follows: `league:nfl`, `team:tm_…`, `player:pl_…`, `game:gm_…`. Empty returns nothing. |
 | `includeRoutine` | `true`/`1` to include Routine Plays for League and Game Follows (the web app always does; Highlights is a client filter). Team and Player Follows always include them. |
 | `sportsDay` | `YYYY-MM-DD`; default today's. |
 | `before` | Cursor: the previous page's `nextBefore`. |
 
-Build `follows` from `/me` the way the web app builds a Scope: Following is the Viewer's Follows; All is `league:<l>` for each League in `leagues.order` that isn't hidden and isn't college (`cfb`, `cbb`; college Games come in only as `game:` Follows); a single League is `league:<l>`. `nextBefore` is null on the last page.
+`nextBefore` is null on the last page. Each page also says how it was read:
+
+- `follows`: the Follows the Scope resolved to (`league:nfl,team:tm_x,game:gm_y`, and `fantasy:pl_a|pl_b` for Fantasy). Keep a `/live` upsert in this Timeline when these cover it (the rules in CONTEXT.md, "Follow": a Team covers its Games' items, a Player the Plays naming them, a League or Game every item but Routine Plays unless asked for).
+- `scope`: the Scope asked for, or null for `follows=`.
+- `setup`: what the Scope needs before it shows anything, with no items until then: `following` (no Follows yet), `predictions` (no Kalshi link), `fantasy` (no ESPN or Sleeper link), `fantasy-matchups` (linked, no Matchup this week). Null otherwise. Say so and point the Viewer to the web app, as the web's Timeline does.
+
+### `GET /api/v1/timeline/scopes`
+
+The Viewer's Timeline tabs, as the web's navigation shows them. Schema: `timeline-scopes.response.json`.
+
+```json
+{ "default": "following",
+  "tabs": [ { "tab": "following", "scope": "following", "label": "Following", "setup": null },
+            { "tab": "all", "scope": "all", "label": "All", "setup": null },
+            { "tab": "predictions", "scope": "predictions", "label": "Predictions", "setup": "predictions" },
+            { "tab": "fantasy", "scope": "fantasy", "label": "Fantasy", "setup": null } ],
+  "leagues": [ { "scope": "league:nfl", "league": "nfl", "label": "NFL" }, … ] }
+```
+
+`default` is where the Timeline opens (Following for a Viewer who follows anything). `tabs` are always the four, in the nav's order; `setup` as on `/timeline`. `leagues` is the League row under All: the Viewer's order, hidden Leagues left out. Each `scope` is what `/timeline?scope=` takes.
 
 ### `GET /api/v1/games`
 
@@ -214,7 +234,7 @@ wss://sportsline.dev/live?follows=league:nfl,team:tm_x&routine=1
 wss://sportsline.dev/live?game=gm_x
 ```
 
-- **Query**: `follows` as on `/timeline`; `routine=1` to get Routine Plays for League and Game Follows; or `game=<gameId>` for one Game.
+- **Query**: `follows` in the Follows form (`league:nfl,team:tm_x`, as a `/timeline` page's `follows` says); `routine=1` to get Routine Plays for League and Game Follows; or `game=<gameId>` for one Game. The web app opens one socket for every League (`follows=league:mlb,league:nba,…&routine=1`) and keeps in each Timeline the upserts its page's `follows` cover.
 - **Frames** (server → client): each text frame is a JSON array of events (schema: `live.frame.json`):
   - `{"type":"upsert","item":TimelineItem}`: a new Play or Milestone, or a Revision of one (same `id`; replace it in place). An Overturn arrives as a new `kind:"overturn"` item plus an upsert of the original with `status:"overturned"`.
   - `{"type":"remove","id":…,"gameId":…}`: a Removal; drop it.
@@ -245,8 +265,9 @@ Then (the token above is `read` only; set `scopes` to `["read","account","trade"
 ```sh
 AUTH="Authorization: Bearer $TOKEN"
 curl -H "$AUTH" localhost:3000/api/v1/me
-curl -H "$AUTH" "localhost:3000/api/v1/timeline?follows=league:nfl,league:nba,league:nhl,league:mlb&includeRoutine=true"
-curl -H "$AUTH" "localhost:3000/api/v1/timeline?follows=league:nfl&includeRoutine=true&before=2026-12-05T22:34:32.900Z"
+curl -H "$AUTH" localhost:3000/api/v1/timeline/scopes
+curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=all&includeRoutine=true"
+curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=league:nfl&includeRoutine=true&before=2026-12-05T22:34:32.900Z"
 curl -H "$AUTH" localhost:3000/api/v1/games
 curl -H "$AUTH" localhost:3000/api/v1/games/gm_…
 curl -H "$AUTH" localhost:3000/api/v1/predictions

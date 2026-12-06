@@ -689,7 +689,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       const missing = await serveApiV1(get('/api/v1/timeline', bearer()), env)
       expect(missing.status).toBe(400)
       expect(apiErrorSchema.parse(await missing.json()).error.message).toMatch(
-        /^follows: /,
+        /^scope: /,
       )
       await expectError(
         await serveApiV1(

@@ -1,15 +1,9 @@
 import { useState } from 'react'
 import type { League } from '@/lib/model/types'
+import { LEAGUE_LABELS } from '@/lib/model/leagues'
 import { cn } from '@/lib/utils'
 
-const LABELS: Record<League, string> = {
-  mlb: 'MLB',
-  nba: 'NBA',
-  nfl: 'NFL',
-  cfb: 'CFB',
-  cbb: 'CBB',
-  nhl: 'NHL',
-}
+const LABELS = LEAGUE_LABELS
 
 // ESPN has no college league marks; the NCAA's reads on dark (the label tells
 // football from basketball).

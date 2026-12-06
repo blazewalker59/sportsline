@@ -18,6 +18,8 @@ vi.mock('@/lib/games/server', () => ({
   getPlayDetail: vi.fn(() => Promise.resolve(null)),
 }))
 
+const NONE = { follows: [] }
+
 // 6am Eastern (EDT) on 18 October is 10:00 UTC.
 const BEFORE = new Date('2026-10-18T09:59:30Z')
 const AFTER = new Date('2026-10-18T10:00:30Z')
@@ -72,7 +74,7 @@ describe('useToday', () => {
     const { result } = renderHook(
       () => {
         const today = useToday()
-        return { today, timeline: useLiveTimeline([], today, today) }
+        return { today, timeline: useLiveTimeline(NONE, today, today) }
       },
       {
         wrapper: ({ children }) => (

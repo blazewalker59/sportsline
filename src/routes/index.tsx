@@ -7,7 +7,7 @@ import { gameDetailQuery } from '@/lib/games/queries'
 import { parseScope } from '@/lib/model/scope'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import { warm } from '@/lib/routeLoad'
-import { openingFollowParam, prefetchTimeline } from '@/lib/timeline/queries'
+import { openingSource, prefetchTimeline } from '@/lib/timeline/queries'
 
 /** An optional string param; anything malformed is dropped, not an error. */
 const optional = (max: number) =>
@@ -59,13 +59,13 @@ export const Route = createFileRoute('/')({
     const today = sportsDayOf(new Date())
     const sportsDay = deps.day && deps.day < today ? deps.day : today
     // A Prediction or Matchup narrows to what only loads in the browser.
-    const followParam = deps.narrowed
+    const source = deps.narrowed
       ? null
-      : openingFollowParam(context.viewerState, deps.scope ?? readStoredScope())
+      : openingSource(context.viewerState, deps.scope ?? readStoredScope())
     const { queryClient } = context
     return warm(
       Promise.all([
-        prefetchTimeline(queryClient, sportsDay, followParam),
+        prefetchTimeline(queryClient, sportsDay, source),
         deps.game && queryClient.prefetchQuery(gameDetailQuery(deps.game)),
       ]),
     )

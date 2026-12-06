@@ -31,7 +31,7 @@ import {
   useLastLeague,
   useRowItems,
 } from '@/components/timeline/scopeNav'
-import { SCOPE_TABS, scopeTab } from '@/lib/model/scope'
+import { SCOPE_TABS, SCOPE_TAB_LABELS, scopeTab } from '@/lib/model/scope'
 import { useViewer } from '@/lib/viewer/useViewer'
 import { cn } from '@/lib/utils'
 
@@ -57,25 +57,25 @@ interface Tab {
 
 const TAB: Record<ScopeTab, Omit<Tab, 'scope'>> = {
   following: {
-    label: 'Following',
+    label: SCOPE_TAB_LABELS.following,
     name: 'Following',
     icon: 'follows',
     tone: 'var(--accent)',
   },
   all: {
-    label: 'All',
+    label: SCOPE_TAB_LABELS.all,
     name: 'All Leagues',
     icon: 'all',
     tone: 'var(--accent)',
   },
   predictions: {
-    label: 'Predictions',
+    label: SCOPE_TAB_LABELS.predictions,
     name: 'Predictions',
     icon: 'predictions',
     tone: 'var(--section-predictions)',
   },
   fantasy: {
-    label: 'Fantasy',
+    label: SCOPE_TAB_LABELS.fantasy,
     name: 'Fantasy',
     icon: 'fantasy',
     tone: 'var(--section-fantasy)',

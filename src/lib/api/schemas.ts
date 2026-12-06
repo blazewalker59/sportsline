@@ -159,6 +159,14 @@ export const gameBoxSchema = z
   })
   .meta({ id: 'GameBox' })
 
+/**
+ * What a Scope needs before it shows anything: Follows, a Kalshi link, a
+ * Fantasy link, or (linked) a Matchup.
+ */
+export const scopeSetupSchema = z
+  .enum(['following', 'predictions', 'fantasy', 'fantasy-matchups'])
+  .meta({ id: 'ScopeSetup' })
+
 /** `GET /api/v1/timeline` */
 export const timelinePageSchema = z
   .object({
@@ -166,8 +174,50 @@ export const timelinePageSchema = z
     items: z.array(timelineItemSchema),
     /** Pass as `before` for the next page; null at the end. */
     nextBefore: z.string().nullable(),
+    /**
+     * The Follows this page was read with (`league:nfl,team:tm_x,…`): a
+     * Scope's, as the server resolved it. A client applying `/live` frames
+     * keeps the upserts these cover.
+     */
+    follows: z.string(),
+    /** The Scope asked for (`league:nfl`…), or null when read by `follows`. */
+    scope: z.string().nullable(),
+    /** What the Scope needs before it shows anything (no items until then). */
+    setup: scopeSetupSchema.nullable(),
   })
   .meta({ id: 'TimelinePage' })
+
+/** A tab of the main navigation (`GET /api/v1/timeline/scopes`). */
+const scopeTabSchema = z.enum(['following', 'all', 'predictions', 'fantasy'])
+
+/**
+ * `GET /api/v1/timeline/scopes`: the Viewer's Timeline tabs, in the nav's order,
+ * and the League row under All. Each `scope` is what `/timeline?scope=`
+ * takes.
+ */
+export const scopesSchema = z
+  .object({
+    /** Where the Timeline opens: Following for a Viewer who follows anything. */
+    default: z.enum(['following', 'all']),
+    tabs: z.array(
+      z.object({
+        tab: scopeTabSchema,
+        scope: scopeTabSchema,
+        label: z.string(),
+        /** What it needs before it shows anything, or null. */
+        setup: scopeSetupSchema.nullable(),
+      }),
+    ),
+    /** The Viewer's order, hidden Leagues left out. */
+    leagues: z.array(
+      z.object({
+        scope: z.string(),
+        league: leagueSchema,
+        label: z.string(),
+      }),
+    ),
+  })
+  .meta({ id: 'TimelineScopes' })
 
 /** `GET /api/v1/games` */
 export const gamesSchema = z.array(gameSummarySchema).meta({ id: 'Games' })
@@ -1069,6 +1119,7 @@ export type ApiError = z.output<typeof apiErrorSchema>
 export const API_SCHEMAS = {
   'me.response': meSchema,
   'timeline.response': timelinePageSchema,
+  'timeline-scopes.response': scopesSchema,
   'games.response': gamesSchema,
   'game-detail.response': gameDetailSchema,
   'predictions.response': predictionsSchema,

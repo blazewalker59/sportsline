@@ -28,6 +28,7 @@ vi.mock('@/lib/games/server', () => ({
 
 const DAY = '2026-10-01'
 const MLB: Array<Follow> = [{ kind: 'league', league: 'mlb' }]
+const MLB_SOURCE = { follows: MLB }
 const NHL: Array<Follow> = [{ kind: 'league', league: 'nhl' }]
 
 function item(id: string, overrides: Partial<TimelineItem> = {}): TimelineItem {
@@ -72,8 +73,15 @@ function game(id: string, overrides: Partial<GameSummary> = {}): GameSummary {
   }
 }
 
-const page = (items: Array<TimelineItem>) => ({
-  pages: [{ sportsDay: DAY, items, nextBefore: null }],
+const page = (items: Array<TimelineItem>, follows?: string) => ({
+  pages: [
+    {
+      sportsDay: DAY,
+      items,
+      nextBefore: null,
+      ...(follows === undefined ? {} : { follows, scope: null, setup: null }),
+    },
+  ],
   pageParams: [null],
 })
 
@@ -102,6 +110,30 @@ describe('applyLiveEvents', () => {
 
     expect(pageIds(qc, MLB)).toEqual(['mlb-1'])
     expect(pageIds(qc, NHL)).toEqual(['nhl-1'])
+  })
+
+  it('gives a Scope read on the server the plays its resolved Follows cover', () => {
+    const qc = client()
+    // Keyed by the Scope (and what it depends on); the page says what the
+    // server turned it into.
+    const key = timelineKey(DAY, 'scope:following|[]')
+    qc.setQueryData(key, page([], 'team:tm_phi,league:nhl'))
+
+    applyLiveEvents(qc, DAY, [
+      { type: 'upsert', item: item('mlb-1') },
+      {
+        type: 'upsert',
+        item: item('phi-1', {
+          awayTeam: { id: 'tm_phi', abbreviation: 'PHI', logoUrl: null },
+        }),
+      },
+      { type: 'upsert', item: item('nhl-1', { league: 'nhl' }) },
+    ])
+
+    const ids = qc
+      .getQueryData<Pages>(key)
+      ?.pages.flatMap((p) => p.items.map((i) => i.id))
+    expect(ids?.sort()).toEqual(['nhl-1', 'phi-1'])
   })
 
   it('removes a play from every Scope', () => {
@@ -164,7 +196,7 @@ describe('useLiveTimeline', () => {
   })
 
   function render(qc: QueryClient, sportsDay: string, today: string) {
-    return renderHook(() => useLiveTimeline(MLB, sportsDay, today), {
+    return renderHook(() => useLiveTimeline(MLB_SOURCE, sportsDay, today), {
       wrapper: ({ children }) => (
         <QueryClientProvider client={qc}>{children}</QueryClientProvider>
       ),

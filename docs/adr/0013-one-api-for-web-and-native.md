@@ -36,6 +36,14 @@ Why per device and opt-in for money and rosters: a device token is a long-lived 
 
 **Record.** `cash_outs`, `fantasy_moves` and `trade_proposals` gain `device_token_id` and `device_name`: what a Mac did is kept where the web's actions are, saying which Mac. The web's rows leave them null.
 
+## Scopes on the server
+
+A Timeline's Scope (All, Following, Predictions, Fantasy, a League) used to become Follows in the browser: `useTimelineScope` gathered the Viewer's Follows, League row, open Predictions' Games, Fantasy Starters and college opt-ins, and `scopeFollows` made the `follows` param. A native client would have had to repeat all of it. Now the server does it: `GET /api/v1/timeline?scope=all|following|predictions|fantasy|league:<l>|game:<id>` and the web's `getTimeline({ scope })` both call `resolveScope(viewer, scope)` (`src/lib/timeline/scopes.ts`), which reads only what that Scope needs from D1 and hands it to one pure rule, `coverScope` (`src/lib/model/scope.ts`), built from the web's own pieces (`scopeFollows`, and the derivations moved out of the hook as `predictionGamesOf`, `fantasyStartersOf`, `optInsOf`). Tests hold `coverScope` equal to the old browser derivation, kept verbatim in the test, across a spread of Viewers and every Scope, and `resolveScope` equal to `coverScope` over the reads the web made (`/me`, `readPredictions`, `readFantasyLeagues`).
+
+Each page says what it was read with: `follows` (the resolved Follows, which a client uses to keep the `/live` upserts that belong to it), `scope`, and `setup` (what an empty Scope still needs: Follows, a Kalshi link, a Fantasy link, a Matchup). `GET /api/v1/timeline/scopes` lists the Viewer's tabs in the nav's order with each one's `setup`, the League row under All, and the default tab. (Not `/api/v1/scopes`: a token's scopes are another thing, and no path should suggest a device can read or change those.)
+
+The web keys its cache by the Scope plus `scopeBasisKey`, the inputs that Scope's Follows depend on (its Follows, visible Leagues, prediction Games, Starters, opt-ins), so a page is read again exactly when something behind it changes; a test checks the key changes whenever the Follows would. A selected Prediction or Matchup, and a Scope still to set up, still read by `follows` (what one Prediction or Matchup covers is only on screen, and an empty Scope reads nothing). The `/live` socket is unchanged: one socket for every League, each cached page keeping the upserts its `follows` cover.
+
 ## Contracts
 
 `src/lib/api/schemas.ts` describes each v1 answer and the `/live` frame in zod, and is the single source of those shapes: the web app's types for them (`TimelineItem`, `GameSummary`, `ViewerState`, `PredictionView`, `MatchupView`, `CashOutView`…) are `z.output` of the schemas, re-exported under their old names from their old modules so no screen's imports changed. Client code imports them with `import type`, so zod's classic API stays out of the browser bundle. Whole numbers (scores, sequences, ranks, ESPN ids, counts of rows) are `z.number().int()`, `integer` in the JSON Schema. The one shape with another source is a `TradeProposal`, which is its D1 row as Drizzle infers it; a type-level check holds that schema to the row. `bun scripts/export-api-schema.ts` writes them, with the handlers' input schemas, as JSON Schema to `api/schema/`, for the Rust client's serde types; a test fails while those files are stale. Answers may gain fields within v1, so the schemas don't forbid unknown ones and clients must ignore them; removing or retyping a field is a v2.
@@ -52,7 +60,15 @@ Why per device and opt-in for money and rosters: a device token is a long-lived 
 
 - A read the native client needs moves into a `read.ts` handler first, and an action into a plain shared function; its server function becomes a thin wrapper.
 - `/api/v1` POSTs are device-token only; if the web ever moves onto them, cookie POSTs will need a CSRF answer first.
-- The `follows` param is the web app's own encoding (`league:nfl,team:tm_x`), and a Scope is turned into Follows on the client (`scopeFollows`, src/lib/model/scope.ts). A native client has to repeat that logic, or a later endpoint takes a Scope name instead.
+- A Scope is turned into Follows on the server (`resolveScope`); `follows=` stays as a deprecated input (see Deprecations). `/live` still takes Follows, which every page now names.
 - `/me` carries web preferences (`priceDisplay`, `firstRunDone`, `isAdmin`) because it is the web's ViewerState; harmless, but the native client should ignore what it doesn't use.
 - A leaked token now reads the Viewer's Timeline, Follows, Predictions and Fantasy leagues, not only Sharp picks, and a device token can change Follows and Reactions. Only a Mac the Viewer switched on can sell or move a roster. Device tokens are told apart from Agents' (`kind`), listed separately and revocable one by one; they can't reach `/mcp`, and an Agent's `trade` scope never applies on `/api/v1`.
 - A native client must keep each action's `Idempotency-Key` until it has an answer, and reuse it on retry.
+
+## Deprecations
+
+Every change to v1 is additive; old forms keep working until the native app has moved over, then go in one step (and that step regenerates api/schema/ and updates this list).
+
+| Deprecated | Use instead | Since |
+| --- | --- | --- |
+| `GET /api/v1/timeline?follows=…` (building Follows on the client) | `?scope=…`; the page's `follows` says what it resolved to | Scopes on the server |

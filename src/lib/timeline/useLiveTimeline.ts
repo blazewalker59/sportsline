@@ -27,9 +27,11 @@ import {
   timelineDayKey,
   timelineKey,
   timelineQuery,
+  timelineSourceKey,
 } from './queries'
 import { useHubSocket } from './useHubSocket'
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
+import type { TimelineSource } from './queries'
 import type { TimelinePage } from './server'
 import type { Follow, GameSummary, TimelineEvent } from '@/lib/model/timeline'
 import {
@@ -45,6 +47,17 @@ export type { Connection } from './useHubSocket'
 
 const ALL_PARAM = followsToParam(DEFAULT_FOLLOWS)
 
+type Pages = InfiniteData<TimelinePage, string | null>
+
+/**
+ * The Follows a cached Timeline was read with: what the server says it
+ * read (a Scope's, resolved there), else its key's own Follows param.
+ */
+function pagesFollows(key: ReadonlyArray<unknown>, pages: Pages | undefined) {
+  const read = pages?.pages[0]?.follows
+  return followsFromParam(read ?? String(key[2]))
+}
+
 /**
  * Hand the socket's events to everything cached for the day: each Scope's
  * pages take the events its Follows cover, the day's Games their updates,
@@ -55,21 +68,16 @@ export function applyLiveEvents(
   sportsDay: string,
   events: ReadonlyArray<TimelineEvent>,
 ): void {
-  for (const [key] of queryClient.getQueriesData({
+  for (const [key, data] of queryClient.getQueriesData<Pages>({
     queryKey: timelineDayKey(sportsDay),
   })) {
-    const filter = {
-      follows: followsFromParam(String(key[2])),
-      includeRoutine: true,
-    }
+    const filter = { follows: pagesFollows(key, data), includeRoutine: true }
     const mine = events.filter(
       (e) => e.type !== 'upsert' || matchesFilter(e.item, filter),
     )
     if (mine.length === 0) continue
-    queryClient.setQueryData<InfiniteData<TimelinePage, string | null>>(
-      key,
-      (old) =>
-        old ? { ...old, pages: applyEventsToPages(old.pages, mine) } : old,
+    queryClient.setQueryData<Pages>(key, (old) =>
+      old ? { ...old, pages: applyEventsToPages(old.pages, mine) } : old,
     )
   }
   const gameEvents = events.flatMap((e) => (e.type === 'game' ? [e.game] : []))
@@ -97,16 +105,16 @@ export function refetchMissed(
 }
 
 export function useLiveTimeline(
-  follows: ReadonlyArray<Follow>,
+  source: TimelineSource,
   sportsDay: string,
   today: string,
 ) {
-  const followParam = followsToParam(follows)
+  const sourceKey = timelineSourceKey(source)
   const queryClient = useQueryClient()
   const live = sportsDay === today
 
   const pages = useInfiniteQuery({
-    ...timelineQuery(sportsDay, followParam),
+    ...timelineQuery(sportsDay, source),
     // Keep the day on screen until the next one arrives (no blank flash).
     placeholderData: keepPreviousData,
   })
@@ -123,21 +131,23 @@ export function useLiveTimeline(
         shiftSportsDay(sportsDay, 1),
       ]) {
         if (day > today) continue
-        void queryClient.prefetchInfiniteQuery(timelineQuery(day, followParam))
+        void queryClient.prefetchInfiniteQuery(timelineQuery(day, source))
         void queryClient.prefetchQuery(gamesQuery(day))
       }
     }, 400)
     return () => clearTimeout(id)
-  }, [queryClient, sportsDay, today, followParam])
+    // The key stands for the source.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryClient, sportsDay, today, sourceKey])
 
   const reload = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: timelineKey(sportsDay, followParam),
+        queryKey: timelineKey(sportsDay, sourceKey),
       }),
       queryClient.invalidateQueries({ queryKey: gamesKey(sportsDay) }),
     ])
-  }, [queryClient, sportsDay, followParam])
+  }, [queryClient, sportsDay, sourceKey])
 
   // One live connection for every League; each cached Scope for this day
   // takes the events its Follows cover, so switching Scope never reconnects
@@ -152,6 +162,14 @@ export function useLiveTimeline(
 
   // Placeholder data is the previous day's: don't present it as this one's.
   const showingDay = !pages.isPlaceholderData
+  // What this Timeline covers: its own Follows, or what the server turned
+  // its Scope into (nothing until the first page is in).
+  const readFollows = showingDay ? pages.data?.pages[0]?.follows : undefined
+  const follows = useMemo(
+    (): ReadonlyArray<Follow> =>
+      'follows' in source ? source.follows : followsFromParam(readFollows),
+    [source, readFollows],
+  )
   const items = useMemo(
     () =>
       orderedItems(
@@ -179,6 +197,8 @@ export function useLiveTimeline(
 
   return {
     items,
+    /** The Follows this Timeline covers (a Scope's, as the server read it). */
+    follows,
     /** The previous day's items while this day loads, to show dimmed. */
     previousItems,
     previousGames: games.isPlaceholderData ? (games.data ?? []) : [],

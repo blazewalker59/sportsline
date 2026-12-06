@@ -45,6 +45,7 @@ import {
   readTimeline,
   timelineInput,
 } from '@/lib/timeline/read'
+import { readScopeTabs } from '@/lib/timeline/scopes'
 import { PriceConflict, UserError } from '@/lib/userError'
 import { readViewerState } from '@/lib/viewer/read'
 import { apiScopes } from '@/lib/agents/tokens'
@@ -137,12 +138,14 @@ const ROUTES: Array<Route> = [
       ctx,
       timelineInput.parse({
         sportsDay: param(url, 'sportsDay'),
+        scope: param(url, 'scope'),
         follows: param(url, 'follows'),
         includeRoutine: flag(param(url, 'includeRoutine')),
         before: param(url, 'before'),
       }),
     ),
   ),
+  get(/^\/timeline\/scopes$/, ({ ctx }) => readScopeTabs(ctx)),
   get(/^\/games$/, ({ ctx, url }) =>
     readGames(ctx, gamesInput.parse({ sportsDay: param(url, 'sportsDay') })),
   ),

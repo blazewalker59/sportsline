@@ -20,12 +20,34 @@
             "string",
             "null"
           ]
+        },
+        "follows": {
+          "type": "string"
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScopeSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "sportsDay",
         "items",
-        "nextBefore"
+        "nextBefore",
+        "follows",
+        "scope",
+        "setup"
       ]
     },
     "TimelineItem": {
@@ -320,6 +342,15 @@
             "$ref": "#/$defs/__schema0"
           }
         }
+      ]
+    },
+    "ScopeSetup": {
+      "type": "string",
+      "enum": [
+        "following",
+        "predictions",
+        "fantasy",
+        "fantasy-matchups"
       ]
     }
   }

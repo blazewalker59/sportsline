@@ -12,6 +12,7 @@ import type { ViewerContext } from './context'
 import type { ViewerProfile } from './session'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { League } from '@/lib/model/types'
+import type { LeagueSettings } from '@/lib/model/leagues'
 import {
   follows,
   leagueSettings,
@@ -121,6 +122,19 @@ export async function followEntries(
   })
 }
 
+/** The Viewer's League row: its order and hidden Leagues, made whole. */
+export async function readLeagueSettings(
+  db: Database,
+  viewerId: string,
+): Promise<LeagueSettings> {
+  const row = await db
+    .select({ order: leagueSettings.order, hidden: leagueSettings.hidden })
+    .from(leagueSettings)
+    .where(eq(leagueSettings.viewerId, viewerId))
+    .get()
+  return normalizeLeagueSettings(row)
+}
+
 /** Last time each Viewer's ViewerSync was started from this isolate. */
 const kicked = new Map<string, number>()
 const KICK_EVERY_MS = 5 * 60_000
@@ -156,14 +170,7 @@ export async function readViewerState({
         .from(readMarkers)
         .where(eq(readMarkers.viewerId, viewer.id))
         .get(),
-      db
-        .select({
-          order: leagueSettings.order,
-          hidden: leagueSettings.hidden,
-        })
-        .from(leagueSettings)
-        .where(eq(leagueSettings.viewerId, viewer.id))
-        .get(),
+      readLeagueSettings(db, viewer.id),
       priceDisplayOf(db, viewer.id),
       firstRunDoneOf(db, viewer.id),
     ])
@@ -171,7 +178,7 @@ export async function readViewerState({
     viewer,
     follows: entries,
     readAt: marker?.readAt ?? null,
-    leagues: normalizeLeagueSettings(arrangement),
+    leagues: arrangement,
     isAdmin: isAdmin(env, viewer.email),
     priceDisplay,
     firstRunDone,
