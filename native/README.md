@@ -113,7 +113,19 @@ frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live
 `cash-out`, `cash-out-combo`, `cash-out-asking`, `cash-out-sold`, `cash-out-moved`,
 `cash-out-scope`, `trades`, `trade-confirm`, `trades-locked`, `roster`, `roster-drop`,
 `roster-locked`, `players`, `players-add`, `settings`, `game-actions`, `notice-scope`
-(screenshots in `screenshots/actions/`).
+(screenshots in `screenshots/actions/`); Fantasy extras, each with a `-dark` twin: `fx-race`,
+`fx-other`, `fx-category`, `fx-day`, `fx-activity`, `fx-what-if`, `fx-history`, `fx-who-has`,
+`fx-who-has-answered`, `fx-bid`, `fx-alerts` (screenshots in `screenshots/fantasy-extras/`).
+
+### Fantasy extras and local Alerts
+
+`api/fantasy_extras.rs` reads a league's race, category days, other Matchups, Activity, What-if
+and History, and Who Has? (decode tests run against the contract's JSON Schemas, vendored in
+`api/fantasy_extras/schema/` from `integration`); `app/extras.rs` holds their state;
+`ui/fantasy_extras.rs` draws them and lists their commands (`COMMANDS`: id, name, suggested key,
+handler) for the coming keymap. `notify.rs` turns `/live` events into local notifications with
+the web's Alert rules at the Viewer's Alert levels (Settings → Alerts); macOS asks permission the
+first time there's one to show, and only the bundled `.app` can show them.
 
 Actions against a real server (local only; it puts back what it changes), with a device token
 holding `read` and `account`:

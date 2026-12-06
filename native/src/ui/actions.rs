@@ -697,6 +697,10 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         }
         body = body.child(pick);
     }
+    // A claim's FAAB bid (budget leagues): ui/fantasy_extras.rs.
+    if let Some(bid) = super::fantasy_extras::bid_control(s, sheet, k) {
+        body = body.child(bid);
+    }
     body = match &sheet.state {
         MoveState::Confirm => body.child(
             row()
@@ -856,5 +860,5 @@ pub fn settings(s: &State, ui: Ui) -> El {
                 .child(follow_pill(s, kind, &target, "", f.league, k)),
         );
     }
-    super::list_column("settings-col", None, list.child(rows).child(follows))
+    super::list_column("settings-col", None, list.child(rows).child(follows).child(super::fantasy_extras::alerts_section(s, k)))
 }
