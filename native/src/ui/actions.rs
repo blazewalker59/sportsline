@@ -884,6 +884,10 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         }
         body = body.child(pick);
     }
+    // A claim's FAAB bid (budget leagues): ui/fantasy_extras.rs.
+    if let Some(bid) = super::fantasy_extras::bid_control(s, sheet, k) {
+        body = body.child(bid);
+    }
     body = match &sheet.state {
         MoveState::Confirm => body.child(
             row()

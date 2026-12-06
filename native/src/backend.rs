@@ -18,6 +18,7 @@ use crate::api::actions::{
     ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
     Trading,
 };
+use crate::api::fantasy_extras::{ExtraAct, ExtraRequest, ExtraResponse};
 use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage, TimelineQuery, TimelineScopes};
 use crate::app::State;
 use crate::cashout;
@@ -48,6 +49,9 @@ pub enum Request {
     Predictions,
     Fantasy,
     League(String),
+    /// A Fantasy extra (race, days, other Matchups, Activity, What-if, History, Who Has?, Alert
+    /// levels): `api::fantasy_extras`.
+    Extra(ExtraRequest),
     /// An action, or a read that goes with one.
     Act(Act),
 }
@@ -97,6 +101,8 @@ pub enum Act {
     Me,
     /// Sharp picks, odds windows, Alert levels, the price display (app/extras.rs).
     More(crate::app::extras::Ask, crate::app::extras::Before),
+    /// A Fantasy extra's action (a Who Has? answer, Alert levels).
+    Extra(ExtraAct),
 }
 
 pub struct Boot {
@@ -149,6 +155,7 @@ pub enum Response {
     Predictions(Result<(Predictions, PredictionRecord)>),
     Fantasy(Result<Fantasy>),
     League(String, Result<FantasyLeaguePage>),
+    Extra(ExtraResponse),
     Live(Vec<TimelineEvent>),
     /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
     GameLive(String, Vec<TimelineEvent>),
@@ -244,6 +251,7 @@ fn act(client: &Client, a: Act) -> Response {
         }
         Act::Me => Response::Me(client.me()),
         Act::More(ask, before) => Response::More(ask.run(client, before)),
+        Act::Extra(a) => Response::Extra(client.extra_act(a)),
     }
 }
 
@@ -299,6 +307,7 @@ fn fetch(client: &Client, req: Request) -> Response {
             let r = client.fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Extra(r) => Response::Extra(client.extra(r)),
         Request::Act(a) => act(client, a),
     }
 }

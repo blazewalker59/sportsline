@@ -19,6 +19,7 @@ pub mod demo;
 pub mod live;
 pub mod log;
 pub mod net;
+pub mod notify;
 pub mod prefs;
 pub mod stakes;
 pub mod timeline;

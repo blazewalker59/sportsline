@@ -192,7 +192,20 @@ frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live
 (screenshots in `screenshots/actions/`); Predictions: `sharp`, `record`, `record-custom`,
 `multiplier`, `predictions-pane-life`, `predictions-pane-day`, `cash-out-custom`,
 `settings-college`, `settings-alerts`, `settings-display`, `settings-keyboard` (screenshots in
-`screenshots/predictions/`, 1440×900, `--theme light|dark`).
+`screenshots/predictions/`, 1440×900, `--theme light|dark`); Fantasy extras, each with a `-dark`
+twin: `fx-race`, `fx-other`, `fx-category`, `fx-day`, `fx-activity`, `fx-what-if`, `fx-history`,
+`fx-who-has`, `fx-who-has-answered`, `fx-bid` (screenshots in `screenshots/fantasy-extras/`).
+
+### Fantasy extras and local Alerts
+
+`api/fantasy_extras.rs` reads a league's race, category days, other Matchups, Activity, What-if
+and History, and Who Has? (decode tests run against the generated `../api/schema/*.json`);
+`app/fantasy_extras.rs` holds their state; `ui/fantasy_extras.rs` draws them and lists their
+commands (`COMMANDS`: id, name, suggested key, handler) for the keymap. `notify.rs` turns `/live`
+events and catch-up changes into local notifications with the web's Alert rules (items older
+than 15 minutes never alert; each Game is capped) at the account's Alert levels, the same ones
+Settings → Alerts (`ui/alerts.rs`) shows and saves; macOS asks permission the first time there's
+one to show, and only the bundled `.app` can show them.
 
 Actions against a real server (local only; it puts back what it changes), with a device token
 holding `read` and `account`:

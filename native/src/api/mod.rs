@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod actions;
 pub mod alerts;
+pub mod fantasy_extras;
 pub mod legacy;
 pub mod record;
 pub mod sharp;

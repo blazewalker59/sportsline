@@ -466,6 +466,8 @@ impl State {
                 if self.detail.as_ref().is_none_or(|d| d.id != id) {
                     return false;
                 }
+                // Its plays may alert (each item once, so one also on `/live` alerts once).
+                self.alert_on(&events);
                 self.detail_events(&events);
                 // The Game's score and Situation, for the board too; its plays stay out of a
                 // Scope that doesn't cover them.
@@ -498,6 +500,9 @@ impl State {
                     return false; // asked for an earlier Scope
                 }
                 self.refetches += 1;
+                // What happened while away alerts as `/live` would have, within the web's rules:
+                // only items under 15 minutes old, once each, capped per Game (notify.rs).
+                self.alert_on(&events);
                 return self.apply_events(events);
             }
             _ => return false,

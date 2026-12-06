@@ -109,7 +109,7 @@ pub fn follow_target(f: &ViewerFollow) -> (&'static str, String) {
 }
 
 impl State {
-    fn act(&mut self, a: Act) {
+    pub(super) fn act(&mut self, a: Act) {
         for r in self.backend.request(Request::Act(a)) {
             self.apply(r);
         }
@@ -325,6 +325,15 @@ impl State {
     }
 
     pub fn open_move(&mut self, league_id: String, draft: MoveDraft) {
+        // A Claim starts at the budget's minimum (or 0), so a bare Confirm sends a valid bid.
+        let mut draft = draft;
+        if let MoveDraft::Claim { bid, .. } = &mut draft
+            && bid.is_none()
+        {
+            let min =
+                self.moves.get(&league_id).and_then(|m| m.ready()).and_then(|m| m.budget.as_ref()).map(|b| b.minimum as i64).unwrap_or(0);
+            *bid = Some(min);
+        }
         self.move_sheet = Some(MoveSheet { league_id, move_id: new_key(), draft, state: MoveState::Confirm });
     }
 
@@ -514,7 +523,7 @@ impl State {
         true
     }
 
-    fn fail(&mut self, e: &ActionError) {
+    pub(super) fn fail(&mut self, e: &ActionError) {
         log::info("action", format!("{e:?}"));
         if let ActionError::Unauthorized = e {
             self.signed_out(Some(e.user_message()));

@@ -4,6 +4,7 @@
 pub mod act;
 pub mod commands;
 pub mod extras;
+pub mod fantasy_extras;
 mod scenes;
 pub mod sign_in;
 #[cfg(test)]
@@ -132,6 +133,8 @@ pub struct State {
     pub fantasy: Load<Fantasy>,
     pub league: Option<(String, Load<FantasyLeaguePage>)>,
     pub matchup_sel: Option<String>,
+    /// Fantasy extras and local Alerts (`app/fantasy_extras.rs`).
+    pub fx: fantasy_extras::Extras,
 
     // Sign-in
     // Actions
@@ -189,6 +192,7 @@ impl State {
             fantasy: Load::Idle,
             league: None,
             matchup_sel: None,
+            fx: fantasy_extras::Extras::default(),
             account: Account::default(),
             cash: None,
             trades: Load::Idle,
@@ -250,6 +254,7 @@ impl State {
         self.fantasy = Load::Idle;
         self.league = None;
         self.matchup_sel = None;
+        self.fx = fantasy_extras::Extras::default();
         self.ticker.on = false;
         self.note = None;
         self.account = Account::default();
@@ -328,6 +333,7 @@ impl State {
                 self.tl.with_games(b.games);
                 self.booted_timeline(); // WS3
                 self.error = None;
+                self.booted_extras();
                 if self.config.dev.selftest && !rune::is_headless() {
                     self.load_older();
                     let id = self.tl.ordered_games().first().map(|g| g.id.clone());
@@ -375,6 +381,7 @@ impl State {
             }
             Response::Predictions(r) => self.preds = Load::from(r),
             Response::Fantasy(r) => self.fantasy = Load::from(r),
+            Response::Extra(r) => return self.apply_extra(r),
             Response::League(id, r) => {
                 let Some((open, slot)) = self.league.as_mut().filter(|(open, _)| *open == id) else { return false };
                 let _ = open;
@@ -382,6 +389,7 @@ impl State {
             }
             Response::Live(events) => {
                 self.frames += 1;
+                self.alert_on(&events);
                 return self.apply_events(events);
             }
             Response::Conn(c) => {
@@ -514,6 +522,7 @@ impl State {
         if espn && !self.moves.contains_key(&id) {
             self.load_moves(&id);
         }
+        self.matchup_opened(&id);
         self.matchup_sel = Some(id);
     }
 
@@ -529,11 +538,17 @@ impl State {
         if self.notice.take().is_some() {
             return true;
         }
+        if self.dismiss_extras() {
+            return true;
+        }
         self.close_pane() || self.timeline_escape()
     }
 
     /// Close the screen's pane (Close, or Esc). Whether there was one.
     pub fn close_pane(&mut self) -> bool {
+        if self.tab == Tab::Fantasy && self.close_other_matchup() {
+            return true;
+        }
         match self.tab {
             Tab::Timeline if self.detail.is_some() => self.select(None),
             Tab::Timeline if self.view.catchup_open => self.view.catchup_open = false,
@@ -605,6 +620,7 @@ fn setup(s: &mut State, _: rune::Waker) {
     if rune::is_headless() {
         return;
     }
+    crate::notify::install();
     if s.config.token.is_some() {
         start(s);
         return;

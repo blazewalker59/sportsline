@@ -8,6 +8,7 @@
 mod actions;
 mod alerts;
 mod fantasy;
+pub mod fantasy_extras;
 pub mod format;
 mod predictions;
 mod record;
@@ -67,7 +68,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(n);
     }
     // Sheets over everything (one at a time: the newest action's).
-    let overlay = actions::move_sheet(s, ui).or_else(|| actions::trade_confirm_sheet(s, ui)).or_else(|| actions::cash_out_sheet(s, ui));
+    let overlay = actions::move_sheet(s, ui)
+        .or_else(|| actions::trade_confirm_sheet(s, ui))
+        .or_else(|| actions::cash_out_sheet(s, ui))
+        .or_else(|| fantasy_extras::who_has_sheet(s, ui));
     if let Some(o) = overlay {
         root = root.child(o);
     }

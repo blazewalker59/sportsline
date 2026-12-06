@@ -232,6 +232,87 @@ pub const SCENES: &[Scene] = &[
     }),
     ("settings-display", |s| s.open_settings_tab(super::extras::SettingsTab::Display)),
     ("settings-keyboard", |s| s.open_settings_tab(super::extras::SettingsTab::Keyboard)),
+    // Fantasy extras (app/extras/scenes.rs), each with a dark twin.
+    ("fx-race", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::race(s);
+    }),
+    ("fx-race-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::race(s);
+    }),
+    ("fx-other", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::other(s);
+    }),
+    ("fx-other-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::other(s);
+    }),
+    ("fx-category", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::category(s);
+    }),
+    ("fx-category-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::category(s);
+    }),
+    ("fx-day", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::day(s);
+    }),
+    ("fx-day-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::day(s);
+    }),
+    ("fx-activity", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::activity(s);
+    }),
+    ("fx-activity-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::activity(s);
+    }),
+    ("fx-what-if", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::what_if(s);
+    }),
+    ("fx-what-if-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::what_if(s);
+    }),
+    ("fx-history", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::history(s);
+    }),
+    ("fx-history-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::history(s);
+    }),
+    ("fx-who-has", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::who_has(s);
+    }),
+    ("fx-who-has-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::who_has(s);
+    }),
+    ("fx-who-has-answered", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::who_has_answered(s);
+    }),
+    ("fx-who-has-answered-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::who_has_answered(s);
+    }),
+    ("fx-bid", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::bid(s);
+    }),
+    ("fx-bid-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::bid(s);
+    }),
     ("signin", |s| s.signed_out(None)),
     ("signin-error", |s| s.signed_out(Some("Timed out waiting for the browser. Try again.".into()))),
     ("signin-waiting", |s| {

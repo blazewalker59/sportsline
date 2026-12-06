@@ -1,9 +1,11 @@
 //! Fantasy (ESPN, Sleeper), read-only: a card per league with its Matchup, a league's page
 //! (Matchup, Standings, Scoring leaders), and a Matchup in full in the pane (the web's
-//! FantasyScreen, LeagueScreen and MatchupDetail). Roster moves stay in the web app.
+//! FantasyScreen, LeagueScreen and MatchupDetail). The extras (race, days, other Matchups,
+//! Activity, What-if, History) are drawn by `fantasy_extras`.
 
 use rune::{El, col, row, text};
 
+use super::fantasy_extras as fx;
 use super::format::*;
 use super::predictions::link_card;
 use super::theme::*;
@@ -78,7 +80,7 @@ fn side_score(side: &MatchupSide, right: bool, k: Sig) -> El {
 }
 
 /// Both sides' scores, and a category league's categories.
-fn scoreboard(m: &Matchup, k: Sig) -> El {
+pub(super) fn scoreboard(m: &Matchup, k: Sig) -> El {
     let mut r = row().w_full().items_end().gap(12.0).child(side_score(&m.mine, false, k));
     r = match &m.opponent {
         Some(o) => r.child(text("VS").font(LABEL).color(k.muted).pb(14.0)).child(side_score(o, true, k)),
@@ -183,12 +185,18 @@ fn league_page(s: &State, id: &str, load: &Load<FantasyLeaguePage>, k: Sig) -> E
         }
     };
     let l = &pg.league;
-    list = list.child(wrapping(l.name.clone()).font(HEADLINE).color(k.fg)).child(
-        text(format!("{} · {} · {}", l.provider.to_uppercase(), l.sport.to_uppercase(), l.team_name.clone().unwrap_or_default()))
-            .font(LABEL_LIGHT)
-            .color(k.muted)
-            .truncate(),
-    );
+    list = list
+        .child(wrapping(l.name.clone()).font(HEADLINE).color(k.fg))
+        .child(
+            text(format!("{} · {} · {}", l.provider.to_uppercase(), l.sport.to_uppercase(), l.team_name.clone().unwrap_or_default()))
+                .font(LABEL_LIGHT)
+                .color(k.muted)
+                .truncate(),
+        )
+        .child(fx::league_tabs(s, l, k));
+    if let Some(body) = fx::league_tab_body(s, l, k) {
+        return list_column("league-col", None, list.child(body));
+    }
     if let Some(m) = &l.matchup {
         let mut lineups = row().w_full().gap(16.0).items_start().child(lineup(&m.mine, k));
         if let Some(o) = &m.opponent {
@@ -295,10 +303,32 @@ fn player_line(p: &LineupPlayer) -> String {
     }
 }
 
-/// One Player's cell in the mirrored Lineups.
-fn player_cell(s: &State, sport: &str, p: Option<&LineupPlayer>, right: bool, k: Sig) -> El {
+/// One Player's cell in the mirrored Lineups. `owner`: the league, when this is the Viewer's
+/// own side (⌫ on it asks to drop the Player).
+fn player_cell(s: &State, sport: &str, p: Option<&LineupPlayer>, right: bool, owner: Option<&str>, k: Sig) -> El {
     let cell = col().w(0.0).grow(1.0).min_w(0.0).gap(3.0).px(6.0).py(6.0);
     let Some(p) = p else { return cell };
+    let label = format!(
+        "{}, {}, {} points{}",
+        p.name,
+        p.slot,
+        p.points.map(num).unwrap_or_else(|| "no".into()),
+        p.injury.as_deref().map(|i| format!(", {}", humanize(i))).unwrap_or_default()
+    );
+    let mut cell = cell.role("listitem").label(label).focusable(true).focus_fill(k.well).radius(8.0);
+    if let Some(league) = owner {
+        let (league, player) =
+            (league.to_string(), crate::api::actions::MovePlayer { espn_id: p.espn_id.unwrap_or(0), name: p.name.clone() });
+        cell = cell
+            .on_focus_change(move |s: &mut State, on, _| {
+                if on {
+                    s.fx.focused = Some((league.clone(), player.clone()));
+                } else if s.fx.focused.as_ref().is_some_and(|(_, f)| f.name == player.name) {
+                    s.fx.focused = None;
+                }
+            })
+            .on_key(|s: &mut State, ev: &rune::KeyEvent, _| fx::player_keys(s, ev));
+    }
     let mut c = if right { cell.items_end() } else { cell };
     let name = text(p.name.clone()).font(BODY_BOLD).color(k.fg).truncate().shrink().min_w(0.0);
     let pts = text(p.points.map(num).unwrap_or_else(|| "—".into())).font(NUM_SM).color(if p.points.unwrap_or(0.0) > 0.0 {
@@ -345,9 +375,13 @@ fn player_cell(s: &State, sport: &str, p: Option<&LineupPlayer>, right: bool, k:
     c
 }
 
-/// Both Lineups side by side, slot by slot.
-fn mirrored(s: &State, sport: &str, mine: &[&LineupPlayer], theirs: &[&LineupPlayer], k: Sig) -> El {
-    let mut t = col().w_full().gap(0.0);
+/// Both Lineups side by side, slot by slot (arrows move along each side).
+pub(super) fn mirrored(s: &State, sport: &str, mine: &[&LineupPlayer], theirs: &[&LineupPlayer], k: Sig) -> El {
+    mirrored_owned(s, sport, mine, theirs, None, k)
+}
+
+fn mirrored_owned(s: &State, sport: &str, mine: &[&LineupPlayer], theirs: &[&LineupPlayer], owner: Option<&str>, k: Sig) -> El {
+    let mut t = col().role("list").label("Lineups").directional_focus().w_full().gap(0.0);
     for i in 0..mine.len().max(theirs.len()) {
         let slot = mine.get(i).or(theirs.get(i)).map(|p| p.slot.clone()).unwrap_or_default();
         t = t.child(
@@ -356,9 +390,9 @@ fn mirrored(s: &State, sport: &str, mine: &[&LineupPlayer], theirs: &[&LineupPla
                 .w_full()
                 .items_start()
                 .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
-                .child(player_cell(s, sport, mine.get(i).copied(), false, k))
-                .child(text(slot).font(LABEL).color(k.muted).w(34.0).pt(10.0).center())
-                .child(player_cell(s, sport, theirs.get(i).copied(), true, k)),
+                .child(player_cell(s, sport, mine.get(i).copied(), false, owner, k).key(format!("cell-{i}-{slot}-l")))
+                .child(text(slot.clone()).font(LABEL).color(k.muted).w(34.0).pt(10.0).center())
+                .child(player_cell(s, sport, theirs.get(i).copied(), true, None, k).key(format!("cell-{i}-{slot}-r"))),
         );
     }
     t
@@ -378,19 +412,23 @@ fn split_lineup(v: &[LineupPlayer]) -> (Vec<&LineupPlayer>, Vec<&LineupPlayer>) 
     v.iter().partition(|p| p.starter)
 }
 
-/// A Matchup in full, beside the list: the web's MatchupDetail (score pinned, categories, both
-/// Lineups mirrored by slot, the league's other Matchups).
+/// A Matchup in full, beside the list: the web's MatchupDetail (score pinned, the race or a
+/// category Matchup's days, both Lineups mirrored by slot, roster moves, the league's other
+/// Matchups, each of which opens here in full). ⌘N adds a Player; [ and ] step the days.
 pub fn pane(s: &State, ui: Ui) -> Option<El> {
     let k = ui.k;
     let id = s.matchup_sel.as_ref()?;
     let l = find_league(s, id)?;
-    let m = l.matchup.as_ref()?;
+    let own = l.matchup.as_ref()?;
     let on_league_page = s.league.as_ref().is_some_and(|(open, _)| open == id);
     let action = (!on_league_page).then(|| {
         let id = id.clone();
         text("LEAGUE ›")
             .key("pane-league")
             .role("button")
+            .label("Open the league")
+            .focusable(true)
+            .press_on_return()
             .font(LABEL)
             .color(k.muted)
             .px(6.0)
@@ -398,58 +436,63 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
             .on_press(move |s: &mut State| s.open_league(id.clone()))
     });
     let source = if l.provider == "sleeper" { "SLEEPER" } else { "ESPN FANTASY" };
-    let pinned = card(k)
+    let other = s.fx.leagues.get(id).and_then(|e| e.other.as_ref());
+    // Another Matchup open: the way back, then its score once read.
+    let m = match other {
+        Some((_, Load::Ready(m))) => m,
+        Some(_) => {
+            let pinned = fx::other_header(s, id, k);
+            return Some(keyed(side_pane("matchup-pane", l.name.clone(), action, pinned, col(), k)));
+        }
+        None => own,
+    };
+    let mut pinned = card(k)
         .key("matchup-score")
         .child(row().w_full().gap(8.0).justify_between().child(text(source).font(LABEL_LIGHT).color(k.muted)).child(
             text(format!("WEEK {}{}", num(m.matchup_period), updated(m))).font(LABEL_LIGHT).color(k.muted).truncate().shrink().min_w(0.0),
         ))
         .child(scoreboard(m, k));
+    if let Some(head) = fx::other_header(s, id, k) {
+        pinned = col().w_full().gap(10.0).child(head).child(pinned);
+    }
     // Adding a Player: the Available players browser takes the pane's body.
-    if let Some(panel) = s.players.as_ref().filter(|p| &p.league_id == id).and_then(|_| super::actions::players_panel(s, k)) {
-        return Some(side_pane("matchup-pane", l.name.clone(), action, Some(pinned), panel, k));
+    if other.is_none()
+        && let Some(panel) = s.players.as_ref().filter(|p| &p.league_id == id).and_then(|_| super::actions::players_panel(s, k))
+    {
+        return Some(keyed(side_pane("matchup-pane", l.name.clone(), action, Some(pinned), panel, k)));
     }
     let mut body = col().w_full().gap(12.0);
-    let (mine_on, mine_bench) = split_lineup(&m.mine.lineup);
-    let (theirs_on, theirs_bench) = m.opponent.as_ref().map(|o| split_lineup(&o.lineup)).unwrap_or_default();
-    body = body.child(section("STARTERS".into(), k)).child(mirrored(s, &m.sport, &mine_on, &theirs_on, k));
-    if !mine_bench.is_empty() || !theirs_bench.is_empty() {
-        body = body.child(section("BENCH".into(), k)).child(mirrored(s, &m.sport, &mine_bench, &theirs_bench, k));
+    if other.is_none()
+        && let Some(race) = fx::race_card(s, id, m, k)
+    {
+        body = body.child(race);
     }
-    if let Some(roster) = super::actions::roster_section(s, id, k) {
-        body = body.child(roster);
+    if let Some(days) = fx::day_stepper(s, id, m, k) {
+        body = body.child(days);
     }
-    if let Some(others) = m.others.as_ref().filter(|o| !o.is_empty()) {
-        let mut t = col().w_full();
-        for (i, o) in others.iter().enumerate() {
-            t = t.child(
-                row()
-                    .key(format!("other-{i}"))
-                    .w_full()
-                    .gap(8.0)
-                    .py(8.0)
-                    .center_y()
-                    .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
-                    .child(text(o.left.name.clone()).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0))
-                    .child(
-                        text(format!("{} – {}", num(o.left.score), o.right.as_ref().map(|r| num(r.score)).unwrap_or_else(|| "BYE".into())))
-                            .font(LABEL)
-                            .color(k.fg),
-                    )
-                    .child(
-                        text(o.right.as_ref().map(|r| r.name.clone()).unwrap_or_default())
-                            .font(SMALL)
-                            .color(k.fg)
-                            .truncate()
-                            .w(0.0)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    ),
-            );
+    let owner = other.is_none().then_some(id.as_str());
+    if let Some(day) = fx::day_body(s, id, &m.sport, k) {
+        body = body.child(day);
+    } else {
+        let (mine_on, mine_bench) = split_lineup(&m.mine.lineup);
+        let (theirs_on, theirs_bench) = m.opponent.as_ref().map(|o| split_lineup(&o.lineup)).unwrap_or_default();
+        body = body.child(section("STARTERS".into(), k)).child(mirrored_owned(s, &m.sport, &mine_on, &theirs_on, owner, k));
+        if !mine_bench.is_empty() || !theirs_bench.is_empty() {
+            body = body.child(section("BENCH".into(), k)).child(mirrored_owned(s, &m.sport, &mine_bench, &theirs_bench, owner, k));
         }
-        body = body
-            .child(section("LEAGUE MATCHUPS".into(), k))
-            .child(t)
-            .child(wrapping("Scores only: other Matchups' Lineups open in the web app.").font(LABEL_LIGHT).color(k.muted));
     }
-    Some(side_pane("matchup-pane", l.name.clone(), action, Some(pinned), body, k))
+    if other.is_none() {
+        if let Some(roster) = super::actions::roster_section(s, id, k) {
+            body = body.child(roster);
+        }
+        if let Some(others) = fx::other_matchups(id, own, k) {
+            body = body.child(others);
+        }
+    }
+    Some(keyed(side_pane("matchup-pane", l.name.clone(), action, Some(pinned), body, k)))
+}
+
+/// The pane's own keys (⌘N, [ and ]).
+fn keyed(pane: El) -> El {
+    pane.on_key(|s: &mut State, ev: &rune::KeyEvent, _| fx::pane_keys(s, ev))
 }
