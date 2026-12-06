@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod actions;
+pub mod legacy;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -137,6 +138,13 @@ pub struct TimelineItem {
     pub revised_at: Option<String>,
     pub overturn_of: Option<String>,
     pub players: Vec<Player>,
+    /// The card's big line ("Touchdown", "Sack"), from the server; null for Routine Plays and
+    /// on servers from before it (then `playType` stands in).
+    #[serde(default)]
+    pub headline: Option<String>,
+    /// A Scoring Play's or Overturn's short "who did what" ("Judge homers").
+    #[serde(default)]
+    pub summary: Option<String>,
     #[serde(default)]
     pub detail: Value,
 }
@@ -170,6 +178,50 @@ pub struct TimelinePage {
     pub sports_day: String,
     pub items: Vec<TimelineItem>,
     pub next_before: Option<String>,
+    /// The Follows the Scope resolved to: what `/live` subscribes with. (Older servers, asked
+    /// with `follows=`, don't say: empty.)
+    #[serde(default)]
+    pub follows: String,
+    /// The Scope asked for (null for `follows=`).
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// What the Scope needs before it shows anything: following | predictions | fantasy |
+    /// fantasy-matchups.
+    #[serde(default)]
+    pub setup: Option<String>,
+}
+
+/// One of the Timeline's four tabs.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ScopeTab {
+    pub tab: String,
+    pub scope: String,
+    pub label: String,
+    pub setup: Option<String>,
+}
+
+/// A League in the League row under All.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ScopeLeague {
+    pub scope: String,
+    pub league: League,
+    pub label: String,
+}
+
+/// `GET /timeline/scopes`: the Viewer's tabs, the League row, and where to open.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct TimelineScopes {
+    pub default: String,
+    pub tabs: Vec<ScopeTab>,
+    pub leagues: Vec<ScopeLeague>,
+}
+
+/// How a Timeline page is asked for: by Scope (the server resolves it), or, on a server from
+/// before Scopes, by Follows built here (`legacy`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TimelineQuery {
+    Scope(String),
+    Follows(String),
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -294,19 +346,6 @@ pub struct ApiError {
     pub error: ApiErrorBody,
 }
 
-// ---------------------------------------------------------------- Scope → follows
-
-/// The Leagues in the League row: `leagues.order` minus hidden. College ones stay out
-/// (they come in only through `game:` opt-ins, which v1 doesn't expose).
-pub fn row_leagues(me: &Me) -> Vec<League> {
-    me.leagues.order.iter().copied().filter(|l| !l.is_college() && !me.leagues.hidden.contains(l)).collect()
-}
-
-/// `scopeFollows('all', …)` for a client without opt-ins: `league:<l>` per visible League.
-pub fn all_follows(leagues: &[League]) -> String {
-    leagues.iter().map(|l| format!("league:{}", l.slug())).collect::<Vec<_>>().join(",")
-}
-
 // ---------------------------------------------------------------- Client
 
 #[derive(Clone)]
@@ -335,6 +374,11 @@ impl Error {
     /// A 403 for a scope this Mac doesn't have.
     pub fn is_missing_scope(&self) -> bool {
         matches!(self, Error::Api { status: 403, code, .. } if code == "missing_scope")
+    }
+
+    /// What a server from before Scopes answers `scope=` (400) or `/timeline/scopes` (404).
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Error::Api { status: 400 | 404, .. })
     }
 
     /// The token was refused: sign in again.
@@ -392,12 +436,20 @@ impl Client {
         self.get("/api/v1/me", &[])
     }
 
-    pub fn timeline(&self, follows: &str, before: Option<&str>) -> Result<TimelinePage, Error> {
-        let mut q = vec![("follows", follows), ("includeRoutine", "true")];
+    pub fn timeline(&self, query: &TimelineQuery, before: Option<&str>) -> Result<TimelinePage, Error> {
+        let mut q = match query {
+            TimelineQuery::Scope(scope) => vec![("scope", scope.as_str())],
+            TimelineQuery::Follows(follows) => vec![("follows", follows.as_str())],
+        };
+        q.push(("includeRoutine", "true"));
         if let Some(b) = before {
             q.push(("before", b));
         }
         self.get("/api/v1/timeline", &q)
+    }
+
+    pub fn timeline_scopes(&self) -> Result<TimelineScopes, Error> {
+        self.get("/api/v1/timeline/scopes", &[])
     }
 
     pub fn games(&self) -> Result<Vec<GameSummary>, Error> {
@@ -428,7 +480,11 @@ mod tests {
 
     // Real responses recorded from the local dev server (`bun run dev`, local D1), 2026-12-05.
     const ME: &str = include_str!("../../tests/fixtures/me.json");
-    const TIMELINE: &str = include_str!("../../tests/fixtures/timeline.json");
+    const TIMELINE: &str = include_str!("../../tests/fixtures/timeline-scope-all.json");
+    const TIMELINE_LEGACY: &str = include_str!("../../tests/fixtures/timeline-legacy-follows.json");
+    const SCOPES: &str = include_str!("../../tests/fixtures/timeline-scopes.json");
+    const SCOPE_SETUP: &str = include_str!("../../tests/fixtures/timeline-scope-predictions.json");
+    const SCOPE_400: &str = include_str!("../../tests/fixtures/timeline-scope-400.json");
     const GAMES: &str = include_str!("../../tests/fixtures/games.json");
     const DETAIL: &str = include_str!("../../tests/fixtures/game-detail.json");
     const LIVE_FRAME: &str = include_str!("../../tests/fixtures/live-frame.json");
@@ -449,16 +505,43 @@ mod tests {
     #[test]
     fn recorded_responses_deserialize() {
         let me: Me = serde_json::from_str(ME).unwrap();
-        assert_eq!(all_follows(&row_leagues(&me)), "league:mlb,league:nba,league:nfl,league:nhl");
+        assert_eq!(me.leagues.order.len(), 6);
         let page: TimelinePage = serde_json::from_str(TIMELINE).unwrap();
         assert_eq!(page.items.len(), 100);
         assert!(page.next_before.is_some());
+        assert_eq!(page.scope.as_deref(), Some("all"));
+        assert_eq!(page.follows, "league:mlb,league:nba,league:nfl,league:nhl", "the server resolved All");
+        assert_eq!(page.setup, None);
         let games: Vec<GameSummary> = serde_json::from_str(GAMES).unwrap();
         assert!(!games.is_empty());
         let d: GameDetail = serde_json::from_str(DETAIL).unwrap();
         assert!(d.box_score.is_some());
         let frame: Vec<TimelineEvent> = serde_json::from_str(LIVE_FRAME).unwrap();
         assert!(!frame.is_empty());
+    }
+
+    #[test]
+    fn scopes_come_from_the_server() {
+        let scopes: TimelineScopes = serde_json::from_str(SCOPES).unwrap();
+        assert_eq!(scopes.default, "following");
+        assert_eq!(scopes.tabs.iter().map(|t| t.scope.as_str()).collect::<Vec<_>>(), ["following", "all", "predictions", "fantasy"]);
+        assert_eq!(scopes.tabs[2].setup.as_deref(), Some("predictions"), "no Kalshi link: set it up");
+        assert!(scopes.leagues.iter().all(|l| l.scope == format!("league:{}", l.league.slug())));
+        let setup: TimelinePage = serde_json::from_str(SCOPE_SETUP).unwrap();
+        assert_eq!(setup.setup.as_deref(), Some("predictions"));
+        assert!(setup.items.is_empty());
+    }
+
+    #[test]
+    fn an_older_server_is_told_apart() {
+        // A page from before Scopes: no follows/scope/setup.
+        let page: TimelinePage = serde_json::from_str(TIMELINE_LEGACY).unwrap();
+        assert_eq!((page.follows.as_str(), page.scope.as_ref(), page.setup.as_ref()), ("", None, None));
+        // What it answers `scope=`: 400 bad_request, the fallback's cue.
+        let e: ApiError = serde_json::from_str(SCOPE_400).unwrap();
+        let err = Error::Api { status: 400, code: e.error.code, message: e.error.message };
+        assert!(err.is_unsupported());
+        assert!(!Error::Api { status: 401, code: "unauthorized".into(), message: String::new() }.is_unsupported());
     }
 
     /// Every field the schema requires is one our serde types read, and re-serializing a real

@@ -15,7 +15,7 @@ use rune::{App, AppSpec, KeyEvent, MenuItem, Titlebar, Tx};
 
 use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
 use crate::api::actions::{MoveOptions, Scope, Trading};
-use crate::api::{self, Client, GameDetail, League, TimelineEvent};
+use crate::api::{Client, GameDetail, League, TimelineEvent, TimelineQuery, TimelineScopes};
 use crate::backend::{self, Backend, Request, Response};
 use crate::config::Config;
 use crate::live::Conn;
@@ -99,10 +99,20 @@ pub struct State {
 
     // Timeline
     pub viewer: Option<String>,
-    pub leagues: Vec<League>,
+    /// The tabs and League row (`/timeline/scopes`, or built from `/me` on an older server).
+    pub scopes: Option<TimelineScopes>,
+    /// The Scope shown (`all`, `following`, `league:nfl`…) and how its pages are asked for.
+    pub scope: String,
+    pub query: Option<TimelineQuery>,
+    /// An older server (no Scopes): All and Leagues only, by Follows.
+    pub legacy: bool,
+    /// What the Scope needs before it shows anything (the server's `setup`).
+    pub setup: Option<String>,
+    /// A Scope's first page is on its way.
+    pub page_loading: bool,
+    /// The Follows the Scope resolved to (what `/live` follows).
     pub follows: String,
     pub tl: Timeline,
-    pub filter: Option<League>,
     pub selected: Option<String>,
     pub detail: Option<Detail>,
     pub loading_older: bool,
@@ -152,10 +162,14 @@ impl State {
             dark: None,
             error: None,
             viewer: None,
-            leagues: vec![],
+            scopes: None,
+            scope: "all".into(),
+            query: None,
+            legacy: false,
+            setup: None,
+            page_loading: false,
             follows: String::new(),
             tl: Timeline::default(),
-            filter: None,
             selected: None,
             detail: None,
             loading_older: false,
@@ -207,10 +221,14 @@ impl State {
         self.conn = Conn::Connecting;
         self.error = None;
         self.viewer = None;
-        self.leagues.clear();
+        self.scopes = None;
+        self.scope = "all".into();
+        self.query = None;
+        self.legacy = false;
+        self.setup = None;
+        self.page_loading = false;
         self.follows.clear();
         self.tl = Timeline::default();
-        self.filter = None;
         self.selected = None;
         self.detail = None;
         self.loading_older = false;
@@ -282,8 +300,12 @@ impl State {
                 self.account.read_at = b.me.read_at.clone();
                 self.account.leagues =
                     Some(crate::api::actions::LeagueSettings { order: b.me.leagues.order.clone(), hidden: b.me.leagues.hidden.clone() });
-                self.leagues = b.leagues;
-                self.follows = b.follows;
+                self.follows = b.follows();
+                self.scopes = Some(b.scopes);
+                self.legacy = b.legacy;
+                self.scope = b.scope;
+                self.query = Some(b.query);
+                self.setup = b.page.setup.clone();
                 // Keep what `/live` already brought for the same day.
                 if self.tl.sports_day != b.page.sports_day {
                     self.tl = Timeline::new(&b.page.sports_day);
@@ -311,6 +333,24 @@ impl State {
                 self.conn = Conn::Offline(e.user_message());
                 self.error = Some(e.user_message());
             }
+            Response::Page(query, r) => {
+                if self.query.as_ref() != Some(&query) {
+                    return false; // an earlier Scope's page
+                }
+                self.page_loading = false;
+                match r {
+                    Ok(page) => {
+                        self.follows = crate::backend::live_follows(&query, &page);
+                        self.tl = self.tl.rescoped(&page.sports_day);
+                        self.tl.next_before = page.next_before;
+                        self.tl.with_items(page.items);
+                        self.setup = page.setup;
+                    }
+                    Err(e) => self.error = Some(e.user_message()),
+                }
+            }
+            Response::Scopes(Ok(scopes)) => self.scopes = Some(scopes),
+            Response::Scopes(Err(e)) => log::info("scopes", e.to_string()),
             Response::Older(r) => {
                 self.loading_older = false;
                 match r {
@@ -422,7 +462,33 @@ impl State {
             return;
         }
         self.loading_older = true;
-        self.request(Request::Older { follows: self.follows.clone(), before });
+        let Some(query) = self.query.clone() else { return };
+        self.request(Request::Older { query, before });
+    }
+
+    /// Show another Scope: its first page, and `/live` follows it.
+    pub fn select_scope(&mut self, scope: &str) {
+        if scope == self.scope && !self.page_loading && self.query.is_some() {
+            return;
+        }
+        let Some(scopes) = &self.scopes else { return };
+        let Some(query) = crate::backend::query_for(scope, self.legacy, scopes) else {
+            self.notice = Some(act::Notice { text: "This needs a newer Sportsline server.".into(), scope: None });
+            return;
+        };
+        self.scope = scope.to_string();
+        self.query = Some(query.clone());
+        self.select(None);
+        self.tl = self.tl.rescoped(&self.tl.sports_day.clone());
+        self.setup = None;
+        self.loading_older = false;
+        self.page_loading = true;
+        self.request(Request::Timeline(query));
+    }
+
+    /// The League a `league:` Scope shows, if it is one.
+    pub fn scope_league(&self) -> Option<League> {
+        self.scopes.as_ref()?.leagues.iter().find(|l| l.scope == self.scope).map(|l| l.league)
     }
 
     /// Open a Prediction in the pane; the same one again closes it.
@@ -581,9 +647,4 @@ pub fn run() {
     let app = build();
     backend::install(app.handle());
     app.run();
-}
-
-/// What `api` means by All, for the tests and tooling that build follows themselves.
-pub fn all_follows(me: &api::Me) -> String {
-    api::all_follows(&api::row_leagues(me))
 }

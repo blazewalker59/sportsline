@@ -26,6 +26,15 @@ browser, you pick your account, and the browser hands the app a read-only device
 it keeps in your Keychain. It's listed on the web's Agents page under "Mac apps", where you can
 revoke it. **Sign Out** is in the app menu and the title bar.
 
+## Timeline
+
+The Timeline's tabs (Following, All, Predictions, Fantasy) and the League row under All come
+from the server (`GET /api/v1/timeline/scopes`), each page from `/timeline?scope=…`, and `/live`
+follows the Follows the server resolved for the Scope shown. A Scope that needs setting up (no
+Follows yet, no Kalshi or Fantasy link) says so and points to the web app. Against a server from
+before Scopes (it answers `scope=` with 400), the app falls back to All and the League row by
+`follows=` (`src/api/legacy.rs`).
+
 ## Actions
 
 What the web app does, from the Mac (docs/api-v1.md "Actions", docs/adr/0013 "Actions from
@@ -105,7 +114,7 @@ SPORTSLINE_AUTOSIGNIN=1 SPORTSLINE_OPENER=$PWD/scripts/local-connect.sh cargo ru
 
 Debug builds take Rune's headless flags. Without `SPORTSLINE_TOKEN` they run the demo; with it,
 that server (loading synchronously, as headless time is virtual). Scenes (`--list-scenes`):
-`default`, `dark`, `light`, `nhl`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
+`default`, `dark`, `light`, `nhl`, `following`, `scope-fantasy`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
 frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live` frame),
 `reconnecting`, `ticking`, `predictions`, `predictions-dark`, `predictions-pane`,
 `predictions-pane-combo`, `predictions-pane-dark`, `fantasy`, `fantasy-pane`, `fantasy-league`,
@@ -174,9 +183,11 @@ Not production-ready yet, and not fixed in this round:
   protection keychain with an access group) removes this. Not exercised end to end here, to
   avoid Keychain prompts on the build machine.
 - **Notifications**: none yet.
-- **Scopes**: All and per-League tabs only; no Following, Predictions or Fantasy Scopes, college
-  opt-ins, Highlights, Read Marker or Sports Day picker. A League tab filters All's items rather
-  than fetching its own Scope (wrong for a hidden League).
+- **Timeline**: no Highlights filter, Catch-up or Sports Day picker; no narrowing to one
+  Prediction or Matchup.
+- **Older servers**: against a server from before Scopes (production until the next deploy),
+  the Timeline offers All and the League row only, asked for by `follows=` (`src/api/legacy.rs`,
+  to delete once every server has Scopes).
 - **Live**: no `/live?game=` socket for an open Game; no reconnect on wake/network change
   (only backoff); the first page and the socket open separately, so an event in that gap waits
   for the next reconnect's refetch.

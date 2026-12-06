@@ -26,6 +26,11 @@ pub fn respond(req: Request) -> Option<Response> {
     Some(match req {
         Request::Boot => Response::Booted(boot()),
         Request::Older { .. } => return None,
+        Request::Timeline(query) => {
+            let r = page(&query);
+            Response::Page(query, r)
+        }
+        Request::Scopes => Response::Scopes(Ok(scopes())),
         Request::Game(id) => {
             let r = detail(&id);
             Response::Game(id, r)
@@ -211,14 +216,67 @@ pub fn boot() -> std::result::Result<Boot, Error> {
     }))?;
     let mut me = me;
     me.follows = follows_list();
-    let leagues = row_leagues(&me);
-    let follows = all_follows(&leagues);
-    Ok(Boot {
-        me,
-        leagues,
-        follows,
-        page: TimelinePage { sports_day: SPORTS_DAY.into(), items: items(), next_before: None },
-        games: games(),
+    let scopes = scopes();
+    let query = TimelineQuery::Scope(scopes.default.clone());
+    let page = page(&query)?;
+    Ok(Boot { me, scope: scopes.default.clone(), scopes, legacy: false, query, page, games: games() })
+}
+
+/// The demo's tabs, as `/timeline/scopes` gives them.
+fn scopes() -> TimelineScopes {
+    let tab = |t: &str, label: &str| ScopeTab { tab: t.into(), scope: t.into(), label: label.into(), setup: None };
+    TimelineScopes {
+        default: "all".into(),
+        tabs: vec![tab("following", "Following"), tab("all", "All"), tab("predictions", "Predictions"), tab("fantasy", "Fantasy")],
+        leagues: [League::Mlb, League::Nba, League::Nfl, League::Nhl]
+            .into_iter()
+            .map(|l| ScopeLeague { scope: format!("league:{}", l.slug()), league: l, label: l.label().into() })
+            .collect(),
+    }
+}
+
+/// A Scope's page, as the server would resolve it over the demo slate.
+fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
+    let TimelineQuery::Scope(scope) = query else { return Err(not_found("Scope")) };
+    let follows = follows_list();
+    let (items, setup, resolved): (Vec<TimelineItem>, Option<&str>, String) = match scope.as_str() {
+        "all" => (items(), None, "league:mlb,league:nba,league:nfl,league:nhl".into()),
+        "following" if follows.is_empty() => (vec![], Some("following"), String::new()),
+        "following" => {
+            let teams: Vec<String> = follows
+                .iter()
+                .filter_map(|f| if let ViewerFollow::Team { team_id } = &f.follow { Some(team_id.clone()) } else { None })
+                .collect();
+            let leagues: Vec<League> =
+                follows.iter().filter_map(|f| if let ViewerFollow::League { league } = &f.follow { Some(*league) } else { None }).collect();
+            let shown = items()
+                .into_iter()
+                .filter(|i| leagues.contains(&i.league) || teams.contains(&i.away_team.id) || teams.contains(&i.home_team.id))
+                .collect();
+            (shown, None, String::new())
+        }
+        // The Games the demo's open Predictions depend on.
+        "predictions" => {
+            let games = ["gm_bos_nyk", "gm_tor_mtl", "gm_kc_buf", "gm_phi_dal", "gm_lad_sf"];
+            (
+                items().into_iter().filter(|i| games.contains(&i.game_id.as_str())).collect(),
+                None,
+                games.map(|g| format!("game:{g}")).join(","),
+            )
+        }
+        "fantasy" => (vec![], Some("fantasy-matchups"), String::new()),
+        s => match s.strip_prefix("league:").and_then(|l| serde_json::from_value::<League>(json!(l)).ok()) {
+            Some(l) => (items().into_iter().filter(|i| i.league == l).collect(), None, s.to_string()),
+            None => return Err(Error::Api { status: 400, code: "bad_request".into(), message: "scope: Unknown scope".into() }),
+        },
+    };
+    Ok(TimelinePage {
+        sports_day: SPORTS_DAY.into(),
+        items,
+        next_before: None,
+        follows: resolved,
+        scope: Some(scope.clone()),
+        setup: setup.map(Into::into),
     })
 }
 
@@ -315,6 +373,8 @@ fn item(
         revised_at: (k == Revised).then(|| iso_ago(0)),
         overturn_of: (k == Overturn).then(|| "mock-15".into()),
         players: vec![],
+        headline: None,
+        summary: None,
         detail: Value::Null,
     }
 }

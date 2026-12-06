@@ -18,7 +18,9 @@ pub const SCENES: &[Scene] = &[
     ("default", |_| {}),
     ("dark", |s| s.dark = Some(true)),
     ("light", |s| s.dark = Some(false)),
-    ("nhl", |s| s.filter = Some(crate::api::League::Nhl)),
+    ("nhl", |s| s.select_scope("league:nhl")),
+    ("following", |s| s.select_scope("following")),
+    ("scope-fantasy", |s| s.select_scope("fantasy")),
     ("detail", |s| {
         let id = first_game(s);
         s.select(id);
@@ -258,7 +260,8 @@ fn simulate_frame(s: &mut State) {
 /// Wait (up to 90s) for one real `/live` frame with an upsert and apply it.
 fn real_frame(s: &mut State) {
     let Some(c) = s.backend.client().cloned() else { return };
-    match live::first_frame(&c, &s.follows, Duration::from_secs(90)) {
+    let follows = s.follows.clone();
+    match live::first_frame(&c, &follows, Duration::from_secs(90)) {
         Ok(ev) => {
             crate::log::info("scene", format!("real /live frame with {} events", ev.len()));
             s.apply(Response::Live(ev));

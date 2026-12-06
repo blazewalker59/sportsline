@@ -32,7 +32,9 @@ fn the_demo_boots_through_the_reducer() {
     assert_eq!(s.viewer.as_deref(), Some("Demo"));
     assert_eq!(s.tl.items.len(), demo::items().len());
     assert_eq!(s.tl.games.len(), demo::games().len());
-    assert_eq!(s.follows, "league:mlb,league:nba,league:nfl,league:nhl");
+    assert_eq!(s.scope, "all", "the server's default Scope");
+    assert_eq!(s.follows, "league:mlb,league:nba,league:nfl,league:nhl", "as the server resolved it");
+    assert_eq!(s.scopes.as_ref().map(|sc| sc.tabs.len()), Some(4));
 }
 
 #[test]
@@ -93,7 +95,14 @@ fn an_older_page_merges_and_moves_the_cursor() {
     let mut old = s.tl.ordered()[0].clone();
     old.id = "older-1".into();
     old.occurred_at = "2026-12-05T19:00:00Z".into();
-    let page = TimelinePage { sports_day: s.tl.sports_day.clone(), items: vec![old], next_before: None };
+    let page = TimelinePage {
+        sports_day: s.tl.sports_day.clone(),
+        items: vec![old],
+        next_before: None,
+        follows: String::new(),
+        scope: None,
+        setup: None,
+    };
     s.apply(Response::Older(Ok(page)));
     assert!(!s.loading_older);
     assert_eq!(s.tl.next_before, None);
@@ -115,7 +124,14 @@ fn the_gap_after_a_reconnect_is_merged_by_id() {
     let n = s.tl.items.len();
     let mut again = s.tl.ordered()[0].clone();
     again.description = "Same id, fresher".into();
-    let page = TimelinePage { sports_day: s.tl.sports_day.clone(), items: vec![again.clone()], next_before: None };
+    let page = TimelinePage {
+        sports_day: s.tl.sports_day.clone(),
+        items: vec![again.clone()],
+        next_before: None,
+        follows: String::new(),
+        scope: None,
+        setup: None,
+    };
     s.apply(Response::GapFilled(page, vec![]));
     assert_eq!(s.tl.items.len(), n);
     assert_eq!(s.tl.items[&again.id].description, "Same id, fresher");
@@ -356,7 +372,7 @@ fn league_settings_reorder_and_save() {
     s.save_settings();
     let saved = s.account.leagues.clone().expect("saved");
     assert_eq!(saved.order, vec![crate::api::League::Mlb, crate::api::League::Nba, crate::api::League::Nhl, crate::api::League::Nfl]);
-    assert_eq!(s.leagues, vec![crate::api::League::Nba, crate::api::League::Nhl, crate::api::League::Nfl], "MLB left out of All");
+    assert!(s.scopes.is_some(), "the League row is read from the server again");
 }
 
 #[test]
@@ -369,4 +385,61 @@ fn esc_closes_the_newest_thing_first() {
     assert!(s.cash.is_none() && s.pred_sel.is_some(), "the sheet, then the pane");
     assert!(s.dismiss());
     assert!(s.pred_sel.is_none());
+}
+
+// ---------------------------------------------------------------- Scopes
+
+#[test]
+fn switching_scope_reads_its_page_from_the_server() {
+    let mut s = demo();
+    s.select_scope("league:nhl");
+    assert_eq!(s.scope, "league:nhl");
+    assert_eq!(s.scope_league(), Some(crate::api::League::Nhl));
+    assert!(!s.tl.items.is_empty() && s.tl.items.values().all(|i| i.league == crate::api::League::Nhl));
+    assert_eq!(s.follows, "league:nhl");
+    assert_eq!(s.tl.games.len(), demo::games().len(), "the day's Games stay across Scopes");
+    s.select_scope("predictions");
+    assert!(
+        s.tl.items.values().all(|i| ["gm_bos_nyk", "gm_tor_mtl", "gm_kc_buf", "gm_phi_dal", "gm_lad_sf"].contains(&i.game_id.as_str()))
+    );
+    assert!(s.follows.starts_with("game:"), "/live follows what the server resolved");
+}
+
+#[test]
+fn a_scope_that_needs_setting_up_says_so() {
+    let mut s = demo();
+    s.select_scope("fantasy");
+    assert_eq!(s.setup.as_deref(), Some("fantasy-matchups"));
+    assert!(s.tl.items.is_empty());
+    s.select_scope("all");
+    assert_eq!(s.setup, None);
+}
+
+#[test]
+fn a_page_for_an_earlier_scope_is_dropped() {
+    let mut s = demo();
+    s.select_scope("league:nba");
+    let stale = crate::api::TimelinePage {
+        sports_day: s.tl.sports_day.clone(),
+        items: demo::items(),
+        next_before: None,
+        follows: "league:mlb".into(),
+        scope: Some("league:mlb".into()),
+        setup: None,
+    };
+    assert!(!s.apply(Response::Page(crate::api::TimelineQuery::Scope("league:mlb".into()), Ok(stale))));
+    assert!(s.tl.items.values().all(|i| i.league == crate::api::League::Nba));
+}
+
+#[test]
+fn an_older_server_offers_all_and_leagues_by_follows() {
+    let mut s = demo();
+    let me = crate::demo::boot().expect("demo").me;
+    s.scopes = Some(crate::api::legacy::scopes(&me));
+    s.legacy = true;
+    s.select_scope("following");
+    assert_eq!(s.scope, "all", "Following needs the newer server");
+    assert!(s.notice.is_some());
+    s.select_scope("league:nfl");
+    assert_eq!(s.query, Some(crate::api::TimelineQuery::Follows("league:nfl".into())));
 }

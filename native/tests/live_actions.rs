@@ -23,7 +23,7 @@ fn account_actions_round_trip_and_replay() {
     let Some(c) = client() else { return };
     let me = c.me().expect("/me");
     let team = c
-        .timeline(&sportsline::app::all_follows(&me), None)
+        .timeline(&sportsline::api::TimelineQuery::Scope("all".into()), None)
         .expect("timeline")
         .items
         .first()

@@ -179,7 +179,8 @@ impl State {
     }
 
     pub fn open_settings(&mut self) {
-        self.account.draft = self.account.leagues.clone().or_else(|| Some(LeagueSettings { order: self.leagues.clone(), hidden: vec![] }));
+        let row = self.scopes.as_ref().map(|s| s.leagues.iter().map(|l| l.league).collect()).unwrap_or_default();
+        self.account.draft = self.account.leagues.clone().or_else(|| Some(LeagueSettings { order: row, hidden: vec![] }));
         self.tab = Tab::Settings;
     }
 
@@ -388,7 +389,17 @@ impl State {
             Response::LeagueOrdered(Ok(settings)) => {
                 self.account.draft = Some(settings.clone());
                 self.account.leagues = Some(settings.clone());
-                self.leagues = settings.order.iter().copied().filter(|l| !l.is_college() && !settings.hidden.contains(l)).collect();
+                // The League row comes from the server: read the tabs again.
+                if self.legacy {
+                    if let Some(sc) = &mut self.scopes {
+                        sc.leagues.retain(|l| !settings.hidden.contains(&l.league));
+                        sc.leagues.sort_by_key(|l| settings.order.iter().position(|o| *o == l.league).unwrap_or(usize::MAX));
+                    }
+                } else {
+                    for r in self.backend.request(Request::Scopes) {
+                        self.apply(r);
+                    }
+                }
                 self.notice = Some(Notice { text: "Saved. All shows the Leagues you left on, in this order.".into(), scope: None });
             }
             Response::LeagueOrdered(Err(e)) => self.fail(&e),

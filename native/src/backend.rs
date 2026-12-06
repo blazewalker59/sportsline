@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rune::{AppHandle, Tx};
 
@@ -18,7 +18,7 @@ use crate::api::actions::{
     ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
     Trading,
 };
-use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage};
+use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage, TimelineQuery, TimelineScopes};
 use crate::app::State;
 use crate::cashout;
 use crate::live::{self, Conn};
@@ -29,10 +29,14 @@ pub type Result<T> = std::result::Result<T, api::Error>;
 #[derive(Clone, Debug)]
 pub enum Request {
     Boot,
+    /// A Scope's first page (switching tabs; `/live` follows it).
+    Timeline(TimelineQuery),
     Older {
-        follows: String,
+        query: TimelineQuery,
         before: String,
     },
+    /// The tabs again (after the League order changed).
+    Scopes,
     Game(String),
     Predictions,
     Fantasy,
@@ -88,14 +92,42 @@ pub enum Act {
 
 pub struct Boot {
     pub me: Me,
-    pub leagues: Vec<League>,
-    pub follows: String,
+    pub scopes: TimelineScopes,
+    /// A server from before Scopes: pages are asked for by Follows built here (api::legacy).
+    pub legacy: bool,
+    /// The Scope it opened on, and how it was asked for.
+    pub scope: String,
+    pub query: TimelineQuery,
     pub page: TimelinePage,
     pub games: Vec<GameSummary>,
 }
 
+impl Boot {
+    /// What `/live` subscribes with for the first page.
+    pub fn follows(&self) -> String {
+        live_follows(&self.query, &self.page)
+    }
+}
+
+/// The Follows `/live` takes for a page: the server's resolution, or (older server) our own.
+pub fn live_follows(query: &TimelineQuery, page: &TimelinePage) -> String {
+    match query {
+        _ if !page.follows.is_empty() => page.follows.clone(),
+        TimelineQuery::Follows(f) => f.clone(),
+        TimelineQuery::Scope(_) => String::new(),
+    }
+}
+
+/// How to ask for `scope`'s pages: by Scope, or on an older server by Follows (None: that
+/// server can't show it).
+pub fn query_for(scope: &str, legacy: bool, scopes: &TimelineScopes) -> Option<TimelineQuery> {
+    if legacy { api::legacy::follows(scope, scopes).map(TimelineQuery::Follows) } else { Some(TimelineQuery::Scope(scope.to_string())) }
+}
+
 pub enum Response {
     Booted(Result<Boot>),
+    Page(TimelineQuery, Result<TimelinePage>),
+    Scopes(Result<TimelineScopes>),
     Older(Result<TimelinePage>),
     Game(String, Result<GameDetail>),
     Predictions(Result<(Predictions, PredictionRecord)>),
@@ -191,20 +223,41 @@ fn act(client: &Client, a: Act) -> Response {
     }
 }
 
-/// `/me` → All's follows → the first `/timeline` page and `/games`.
+/// `/me` → the tabs (`/timeline/scopes`) → the default Scope's first page → `/games`. A server
+/// from before Scopes (404 for the tabs, 400 for `scope=`) gets All by Follows instead.
 pub fn boot(client: &Client) -> Result<Boot> {
     let me = client.me()?;
-    let leagues = api::row_leagues(&me);
-    let follows = api::all_follows(&leagues);
-    let page = client.timeline(&follows, None)?;
+    let (mut scopes, mut legacy) = match client.timeline_scopes() {
+        Ok(s) => (s, false),
+        Err(e) if e.is_unsupported() => (api::legacy::scopes(&me), true),
+        Err(e) => return Err(e),
+    };
+    let mut scope = scopes.default.clone();
+    let mut query = query_for(&scope, legacy, &scopes).unwrap_or_else(|| TimelineQuery::Scope(scope.clone()));
+    let page = match client.timeline(&query, None) {
+        Err(e) if !legacy && e.is_unsupported() => {
+            log::info("boot", "the server doesn't take scope=: falling back to follows=");
+            scopes = api::legacy::scopes(&me);
+            legacy = true;
+            scope = scopes.default.clone();
+            query = query_for(&scope, true, &scopes).unwrap_or(TimelineQuery::Follows(String::new()));
+            client.timeline(&query, None)?
+        }
+        other => other?,
+    };
     let games = client.games()?;
-    Ok(Boot { me, leagues, follows, page, games })
+    Ok(Boot { me, scopes, legacy, scope, query, page, games })
 }
 
 fn fetch(client: &Client, req: Request) -> Response {
     match req {
         Request::Boot => Response::Booted(boot(client)),
-        Request::Older { follows, before } => Response::Older(client.timeline(&follows, Some(&before))),
+        Request::Timeline(query) => {
+            let r = client.timeline(&query, None);
+            Response::Page(query, r)
+        }
+        Request::Scopes => Response::Scopes(client.timeline_scopes()),
+        Request::Older { query, before } => Response::Older(client.timeline(&query, Some(&before))),
         Request::Game(id) => {
             let r = client.game(&id);
             Response::Game(id, r)
@@ -263,6 +316,10 @@ pub struct Session {
     client: Client,
 }
 
+/// What a session's `/live` follows: the Scope shown, and the Follows it resolved to. The
+/// worker moves it when the Viewer switches Scope; the socket follows.
+pub type Target = Arc<Mutex<live::Target>>;
+
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = SESSION.compare_exchange(self.id, self.id + 1, Ordering::SeqCst, Ordering::SeqCst);
@@ -276,12 +333,21 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
     let (tx, rx) = channel::<Request>();
     let worker = client.clone();
     let session_client = client.clone();
+    let target: Target = Arc::new(Mutex::new(live::Target::default()));
+    let worker_target = target.clone();
     let spawned = std::thread::Builder::new().name("sportsline-worker".into()).spawn(move || {
         while let Ok(req) = rx.recv() {
             if !is_current(id) {
                 break;
             }
-            deliver(id, fetch(&worker, req));
+            let r = fetch(&worker, req);
+            // A new Scope's page: `/live` moves to its Follows.
+            if let Response::Page(q, Ok(page)) = &r
+                && let Ok(mut t) = worker_target.lock()
+            {
+                *t = live::Target { query: Some(q.clone()), follows: live_follows(q, page) };
+            }
+            deliver(id, r);
         }
     });
     if let Err(e) = spawned {
@@ -292,10 +358,13 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
             Some(b) => Ok(b),
             None => boot(&client),
         };
-        let follows = b.as_ref().ok().map(|b| b.follows.clone());
+        let first = b.as_ref().ok().map(|b| live::Target { query: Some(b.query.clone()), follows: b.follows() });
         deliver(id, Response::Booted(b));
-        if let Some(follows) = follows {
-            live::run(id, client, follows);
+        if let Some(first) = first {
+            if let Ok(mut t) = target.lock() {
+                *t = first;
+            }
+            live::run(id, client, target);
         }
     });
     if let Err(e) = booting {
@@ -336,7 +405,7 @@ impl Backend {
                 let r = fetch(client, req);
                 // Headless tooling: show whether the live upgrade works; the app holds it open.
                 let conn = match (&r, boot) {
-                    (Response::Booted(Ok(b)), true) => Some(match live::connect(client, &b.follows) {
+                    (Response::Booted(Ok(b)), true) => Some(match live::connect(client, &b.follows()) {
                         Ok(mut ws) => {
                             let _ = ws.close(None);
                             Conn::Live

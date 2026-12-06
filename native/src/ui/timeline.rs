@@ -49,13 +49,40 @@ fn header(s: &State, k: Sig) -> El {
     }
     let sub = text(stats).key("stats").font(LABEL_LIGHT).color(k.muted).px(20.0).pb(6.0).truncate().w_full();
 
-    let games: Vec<&GameSummary> = s.tl.ordered_games().into_iter().filter(|g| s.filter.is_none_or(|l| l == g.league)).collect();
+    // A League's Scope shows its Games; every other Scope, the day's.
+    let league = s.scope_league();
+    let games: Vec<&GameSummary> = s.tl.ordered_games().into_iter().filter(|g| league.is_none_or(|l| l == g.league)).collect();
     let live = games.iter().filter(|g| g.status == "live").count();
-    let mut chips = row().key("league-row").gap(6.0).role("tablist").label("Leagues");
-    chips = chips.child(chip(s.filter.is_none(), None, k));
-    for &l in &s.leagues {
-        chips = chips.child(chip(s.filter == Some(l), Some(l), k));
+    // The tabs as the server orders them, and under All (or a League) the League row.
+    let mut chips = row().key("scope-row").gap(6.0).role("tablist").label("Timeline");
+    let mut row_ = row().key("league-row").gap(6.0).role("tablist").label("Leagues");
+    let has_tabs = s.scopes.as_ref().is_some_and(|sc| sc.tabs.len() > 1);
+    if let Some(scopes) = &s.scopes {
+        // One tab (an older server's All): it leads the League row instead of a row of its own.
+        let lone = scopes.tabs.len() == 1;
+        for t in &scopes.tabs {
+            let on = s.scope == t.scope || (t.scope == "all" && league.is_some() && !lone);
+            let c = chip(&t.scope, &t.label.to_uppercase(), None, if lone { s.scope == t.scope } else { on }, k);
+            if lone { row_ = row_.child(c) } else { chips = chips.child(c) }
+        }
+        if s.scope == "all" || league.is_some() {
+            for l in &scopes.leagues {
+                row_ = row_.child(chip(&l.scope, &l.label.to_uppercase(), Some(l.league), s.scope == l.scope, k));
+            }
+        }
     }
+    let label = s
+        .scopes
+        .as_ref()
+        .and_then(|sc| {
+            sc.tabs
+                .iter()
+                .map(|t| (&t.scope, &t.label))
+                .chain(sc.leagues.iter().map(|l| (&l.scope, &l.label)))
+                .find(|(sc, _)| **sc == s.scope)
+        })
+        .map(|(_, l)| l.to_uppercase())
+        .unwrap_or_else(|| s.scope.to_uppercase());
     let hero = col()
         .key("hero")
         .mx(20.0)
@@ -66,11 +93,16 @@ fn header(s: &State, k: Sig) -> El {
         .fill(k.surface)
         .border(1.0, k.border)
         .shadow(1.0, 0.0, k.highlight)
-        .child(row().gap(8.0).center_y().child(led(live > 0)).child(
-            text(format!("{} · {live} LIVE · {} GAMES", s.filter.map_or("ALL", |l| l.label()), games.len())).font(LABEL).color(k.muted),
-        ))
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(led(live > 0))
+                .child(text(format!("{label} · {live} LIVE · {} GAMES", games.len())).font(LABEL).color(k.muted)),
+        )
         .child(scoreboard_strip(s, &games, k))
-        .child(chips.scroll_x());
+        .child(if has_tabs { chips.scroll_x() } else { el() })
+        .child(row_.scroll_x());
     let mut c = col().w_full().min_w(0.0).gap(2.0).child(sub).child(hero);
     if let Some(e) = &s.error {
         c = c.child(wrapping(e.clone()).key("error").font(SMALL).color(k.live).mx(20.0).mt(8.0).px(12.0).py(8.0).radius(10.0).fill(k.well));
@@ -78,13 +110,13 @@ fn header(s: &State, k: Sig) -> El {
     c
 }
 
-fn chip(on: bool, l: Option<League>, k: Sig) -> El {
-    let label = l.map_or("ALL LEAGUES", |l| l.label());
-    let key = l.map_or("all", |l| l.slug());
+/// A Scope chip: a tab, or a League with its colour.
+fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> El {
+    let key = scope.replace(':', "-");
     let mut r = row()
         .key(format!("chip-{key}"))
         .role("tab")
-        .label(label)
+        .label(label.to_string())
         .checked(on)
         .focusable(true)
         .h(32.0)
@@ -95,13 +127,34 @@ fn chip(on: bool, l: Option<League>, k: Sig) -> El {
         .fill(if on { k.fg } else { k.surface })
         .border(1.0, if on { k.fg } else { k.border })
         .motion(Spring::new(0.25, 0.1));
-    if let Some(l) = l {
+    if let Some(l) = league {
         r = r.child(el().size(10.0, 10.0).radius(2.0).fill(league_color(l)));
     }
-    r.child(text(label).font(LABEL).color(if on { k.bg } else { k.fg })).on_press(move |s: &mut State| {
-        s.filter = l;
-        s.select(None);
-    })
+    let scope = scope.to_string();
+    r.child(text(label.to_string()).font(LABEL).color(if on { k.bg } else { k.fg })).on_press(move |s: &mut State| s.select_scope(&scope))
+}
+
+/// What a Scope needs before it shows anything, as the web's Timeline says it.
+fn setup_card(s: &State, setup: &str, k: Sig) -> El {
+    let (title, body, path) = match setup {
+        "following" => {
+            ("Nothing followed yet", "Follow Teams, Players or Leagues (☆ in a Game, or ⚙ for Leagues) and their Plays show here.", None)
+        }
+        "predictions" => {
+            ("Link Kalshi in the web app", "Predictions shows the Games your open Predictions depend on.", Some("/predictions"))
+        }
+        "fantasy" => {
+            ("Link ESPN or Sleeper in the web app", "Fantasy shows Plays by the Players starting in your Matchups.", Some("/fantasy"))
+        }
+        _ => ("No Matchup this week", "Fantasy shows Plays by the Players starting in your Matchups, when there are some.", None),
+    };
+    match path {
+        Some(p) => super::predictions::link_card(s, "scope-setup", title, body, p, k),
+        None => card(k)
+            .key("scope-setup")
+            .child(wrapping(title.to_string()).font(HEADLINE).color(k.fg))
+            .child(wrapping(body.to_string()).font(SMALL).color(k.muted)),
+    }
 }
 
 fn scoreboard_strip(s: &State, games: &[&GameSummary], k: Sig) -> El {
@@ -171,12 +224,13 @@ fn feed(s: &State, k: Sig) -> El {
         );
     }
     let shown: Vec<&TimelineItem> =
-        s.tl.ordered()
-            .into_iter()
-            .filter(|it| s.filter.is_none_or(|l| l == it.league) && s.selected.as_ref().is_none_or(|id| id == &it.game_id))
-            .collect();
+        s.tl.ordered().into_iter().filter(|it| s.selected.as_ref().is_none_or(|id| id == &it.game_id)).collect();
+    if let Some(setup) = &s.setup {
+        return list.child(setup_card(s, setup, k));
+    }
     if shown.is_empty() {
         let msg = match &s.conn {
+            _ if s.page_loading => "Loading…",
             Conn::Connecting => "Loading…",
             _ => "Nothing yet. Plays will appear here as they happen.",
         };
@@ -291,7 +345,8 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
     let is_struck = it.status == ItemStatus::Overturned;
     let overturn = it.kind == ItemKind::Overturn;
     let revised = it.revised_at.is_some();
-    let headline = it.play_type.as_deref().map(humanize).unwrap_or_default();
+    // The server's headline; on an older server, the Play's type in words.
+    let headline = it.headline.clone().or_else(|| it.play_type.as_deref().map(humanize)).unwrap_or_default();
     if it.significance == Some(Significance::Scoring) || overturn {
         let (fill, ink) = if overturn { (k.surface, k.fg) } else { (k.fg, k.bg) };
         let mut b = col()
@@ -321,14 +376,26 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
         if revised {
             tag.push_str(" · UPDATED");
         }
-        let head = if overturn { "OVERTURNED".to_string() } else { headline.to_uppercase() };
+        let head = if overturn { it.headline.clone().unwrap_or_else(|| "Overturned".into()) } else { headline.clone() }.to_uppercase();
         b.child(row().gap(8.0).center_y().child(led(!overturn && !is_struck)).child(text(tag).font(LABEL).color(if overturn {
             k.muted
         } else {
             ink.alpha(0.7)
         })))
         .child(struck(text(head.clone()).font(HEADLINE).color(ink), &head, is_struck))
-        .child(struck(wrapping(it.description.clone()).font(BODY_BOLD).color(ink), &it.description, is_struck))
+        .child(match &it.summary {
+            Some(sum) => struck(wrapping(sum.clone()).font(BODY_BOLD).color(ink), sum, is_struck),
+            None => el(),
+        })
+        .child(struck(
+            wrapping(it.description.clone()).font(if it.summary.is_some() { SMALL } else { BODY_BOLD }).color(if it.summary.is_some() {
+                ink.alpha(0.7)
+            } else {
+                ink
+            }),
+            &it.description,
+            is_struck,
+        ))
         .child(
             row()
                 .mt(2.0)

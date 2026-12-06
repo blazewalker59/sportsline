@@ -4,7 +4,7 @@
 
 use std::process::ExitCode;
 
-use sportsline::api::Client;
+use sportsline::api::{Client, TimelineQuery};
 use sportsline::config::Config;
 use sportsline::{app, auth, live};
 
@@ -22,7 +22,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         };
         let client = Client::new(&config.base, token);
-        let result = client.me().map_err(|e| e.to_string()).and_then(|me| live::probe(&client, &app::all_follows(&me)));
+        // All's Follows as the server resolves them.
+        let result = client
+            .timeline(&TimelineQuery::Scope("all".into()), None)
+            .map_err(|e| e.to_string())
+            .and_then(|page| live::probe(&client, &page.follows));
         if let Err(e) = result {
             eprintln!("{e}");
             return ExitCode::FAILURE;

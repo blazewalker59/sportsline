@@ -17,6 +17,15 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    /// Another Scope's items on the same day: the day's Games stay, the items go.
+    pub fn rescoped(&self, sports_day: &str) -> Self {
+        let mut next = Timeline::new(sports_day);
+        if sports_day == self.sports_day {
+            next.games = self.games.clone();
+        }
+        next
+    }
+
     pub fn new(sports_day: &str) -> Self {
         Timeline { sports_day: sports_day.into(), ..Default::default() }
     }
