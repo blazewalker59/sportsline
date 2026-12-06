@@ -1,6 +1,7 @@
 //! The Timeline's reads against a real server (local dev), read-only: a past Sports Day's page
-//! and Games (`sportsDay=`), every recorded detail typed, and the one-Game socket
-//! (`/live?game=`). Skipped unless SPORTSLINE_IT_URL and SPORTSLINE_IT_TOKEN are set:
+//! and Games (`sportsDay=`), every recorded detail typed, the one-Game socket (`/live?game=`),
+//! and catch-up from a page's cursor (`/timeline/changes`). Skipped unless SPORTSLINE_IT_URL and
+//! SPORTSLINE_IT_TOKEN are set:
 //!
 //!   SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test live_timeline
 
@@ -51,4 +52,22 @@ fn the_one_game_socket_upgrades() {
     let Some(game) = c.games().expect("games").into_iter().next() else { return };
     let mut ws = sportsline::live::connect_game(&c, &game.id).expect("/live?game= upgrades");
     let _ = ws.close(None);
+}
+
+#[test]
+fn the_gap_after_a_page_fills_from_its_cursor() {
+    let Some(c) = client() else { return };
+    let all = TimelineQuery::Scope("all".into());
+    let page = c.timeline(&all, None).expect("today");
+    let Some(cursor) = page.cursor else {
+        // A server from before catch-up: the app reads the page again instead.
+        assert!(c.timeline_changes(0, &all).is_err_and(|e| e.is_unsupported()));
+        return;
+    };
+    match sportsline::live::catch_up(Some(cursor), |since| c.timeline_changes(since, &all)).expect("catch-up") {
+        sportsline::live::CatchUp::Changes { cursor: next, .. } => assert!(next >= cursor, "cursors only grow"),
+        sportsline::live::CatchUp::Reset => panic!("a page's own cursor is never too old"),
+    }
+    // From the start of time the answer is a reset or every change kept, never an error.
+    assert!(sportsline::live::catch_up(Some(0), |since| c.timeline_changes(since, &all)).is_ok());
 }

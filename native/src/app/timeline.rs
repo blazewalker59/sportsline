@@ -111,7 +111,27 @@ impl State {
         self.request(Request::Day { query, day: shown });
     }
 
-    /// A day after today's rolled over (the gap refetch after a night's sleep): today moves on.
+    /// A Play from the next Sports Day (the Mac slept through the turn of the day, or it passed
+    /// while live): today moves on, and the new day's page and Games are read. Only Plays: a
+    /// Game of tomorrow's can change (a postponement) before its day begins.
+    pub(super) fn roll_on_events(&mut self, events: &[TimelineEvent]) {
+        if !self.view.is_today() || self.view.today.is_empty() {
+            return;
+        }
+        let Some(next) = timeline::shift_day(&self.view.today, 1) else { return };
+        let begun = events.iter().any(|e| matches!(e, TimelineEvent::Upsert { item } if item.sports_day == next));
+        if !begun {
+            return;
+        }
+        let day = next;
+        self.view.today = day.clone();
+        self.tl = Timeline::new(&day);
+        let Some(query) = self.query.clone() else { return };
+        self.page_loading = true;
+        self.request(Request::Day { query, day });
+    }
+
+    /// A reset's page from a day after today's: today moves on.
     pub(super) fn roll_day(&mut self, page: &TimelinePage) {
         if self.view.is_today() && !self.view.today.is_empty() && page.sports_day > self.view.today {
             self.view.today = page.sports_day.clone();
@@ -384,7 +404,14 @@ impl State {
         for ev in events {
             match ev {
                 TimelineEvent::Upsert { item } if &item.game_id == id => match d.items.iter_mut().find(|i| i.id == item.id) {
-                    Some(slot) => *slot = (**item).clone(),
+                    Some(slot) => {
+                        // Live and catch-up upserts carry no reactions: keep the ones read.
+                        let reactions = slot.reactions.take();
+                        *slot = (**item).clone();
+                        if slot.reactions.is_none() {
+                            slot.reactions = reactions;
+                        }
+                    }
                     None => d.items.push((**item).clone()),
                 },
                 TimelineEvent::Remove { id: gone, .. } => d.items.retain(|i| &i.id != gone),
@@ -441,11 +468,45 @@ impl State {
                 if self.detail.as_ref().is_none_or(|d| d.id != id) {
                     return false;
                 }
+                // Its plays may alert (each item once, so one also on `/live` alerts once).
+                self.alert_on(&events);
                 self.detail_events(&events);
+                self.apply_entity_events(&events); // a Play or the Game open in the entity pane
                 // The Game's score and Situation, for the board too; its plays stay out of a
                 // Scope that doesn't cover them.
                 let games: Vec<TimelineEvent> = events.into_iter().filter(|e| matches!(e, TimelineEvent::Game { .. })).collect();
                 self.tl.apply(games);
+            }
+            // The gap after a (re)connect, through the same merge as `/live` frames (reactions
+            // kept: changes don't carry them).
+            // A reset: the first page and the Games again, in place of what was held (as a
+            // fresh load: older pages come back as the feed scrolls).
+            Response::GapFilled(query, page, games) => {
+                if self.query.as_ref() != Some(&query) || !self.view.is_today() {
+                    return false;
+                }
+                self.refetches += 1;
+                self.roll_day(&page);
+                if page.sports_day == self.tl.sports_day {
+                    let reread = Timeline::new(&page.sports_day);
+                    let old = std::mem::replace(&mut self.tl, reread);
+                    self.tl.live_ids = old.live_ids;
+                    self.tl.next_before = page.next_before;
+                    self.tl.with_items(page.items);
+                    self.tl.with_games(games);
+                    self.loading_older = false;
+                    self.view.older_failed = false;
+                }
+            }
+            Response::Changes(query, events) => {
+                if self.query.as_ref() != Some(&query) {
+                    return false; // asked for an earlier Scope
+                }
+                self.refetches += 1;
+                // What happened while away alerts as `/live` would have, within the web's rules:
+                // only items under 15 minutes old, once each, capped per Game (notify.rs).
+                self.alert_on(&events);
+                return self.apply_events(events);
             }
             _ => return false,
         }

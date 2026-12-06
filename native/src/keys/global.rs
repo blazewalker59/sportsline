@@ -98,11 +98,9 @@ pub const GO_SCREENS: &[Command] = &[
     },
 ];
 
-pub const GO_JUMP: &[Command] = &[
-    Command { id: "go.palette", name: "Quick Jump…", keys: &["mod+k"], run: |s, tx| s.open_palette(tx) },
-    Command { id: "go.back", name: "Back", keys: &["mod+["], run: |s, _| s.pane_back() },
-    Command { id: "go.forward", name: "Forward", keys: &["mod+]"], run: |s, _| s.pane_forward() },
-];
+/// Quick Jump. (Back and Forward, ⌘[ ⌘], are the entity pane's `pane.back`/`pane.forward`,
+/// placed in Go by `keys::PLACE_BY_PREFIX`.)
+pub const GO_JUMP: &[Command] = &[Command { id: "go.palette", name: "Quick Jump…", keys: &["mod+k"], run: |s, tx| s.open_palette(tx) }];
 
 pub const GO_REGIONS: &[Command] = &[
     // F6 itself is Rune's landmark cycling (it remembers focus in each region); these run

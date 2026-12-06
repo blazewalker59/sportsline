@@ -7,6 +7,7 @@ use super::record::segmented;
 use super::theme::*;
 use crate::api::alerts::{AlertLevels, Choice, FANTASY, FOLLOWING, PREDICTIONS};
 use crate::app::{Load, State};
+use crate::notify::Permission;
 
 fn source<T: Copy + PartialEq + 'static>(
     key: &'static str,
@@ -34,13 +35,7 @@ fn source<T: Copy + PartialEq + 'static>(
 
 pub fn panel(s: &State, k: Sig) -> El {
     let mut c = col().key("alerts").w_full().gap(12.0);
-    c = c.child(
-        card(k).key("alerts-device").child(text("ALERTS ON THIS MAC").font(LABEL).color(k.muted)).child(
-            wrapping("This Mac doesn’t show Alerts yet. These levels are your account’s: they choose what your phone and browsers get.")
-                .font(SMALL)
-                .color(k.fg),
-        ),
-    );
+    c = c.child(device(s, k));
     let levels: AlertLevels = match &s.more.alerts {
         Load::Ready(l) => *l,
         Load::Failed(e) => {
@@ -92,6 +87,45 @@ pub fn panel(s: &State, k: Sig) -> El {
     c.child(text("ALERT LEVELS").font(LABEL).color(k.muted).mt(6.0))
         .child(list)
         .child(wrapping("A newer Alert about the same game replaces the older one on your lock screen.").font(SMALL).color(k.muted))
+}
+
+/// Whether macOS shows this Mac's Alerts (notify.rs), and a way to System Settings.
+fn device(s: &State, k: Sig) -> El {
+    let status = match s.fx.notify.permission {
+        Permission::Allowed => "Shown while Sportsline runs: scores and Fantasy events, at the levels below.",
+        Permission::NotDetermined => "macOS asks the first time there’s an Alert to show.",
+        Permission::Asking => "Waiting for your answer to macOS.",
+        Permission::Denied => "Turned off in System Settings › Notifications.",
+        Permission::Unavailable => "Only the installed app can show Alerts.",
+    };
+    card(k)
+        .key("alerts-device")
+        .child(text("ALERTS ON THIS MAC").font(LABEL).color(k.muted))
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(wrapping(status).key("alerts-permission").role("status").font(SMALL).color(k.fg).w(0.0).grow(1.0))
+                .child(
+                    pill("alerts-open-settings", "OPEN SETTINGS", k)
+                        .label("Open Notifications in System Settings")
+                        .press_on_return()
+                        .on_press_tx(|_: &mut State, tx| {
+                            let url = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+                            if let Err(e) = tx.open_url(url) {
+                                crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
+                            }
+                        }),
+                ),
+        )
+        .child(
+            wrapping(
+                "These levels are your account’s: they also choose what your phone and browsers get. Prediction key moments (odds swings, Legs, results) need remote push, which this Mac doesn’t have yet.",
+            )
+            .font(SMALL)
+            .color(k.muted),
+        )
 }
 
 fn set(s: &mut State, f: impl FnOnce(&mut AlertLevels)) {

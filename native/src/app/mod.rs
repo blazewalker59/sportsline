@@ -3,7 +3,9 @@
 
 pub mod act;
 pub mod commands;
+pub mod entity;
 pub mod extras;
+pub mod fantasy_extras;
 mod scenes;
 pub mod sign_in;
 #[cfg(test)]
@@ -132,6 +134,8 @@ pub struct State {
     pub fantasy: Load<Fantasy>,
     pub league: Option<(String, Load<FantasyLeaguePage>)>,
     pub matchup_sel: Option<String>,
+    /// Fantasy extras and local Alerts (`app/fantasy_extras.rs`).
+    pub fx: fantasy_extras::Extras,
 
     // Sign-in
     // Actions
@@ -151,6 +155,8 @@ pub struct State {
     /// The keymap's own state: the ⌘K palette, the ⌘/ help, hints while ⌘ is held, the pane's
     /// history (keys/).
     pub keys: crate::keys::KeyState,
+    /// The entity pane above the Game: Plays, Players, Teams and Games, with back and forward.
+    pub pane: entity::Pane,
 
     pub signin_cancel: Option<Arc<AtomicBool>>,
     pub signin_url: Option<String>,
@@ -192,6 +198,7 @@ impl State {
             fantasy: Load::Idle,
             league: None,
             matchup_sel: None,
+            fx: fantasy_extras::Extras::default(),
             account: Account::default(),
             cash: None,
             trades: Load::Idle,
@@ -204,6 +211,7 @@ impl State {
             play_open: None,
             more: extras::More::new(),
             keys: crate::keys::KeyState::default(),
+            pane: entity::Pane::default(),
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
@@ -254,6 +262,7 @@ impl State {
         self.fantasy = Load::Idle;
         self.league = None;
         self.matchup_sel = None;
+        self.fx = fantasy_extras::Extras::default();
         self.ticker.on = false;
         self.note = None;
         self.account = Account::default();
@@ -268,6 +277,7 @@ impl State {
         self.more = extras::More::new();
         self.keys.close_overlays();
         self.keys.history = crate::keys::History::default();
+        self.pane = entity::Pane::default();
     }
 
     pub fn start_demo(&mut self) {
@@ -334,6 +344,7 @@ impl State {
                 self.tl.with_games(b.games);
                 self.booted_timeline(); // WS3
                 self.error = None;
+                self.booted_extras();
                 if self.config.dev.selftest && !rune::is_headless() {
                     self.load_older();
                     let id = self.tl.ordered_games().first().map(|g| g.id.clone());
@@ -372,27 +383,26 @@ impl State {
             Response::Scopes(Ok(scopes)) => self.scopes = Some(scopes),
             Response::Scopes(Err(e)) => log::info("scopes", e.to_string()),
             // WS3: older pages, past days, the open Game's socket (app/timeline.rs).
-            r @ (Response::Older(..) | Response::Day { .. } | Response::GameLive(..)) => return self.apply_timeline(r),
+            r @ (Response::Older(..) | Response::Day { .. } | Response::GameLive(..) | Response::Changes(..) | Response::GapFilled(..)) => {
+                return self.apply_timeline(r);
+            }
             Response::Game(id, r) => {
                 let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return false };
                 d.load = Load::from(r);
             }
             Response::Predictions(r) => self.preds = Load::from(r),
             Response::Fantasy(r) => self.fantasy = Load::from(r),
+            Response::Extra(r) => return self.apply_extra(r),
             Response::League(id, r) => {
                 let Some((open, slot)) = self.league.as_mut().filter(|(open, _)| *open == id) else { return false };
                 let _ = open;
                 *slot = Load::from(r);
             }
+            Response::Entity(a) => return self.apply_entity(*a),
             Response::Live(events) => {
                 self.frames += 1;
+                self.alert_on(&events);
                 return self.apply_events(events);
-            }
-            Response::GapFilled(page, games) => {
-                self.refetches += 1;
-                self.roll_day(&page); // WS3: after a night asleep, today moves on
-                self.tl.with_items(page.items);
-                self.tl.with_games(games);
             }
             Response::Conn(c) => {
                 if self.conn == c {
@@ -407,7 +417,9 @@ impl State {
 
     /// `/live` events into the Timeline, and into the open Game Detail for its Game.
     pub fn apply_events(&mut self, events: Vec<TimelineEvent>) -> bool {
+        self.roll_on_events(&events); // a newer Sports Day began: today moves on
         self.detail_events(&events);
+        self.apply_entity_events(&events); // an open Play, Player or Game in the entity pane
         self.tl.apply(events)
     }
 
@@ -451,6 +463,7 @@ impl State {
 
     /// Open a Game beside the Timeline; the same Game again closes it.
     pub fn select(&mut self, id: Option<String>) {
+        self.pane.reset();
         self.select_game(id);
         self.follow_open_game(); // WS3: its own `/live?game=` socket
     }
@@ -523,6 +536,7 @@ impl State {
         if espn && !self.moves.contains_key(&id) {
             self.load_moves(&id);
         }
+        self.matchup_opened(&id);
         self.matchup_sel = Some(id);
     }
 
@@ -538,11 +552,22 @@ impl State {
         if self.notice.take().is_some() {
             return true;
         }
+        if self.dismiss_extras() {
+            return true;
+        }
         self.close_pane() || self.timeline_escape()
     }
 
     /// Close the screen's pane (Close, or Esc). Whether there was one.
     pub fn close_pane(&mut self) -> bool {
+        // The entity pane steps back before the Game closes (Timeline); the other Matchup
+        // closes before the Fantasy pane.
+        if self.tab == Tab::Timeline && self.pane_back(None) {
+            return true;
+        }
+        if self.tab == Tab::Fantasy && self.close_other_matchup() {
+            return true;
+        }
         match self.tab {
             Tab::Timeline if self.detail.is_some() => self.select(None),
             Tab::Timeline if self.view.catchup_open => self.view.catchup_open = false,
@@ -560,6 +585,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let clock = std::time::Instant::now();
     let mut changed = s.flush_read_marker(clock);
     changed |= s.tick_cash_out(clock, tx);
+    changed |= s.tick_player_detail(clock, tx);
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));
     }
@@ -595,8 +621,8 @@ fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 /// Keys the focused control passed on (or with nothing focused): the keymap's plain keys for
-/// what's live (Esc closes the topmost thing; the screen's letters and arrows). Chords with ⌘
-/// or ⌃ went through `keys::capture` first.
+/// what's live (the entity pane's ← and F, Esc closing the topmost thing, the screen's letters
+/// and arrows). Chords with ⌘ or ⌃ went through `keys::capture` first.
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     crate::keys::plain(s, ev, tx)
 }
@@ -617,6 +643,7 @@ fn setup(s: &mut State, _: rune::Waker) {
     if rune::is_headless() {
         return;
     }
+    crate::notify::install();
     if s.config.token.is_some() {
         start(s);
         return;

@@ -366,10 +366,7 @@ impl State {
             self.load_college();
         }
         if tab == SettingsTab::Alerts {
-            if matches!(self.more.alerts, Load::Idle | Load::Failed(_)) {
-                self.more.alerts = Load::Loading;
-                self.ask(Ask::Alerts);
-            }
+            self.load_alerts();
             // Predictions and Fantasy levels show once those are linked.
             if matches!(self.preds, Load::Idle) {
                 self.load_predictions();
@@ -377,6 +374,15 @@ impl State {
             if matches!(self.fantasy, Load::Idle) {
                 self.load_fantasy();
             }
+        }
+    }
+
+    /// The account's Alert levels, unless read or on their way: the Alerts screen shows them and
+    /// this Mac's notifications follow them (notify.rs, through `alert_on`).
+    pub fn load_alerts(&mut self) {
+        if matches!(self.more.alerts, Load::Idle | Load::Failed(_)) {
+            self.more.alerts = Load::Loading;
+            self.ask(Ask::Alerts);
         }
     }
 

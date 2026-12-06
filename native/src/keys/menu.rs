@@ -76,17 +76,17 @@ pub fn model(s: Option<&State>) -> Vec<MenuSpec> {
     let live = s.map(active).unwrap_or_else(|| vec![Context::Anywhere, Context::Global]);
     let mut out = vec![];
     for menu in ORDER {
-        let mut last_group: Option<*const super::Command> = None;
+        let mut last_group: Option<usize> = None;
         for e in entries().iter().filter(|e| e.menu == menu) {
             // Commands of one registry slice form a group; groups are separated.
-            let group = registry_of(e);
+            let group = group_of(e);
             let separator = last_group.is_some_and(|g| g != group);
             last_group = Some(group);
             let key = shown_key(e, &live);
             let enabled = live.contains(&e.context)
                 && match (e.id(), s) {
-                    ("go.back", Some(s)) => s.keys.history.can_go_back(),
-                    ("go.forward", Some(s)) => s.keys.history.can_go_forward(),
+                    ("pane.back", Some(s)) => !s.pane.stack.is_empty() || s.keys.history.can_go_back(),
+                    ("pane.forward", Some(s)) => !s.pane.forward.is_empty() || s.keys.history.can_go_forward(),
                     _ => true,
                 };
             out.push(MenuSpec {
@@ -104,9 +104,14 @@ pub fn model(s: Option<&State>) -> Vec<MenuSpec> {
     out
 }
 
-/// The registry slice `e` came from (its first command), naming its group.
-fn registry_of(e: &Entry) -> *const super::Command {
-    super::REGISTRY.iter().find(|r| r.commands.iter().any(|c| std::ptr::eq(c, e.cmd))).map_or(std::ptr::null(), |r| r.commands.as_ptr())
+/// The menu group `e` is in: its registry slice, and apart from it when placed in another
+/// menu than its registry's.
+fn group_of(e: &Entry) -> usize {
+    let at = super::REGISTRY.iter().position(|r| r.commands.iter().any(|c| std::ptr::eq(c, e.cmd)));
+    match at {
+        Some(i) => i * 2 + usize::from(e.menu != super::REGISTRY[i].menu),
+        None => usize::MAX,
+    }
 }
 
 /// The bar's items: the keymap's, then the account's (Sign Out, Try the Demo).

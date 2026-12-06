@@ -20,6 +20,13 @@ pub fn league_color(l: League) -> Color {
     }
 }
 
+/// `missed-shot` → `Missed shot`
+pub fn humanize(s: &str) -> String {
+    let t = s.replace(['-', '_'], " ");
+    let mut c = t.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 /// How long ago, compactly: now, 4m, 2h, 3d.
 pub fn ago(iso: &str) -> String {
     let Ok(t) = DateTime::parse_from_rfc3339(iso) else { return String::new() };

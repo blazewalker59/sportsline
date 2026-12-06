@@ -114,7 +114,7 @@ pub fn kalshi_url(p: &Prediction) -> String {
 }
 
 /// The Prediction pane's keys: Open in Kalshi, and Cash out ≈ $28.40 (open ones).
-pub fn kalshi_actions(s: &State, p: &Prediction, open: bool, k: Sig) -> El {
+pub fn kalshi_actions(p: &Prediction, open: bool, k: Sig) -> El {
     let url = kalshi_url(p);
     let market = !url.ends_with("/portfolio");
     let kalshi = text("Open in Kalshi ↗")
@@ -141,13 +141,13 @@ pub fn kalshi_actions(s: &State, p: &Prediction, open: bool, k: Sig) -> El {
         });
     let mut r = row().key("kalshi-actions").w_full().gap(10.0).child(kalshi);
     if open {
-        r = r.child(cash_out_key(s, p, k).w(0.0).grow(1.0));
+        r = r.child(cash_out_key(p, k).w(0.0).grow(1.0));
     }
     r
 }
 
 /// Cash out ≈ $28.40: opens the sheet (also C); the hold key takes focus when its price shows.
-pub fn cash_out_key(s: &State, p: &Prediction, k: Sig) -> El {
+pub fn cash_out_key(p: &Prediction, k: Sig) -> El {
     let combo = p.kind == "combo";
     let value = p.value.map(|v| format!("  {}{}", if combo { "≈ " } else { "" }, money(v))).unwrap_or_default();
     let id = p.id.clone();
@@ -160,7 +160,7 @@ pub fn cash_out_key(s: &State, p: &Prediction, k: Sig) -> El {
         .press_on_return()
         .center()
         .child(text(format!("Cash out{value}")).font(BODY_BOLD).color(k.bg))
-        .child(super::keys::hint(s, "predictions.cash-out", k))
+        .child(super::keys::hint("predictions.cash-out", k))
         .px(16.0)
         .py(12.0)
         .radius(12.0)
@@ -553,7 +553,7 @@ fn trade_card(s: &State, t: &TradeProposal, k: Sig) -> El {
         row()
             .w_full()
             .gap(10.0)
-            .child(super::keys::hinted_button("trade-reject", "Reject", false, "predictions.reject-trade", s, k).w(0.0).grow(1.0).on_press(
+            .child(super::keys::hinted_button("trade-reject", "Reject", false, "predictions.reject-trade", k).w(0.0).grow(1.0).on_press(
                 move |s: &mut State| {
                     if s.desk.busy.is_none() {
                         s.decide_trade(reject_id.clone(), false)
@@ -566,7 +566,6 @@ fn trade_card(s: &State, t: &TradeProposal, k: Sig) -> El {
                     if busy { "Placing…" } else { "Approve" },
                     true,
                     "predictions.approve-trade",
-                    s,
                     k,
                 )
                 .w(0.0)
@@ -890,6 +889,10 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
             );
         }
         body = body.child(pick);
+    }
+    // A claim's FAAB bid (budget leagues): ui/fantasy_extras.rs.
+    if let Some(bid) = super::fantasy_extras::bid_control(s, sheet, k) {
+        body = body.child(bid);
     }
     body = match &sheet.state {
         MoveState::Confirm => body.child(

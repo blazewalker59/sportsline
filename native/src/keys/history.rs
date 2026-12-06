@@ -130,13 +130,13 @@ impl History {
 }
 
 impl State {
-    /// ⌘[: the pane's previous place. Whether there was one.
-    pub fn pane_back(&mut self) -> bool {
+    /// ⌘[ past the entity pane's own steps: the pane's previous place. Whether there was one.
+    pub fn history_back(&mut self) -> bool {
         self.walk(true)
     }
 
     /// ⌘]: the place ⌘[ left.
-    pub fn pane_forward(&mut self) -> bool {
+    pub fn history_forward(&mut self) -> bool {
         self.walk(false)
     }
 

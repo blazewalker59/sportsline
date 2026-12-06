@@ -45,7 +45,11 @@ The Timeline also has:
 - older pages as it scrolls
 
 The open Game has its own `/live?game=` socket. Sockets reconnect at once when the Mac wakes, the
-network changes, or a ping goes unanswered.
+network changes, or a ping goes unanswered. Gaps are filled from the server's catch-up cursor:
+after every connect the app asks `/timeline/changes?since=` (the page's `cursor`, then the last
+applied event's `seq`), pages while `more`, and applies the changes like `/live` frames (Reaction
+counts kept from the page). Only `reset: true`, or a server without catch-up, reads the first page
+and `/games` again. A Play from the next Sports Day rolls today over.
 
 Keyboard (native-keyboard-spec.md): every control is a labelled Tab stop with a keyboard-only
 ring, each row is one roving group, and the Plays are a list. Timeline keys:
@@ -188,7 +192,24 @@ frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live
 (screenshots in `screenshots/actions/`); Predictions: `sharp`, `record`, `record-custom`,
 `multiplier`, `predictions-pane-life`, `predictions-pane-day`, `cash-out-custom`,
 `settings-college`, `settings-alerts`, `settings-display`, `settings-keyboard` (screenshots in
-`screenshots/predictions/`, 1440×900, `--theme light|dark`).
+`screenshots/predictions/`, 1440×900, `--theme light|dark`); Fantasy extras, each with a `-dark`
+twin: `fx-race`, `fx-other`, `fx-category`, `fx-day`, `fx-activity`, `fx-what-if`, `fx-history`,
+`fx-who-has`, `fx-who-has-answered`, `fx-bid` (screenshots in `screenshots/fantasy-extras/`); the entity pane: `game-visuals` (`-dark`, `-mlb`,
+`-nhl`, `-nba`), `game-box` (`-dark`), `play-mlb` (`-dark`), `play-nfl`, `play-nhl` (`-dark`),
+`player` (`-dark`), `team` (`-dark`), `team-roster` (`-dark`) (screenshots in
+`screenshots/entities/`; `scripts/pane-scroll.json`, `pane-scroll-end.json` and `box-focus.json`
+scroll the pane and show a box-score cell's keyboard focus).
+
+### Fantasy extras and local Alerts
+
+`api/fantasy_extras.rs` reads a league's race, category days, other Matchups, Activity, What-if
+and History, and Who Has? (decode tests run against the generated `../api/schema/*.json`);
+`app/fantasy_extras.rs` holds their state; `ui/fantasy_extras.rs` draws them and lists their
+commands (`COMMANDS`: id, name, suggested key, handler) for the keymap. `notify.rs` turns `/live`
+events and catch-up changes into local notifications with the web's Alert rules (items older
+than 15 minutes never alert; each Game is capped) at the account's Alert levels, the same ones
+Settings → Alerts (`ui/alerts.rs`) shows and saves; macOS asks permission the first time there's
+one to show, and only the bundled `.app` can show them.
 
 Actions against a real server (local only; it puts back what it changes), with a device token
 holding `read` and `account`:
@@ -218,7 +239,8 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
 - `src/timeline.rs`: Timeline items and Games merged by id (port of src/lib/timeline/merge.ts).
 - `src/backend.rs`: `Request`s and `Response`s; a worker thread per signed-in session (answers
   arrive through `AppHandle::update`), inline for tooling and tests, or the demo.
-- `src/live.rs`: the `/live` socket: 25s ping, jittered backoff, a gap refetch after reconnects.
+- `src/live.rs`: the `/live` socket: 25s ping, jittered backoff, catch-up from the cursor after
+  every connect (`catch_up`), frames already caught up dropped (`fresh`).
 - `src/auth.rs`: the loopback sign-in and the Keychain (`rune::credentials`).
 - `src/api/actions.rs`: the action types and the one POST client (idempotency keys, retries,
   409/422/403 handling); `src/cashout.rs`: cash out as a state machine.
@@ -226,6 +248,14 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   `app/act.rs` for actions); sign-in; tooling scenes.
 - `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
   (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
+- The entity pane (Play → Player → Team → Game, with back and forward in the split pane):
+  `src/api/{plays,players,teams,entity,detail}.rs` (the `/api/v1` entity reads and the typed
+  per-League Play detail and Situation), `src/app/entity.rs` (the pane's history, its reducer,
+  the Player's 30 s live re-read, its keys and `COMMANDS`, the command list buttons are bound
+  to), `src/ui/{entity,game,play,player,team,boxscore,charts,field}.rs` (the views: the Game's
+  Situation, linescore, flow chart, box score and Plays by segment; Play detail with the strike
+  zone, bases and rink; Player and Team pages), `src/demo/entities.rs` (their demo data) and
+  `tests/entities.rs` (keyboard, focus and layout).
 - `src/demo.rs`: demo data, as API types.
 - `tests/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc);
   `tests/keyboard.rs`: key sequences on the Predictions screens, the cash-out sheet and Settings.
@@ -259,10 +289,8 @@ Not production-ready yet, and not fixed in this round:
 - **Older servers**: against a server from before Scopes (production until the next deploy),
   the Timeline offers All and the League row only, asked for by `follows=` (`src/api/legacy.rs`,
   to delete once every server has Scopes).
-- **Live**: no `/live?game=` socket for an open Game; no reconnect on wake/network change
-  (only backoff); the first page and the socket open separately, so an event in that gap waits
-  for the next reconnect's refetch.
-- **Paging**: a LOAD OLDER button, not on scroll.
+- **Live**: the open Game's socket reads its Game Detail again after a drop (no catch-up per
+  Game); Reaction counts don't move until the page is read again.
 - **Predictions**: no live Progress updates; the odds chart has no tap-for-the-nearest-play or
   overview scrubber (the web's); the price display can't be saved to the account from the Mac
   yet (no endpoint).

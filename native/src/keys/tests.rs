@@ -63,7 +63,9 @@ fn mixed_lists_take_their_contexts_by_id_prefix() {
     assert_eq!(context_for("fantasy.matchup.refresh", fantasy), Pane(super::Pane::Matchup));
     assert_eq!(context_for("fantasy.league.refresh", fantasy), fantasy, "no prefix: the registry's");
     assert_eq!(context_for("who-has.pass", fantasy), Sheet);
-    assert_eq!(context_for("pane.back", Global), AnyPane);
+    assert_eq!(context_for("pane.back", Pane(super::Pane::Game)), Global, "⌘[ ⌘] work everywhere");
+    assert_eq!(menu_for("pane.back", Menu::Timeline), Menu::Go);
+    assert_eq!(context_for("pane.close", Pane(super::Pane::Game)), Pane(super::Pane::Game));
     assert_eq!(context_for("timeline.next-play", Screen(Tab::Timeline)), Screen(Tab::Timeline));
     // The pending lists' keys sit where they don't clash with ours: a pane's ⌘R and Esc shadow
     // the global ones (a higher level); the Fantasy pane's [ ] never meets the Timeline's.
@@ -84,8 +86,8 @@ fn the_spec_shortcuts_are_bound() {
         ("view.refresh", "⌘R"),
         ("app.settings", "⌘,"),
         ("help.shortcuts", "⌘/"),
-        ("go.back", "⌘["),
-        ("go.forward", "⌘]"),
+        ("pane.back", "⌘["),
+        ("pane.forward", "⌘]"),
         ("view.toggle-pane", "⌘\\"),
         ("window.close", "⌘W"),
         ("view.theme", "⇧⌘L"),

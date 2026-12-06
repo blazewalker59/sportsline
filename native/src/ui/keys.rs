@@ -3,6 +3,8 @@
 //! comes from the keymap (`keys::key_label`), never typed out, so it can't drift from the real
 //! binding.
 
+use std::cell::Cell;
+
 use rune::tok::TextStyle;
 use rune::{Color, El, ScrollSpec, Spring, Transition, col, el, row, text};
 
@@ -38,20 +40,31 @@ pub enum At {
     Under,
 }
 
-/// Where a button's hint goes: a slot keyed `hint-<id>`, a direct child of the button, holding
-/// the command's keycap while hints show (the setting, or ⌘ held). It's out of layout (pinned
-/// to the button's corner), so showing it never moves anything.
-pub fn hint(s: &State, id: &str, k: Sig) -> El {
-    hint_at(s, id, At::Corner, k)
+thread_local! {
+    /// Whether this frame's view shows hints (`State::hints_shown`), set once as the view
+    /// starts, so any builder can place a badge without carrying the state.
+    static HINTS: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn hint_at(s: &State, id: &str, at: At, k: Sig) -> El {
+/// At the start of a frame's view: whether its buttons show their hints.
+pub fn begin_frame(s: &State) {
+    HINTS.with(|h| h.set(s.hints_shown()));
+}
+
+/// Where a button's hint goes: a slot keyed `hint-<id>`, a direct child of the button, holding
+/// the command's keycap (from the keymap) while hints show (the setting, or ⌘ held). It's out of
+/// layout (pinned to the button's corner), so showing it never moves anything.
+pub fn hint(id: &str, k: Sig) -> El {
+    hint_at(id, At::Corner, k)
+}
+
+pub fn hint_at(id: &str, at: At, k: Sig) -> El {
     let slot = match at {
         At::Corner => el().key(format!("hint-{id}")).pin(None, Some(-9.0), Some(-9.0), None),
         At::Under => row().key(format!("hint-{id}")).pin(Some(-24.0), None, Some(-24.0), Some(-12.0)).justify_center(),
     };
     match keys::key_label(id) {
-        Some(label) if s.hints_shown() => slot.paint_order(20).child(badge(id, label, k)),
+        Some(label) if HINTS.with(Cell::get) => slot.paint_order(20).child(badge(id, label, k)),
         _ => slot,
     }
 }
@@ -76,7 +89,7 @@ pub fn shortcut(e: El, id: &str) -> El {
 
 /// A pill (REFRESH, CLOSE ×, ⚙) for command `id`, its hint slot inside: `theme::pill`'s look,
 /// as a row so the slot can sit in it. The caller adds what pressing it does.
-pub fn hinted_pill(key: &'static str, label: impl Into<String>, id: &str, at: At, s: &State, k: Sig) -> El {
+pub fn hinted_pill(key: &'static str, label: impl Into<String>, id: &str, at: At, k: Sig) -> El {
     let label = label.into();
     let r = row()
         .key(key)
@@ -91,12 +104,12 @@ pub fn hinted_pill(key: &'static str, label: impl Into<String>, id: &str, at: At
         .fill(k.surface)
         .border(1.0, k.border)
         .child(text(label).font(LABEL).color(k.fg))
-        .child(hint_at(s, id, at, k));
+        .child(hint_at(id, at, k));
     shortcut(r, id)
 }
 
 /// `theme::button` for command `id`, with its hint slot.
-pub fn hinted_button(key: &'static str, label: &str, primary: bool, id: &str, s: &State, k: Sig) -> El {
+pub fn hinted_button(key: &'static str, label: &str, primary: bool, id: &str, k: Sig) -> El {
     let r = row()
         .key(key)
         .role("button")
@@ -110,7 +123,7 @@ pub fn hinted_button(key: &'static str, label: &str, primary: bool, id: &str, s:
         .border(1.0, if primary { k.fg } else { k.border })
         .press_scale(0.98)
         .child(text(label.to_string()).font(BODY_BOLD).color(if primary { k.bg } else { k.fg }))
-        .child(hint(s, id, k));
+        .child(hint(id, k));
     shortcut(r, id)
 }
 

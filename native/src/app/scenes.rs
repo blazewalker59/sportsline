@@ -232,6 +232,112 @@ pub const SCENES: &[Scene] = &[
     }),
     ("settings-display", |s| s.open_settings_tab(super::extras::SettingsTab::Display)),
     ("settings-keyboard", |s| s.open_settings_tab(super::extras::SettingsTab::Keyboard)),
+    // Fantasy extras (app/extras/scenes.rs), each with a dark twin.
+    ("fx-race", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::race(s);
+    }),
+    ("fx-race-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::race(s);
+    }),
+    ("fx-other", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::other(s);
+    }),
+    ("fx-other-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::other(s);
+    }),
+    ("fx-category", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::category(s);
+    }),
+    ("fx-category-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::category(s);
+    }),
+    ("fx-day", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::day(s);
+    }),
+    ("fx-day-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::day(s);
+    }),
+    ("fx-activity", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::activity(s);
+    }),
+    ("fx-activity-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::activity(s);
+    }),
+    ("fx-what-if", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::what_if(s);
+    }),
+    ("fx-what-if-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::what_if(s);
+    }),
+    ("fx-history", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::history(s);
+    }),
+    ("fx-history-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::history(s);
+    }),
+    ("fx-who-has", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::who_has(s);
+    }),
+    ("fx-who-has-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::who_has(s);
+    }),
+    ("fx-who-has-answered", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::who_has_answered(s);
+    }),
+    ("fx-who-has-answered-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::who_has_answered(s);
+    }),
+    ("fx-bid", |s| {
+        s.dark = Some(false);
+        super::fantasy_extras::scenes::bid(s);
+    }),
+    ("fx-bid-dark", |s| {
+        s.dark = Some(true);
+        super::fantasy_extras::scenes::bid(s);
+    }),
+    // The entity pane (WS2): Game visuals, Play, Player and Team.
+    ("game-visuals", |s| super::entity::scene(s, "gm_kc_buf", None)),
+    ("game-visuals-dark", |s| super::entity::scene_dark(s, "gm_kc_buf", None)),
+    ("game-visuals-mlb", |s| super::entity::scene(s, "gm_nyy_bos", None)),
+    ("game-visuals-nhl", |s| super::entity::scene(s, "gm_tor_mtl", None)),
+    ("game-visuals-nba", |s| super::entity::scene(s, "gm_bos_nyk", None)),
+    ("game-box", super::entity::scene_box),
+    ("game-box-dark", |s| {
+        s.dark = Some(true);
+        super::entity::scene_box(s);
+    }),
+    ("play-mlb", |s| super::entity::scene(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())))),
+    ("play-mlb-dark", |s| super::entity::scene_dark(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())))),
+    ("play-nfl", |s| super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Play("gm_kc_buf~1".into())))),
+    ("play-nhl", |s| super::entity::scene(s, "gm_tor_mtl", Some(super::entity::Open::Play("mock-8".into())))),
+    ("play-nhl-dark", |s| super::entity::scene_dark(s, "gm_tor_mtl", Some(super::entity::Open::Play("mock-8".into())))),
+    ("player", |s| super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Player("pl_mahomes".into())))),
+    ("player-dark", |s| super::entity::scene_dark(s, "gm_kc_buf", Some(super::entity::Open::Player("pl_mahomes".into())))),
+    ("team", |s| super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Team("tm_kc".into())))),
+    ("team-dark", |s| super::entity::scene_dark(s, "gm_kc_buf", Some(super::entity::Open::Team("tm_kc".into())))),
+    ("team-roster", super::entity::scene_roster),
+    ("team-roster-dark", |s| {
+        s.dark = Some(true);
+        super::entity::scene_roster(s);
+    }),
     // The keyboard (keys/): ⌘K Quick Jump, the ⌘/ help, keycap hints on buttons.
     ("palette", |s| {
         s.keys.palette = true;
@@ -255,6 +361,11 @@ pub const SCENES: &[Scene] = &[
     }),
     ("hints-predictions", |s| {
         open_prediction(s, "single");
+        s.more.show_shortcut_hints = true;
+    }),
+    ("hints-pane", |s| {
+        super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Player("pl_mahomes".into())));
+        s.dark = None;
         s.more.show_shortcut_hints = true;
     }),
     ("signin", |s| s.signed_out(None)),

@@ -18,6 +18,8 @@ use crate::api::actions::{
     ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
     Trading,
 };
+use crate::api::entity::{EntityAnswer, EntityRead};
+use crate::api::fantasy_extras::{ExtraAct, ExtraRequest, ExtraResponse};
 use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage, TimelineQuery, TimelineScopes};
 use crate::app::State;
 use crate::cashout;
@@ -48,6 +50,11 @@ pub enum Request {
     Predictions,
     Fantasy,
     League(String),
+    /// A Fantasy extra (race, days, other Matchups, Activity, What-if, History, Who Has?, Alert
+    /// levels): `api::fantasy_extras`.
+    Extra(ExtraRequest),
+    /// The entity pane's reads (Play, Player, Team, a Game opened in it).
+    Entity(EntityRead),
     /// An action, or a read that goes with one.
     Act(Act),
 }
@@ -97,6 +104,8 @@ pub enum Act {
     Me,
     /// Sharp picks, odds windows, Alert levels, the price display (app/extras.rs).
     More(crate::app::extras::Ask, crate::app::extras::Before),
+    /// A Fantasy extra's action (a Who Has? answer, Alert levels).
+    Extra(ExtraAct),
 }
 
 pub struct Boot {
@@ -149,11 +158,17 @@ pub enum Response {
     Predictions(Result<(Predictions, PredictionRecord)>),
     Fantasy(Result<Fantasy>),
     League(String, Result<FantasyLeaguePage>),
+    Extra(ExtraResponse),
+    Entity(Box<EntityAnswer>),
     Live(Vec<TimelineEvent>),
     /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
     GameLive(String, Vec<TimelineEvent>),
     /// After a reconnect: the first page and the Games again, merged by id.
-    GapFilled(TimelinePage, Vec<GameSummary>),
+    /// After a catch-up reset (or from a server without catch-up): the Scope's first page and
+    /// the Games, read again in place of what was held.
+    GapFilled(TimelineQuery, TimelinePage, Vec<GameSummary>),
+    /// After a (re)connect: the changes since the cursor, for the Scope they were asked for.
+    Changes(TimelineQuery, Vec<TimelineEvent>),
     Conn(Conn),
     Followed(std::result::Result<Vec<MeFollow>, ActionError>),
     Reacted {
@@ -240,6 +255,7 @@ fn act(client: &Client, a: Act) -> Response {
         }
         Act::Me => Response::Me(client.me()),
         Act::More(ask, before) => Response::More(ask.run(client, before)),
+        Act::Extra(a) => Response::Extra(client.extra_act(a)),
     }
 }
 
@@ -295,6 +311,8 @@ fn fetch(client: &Client, req: Request) -> Response {
             let r = client.fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Extra(r) => Response::Extra(client.extra(r)),
+        Request::Entity(r) => Response::Entity(Box::new(client.read_entity(r))),
         Request::Act(a) => act(client, a),
     }
 }
@@ -390,7 +408,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
             if let Some((q, page)) = page
                 && let Ok(mut t) = worker_target.lock()
             {
-                *t = live::Target { query: Some(q.clone()), follows: live_follows(q, page) };
+                *t = live::Target { query: Some(q.clone()), follows: live_follows(q, page), cursor: page.cursor };
             }
             deliver(id, r);
         }
@@ -403,7 +421,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
             Some(b) => Ok(b),
             None => boot(&client),
         };
-        let first = b.as_ref().ok().map(|b| live::Target { query: Some(b.query.clone()), follows: b.follows() });
+        let first = b.as_ref().ok().map(|b| live::Target { query: Some(b.query.clone()), follows: b.follows(), cursor: b.page.cursor });
         deliver(id, Response::Booted(b));
         if let Some(first) = first {
             if let Ok(mut t) = target.lock() {

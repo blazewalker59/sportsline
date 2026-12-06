@@ -175,11 +175,25 @@ pub struct LineupPlayer {
     pub injury: Option<String>,
     #[serde(default)]
     pub team_abbrev: Option<String>,
+    /// ESPN's player id (a key for the box score and Who Has?).
+    #[serde(default)]
+    pub espn_id: Option<i64>,
+    #[serde(default)]
+    pub position_id: Option<i64>,
+    #[serde(default)]
+    pub pro_team_id: Option<i64>,
     /// Our Player and Team ids, when matched (Stakes: whose Starter a play named).
     #[serde(default)]
     pub player_id: Option<String>,
     #[serde(default)]
     pub team_id: Option<String>,
+    #[serde(default)]
+    pub team_logo: Option<String>,
+    #[serde(default)]
+    pub owned: Option<f64>,
+    /// A category league's raw stats by stat id (what the box score reads).
+    #[serde(default)]
+    pub day_stats: Option<std::collections::HashMap<String, f64>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -196,21 +210,32 @@ pub struct DayStat {
     pub value: String,
 }
 
-/// Another Matchup in the league: scores only (its Lineups aren't served).
+/// One side of another Matchup in the league, as its scoreboard shows it (its Lineups open on
+/// demand: `GET /fantasy/{id}/matchups/{teamId}`, by the left side's `team_id`).
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OtherSide {
     pub name: String,
     pub record: Option<String>,
+    /// Fantasy points, or in a category league the categories it leads.
     pub score: f64,
+    #[serde(default)]
+    pub team_id: Option<i64>,
+    #[serde(default)]
+    pub abbrev: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct LeagueMatchup {
     pub left: OtherSide,
     pub right: Option<OtherSide>,
+    /// Category leagues: categories neither side leads.
+    #[serde(default)]
+    pub ties: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MatchupSide {
     pub name: String,
     pub abbrev: String,
@@ -218,6 +243,13 @@ pub struct MatchupSide {
     pub score: f64,
     pub projected: Option<f64>,
     pub lineup: Vec<LineupPlayer>,
+    #[serde(default)]
+    pub team_id: Option<i64>,
+    #[serde(default)]
+    pub logo: Option<String>,
+    /// A category league's whole-matchup line (everyone who counted).
+    #[serde(default)]
+    pub summary: Option<Vec<LineupPlayer>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -227,6 +259,14 @@ pub struct CategoryResult {
     pub mine: String,
     pub opponent: String,
     pub leader: Option<String>,
+    #[serde(default)]
+    pub stat_id: Option<i64>,
+    #[serde(default)]
+    pub reverse: bool,
+    #[serde(default)]
+    pub mine_value: Option<f64>,
+    #[serde(default)]
+    pub opponent_value: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -243,6 +283,16 @@ pub struct Matchup {
     pub as_of: Option<String>,
     #[serde(default)]
     pub others: Option<Vec<LeagueMatchup>>,
+    #[serde(default)]
+    pub league_name: Option<String>,
+    #[serde(default)]
+    pub scoring_period: Option<i64>,
+    #[serde(default)]
+    pub ties: Option<i64>,
+    #[serde(default)]
+    pub today: Option<Vec<CategoryResult>>,
+    #[serde(default)]
+    pub days: Option<Vec<i64>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

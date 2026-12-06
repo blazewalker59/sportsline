@@ -13,6 +13,8 @@ use crate::api::*;
 use crate::backend::{Act, Boot, Request, Response};
 use crate::cashout::Effect;
 
+mod entities;
+
 fn decode<T: DeserializeOwned>(v: Value) -> std::result::Result<T, Error> {
     serde_json::from_value(v).map_err(|e| Error::Transport(format!("demo data: {e}")))
 }
@@ -45,6 +47,8 @@ pub fn respond(req: Request) -> Option<Response> {
             let r = fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Extra(r) => Response::Extra(crate::api::fantasy_extras::demo::respond(r)),
+        Request::Entity(r) => Response::Entity(Box::new(entities::respond(r))),
         Request::Act(a) => act(a),
     })
 }
@@ -210,6 +214,7 @@ fn act(a: Act) -> Response {
         }
         Act::Me => Response::Me(boot().map(|b| b.me)),
         Act::More(ask, before) => Response::More(ask.demo(before)),
+        Act::Extra(a) => Response::Extra(crate::api::fantasy_extras::demo::act(a)),
     }
 }
 
@@ -276,6 +281,7 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
         },
     };
     Ok(TimelinePage {
+        cursor: Some(DEMO_CURSOR),
         sports_day: SPORTS_DAY.into(),
         items,
         next_before: None,
@@ -286,6 +292,8 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
 }
 
 pub const SPORTS_DAY: &str = "2026-12-05";
+/// The demo page's catch-up cursor (the demo has no `/live` to catch up with).
+pub const DEMO_CURSOR: u64 = 1000;
 
 /// A Sports Day in the demo: today's as it is; a past one the same Games, finished, with the
 /// Scope's scoring and notable plays from them, that many days back.
@@ -749,6 +757,9 @@ pub fn live_pool(n: u32) -> TimelineItem {
 }
 
 pub fn detail(game_id: &str) -> std::result::Result<GameDetail, Error> {
+    if let Ok(full) = entities::game(game_id) {
+        return Ok(full);
+    }
     let game = games().into_iter().find(|g| g.id == game_id).ok_or_else(|| not_found("Game"))?;
     let mut items: Vec<TimelineItem> = items().into_iter().filter(|i| i.game_id == game_id).collect();
     items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));

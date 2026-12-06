@@ -49,6 +49,12 @@ pub struct Command {
     pub run: fn(&mut State, &mut Tx) -> bool,
 }
 
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}) {:?}", self.name, self.id, self.keys)
+    }
+}
+
 /// A detail pane, as a context for commands that work while it's open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
@@ -88,7 +94,8 @@ impl Pane {
     pub fn open(s: &State) -> Vec<Pane> {
         let mut v = vec![];
         match s.tab {
-            Tab::Timeline if s.detail.is_some() => v.push(Pane::Game),
+            // The Game, and the entity pane over it (Plays, Players, Teams).
+            Tab::Timeline if s.detail.is_some() || !s.pane.stack.is_empty() => v.push(Pane::Game),
             Tab::Timeline if s.view.catchup_open => v.push(Pane::CatchUp),
             Tab::Predictions if s.pred_sel.is_some() => v.push(Pane::Prediction),
             Tab::Fantasy => {
@@ -230,28 +237,38 @@ pub const REGISTRY: &[Registry] = &[
     Registry::new(Context::Screen(Tab::Timeline), Menu::Timeline, crate::app::timeline::COMMANDS),
     Registry::new(Context::Screen(Tab::Predictions), Menu::Predictions, crate::app::commands::PREDICTIONS),
     Registry::new(Context::Pane(Pane::Prediction), Menu::Predictions, crate::app::commands::PREDICTION_PANE),
+    Registry::new(Context::Pane(Pane::Game), Menu::Timeline, crate::app::entity::COMMANDS),
+    Registry::new(Context::Screen(Tab::Fantasy), Menu::Fantasy, crate::ui::fantasy_extras::COMMANDS),
 ];
 
-/// Contexts for commands of a list that spans several, by id prefix (the longest match wins);
-/// a command no prefix names keeps its registry's context. This keeps a mixed list (a pane's
+/// Where commands of a list that spans several go, by id prefix (the longest match wins): a
+/// context and/or a menu other than their registry's. This keeps a mixed list (a pane's
 /// commands beside its sheets') one registration line.
-pub const CONTEXT_BY_PREFIX: &[(&str, Context)] = &[
-    ("fantasy.matchup.", Context::Pane(Pane::Matchup)),
-    ("fantasy.add-player", Context::Pane(Pane::Matchup)),
-    ("fantasy.drop-player", Context::Pane(Pane::Matchup)),
-    ("fantasy.bid.", Context::Sheet),
-    ("who-has.", Context::Sheet),
-    ("pane.", Context::AnyPane),
-    ("entity.", Context::AnyPane),
-    ("player.", Context::AnyPane),
-    ("team.", Context::AnyPane),
-    ("flow.", Context::AnyPane),
-    ("box.", Context::AnyPane),
+pub const PLACE_BY_PREFIX: &[(&str, Option<Context>, Option<Menu>)] = &[
+    // The entity pane's Back and Forward are the app's ⌘[ ⌘] (they go on through the panes
+    // opened before): live everywhere, in Go.
+    ("pane.back", Some(Context::Global), Some(Menu::Go)),
+    ("pane.forward", Some(Context::Global), Some(Menu::Go)),
+    ("fantasy.matchup.", Some(Context::Pane(Pane::Matchup)), None),
+    ("fantasy.add-player", Some(Context::Pane(Pane::Matchup)), None),
+    ("fantasy.drop-player", Some(Context::Pane(Pane::Matchup)), None),
+    ("fantasy.day.", Some(Context::Pane(Pane::Matchup)), None),
+    ("fantasy.bid.", Some(Context::Sheet), None),
+    ("who-has.", Some(Context::Sheet), None),
 ];
+
+fn place_for(id: &str) -> Option<&'static (&'static str, Option<Context>, Option<Menu>)> {
+    PLACE_BY_PREFIX.iter().filter(|(p, _, _)| id.starts_with(p)).max_by_key(|(p, _, _)| p.len())
+}
 
 /// Command `id`'s context: its prefix's, else its registry's.
 pub fn context_for(id: &str, registry: Context) -> Context {
-    CONTEXT_BY_PREFIX.iter().filter(|(p, _)| id.starts_with(p)).max_by_key(|(p, _)| p.len()).map_or(registry, |(_, c)| *c)
+    place_for(id).and_then(|p| p.1).unwrap_or(registry)
+}
+
+/// Command `id`'s menu: its prefix's, else its registry's.
+pub fn menu_for(id: &str, registry: Menu) -> Menu {
+    place_for(id).and_then(|p| p.2).unwrap_or(registry)
 }
 
 /// A command as the keymap holds it: where it lives, its keys parsed.
@@ -292,7 +309,7 @@ pub fn entries() -> &'static [Entry] {
                 r.commands.iter().map(move |c| Entry {
                     cmd: c,
                     context: context_for(c.id, r.context),
-                    menu: r.menu,
+                    menu: menu_for(c.id, r.menu),
                     // A key that doesn't parse is dropped here and fails `every_key_parses`.
                     chords: c.keys.iter().filter_map(|k| Chord::parse(k).ok()).collect(),
                 })
@@ -586,7 +603,7 @@ impl KeyState {
 impl State {
     /// A sheet or confirmation is up.
     pub fn sheet_open(&self) -> bool {
-        self.cash.is_some() || self.move_sheet.is_some() || self.desk.confirm.is_some()
+        self.cash.is_some() || self.move_sheet.is_some() || self.desk.confirm.is_some() || self.fx.who_has.showing()
     }
 
     /// Whether keycap hints show on buttons: the setting, or ⌘ held.
@@ -682,7 +699,7 @@ fn menu_signature(s: &State) -> u64 {
     for id in menu::CHECKABLE {
         menu::checked(s, id).hash(&mut h);
     }
-    (s.keys.history.can_go_back(), s.keys.history.can_go_forward()).hash(&mut h);
+    (s.keys.history.can_go_back(), s.keys.history.can_go_forward(), s.pane.stack.len(), s.pane.forward.len()).hash(&mut h);
     h.finish()
 }
 

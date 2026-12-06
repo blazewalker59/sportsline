@@ -8,6 +8,7 @@
 mod actions;
 mod alerts;
 mod fantasy;
+pub mod fantasy_extras;
 pub mod format;
 pub mod keys;
 mod predictions;
@@ -17,6 +18,15 @@ mod sharp;
 mod sign_in;
 pub mod theme;
 mod timeline;
+// The entity pane (Play, Player, Team, Game visuals).
+mod boxscore;
+mod charts;
+mod entity;
+mod field;
+mod game;
+mod play;
+mod player;
+mod team;
 
 use rune::{Cx, El, ScrollSpec, Spring, Transition, col, row, text};
 
@@ -57,11 +67,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // One keyboard ring everywhere (Signal: 2pt accent, 2pt out), shown only for keyboard
     // focus; controls with their own corner radius or offset still set theirs.
     cx.focus_ring(2.0, 2.0, signal());
+    keys::begin_frame(s);
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
         return col().key("root").w_full().h_full().fill(ui.k.bg).child(drag_band(ui)).child(sign_in::view(s, ui));
     }
     let (list, pane) = match s.tab {
-        Tab::Timeline => (timeline::list(s, ui), timeline::pane(s, ui)),
+        Tab::Timeline => (timeline::list(s, ui), entity::view(s, ui).or_else(|| timeline::pane(s, ui))),
         Tab::Predictions => (predictions::list(s, ui), predictions::pane(s, ui)),
         Tab::Fantasy => (fantasy::list(s, ui), fantasy::pane(s, ui)),
         Tab::Settings => (settings::view(s, ui), None),
@@ -71,7 +82,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(n);
     }
     // Sheets over everything (one at a time: the newest action's).
-    let overlay = actions::move_sheet(s, ui).or_else(|| actions::trade_confirm_sheet(s, ui)).or_else(|| actions::cash_out_sheet(s, ui));
+    let overlay = actions::move_sheet(s, ui)
+        .or_else(|| actions::trade_confirm_sheet(s, ui))
+        .or_else(|| actions::cash_out_sheet(s, ui))
+        .or_else(|| fantasy_extras::who_has_sheet(s, ui));
     if let Some(o) = overlay {
         root = root.child(o);
     }
@@ -114,7 +128,7 @@ fn top_bar(s: &State, ui: Ui) -> El {
                 .radius(9.0)
                 .fill(if on { k.well } else { k.bg })
                 .child(text(label).font(LABEL).color(if on { k.fg } else { k.muted }))
-                .child(keys::hint_at(s, id, keys::At::Under, k))
+                .child(keys::hint_at(id, keys::At::Under, k))
                 .on_press(move |s: &mut State| s.go(tab)),
             id,
         ));
@@ -128,22 +142,21 @@ fn top_bar(s: &State, ui: Ui) -> El {
         right = right.child(text(s.config.host().to_string()).key("host").font(LABEL_LIGHT).color(k.muted).mr(4.0));
     }
     // Quick Jump and the shortcuts, where a mouse user finds the keyboard's features.
-    let jump = keys::hinted_pill("quick-jump", "⌕ JUMP", "go.palette", keys::At::Under, s, k).label("Quick jump").on_press_tx(
-        |s: &mut State, tx| {
+    let jump =
+        keys::hinted_pill("quick-jump", "⌕ JUMP", "go.palette", keys::At::Under, k).label("Quick jump").on_press_tx(|s: &mut State, tx| {
             s.open_palette(tx);
-        },
-    );
-    let help = keys::hinted_pill("help-button", "?", "help.shortcuts", keys::At::Under, s, k).label("Keyboard shortcuts").on_press_tx(
+        });
+    let help = keys::hinted_pill("help-button", "?", "help.shortcuts", keys::At::Under, k).label("Keyboard shortcuts").on_press_tx(
         |s: &mut State, tx| {
             s.open_help(tx);
         },
     );
     // Light or Graphite, remembered on this Mac (Settings › Display also offers the Mac's own).
-    let theme = keys::hinted_pill("theme-toggle", if dark { "☀" } else { "☾" }, "view.theme", keys::At::Under, s, k)
+    let theme = keys::hinted_pill("theme-toggle", if dark { "☀" } else { "☾" }, "view.theme", keys::At::Under, k)
         .label(if dark { "Light appearance" } else { "Graphite appearance" })
         .on_press(move |s: &mut State| s.set_dark(Some(!dark)));
     let on_settings = s.tab == Tab::Settings;
-    let gear = keys::hinted_pill("settings", "⚙", "app.settings", keys::At::Under, s, k).label("Settings").checked(on_settings).on_press(
+    let gear = keys::hinted_pill("settings", "⚙", "app.settings", keys::At::Under, k).label("Settings").checked(on_settings).on_press(
         move |s: &mut State| {
             if on_settings {
                 s.go(Tab::Timeline)
@@ -254,11 +267,10 @@ pub fn page(key: &'static str) -> El {
 /// The detail pane every screen opens beside its list (the web's DetailPane / GamePane): a
 /// header with the title, an optional action and Close (Esc closes it too), an optional pinned
 /// part, then content that scrolls on its own.
-pub fn side_pane(s: &State, key: &'static str, title: String, action: Option<El>, pinned: Option<El>, body: El, k: Sig) -> El {
-    let close =
-        keys::hinted_pill("close-pane", "CLOSE ×", "app.dismiss", keys::At::Corner, s, k).label("Close").on_press(|s: &mut State| {
-            s.close_pane();
-        });
+pub fn side_pane(key: &'static str, title: String, action: Option<El>, pinned: Option<El>, body: El, k: Sig) -> El {
+    let close = keys::hinted_pill("close-pane", "CLOSE ×", "app.dismiss", keys::At::Corner, k).label("Close").on_press(|s: &mut State| {
+        s.close_pane();
+    });
     let mut head = row()
         .w_full()
         .gap(10.0)

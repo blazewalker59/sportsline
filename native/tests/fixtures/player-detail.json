@@ -1,0 +1,153 @@
+{
+  "overview": {
+    "season": {
+      "title": "2026 Season",
+      "stats": [
+        {
+          "label": "PTS",
+          "value": "28.4"
+        },
+        {
+          "label": "REB",
+          "value": "8.9"
+        },
+        {
+          "label": "AST",
+          "value": "5.7"
+        },
+        {
+          "label": "FG%",
+          "value": ".478"
+        }
+      ]
+    },
+    "recent": [
+      {
+        "date": "2026-12-05",
+        "opponent": "NYK",
+        "home": true,
+        "result": "L",
+        "score": "101-103",
+        "line": "9-21 FG · 4-8 3PT · 31 PTS",
+        "value": 31.0
+      },
+      {
+        "date": "2026-12-03",
+        "opponent": "MIA",
+        "home": false,
+        "result": "W",
+        "score": "118-104",
+        "line": "11-19 FG · 34 PTS",
+        "value": 34.0
+      },
+      {
+        "date": "2026-12-01",
+        "opponent": "CLE",
+        "home": true,
+        "result": "W",
+        "score": "120-110",
+        "line": "10-18 FG · 29 PTS",
+        "value": 29.0
+      },
+      {
+        "date": "2026-11-29",
+        "opponent": "TOR",
+        "home": false,
+        "result": "W",
+        "score": "112-99",
+        "line": "8-15 FG · 24 PTS",
+        "value": 24.0
+      }
+    ],
+    "form": {
+      "label": "PTS",
+      "average": 28.4,
+      "averageLabel": "Season avg"
+    },
+    "next": {
+      "date": "2026-12-07",
+      "opponent": "MIL",
+      "home": true
+    },
+    "news": [
+      {
+        "headline": "Tatum drops 31 in a close loss to the Knicks",
+        "published": "2026-12-05T23:30:00Z",
+        "url": null
+      },
+      {
+        "headline": "Tatum named Eastern Conference Player of the Week",
+        "published": "2026-12-01T14:00:00Z",
+        "url": null
+      }
+    ],
+    "note": {
+      "headline": "Scores 30+ in 4 of his last 5",
+      "story": "A top-10 scorer with a 32.1% usage rate."
+    },
+    "fantasy": "SF5 · 99% owned"
+  },
+  "game": {
+    "id": "gm_bos_nyk",
+    "league": "nba",
+    "sportsDay": "2026-12-05",
+    "status": "live",
+    "startsAt": "2026-12-06T00:00:00Z",
+    "awayTeam": {
+      "id": "tm_bos_nba",
+      "abbreviation": "BOS",
+      "logoUrl": null,
+      "colors": {
+        "primary": "#007a33",
+        "secondary": "#ffffff"
+      },
+      "name": "Boston Celtics"
+    },
+    "homeTeam": {
+      "id": "tm_nyk",
+      "abbreviation": "NYK",
+      "logoUrl": null,
+      "colors": {
+        "primary": "#f58426",
+        "secondary": "#ffffff"
+      },
+      "name": "New York Knicks"
+    },
+    "score": {
+      "away": 101,
+      "home": 103
+    },
+    "situation": {
+      "segmentLabel": "Q4 2:31",
+      "detail": {
+        "league": "nba",
+        "onCourt": [
+          "pl_tatum",
+          "pl_brown",
+          "pl_white",
+          "pl_holiday",
+          "pl_horford"
+        ]
+      }
+    }
+  },
+  "line": [
+    {
+      "title": "Celtics",
+      "columns": [
+        "MIN",
+        "PTS",
+        "REB",
+        "AST",
+        "FG"
+      ],
+      "values": [
+        "36:12",
+        31,
+        8,
+        5,
+        "9-21"
+      ]
+    }
+  ]
+}

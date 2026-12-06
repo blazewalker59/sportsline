@@ -118,10 +118,12 @@ fn push(out: &mut Vec<Item>, query: &str, (kind, title, detail): (Kind, String, 
         (None, Some(b)) => b,
         (None, None) => return,
     };
-    // A name typed in full wins; long names give a little way.
+    // A name typed in full wins, then names the query covers more of ("bo": BOS before Board as
+    // Grid or Row).
     let exact = if title.eq_ignore_ascii_case(query.trim()) { 40 } else { 0 };
-    let short = -((title.chars().count() as i32) / 10);
-    out.push(Item { kind, title, detail, key, target, score: score + exact + short + bias / 5 });
+    let typed = query.trim().chars().count() as i32;
+    let coverage = 12 * typed.min(40) / (title.chars().count() as i32).max(1);
+    out.push(Item { kind, title, detail, key, target, score: score + exact + coverage + bias / 5 });
 }
 
 /// The rows for `query`, best first. An empty query lists the screens and this screen's
@@ -302,5 +304,14 @@ mod tests {
         assert_eq!(fuzzy("xyz", "Refresh"), None);
         assert_eq!(fuzzy("", "anything"), Some(0));
         assert!(fuzzy("cash", "Cash Out…").unwrap() > fuzzy("cash", "Catch Up Show").unwrap_or(-99));
+    }
+
+    #[test]
+    fn a_short_name_typed_nearly_in_full_beats_a_long_one_that_starts_the_same() {
+        let mut out = vec![];
+        push(&mut out, "bo", (Kind::Command, "Board as Grid or Row".into(), "Timeline".into()), None, Target::Command("x"), 20);
+        push(&mut out, "bo", (Kind::Team, "BOS".into(), "NBA".into()), None, Target::Game("g".into()), 3);
+        out.sort_by_key(|i| std::cmp::Reverse(i.score));
+        assert_eq!(out[0].title, "BOS");
     }
 }

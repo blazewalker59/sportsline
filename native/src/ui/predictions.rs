@@ -19,9 +19,9 @@ use crate::api::accounts::{Point, Prediction};
 use crate::api::record::{OddsWindow, PredictionMove};
 use crate::app::{Load, State};
 
-fn header(s: &State, k: Sig) -> El {
+fn header(k: Sig) -> El {
     row().w_full().justify_between().center_y().child(text("PREDICTIONS · KALSHI").font(LABEL).color(k.fg)).child(ring(
-        super::keys::hinted_pill("refresh-predictions", "REFRESH", "view.refresh", super::keys::At::Corner, s, k).on_press_tx(
+        super::keys::hinted_pill("refresh-predictions", "REFRESH", "view.refresh", super::keys::At::Corner, k).on_press_tx(
             |s: &mut State, tx| {
                 crate::keys::run(s, "view.refresh", tx);
             },
@@ -57,7 +57,7 @@ fn stat(label: &str, value: String, color: Color, k: Sig) -> El {
 
 pub fn list(s: &State, ui: Ui) -> El {
     let k = ui.k;
-    let mut list = page("predictions").child(header(s, k));
+    let mut list = page("predictions").child(header(k));
     let (p, record) = match &s.preds {
         Load::Ready(v) => (&v.0, &v.1),
         other => {
@@ -460,7 +460,6 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     let (preds, _) = s.preds.ready()?;
     let Some(p) = preds.predictions.iter().find(|p| &p.id == id) else {
         return Some(side_pane(
-            s,
             "prediction-pane",
             "Prediction".into(),
             None,
@@ -527,7 +526,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         }
     }
     let mut body = col().w_full().gap(14.0).child(head);
-    body = body.child(super::actions::kalshi_actions(s, p, !settled, k));
+    body = body.child(super::actions::kalshi_actions(p, !settled, k));
     if let Some(ch) = odds_chart(s, p, k) {
         body = body.child(ch);
     }
@@ -590,7 +589,6 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         body = body.child(leg);
     }
     Some(side_pane(
-        s,
         "prediction-pane",
         if combo { "Combo".into() } else { "Prediction".into() },
         None,

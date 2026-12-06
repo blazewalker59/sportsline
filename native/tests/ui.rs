@@ -245,6 +245,12 @@ fn available_players_claim_on_waivers_and_add_otherwise() {
     let mut rt = demo((1440.0, 900.0));
     rt.click("nav-fantasy");
     rt.click("league-fl_mock_1");
+    // The race sits above the roster: scroll the pane down to ADD A PLAYER.
+    let (x, y) = rt.find("pane-scroll").expect("the pane");
+    rt.wheel(x, y, -600.0);
+    rt.wheel_ended();
+    rt.settle_all();
+    rt.frame(1.0);
     rt.click("browse-players");
     assert!(rt.find("players").is_some());
     rt.click("add-5002"); // Tucker Kraft, on waivers

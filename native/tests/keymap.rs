@@ -443,3 +443,103 @@ fn the_menu_bar_lists_every_shortcut_with_its_key() {
     });
     assert_eq!(read(&mut rt, |s| s.tab), Tab::Timeline);
 }
+
+// ---------------------------------------------------------------- The merged registries
+
+fn open_player(rt: &mut Runtime<State>) {
+    rt.update(|s, _| {
+        s.select(Some("gm_kc_buf".into()));
+        s.open_entity(sportsline::app::entity::Open::Player("pl_mahomes".into()), None);
+    });
+    settle(rt);
+}
+
+#[test]
+fn f_follows_the_shown_entity_and_at_the_base_game_the_selected_play() {
+    let mut rt = demo();
+    open_player(&mut rt);
+    rt.update(|_, tx| tx.blur());
+    plain(&mut rt, Key::Text("f".into()));
+    assert!(read(&mut rt, |s| s.is_following("player", "pl_mahomes")), "the pane's F (more specific) follows the shown Player");
+    plain(&mut rt, Key::Text("f".into()));
+    // Back at the base Game the pane has nothing to follow: F is the Timeline's again.
+    plain(&mut rt, Key::Escape);
+    assert!(read(&mut rt, |s| s.pane.stack.is_empty() && s.detail.is_some()), "Esc steps back to the base Game first");
+    plain(&mut rt, Key::Text("j".into()));
+    let target = read(&mut rt, |s| {
+        let it = s.view.cursor.as_ref().and_then(|c| s.tl.items.get(c)).expect("a Play under the keyboard");
+        it.players.first().map(|p| ("player", p.id.clone())).unwrap_or_else(|| ("team", it.home_team.id.clone()))
+    });
+    let before = read(&mut rt, |s| s.is_following(target.0, &target.1));
+    plain(&mut rt, Key::Text("f".into()));
+    assert_ne!(read(&mut rt, |s| s.is_following(target.0, &target.1)), before, "F follows the selected Play's Player");
+}
+
+#[test]
+fn cmd_brackets_step_the_entity_pane_then_the_panes_before() {
+    let mut rt = demo();
+    let first = read(&mut rt, |s| s.tl.ordered_games().iter().map(|g| g.id.clone()).find(|g| g != "gm_kc_buf")).expect("another game");
+    let f = first.clone();
+    rt.update(move |s, _| s.select(Some(f)));
+    settle(&mut rt);
+    open_player(&mut rt);
+    cmd(&mut rt, "[");
+    assert!(read(&mut rt, |s| s.pane.stack.is_empty()), "⌘[ steps the entity pane back first");
+    assert_eq!(read(&mut rt, |s| s.selected.clone()).as_deref(), Some("gm_kc_buf"));
+    cmd(&mut rt, "[");
+    assert_eq!(read(&mut rt, |s| s.selected.clone()), Some(first), "then to the Game open before");
+    cmd(&mut rt, "]");
+    assert_eq!(read(&mut rt, |s| s.selected.clone()).as_deref(), Some("gm_kc_buf"), "⌘] forward again");
+}
+
+#[test]
+fn every_registry_shows_in_the_help_the_menus_and_the_hints() {
+    let mut rt = demo();
+    open_player(&mut rt);
+    let groups = read(&mut rt, |s| keys::help::groups(s, ""));
+    assert_eq!(groups[0].title, "Game pane", "the open pane's keys first");
+    let ids: Vec<&str> = groups.iter().flat_map(|g| g.rows.iter().map(|r| r.id)).collect();
+    for id in [
+        "pane.close",
+        "entity.follow",
+        "pane.back",
+        "timeline.next-play",
+        "predictions.cash-out",
+        "fantasy.add-player",
+        "fantasy.league.refresh",
+        "who-has.pass",
+    ] {
+        assert!(ids.contains(&id), "{id} is in the help");
+    }
+    let model = read(&mut rt, |s| keys::menu::model(Some(s)));
+    let item = |id: &str| model.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("no menu item {id}")).clone();
+    assert_eq!((item("pane.back").menu, item("pane.back").label.as_deref()), (Menu::Go, Some("⌘[")));
+    assert_eq!((item("entity.follow").menu, item("entity.follow").label.as_deref()), (Menu::Timeline, Some("F")));
+    assert!(item("entity.follow").enabled && item("team.roster").enabled, "the pane's items are on while it's open");
+    assert_eq!((item("fantasy.add-player").menu, item("fantasy.add-player").label.as_deref()), (Menu::Fantasy, Some("⌘N")));
+    assert!(!item("fantasy.add-player").enabled, "another screen's are off");
+    assert!(item("timeline.follow").label.is_none(), "F belongs to the pane's item while it's open");
+
+    // The pane's buttons carry their keymap hints.
+    rt.update(|s, _| s.more.show_shortcut_hints = true);
+    settle(&mut rt);
+    assert!(shown(&rt, "hint-badge-pane.back"), "the pane's Back shows ⌘[");
+}
+
+#[test]
+fn a_fantasy_pane_gives_cmd_r_its_own_meaning() {
+    let mut rt = demo();
+    rt.update(|s, _| {
+        s.go(Tab::Fantasy);
+        let id = s.fantasy.ready().and_then(|f| f.leagues.iter().find(|l| l.matchup.is_some())).map(|l| l.id.clone());
+        if let Some(id) = id {
+            s.select_matchup(id);
+        }
+    });
+    settle(&mut rt);
+    let model = read(&mut rt, |s| keys::menu::model(Some(s)));
+    let label = |id: &str| model.iter().find(|m| m.id == id).and_then(|m| m.label.clone());
+    assert_eq!(label("fantasy.matchup.refresh").as_deref(), Some("⌘R"), "the Matchup pane's Refresh has ⌘R");
+    assert_eq!(label("view.refresh"), None, "the general Refresh gives it up while the pane is open");
+    assert!(read(&mut rt, |s| keys::is_live(s, "fantasy.add-player")), "⌘N adds a Player here");
+}
