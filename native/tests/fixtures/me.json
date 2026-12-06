@@ -1,0 +1,1 @@
+{"viewer":{"id":"u_local","name":"Local Viewer","image":null,"email":"local@example.com"},"follows":[{"follow":{"kind":"league","league":"nfl"},"label":"NFL","detail":null,"league":"nfl","logoUrl":null}],"readAt":null,"leagues":{"order":["mlb","nba","nfl","cfb","cbb","nhl"],"hidden":[]},"isAdmin":false,"priceDisplay":"cents","firstRunDone":false}

@@ -6,6 +6,11 @@ publish = false
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
