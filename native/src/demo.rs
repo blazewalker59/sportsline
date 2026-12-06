@@ -6,8 +6,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
+use crate::api::actions::{
+    CashOut, CashOutQuote, FantasyMove, LeagueSettings, MakerQuote, MoveDraft, MoveOptions, SingleQuote, TradeProposal, Trading,
+};
 use crate::api::*;
-use crate::backend::{Boot, Request, Response};
+use crate::backend::{Act, Boot, Request, Response};
+use crate::cashout::Effect;
 
 fn decode<T: DeserializeOwned>(v: Value) -> std::result::Result<T, Error> {
     serde_json::from_value(v).map_err(|e| Error::Transport(format!("demo data: {e}")))
@@ -32,7 +36,171 @@ pub fn respond(req: Request) -> Option<Response> {
             let r = fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Act(a) => act(a),
     })
+}
+
+fn now_plus(secs: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()
+}
+
+/// The demo's account: Follows made this run.
+static FOLLOWS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn follows_list() -> Vec<MeFollow> {
+    let list = FOLLOWS.lock().map(|l| l.clone()).unwrap_or_default();
+    list.into_iter()
+        .filter_map(|(kind, target)| {
+            let follow = match kind.as_str() {
+                "league" => json!({ "kind": "league", "league": target }),
+                "team" => json!({ "kind": "team", "teamId": target }),
+                _ => json!({ "kind": "player", "playerId": target }),
+            };
+            decode(json!({ "follow": follow, "label": target, "detail": null, "league": "nfl", "logoUrl": null })).ok()
+        })
+        .collect()
+}
+
+fn demo_trade(status: &str) -> TradeProposal {
+    TradeProposal {
+        id: "tp_demo".into(),
+        agent_name: "Claude".into(),
+        market_ticker: "KXNBAGAME-26DEC05BOSNYK-NYK".into(),
+        market_title: "Knicks beat the Celtics".into(),
+        side: "yes".into(),
+        action: "buy".into(),
+        count: 20.0,
+        limit_cents: 64.0,
+        max_cost_dollars: 13.08,
+        note: Some("Brunson's hot; the Knicks lead late at home.".into()),
+        status: status.into(),
+        created_at: now_plus(-120),
+        expires_at: now_plus(480),
+        filled_count: (status == "filled").then_some(20.0),
+        avg_price_dollars: (status == "filled").then_some(0.63),
+        error: None,
+    }
+}
+
+fn demo_cash_out(id: &str, status: &str, quote: Option<MakerQuote>) -> CashOut {
+    let combo = id.contains("combo");
+    CashOut {
+        id: id.into(),
+        status: status.into(),
+        kind: if combo { "combo" } else { "single" }.into(),
+        side: "yes".into(),
+        count: if combo { 60.0 } else { 40.0 },
+        filled_count: (status == "filled").then_some(if combo { 60.0 } else { 40.0 }),
+        avg_price_dollars: (status == "filled").then_some(if combo { 0.19 } else { 0.71 }),
+        fees_dollars: (status == "filled").then_some(if combo { 0.8 } else { 0.62 }),
+        quote,
+        error: None,
+    }
+}
+
+fn act(a: Act) -> Response {
+    match a {
+        Act::Follow { kind, target, following, .. } => {
+            if let Ok(mut l) = FOLLOWS.lock() {
+                l.retain(|(k, t)| !(k == kind && *t == target));
+                if following {
+                    l.push((kind.to_string(), target));
+                }
+            }
+            Response::Followed(Ok(follows_list()))
+        }
+        Act::React { item_id, emoji, .. } => Response::Reacted { item_id, emoji, result: Ok(()) },
+        Act::ReadMarker { read_at, .. } => Response::ReadMarked { read_at, result: Ok(()) },
+        Act::LeagueOrder { order, hidden, .. } => Response::LeagueOrdered(Ok(LeagueSettings { order, hidden })),
+        Act::CashOut(Effect::Quote { prediction_id, count, .. }) => {
+            let combo = prediction_id == "pr_3";
+            let held = if combo { 60.0 } else { 40.0 };
+            let n = count.unwrap_or(held);
+            Response::Quoted(Ok(CashOutQuote {
+                kind: if combo { "combo" } else { "single" }.into(),
+                cash_out_id: if combo { "co_demo_combo".into() } else { "co_demo".into() },
+                prediction_id,
+                side: "yes".into(),
+                count: n,
+                quote: (!combo).then(|| SingleQuote {
+                    quote_id: "q_demo".into(),
+                    price: 0.71,
+                    limit_price: 0.69,
+                    gross: n * 0.71,
+                    fees: 0.62,
+                    net: n * 0.71 - 0.62,
+                    min_proceeds: n * 0.69,
+                }),
+                expires_at: now_plus(if combo { 300 } else { 30 }),
+                error: None,
+            }))
+        }
+        Act::CashOut(Effect::Poll { cash_out_id }) => {
+            let maker = MakerQuote { id: "mq_demo".into(), price: 0.19, gross: 11.4, fees: 0.8, net: 10.6 };
+            Response::CashOutStatus(Ok(demo_cash_out(&cash_out_id, "quoting", Some(maker))))
+        }
+        Act::CashOut(Effect::Sell { cash_out_id, .. }) => Response::Sold(Ok(demo_cash_out(&cash_out_id, "filled", None))),
+        Act::CashOut(Effect::Cancel { .. } | Effect::Refresh) => Response::CashOutClosed,
+        Act::Trades => Response::Trades(Ok(Trading { key: None, spent_today: 0.0, trades: vec![demo_trade("pending")] })),
+        Act::Decide { id, approve, .. } => {
+            Response::Decided { id, result: Ok(Some(demo_trade(if approve { "filled" } else { "rejected" }))) }
+        }
+        Act::Moves(league_id) => {
+            let roster: Vec<crate::api::actions::RosterPlayer> = fantasy()
+                .ok()
+                .and_then(|f| f.leagues.into_iter().find(|l| l.id == league_id))
+                .and_then(|l| l.matchup)
+                .map(|m| {
+                    m.mine
+                        .lineup
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, p)| crate::api::actions::RosterPlayer {
+                            espn_id: 1000 + i as i64,
+                            name: p.name,
+                            slot: p.slot,
+                            starter: p.starter,
+                            injury: p.injury,
+                            team_abbrev: p.team_abbrev,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let result = if roster.is_empty() {
+                Err(not_found("Fantasy league"))
+            } else {
+                Ok(MoveOptions { enabled: true, roster, budget: None, moves: vec![] })
+            };
+            Response::Moves { league_id, result }
+        }
+        Act::Players { league_id, query } => {
+            let result = players(&league_id, &query);
+            Response::Players { league_id, query, result }
+        }
+        Act::Move { league_id, move_id, draft, .. } => {
+            let drop = match &draft {
+                MoveDraft::Drop { player } => Some(player.clone()),
+                MoveDraft::Add { drop, .. } | MoveDraft::Claim { drop, .. } => drop.clone(),
+            };
+            let (kind, add, status) = match &draft {
+                MoveDraft::Drop { .. } => ("drop", None, "done"),
+                MoveDraft::Add { add, .. } => ("add", Some(add.clone()), "done"),
+                MoveDraft::Claim { add, .. } => ("claim", Some(add.clone()), "pending"),
+            };
+            let result = Ok(FantasyMove {
+                id: move_id.clone(),
+                kind: kind.into(),
+                add,
+                drop,
+                bid: None,
+                status: status.into(),
+                reason: None,
+                created_at: now_plus(0),
+            });
+            Response::MoveMade { league_id, move_id, result }
+        }
+        Act::Me => Response::Me(boot().map(|b| b.me)),
+    }
 }
 
 pub fn boot() -> std::result::Result<Boot, Error> {
@@ -41,6 +209,8 @@ pub fn boot() -> std::result::Result<Boot, Error> {
         "follows": [], "readAt": null,
         "leagues": { "order": ["mlb", "nba", "nfl", "nhl"], "hidden": [] }
     }))?;
+    let mut me = me;
+    me.follows = follows_list();
     let leagues = row_leagues(&me);
     let follows = all_follows(&leagues);
     Ok(Boot {
@@ -544,5 +714,48 @@ pub fn fantasy_league(id: &str) -> std::result::Result<FantasyLeaguePage, Error>
             leader("Jalen Hurts", "PHI", 24.6, "Tua Legit", true), leader("Patrick Mahomes", "KC", 18.2, "Bijan Mustard", false),
             leader("Saquon Barkley", "PHI", 17.5, "Waddle Waddle", false), leader("James Cook", "BUF", 14.0, "Bijan Mustard", false),
             leader("Travis Kelce", "KC", 11.2, "Tua Legit", true) ] }
+    }))
+}
+
+/// The demo league's Available players, filtered and paged as the server would.
+pub fn players(
+    league_id: &str,
+    query: &crate::api::actions::PlayersQuery,
+) -> std::result::Result<crate::api::actions::FantasyPlayers, Error> {
+    if league_id != "fl_mock_1" {
+        return Err(not_found("Fantasy league"));
+    }
+    let all = [
+        ("Jaxon Smith-Njigba", "SEA", "WR", 61.2, false, "12.4", "7.1"),
+        ("Rico Dowdle", "DAL", "RB", 48.0, false, "10.9", "4.2"),
+        ("Tucker Kraft", "GB", "TE", 39.5, true, "9.8", "5.0"),
+        ("Bo Nix", "DEN", "QB", 33.1, false, "17.2", "2.9"),
+        ("Jalen McMillan", "TB", "WR", 22.7, true, "8.1", "3.3"),
+        ("Tyjae Spears", "TEN", "RB", 18.4, false, "7.6", "1.8"),
+    ];
+    let words: Vec<String> = query.q.split_whitespace().map(|w| w.to_lowercase()).collect();
+    let rows: Vec<Value> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| query.position.as_deref().is_none_or(|pos| pos == p.2))
+        .filter(|(_, p)| {
+            let hay: Vec<String> = format!("{} {}", p.0, p.1).split([' ', '-']).map(|w| w.to_lowercase()).collect();
+            words.iter().all(|w| hay.iter().any(|h| h.starts_with(w.as_str())))
+        })
+        .map(|(i, p)| {
+            json!({ "espnId": 5000 + i, "name": p.0, "positionId": null, "proTeamId": null, "teamAbbrev": p.1, "injury": null,
+                    "owned": p.3, "ownedChange": 0.4, "waivers": p.4, "projected": null, "stats": { "season": null, "recent": null },
+                    "nextGame": null, "cells": { "pos": p.2, "own": format!("{}%", p.3), "avg": p.5, "proj": p.6 } })
+        })
+        .collect();
+    decode(json!({
+        "provider": "espn", "sport": "football", "order": "owned", "recentLabel": "Last 15", "perGame": false,
+        "positions": [{ "label": "QB", "ids": [1] }, { "label": "RB", "ids": [2] }, { "label": "WR", "ids": [3] }, { "label": "TE", "ids": [4] }],
+        "position": query.position, "span": if query.recent { "recent" } else { "season" }, "found": rows.len(),
+        "tables": [{ "title": null, "sort": query.sort, "total": rows.len(),
+            "columns": [{ "key": "pos", "label": "POS", "reverse": false }, { "key": "own", "label": "OWN", "reverse": false },
+                        { "key": "avg", "label": "AVG", "reverse": false }, { "key": "proj", "label": "PROJ", "reverse": false }],
+            "players": rows }],
+        "offset": query.offset, "limit": 50, "more": false
     }))
 }

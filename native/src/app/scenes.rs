@@ -5,8 +5,10 @@
 use std::time::Duration;
 
 use super::{Auth, State, Tab};
+use crate::api::actions::{ActionError, MoveDraft, MovePlayer, Scope};
 use crate::api::{ItemKind, ItemStatus, Side, Significance, TimelineEvent, TimelineItem};
 use crate::backend::Response;
+use crate::cashout;
 use crate::live::{self, Conn};
 
 /// A scene: its name and what it does to the freshly set-up state.
@@ -68,6 +70,107 @@ pub const SCENES: &[Scene] = &[
             s.select_matchup(id);
         }
     }),
+    // Actions (demo data answers them).
+    ("cash-out", |s| {
+        open_prediction(s, "single");
+        s.open_cash_out("pr_1", false);
+    }),
+    ("cash-out-combo", |s| {
+        open_prediction(s, "combo");
+        s.open_cash_out("pr_3", true);
+    }),
+    ("cash-out-asking", |s| {
+        open_prediction(s, "combo");
+        s.open_cash_out("pr_3", true);
+        set_cash_phase(s, |since| cashout::Phase::Asking {
+            cash_out_id: "co_demo_combo".into(),
+            count: 60.0,
+            side: "yes".into(),
+            quote: None,
+            since,
+            expires: since + chrono::Duration::minutes(5),
+            misses: 0,
+        });
+    }),
+    ("cash-out-sold", |s| {
+        open_prediction(s, "single");
+        s.open_cash_out("pr_1", false);
+        s.confirm_cash_out();
+    }),
+    ("cash-out-moved", |s| {
+        open_prediction(s, "single");
+        s.open_cash_out("pr_1", false);
+        set_cash_phase(s, |_| cashout::Phase::Moved { message: "The price moved before it sold. Nothing was sold.".into() });
+    }),
+    ("cash-out-scope", |s| {
+        open_prediction(s, "single");
+        s.open_cash_out("pr_1", false);
+        set_cash_phase(s, |_| cashout::Phase::MissingScope(String::new()));
+    }),
+    ("trades", |s| s.go(Tab::Predictions)),
+    ("trade-confirm", |s| {
+        s.go(Tab::Predictions);
+        s.desk.confirm = Some("tp_demo".into());
+    }),
+    ("trades-locked", |s| {
+        s.go(Tab::Predictions);
+        s.trades = super::Load::Locked(Scope::Trade);
+    }),
+    ("roster", |s| {
+        s.go(Tab::Fantasy);
+        if let Some(id) = first_league(s) {
+            s.select_matchup(id);
+        }
+    }),
+    ("roster-drop", |s| {
+        s.go(Tab::Fantasy);
+        if let Some(id) = first_league(s) {
+            s.select_matchup(id.clone());
+            let first = s.moves.get(&id).and_then(|m| m.ready()).and_then(|m| m.roster.first().cloned());
+            if let Some(p) = first {
+                s.open_move(id, MoveDraft::Drop { player: MovePlayer { espn_id: p.espn_id, name: p.name } });
+            }
+        }
+    }),
+    ("roster-locked", |s| {
+        s.go(Tab::Fantasy);
+        if let Some(id) = first_league(s) {
+            s.select_matchup(id.clone());
+            s.moves.insert(id, super::Load::Locked(Scope::Roster));
+        }
+    }),
+    ("players", |s| {
+        s.go(Tab::Fantasy);
+        if let Some(id) = first_league(s) {
+            s.select_matchup(id.clone());
+            s.browse_players(&id);
+        }
+    }),
+    ("players-add", |s| {
+        s.go(Tab::Fantasy);
+        if let Some(id) = first_league(s) {
+            s.select_matchup(id.clone());
+            s.browse_players(&id);
+            let first =
+                s.players.as_ref().and_then(|p| p.load.ready()).and_then(|d| d.tables.first()).and_then(|t| t.players.first().cloned());
+            if let Some(p) = first {
+                s.open_move(id, p.draft(None));
+            }
+        }
+    }),
+    ("settings", |s| s.open_settings()),
+    ("game-actions", |s| {
+        let id = first_game(s);
+        s.select(id.clone());
+        let play = s.tl.ordered().into_iter().find(|i| Some(&i.game_id) == id.as_ref() && i.kind == ItemKind::Play).map(|i| i.id.clone());
+        s.play_open = play;
+    }),
+    ("notice-scope", |s| {
+        s.notice = Some(super::act::Notice {
+            text: ActionError::MissingScope { scope: Scope::Account, message: String::new() }.user_message(),
+            scope: Some(Scope::Account),
+        })
+    }),
     ("signin", |s| s.signed_out(None)),
     ("signin-error", |s| s.signed_out(Some("Timed out waiting for the browser. Try again.".into()))),
     ("signin-waiting", |s| {
@@ -79,6 +182,12 @@ pub const SCENES: &[Scene] = &[
         s.auth = Auth::Checking;
     }),
 ];
+
+fn set_cash_phase(s: &mut State, phase: impl FnOnce(chrono::DateTime<chrono::Utc>) -> cashout::Phase) {
+    if let Some(sheet) = &mut s.cash {
+        sheet.flow.phase = phase(chrono::Utc::now());
+    }
+}
 
 fn first_game(s: &State) -> Option<String> {
     let games = s.tl.ordered_games();

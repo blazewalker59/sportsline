@@ -97,6 +97,9 @@ pub fn list(s: &State, ui: Ui) -> El {
                 .child(stat("NET", signed(r.pnl), tone(r.pnl, k), k)),
         ),
     );
+    if let Some(t) = super::actions::trades_section(s, k) {
+        list = list.child(t);
+    }
     list = list.child(section(format!("OPEN · {}", open.len()), k));
     if open.is_empty() {
         list = list.child(text("Nothing open.").font(SMALL).color(k.muted));
@@ -391,21 +394,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     }
     let mut body = col().w_full().gap(14.0).child(head);
     if !settled {
-        body = body.child(
-            text("Cash out in the web app")
-                .key("cash-out-disabled")
-                .role("button")
-                .label("Cash out in the web app (unavailable here)")
-                .font(BODY_BOLD)
-                .color(k.muted)
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .radius(12.0)
-                .fill(k.well)
-                .border(1.0, k.border)
-                .opacity(0.7),
-        );
+        body = body.child(super::actions::cash_out_key(p, k));
     }
     if let Some(ch) = odds_chart(p, k) {
         body = body.child(ch);

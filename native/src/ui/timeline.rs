@@ -6,7 +6,7 @@ use rune::{Color, El, Spring, Transition, col, el, row, text};
 
 use super::format::*;
 use super::theme::*;
-use super::{Ui, list_column, loading_or_error, page, side_pane};
+use super::{Ui, loading_or_error, page, side_pane};
 use crate::api::{GameSummary, ItemKind, ItemStatus, League, Side, Significance, TeamRef, TimelineItem};
 use crate::app::{Load, State};
 use crate::live::Conn;
@@ -29,7 +29,7 @@ pub fn conn_pill(s: &State, k: Sig) -> El {
 }
 
 pub fn list(s: &State, ui: Ui) -> El {
-    list_column("timeline-col", Some(header(s, ui.k)), feed(s, ui.k))
+    super::list_column_paged("timeline-col", Some(header(s, ui.k)), feed(s, ui.k))
 }
 
 pub fn pane(s: &State, ui: Ui) -> Option<El> {
@@ -182,8 +182,29 @@ fn feed(s: &State, k: Sig) -> El {
         };
         list = list.child(text(msg).key("empty").font(SMALL).color(k.muted).padding(24.0).radius(18.0).fill(k.well));
     }
-    for it in shown {
-        list = list.child(if it.kind == ItemKind::Milestone { milestone(it, k) } else { cluster(s, it, k) });
+    // "New since you looked": above the first item the Read Marker had already covered.
+    let divider = s.account.read_at.as_deref().and_then(|r| shown.iter().position(|it| it.occurred_at.as_str() <= r)).filter(|i| *i > 0);
+    for (i, it) in shown.into_iter().enumerate() {
+        if divider == Some(i) {
+            list = list.child(
+                row()
+                    .key("read-marker")
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(el().h(1.0).w(0.0).grow(1.0).fill(k.live))
+                    .child(text("NEW SINCE YOU LOOKED").font(LABEL).color(k.live))
+                    .child(el().h(1.0).w(0.0).grow(1.0).fill(k.live)),
+            );
+        }
+        let at = it.occurred_at.clone();
+        let entry = if it.kind == ItemKind::Milestone { milestone(it, k) } else { cluster(s, it, k) };
+        // Seen: the Read Marker moves up to it (saved a moment later).
+        list = list.child(entry.on_visible(move |s: &mut State, on, tx| {
+            if on {
+                s.saw(&at, Some(tx));
+            }
+        }));
     }
     if s.tl.next_before.is_some() && s.selected.is_none() {
         let label = if s.loading_older { "LOADING…" } else { "LOAD OLDER" };
@@ -467,18 +488,45 @@ fn game_pane(s: &State, d: &crate::app::Detail, k: Sig) -> El {
         if it.status == ItemStatus::Overturned {
             t = t.strike(0, desc.len(), None);
         }
-        plays = plays.child(
-            row()
-                .key(format!("pane-item-{}", it.id))
-                .w_full()
-                .gap(10.0)
-                .py(9.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
-                .child(text(glyph).font(SMALL).color(if sig_ == Some(Significance::Scoring) { k.live } else { k.muted }).w(12.0))
-                .child(text(it.segment_label.clone()).font(LABEL_LIGHT).color(k.muted).w(70.0))
-                .child(t),
-        );
+        let open = s.play_open.as_deref() == Some(&it.id);
+        let id = it.id.clone();
+        let mut entry =
+            col().key(format!("pane-item-{}", it.id)).w_full().gap(8.0).py(9.0).border_sides([0.0, 0.0, 1.0, 0.0], k.border).child(
+                row()
+                    .key(format!("pane-play-{}", it.id))
+                    .role("button")
+                    .label(it.description.clone())
+                    .focusable(true)
+                    .checked(open)
+                    .w_full()
+                    .gap(10.0)
+                    .child(text(glyph).font(SMALL).color(if sig_ == Some(Significance::Scoring) { k.live } else { k.muted }).w(12.0))
+                    .child(text(it.segment_label.clone()).font(LABEL_LIGHT).color(k.muted).w(70.0))
+                    .child(t)
+                    .child(text(s.account.reactions.get(&it.id).cloned().flatten().unwrap_or_default()).font(SMALL))
+                    .on_press(move |s: &mut State| s.play_open = if s.play_open.as_deref() == Some(&id) { None } else { Some(id.clone()) }),
+            );
+        // Opened: react to it, follow the Players in it.
+        if open && it.kind == ItemKind::Play {
+            entry = entry.child(super::actions::reaction_strip(s, &it.id, k).ml(22.0));
+            let mut people = row().gap(6.0).ml(22.0);
+            for p in &it.players {
+                people = people.child(super::actions::follow_pill(s, "player", &p.id, &p.name, it.league, k));
+            }
+            entry = entry.child(people.scroll_x());
+        }
+        plays = plays.child(entry);
     }
-    let pinned = col().w_full().gap(14.0).child(board).child(text(format!("PLAYS · {}", data.items.len())).font(LABEL).color(k.muted));
+    let follows = row()
+        .key("game-follows")
+        .gap(6.0)
+        .child(super::actions::follow_pill(s, "team", &g.away_team.id, &g.away_team.abbreviation, g.league, k))
+        .child(super::actions::follow_pill(s, "team", &g.home_team.id, &g.home_team.abbreviation, g.league, k));
+    let pinned = col()
+        .w_full()
+        .gap(14.0)
+        .child(board)
+        .child(follows)
+        .child(text(format!("PLAYS · {}", data.items.len())).font(LABEL).color(k.muted));
     side_pane("game-pane", format!("Game · {} @ {}", g.away_team.abbreviation, g.home_team.abbreviation), None, Some(pinned), plays, k)
 }

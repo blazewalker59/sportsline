@@ -3,6 +3,7 @@
 //! Unknown fields are ignored (v1 answers may gain fields).
 
 pub mod accounts;
+pub mod actions;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -331,6 +332,11 @@ impl std::fmt::Display for Error {
 }
 
 impl Error {
+    /// A 403 for a scope this Mac doesn't have.
+    pub fn is_missing_scope(&self) -> bool {
+        matches!(self, Error::Api { status: 403, code, .. } if code == "missing_scope")
+    }
+
     /// The token was refused: sign in again.
     pub fn is_unauthorized(&self) -> bool {
         matches!(self, Error::Api { status: 401, .. })
@@ -340,6 +346,9 @@ impl Error {
     pub fn user_message(&self) -> String {
         match self {
             Error::Api { status: 401, .. } => "Your sign-in has expired or was revoked.".into(),
+            Error::Api { status: 403, code, .. } if code == "missing_scope" => {
+                "This Mac isn't allowed to do that yet: switch it on on the web's Agents page.".into()
+            }
             Error::Api { status: 404, .. } => "That's no longer there.".into(),
             Error::Api { status: 429, .. } => "Too many requests just now. Try again in a minute.".into(),
             Error::Api { status, .. } if *status >= 500 => "Sportsline had a problem. Try again shortly.".into(),

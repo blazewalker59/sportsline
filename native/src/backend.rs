@@ -14,8 +14,13 @@ use std::sync::{Mutex, OnceLock};
 use rune::{AppHandle, Tx};
 
 use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
-use crate::api::{self, Client, GameDetail, GameSummary, League, Me, TimelineEvent, TimelinePage};
+use crate::api::actions::{
+    ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
+    Trading,
+};
+use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage};
 use crate::app::State;
+use crate::cashout;
 use crate::live::{self, Conn};
 use crate::{demo, log};
 
@@ -24,11 +29,61 @@ pub type Result<T> = std::result::Result<T, api::Error>;
 #[derive(Clone, Debug)]
 pub enum Request {
     Boot,
-    Older { follows: String, before: String },
+    Older {
+        follows: String,
+        before: String,
+    },
     Game(String),
     Predictions,
     Fantasy,
     League(String),
+    /// An action, or a read that goes with one.
+    Act(Act),
+}
+
+/// What the Viewer does (POSTs with an Idempotency-Key each), and the reads around them.
+#[derive(Clone, Debug)]
+pub enum Act {
+    Follow {
+        key: String,
+        kind: &'static str,
+        target: String,
+        following: bool,
+    },
+    React {
+        key: String,
+        item_id: String,
+        emoji: Option<String>,
+    },
+    ReadMarker {
+        key: String,
+        read_at: String,
+    },
+    LeagueOrder {
+        key: String,
+        order: Vec<League>,
+        hidden: Vec<League>,
+    },
+    CashOut(cashout::Effect),
+    Trades,
+    Decide {
+        key: String,
+        id: String,
+        approve: bool,
+    },
+    Moves(String),
+    Players {
+        league_id: String,
+        query: PlayersQuery,
+    },
+    Move {
+        key: String,
+        league_id: String,
+        move_id: String,
+        draft: MoveDraft,
+    },
+    /// Re-read `/me` (after a Follow whose answer was lost).
+    Me,
 }
 
 pub struct Boot {
@@ -50,6 +105,90 @@ pub enum Response {
     /// After a reconnect: the first page and the Games again, merged by id.
     GapFilled(TimelinePage, Vec<GameSummary>),
     Conn(Conn),
+    Followed(std::result::Result<Vec<MeFollow>, ActionError>),
+    Reacted {
+        item_id: String,
+        emoji: Option<String>,
+        result: std::result::Result<(), ActionError>,
+    },
+    ReadMarked {
+        read_at: String,
+        result: std::result::Result<(), ActionError>,
+    },
+    LeagueOrdered(std::result::Result<LeagueSettings, ActionError>),
+    Quoted(std::result::Result<CashOutQuote, ActionError>),
+    CashOutStatus(std::result::Result<CashOut, String>),
+    Sold(std::result::Result<CashOut, ActionError>),
+    /// A Combo's request closed (nothing to show).
+    CashOutClosed,
+    Trades(Result<Trading>),
+    Decided {
+        id: String,
+        result: std::result::Result<Option<TradeProposal>, ActionError>,
+    },
+    Moves {
+        league_id: String,
+        result: Result<MoveOptions>,
+    },
+    Players {
+        league_id: String,
+        query: PlayersQuery,
+        result: Result<FantasyPlayers>,
+    },
+    MoveMade {
+        league_id: String,
+        move_id: String,
+        result: std::result::Result<FantasyMove, ActionError>,
+    },
+    Me(Result<Me>),
+}
+
+fn act(client: &Client, a: Act) -> Response {
+    use cashout::Effect;
+    match a {
+        Act::Follow { key, kind, target, following } => Response::Followed(client.follow(&key, kind, &target, following)),
+        Act::React { key, item_id, emoji } => {
+            let result = client.react(&key, &item_id, emoji.as_deref());
+            Response::Reacted { item_id, emoji, result }
+        }
+        Act::ReadMarker { key, read_at } => {
+            let result = client.read_marker(&key, &read_at);
+            Response::ReadMarked { read_at, result }
+        }
+        Act::LeagueOrder { key, order, hidden } => Response::LeagueOrdered(client.league_order(&key, &order, &hidden)),
+        Act::CashOut(Effect::Quote { prediction_id, key, count }) => Response::Quoted(client.cash_out_quote(&key, &prediction_id, count)),
+        Act::CashOut(Effect::Poll { cash_out_id }) => {
+            Response::CashOutStatus(client.cash_out_status(&cash_out_id).map_err(|e| e.user_message()))
+        }
+        Act::CashOut(Effect::Sell { prediction_id, key, cash_out_id, quote_id, min_proceeds }) => {
+            Response::Sold(client.cash_out(&key, &prediction_id, &cash_out_id, &quote_id, min_proceeds))
+        }
+        Act::CashOut(Effect::Cancel { cash_out_id, key }) => {
+            if let Err(e) = client.cancel_cash_out(&key, &cash_out_id) {
+                log::info("cash-out", format!("cancel {cash_out_id}: {e:?}"));
+            }
+            Response::CashOutClosed
+        }
+        Act::CashOut(Effect::Refresh) => Response::CashOutClosed,
+        Act::Trades => Response::Trades(client.trades()),
+        Act::Decide { key, id, approve } => {
+            let result = client.decide_trade(&key, &id, approve);
+            Response::Decided { id, result }
+        }
+        Act::Moves(league_id) => {
+            let result = client.moves(&league_id);
+            Response::Moves { league_id, result }
+        }
+        Act::Players { league_id, query } => {
+            let result = client.available_players(&league_id, &query);
+            Response::Players { league_id, query, result }
+        }
+        Act::Move { key, league_id, move_id, draft } => {
+            let result = client.roster_move(&key, &league_id, &move_id, &draft);
+            Response::MoveMade { league_id, move_id, result }
+        }
+        Act::Me => Response::Me(client.me()),
+    }
 }
 
 /// `/me` → All's follows → the first `/timeline` page and `/games`.
@@ -76,6 +215,7 @@ fn fetch(client: &Client, req: Request) -> Response {
             let r = client.fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Act(a) => act(client, a),
     }
 }
 
@@ -120,6 +260,7 @@ pub fn deliver(session: u64, response: Response) {
 pub struct Session {
     id: u64,
     inbox: Mutex<Sender<Request>>,
+    client: Client,
 }
 
 impl Drop for Session {
@@ -134,6 +275,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
     let id = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = channel::<Request>();
     let worker = client.clone();
+    let session_client = client.clone();
     let spawned = std::thread::Builder::new().name("sportsline-worker".into()).spawn(move || {
         while let Ok(req) = rx.recv() {
             if !is_current(id) {
@@ -159,7 +301,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
     if let Err(e) = booting {
         log::warn("backend", format!("couldn't start loading: {e}"));
     }
-    Session { id, inbox: Mutex::new(tx) }
+    Session { id, inbox: Mutex::new(tx), client: session_client }
 }
 
 pub enum Backend {
@@ -204,6 +346,15 @@ impl Backend {
                     _ => None,
                 };
                 std::iter::once(r).chain(conn.map(Response::Conn)).collect()
+            }
+            // Actions on their own thread: a retrying POST never holds up reads.
+            Backend::Threaded(s) if matches!(req, Request::Act(_)) => {
+                let (id, client) = (s.id, s.client.clone());
+                let spawned = std::thread::Builder::new().name("sportsline-action".into()).spawn(move || deliver(id, fetch(&client, req)));
+                if let Err(e) = spawned {
+                    log::warn("backend", format!("couldn't start an action: {e}"));
+                }
+                vec![]
             }
             Backend::Threaded(s) => {
                 let sent = s.inbox.lock().map(|tx| tx.send(req).is_ok()).unwrap_or(false);

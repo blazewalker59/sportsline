@@ -5,6 +5,7 @@
 //! are `w(0).grow(1)` with `min_w(0)`, text wraps or truncates, and lists cap at `PAGE_MAX`
 //! centred in what's left.
 
+mod actions;
 mod fantasy;
 pub mod format;
 mod predictions;
@@ -55,8 +56,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Tab::Timeline => (timeline::list(s, ui), timeline::pane(s, ui)),
         Tab::Predictions => (predictions::list(s, ui), predictions::pane(s, ui)),
         Tab::Fantasy => (fantasy::list(s, ui), fantasy::pane(s, ui)),
+        Tab::Settings => (actions::settings(s, ui), None),
     };
-    col().key("root").w_full().h_full().fill(ui.k.bg).child(top_bar(s, ui)).child(split(list, pane, ui))
+    let mut root = col().key("root").w_full().h_full().fill(ui.k.bg).child(top_bar(s, ui)).child(split(list, pane, ui));
+    if let Some(n) = actions::notice_bar(s, ui.k) {
+        root = root.child(n);
+    }
+    // Sheets over everything (one at a time: the newest action's).
+    let overlay = actions::move_sheet(s, ui).or_else(|| actions::trade_confirm_sheet(s, ui)).or_else(|| actions::cash_out_sheet(s, ui));
+    if let Some(o) = overlay {
+        root = root.child(o);
+    }
+    root
 }
 
 /// An empty, draggable title band (the sign-in screen has no bar of its own).
@@ -101,7 +112,12 @@ fn top_bar(s: &State, ui: Ui) -> El {
         right = right.child(text(s.config.host().to_string()).key("host").font(LABEL_LIGHT).color(k.muted).mr(4.0));
     }
     let theme = pill("theme-toggle", if dark { "☀" } else { "☾" }, k).on_press(move |s: &mut State| s.dark = Some(!dark));
-    right = right.child(timeline::conn_pill(s, k)).child(theme).child(account_key(s, k));
+    let on_settings = s.tab == Tab::Settings;
+    let gear = pill("settings", "⚙", k)
+        .label("League settings")
+        .checked(on_settings)
+        .on_press(move |s: &mut State| if on_settings { s.go(Tab::Timeline) } else { s.open_settings() });
+    right = right.child(timeline::conn_pill(s, k)).child(gear).child(theme).child(account_key(s, k));
     row()
         .key("titlebar")
         .w_full()
@@ -145,6 +161,30 @@ pub fn list_column(key: &'static str, header: Option<El>, page: El) -> El {
         c = c.child(h);
     }
     c.child(col().key("list-scroll").w_full().grow(1.0).min_h(0.0).items_center().child(page).scroll(ScrollSpec::default()))
+}
+
+/// `list_column` that pages back on its own when scrolled near the end.
+pub fn list_column_paged(key: &'static str, header: Option<El>, page: El) -> El {
+    let mut c = col().key(key).w(0.0).grow(1.0).min_w(0.0).h_full().min_h(0.0);
+    if let Some(h) = header {
+        c = c.child(h);
+    }
+    c.child(
+        col()
+            .key("list-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .items_center()
+            .child(page)
+            .scroll(ScrollSpec::default())
+            .on_scroll_tail_gap_if(600.0, |s: &mut State, far| {
+                if !far {
+                    s.load_older();
+                }
+                false
+            }),
+    )
 }
 
 /// The page inside a list column.
@@ -199,5 +239,14 @@ pub fn loading_or_error<T>(load: &crate::app::Load<T>, k: Sig) -> Option<El> {
             wrapping(format!("Couldn't load: {e}")).key("load-error").font(SMALL).color(k.live).padding(16.0).radius(12.0).fill(k.well),
         ),
         Load::Ready(_) => None,
+        Load::Locked(scope) => Some(
+            wrapping(format!("Turned off for this Mac: turn on “{}” on the web’s Agents page.", scope.switch_name()))
+                .key("locked")
+                .font(SMALL)
+                .color(k.muted)
+                .padding(16.0)
+                .radius(12.0)
+                .fill(k.well),
+        ),
     }
 }

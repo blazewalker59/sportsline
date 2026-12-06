@@ -404,12 +404,19 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
             text(format!("WEEK {}{}", num(m.matchup_period), updated(m))).font(LABEL_LIGHT).color(k.muted).truncate().shrink().min_w(0.0),
         ))
         .child(scoreboard(m, k));
+    // Adding a Player: the Available players browser takes the pane's body.
+    if let Some(panel) = s.players.as_ref().filter(|p| &p.league_id == id).and_then(|_| super::actions::players_panel(s, k)) {
+        return Some(side_pane("matchup-pane", l.name.clone(), action, Some(pinned), panel, k));
+    }
     let mut body = col().w_full().gap(12.0);
     let (mine_on, mine_bench) = split_lineup(&m.mine.lineup);
     let (theirs_on, theirs_bench) = m.opponent.as_ref().map(|o| split_lineup(&o.lineup)).unwrap_or_default();
     body = body.child(section("STARTERS".into(), k)).child(mirrored(s, &m.sport, &mine_on, &theirs_on, k));
     if !mine_bench.is_empty() || !theirs_bench.is_empty() {
         body = body.child(section("BENCH".into(), k)).child(mirrored(s, &m.sport, &mine_bench, &theirs_bench, k));
+    }
+    if let Some(roster) = super::actions::roster_section(s, id, k) {
+        body = body.child(roster);
     }
     if let Some(others) = m.others.as_ref().filter(|o| !o.is_empty()) {
         let mut t = col().w_full();

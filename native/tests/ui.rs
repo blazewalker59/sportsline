@@ -111,7 +111,7 @@ fn a_prediction_opens_beside_the_list_and_esc_closes_it() {
     rt.click("pred-pr_1");
     assert!(rt.find("prediction-pane").is_some());
     assert!(rt.find("predictions-col").is_some(), "the list stays beside it");
-    assert!(rt.find("cash-out-disabled").is_some(), "cash-out stays in the web app");
+    assert!(rt.find("cash-out").is_some(), "cash-out, from the pane");
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     rt.settle_all();
     rt.frame(1.0 / 60.0);
@@ -174,4 +174,99 @@ fn the_sign_in_screen_offers_google_and_the_demo() {
     rt.click("try-demo");
     assert_eq!(read(&mut rt, |s| s.auth.clone()), Auth::Demo);
     assert!(rt.find("timeline-col").is_some());
+}
+
+// ---------------------------------------------------------------- Actions
+
+fn settle(rt: &mut Runtime<State>) {
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn cash_out_is_held_to_confirm_and_a_tap_doesnt_sell() {
+    let mut rt = demo((1280.0, 800.0));
+    rt.click("nav-predictions");
+    rt.click("pred-pr_1");
+    rt.click("cash-out");
+    assert!(rt.find("cash-out-sheet").is_some());
+    assert!(rt.find("countdown").is_some(), "the quote's countdown");
+    // A quick tap does nothing.
+    rt.click("hold-confirm");
+    assert!(rt.find("hold-confirm").is_some(), "still asking to hold");
+    // Held past the hold time, it sells.
+    let (x, y) = rt.find("hold-confirm").expect("hold key");
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.find("outcome").is_some(), "sold: the outcome shows");
+    // Esc: the sheet first, then the pane.
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.find("cash-out-sheet").is_none());
+    assert!(rt.find("prediction-pane").is_some());
+}
+
+#[test]
+fn a_missing_scope_points_to_the_agents_page() {
+    let mut rt = demo((1280.0, 800.0));
+    act(&mut rt, |s| {
+        s.go(Tab::Predictions);
+        s.trades = Load::Locked(sportsline::api::actions::Scope::Trade);
+    });
+    assert!(rt.find("scope-trade").is_some());
+    rt.click("open-agents");
+    assert_eq!(rt.take_url_requests(), vec!["https://sportsline.dev/agents".to_string()]);
+    assert_fits(&rt, 1280.0, "scope card");
+}
+
+#[test]
+fn a_drop_is_confirmed_then_sent() {
+    let mut rt = demo((1280.0, 800.0));
+    rt.click("nav-fantasy");
+    rt.click("league-fl_mock_1");
+    assert!(rt.find("roster").is_some(), "roster moves in the Matchup pane");
+    rt.update(|_, tx| tx.scroll_to_y("pane-scroll", 10_000.0));
+    settle(&mut rt);
+    rt.click("drop-1000");
+    assert!(rt.find("move-sheet").is_some());
+    rt.click("move-send");
+    settle(&mut rt);
+    assert!(rt.find("move-done").is_some());
+}
+
+#[test]
+fn available_players_claim_on_waivers_and_add_otherwise() {
+    let mut rt = demo((1440.0, 900.0));
+    rt.click("nav-fantasy");
+    rt.click("league-fl_mock_1");
+    rt.click("browse-players");
+    assert!(rt.find("players").is_some());
+    rt.click("add-5002"); // Tucker Kraft, on waivers
+    let draft = read(&mut rt, |s| s.move_sheet.as_ref().map(|m| m.draft.clone()));
+    assert!(matches!(draft, Some(sportsline::api::actions::MoveDraft::Claim { .. })), "{draft:?}");
+    rt.click("move-cancel");
+    rt.click("add-5000");
+    let draft = read(&mut rt, |s| s.move_sheet.as_ref().map(|m| m.draft.clone()));
+    assert!(matches!(draft, Some(sportsline::api::actions::MoveDraft::Add { drop: None, .. })), "{draft:?}");
+    rt.click("drop-pick-1004"); // and drop the bench QB
+    let draft = read(&mut rt, |s| s.move_sheet.as_ref().map(|m| m.draft.clone()));
+    assert!(matches!(draft, Some(sportsline::api::actions::MoveDraft::Add { drop: Some(ref d), .. }) if d.espn_id == 1004), "{draft:?}");
+    assert_fits(&rt, 1440.0, "players and the add sheet");
+}
+
+#[test]
+fn approving_a_trade_asks_first() {
+    let mut rt = demo((1280.0, 800.0));
+    rt.click("nav-predictions");
+    rt.click("trade-approve");
+    assert!(rt.find("trade-confirm").is_some(), "Send this order to Kalshi now?");
+    rt.click("trade-send");
+    settle(&mut rt);
+    assert!(rt.find("trade-outcome").is_some());
 }

@@ -207,3 +207,166 @@ fn signing_out_clears_everything() {
     assert!(matches!(s.preds, Load::Idle));
     assert!(matches!(s.backend, Backend::None));
 }
+
+// ---------------------------------------------------------------- Actions
+
+use crate::api::actions::{ActionError as AE, FantasyMove, MoveDraft, MovePlayer, Scope};
+use crate::cashout::Phase;
+
+fn missing(scope: Scope) -> AE {
+    AE::MissingScope { scope, message: "m".into() }
+}
+
+#[test]
+fn a_cash_out_runs_quote_to_sale_and_reads_predictions_again() {
+    let mut s = demo();
+    s.go(Tab::Predictions);
+    s.preds = Load::Idle;
+    s.open_cash_out("pr_1", false);
+    let Some(sheet) = &s.cash else { panic!("sheet open") };
+    assert!(matches!(sheet.flow.phase, Phase::Single { .. }), "{:?}", sheet.flow.phase);
+    s.confirm_cash_out();
+    let Some(sheet) = &s.cash else { panic!("sheet open") };
+    assert!(matches!(&sheet.flow.phase, Phase::Done(c) if c.status == "filled"));
+    assert!(s.preds.ready().is_some(), "sold: Predictions read again");
+}
+
+#[test]
+fn a_combo_cash_out_waits_for_makers_then_sells() {
+    let mut s = demo();
+    s.go(Tab::Predictions);
+    s.open_cash_out("pr_3", true);
+    let Some(sheet) = &s.cash else { panic!("sheet open") };
+    assert!(matches!(&sheet.flow.phase, Phase::Asking { quote: Some(q), .. } if q.price == 0.19), "{:?}", sheet.flow.phase);
+    s.confirm_cash_out();
+    assert!(matches!(s.cash.as_ref().map(|c| &c.flow.phase), Some(Phase::Done(_))));
+    s.close_cash_out();
+    assert!(s.cash.is_none());
+}
+
+#[test]
+fn a_refused_follow_says_why_and_reads_the_follows_again() {
+    let mut s = demo();
+    s.toggle_follow("team", "tm_nyk".into(), "NYK".into(), crate::api::League::Nba);
+    assert!(s.is_following("team", "tm_nyk"), "shown at once, and the demo agrees");
+    s.account.follows.clear();
+    s.apply(Response::Followed(Err(missing(Scope::Account))));
+    let notice = s.notice.clone().expect("a notice");
+    assert_eq!(notice.scope, Some(Scope::Account));
+    assert!(s.is_following("team", "tm_nyk"), "the Follows as the server has them");
+}
+
+#[test]
+fn trades_without_the_switch_are_locked() {
+    let mut s = demo();
+    s.apply(Response::Trades(Err(Error::Api { status: 403, code: "missing_scope".into(), message: "m".into() })));
+    assert!(matches!(s.trades, Load::Locked(Scope::Trade)));
+    s.apply(Response::Decided { id: "tp".into(), result: Err(missing(Scope::Trade)) });
+    assert!(s.desk.outcome.as_ref().is_some_and(|(_, o)| o.contains("Can cash out")));
+}
+
+#[test]
+fn an_approved_trade_reports_and_reads_the_trades_again() {
+    let mut s = demo();
+    s.go(Tab::Predictions);
+    s.desk.confirm = Some("tp_demo".into());
+    s.decide_trade("tp_demo".into(), true);
+    assert_eq!(s.desk.confirm, None);
+    assert_eq!(s.desk.busy, None);
+    assert!(s.desk.outcome.as_ref().is_some_and(|(_, o)| o.ends_with("Filled")), "{:?}", s.desk.outcome);
+    assert!(s.trades.ready().is_some());
+}
+
+#[test]
+fn a_lost_move_answer_settles_from_the_moves_list() {
+    let mut s = demo();
+    s.go(Tab::Fantasy);
+    s.select_matchup("fl_mock_1".into());
+    let player = MovePlayer { espn_id: 1000, name: "Jalen Hurts".into() };
+    s.open_move("fl_mock_1".into(), MoveDraft::Drop { player: player.clone() });
+    let move_id = s.move_sheet.as_ref().map(|m| m.move_id.clone()).expect("sheet");
+    s.apply(Response::MoveMade { league_id: "fl_mock_1".into(), move_id: move_id.clone(), result: Err(AE::Uncertain("reset".into())) });
+    // The demo's list doesn't have it yet: "didn't go through".
+    assert!(matches!(s.move_sheet.as_ref().map(|m| &m.state), Some(act::MoveState::Failed(_))));
+    // When the list has it, the sheet shows what happened.
+    if let Some(m) = s.move_sheet.as_mut() {
+        m.state = act::MoveState::Checking;
+    }
+    let done = FantasyMove {
+        id: move_id,
+        kind: "drop".into(),
+        add: None,
+        drop: Some(player),
+        bid: None,
+        status: "done".into(),
+        reason: None,
+        created_at: "t".into(),
+    };
+    let options = crate::api::actions::MoveOptions { enabled: true, roster: vec![], budget: None, moves: vec![done] };
+    s.apply(Response::Moves { league_id: "fl_mock_1".into(), result: Ok(options) });
+    assert!(matches!(s.move_sheet.as_ref().map(|m| &m.state), Some(act::MoveState::Done(m)) if m.status == "done"));
+}
+
+#[test]
+fn a_move_is_sent_once_per_sheet() {
+    let mut s = demo();
+    s.open_move("fl_mock_1".into(), MoveDraft::Drop { player: MovePlayer { espn_id: 1000, name: "Jalen Hurts".into() } });
+    s.send_move();
+    let state = s.move_sheet.as_ref().map(|m| m.state.clone());
+    assert!(matches!(state, Some(act::MoveState::Done(_))), "{state:?}");
+    s.send_move();
+    assert!(matches!(s.move_sheet.as_ref().map(|m| &m.state), Some(act::MoveState::Done(_))), "done stays done");
+}
+
+#[test]
+fn players_answers_for_an_old_query_are_dropped() {
+    let mut s = demo();
+    s.browse_players("fl_mock_1");
+    assert!(s.players.as_ref().is_some_and(|p| p.load.ready().is_some()));
+    s.query_players(|q| q.q = "bo".into());
+    let found = s.players.as_ref().and_then(|p| p.load.ready()).map(|d| d.found);
+    assert_eq!(found, Some(1.0), "Bo Nix");
+    let stale = crate::demo::players("fl_mock_1", &Default::default());
+    assert!(!s.apply(Response::Players { league_id: "fl_mock_1".into(), query: Default::default(), result: stale }));
+}
+
+#[test]
+fn the_read_marker_saves_the_newest_seen_after_a_pause() {
+    let mut s = demo();
+    s.account.read_at = Some("2026-12-05T00:00:00Z".into());
+    s.saw("2026-12-05T01:00:00Z", None);
+    s.saw("2026-12-05T03:00:00Z", None);
+    s.saw("2026-12-05T02:00:00Z", None);
+    assert_eq!(s.account.seen.as_deref(), Some("2026-12-05T03:00:00Z"));
+    let now = std::time::Instant::now();
+    assert!(!s.flush_read_marker(now), "not before the pause");
+    assert!(s.flush_read_marker(now + act::READ_DEBOUNCE));
+    assert_eq!(s.account.save_read_at, None);
+    s.saw("2026-11-01T00:00:00Z", None);
+    assert_eq!(s.account.save_read_at, None, "older than what was read: nothing to save");
+}
+
+#[test]
+fn league_settings_reorder_and_save() {
+    let mut s = demo();
+    s.open_settings();
+    assert_eq!(s.tab, Tab::Settings);
+    s.move_league(crate::api::League::Nhl, true);
+    s.toggle_hidden(crate::api::League::Mlb);
+    s.save_settings();
+    let saved = s.account.leagues.clone().expect("saved");
+    assert_eq!(saved.order, vec![crate::api::League::Mlb, crate::api::League::Nba, crate::api::League::Nhl, crate::api::League::Nfl]);
+    assert_eq!(s.leagues, vec![crate::api::League::Nba, crate::api::League::Nhl, crate::api::League::Nfl], "MLB left out of All");
+}
+
+#[test]
+fn esc_closes_the_newest_thing_first() {
+    let mut s = demo();
+    s.go(Tab::Predictions);
+    s.select_prediction("pr_1".into());
+    s.open_cash_out("pr_1", false);
+    assert!(s.dismiss());
+    assert!(s.cash.is_none() && s.pred_sel.is_some(), "the sheet, then the pane");
+    assert!(s.dismiss());
+    assert!(s.pred_sel.is_none());
+}

@@ -12,6 +12,7 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod backend;
+pub mod cashout;
 pub mod config;
 pub mod demo;
 pub mod live;

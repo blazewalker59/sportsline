@@ -1,6 +1,7 @@
 //! The app's state, what the Viewer can do to it, and the one reducer every answer from the
 //! server goes through (`State::apply`).
 
+pub mod act;
 mod scenes;
 pub mod sign_in;
 #[cfg(test)]
@@ -13,12 +14,14 @@ use std::time::Duration;
 use rune::{App, AppSpec, KeyEvent, MenuItem, Titlebar, Tx};
 
 use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
+use crate::api::actions::{MoveOptions, Scope, Trading};
 use crate::api::{self, Client, GameDetail, League, TimelineEvent};
 use crate::backend::{self, Backend, Request, Response};
 use crate::config::Config;
 use crate::live::Conn;
 use crate::timeline::Timeline;
 use crate::{auth, demo, log};
+use act::{Account, CashSheet, MoveSheet, Notice, Players, TradeDesk};
 
 /// Who's signed in, or why nobody is.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +43,8 @@ pub enum Tab {
     Timeline,
     Predictions,
     Fantasy,
+    /// League order and hidden Leagues, and League Follows.
+    Settings,
 }
 
 /// A screen's data: not asked for yet, on its way, here, or failed (with what to tell the Viewer).
@@ -49,6 +54,8 @@ pub enum Load<T> {
     Loading,
     Ready(T),
     Failed(String),
+    /// This Mac lacks the scope (switched on per Mac on the web's Agents page).
+    Locked(Scope),
 }
 
 impl<T> Load<T> {
@@ -111,6 +118,19 @@ pub struct State {
     pub matchup_sel: Option<String>,
 
     // Sign-in
+    // Actions
+    pub account: Account,
+    pub cash: Option<CashSheet>,
+    pub trades: Load<Trading>,
+    pub desk: TradeDesk,
+    pub moves: std::collections::HashMap<String, Load<MoveOptions>>,
+    pub move_sheet: Option<MoveSheet>,
+    pub players: Option<Players>,
+    pub players_search: rune::TextEdit,
+    pub notice: Option<Notice>,
+    /// The Play opened in the Game pane (its Reactions and Follows).
+    pub play_open: Option<String>,
+
     pub signin_cancel: Option<Arc<AtomicBool>>,
     pub signin_url: Option<String>,
 
@@ -146,6 +166,16 @@ impl State {
             fantasy: Load::Idle,
             league: None,
             matchup_sel: None,
+            account: Account::default(),
+            cash: None,
+            trades: Load::Idle,
+            desk: TradeDesk::default(),
+            moves: Default::default(),
+            move_sheet: None,
+            players: None,
+            players_search: rune::TextEdit::new(""),
+            notice: None,
+            play_open: None,
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
@@ -193,6 +223,15 @@ impl State {
         self.matchup_sel = None;
         self.ticker.on = false;
         self.note = None;
+        self.account = Account::default();
+        self.cash = None;
+        self.trades = Load::Idle;
+        self.desk = TradeDesk::default();
+        self.moves.clear();
+        self.move_sheet = None;
+        self.players = None;
+        self.notice = None;
+        self.play_open = None;
     }
 
     pub fn start_demo(&mut self) {
@@ -239,6 +278,10 @@ impl State {
         match r {
             Response::Booted(Ok(b)) => {
                 self.viewer = Some(b.me.viewer.name.clone());
+                self.account.follows = b.me.follows.clone();
+                self.account.read_at = b.me.read_at.clone();
+                self.account.leagues =
+                    Some(crate::api::actions::LeagueSettings { order: b.me.leagues.order.clone(), hidden: b.me.leagues.hidden.clone() });
                 self.leagues = b.leagues;
                 self.follows = b.follows;
                 // Keep what `/live` already brought for the same day.
@@ -304,6 +347,7 @@ impl State {
                 }
                 self.conn = c;
             }
+            other => return self.apply_action(other),
         }
         true
     }
@@ -332,7 +376,10 @@ impl State {
     pub fn go(&mut self, tab: Tab) {
         self.tab = tab;
         match tab {
-            Tab::Predictions if matches!(self.preds, Load::Idle) => self.load_predictions(),
+            Tab::Predictions if matches!(self.preds, Load::Idle) => {
+                self.load_predictions();
+                self.load_trades();
+            }
             Tab::Fantasy if matches!(self.fantasy, Load::Idle) => self.load_fantasy(),
             _ => {}
         }
@@ -383,9 +430,33 @@ impl State {
         self.pred_sel = if self.pred_sel.as_deref() == Some(&id) { None } else { Some(id) };
     }
 
-    /// Open a league's Matchup in the pane; the same one again closes it.
+    /// Open a league's Matchup in the pane (and its roster moves, for ESPN); again closes it.
     pub fn select_matchup(&mut self, id: String) {
-        self.matchup_sel = if self.matchup_sel.as_deref() == Some(&id) { None } else { Some(id) };
+        if self.matchup_sel.as_deref() == Some(&id) {
+            self.matchup_sel = None;
+            return;
+        }
+        self.players = None;
+        let espn = self.fantasy.ready().and_then(|f| f.leagues.iter().find(|l| l.id == id)).is_some_and(|l| l.provider == "espn");
+        if espn && !self.moves.contains_key(&id) {
+            self.load_moves(&id);
+        }
+        self.matchup_sel = Some(id);
+    }
+
+    /// Esc: the topmost thing open closes (a sheet, a notice, then the pane).
+    pub fn dismiss(&mut self) -> bool {
+        if self.move_sheet.take().is_some() || self.desk.confirm.take().is_some() {
+            return true;
+        }
+        if self.cash.is_some() {
+            self.close_cash_out();
+            return true;
+        }
+        if self.notice.take().is_some() {
+            return true;
+        }
+        self.close_pane()
     }
 
     /// Close the screen's pane (Close, or Esc). Whether there was one.
@@ -393,6 +464,7 @@ impl State {
         match self.tab {
             Tab::Timeline if self.detail.is_some() => self.select(None),
             Tab::Predictions if self.pred_sel.is_some() => self.pred_sel = None,
+            Tab::Fantasy if self.players.is_some() => self.players = None,
             Tab::Fantasy if self.matchup_sel.is_some() => self.matchup_sel = None,
             _ => return false,
         }
@@ -400,8 +472,19 @@ impl State {
     }
 }
 
-/// The demo's ticker posts a Play every 4 seconds while on.
+/// The app's clock: the Read Marker's save, the cash-out sheet, the demo's ticker.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let clock = std::time::Instant::now();
+    let mut changed = s.flush_read_marker(clock);
+    changed |= s.tick_cash_out(clock, tx);
+    if let Some(due) = s.account.save_read_at {
+        tx.wake_after(due.saturating_duration_since(clock));
+    }
+    changed | demo_tick(s, now, tx)
+}
+
+/// The demo's ticker posts a Play every 4 seconds while on.
+fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if !s.is_demo() || !s.ticker.on {
         return false;
     }
@@ -429,7 +512,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// Esc closes the open pane, as on the web.
 pub fn on_key(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
-    matches!(ev.key, rune::Key::Escape) && s.close_pane()
+    matches!(ev.key, rune::Key::Escape) && s.dismiss()
 }
 
 /// Sign in with the env token, if there is one. Headless tooling (which runs its scene before
