@@ -1,0 +1,18 @@
+{
+  "title": "fantasy-day.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "scoringPeriod": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 400
+    },
+    "teamId": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "scoringPeriod"
+  ]
+}

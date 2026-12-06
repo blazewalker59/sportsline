@@ -1,0 +1,541 @@
+{
+  "title": "prediction-record-summary.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/RecordSummary",
+  "$defs": {
+    "RecordSummary": {
+      "type": "object",
+      "properties": {
+        "linked": {
+          "type": "boolean"
+        },
+        "range": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "all",
+                "custom"
+              ]
+            },
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "key",
+            "from",
+            "to"
+          ]
+        },
+        "timeZone": {
+          "type": "string"
+        },
+        "record": {
+          "$ref": "#/$defs/Record"
+        },
+        "calibration": {
+          "$ref": "#/$defs/Calibration"
+        }
+      },
+      "required": [
+        "linked",
+        "range",
+        "timeZone",
+        "record",
+        "calibration"
+      ]
+    },
+    "Record": {
+      "type": "object",
+      "properties": {
+        "totals": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "count": {
+              "type": "integer"
+            },
+            "staked": {
+              "type": "number"
+            },
+            "pnl": {
+              "type": "number"
+            },
+            "won": {
+              "type": "integer"
+            },
+            "lost": {
+              "type": "integer"
+            },
+            "open": {
+              "type": "integer"
+            },
+            "openStaked": {
+              "type": "number"
+            },
+            "settled": {
+              "type": "integer"
+            },
+            "avgStake": {
+              "type": "number"
+            },
+            "roi": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "best": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RecordEntry"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "worst": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RecordEntry"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "count",
+            "staked",
+            "pnl",
+            "won",
+            "lost",
+            "open",
+            "openStaked",
+            "settled",
+            "avgStake",
+            "roi",
+            "best",
+            "worst"
+          ]
+        },
+        "streak": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "won",
+                    "lost"
+                  ]
+                },
+                "length": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "length"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "longestWin": {
+          "type": "integer"
+        },
+        "bySport": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "staked": {
+                "type": "number"
+              },
+              "pnl": {
+                "type": "number"
+              },
+              "won": {
+                "type": "integer"
+              },
+              "lost": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "label",
+              "count",
+              "staked",
+              "pnl",
+              "won",
+              "lost"
+            ]
+          }
+        },
+        "byMarket": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "staked": {
+                "type": "number"
+              },
+              "pnl": {
+                "type": "number"
+              },
+              "won": {
+                "type": "integer"
+              },
+              "lost": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "label",
+              "count",
+              "staked",
+              "pnl",
+              "won",
+              "lost"
+            ]
+          }
+        },
+        "byComboSize": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "staked": {
+                "type": "number"
+              },
+              "pnl": {
+                "type": "number"
+              },
+              "won": {
+                "type": "integer"
+              },
+              "lost": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "label",
+              "count",
+              "staked",
+              "pnl",
+              "won",
+              "lost"
+            ]
+          }
+        },
+        "legs": {
+          "type": "object",
+          "properties": {
+            "won": {
+              "type": "integer"
+            },
+            "lost": {
+              "type": "integer"
+            },
+            "byMarket": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "staked": {
+                    "type": "number"
+                  },
+                  "pnl": {
+                    "type": "number"
+                  },
+                  "won": {
+                    "type": "integer"
+                  },
+                  "lost": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "label",
+                  "count",
+                  "staked",
+                  "pnl",
+                  "won",
+                  "lost"
+                ]
+              }
+            }
+          },
+          "required": [
+            "won",
+            "lost",
+            "byMarket"
+          ]
+        },
+        "nearMisses": {
+          "type": "integer"
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string"
+              },
+              "staked": {
+                "type": "number"
+              },
+              "pnl": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "day",
+              "staked",
+              "pnl"
+            ]
+          }
+        },
+        "insights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "good",
+                  "bad",
+                  "neutral"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tone",
+              "text"
+            ]
+          }
+        }
+      },
+      "required": [
+        "totals",
+        "streak",
+        "longestWin",
+        "bySport",
+        "byMarket",
+        "byComboSize",
+        "legs",
+        "nearMisses",
+        "days",
+        "insights"
+      ]
+    },
+    "RecordEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "single",
+            "combo"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "cost": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "settled",
+            "closed"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "won",
+                "lost",
+                "void"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pnl": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "madeAt": {
+          "type": "string"
+        },
+        "settledAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entryChance": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "legs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "series": {
+                "type": "string"
+              },
+              "playerProp": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "won",
+                  "lost",
+                  "pending"
+                ]
+              }
+            },
+            "required": [
+              "series",
+              "playerProp",
+              "status"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "cost",
+        "status",
+        "result",
+        "pnl",
+        "madeAt",
+        "settledAt",
+        "legs"
+      ]
+    },
+    "Calibration": {
+      "type": "object",
+      "properties": {
+        "buckets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "number"
+              },
+              "to": {
+                "type": "number"
+              },
+              "implied": {
+                "type": "number"
+              },
+              "actual": {
+                "type": "number"
+              },
+              "won": {
+                "type": "integer"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "implied",
+              "actual",
+              "won",
+              "count"
+            ]
+          }
+        },
+        "edge": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "buckets",
+        "edge",
+        "count"
+      ]
+    }
+  }
+}

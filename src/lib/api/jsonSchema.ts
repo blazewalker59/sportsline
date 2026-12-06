@@ -7,6 +7,7 @@
 
 import { z } from 'zod'
 import { API_SCHEMAS } from './schemas'
+import { API_EXTRA_SCHEMAS } from './schemasExtras'
 import { gamesInput, timelineInput } from '@/lib/timeline/read'
 import { timelineChangesInput } from '@/lib/timeline/changes'
 import { gameDetailInput } from '@/lib/games/read'
@@ -19,6 +20,9 @@ import { reactionInput } from '@/lib/reactions/actions'
 import { cashOutInput, cashOutQuoteInput } from '@/lib/kalshi/cashOutQuote'
 import { moveInput } from '@/lib/fantasy/rosterMoves'
 import { availableViewInput } from '@/lib/fantasy/availableView'
+import { predictionDetailInput } from '@/lib/kalshi/detailRead'
+import { recordSummaryInput } from '@/lib/kalshi/recordSummary'
+import { matchupDayInput, whoHasAnswerInput } from '@/lib/fantasy/extrasRead'
 
 /** The handlers' own input schemas, as the routes parse them. */
 const API_INPUTS = {
@@ -34,6 +38,14 @@ const API_INPUTS = {
   'cash-out.input': cashOutInput,
   'roster-move.input': moveInput,
   'fantasy-players.input': availableViewInput,
+} as const
+
+/** The extras' inputs (./v1Extras.ts), kept apart to keep merges small. */
+const API_EXTRA_INPUTS = {
+  'prediction-detail.input': predictionDetailInput,
+  'prediction-record-summary.input': recordSummaryInput,
+  'fantasy-day.input': matchupDayInput,
+  'who-has-answer.input': whoHasAnswerInput,
 } as const
 
 /** File name (without `.json`) → its contents. */
@@ -65,7 +77,11 @@ export function apiJsonSchemas(): Record<string, string> {
   }
   for (const [name, schema] of Object.entries(API_SCHEMAS))
     write(name, schema, 'output')
+  for (const [name, schema] of Object.entries(API_EXTRA_SCHEMAS))
+    write(name, schema, 'output')
   for (const [name, schema] of Object.entries(API_INPUTS))
+    write(name, schema, 'input')
+  for (const [name, schema] of Object.entries(API_EXTRA_INPUTS))
     write(name, schema, 'input')
   return files
 }

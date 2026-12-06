@@ -23,6 +23,7 @@ import {
   releaseKey,
   sha256,
 } from './idempotency'
+import { EXTRA_ROUTES } from './v1Extras'
 import type { Authenticated } from './auth'
 import type { Device, TokenScope } from '@/lib/agents/tokens'
 import type {
@@ -107,7 +108,7 @@ import {
 export const API_V1_PREFIX = '/api/v1'
 
 /** What a route's handler is given. */
-interface Call {
+export interface Call {
   ctx: ViewerContext
   url: URL
   /** The path's captured segments, decoded. */
@@ -120,7 +121,7 @@ interface Call {
   representation: boolean
 }
 
-interface Route {
+export interface Route {
   method: 'GET' | 'POST'
   pattern: RegExp
   /** What the caller's token must hold (a session holds every read). */
@@ -357,6 +358,9 @@ const ROUTES: Array<Route> = [
       })
     },
   ),
+
+  // Sharp, a Prediction's odds, the Record, Fantasy extras, Who Has?.
+  ...EXTRA_ROUTES,
 ]
 
 /** One of the Viewer's Fantasy leagues, by its id. */

@@ -1,0 +1,450 @@
+{
+  "title": "fantasy-history.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LeagueHistory",
+  "$defs": {
+    "LeagueHistory": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "seasons": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "champions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "season": {
+                    "type": "integer"
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "champion": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "team": {
+                            "type": "string"
+                          },
+                          "manager": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "team",
+                          "manager"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "runnerUp": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "team": {
+                            "type": "string"
+                          },
+                          "manager": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "team",
+                          "manager"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "mine": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "season",
+                  "complete",
+                  "champion",
+                  "runnerUp",
+                  "mine"
+                ]
+              }
+            },
+            "managers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "seasons": {
+                    "type": "integer"
+                  },
+                  "wins": {
+                    "type": "integer"
+                  },
+                  "losses": {
+                    "type": "integer"
+                  },
+                  "ties": {
+                    "type": "integer"
+                  },
+                  "playoffWins": {
+                    "type": "integer"
+                  },
+                  "playoffLosses": {
+                    "type": "integer"
+                  },
+                  "playoffs": {
+                    "type": "integer"
+                  },
+                  "titles": {
+                    "type": "integer"
+                  },
+                  "finals": {
+                    "type": "integer"
+                  },
+                  "mine": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "seasons",
+                  "wins",
+                  "losses",
+                  "ties",
+                  "playoffWins",
+                  "playoffLosses",
+                  "playoffs",
+                  "titles",
+                  "finals",
+                  "mine"
+                ]
+              }
+            },
+            "rivals": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "wins": {
+                    "type": "integer"
+                  },
+                  "losses": {
+                    "type": "integer"
+                  },
+                  "ties": {
+                    "type": "integer"
+                  },
+                  "playoffWins": {
+                    "type": "integer"
+                  },
+                  "playoffLosses": {
+                    "type": "integer"
+                  },
+                  "last": {
+                    "type": "object",
+                    "properties": {
+                      "season": {
+                        "type": "integer"
+                      },
+                      "period": {
+                        "type": "integer"
+                      },
+                      "bracket": {
+                        "type": "string",
+                        "enum": [
+                          "regular",
+                          "playoff",
+                          "consolation"
+                        ]
+                      },
+                      "points": {
+                        "type": "boolean"
+                      },
+                      "mine": {
+                        "type": "number"
+                      },
+                      "theirs": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "season",
+                      "period",
+                      "bracket",
+                      "points",
+                      "mine",
+                      "theirs"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "wins",
+                  "losses",
+                  "ties",
+                  "playoffWins",
+                  "playoffLosses",
+                  "last"
+                ]
+              }
+            },
+            "records": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "highest": {
+                      "type": "object",
+                      "properties": {
+                        "season": {
+                          "type": "integer"
+                        },
+                        "period": {
+                          "type": "integer"
+                        },
+                        "bracket": {
+                          "type": "string",
+                          "enum": [
+                            "regular",
+                            "playoff",
+                            "consolation"
+                          ]
+                        },
+                        "team": {
+                          "type": "string"
+                        },
+                        "manager": {
+                          "type": "string"
+                        },
+                        "score": {
+                          "type": "number"
+                        },
+                        "opponent": {
+                          "type": "string"
+                        },
+                        "opponentManager": {
+                          "type": "string"
+                        },
+                        "opponentScore": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "season",
+                        "period",
+                        "bracket",
+                        "team",
+                        "manager",
+                        "score",
+                        "opponent",
+                        "opponentManager",
+                        "opponentScore"
+                      ]
+                    },
+                    "lowest": {
+                      "type": "object",
+                      "properties": {
+                        "season": {
+                          "type": "integer"
+                        },
+                        "period": {
+                          "type": "integer"
+                        },
+                        "bracket": {
+                          "type": "string",
+                          "enum": [
+                            "regular",
+                            "playoff",
+                            "consolation"
+                          ]
+                        },
+                        "team": {
+                          "type": "string"
+                        },
+                        "manager": {
+                          "type": "string"
+                        },
+                        "score": {
+                          "type": "number"
+                        },
+                        "opponent": {
+                          "type": "string"
+                        },
+                        "opponentManager": {
+                          "type": "string"
+                        },
+                        "opponentScore": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "season",
+                        "period",
+                        "bracket",
+                        "team",
+                        "manager",
+                        "score",
+                        "opponent",
+                        "opponentManager",
+                        "opponentScore"
+                      ]
+                    },
+                    "blowout": {
+                      "type": "object",
+                      "properties": {
+                        "season": {
+                          "type": "integer"
+                        },
+                        "period": {
+                          "type": "integer"
+                        },
+                        "bracket": {
+                          "type": "string",
+                          "enum": [
+                            "regular",
+                            "playoff",
+                            "consolation"
+                          ]
+                        },
+                        "team": {
+                          "type": "string"
+                        },
+                        "manager": {
+                          "type": "string"
+                        },
+                        "score": {
+                          "type": "number"
+                        },
+                        "opponent": {
+                          "type": "string"
+                        },
+                        "opponentManager": {
+                          "type": "string"
+                        },
+                        "opponentScore": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "season",
+                        "period",
+                        "bracket",
+                        "team",
+                        "manager",
+                        "score",
+                        "opponent",
+                        "opponentManager",
+                        "opponentScore"
+                      ]
+                    },
+                    "closest": {
+                      "type": "object",
+                      "properties": {
+                        "season": {
+                          "type": "integer"
+                        },
+                        "period": {
+                          "type": "integer"
+                        },
+                        "bracket": {
+                          "type": "string",
+                          "enum": [
+                            "regular",
+                            "playoff",
+                            "consolation"
+                          ]
+                        },
+                        "team": {
+                          "type": "string"
+                        },
+                        "manager": {
+                          "type": "string"
+                        },
+                        "score": {
+                          "type": "number"
+                        },
+                        "opponent": {
+                          "type": "string"
+                        },
+                        "opponentManager": {
+                          "type": "string"
+                        },
+                        "opponentScore": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "season",
+                        "period",
+                        "bracket",
+                        "team",
+                        "manager",
+                        "score",
+                        "opponent",
+                        "opponentManager",
+                        "opponentScore"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "highest",
+                    "lowest",
+                    "blowout",
+                    "closest"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          },
+          "required": [
+            "seasons",
+            "champions",
+            "managers",
+            "rivals",
+            "records",
+            "missing"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}
