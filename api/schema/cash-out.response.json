@@ -1,0 +1,116 @@
+{
+  "title": "cash-out.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/CashOut",
+  "$defs": {
+    "CashOut": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "quoting",
+            "accepted",
+            "placing",
+            "filled",
+            "partial",
+            "unfilled",
+            "failed",
+            "expired",
+            "unknown"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "single",
+            "combo"
+          ]
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no"
+          ]
+        },
+        "count": {
+          "type": "number"
+        },
+        "filledCount": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "avgPriceDollars": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "feesDollars": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "number"
+                },
+                "gross": {
+                  "type": "number"
+                },
+                "fees": {
+                  "type": "number"
+                },
+                "net": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "price",
+                "gross",
+                "fees",
+                "net"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "kind",
+        "side",
+        "count",
+        "filledCount",
+        "avgPriceDollars",
+        "feesDollars",
+        "quote",
+        "error"
+      ]
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "title": "league-order.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/SetLeagueOrderInput",
+  "$defs": {
+    "SetLeagueOrderInput": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 16
+          }
+        },
+        "hidden": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 16
+          }
+        }
+      },
+      "required": [
+        "order",
+        "hidden"
+      ]
+    }
+  }
+}

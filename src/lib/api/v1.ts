@@ -5,15 +5,26 @@
  * calls the handler as the authenticated Viewer, and answers JSON. Errors
  * always come back as `{ error: { code, message } }`.
  *
- * Read-only: the slice a native client needs to show the live Timeline,
- * a Game, the Viewer's Predictions and their Fantasy leagues. Nothing here
- * moves money or changes an external account (no cash-out, trades or
- * roster moves), and linking Kalshi, ESPN or Sleeper stays in the web app:
- * an unlinked account reads as `linked: false`.
+ * Reads: the live Timeline, a Game, the Viewer's Predictions and Fantasy
+ * leagues. Actions ("Actions from native"): POSTs from a device token, each
+ * gated by a scope (`account`; `trade` and `roster` only once the Viewer
+ * switches them on for that Mac) and run once per `Idempotency-Key`.
+ * Linking Kalshi, ESPN or Sleeper stays in the web app: an unlinked account
+ * reads as `linked: false`.
  */
 
 import { ZodError } from 'zod'
+import { and, eq } from 'drizzle-orm'
 import { UNAUTHORIZED_HEADERS, authenticate } from './auth'
+import {
+  IDEMPOTENCY_KEY,
+  claimKey,
+  keepAnswer,
+  releaseKey,
+  sha256,
+} from './idempotency'
+import type { Authenticated } from './auth'
+import type { Device, TokenScope } from '@/lib/agents/tokens'
 import type {
   ApiError,
   ApiErrorCode,
@@ -34,8 +45,35 @@ import {
   readTimeline,
   timelineInput,
 } from '@/lib/timeline/read'
-import { UserError } from '@/lib/userError'
+import { PriceConflict, UserError } from '@/lib/userError'
 import { readViewerState } from '@/lib/viewer/read'
+import { apiScopes } from '@/lib/agents/tokens'
+import {
+  followInput,
+  leagueSettingsInput,
+  markRead,
+  readMarkerInput,
+  setFollow,
+  setLeagueSettings,
+} from '@/lib/viewer/actions'
+import { reactionInput, setReaction } from '@/lib/reactions/actions'
+import {
+  cashOut,
+  cashOutIdInput,
+  cashOutInput,
+  cashOutQuoteInput,
+  predictionIdInput,
+  quoteCashOut,
+} from '@/lib/kalshi/cashOutQuote'
+import { dropQuote, kalshiGuarded, readCashOut } from '@/lib/kalshi/cashOutRun'
+import { moveInput, moveOptions, sendMove } from '@/lib/fantasy/rosterMoves'
+import { readTrading } from '@/lib/agents/trading'
+import {
+  approveProposal,
+  proposalIdInput,
+  rejectProposal,
+} from '@/lib/agents/decide'
+import { fantasyLeagues } from '@/lib/db/schema'
 import {
   readKalshiConnection,
   readPredictionRecord,
@@ -50,59 +88,201 @@ import {
 
 export const API_V1_PREFIX = '/api/v1'
 
-/** One route: its handler, given the Viewer and the request's URL. */
-type Route = (ctx: ViewerContext, url: URL, params: Array<string>) => unknown
+/** What a route's handler is given. */
+interface Call {
+  ctx: ViewerContext
+  url: URL
+  /** The path's captured segments, decoded. */
+  params: Array<string>
+  /** A POST's JSON body ({} when empty). */
+  body: unknown
+  /** The Mac app acting, for the record (null for a session's reads). */
+  device: Device | null
+}
 
-const ROUTES: Array<[RegExp, Route]> = [
-  [/^\/me$/, (ctx) => readViewerState(ctx)],
-  [
-    /^\/timeline$/,
-    (ctx, url) =>
-      readTimeline(
-        ctx,
-        timelineInput.parse({
-          sportsDay: param(url, 'sportsDay'),
-          follows: param(url, 'follows'),
-          includeRoutine: flag(param(url, 'includeRoutine')),
-          before: param(url, 'before'),
-        }),
-      ),
-  ],
-  [
-    /^\/games$/,
-    (ctx, url) =>
-      readGames(ctx, gamesInput.parse({ sportsDay: param(url, 'sportsDay') })),
-  ],
-  [
-    /^\/games\/([^/]+)$/,
-    async (ctx, _url, [gameId]) => {
-      const detail = await readGameDetail(
-        ctx,
-        gameDetailInput.parse({ gameId: decoded(gameId) }),
-      )
-      if (!detail) throw new UserError('No such Game', 404)
-      return detail
-    },
-  ],
-  [/^\/predictions$/, readPredictionsView],
-  [
+interface Route {
+  method: 'GET' | 'POST'
+  pattern: RegExp
+  /** What the caller's token must hold (a session holds every read). */
+  scope: TokenScope
+  /** Its answer; undefined answers 204. */
+  handle: (call: Call) => unknown
+}
+
+const get = (
+  pattern: RegExp,
+  handle: Route['handle'],
+  scope: TokenScope = 'read',
+): Route => ({ method: 'GET', pattern, scope, handle })
+const post = (
+  pattern: RegExp,
+  scope: TokenScope,
+  handle: Route['handle'],
+): Route => ({ method: 'POST', pattern, scope, handle })
+
+/** What each scope is called on the Agents page, for a 403's message. */
+const SCOPE_SWITCH: Record<TokenScope, string> = {
+  read: 'Sign the Mac app in again.',
+  account: 'Sign the Mac app in again.',
+  trade: 'Switch on “Can cash out” for this Mac on the Agents page.',
+  roster: 'Switch on “Can make roster moves” for this Mac on the Agents page.',
+}
+
+const ROUTES: Array<Route> = [
+  get(/^\/me$/, ({ ctx }) => readViewerState(ctx)),
+  get(/^\/timeline$/, ({ ctx, url }) =>
+    readTimeline(
+      ctx,
+      timelineInput.parse({
+        sportsDay: param(url, 'sportsDay'),
+        follows: param(url, 'follows'),
+        includeRoutine: flag(param(url, 'includeRoutine')),
+        before: param(url, 'before'),
+      }),
+    ),
+  ),
+  get(/^\/games$/, ({ ctx, url }) =>
+    readGames(ctx, gamesInput.parse({ sportsDay: param(url, 'sportsDay') })),
+  ),
+  get(/^\/games\/([^/]+)$/, async ({ ctx, params: [gameId] }) => {
+    const detail = await readGameDetail(ctx, gameDetailInput.parse({ gameId }))
+    if (!detail) throw new UserError('No such Game', 404)
+    return detail
+  }),
+  get(/^\/predictions$/, ({ ctx }) => readPredictionsView(ctx)),
+  get(
     /^\/predictions\/record$/,
-    async (ctx): Promise<z.output<typeof predictionRecordSchema>> => {
+    async ({ ctx }): Promise<z.output<typeof predictionRecordSchema>> => {
       const linked = (await readKalshiConnection(ctx)) !== null
       return { linked, record: linked ? await readPredictionRecord(ctx) : [] }
     },
-  ],
-  [/^\/fantasy$/, readFantasyView],
-  [
-    /^\/fantasy\/([^/]+)$/,
-    async (ctx, _url, [leagueId]) => {
-      const id = decoded(leagueId)
-      const page = id.length <= 300 ? await readFantasyLeague(ctx, id) : null
-      if (!page) throw new UserError('No such Fantasy league', 404)
-      return page
+  ),
+  get(/^\/fantasy$/, ({ ctx }) => readFantasyView(ctx)),
+  get(/^\/fantasy\/([^/]+)$/, async ({ ctx, params: [id] }) => {
+    const page = id.length <= 300 ? await readFantasyLeague(ctx, id) : null
+    if (!page) throw new UserError('No such Fantasy league', 404)
+    return page
+  }),
+
+  // ─── account: the Viewer's own Follows, Reactions, Read Marker, order ───
+  post(/^\/follows$/, 'account', ({ ctx, body }) =>
+    setFollow(ctx, followInput.parse(body)),
+  ),
+  post(/^\/reactions$/, 'account', ({ ctx, body }) =>
+    setReaction(ctx, reactionInput.parse(body)),
+  ),
+  post(/^\/read-marker$/, 'account', ({ ctx, body }) =>
+    markRead(ctx, readMarkerInput.parse(body)),
+  ),
+  post(/^\/league-order$/, 'account', ({ ctx, body }) =>
+    setLeagueSettings(ctx, leagueSettingsInput.parse(body)),
+  ),
+
+  // ─── trade: cash out (docs/adr/0012), Agents' proposals (0008) ──────────
+  post(
+    /^\/predictions\/([^/]+)\/cash-out\/quote$/,
+    'trade',
+    ({ ctx, params: [id], body, device }) =>
+      kalshiGuarded(ctx.env, 'quote', ctx.viewer.id, () =>
+        quoteCashOut(
+          ctx.env,
+          ctx.viewer.id,
+          predictionIdInput.parse(id),
+          cashOutQuoteInput.parse(body),
+          device,
+        ),
+      ),
+  ),
+  post(
+    /^\/predictions\/([^/]+)\/cash-out$/,
+    'trade',
+    ({ ctx, params: [id], body, device }) =>
+      kalshiGuarded(ctx.env, 'sell', ctx.viewer.id, () =>
+        cashOut(
+          ctx.env,
+          ctx.viewer.id,
+          predictionIdInput.parse(id),
+          cashOutInput.parse(body),
+          device,
+        ),
+      ),
+  ),
+  get(
+    /^\/cash-outs\/([^/]+)$/,
+    ({ ctx, params: [id] }) =>
+      kalshiGuarded(ctx.env, 'read', ctx.viewer.id, () =>
+        readCashOut(ctx.env, ctx.viewer.id, cashOutIdInput.parse(id)),
+      ),
+    'trade',
+  ),
+  post(/^\/cash-outs\/([^/]+)\/cancel$/, 'trade', ({ ctx, params: [id] }) =>
+    kalshiGuarded(ctx.env, 'drop', ctx.viewer.id, () =>
+      dropQuote(ctx.env, ctx.viewer.id, cashOutIdInput.parse(id)),
+    ),
+  ),
+  get(/^\/trades$/, ({ ctx }) => readTrading(ctx.db, ctx.viewer.id), 'trade'),
+  post(
+    /^\/trades\/([^/]+)\/approve$/,
+    'trade',
+    ({ ctx, params: [id], device }) =>
+      approveProposal(
+        ctx.env,
+        ctx.db,
+        ctx.viewer.id,
+        proposalIdInput.parse({ id }).id,
+        device,
+      ),
+  ),
+  post(
+    /^\/trades\/([^/]+)\/reject$/,
+    'trade',
+    async ({ ctx, params: [id], device }) =>
+      (await rejectProposal(
+        ctx.db,
+        ctx.viewer.id,
+        proposalIdInput.parse({ id }).id,
+        device,
+      )) ?? null,
+  ),
+
+  // ─── roster: ESPN roster moves (docs/adr/0010) ──────────────────────────
+  get(
+    /^\/fantasy\/([^/]+)\/moves$/,
+    async ({ ctx, params: [id] }) => {
+      const row = await viewerLeague(ctx, id)
+      const options = row
+        ? await moveOptions(ctx.env, ctx.viewer.id, row)
+        : null
+      if (!options) throw new UserError('No such ESPN league', 404)
+      return options
     },
-  ],
+    'roster',
+  ),
+  post(
+    /^\/fantasy\/([^/]+)\/moves$/,
+    'roster',
+    async ({ ctx, params: [id], body, device }) => {
+      const row = await viewerLeague(ctx, id)
+      if (!row) throw new UserError('League not found.', 404)
+      return sendMove(ctx.env, ctx.viewer.id, row, {
+        ...moveInput.parse(body),
+        device,
+      })
+    },
+  ),
 ]
+
+/** One of the Viewer's Fantasy leagues, by its id. */
+function viewerLeague({ db, viewer }: ViewerContext, id: string) {
+  if (id.length > 300) return Promise.resolve(undefined)
+  return db
+    .select()
+    .from(fantasyLeagues)
+    .where(
+      and(eq(fantasyLeagues.id, id), eq(fantasyLeagues.viewerId, viewer.id)),
+    )
+    .get()
+}
 
 /** The Predictions screen's main view: the Kalshi link and Predictions. */
 async function readPredictionsView(
@@ -141,25 +321,36 @@ export function apiError(
   })
 }
 
+/** The largest POST body taken. */
+const MAX_BODY_BYTES = 16_384
+
 export async function serveApiV1(
   request: Request,
   env: CloudflareEnv,
 ): Promise<Response> {
   const url = new URL(request.url)
   const path = url.pathname.slice(API_V1_PREFIX.length) || '/'
-  const match = ROUTES.map(
-    ([pattern, route]) => [pattern.exec(path), route] as const,
-  ).find(([m]) => m)
-  if (!match) return apiError(404, 'not_found', 'No such endpoint')
-  if (request.method !== 'GET') {
-    return apiError(405, 'method_not_allowed', 'Only GET is served', {
-      allow: 'GET',
+  const matches = ROUTES.flatMap((route) => {
+    const m = route.pattern.exec(path)
+    return m ? [{ route, m }] : []
+  })
+  if (matches.length === 0)
+    return apiError(404, 'not_found', 'No such endpoint')
+  const match = matches.find((x) => x.route.method === request.method)
+  if (!match) {
+    const allow = [...new Set(matches.map((x) => x.route.method))].join(', ')
+    return apiError(405, 'method_not_allowed', `Only ${allow} is served`, {
+      allow,
     })
   }
+  const { route, m } = match
 
   const auth = await authenticate(request, env)
   if (!auth.ok)
     return apiError(401, 'unauthorized', auth.message, UNAUTHORIZED_HEADERS)
+
+  const refused = permission(auth, route)
+  if (refused) return refused
 
   // A token shares its allowance with /mcp (docs/adr/0007); the web app's
   // session isn't limited, as its server functions aren't. A counter that
@@ -181,38 +372,184 @@ export async function serveApiV1(
     }
   }
 
-  const [m, route] = match
-  const ctx: ViewerContext = { db: dbFromD1(env.DB), env, viewer: auth.viewer }
+  let params: Array<string>
   try {
-    const body = await route(ctx, url, m!.slice(1))
-    return Response.json(body, { headers: { 'cache-control': 'no-store' } })
+    params = m.slice(1).map(decoded)
   } catch (error) {
-    if (error instanceof ZodError) {
-      const issue = error.issues[0]
-      const where = issue?.path.length ? `${issue.path.join('.')}: ` : ''
-      return apiError(
-        400,
-        'bad_request',
-        `${where}${issue?.message ?? 'Invalid request'}`,
-      )
-    }
-    if (error instanceof UserError) {
-      return apiError(
-        error.status,
-        error.status === 401
-          ? 'unauthorized'
-          : error.status === 404
-            ? 'not_found'
-            : 'bad_request',
-        error.message,
-      )
-    }
-    await reportError(env, 'api', error, {
-      path: url.pathname,
-      viewerId: auth.viewer.id,
-    })
-    return apiError(500, 'internal', 'Something went wrong. Try again.')
+    return errorResponse(error, env, url, auth.viewer.id)
   }
+  const ctx: ViewerContext = { db: dbFromD1(env.DB), env, viewer: auth.viewer }
+  const device =
+    auth.via === 'token' && auth.caller.kind === 'device'
+      ? { tokenId: auth.caller.tokenId, name: auth.caller.agentName }
+      : null
+
+  if (route.method === 'GET') {
+    try {
+      return answer(await route.handle({ ctx, url, params, body: {}, device }))
+    } catch (error) {
+      return errorResponse(error, env, url, auth.viewer.id)
+    }
+  }
+
+  // A POST: only a device token gets here (permission). Once per key.
+  const tokenId = (auth as Extract<Authenticated, { via: 'token' }>).caller
+    .tokenId
+  const key = request.headers.get('idempotency-key')?.trim() ?? ''
+  if (!IDEMPOTENCY_KEY.test(key)) {
+    return apiError(
+      400,
+      'bad_request',
+      'Idempotency-Key: send a fresh key (8–200 of A–Z a–z 0–9 _ . : -, a UUID will do) with each action, and the same one when you retry it.',
+    )
+  }
+  const text = await request.text()
+  if (text.length > MAX_BODY_BYTES)
+    return apiError(400, 'bad_request', 'Request body too large')
+  let body: unknown = {}
+  if (text.trim()) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      return apiError(400, 'bad_request', 'Request body: not JSON')
+    }
+  }
+  const claim = await claimKey(ctx.db, {
+    tokenId,
+    viewerId: auth.viewer.id,
+    key,
+    request: `POST ${url.pathname}`,
+    bodyHash: await sha256(text),
+  })
+  if (claim.kind === 'replay') {
+    return new Response(claim.status === 204 ? null : claim.body, {
+      status: claim.status,
+      headers: {
+        'cache-control': 'no-store',
+        'idempotent-replayed': 'true',
+        ...(claim.status === 204 ? {} : { 'content-type': 'application/json' }),
+      },
+    })
+  }
+  if (claim.kind === 'busy') {
+    return apiError(
+      409,
+      'idempotency_in_progress',
+      'A request with this Idempotency-Key is still running. Retry with the same key in a moment.',
+      { 'retry-after': '1' },
+    )
+  }
+  if (claim.kind === 'mismatch') {
+    return apiError(
+      422,
+      'idempotency_mismatch',
+      'This Idempotency-Key was used for a different request. Use a fresh key for a new action.',
+    )
+  }
+  let response: Response
+  try {
+    response = answer(await route.handle({ ctx, url, params, body, device }))
+  } catch (error) {
+    response = await errorResponse(error, env, url, auth.viewer.id)
+  }
+  // Our own failure (a 500) gives the key up, so a retry runs afresh; the
+  // action's own id still keeps it from being sent twice. Anything else,
+  // refusals included, is the answer a retry gets.
+  try {
+    if (response.status >= 500) await releaseKey(ctx.db, tokenId, key)
+    else
+      await keepAnswer(
+        ctx.db,
+        tokenId,
+        key,
+        response.status,
+        await response.clone().text(),
+      )
+  } catch (error) {
+    await reportError(env, 'api', error, { step: 'idempotency' })
+  }
+  return response
+}
+
+/**
+ * Whether this caller may use this route: reads need any credential; a
+ * POST needs a device token holding the route's scope. An Agent's token
+ * only reads here (its `trade` is for proposing over /mcp), and the
+ * session cookie doesn't act over /api/v1 (the web app has its own server
+ * functions, and this leaves no cookie-authenticated POST to forge).
+ */
+function permission(auth: Authenticated, route: Route): Response | null {
+  if (!auth.ok) return null
+  if (auth.via === 'session') {
+    if (route.method === 'GET') return null
+    return apiError(
+      403,
+      'forbidden',
+      'Actions over /api/v1 take a Mac app’s device token.',
+    )
+  }
+  const scopes: ReadonlyArray<TokenScope> = apiScopes(auth.caller)
+  if (scopes.includes(route.scope)) return null
+  if (auth.caller.kind !== 'device') {
+    return apiError(
+      403,
+      'forbidden',
+      'An Agent’s token reads /api/v1; actions are for a Mac app’s device token.',
+    )
+  }
+  const body: ApiError = {
+    error: {
+      code: 'missing_scope',
+      message: `This needs the \`${route.scope}\` scope. ${SCOPE_SWITCH[route.scope]}`,
+      scope: route.scope,
+    },
+  }
+  return Response.json(body, {
+    status: 403,
+    headers: { 'cache-control': 'no-store' },
+  })
+}
+
+function answer(body: unknown): Response {
+  if (body === undefined)
+    return new Response(null, {
+      status: 204,
+      headers: { 'cache-control': 'no-store' },
+    })
+  return Response.json(body, { headers: { 'cache-control': 'no-store' } })
+}
+
+async function errorResponse(
+  error: unknown,
+  env: CloudflareEnv,
+  url: URL,
+  viewerId: string,
+): Promise<Response> {
+  if (error instanceof ZodError) {
+    const issue = error.issues[0]
+    const where = issue?.path.length ? `${issue.path.join('.')}: ` : ''
+    return apiError(
+      400,
+      'bad_request',
+      `${where}${issue?.message ?? 'Invalid request'}`,
+    )
+  }
+  if (error instanceof PriceConflict) {
+    return apiError(409, error.code, error.message)
+  }
+  if (error instanceof UserError) {
+    return apiError(
+      error.status === 401 || error.status === 404 ? error.status : 400,
+      error.status === 401
+        ? 'unauthorized'
+        : error.status === 404
+          ? 'not_found'
+          : 'bad_request',
+      error.message,
+    )
+  }
+  await reportError(env, 'api', error, { path: url.pathname, viewerId })
+  return apiError(500, 'internal', 'Something went wrong. Try again.')
 }
 
 function param(url: URL, name: string): string | undefined {

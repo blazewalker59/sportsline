@@ -1,0 +1,227 @@
+{
+  "title": "roster-moves.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/MoveOptions",
+  "$defs": {
+    "MoveOptions": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "roster": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RosterPlayer"
+          }
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "left": {
+                  "type": "number"
+                },
+                "total": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "left",
+                "total",
+                "minimum"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FantasyMove"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "roster",
+        "budget",
+        "moves"
+      ]
+    },
+    "RosterPlayer": {
+      "type": "object",
+      "properties": {
+        "espnId": {
+          "type": "number"
+        },
+        "sourcePlayerId": {
+          "type": "string"
+        },
+        "headshot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "positionId": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "proTeamId": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamAbbrev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamLogo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slot": {
+          "type": "string"
+        },
+        "starter": {
+          "type": "boolean"
+        },
+        "injury": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "espnId",
+        "name",
+        "positionId",
+        "proTeamId",
+        "slot",
+        "starter",
+        "injury"
+      ]
+    },
+    "FantasyMove": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "add",
+            "claim",
+            "drop"
+          ]
+        },
+        "add": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MovePlayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MovePlayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bid": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "sending",
+            "done",
+            "pending",
+            "lost",
+            "refused",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "add",
+        "drop",
+        "bid",
+        "status",
+        "reason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MovePlayer": {
+      "type": "object",
+      "properties": {
+        "espnId": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "espnId",
+        "name"
+      ]
+    }
+  }
+}

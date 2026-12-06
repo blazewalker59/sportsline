@@ -12,43 +12,7 @@
         "follows": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "follow": {
-                "$ref": "#/$defs/ViewerFollow"
-              },
-              "label": {
-                "type": "string"
-              },
-              "detail": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "league": {
-                "$ref": "#/$defs/League"
-              },
-              "logoUrl": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "headshotUrl": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "follow",
-              "label",
-              "detail",
-              "league",
-              "logoUrl"
-            ]
+            "$ref": "#/$defs/FollowEntry"
           }
         },
         "readAt": {
@@ -58,25 +22,7 @@
           ]
         },
         "leagues": {
-          "type": "object",
-          "properties": {
-            "order": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/League"
-              }
-            },
-            "hidden": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/League"
-              }
-            }
-          },
-          "required": [
-            "order",
-            "hidden"
-          ]
+          "$ref": "#/$defs/LeagueSettings"
         },
         "isAdmin": {
           "type": "boolean"
@@ -123,6 +69,45 @@
         "name",
         "image",
         "email"
+      ]
+    },
+    "FollowEntry": {
+      "type": "object",
+      "properties": {
+        "follow": {
+          "$ref": "#/$defs/ViewerFollow"
+        },
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headshotUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "follow",
+        "label",
+        "detail",
+        "league",
+        "logoUrl"
       ]
     },
     "ViewerFollow": {
@@ -186,6 +171,27 @@
         "cfb",
         "cbb",
         "nhl"
+      ]
+    },
+    "LeagueSettings": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/League"
+          }
+        },
+        "hidden": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/League"
+          }
+        }
+      },
+      "required": [
+        "order",
+        "hidden"
       ]
     }
   }

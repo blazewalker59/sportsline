@@ -392,8 +392,11 @@ describe.skipIf(!isBun)('/api/v1', () => {
         .from(apiTokens)
         .where(eq(apiTokens.name, 'Studio Mac'))
         .get()
-      // Asked for trade, but a device only ever reads.
-      expect(row).toMatchObject({ kind: 'device', scopes: ['read'] })
+      // Asked for trade, but a device starts with read and account only.
+      expect(row).toMatchObject({
+        kind: 'device',
+        scopes: ['read', 'account'],
+      })
     })
 
     it('keeps /mcp for Agents’ tokens', async () => {
@@ -649,7 +652,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       }
     })
 
-    it('has nothing that writes', async () => {
+    it('serves its reads by GET only', async () => {
       for (const path of [
         '/api/v1/predictions',
         '/api/v1/predictions/record',
@@ -661,15 +664,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
           env,
         )
         expect(res.status, path).toBe(405)
-      }
-      for (const path of [
-        '/api/v1/predictions/pr_1/cash-out',
-        '/api/v1/fantasy/fl_1/moves',
-        '/api/v1/trades',
-      ]) {
-        expect((await serveApiV1(get(path, bearer()), env)).status, path).toBe(
-          404,
-        )
+        expect(res.headers.get('allow'), path).toBe('GET')
       }
     })
   })

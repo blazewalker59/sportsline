@@ -11,7 +11,7 @@
  */
 
 import { z } from 'zod'
-import type { ViewerState } from '@/lib/viewer/read'
+import type { FollowEntry, ViewerState } from '@/lib/viewer/read'
 import type { ViewerProfile } from '@/lib/viewer/session'
 import type { GameDetail } from '@/lib/games/read'
 import type { TimelinePage } from '@/lib/timeline/read'
@@ -44,6 +44,14 @@ import type {
 import type { CategoryResult } from '@/lib/fantasy/categories'
 import type { Standings } from '@/lib/fantasy/standings'
 import type { ScoringLeaders } from '@/lib/fantasy/leaders'
+import type { LeagueSettings } from '@/lib/model/leagues'
+import type { CashOutQuote } from '@/lib/kalshi/cashOutQuote'
+import type { CashOutView } from '@/lib/kalshi/cashOutRun'
+import type { TradeProposal } from '@/lib/agents/proposal'
+import type { TradingState } from '@/lib/agents/trading'
+import type { FantasyMove } from '@/lib/fantasy/moves'
+import type { MoveOptions, RosterPlayer } from '@/lib/fantasy/rosterMoves'
+import type { TokenScope } from '@/lib/agents/tokens'
 import { CONFERENCES } from '@/lib/model/leagues'
 import { LEAGUES, SIGNIFICANCES } from '@/lib/model/types'
 
@@ -197,25 +205,32 @@ const viewerProfileSchema = z
   })
   .meta({ id: 'ViewerProfile' })
 
+const followEntrySchema = z
+  .object({
+    follow: viewerFollowSchema,
+    label: z.string(),
+    detail: z.string().nullable(),
+    league: leagueSchema,
+    logoUrl: z.string().nullable(),
+    headshotUrl: z.string().nullish(),
+  })
+  .meta({ id: 'FollowEntry' })
+
+/** League order: the League row's order, and those left out of All. */
+export const leagueSettingsSchema = z
+  .object({
+    order: z.array(leagueSchema),
+    hidden: z.array(leagueSchema),
+  })
+  .meta({ id: 'LeagueSettings' })
+
 /** `GET /api/v1/me`: the web app's ViewerState, always signed in. */
 export const meSchema = z
   .object({
     viewer: viewerProfileSchema,
-    follows: z.array(
-      z.object({
-        follow: viewerFollowSchema,
-        label: z.string(),
-        detail: z.string().nullable(),
-        league: leagueSchema,
-        logoUrl: z.string().nullable(),
-        headshotUrl: z.string().nullish(),
-      }),
-    ),
+    follows: z.array(followEntrySchema),
     readAt: z.string().nullable(),
-    leagues: z.object({
-      order: z.array(leagueSchema),
-      hidden: z.array(leagueSchema),
-    }),
+    leagues: leagueSettingsSchema,
     isAdmin: z.boolean().optional(),
     priceDisplay: z.enum(['cents', 'multiplier']).optional(),
     firstRunDone: z.boolean().optional(),
@@ -597,11 +612,196 @@ export const fantasyLeaguePageSchema = z
   })
   .meta({ id: 'FantasyLeaguePage' })
 
+// ─── Actions (docs/adr/0013, "Actions from native") ─────────────────────────
+
+/** `POST /api/v1/follows`: every Follow, after the change. */
+export const followsSchema = z.array(followEntrySchema).meta({ id: 'Follows' })
+
+const moneySchema = {
+  gross: z.number(),
+  fees: z.number(),
+  net: z.number(),
+}
+
+/** `POST /api/v1/predictions/{id}/cash-out/quote`. */
+export const cashOutQuoteSchema = z
+  .object({
+    kind: z.enum(['single', 'combo']),
+    cashOutId: z.string(),
+    predictionId: z.string(),
+    side: z.enum(['yes', 'no']),
+    count: z.number(),
+    quote: z
+      .object({
+        quoteId: z.string(),
+        price: z.number(),
+        limitPrice: z.number(),
+        ...moneySchema,
+        minProceeds: z.number(),
+      })
+      .nullable(),
+    expiresAt: z.string(),
+    error: z.string().nullable(),
+  })
+  .meta({ id: 'CashOutQuote' })
+
+/** A cash out as it stands: the web's CashOutView. */
+export const cashOutViewSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum([
+      'quoting',
+      'accepted',
+      'placing',
+      'filled',
+      'partial',
+      'unfilled',
+      'failed',
+      'expired',
+      'unknown',
+    ]),
+    kind: z.enum(['single', 'combo']),
+    side: z.enum(['yes', 'no']),
+    count: z.number(),
+    filledCount: z.number().nullable(),
+    avgPriceDollars: z.number().nullable(),
+    feesDollars: z.number().nullable(),
+    quote: z
+      .object({ id: z.string(), price: z.number(), ...moneySchema })
+      .nullable(),
+    error: z.string().nullable(),
+  })
+  .meta({ id: 'CashOut' })
+
+/** An Agent's proposed Kalshi order (docs/adr/0008), as kept. */
+const tradeProposalSchema = z
+  .object({
+    id: z.string(),
+    viewerId: z.string(),
+    tokenId: z.string(),
+    agentName: z.string(),
+    marketTicker: z.string(),
+    marketTitle: z.string(),
+    side: z.enum(['yes', 'no']),
+    action: z.enum(['buy', 'sell']),
+    count: z.number(),
+    limitCents: z.number(),
+    maxCostDollars: z.number(),
+    note: z.string().nullable(),
+    status: z.enum([
+      'pending',
+      'rejected',
+      'cancelled',
+      'expired',
+      'placing',
+      'filled',
+      'partial',
+      'unfilled',
+      'failed',
+      'unknown',
+    ]),
+    createdAt: z.string(),
+    expiresAt: z.string(),
+    decidedAt: z.string().nullable(),
+    approvedDay: z.string().nullable(),
+    orderId: z.string().nullable(),
+    filledCount: z.number().nullable(),
+    avgPriceDollars: z.number().nullable(),
+    feesDollars: z.number().nullable(),
+    error: z.string().nullable(),
+    deviceTokenId: z.string().nullable(),
+    deviceName: z.string().nullable(),
+  })
+  .meta({ id: 'TradeProposal' })
+
+/** `GET /api/v1/trades`: the Agents page's trading. */
+export const tradingSchema = z
+  .object({
+    key: z
+      .object({
+        keyId: z.string(),
+        maxOrderDollars: z.number(),
+        maxDailyDollars: z.number(),
+        connectedAt: z.string(),
+      })
+      .nullable(),
+    spentToday: z.number(),
+    trades: z.array(tradeProposalSchema),
+  })
+  .meta({ id: 'Trading' })
+
+/** `POST /api/v1/trades/{id}/approve` and `…/reject` (null: not waiting). */
+export const tradeDecisionSchema = tradeProposalSchema
+  .nullable()
+  .meta({ id: 'TradeDecision' })
+
+const movePlayerSchema = z
+  .object({ espnId: z.number(), name: z.string() })
+  .meta({ id: 'MovePlayer' })
+
+/** A roster move as kept, with its outcome (docs/adr/0010). */
+export const fantasyMoveSchema = z
+  .object({
+    id: z.string(),
+    kind: z.enum(['add', 'claim', 'drop']),
+    add: movePlayerSchema.nullable(),
+    drop: movePlayerSchema.nullable(),
+    bid: z.number().nullable(),
+    status: z.enum([
+      'sending',
+      'done',
+      'pending',
+      'lost',
+      'refused',
+      'unknown',
+    ]),
+    reason: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .meta({ id: 'FantasyMove' })
+
+const rosterPlayerSchema = lineupPlayerSchema
+  .pick({
+    espnId: true,
+    sourcePlayerId: true,
+    headshot: true,
+    playerId: true,
+    name: true,
+    positionId: true,
+    proTeamId: true,
+    teamId: true,
+    teamAbbrev: true,
+    teamLogo: true,
+    slot: true,
+    starter: true,
+    injury: true,
+  })
+  .meta({ id: 'RosterPlayer' })
+
+/** `GET /api/v1/fantasy/{leagueId}/moves`: what the move sheet offers. */
+export const moveOptionsSchema = z
+  .object({
+    enabled: z.boolean(),
+    roster: z.array(rosterPlayerSchema),
+    budget: z
+      .object({ left: z.number(), total: z.number(), minimum: z.number() })
+      .nullable(),
+    moves: z.array(fantasyMoveSchema),
+  })
+  .meta({ id: 'MoveOptions' })
+
 export const API_ERROR_CODES = [
   'bad_request',
   'unauthorized',
+  'forbidden',
+  'missing_scope',
   'not_found',
   'method_not_allowed',
+  'idempotency_in_progress',
+  'idempotency_mismatch',
+  'price_moved',
+  'quote_expired',
   'rate_limited',
   'internal',
 ] as const
@@ -610,7 +810,12 @@ export type ApiErrorCode = (typeof API_ERROR_CODES)[number]
 /** Every non-2xx answer from `/api/v1`. */
 export const apiErrorSchema = z
   .object({
-    error: z.object({ code: z.enum(API_ERROR_CODES), message: z.string() }),
+    error: z.object({
+      code: z.enum(API_ERROR_CODES),
+      message: z.string(),
+      /** With `missing_scope`: the scope the token needs. */
+      scope: z.enum(['read', 'account', 'trade', 'roster']).optional(),
+    }),
   })
   .meta({ id: 'ApiError' })
 export type ApiError = z.output<typeof apiErrorSchema>
@@ -625,6 +830,14 @@ export const API_SCHEMAS = {
   'prediction-record.response': predictionRecordSchema,
   'fantasy.response': fantasySchema,
   'fantasy-league.response': fantasyLeaguePageSchema,
+  'follows.response': followsSchema,
+  'league-order.response': leagueSettingsSchema,
+  'cash-out-quote.response': cashOutQuoteSchema,
+  'cash-out.response': cashOutViewSchema,
+  'trades.response': tradingSchema,
+  'trade-decision.response': tradeDecisionSchema,
+  'roster-moves.response': moveOptionsSchema,
+  'roster-move.response': fantasyMoveSchema,
   'live.frame': liveFrameSchema,
   error: apiErrorSchema,
 } as const
@@ -664,3 +877,13 @@ same<Same<z.output<typeof espnConnectionSchema>, EspnConnection>>()
 same<Same<z.output<typeof sleeperConnectionSchema>, SleeperConnection>>()
 same<Same<z.output<typeof fantasyLeagueViewSchema>, FantasyLeagueView>>()
 same<Same<z.output<typeof fantasyLeaguePageSchema>, FantasyLeaguePage>>()
+same<Same<z.output<typeof followEntrySchema>, FollowEntry>>()
+same<Same<z.output<typeof leagueSettingsSchema>, LeagueSettings>>()
+same<Same<z.output<typeof cashOutQuoteSchema>, CashOutQuote>>()
+same<Same<z.output<typeof cashOutViewSchema>, CashOutView>>()
+same<Same<z.output<typeof tradeProposalSchema>, TradeProposal>>()
+same<Same<z.output<typeof tradingSchema>, TradingState>>()
+same<Same<z.output<typeof fantasyMoveSchema>, FantasyMove>>()
+same<Same<z.output<typeof rosterPlayerSchema>, RosterPlayer>>()
+same<Same<z.output<typeof moveOptionsSchema>, MoveOptions>>()
+same<Same<TokenScope, NonNullable<ApiError['error']['scope']>>>()

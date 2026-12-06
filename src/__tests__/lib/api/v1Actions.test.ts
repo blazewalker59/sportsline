@@ -1,0 +1,1047 @@
+/**
+ * Actions from native over /api/v1 (docs/adr/0013, "Actions from native"),
+ * end to end in process: the real migrations on Bun's in-memory SQLite,
+ * real device tokens, Requests. Kalshi, ESPN and the key vault are
+ * stand-ins: nothing leaves the process. Covers scopes, Idempotency-Key
+ * replays and double submits, cash-out quotes (expiry, a moved price),
+ * roster moves, Agents' trade approvals, the record of which Mac acted,
+ * and that the web's server functions and /api/v1 answer alike. Bun only.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { runWithStartContext } from '@tanstack/start-storage-context'
+import { isBun, sqliteDb } from '../../helpers/sqliteDb'
+import type { CloudflareEnv } from '@/lib/db'
+import type * as Db from '@/lib/db'
+import type * as KalshiClient from '@/lib/kalshi/client'
+import type * as Orders from '@/lib/kalshi/orders'
+import type * as FantasyClient from '@/lib/fantasy/client'
+import type * as Vault from '@/lib/kalshi/vault'
+import type { WireLeague } from '@/lib/fantasy/matchup'
+import type { serveApiV1 as ServeApiV1 } from '@/lib/api/v1'
+import {
+  apiErrorSchema,
+  cashOutQuoteSchema,
+  cashOutViewSchema,
+  fantasyMoveSchema,
+  followsSchema,
+  leagueSettingsSchema,
+  moveOptionsSchema,
+  tradeDecisionSchema,
+  tradingSchema,
+} from '@/lib/api/schemas'
+
+type ServerFn = (opts: { data?: unknown }) => Promise<{
+  result?: unknown
+  error?: unknown
+}>
+
+const state = vi.hoisted(() => ({
+  db: null as unknown,
+  env: null as unknown,
+  market: {} as Record<string, unknown>,
+  position: 120,
+  placed: [] as Array<{ ticker: string; o: Record<string, unknown> }>,
+  quotes: [] as Array<Record<string, unknown>>,
+  after: null as Array<Record<string, unknown>> | null,
+  fills: [] as Array<Record<string, unknown>>,
+  puts: [] as Array<string>,
+  league: null as unknown,
+  espnPosts: [] as Array<unknown>,
+  syncs: 0,
+}))
+
+vi.mock('@/lib/db', async (original) => ({
+  ...(await original<typeof Db>()),
+  dbFromD1: () => state.db,
+  getDb: () => state.db,
+  getCloudflareEnv: () => state.env,
+}))
+vi.mock('@/lib/ops/errors', () => ({
+  reportError: () => Promise.resolve(),
+  isAdmin: () => false,
+}))
+vi.mock('@/lib/auth/server', () => ({
+  getAuth: () => ({
+    api: {
+      getSession: ({ headers }: { headers: Headers }) =>
+        Promise.resolve(
+          headers.get('cookie') === 'session=good'
+            ? { user: { id: 'u1', name: 'Viewer', email: 'v@example.com' } }
+            : null,
+        ),
+    },
+  }),
+}))
+vi.mock('@/lib/kalshi/vault', async (original) => ({
+  ...(await original<typeof Vault>()),
+  unseal: (_key: string, sealed: { ciphertext: string }) =>
+    Promise.resolve(sealed.ciphertext),
+  isLegacy: () => false,
+}))
+vi.mock('@/lib/kalshi/keys', () => ({
+  importSigningKey: () => Promise.resolve({ type: 'ed25519' }),
+}))
+vi.mock('@/lib/kalshi/account', () => ({
+  loadAccount: () => Promise.resolve({ keyId: 'read-key', signer: {} }),
+}))
+vi.mock('@/lib/kalshi/client', async (original) => {
+  const { KalshiError } = await original<typeof KalshiClient>()
+  return {
+    KalshiError,
+    market: (_a: unknown, ticker: string) =>
+      Promise.resolve({
+        ticker,
+        status: 'active',
+        yes_bid_dollars: '0.6100',
+        no_bid_dollars: '0.3700',
+        ...state.market,
+      }),
+    positionIn: () => Promise.resolve(state.position),
+    event: () => Promise.resolve(null),
+    signedGet: (_a: unknown, path: string) => {
+      if (path.startsWith('/communications/rfqs?'))
+        return Promise.resolve({ rfqs: [] })
+      if (path.startsWith('/communications/quotes?'))
+        return Promise.resolve({
+          quotes: path.endsWith('&status=open')
+            ? state.quotes
+            : (state.after ?? state.quotes),
+        })
+      if (path.startsWith('/portfolio/orders'))
+        return Promise.resolve({ orders: [] })
+      return Promise.resolve({ fills: state.fills })
+    },
+    signedPost: () => Promise.resolve({ id: 'rfq-1' }),
+    signedPut: (_a: unknown, path: string) => {
+      state.puts.push(path)
+      return Promise.resolve({})
+    },
+    signedDelete: () => Promise.resolve({}),
+  }
+})
+vi.mock('@/lib/kalshi/orders', async (original) => ({
+  ...(await original<typeof Orders>()),
+  placeOrder: async (
+    _account: unknown,
+    ticker: string,
+    o: { count: number; limitCents: number },
+  ) => {
+    state.placed.push({ ticker, o })
+    // A beat, so two requests at once really overlap.
+    await new Promise((r) => setTimeout(r, 5))
+    return { orderId: 'ord-1', filled: o.count, avgPrice: 0.6, fees: 2.02 }
+  },
+}))
+vi.mock('@/lib/fantasy/client', async (original) => ({
+  ...(await original<typeof FantasyClient>()),
+  leagueRosters: () => Promise.resolve(state.league),
+  postMove: (...args: Array<unknown>) => {
+    state.espnPosts.push(args[4])
+    return Promise.resolve({ status: 200, body: { status: 'EXECUTED' } })
+  },
+}))
+
+const BASE = 'https://sportsline.dev'
+const SINGLE = 'KXNFLGAME-26NOV26KCBUF-KC'
+const COMBO = 'KXMVENFLSGL-26NOV26-ABC'
+const LEAGUE_ID = 'u1~basketball~7'
+const env = {
+  DB: {},
+  KALSHI_ENCRYPTION_KEY: 'k',
+  ESPN_ENCRYPTION_KEY: 'k',
+  VIEWER_SYNC: {
+    idFromName: (viewerId: string) => viewerId,
+    get: () => ({
+      start: () => {
+        state.syncs++
+        return Promise.resolve()
+      },
+      hitRate: () => Promise.resolve(0),
+    }),
+  },
+} as unknown as CloudflareEnv
+state.env = env
+
+const entry = (id: number, name: string) => ({
+  playerPoolEntry: { player: { id, fullName: name } },
+})
+const LEAGUE: WireLeague = {
+  scoringPeriodId: 40,
+  teams: [
+    {
+      id: 3,
+      owners: ['{ABCD}'],
+      roster: {
+        entries: [entry(22, 'Jordan Clarkson'), entry(23, 'Bench Guy')],
+      },
+    },
+    { id: 4, owners: ['{OTHER}'], roster: { entries: [entry(33, 'Taken')] } },
+  ],
+}
+
+const uuid = () => crypto.randomUUID()
+const cookie = { cookie: 'session=good' }
+
+let device = { id: '', token: '' }
+let agent = { id: '', token: '' }
+let sqlite: {
+  run: (sql: string) => void
+  query: (sql: string) => { all: () => Array<Record<string, unknown>> }
+}
+
+function call(
+  method: string,
+  path: string,
+  {
+    token = device.token,
+    body,
+    key = uuid(),
+    headers = {},
+  }: {
+    token?: string | null
+    body?: unknown
+    key?: string | null
+    headers?: Record<string, string>
+  } = {},
+) {
+  return new Request(`${BASE}/api/v1${path}`, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(key && method === 'POST' ? { 'idempotency-key': key } : {}),
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+/** Run a web server function as the cookie's Viewer, as the app would. */
+async function asWeb(fn: ServerFn, data?: unknown) {
+  const { serverRequestContext } = await import('@/lib/db')
+  return runWithStartContext(
+    {
+      getRouter: () => ({}) as never,
+      request: new Request(`${BASE}/`),
+      startOptions: {},
+      contextAfterGlobalMiddlewares: {},
+      executedRequestMiddlewares: new Set(),
+      handlerType: 'serverFn',
+    },
+    () =>
+      serverRequestContext.run({ headers: new Headers(cookie), env }, () =>
+        fn({ data }),
+      ),
+  )
+}
+
+async function provider(module: string): Promise<Record<string, ServerFn>> {
+  switch (module) {
+    case 'agents':
+      // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
+      return import('@/lib/agents/server?tss-serverfn-split')
+    case 'viewer':
+      // @ts-expect-error As above.
+      return import('@/lib/viewer/server?tss-serverfn-split')
+    case 'cashOut':
+      // @ts-expect-error As above.
+      return import('@/lib/kalshi/cashOutServer?tss-serverfn-split')
+    default:
+      // @ts-expect-error As above.
+      return import('@/lib/fantasy/server?tss-serverfn-split')
+  }
+}
+
+async function errorOf(res: Response) {
+  return apiErrorSchema.parse(await res.json()).error
+}
+
+describe.skipIf(!isBun)('/api/v1 actions', () => {
+  let serveApiV1: typeof ServeApiV1
+  const serve = (req: Request) => serveApiV1(req, env)
+
+  /** Switch a Mac's opt-ins as the Agents page does, behind the session. */
+  async function allow(change: { trade?: boolean; roster?: boolean }) {
+    const agents = await provider('agents')
+    const res = await asWeb(agents.setMacAppScopes_createServerFn_handler, {
+      id: device.id,
+      ...change,
+    })
+    expect(res.error).toBeUndefined()
+    return res.result
+  }
+
+  beforeEach(async () => {
+    const fresh = await sqliteDb()
+    sqlite = fresh.sqlite as never
+    state.db = fresh.db
+    Object.assign(state, {
+      market: {},
+      position: 120,
+      placed: [],
+      quotes: [],
+      after: null,
+      fills: [],
+      puts: [],
+      league: structuredClone(LEAGUE),
+      espnPosts: [],
+      syncs: 0,
+    })
+    sqlite.run(
+      "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','Viewer','v@example.com',1,0,0),('u2','Other','o@example.com',1,0,0)",
+    )
+    sqlite.run(
+      "INSERT INTO teams (id, league, name, abbreviation) VALUES ('tm_a','nfl','A','A'),('tm_b','nfl','B','B')",
+    )
+    sqlite.run(
+      "INSERT INTO games (id, league, sports_day, starts_at, status, away_team_id, home_team_id, updated_at) VALUES ('gm_1','nfl','2026-10-17','2026-10-17T17:00:00Z','final','tm_a','tm_b','')",
+    )
+    sqlite.run(
+      "INSERT INTO timeline_items (id, game_id, item_key, league, sports_day, away_team_id, home_team_id, kind, sequence, occurred_at, segment_label, away_score, home_score, description, significance, status, players) VALUES ('it_1','gm_1','k1','nfl','2026-10-17','tm_a','tm_b','play',1,'2026-10-17T18:00:00Z','Q1',0,0,'Touchdown','scoring','active','[]')",
+    )
+    sqlite.run(
+      "INSERT INTO kalshi_trade_keys (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,max_order_dollars,max_daily_dollars,connected_at) VALUES ('u1','trade-key','ed25519','PEM','i','[\"read\",\"write::trade\"]',25,100,'2026-11-01T00:00:00Z')",
+    )
+    sqlite.run(
+      `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('p1','u1','${SINGLE}','single','yes','Chiefs to win',120,62.4,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z'), ('p2','u1','${COMBO}','combo','yes','Kelce 60+ · Over 47.5',20,2.6,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z')`,
+    )
+    sqlite.run(
+      "INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at,moves_enabled) VALUES ('u1','ABCD','i','s2','i','ok','2026-10-01T00:00:00Z',1)",
+    )
+    sqlite.run(
+      `INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,team_id,name,updated_at) VALUES ('${LEAGUE_ID}','u1','basketball','7',2027,3,'Office','x')`,
+    )
+    const { createToken } = await import('@/lib/agents/tokens')
+    device = await createToken(
+      fresh.db as never,
+      'u1',
+      'Studio Mac',
+      ['read', 'trade'],
+      new Date(),
+      'device',
+    )
+    agent = await createToken(fresh.db as never, 'u1', 'Grok', [
+      'read',
+      'trade',
+    ])
+    ;({ serveApiV1 } = await import('@/lib/api/v1'))
+  })
+
+  describe('scopes', () => {
+    it('gives a new Mac read and account, nothing more', async () => {
+      const [row] = sqlite
+        .query(`SELECT scopes FROM api_tokens WHERE id = '${device.id}'`)
+        .all()
+      expect(JSON.parse(row!.scopes as string)).toEqual(['read', 'account'])
+
+      const follow = await serve(
+        call('POST', '/follows', {
+          body: { kind: 'team', target: 'tm_a', following: true },
+        }),
+      )
+      expect(follow.status).toBe(200)
+      expect(
+        followsSchema.parse(await follow.json()).map((f) => f.follow),
+      ).toEqual([{ kind: 'team', teamId: 'tm_a' }])
+    })
+
+    it('answers 403 missing_scope, naming the scope, for money and rosters', async () => {
+      const quote = await serve(
+        call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+      )
+      expect(quote.status).toBe(403)
+      expect(await errorOf(quote)).toMatchObject({
+        code: 'missing_scope',
+        scope: 'trade',
+      })
+      for (const [method, path] of [
+        ['GET', '/trades'],
+        ['GET', '/cash-outs/00000000-0000-4000-8000-000000000001'],
+        ['POST', '/trades/tp1/approve'],
+      ]) {
+        const res = await serve(call(method!, path!, { body: {} }))
+        expect((await errorOf(res)).scope, path).toBe('trade')
+      }
+      const moves = await serve(call('GET', `/fantasy/${LEAGUE_ID}/moves`))
+      expect(moves.status).toBe(403)
+      expect(await errorOf(moves)).toMatchObject({
+        code: 'missing_scope',
+        scope: 'roster',
+      })
+      expect(state.placed).toHaveLength(0)
+      expect(state.espnPosts).toHaveLength(0)
+    })
+
+    it('lets the Viewer switch trade and roster on per Mac, from the session only', async () => {
+      expect(await allow({ trade: true })).toEqual(['read', 'account', 'trade'])
+      const quote = await serve(
+        call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+      )
+      expect(quote.status).toBe(200)
+      expect(
+        (await serve(call('GET', `/fantasy/${LEAGUE_ID}/moves`))).status,
+      ).toBe(403)
+
+      expect(await allow({ roster: true, trade: false })).toEqual([
+        'read',
+        'account',
+        'roster',
+      ])
+      expect(
+        (await serve(call('GET', `/fantasy/${LEAGUE_ID}/moves`))).status,
+      ).toBe(200)
+      expect(
+        (
+          await serve(
+            call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+          )
+        ).status,
+      ).toBe(403)
+    })
+
+    it('never lets a device grant itself a scope', async () => {
+      // There is no /api/v1 route that touches tokens…
+      for (const path of ['/tokens', `/tokens/${device.id}`, '/scopes']) {
+        const res = await serve(
+          call('POST', path, { body: { id: device.id, trade: true } }),
+        )
+        expect(res.status, path).toBe(404)
+      }
+      // …and the Agents page's server function wants the session: a
+      // device token alone is signed out there.
+      const agents = await provider('agents')
+      const { serverRequestContext } = await import('@/lib/db')
+      const asDevice = await runWithStartContext(
+        {
+          getRouter: () => ({}) as never,
+          request: new Request(`${BASE}/`),
+          startOptions: {},
+          contextAfterGlobalMiddlewares: {},
+          executedRequestMiddlewares: new Set(),
+          handlerType: 'serverFn',
+        },
+        () =>
+          serverRequestContext.run(
+            {
+              headers: new Headers({ authorization: `Bearer ${device.token}` }),
+              env,
+            },
+            () =>
+              agents.setMacAppScopes_createServerFn_handler({
+                data: { id: device.id, trade: true },
+              }),
+          ),
+      ).catch((error: unknown) => ({ error }))
+      expect(asDevice.error).toBeTruthy()
+      const [row] = sqlite
+        .query(`SELECT scopes FROM api_tokens WHERE id = '${device.id}'`)
+        .all()
+      expect(JSON.parse(row!.scopes as string)).toEqual(['read', 'account'])
+
+      // Only Mac apps have switches: an Agent's token, or someone else's, isn't one.
+      const { setDeviceScopes } = await import('@/lib/agents/tokens')
+      expect(
+        await setDeviceScopes(state.db as never, 'u1', agent.id, {
+          trade: true,
+        }),
+      ).toBeNull()
+      expect(
+        await setDeviceScopes(state.db as never, 'u2', device.id, {
+          trade: true,
+        }),
+      ).toBeNull()
+    })
+
+    it('keeps an Agent’s token and the session cookie to reads', async () => {
+      const asAgent = await serve(
+        call('POST', '/predictions/p1/cash-out/quote', {
+          token: agent.token,
+          body: {},
+        }),
+      )
+      expect(asAgent.status).toBe(403)
+      expect((await errorOf(asAgent)).code).toBe('forbidden')
+      expect(
+        (await serve(call('GET', '/me', { token: agent.token }))).status,
+      ).toBe(200)
+
+      const asCookie = await serve(
+        call('POST', '/follows', {
+          token: null,
+          headers: cookie,
+          body: { kind: 'team', target: 'tm_a', following: true },
+        }),
+      )
+      expect(asCookie.status).toBe(403)
+      expect((await errorOf(asCookie)).code).toBe('forbidden')
+      expect(sqlite.query('SELECT * FROM follows').all()).toHaveLength(0)
+    })
+  })
+
+  describe('Idempotency-Key', () => {
+    it('is required on every POST', async () => {
+      const res = await serve(
+        call('POST', '/follows', {
+          key: null,
+          body: { kind: 'team', target: 'tm_a', following: true },
+        }),
+      )
+      expect(res.status).toBe(400)
+      expect((await errorOf(res)).message).toMatch(/^Idempotency-Key/)
+      expect(sqlite.query('SELECT * FROM follows').all()).toHaveLength(0)
+    })
+
+    it('replays the first answer to a retry, without acting again', async () => {
+      await allow({ trade: true })
+      const quote = cashOutQuoteSchema.parse(
+        await (
+          await serve(
+            call('POST', '/predictions/p1/cash-out/quote', {
+              body: { count: 10 },
+            }),
+          )
+        ).json(),
+      )
+      const key = uuid()
+      const body = {
+        cashOutId: quote.cashOutId,
+        quoteId: quote.quote!.quoteId,
+        minProceeds: quote.quote!.minProceeds,
+      }
+      const first = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(first.status).toBe(200)
+      const sold = cashOutViewSchema.parse(await first.json())
+      expect(sold).toMatchObject({ status: 'filled', filledCount: 10 })
+
+      const again = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(again.status).toBe(200)
+      expect(again.headers.get('idempotent-replayed')).toBe('true')
+      expect(await again.json()).toEqual(sold)
+      expect(state.placed).toHaveLength(1)
+
+      // The same key for something else is a mistake, not a replay.
+      const other = await serve(
+        call('POST', '/predictions/p1/cash-out', {
+          key,
+          body: { ...body, minProceeds: 1 },
+        }),
+      )
+      expect(other.status).toBe(422)
+      expect((await errorOf(other)).code).toBe('idempotency_mismatch')
+
+      // A fresh key for the same quote still can't sell it twice.
+      const resend = await serve(
+        call('POST', '/predictions/p1/cash-out', { body }),
+      )
+      expect(resend.status).toBe(400)
+      expect((await errorOf(resend)).message).toMatch(/already sent/)
+      expect(state.placed).toHaveLength(1)
+    })
+
+    it('runs a double submit once', async () => {
+      await allow({ trade: true })
+      const quote = cashOutQuoteSchema.parse(
+        await (
+          await serve(
+            call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+          )
+        ).json(),
+      )
+      const key = uuid()
+      const body = {
+        cashOutId: quote.cashOutId,
+        quoteId: quote.quote!.quoteId,
+        minProceeds: quote.quote!.minProceeds,
+      }
+      const [a, b] = await Promise.all([
+        serve(call('POST', '/predictions/p1/cash-out', { key, body })),
+        serve(call('POST', '/predictions/p1/cash-out', { key, body })),
+      ])
+      expect([a.status, b.status].sort()).toEqual([200, 409])
+      const busy = a.status === 409 ? a : b
+      expect((await errorOf(busy)).code).toBe('idempotency_in_progress')
+      expect(busy.headers.get('retry-after')).toBe('1')
+      expect(state.placed).toHaveLength(1)
+
+      // Once it's done, the retry gets its answer.
+      const retry = await serve(
+        call('POST', '/predictions/p1/cash-out', { key, body }),
+      )
+      expect(retry.headers.get('idempotent-replayed')).toBe('true')
+      expect(cashOutViewSchema.parse(await retry.json()).status).toBe('filled')
+    })
+
+    it('replays an answer for 24 hours, then forgets it', async () => {
+      const key = uuid()
+      const body = { kind: 'team', target: 'tm_a', following: true }
+      expect(
+        (await serve(call('POST', '/follows', { key, body }))).status,
+      ).toBe(200)
+      sqlite.run(
+        `UPDATE api_idempotency SET created_at = '${new Date(Date.now() - 25 * 3_600_000).toISOString()}'`,
+      )
+      const later = await serve(call('POST', '/follows', { key, body }))
+      expect(later.status).toBe(200)
+      expect(later.headers.get('idempotent-replayed')).toBeNull()
+    })
+  })
+
+  describe('cash out', () => {
+    beforeEach(() => allow({ trade: true }))
+
+    async function quoteSingle(count?: number) {
+      const res = await serve(
+        call('POST', '/predictions/p1/cash-out/quote', {
+          body: count ? { count } : {},
+        }),
+      )
+      expect(res.status).toBe(200)
+      return cashOutQuoteSchema.parse(await res.json())
+    }
+
+    it('quotes a single at its best bid, with the order’s worst price 2¢ under', async () => {
+      const q = await quoteSingle()
+      expect(q).toMatchObject({
+        kind: 'single',
+        side: 'yes',
+        count: 120,
+        error: null,
+        quote: {
+          price: 0.61,
+          limitPrice: 0.59,
+          gross: 73.2,
+          minProceeds: 70.8,
+        },
+      })
+      expect(Date.parse(q.expiresAt) - Date.now()).toBeLessThanOrEqual(30_000)
+      expect(state.placed).toHaveLength(0)
+    })
+
+    it('sells at the worst price minProceeds sets, and records the Mac', async () => {
+      const q = await quoteSingle(10)
+      const res = await serve(
+        call('POST', '/predictions/p1/cash-out', {
+          body: {
+            cashOutId: q.cashOutId,
+            quoteId: q.quote!.quoteId,
+            minProceeds: q.quote!.minProceeds,
+          },
+        }),
+      )
+      expect(res.status).toBe(200)
+      expect(state.placed).toEqual([
+        {
+          ticker: SINGLE,
+          o: { side: 'yes', action: 'sell', count: 10, limitCents: 59 },
+        },
+      ])
+      const [row] = sqlite
+        .query('SELECT id, device_token_id, device_name FROM cash_outs')
+        .all()
+      expect(row).toEqual({
+        id: q.cashOutId,
+        device_token_id: device.id,
+        device_name: 'Studio Mac',
+      })
+    })
+
+    it('refuses an expired quote, sending nothing', async () => {
+      const q = await quoteSingle()
+      sqlite.run(
+        `UPDATE cash_out_quotes SET expires_at = '${new Date(Date.now() - 1000).toISOString()}'`,
+      )
+      const res = await serve(
+        call('POST', '/predictions/p1/cash-out', {
+          body: {
+            cashOutId: q.cashOutId,
+            quoteId: q.quote!.quoteId,
+            minProceeds: q.quote!.minProceeds,
+          },
+        }),
+      )
+      expect(res.status).toBe(409)
+      expect((await errorOf(res)).code).toBe('quote_expired')
+      expect(state.placed).toHaveLength(0)
+    })
+
+    it('refuses when the price fell under minProceeds, or ran far above it', async () => {
+      const q = await quoteSingle()
+      const body = {
+        cashOutId: q.cashOutId,
+        quoteId: q.quote!.quoteId,
+        minProceeds: q.quote!.minProceeds,
+      }
+      state.market = { yes_bid_dollars: '0.5800' }
+      const fell = await serve(
+        call('POST', '/predictions/p1/cash-out', { body }),
+      )
+      expect(fell.status).toBe(409)
+      expect((await errorOf(fell)).code).toBe('price_moved')
+      // The web's own guard: a worst price more than 5¢ under the market's.
+      state.market = { yes_bid_dollars: '0.6500' }
+      const rose = await serve(
+        call('POST', '/predictions/p1/cash-out', { body }),
+      )
+      expect(rose.status).toBe(409)
+      expect((await errorOf(rose)).code).toBe('price_moved')
+      expect(state.placed).toHaveLength(0)
+    })
+
+    it('won’t quote more than held, or without a trade key', async () => {
+      const over = await serve(
+        call('POST', '/predictions/p1/cash-out/quote', {
+          body: { count: 121 },
+        }),
+      )
+      expect(over.status).toBe(400)
+      expect((await errorOf(over)).message).toMatch(/up to 120/)
+      sqlite.run('DELETE FROM kalshi_trade_keys')
+      const keyless = await serve(
+        call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+      )
+      expect(keyless.status).toBe(400)
+      expect((await errorOf(keyless)).message).toMatch(/trade key/)
+    })
+
+    it('sells a Combo through its best maker quote, at no worse a price', async () => {
+      const res = await serve(
+        call('POST', '/predictions/p2/cash-out/quote', { body: {} }),
+      )
+      const q = cashOutQuoteSchema.parse(await res.json())
+      expect(q).toMatchObject({ kind: 'combo', count: 20, quote: null })
+
+      state.quotes = [{ id: 'q2', yes_bid_dollars: '0.312', status: 'open' }]
+      const live = cashOutViewSchema.parse(
+        await (await serve(call('GET', `/cash-outs/${q.cashOutId}`))).json(),
+      )
+      expect(live).toMatchObject({
+        status: 'quoting',
+        quote: { id: 'q2', price: 0.312 },
+      })
+
+      const greedy = await serve(
+        call('POST', '/predictions/p2/cash-out', {
+          body: { cashOutId: q.cashOutId, quoteId: 'q2', minProceeds: 6.5 },
+        }),
+      )
+      expect(greedy.status).toBe(409)
+      expect((await errorOf(greedy)).code).toBe('price_moved')
+      expect(state.puts).toHaveLength(0)
+
+      state.after = [
+        { id: 'q2', status: 'executed', rfq_creator_order_id: 'ord-9' },
+      ]
+      state.fills = [
+        {
+          order_id: 'ord-9',
+          count_fp: '20.00',
+          yes_price_dollars: '0.3120',
+          fee_cost: '0.31',
+        },
+      ]
+      const sold = await serve(
+        call('POST', '/predictions/p2/cash-out', {
+          body: {
+            cashOutId: q.cashOutId,
+            quoteId: 'q2',
+            minProceeds: 20 * live.quote!.price,
+          },
+        }),
+      )
+      expect(sold.status).toBe(200)
+      expect(cashOutViewSchema.parse(await sold.json())).toMatchObject({
+        status: 'filled',
+        filledCount: 20,
+      })
+      expect(state.puts).toHaveLength(1)
+    })
+
+    it('lets a Combo’s quotes run out after 5 minutes', async () => {
+      const q = cashOutQuoteSchema.parse(
+        await (
+          await serve(
+            call('POST', '/predictions/p2/cash-out/quote', { body: {} }),
+          )
+        ).json(),
+      )
+      state.quotes = [{ id: 'q2', yes_bid_dollars: '0.312', status: 'open' }]
+      sqlite.run(
+        `UPDATE cash_outs SET created_at = '${new Date(Date.now() - 6 * 60_000).toISOString()}'`,
+      )
+      const res = await serve(
+        call('POST', '/predictions/p2/cash-out', {
+          body: { cashOutId: q.cashOutId, quoteId: 'q2', minProceeds: 6.24 },
+        }),
+      )
+      expect(res.status).toBe(409)
+      expect((await errorOf(res)).code).toBe('quote_expired')
+      expect(state.puts).toHaveLength(0)
+      const [row] = sqlite.query('SELECT status FROM cash_outs').all()
+      expect(row!.status).toBe('expired')
+    })
+
+    it('closes a Combo’s request when the app leaves', async () => {
+      const q = cashOutQuoteSchema.parse(
+        await (
+          await serve(
+            call('POST', '/predictions/p2/cash-out/quote', { body: {} }),
+          )
+        ).json(),
+      )
+      const res = await serve(call('POST', `/cash-outs/${q.cashOutId}/cancel`))
+      expect(cashOutViewSchema.parse(await res.json()).status).toBe('expired')
+    })
+
+    it('sells the same as the web’s Cash out', async () => {
+      const web = await asWeb(
+        (await provider('cashOut')).cashOutSingle_createServerFn_handler,
+        { predictionId: 'p1', id: uuid(), count: 10, limitCents: 59 },
+      )
+      expect(web.error).toBeUndefined()
+      const q = await quoteSingle(10)
+      const native = cashOutViewSchema.parse(
+        await (
+          await serve(
+            call('POST', '/predictions/p1/cash-out', {
+              body: {
+                cashOutId: q.cashOutId,
+                quoteId: q.quote!.quoteId,
+                minProceeds: q.quote!.minProceeds,
+              },
+            }),
+          )
+        ).json(),
+      )
+      const { id: _w, ...webSale } = cashOutViewSchema.parse(web.result)
+      const { id: _n, ...nativeSale } = native
+      expect(nativeSale).toEqual(webSale)
+      expect(state.placed.map((p) => p.o)).toEqual([
+        state.placed[0]!.o,
+        state.placed[0]!.o,
+      ])
+      const devices = sqlite
+        .query('SELECT device_name FROM cash_outs ORDER BY created_at')
+        .all()
+        .map((r) => r.device_name)
+      expect(devices.sort()).toEqual([null, 'Studio Mac'].sort())
+    })
+  })
+
+  describe('trades', () => {
+    beforeEach(() => allow({ trade: true }))
+
+    it('approves an Agent’s proposal, as the Agents page does, recording the Mac', async () => {
+      const now = Date.now()
+      sqlite.run(
+        `INSERT INTO trade_proposals (id,viewer_id,token_id,agent_name,market_ticker,market_title,side,action,count,limit_cents,max_cost_dollars,status,created_at,expires_at) VALUES ('tp1','u1','${agent.id}','Grok','${SINGLE}','Chiefs to win','yes','buy',10,60,6.5,'pending','${new Date(now).toISOString()}','${new Date(now + 600_000).toISOString()}'), ('tp2','u1','${agent.id}','Grok','${SINGLE}','Chiefs to win','yes','buy',10,60,6.5,'pending','${new Date(now).toISOString()}','${new Date(now + 600_000).toISOString()}')`,
+      )
+      const listed = tradingSchema.parse(
+        await (await serve(call('GET', '/trades'))).json(),
+      )
+      expect(listed.trades.map((t) => t.status)).toEqual(['pending', 'pending'])
+
+      const approved = tradeDecisionSchema.parse(
+        await (await serve(call('POST', '/trades/tp1/approve'))).json(),
+      )
+      expect(approved).toMatchObject({
+        status: 'filled',
+        deviceName: 'Studio Mac',
+        deviceTokenId: device.id,
+      })
+      expect(state.placed).toHaveLength(1)
+
+      const rejected = tradeDecisionSchema.parse(
+        await (await serve(call('POST', '/trades/tp2/reject'))).json(),
+      )
+      expect(rejected).toMatchObject({
+        status: 'rejected',
+        deviceName: 'Studio Mac',
+      })
+      // Not waiting any more: nothing to reject.
+      expect(
+        await (await serve(call('POST', '/trades/tp2/reject'))).json(),
+      ).toBeNull()
+    })
+  })
+
+  describe('roster moves', () => {
+    beforeEach(() => allow({ roster: true }))
+
+    const move = (moveId = uuid()) => ({
+      moveId,
+      kind: 'add' as const,
+      add: { espnId: 11, name: 'Keegan Murray' },
+      dropId: 22,
+      bid: null,
+    })
+
+    it('offers the move sheet, then makes a move once, recording the Mac', async () => {
+      const options = moveOptionsSchema.parse(
+        await (await serve(call('GET', `/fantasy/${LEAGUE_ID}/moves`))).json(),
+      )
+      expect(options).toMatchObject({ enabled: true, budget: null, moves: [] })
+
+      const key = uuid()
+      const body = move()
+      const res = await serve(
+        call('POST', `/fantasy/${LEAGUE_ID}/moves`, { key, body }),
+      )
+      expect(res.status).toBe(200)
+      expect(fantasyMoveSchema.parse(await res.json())).toMatchObject({
+        id: body.moveId,
+        status: 'done',
+        drop: { espnId: 22, name: 'Jordan Clarkson' },
+      })
+      await serve(call('POST', `/fantasy/${LEAGUE_ID}/moves`, { key, body }))
+      // A fresh key with the same move id: the move's own guard.
+      await serve(call('POST', `/fantasy/${LEAGUE_ID}/moves`, { body }))
+      expect(state.espnPosts).toHaveLength(1)
+      const [row] = sqlite
+        .query('SELECT device_token_id, device_name FROM fantasy_moves')
+        .all()
+      expect(row).toEqual({
+        device_token_id: device.id,
+        device_name: 'Studio Mac',
+      })
+    })
+
+    it('says why a move can’t be made, as the web does', async () => {
+      const bad = await serve(
+        call('POST', `/fantasy/${LEAGUE_ID}/moves`, {
+          body: { ...move(), add: { espnId: 33, name: 'Taken' } },
+        }),
+      )
+      expect(bad.status).toBe(400)
+      const missing = await serve(
+        call('POST', '/fantasy/u2~basketball~7/moves', { body: move() }),
+      )
+      expect(missing.status).toBe(404)
+      const invalid = await serve(
+        call('POST', `/fantasy/${LEAGUE_ID}/moves`, {
+          body: { ...move(), moveId: 'nope' },
+        }),
+      )
+      expect(invalid.status).toBe(400)
+      expect((await errorOf(invalid)).message).toMatch(/^moveId: /)
+      expect(state.espnPosts).toHaveLength(0)
+    })
+
+    it('makes the same move as the web’s league page', async () => {
+      const web = await asWeb(
+        (await provider('fantasy')).makeMove_createServerFn_handler,
+        { leagueId: LEAGUE_ID, ...move() },
+      )
+      expect(web.error).toBeUndefined()
+      state.league = structuredClone(LEAGUE)
+      const native = fantasyMoveSchema.parse(
+        await (
+          await serve(
+            call('POST', `/fantasy/${LEAGUE_ID}/moves`, {
+              body: { ...move(), dropId: 23 },
+            }),
+          )
+        ).json(),
+      )
+      const strip = ({
+        id: _i,
+        createdAt: _c,
+        updatedAt: _u,
+        drop: _d,
+        ...m
+      }: ReturnType<typeof fantasyMoveSchema.parse>) => m
+      expect(strip(native)).toEqual(strip(fantasyMoveSchema.parse(web.result)))
+      expect(state.espnPosts).toHaveLength(2)
+    })
+  })
+
+  describe('account', () => {
+    it('follows, reacts, marks read and orders Leagues as the web does', async () => {
+      const viewer = await provider('viewer')
+      const follow = { kind: 'league', target: 'nhl', following: true }
+      const web = await asWeb(viewer.setFollow_createServerFn_handler, follow)
+      const native = await serve(call('POST', '/follows', { body: follow }))
+      expect(followsSchema.parse(await native.json())).toEqual(web.result)
+
+      const college = await serve(
+        call('POST', '/follows', {
+          body: { kind: 'league', target: 'cfb', following: true },
+        }),
+      )
+      expect(college.status).toBe(400)
+      expect((await errorOf(college)).message).toMatch(/^College/)
+
+      const order = { order: ['nhl', 'nfl', 'bogus'], hidden: ['mlb'] }
+      const webOrder = await asWeb(
+        viewer.setLeagueSettings_createServerFn_handler,
+        order,
+      )
+      const nativeOrder = leagueSettingsSchema.parse(
+        await (
+          await serve(call('POST', '/league-order', { body: order }))
+        ).json(),
+      )
+      expect(nativeOrder).toEqual(webOrder.result)
+      expect(nativeOrder.hidden).toEqual(['mlb'])
+      expect(nativeOrder.order).not.toContain('bogus')
+
+      const react = await serve(
+        call('POST', '/reactions', { body: { itemId: 'it_1', emoji: '🔥' } }),
+      )
+      expect(react.status).toBe(204)
+      expect(sqlite.query('SELECT emoji FROM reactions').all()).toEqual([
+        { emoji: '🔥' },
+      ])
+      const clear = await serve(
+        call('POST', '/reactions', { body: { itemId: 'it_1', emoji: null } }),
+      )
+      expect(clear.status).toBe(204)
+      expect(sqlite.query('SELECT * FROM reactions').all()).toHaveLength(0)
+      const nope = await serve(
+        call('POST', '/reactions', { body: { itemId: 'it_x', emoji: '🔥' } }),
+      )
+      expect(nope.status).toBe(404)
+
+      const read = await serve(
+        call('POST', '/read-marker', {
+          body: { readAt: '2026-10-17T18:00:00Z' },
+        }),
+      )
+      expect(read.status).toBe(204)
+      expect(sqlite.query('SELECT read_at FROM read_markers').all()).toEqual([
+        { read_at: '2026-10-17T18:00:00Z' },
+      ])
+      // Never back.
+      await serve(
+        call('POST', '/read-marker', {
+          body: { readAt: '2026-10-17T17:00:00Z' },
+        }),
+      )
+      expect(sqlite.query('SELECT read_at FROM read_markers').all()).toEqual([
+        { read_at: '2026-10-17T18:00:00Z' },
+      ])
+    })
+
+    it('refuses a body that isn’t JSON, or a GET', async () => {
+      const res = await serveApiV1(
+        new Request(`${BASE}/api/v1/follows`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${device.token}`,
+            'idempotency-key': uuid(),
+          },
+          body: '{nope',
+        }),
+        env,
+      )
+      expect(res.status).toBe(400)
+      const asGet = await serve(call('GET', '/follows'))
+      expect(asGet.status).toBe(405)
+      expect(asGet.headers.get('allow')).toBe('POST')
+    })
+  })
+})

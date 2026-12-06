@@ -9,12 +9,27 @@ import { z } from 'zod'
 import { API_SCHEMAS } from './schemas'
 import { gamesInput, timelineInput } from '@/lib/timeline/read'
 import { gameDetailInput } from '@/lib/games/read'
+import {
+  followInput,
+  leagueSettingsInput,
+  readMarkerInput,
+} from '@/lib/viewer/actions'
+import { reactionInput } from '@/lib/reactions/actions'
+import { cashOutInput, cashOutQuoteInput } from '@/lib/kalshi/cashOutQuote'
+import { moveInput } from '@/lib/fantasy/rosterMoves'
 
 /** The handlers' own input schemas, as the routes parse them. */
 const API_INPUTS = {
   'timeline.input': timelineInput,
   'games.input': gamesInput,
   'game-detail.input': gameDetailInput,
+  'follow.input': followInput,
+  'reaction.input': reactionInput,
+  'read-marker.input': readMarkerInput,
+  'league-order.input': leagueSettingsInput,
+  'cash-out-quote.input': cashOutQuoteInput,
+  'cash-out.input': cashOutInput,
+  'roster-move.input': moveInput,
 } as const
 
 /** File name (without `.json`) → its contents. */

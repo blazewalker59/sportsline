@@ -1,0 +1,96 @@
+{
+  "title": "cash-out-quote.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/CashOutQuote",
+  "$defs": {
+    "CashOutQuote": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "single",
+            "combo"
+          ]
+        },
+        "cashOutId": {
+          "type": "string"
+        },
+        "predictionId": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no"
+          ]
+        },
+        "count": {
+          "type": "number"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "quoteId": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "number"
+                },
+                "limitPrice": {
+                  "type": "number"
+                },
+                "gross": {
+                  "type": "number"
+                },
+                "fees": {
+                  "type": "number"
+                },
+                "net": {
+                  "type": "number"
+                },
+                "minProceeds": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "quoteId",
+                "price",
+                "limitPrice",
+                "gross",
+                "fees",
+                "net",
+                "minProceeds"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "cashOutId",
+        "predictionId",
+        "side",
+        "count",
+        "quote",
+        "expiresAt",
+        "error"
+      ]
+    }
+  }
+}
