@@ -345,5 +345,50 @@ describe.skipIf(!isBun)('/native/connect', () => {
         )
       expect(active).toHaveLength(connect.MAX_DEVICES)
     })
+
+    it('at the cap, signs out the least recently used app, never the new one', async () => {
+      const { apiTokens } = await import('@/lib/db/schema')
+      const { and, eq, isNull } = await import('drizzle-orm')
+      const db = auth.db as AppDb
+      const live = () =>
+        db
+          .select()
+          .from(apiTokens)
+          .where(
+            and(
+              eq(apiTokens.viewerId, 'u1'),
+              eq(apiTokens.kind, 'device'),
+              isNull(apiTokens.revokedAt),
+            ),
+          )
+      // Fill to the cap, every existing app used recently; one the longest ago.
+      while ((await live()).length < connect.MAX_DEVICES)
+        expect((await (await signIn()).complete()).status).toBe(302)
+      const existing = await live()
+      const stalest = existing[3]!.id
+      for (const [i, row] of existing.entries()) {
+        await db
+          .update(apiTokens)
+          .set({
+            lastUsedAt: new Date(
+              Date.now() - (row.id === stalest ? 86_400_000 : 60_000 + i),
+            ).toISOString(),
+          })
+          .where(eq(apiTokens.id, row.id))
+      }
+
+      const res = await (await signIn()).complete()
+      expect(res.status).toBe(302)
+      const token = new URL(res.headers.get('location')!).searchParams.get(
+        'token',
+      )
+      const after = await live()
+      expect(after).toHaveLength(connect.MAX_DEVICES)
+      expect(after.map((r) => r.id)).not.toContain(stalest)
+      // The new one (last_used_at NULL) is still signed in.
+      const fresh = after.find((r) => r.lastUsedAt === null)
+      expect(fresh).toBeDefined()
+      expect(token?.startsWith(fresh!.prefix)).toBe(true)
+    })
   })
 })
