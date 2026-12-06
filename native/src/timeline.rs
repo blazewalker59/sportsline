@@ -1,13 +1,16 @@
 //! Client-side Timeline state: the HTTP backlog plus what `/live` delivered since, merged by id
 //! (a port of src/lib/timeline/merge.ts); how the Viewer is looking at it (`View`); and the pure
-//! rules over both: Highlights, Catch-up (src/lib/timeline/catchup.ts), narrowing to a
-//! Prediction or Matchup and the board's Games (src/components/timeline/timelineScope.ts), and
-//! the Sports Days the picker offers.
+//! rules over both: Highlights, Catch-up (src/lib/timeline/catchup.ts), the board's Games and
+//! order (src/components/timeline/timelineScope.ts, src/lib/timeline/stakes.ts `boardOrder`), and
+//! the Sports Days the picker offers. What a narrowing covers and what each play and Game has
+//! riding on it are the server's (`scope=prediction:`/`matchup:`, `stakes`).
 
 use std::collections::{HashMap, HashSet};
 
-use crate::api::accounts::{FantasyLeague, Prediction};
-use crate::api::{GameSummary, ItemKind, ItemStatus, MeFollow, Significance, TimelineEvent, TimelineItem};
+use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, MeFollow, Significance, TimelineEvent, TimelineItem, ViewerFollow};
+
+/// Items asked for at once (`/timeline/stakes` takes up to 100).
+const STAKES_BATCH: usize = 100;
 
 #[derive(Default)]
 pub struct Timeline {
@@ -18,6 +21,8 @@ pub struct Timeline {
     pub next_before: Option<String>,
     /// Ids that arrived over `/live` (not the backlog), for a "new" marker.
     pub live_ids: Vec<String>,
+    /// Ids whose Stakes were asked for (`/timeline/stakes`), so each is asked once.
+    pub stakes_asked: HashSet<String>,
 }
 
 impl Timeline {
@@ -64,9 +69,15 @@ impl Timeline {
                     let mut item = *item;
                     match self.items.get(&item.id) {
                         None => self.live_ids.push(item.id.clone()),
-                        // Upserts carry no Reactions: keep the page's.
-                        Some(had) if item.reactions.is_none() => item.reactions.clone_from(&had.reactions),
-                        Some(_) => {}
+                        Some(had) => {
+                            // `/live` upserts carry no Reactions or Stakes: keep the page's.
+                            if item.reactions.is_none() {
+                                item.reactions.clone_from(&had.reactions);
+                            }
+                            if item.stakes.is_none() {
+                                item.stakes.clone_from(&had.stakes);
+                            }
+                        }
                     }
                     self.items.insert(item.id.clone(), item);
                     changed = true;
@@ -76,9 +87,53 @@ impl Timeline {
                     if game.sports_day != self.sports_day {
                         continue;
                     }
-                    self.games.insert(game.id.clone(), *game);
+                    let mut game = *game;
+                    // A `/live` frame carries no Viewer's Stakes: keep the ones read.
+                    if game.stakes.is_none()
+                        && let Some(had) = self.games.get(&game.id)
+                    {
+                        game.stakes.clone_from(&had.stakes);
+                    }
+                    self.games.insert(game.id.clone(), game);
                     changed = true;
                 }
+            }
+        }
+        changed
+    }
+
+    /// Items held without the Viewer's Stakes that could have some (a `/live` upsert naming a
+    /// Player), not asked for yet: what to ask `/timeline/stakes` for.
+    pub fn untagged(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .items
+            .values()
+            .filter(|i| i.stakes.is_none() && i.kind != ItemKind::Milestone && !i.players.is_empty())
+            .filter(|i| !self.stakes_asked.contains(&i.id))
+            .map(|i| i.id.clone())
+            .collect();
+        ids.sort();
+        ids.truncate(STAKES_BATCH);
+        ids
+    }
+
+    /// The untagged items to ask for now, each marked asked (a failed answer leaves them
+    /// untagged, as read).
+    pub fn to_tag(&mut self) -> Vec<String> {
+        let ids = self.untagged();
+        self.stakes_asked.extend(ids.iter().cloned());
+        ids
+    }
+
+    /// Put the server's answer in (an item it didn't find is left untagged: it reads as nothing).
+    pub fn with_stakes(&mut self, answer: crate::api::TimelineStakes) -> bool {
+        let mut changed = false;
+        for a in answer.items {
+            if let Some(it) = self.items.get_mut(&a.id)
+                && it.stakes.is_none()
+            {
+                it.stakes = Some(a.stakes);
+                changed = true;
             }
         }
         changed
@@ -170,76 +225,66 @@ pub fn is_highlight(it: &TimelineItem) -> bool {
     it.kind != ItemKind::Play || it.significance != Some(Significance::Routine)
 }
 
-/// What one Prediction covers: the Players its Legs are about, and the Games of the others.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cover {
-    pub players: HashSet<String>,
-    pub games: HashSet<String>,
-    /// The Games of the Player Legs: on the board, though only their Players' plays show.
-    pub player_games: HashSet<String>,
+/// What the Viewer has riding on a Game, as the server said (none until it has).
+pub fn game_stakes(g: &GameSummary) -> &[GameStake] {
+    g.stakes.as_deref().unwrap_or_default()
 }
 
-impl Cover {
-    pub fn prediction(p: &Prediction) -> Self {
-        let mut c = Cover::default();
-        for leg in &p.legs {
-            match (&leg.player_id, &leg.game) {
-                (Some(pl), g) => {
-                    c.players.insert(pl.clone());
-                    if let Some(g) = g {
-                        c.player_games.insert(g.id.clone());
-                    }
-                }
-                (None, Some(g)) => {
-                    c.games.insert(g.id.clone());
-                }
-                (None, None) => {}
-            }
+/// A Game on now (live, or held up mid-game).
+pub fn is_live(g: &GameSummary) -> bool {
+    g.status == "live" || g.status == "delayed"
+}
+
+/// The board's order (src/lib/timeline/stakes.ts `boardOrder`): live Games first, then those
+/// still to come by start, then the finished; within each, Games carrying a stake first
+/// (otherwise as given).
+pub fn board_order<'a>(games: &[&'a GameSummary], staked: impl Fn(&GameSummary) -> bool) -> Vec<&'a GameSummary> {
+    let rank = |g: &GameSummary| {
+        if is_live(g) {
+            0
+        } else if g.status == "final" {
+            2
+        } else {
+            1
         }
-        c
-    }
+    };
+    let mut v: Vec<(usize, &GameSummary)> = games.iter().copied().enumerate().collect();
+    v.sort_by(|(ia, a), (ib, b)| {
+        rank(a)
+            .cmp(&rank(b))
+            .then(staked(b).cmp(&staked(a)))
+            .then(if rank(a) == 1 { a.starts_at.cmp(&b.starts_at) } else { std::cmp::Ordering::Equal })
+            .then(ia.cmp(ib))
+    });
+    v.into_iter().map(|(_, g)| g).collect()
+}
 
-    /// Either side's Starters (unmatched Starters can't be followed by play).
-    pub fn matchup(l: &FantasyLeague) -> Self {
-        let mut c = Cover::default();
-        if let Some(m) = &l.matchup {
-            let opp = m.opponent.as_ref().map(|o| o.lineup.as_slice()).unwrap_or_default();
-            for p in m.mine.lineup.iter().chain(opp).filter(|p| p.starter) {
-                if let Some(id) = &p.player_id {
-                    c.players.insert(id.clone());
-                }
-            }
-        }
-        c
-    }
-
-    pub fn covers(&self, it: &TimelineItem) -> bool {
-        self.games.contains(&it.game_id) || it.players.iter().any(|p| self.players.contains(&p.id))
-    }
-
-    /// The Games it reaches, of those the plays came from.
-    pub fn covers_game(&self, g: &GameSummary, items: &HashMap<String, TimelineItem>) -> bool {
-        self.games.contains(&g.id) || self.player_games.contains(&g.id) || items.values().any(|it| it.game_id == g.id && self.covers(it))
-    }
+/// Is this Game one the Viewer's Follows cover (a League, or either Team)?
+pub fn follows_game(game: &GameSummary, follows: &[MeFollow]) -> bool {
+    follows.iter().any(|f| match &f.follow {
+        ViewerFollow::League { league } => *league == game.league,
+        ViewerFollow::Team { team_id } => *team_id == game.away_team.id || *team_id == game.home_team.id,
+        ViewerFollow::Player { .. } => false,
+    })
 }
 
 /// Does a Game belong on the board for `scope`? (timelineScope.ts `inScope`.) `row` is the
-/// League row's Leagues; `prediction_games` the open Predictions' Games.
+/// League row's Leagues. Under Predictions, the Games an open Prediction's Leg is on (the
+/// server's `prediction` mark).
 pub fn in_scope(
     g: &GameSummary,
     scope: &str,
     row: &[crate::api::League],
     follows: &[MeFollow],
     items: &HashMap<String, TimelineItem>,
-    prediction_games: &HashSet<String>,
 ) -> bool {
     let has_items = || items.values().any(|i| i.game_id == g.id);
     match scope {
         "all" => row.contains(&g.league),
-        "predictions" => prediction_games.contains(&g.id),
+        "predictions" => game_stakes(g).contains(&GameStake::Prediction),
         "fantasy" => has_items(),
         // Player Follows can't be judged from the Game alone: any Game with plays here.
-        "following" => crate::stakes::follows_game(g, follows) || has_items(),
+        "following" => follows_game(g, follows) || has_items(),
         _ => match scope.split_once(':') {
             Some(("league", l)) => g.league.slug() == l,
             Some(("game", id)) => g.id == id,
@@ -367,37 +412,62 @@ mod tests {
     }
 
     #[test]
-    fn a_prediction_covers_its_players_and_its_other_legs_games() {
-        let (preds, _) = demo::predictions().expect("demo");
-        let combo = preds.predictions.iter().find(|p| p.legs.len() > 1).expect("a Combo");
-        let c = Cover::prediction(combo);
-        assert!(c.games.contains("gm_kc_buf") && c.players.is_empty());
-        let items = demo::items();
-        assert!(items.iter().filter(|i| c.covers(i)).all(|i| c.games.contains(&i.game_id)));
-        let single = preds.predictions.iter().find(|p| p.legs.iter().any(|l| l.player_id.is_some())).expect("a Player Leg");
-        let c = Cover::prediction(single);
-        let hits: Vec<_> = items.iter().filter(|i| c.covers(i)).collect();
-        assert!(!hits.is_empty() && hits.iter().all(|i| i.players.iter().any(|p| p.id == "pl_matthews")), "only plays naming the Player");
-    }
-
-    #[test]
-    fn a_matchup_covers_both_sides_starters() {
-        let f = demo::fantasy().expect("demo");
-        let c = Cover::matchup(&f.leagues[0]);
-        assert!(c.players.contains("pl_hurts") && c.players.contains("pl_mahomes"));
-        assert!(!c.players.contains("pl_allen"), "the bench isn't covered");
-    }
-
-    #[test]
     fn the_board_shows_the_scopes_games() {
         let games = demo::games();
         let items: HashMap<String, TimelineItem> = demo::items().into_iter().map(|i| (i.id.clone(), i)).collect();
-        let none = HashSet::new();
-        let nfl = |scope: &str| games.iter().filter(|g| in_scope(g, scope, &[crate::api::League::Nfl], &[], &items, &none)).count();
+        let nfl = |scope: &str| games.iter().filter(|g| in_scope(g, scope, &[crate::api::League::Nfl], &[], &items)).count();
         assert_eq!(nfl("all"), 2, "All: the League row's Leagues");
         assert_eq!(nfl("league:nhl"), 2);
         assert_eq!(nfl("game:gm_kc_buf"), 1);
-        assert_eq!(nfl("predictions"), 0, "no open Prediction's Games given");
+        assert_eq!(nfl("predictions"), 5, "the Games the server marked with a Prediction");
+        let unmarked: Vec<GameSummary> = games
+            .iter()
+            .cloned()
+            .map(|mut g| {
+                g.stakes = None;
+                g
+            })
+            .collect();
+        assert_eq!(unmarked.iter().filter(|g| in_scope(g, "predictions", &[], &[], &items)).count(), 0, "none read yet");
+    }
+
+    #[test]
+    fn staked_games_lead_the_board_within_each_status() {
+        let games = demo::games();
+        let refs: Vec<&GameSummary> = games.iter().collect();
+        let order = board_order(&refs, |g| !game_stakes(g).is_empty());
+        let first_plain = order.iter().position(|g| game_stakes(g).is_empty()).unwrap_or(order.len());
+        assert!(first_plain > 0 && order[first_plain..].iter().all(|g| game_stakes(g).is_empty()), "all live: staked first");
+    }
+
+    #[test]
+    fn live_frames_keep_the_stakes_the_server_read() {
+        let mut t = Timeline::new(demo::SPORTS_DAY);
+        let mut item = demo::items().into_iter().find(|i| !i.players.is_empty()).expect("a play naming a Player");
+        let stakes = Some(Some(crate::api::ItemStakes { affects_me: true, fantasy: None, legs: vec![] }));
+        item.stakes = stakes.clone();
+        t.with_items([item.clone()]);
+        let game = demo::games().into_iter().find(|g| g.id == "gm_kc_buf").expect("demo Game");
+        t.with_games([game.clone()]);
+        let mut revised = item.clone();
+        revised.stakes = None;
+        let mut frame = game.clone();
+        frame.stakes = None;
+        let mut fresh = demo::live_pool(2);
+        fresh.sports_day = demo::SPORTS_DAY.into();
+        t.apply(vec![
+            TimelineEvent::Upsert { item: Box::new(revised) },
+            TimelineEvent::Game { game: Box::new(frame) },
+            TimelineEvent::Upsert { item: Box::new(fresh.clone()) },
+        ]);
+        assert_eq!(t.items[&item.id].stakes, stakes, "a revision keeps its Stakes");
+        assert_eq!(t.games["gm_kc_buf"].stakes, game.stakes, "a Game frame keeps its marks");
+        assert_eq!(t.untagged(), vec![fresh.id.clone()], "only the new play naming a Player is asked for");
+        let answer =
+            crate::api::TimelineStakes { has_stakes: true, items: vec![crate::api::ItemStakesOf { id: fresh.id.clone(), stakes: None }] };
+        assert!(t.with_stakes(answer));
+        assert_eq!(t.items[&fresh.id].stakes, Some(None), "nothing riding on it, and not asked again");
+        assert!(t.untagged().is_empty());
     }
 
     #[test]

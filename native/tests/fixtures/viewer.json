@@ -1,0 +1,94 @@
+{
+  "viewer": {
+    "id": "u_local",
+    "name": "Local Viewer",
+    "image": null,
+    "email": "local@example.com"
+  },
+  "follows": [
+    {
+      "follow": {
+        "kind": "league",
+        "league": "nfl"
+      },
+      "label": "NFL",
+      "detail": null,
+      "league": "nfl",
+      "logoUrl": null
+    }
+  ],
+  "readAt": null,
+  "leagues": {
+    "order": [
+      "mlb",
+      "nba",
+      "nfl",
+      "cfb",
+      "cbb",
+      "nhl"
+    ],
+    "hidden": []
+  },
+  "priceDisplay": "cents",
+  "scopes": {
+    "default": "following",
+    "tabs": [
+      {
+        "tab": "following",
+        "scope": "following",
+        "label": "Following",
+        "setup": null
+      },
+      {
+        "tab": "all",
+        "scope": "all",
+        "label": "All",
+        "setup": null
+      },
+      {
+        "tab": "predictions",
+        "scope": "predictions",
+        "label": "Predictions",
+        "setup": "predictions"
+      },
+      {
+        "tab": "fantasy",
+        "scope": "fantasy",
+        "label": "Fantasy",
+        "setup": "fantasy"
+      }
+    ],
+    "leagues": [
+      {
+        "scope": "league:mlb",
+        "league": "mlb",
+        "label": "MLB"
+      },
+      {
+        "scope": "league:nba",
+        "league": "nba",
+        "label": "NBA"
+      },
+      {
+        "scope": "league:nfl",
+        "league": "nfl",
+        "label": "NFL"
+      },
+      {
+        "scope": "league:cfb",
+        "league": "cfb",
+        "label": "CFB"
+      },
+      {
+        "scope": "league:cbb",
+        "league": "cbb",
+        "label": "CBB"
+      },
+      {
+        "scope": "league:nhl",
+        "league": "nhl",
+        "label": "NHL"
+      }
+    ]
+  }
+}

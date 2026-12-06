@@ -12,11 +12,13 @@ import { and, eq, gt, min } from 'drizzle-orm'
 import { z } from 'zod'
 import { SPORTS_DAY, readGameSummaries, readItems } from './read'
 import { resolveScope } from './scopes'
+import { readStakeIndex, viewerFollowsOf, withGameStakes } from './stakesRead'
+import { itemStakes } from './stakes'
 import type { timelineChangesSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
-import type { Follow, TimelineFilter } from '@/lib/model/timeline'
+import type { TimelineFilter } from '@/lib/model/timeline'
 import { timelineChanges } from '@/lib/db/schema'
-import { coversEvent, followsFromParam } from '@/lib/model/timeline'
+import { coversEvent } from '@/lib/model/timeline'
 import { parseTimelineScope } from '@/lib/model/scope'
 
 export type TimelineChanges = z.output<typeof timelineChangesSchema>
@@ -30,21 +32,16 @@ export const timelineChangesInput = z
   .object({
     /** The highest cursor the client has: a page's, or a `/live` event's. */
     since: z.coerce.number().int().min(0),
-    /** As on `/timeline`; with neither, every change (as the web's socket). */
+    /** As on `/timeline`; without, every change (as the web's socket). */
     scope: z
       .string()
       .max(220)
       .refine((s) => parseTimelineScope(s) !== undefined, 'Unknown scope')
       .optional(),
-    follows: z.string().max(20_000).optional(),
     includeRoutine: z.boolean().optional(),
     /** Only this Sports Day's items and Games. */
     sportsDay: SPORTS_DAY.optional(),
     limit: z.coerce.number().int().min(1).max(MAX_PAGE).default(PAGE),
-  })
-  .refine((d) => d.scope === undefined || d.follows === undefined, {
-    path: ['follows'],
-    message: 'Send scope or follows, not both',
   })
   .meta({ id: 'TimelineChangesInput' })
 
@@ -100,8 +97,23 @@ export async function readTimelineChanges(
       kept.flatMap((r) => (r.kind === 'game' ? [r.targetId] : [])),
     ),
   ])
-  const itemBy = new Map(items.map((i) => [i.id, i]))
-  const gameBy = new Map(games.map((g) => [g.id, g]))
+  // Each as this Viewer sees it: with its Stakes (none to read: none).
+  const [index, viewerFollows] =
+    items.length + games.length > 0
+      ? await Promise.all([
+          readStakeIndex({ db, viewer }),
+          games.length > 0 ? viewerFollowsOf({ db, viewer }) : [],
+        ])
+      : [null, []]
+  const itemBy = new Map(
+    items.map((i) => [i.id, { ...i, stakes: index && itemStakes(i, index) }]),
+  )
+  const gameBy = new Map(
+    (index ? withGameStakes(games, index, viewerFollows) : games).map((g) => [
+      g.id,
+      g,
+    ]),
+  )
   const changes = kept.flatMap((r): Array<Change> => {
     if (r.kind === 'remove')
       return [{ type: 'remove', seq: r.seq, id: r.targetId, gameId: r.gameId }]
@@ -129,9 +141,7 @@ async function changesFilter(
   data: z.output<typeof timelineChangesInput>,
 ): Promise<TimelineFilter | null> {
   const scope = data.scope ? parseTimelineScope(data.scope) : undefined
-  let follows: ReadonlyArray<Follow>
-  if (scope) follows = (await resolveScope(reader, scope)).follows
-  else if (data.follows !== undefined) follows = followsFromParam(data.follows)
-  else return null
+  if (!scope) return null
+  const { follows } = await resolveScope(reader, scope)
   return { follows: [...follows], includeRoutine: data.includeRoutine }
 }

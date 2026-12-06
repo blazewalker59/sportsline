@@ -298,7 +298,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
     it('pages a Timeline', async () => {
       const res = await serveApiV1(
         get(
-          `/api/v1/timeline?sportsDay=${DAY}&follows=team:tm_b&includeRoutine=true`,
+          `/api/v1/timeline?sportsDay=${DAY}&scope=following&includeRoutine=true`,
           bearer(),
         ),
         env,
@@ -312,7 +312,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
         await (
           await serveApiV1(
             get(
-              `/api/v1/timeline?sportsDay=${DAY}&follows=team:tm_b&includeRoutine=1&before=${encodeURIComponent(`${DAY}T18:05:00Z`)}`,
+              `/api/v1/timeline?sportsDay=${DAY}&scope=following&includeRoutine=1&before=${encodeURIComponent(`${DAY}T18:05:00Z`)}`,
               bearer(),
             ),
             env,
@@ -324,10 +324,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       const highlights = timelinePageSchema.parse(
         await (
           await serveApiV1(
-            get(
-              `/api/v1/timeline?sportsDay=${DAY}&follows=league:nfl`,
-              bearer(),
-            ),
+            get(`/api/v1/timeline?sportsDay=${DAY}&scope=league:nfl`, bearer()),
             env,
           )
         ).json(),
@@ -342,14 +339,14 @@ describe.skipIf(!isBun)('/api/v1', () => {
       )) as Record<string, ServerFn>
       const web = await asWeb(provider.getTimeline_createServerFn_handler, {
         sportsDay: DAY,
-        follows: 'team:tm_b',
+        scope: 'following',
         includeRoutine: true,
       })
       expect(web.error).toBeUndefined()
       expect(timelinePageSchema.parse(web.result).items).toHaveLength(2)
       const native = await serveApiV1(
         get(
-          `/api/v1/timeline?sportsDay=${DAY}&follows=team:tm_b&includeRoutine=true`,
+          `/api/v1/timeline?sportsDay=${DAY}&scope=following&includeRoutine=true`,
           bearer(),
         ),
         env,
@@ -693,7 +690,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       )
       await expectError(
         await serveApiV1(
-          get('/api/v1/timeline?follows=&sportsDay=yesterday', bearer()),
+          get('/api/v1/timeline?scope=all&sportsDay=yesterday', bearer()),
           env,
         ),
         400,
@@ -701,7 +698,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       )
       await expectError(
         await serveApiV1(
-          get('/api/v1/timeline?follows=&includeRoutine=maybe', bearer()),
+          get('/api/v1/timeline?scope=all&includeRoutine=maybe', bearer()),
           env,
         ),
         400,

@@ -30,7 +30,8 @@ import {
   timelineSourceKey,
 } from './queries'
 import { useHubSocket } from './useHubSocket'
-import { getTimelineChanges } from './server'
+import { getTimelineChanges, getTimelineStakes } from './server'
+import { applyStakes, untagged } from './liveStakes'
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
 import type { TimelineSource } from './queries'
 import type { TimelinePage } from './server'
@@ -52,11 +53,10 @@ type Pages = InfiniteData<TimelinePage, string | null>
 
 /**
  * The Follows a cached Timeline was read with: what the server says it
- * read (a Scope's, resolved there), else its key's own Follows param.
+ * read (a Scope's, resolved there); nothing before its first page.
  */
-function pagesFollows(key: ReadonlyArray<unknown>, pages: Pages | undefined) {
-  const read = pages?.pages[0]?.follows
-  return followsFromParam(read ?? String(key[2]))
+function pagesFollows(pages: Pages | undefined) {
+  return followsFromParam(pages?.pages[0]?.follows)
 }
 
 /**
@@ -72,7 +72,7 @@ export function applyLiveEvents(
   for (const [key, data] of queryClient.getQueriesData<Pages>({
     queryKey: timelineDayKey(sportsDay),
   })) {
-    const filter = { follows: pagesFollows(key, data), includeRoutine: true }
+    const filter = { follows: pagesFollows(data), includeRoutine: true }
     const mine = events.filter(
       (e) => e.type !== 'upsert' || matchesFilter(e.item, filter),
     )
@@ -86,12 +86,19 @@ export function applyLiveEvents(
     queryClient.setQueryData<Array<GameSummary>>(gamesKey(sportsDay), (old) => {
       const byId = new Map((old ?? []).map((g) => [g.id, g]))
       for (const g of gameEvents)
-        if (g.sportsDay === sportsDay) byId.set(g.id, g)
+        if (g.sportsDay === sportsDay)
+          // A frame carries no Viewer's Stakes: keep the ones read.
+          byId.set(g.id, { ...g, stakes: g.stakes ?? byId.get(g.id)?.stakes })
       return [...byId.values()]
     })
   }
   applyEventsToGames(queryClient, events)
 }
+
+/** How long a burst of `/live` upserts settles before asking their Stakes. */
+const STAKES_DELAY_MS = 400
+/** Items asked for at once (`/timeline/stakes` takes up to 100). */
+const STAKES_BATCH = 100
 
 /** Catch-up answers read in one go before reading the day again instead. */
 const CATCH_UP_PAGES = 5
@@ -216,6 +223,36 @@ export function useLiveTimeline(
     if (seen.current > pageCursor) void fill(pageCursor)
   }, [pageCursor, fill])
 
+  // `/live` upserts carry no Viewer's Stakes: new ones naming a Player are
+  // asked for together, once the socket's burst settles.
+  const toTag = useRef(new Set<string>())
+  const tagTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const tagLater = useCallback(
+    (ids: ReadonlyArray<string>) => {
+      for (const id of ids) toTag.current.add(id)
+      if (tagTimer.current !== null || toTag.current.size === 0) return
+      tagTimer.current = setTimeout(() => {
+        tagTimer.current = null
+        const batch = [...toTag.current].slice(0, STAKES_BATCH)
+        for (const id of batch) toTag.current.delete(id)
+        void getTimelineStakes({ data: { items: batch.join(',') } })
+          .then((answer) => applyStakes(queryClient, sportsDay, answer))
+          // Untagged is how it was read: the next page read tags it.
+          .catch(() => undefined)
+          .finally(() => tagLater([]))
+      }, STAKES_DELAY_MS)
+    },
+    [queryClient, sportsDay],
+  )
+  useEffect(
+    () => () => {
+      if (tagTimer.current !== null) clearTimeout(tagTimer.current)
+      tagTimer.current = null
+      toTag.current.clear()
+    },
+    [sportsDay],
+  )
+
   // One live connection for every League; each cached Scope for this day
   // takes the events its Follows cover, so switching Scope never reconnects
   // and every cached Scope stays current.
@@ -225,6 +262,7 @@ export function useLiveTimeline(
       : null,
     (events) => {
       applyLiveEvents(queryClient, sportsDay, events)
+      tagLater(untagged(queryClient, sportsDay, events))
       const top = highestSeq(events)
       if (top !== null) {
         seen.current = Math.max(seen.current, top)
@@ -241,13 +279,12 @@ export function useLiveTimeline(
 
   // Placeholder data is the previous day's: don't present it as this one's.
   const showingDay = !pages.isPlaceholderData
-  // What this Timeline covers: its own Follows, or what the server turned
-  // its Scope into (nothing until the first page is in).
+  // What this Timeline covers: what the server turned its Scope into
+  // (nothing until the first page is in).
   const readFollows = showingDay ? pages.data?.pages[0]?.follows : undefined
   const follows = useMemo(
-    (): ReadonlyArray<Follow> =>
-      'follows' in source ? source.follows : followsFromParam(readFollows),
-    [source, readFollows],
+    (): ReadonlyArray<Follow> => followsFromParam(readFollows),
+    [readFollows],
   )
   const items = useMemo(
     () =>
@@ -274,10 +311,18 @@ export function useLiveTimeline(
     [games.data, games.isPlaceholderData, sportsDay],
   )
 
+  const first = showingDay ? pages.data?.pages[0] : undefined
   return {
     items,
     /** The Follows this Timeline covers (a Scope's, as the server read it). */
     follows,
+    /**
+     * What the Scope still needs before it shows anything, as the server
+     * read it (null until the page is in, and when nothing).
+     */
+    setup: first?.setup ?? null,
+    /** The Viewer has Stakes for "Affects me" to keep (the server's say). */
+    hasStakes: first?.hasStakes === true,
     /** The previous day's items while this day loads, to show dimmed. */
     previousItems,
     previousGames: games.isPlaceholderData ? (games.data ?? []) : [],

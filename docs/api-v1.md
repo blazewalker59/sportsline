@@ -45,7 +45,7 @@ JSON, `cache-control: no-store`. Answers may gain fields within v1: ignore field
 Errors are always:
 
 ```json
-{ "error": { "code": "bad_request", "message": "scope: Send scope (or the deprecated follows)" } }
+{ "error": { "code": "bad_request", "message": "scope: Unknown scope" } }
 ```
 
 | Status | `code` |
@@ -82,9 +82,9 @@ Who the Viewer is and what every client shows the same way. Schema: `viewer.resp
 
 `leagues.order` is the League row's order and `leagues.hidden` the Leagues left out of All. `follows[].follow` is a `ViewerFollow`: `{kind:"league",league}`, `{kind:"team",teamId}` or `{kind:"player",playerId}`. `priceDisplay` is how the Viewer reads Kalshi prices: `cents` (61¢) or `multiplier` (1.6×). `scopes` is [`/timeline/scopes`](#get-apiv1timelinescopes)' answer.
 
-### `GET /api/v1/me` (deprecated)
+### `GET /api/v1/me` (deprecated; Sunset 2027-02-01)
 
-The web app's ViewerState: `/viewer`'s `viewer`, `follows`, `readAt`, `leagues` and `priceDisplay`, plus web-only preferences (`firstRunDone`, `isAdmin`), without `scopes`. Unchanged and still served; use `/viewer` instead. Schema: `me.response.json`.
+The web app's ViewerState: `/viewer`'s `viewer`, `follows`, `readAt`, `leagues` and `priceDisplay`, plus web-only preferences (`firstRunDone`, `isAdmin`), without `scopes`. Unchanged and still served for Mac builds already installed (16 and before boot from it), with `Deprecation`, `Sunset: Mon, 01 Feb 2027 00:00:00 GMT` and `Link: </api/v1/viewer>; rel="successor-version"` on every answer. Use `/viewer`. Schema: `me.response.json`.
 
 ### `GET /api/v1/timeline`
 
@@ -92,8 +92,8 @@ One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope.
 
 | Query | |
 | --- | --- |
-| `scope` | **Required** (or the deprecated `follows`, not both). `all`, `following`, `predictions`, `fantasy`, `league:<league>` (`league:nfl`) or `game:<gameId>`. The server turns it into Follows from what it knows of the Viewer, exactly as the web app's Timeline does: Following is their Follows; All is every visible League in their order, with college (`cfb`, `cbb`) only as the Games and Teams they opted into (an open Prediction's Game, a followed Team); a college League likewise; Predictions is the Games their open Predictions depend on; Fantasy the Players starting on either side of their Matchups. |
-| `follows` | **Deprecated** (use `scope`; kept working until the native app has moved). Comma-separated Follows: `league:nfl`, `team:tm_…`, `player:pl_…`, `game:gm_…`. Empty returns nothing. |
+| `scope` | **Required.** `all`, `following`, `predictions`, `fantasy`, `league:<league>` (`league:nfl`), `game:<gameId>`, `prediction:<predictionId>` or `matchup:<leagueId>`. The server turns it into Follows from what it knows of the Viewer, exactly as the web app's Timeline does: Following is their Follows; All is every visible League in their order, with college (`cfb`, `cbb`) only as the Games and Teams they opted into (an open Prediction's Game, a followed Team); a college League likewise; Predictions is the Games their open Predictions depend on; Fantasy the Players starting on either side of their Matchups. Narrowed: one of their Predictions (any status) covers the Players its Player Legs are about and the whole Game of every other Leg; one league's Matchup (on, with a Matchup) the Starters on either side. One they don't have covers nothing. |
+| `follows` | **Removed** (was: Follows built on the client). Answered 400 `bad_request` ("follows= is no longer taken: send scope="). |
 | `includeRoutine` | `true`/`1` to include Routine Plays for League and Game Follows (the web app always does; Highlights is a client filter). Team and Player Follows always include them. |
 | `sportsDay` | `YYYY-MM-DD`; default today's. |
 | `before` | Cursor: the previous page's `nextBefore`. |
@@ -101,9 +101,22 @@ One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope.
 `nextBefore` is null on the last page. Each item carries its [Reactions](#reactions-on-items). Each page also says how it was read:
 
 - `follows`: the Follows the Scope resolved to (`league:nfl,team:tm_x,game:gm_y`, and `fantasy:pl_a|pl_b` for Fantasy). Keep a `/live` upsert in this Timeline when these cover it (the rules in CONTEXT.md, "Follow": a Team covers its Games' items, a Player the Plays naming them, a League or Game every item but Routine Plays unless asked for).
-- `scope`: the Scope asked for, or null for `follows=`.
-- `setup`: what the Scope needs before it shows anything, with no items until then: `following` (no Follows yet), `predictions` (no Kalshi link), `fantasy` (no ESPN or Sleeper link), `fantasy-matchups` (linked, no Matchup this week). Null otherwise. Say so and point the Viewer to the web app, as the web's Timeline does.
+- `scope`: the Scope asked for.
+- `setup`: what the Scope needs before it shows anything, with no items until then: `following` (no Follows yet), `predictions` (no Kalshi link; also `prediction:`), `fantasy` (no ESPN or Sleeper link; also `matchup:`), `fantasy-matchups` (linked, no Matchup this week). Null otherwise. Say so and point the Viewer to the web app, as the web's Timeline does.
+- `hasStakes`: the Viewer has a Fantasy Starter (either side) or a pending Leg on a Player, so "Affects me" has something to keep. Each item carries its [Stakes](#stakes).
 - `cursor`: the [catch-up](#catch-up-get-apiv1timelinechanges) cursor as the page was read; every change up to it is in the page.
+
+### Stakes
+
+What the Viewer has riding on the Timeline (CONTEXT.md, "Stakes"), computed on the server from their Fantasy Matchups (once a provider is linked) and open Predictions (once Kalshi is), as they stand when read, by the web's one rule (`src/lib/timeline/stakes.ts`). No client indexes Lineups or Legs itself.
+
+- A `/timeline` page's items, and `/timeline/changes` upserts, carry `stakes`: null when the play moves nothing, else `{ affectsMe, fantasy, legs }`. `fantasy` is `{ side: "mine" | "opponent", names }`: the Starters it named, by surname, each once; the Viewer's own when it named any (★ Your starter), else their opponents' (Milestones: none). `legs` are their open Predictions' pending Legs on a Player it names: `{ prediction: { id, title, kind }, leg: { title, playerName, progress, status } }`, `progress` its count as read. `affectsMe` ("Affects me"): it named one of their own Starters, or moved a Leg.
+- `/games` and `/timeline/changes` Games carry `stakes`: `following` (their Follows cover it), `prediction` (an open Prediction's Leg is on it), `fantasy` (a Starter, either side, plays for one of its teams), in that order.
+- `/live` is one socket for everyone, so its upserts and Games carry no `stakes` (absent, not null). Keep the `stakes` you hold for a revised item or an updated Game; for a new item that names a Player (while `hasStakes`), ask:
+
+#### `GET /api/v1/timeline/stakes?items=<id>,<id>…`
+
+Up to 100 item ids. `{ hasStakes, items: [ { id, stakes } ] }`, `stakes` as on a page; ids not found are left out. Schemas: `timeline-stakes.input.json`, `timeline-stakes.response.json`.
 
 ### `GET /api/v1/timeline/scopes`
 
@@ -122,7 +135,7 @@ The Viewer's Timeline tabs, as the web's navigation shows them. Schema: `timelin
 
 ### `GET /api/v1/games`
 
-Every Game on a Sports Day (`?sportsDay=`, default today's), by start time, with score and Situation. Schema: `games.response.json`.
+Every Game on a Sports Day (`?sportsDay=`, default today's), by start time, with score, Situation and what the Viewer has riding on it ([`stakes`](#stakes)). Schema: `games.response.json`.
 
 A live Game's `situation` is `{ segmentLabel, detail }`, `detail` tagged by `league` (`SituationDetail` in the schema):
 
@@ -140,6 +153,7 @@ A `TimelineItem` (on `/timeline`, `/games/{id}` and `/live`) is a Play, a Game M
 - `headline`: the big line the web shows on its card, so clients needn't map `playType`: a Scoring Play's or Overturn's ("Touchdown", "Pick six", "Home run", "RBI double", "Power-play goal", "Three-pointer", "Overturned"), a Notable Play's short lead ("Sack", "36 yards", "Stolen base", "Fight"), else null.
 - `summary`: a Scoring Play's or Overturn's short "who did what" ("Mahomes → Kelce · 23 yds", "Judge homers"), else null.
 - `detail`: the Play's League-specific detail, tagged by `league` (`PlayDetail` in the schema); null for Milestones. `mlb`: `event`, `rbi`, `outs`, `basesBefore`/`basesAfter` (`{first, second, third}`: names or null), `pitches` (each with `type`, `mph`, `call`, `px`/`pz`, the count after), `hit` (`exitVelocity`, `launchAngle`, `distance`, `trajectory`). `nfl`/`cfb`: `type`, `yards`, `down`, `distance`, `before`/`after` (down and distance), `isPenalty`, `isTurnover`, `drive`. `nba`/`cbb`: `type`, `points`, `shot`, `x`/`y`. `nhl`: `shotType`, `strength`, `zone`, `x`/`y`, `reason`, `penalty` (`{infraction, minutes}`), `shotsOnGoal`. Any League: `credits` (`[{id, credit}]`, Players credited without being named). Fields are optional (older items may lack newer ones), and more may appear.
+- `stakes`: what it did for this Viewer ([Stakes](#stakes)): on `/timeline` pages, `/timeline/changes` and `/timeline/stakes`; absent on `/live` and elsewhere.
 
 ### `GET /api/v1/games/{gameId}`
 
@@ -289,7 +303,7 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 
 | Endpoint | Body | Answer |
 | --- | --- | --- |
-| `POST /api/v1/follows` | `{kind:"league"\|"team"\|"player", target, following:boolean}` | every Follow, as in `/me` (`follows.response.json`) |
+| `POST /api/v1/follows` | `{kind:"league"\|"team"\|"player", target, following:boolean}` | every Follow, as in `/viewer` (`follows.response.json`) |
 | `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204; with `Prefer: return=representation`, 200 and the item's `ItemReactions` after the change (`reaction.response.json`) |
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
 | `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
@@ -347,7 +361,7 @@ What changed on the Timeline after a cursor, in order, so a client never refetch
 | Query | |
 | --- | --- |
 | `since` | **Required.** The highest cursor you have: a page's `cursor`, or the last `/live` event's `seq`. |
-| `scope` / `follows` | As on `/timeline` (one or neither): keep only what that Timeline covers, as `/live` filters. Neither: every change. Removals always come. |
+| `scope` | As on `/timeline`: keep only what that Timeline covers, as `/live` filters. Without it, every change. Removals always come. (`follows` is answered 400, as on `/timeline`.) |
 | `includeRoutine` | As on `/timeline`. |
 | `sportsDay` | Only that Sports Day's items and Games. |
 | `limit` | Changes looked at per answer (default 500, at most 1000). |
@@ -359,7 +373,7 @@ What changed on the Timeline after a cursor, in order, so a client never refetch
   "cursor": 815, "more": false, "reset": false }
 ```
 
-- Changes are the `/live` events (Plays, Revisions, Overturns with the struck original, Removals, Game updates), each item or Game **once**, at its latest change in the answer, **as it stands now**. Apply them as you apply frames: upsert by `id`, remove by `id`, replace a Game. Items carry no `reactions` (as on `/live`): keep the ones you have, and refetch the page for current counts.
+- Changes are the `/live` events (Plays, Revisions, Overturns with the struck original, Removals, Game updates), each item or Game **once**, at its latest change in the answer, **as it stands now**. Apply them as you apply frames: upsert by `id`, remove by `id`, replace a Game. Items carry no `reactions` (as on `/live`): keep the ones you have, and refetch the page for current counts. Items and Games do carry this Viewer's [`stakes`](#stakes).
 - `cursor`: send it as `since` next. It moves past every change looked at, kept by the filter or not. `more: true`: ask again at once.
 - `reset: true` (and no changes): the cursor is older than the changes kept (48 hours or more): read `/timeline` and `/games` again.
 - Cursors only grow and are never reused, across deploys and restarts. They are global: compare them only with each other.
@@ -404,7 +418,7 @@ Then (the token above is `read` only; set `scopes` to `["read","account","trade"
 
 ```sh
 AUTH="Authorization: Bearer $TOKEN"
-curl -H "$AUTH" localhost:3000/api/v1/me
+curl -H "$AUTH" localhost:3000/api/v1/viewer
 curl -H "$AUTH" localhost:3000/api/v1/viewer
 curl -H "$AUTH" localhost:3000/api/v1/timeline/scopes
 curl -H "$AUTH" "localhost:3000/api/v1/timeline/changes?since=0&scope=all"

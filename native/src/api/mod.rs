@@ -8,7 +8,6 @@ pub mod alerts;
 pub mod detail;
 pub mod entity;
 pub mod fantasy_extras;
-pub mod legacy;
 pub mod players;
 pub mod plays;
 pub mod record;
@@ -165,6 +164,83 @@ pub struct TimelineItem {
     /// screens): the Timeline keeps the ones it has (docs/api-v1.md, "Reactions on items").
     #[serde(default)]
     pub reactions: Option<ItemReactions>,
+    /// What it did for the Viewer, as the server read it (docs/api-v1.md, "Stakes"):
+    /// `Some(None)` when nothing; `None` where not read for a Viewer (a `/live` upsert: ask
+    /// `/timeline/stakes` for a new one, keep the one held for a revision).
+    #[serde(default, deserialize_with = "present")]
+    pub stakes: Option<Option<ItemStakes>>,
+}
+
+/// Whose Fantasy Starter a play named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FantasySide {
+    Mine,
+    Opponent,
+}
+
+/// The Starters a play named, by surname, each once: the Viewer's own, else their opponents'.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FantasyStake {
+    pub side: FantasySide,
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StakePrediction {
+    pub id: String,
+    pub title: String,
+    /// single | combo
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StakeLeg {
+    pub title: String,
+    pub player_name: Option<String>,
+    /// Its count as the play was read.
+    pub progress: Option<accounts::Progress>,
+    /// pending | won | lost
+    pub status: String,
+}
+
+/// One of the Viewer's open Predictions' pending Legs on a Player the play names.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LegStake {
+    pub prediction: StakePrediction,
+    pub leg: StakeLeg,
+}
+
+/// What a play did for the Viewer (the server's Stakes, src/lib/timeline/stakes.ts).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemStakes {
+    /// "Affects me": the Viewer's own Starter, or one of their Legs.
+    pub affects_me: bool,
+    pub fantasy: Option<FantasyStake>,
+    pub legs: Vec<LegStake>,
+}
+
+/// What the Viewer has riding on a Game, for its tile's marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GameStake {
+    Following,
+    Prediction,
+    Fantasy,
+    /// One a newer server sends that this build doesn't know.
+    #[serde(other)]
+    Other,
+}
+
+/// A field whose absence means something (not read) apart from null (nothing): absent is None,
+/// null `Some(None)`. One that doesn't decode reads as absent.
+fn present<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        None => Some(None),
+        Some(v) => serde_json::from_value(v).ok().map(Some),
+    })
 }
 
 /// An item's Reaction tallies, as the web shows them under a bubble.
@@ -210,6 +286,10 @@ pub struct GameSummary {
     pub home_team: TeamRef,
     pub score: Score,
     pub situation: Option<Situation>,
+    /// What the Viewer has riding on it (on `/games` and catch-up); None where not read for a
+    /// Viewer (a `/live` frame: keep the one held).
+    #[serde(default)]
+    pub stakes: Option<Vec<GameStake>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -222,17 +302,32 @@ pub struct TimelinePage {
     pub sports_day: String,
     pub items: Vec<TimelineItem>,
     pub next_before: Option<String>,
-    /// The Follows the Scope resolved to: what `/live` subscribes with. (Older servers, asked
-    /// with `follows=`, don't say: empty.)
-    #[serde(default)]
+    /// The Follows the Scope resolved to: what `/live` subscribes with.
     pub follows: String,
-    /// The Scope asked for (null for `follows=`).
+    /// The Scope asked for.
     #[serde(default)]
     pub scope: Option<String>,
     /// What the Scope needs before it shows anything: following | predictions | fantasy |
     /// fantasy-matchups.
     #[serde(default)]
     pub setup: Option<String>,
+    /// The Viewer has a Starter or a pending Leg on a Player: "Affects me" has something to keep.
+    #[serde(default)]
+    pub has_stakes: bool,
+}
+
+/// `GET /timeline/stakes?items=`: what these items (`/live` upserts) did for the Viewer.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineStakes {
+    pub has_stakes: bool,
+    pub items: Vec<ItemStakesOf>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ItemStakesOf {
+    pub id: String,
+    pub stakes: Option<ItemStakes>,
 }
 
 /// One of the Timeline's four tabs.
@@ -260,12 +355,11 @@ pub struct TimelineScopes {
     pub leagues: Vec<ScopeLeague>,
 }
 
-/// How a Timeline page is asked for: by Scope (the server resolves it), or, on a server from
-/// before Scopes, by Follows built here (`legacy`).
+/// How a Timeline page is asked for: by Scope (`all`, `league:nfl`, `prediction:<id>`,
+/// `matchup:<leagueId>`…), which the server resolves.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TimelineQuery {
     Scope(String),
-    Follows(String),
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -361,9 +455,11 @@ pub struct MeLeagues {
     pub hidden: Vec<League>,
 }
 
+/// `GET /api/v1/viewer`: who's signed in, their Follows, Read Marker, League row and price
+/// display, and their Timeline tabs (`/timeline/scopes`).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Me {
+pub struct ViewerState {
     pub viewer: Viewer,
     pub follows: Vec<MeFollow>,
     pub read_at: Option<String>,
@@ -371,6 +467,7 @@ pub struct Me {
     /// How the Viewer reads Kalshi prices (cents unless they chose otherwise).
     #[serde(default)]
     pub price_display: sharp::PriceDisplay,
+    pub scopes: TimelineScopes,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -476,7 +573,7 @@ impl Error {
         matches!(self, Error::Api { status: 403, code, .. } if code == "missing_scope")
     }
 
-    /// What a server from before Scopes answers `scope=` (400) or `/timeline/scopes` (404).
+    /// What a server without an endpoint (404) or a parameter (400) answers.
     pub fn is_unsupported(&self) -> bool {
         matches!(self, Error::Api { status: 400 | 404, .. })
     }
@@ -534,8 +631,8 @@ impl Client {
         }
     }
 
-    pub fn me(&self) -> Result<Me, Error> {
-        self.get("/api/v1/me", &[])
+    pub fn viewer(&self) -> Result<ViewerState, Error> {
+        self.get("/api/v1/viewer", &[])
     }
 
     pub fn timeline(&self, query: &TimelineQuery, before: Option<&str>) -> Result<TimelinePage, Error> {
@@ -544,11 +641,8 @@ impl Client {
 
     /// A page of `sports_day`'s Timeline (None: today's).
     pub fn timeline_on(&self, query: &TimelineQuery, before: Option<&str>, sports_day: Option<&str>) -> Result<TimelinePage, Error> {
-        let mut q = match query {
-            TimelineQuery::Scope(scope) => vec![("scope", scope.as_str())],
-            TimelineQuery::Follows(follows) => vec![("follows", follows.as_str())],
-        };
-        q.push(("includeRoutine", "true"));
+        let TimelineQuery::Scope(scope) = query;
+        let mut q = vec![("scope", scope.as_str()), ("includeRoutine", "true")];
         if let Some(b) = before {
             q.push(("before", b));
         }
@@ -561,13 +655,13 @@ impl Client {
     /// What changed on `query`'s Timeline after `since` (docs/api-v1.md, "Catch-up").
     pub fn timeline_changes(&self, since: u64, query: &TimelineQuery) -> Result<TimelineChanges, Error> {
         let since = since.to_string();
-        let mut q = match query {
-            TimelineQuery::Scope(scope) => vec![("scope", scope.as_str())],
-            TimelineQuery::Follows(follows) => vec![("follows", follows.as_str())],
-        };
-        q.push(("includeRoutine", "true"));
-        q.push(("since", since.as_str()));
-        self.get("/api/v1/timeline/changes", &q)
+        let TimelineQuery::Scope(scope) = query;
+        self.get("/api/v1/timeline/changes", &[("scope", scope.as_str()), ("includeRoutine", "true"), ("since", since.as_str())])
+    }
+
+    /// What these items did for the Viewer: `/live` upserts carry no Stakes.
+    pub fn timeline_stakes(&self, ids: &[String]) -> Result<TimelineStakes, Error> {
+        self.get("/api/v1/timeline/stakes", &[("items", ids.join(",").as_str())])
     }
 
     pub fn timeline_scopes(&self) -> Result<TimelineScopes, Error> {
@@ -617,12 +711,14 @@ mod tests {
     use std::collections::BTreeSet;
 
     // Real responses recorded from the local dev server (`bun run dev`, local D1), 2026-12-05.
-    const ME: &str = include_str!("../../tests/fixtures/me.json");
+    // `/viewer`: the recorded `/me` (less the web's own firstRunDone and isAdmin) with the
+    // recorded `/timeline/scopes`, as the server composes it.
+    const VIEWER: &str = include_str!("../../tests/fixtures/viewer.json");
     const TIMELINE: &str = include_str!("../../tests/fixtures/timeline-scope-all.json");
-    const TIMELINE_LEGACY: &str = include_str!("../../tests/fixtures/timeline-legacy-follows.json");
     const SCOPES: &str = include_str!("../../tests/fixtures/timeline-scopes.json");
     const SCOPE_SETUP: &str = include_str!("../../tests/fixtures/timeline-scope-predictions.json");
-    const SCOPE_400: &str = include_str!("../../tests/fixtures/timeline-scope-400.json");
+    // `/timeline/stakes`, in the shape src/lib/timeline/stakesRead.ts answers.
+    const STAKES: &str = include_str!("../../tests/fixtures/timeline-stakes.json");
     const GAMES: &str = include_str!("../../tests/fixtures/games.json");
     const DETAIL: &str = include_str!("../../tests/fixtures/game-detail.json");
     const LIVE_FRAME: &str = include_str!("../../tests/fixtures/live-frame.json");
@@ -642,8 +738,9 @@ mod tests {
 
     #[test]
     fn recorded_responses_deserialize() {
-        let me: Me = serde_json::from_str(ME).unwrap();
+        let me: ViewerState = serde_json::from_str(VIEWER).unwrap();
         assert_eq!(me.leagues.order.len(), 6);
+        assert_eq!(me.scopes, serde_json::from_str::<TimelineScopes>(SCOPES).unwrap(), "the tabs come with the Viewer");
         let page: TimelinePage = serde_json::from_str(TIMELINE).unwrap();
         assert_eq!(page.items.len(), 100);
         assert!(page.next_before.is_some());
@@ -671,15 +768,72 @@ mod tests {
     }
 
     #[test]
-    fn an_older_server_is_told_apart() {
-        // A page from before Scopes: no follows/scope/setup.
-        let page: TimelinePage = serde_json::from_str(TIMELINE_LEGACY).unwrap();
-        assert_eq!((page.follows.as_str(), page.scope.as_ref(), page.setup.as_ref()), ("", None, None));
-        // What it answers `scope=`: 400 bad_request, the fallback's cue.
-        let e: ApiError = serde_json::from_str(SCOPE_400).unwrap();
-        let err = Error::Api { status: 400, code: e.error.code, message: e.error.message };
-        assert!(err.is_unsupported());
-        assert!(!Error::Api { status: 401, code: "unauthorized".into(), message: String::new() }.is_unsupported());
+    fn the_servers_stakes_decode() {
+        let answer: TimelineStakes = serde_json::from_str(STAKES).unwrap();
+        assert!(answer.has_stakes);
+        let [kelce, tatum, run] = answer.items.as_slice() else { panic!("three items") };
+        let k = kelce.stakes.as_ref().expect("Stakes");
+        assert!(k.affects_me);
+        assert_eq!(k.fantasy, Some(FantasyStake { side: FantasySide::Mine, names: vec!["Kelce".into()] }));
+        assert_eq!(k.legs[0].leg.progress.as_ref().map(|p| (p.current, p.target)), Some((62.0, 80.0)));
+        assert_eq!(k.legs[0].prediction.kind, "single");
+        let t = tatum.stakes.as_ref().expect("Stakes");
+        assert!(!t.affects_me, "an opponent's Starter doesn't affect the Viewer");
+        assert_eq!(t.fantasy.as_ref().map(|f| f.side), Some(FantasySide::Opponent));
+        assert_eq!(run.stakes, None, "nothing riding on it");
+
+        // On an item: absent (a `/live` upsert) is not null (nothing).
+        let raw: Value = serde_json::from_str(TIMELINE).unwrap();
+        let mut item = raw["items"][0].clone();
+        assert_eq!(serde_json::from_value::<TimelineItem>(item.clone()).unwrap().stakes, None, "not read");
+        item["stakes"] = Value::Null;
+        assert_eq!(serde_json::from_value::<TimelineItem>(item.clone()).unwrap().stakes, Some(None), "nothing");
+        item["stakes"] = serde_json::to_value(k).unwrap();
+        assert_eq!(serde_json::from_value::<TimelineItem>(item.clone()).unwrap().stakes, Some(Some(k.clone())));
+        item["stakes"] = serde_json::json!({ "affectsMe": "yes" });
+        assert_eq!(serde_json::from_value::<TimelineItem>(item).unwrap().stakes, None, "a shape this build can't read: as not read");
+
+        // A Game's marks, and one this build doesn't know.
+        let mut game = serde_json::from_str::<Value>(GAMES).unwrap()[0].clone();
+        assert_eq!(serde_json::from_value::<GameSummary>(game.clone()).unwrap().stakes, None);
+        game["stakes"] = serde_json::json!(["following", "prediction", "fantasy", "somethingNew"]);
+        assert_eq!(
+            serde_json::from_value::<GameSummary>(game).unwrap().stakes,
+            Some(vec![GameStake::Following, GameStake::Prediction, GameStake::Fantasy, GameStake::Other])
+        );
+        let mut page: Value = serde_json::from_str(TIMELINE).unwrap();
+        assert!(!serde_json::from_value::<TimelinePage>(page.clone()).unwrap().has_stakes);
+        page["hasStakes"] = true.into();
+        assert!(serde_json::from_value::<TimelinePage>(page).unwrap().has_stakes);
+    }
+
+    /// The Stakes types read exactly the schema's properties (no misspelt renames).
+    #[test]
+    fn stakes_types_match_json_schema() {
+        let s = schema("timeline-stakes.response");
+        let answer: TimelineStakes = serde_json::from_str(STAKES).unwrap();
+        let k = serde_json::to_value(answer.items[0].stakes.as_ref().unwrap()).unwrap();
+        assert_eq!(keys(&k), props(&s, "ItemStakes", "properties"));
+        assert_eq!(keys(&k["legs"][0]), props(&s, "LegStake", "properties"));
+        assert_eq!(keys(&k["legs"][0]["leg"]), keys(&s["$defs"]["LegStake"]["properties"]["leg"]["properties"]));
+        assert_eq!(keys(&k["legs"][0]["prediction"]), keys(&s["$defs"]["LegStake"]["properties"]["prediction"]["properties"]));
+        assert_eq!(keys(&k["fantasy"]), keys(&s["$defs"]["ItemStakes"]["properties"]["fantasy"]["anyOf"][0]["properties"]));
+        let sides: Vec<&str> = s["$defs"]["FantasySide"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(sides, ["mine", "opponent"]);
+        let g = schema("games.response");
+        let marks: Vec<&str> = g["$defs"]["GameStake"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let ours: Vec<String> = [GameStake::Following, GameStake::Prediction, GameStake::Fantasy]
+            .iter()
+            .map(|m| serde_json::to_value(m).unwrap().as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(marks, ours);
+        // `/viewer`: every field it requires is one ViewerState reads.
+        let v = schema("viewer.response");
+        let required: BTreeSet<String> =
+            v["$defs"]["Viewer"]["required"].as_array().unwrap().iter().filter_map(|x| x.as_str().map(String::from)).collect();
+        let read: BTreeSet<String> =
+            ["viewer", "follows", "readAt", "leagues", "priceDisplay", "scopes"].into_iter().map(String::from).collect();
+        assert_eq!(required, read);
     }
 
     /// Every field the schema requires is one our serde types read, and re-serializing a real

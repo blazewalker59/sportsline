@@ -13,12 +13,13 @@ use rune::{Color, El, Spring, Transition, col, el, row, text};
 use super::format::*;
 use super::theme::*;
 use super::{Ui, page, side_pane};
+use crate::api::{FantasySide, GameStake};
 use crate::api::{GameSummary, ItemKind, ItemStatus, League, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
 use crate::app::timeline::{command, item_key, run};
 use crate::live::Conn;
-use crate::stakes::{self, GameStake, StakeIndex};
 use crate::timeline::{self as tl, Narrow};
+use crate::timeline::{game_stakes, is_live};
 
 /// The keyboard focus ring (Signal style: 2pt, offset 2pt), on a control of corner `radius`.
 fn ring(e: El, radius: f32) -> El {
@@ -114,9 +115,8 @@ fn header(s: &State, k: Sig) -> El {
     }
     let sub = text(stats).key("stats").font(LABEL_LIGHT).color(k.muted).px(20.0).pb(6.0).truncate().w_full();
 
-    let ix = s.stakes();
-    let games = s.board_games(&ix);
-    let live = games.iter().filter(|g| stakes::is_live(g)).count();
+    let games = s.board_games();
+    let live = games.iter().filter(|g| is_live(g)).count();
     let day =
         if s.view.is_today() { String::new() } else { format!(" · {}", tl::day_title(s.view.sports_day(), &s.view.today).to_uppercase()) };
     let mut hero = col()
@@ -141,13 +141,13 @@ fn header(s: &State, k: Sig) -> El {
             ),
         );
     if s.view.board_row {
-        hero = hero.child(scoreboard(s, &games, &ix, false, k));
+        hero = hero.child(scoreboard(s, &games, false, k));
     }
     hero = hero.child(scope_rows(s, k));
     if let Some(n) = super::narrowing::section(s, k) {
         hero = hero.child(n);
     }
-    hero = hero.child(controls(s, &ix, k));
+    hero = hero.child(controls(s, k));
     if s.view.day_picker {
         hero = hero.child(day_strip(s, k));
     }
@@ -224,7 +224,7 @@ fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> E
 }
 
 /// The day, Highlights, "Affects me" and the board's layout: one toolbar.
-fn controls(s: &State, ix: &StakeIndex, k: Sig) -> El {
+fn controls(s: &State, k: Sig) -> El {
     let day = if s.view.today.is_empty() { String::new() } else { tl::day_title(s.view.sports_day(), &s.view.today).to_uppercase() };
     let mut r = row().key("timeline-controls").gap(6.0).center_y().role("toolbar").label("Timeline controls").focus_group().flex_wrap();
     if !day.is_empty() {
@@ -236,7 +236,7 @@ fn controls(s: &State, ix: &StakeIndex, k: Sig) -> El {
         ));
     }
     r = r.child(command_pill("timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
-    if ix.any() {
+    if s.has_stakes() {
         r = r.child(command_pill("timeline.affects-me", "AFFECTS ME".into(), s.view.mine, k));
     }
     r.child(el().grow(1.0)).child(command_pill(
@@ -287,13 +287,14 @@ fn marks(st: &[GameStake]) -> String {
             GameStake::Following => "☆",
             GameStake::Prediction => "◆",
             GameStake::Fantasy => "★",
+            GameStake::Other => "",
         })
         .collect()
 }
 
 /// The board: tiles in a row (in the hero) or a grid (atop the feed). One Tab stop; arrows
 /// move between tiles; Return opens the Game.
-fn scoreboard(s: &State, games: &[&GameSummary], ix: &StakeIndex, grid: bool, k: Sig) -> El {
+fn scoreboard(s: &State, games: &[&GameSummary], grid: bool, k: Sig) -> El {
     let mut strip = row().key(if grid { "board-grid" } else { "tiles" }).gap(8.0).role("toolbar").label("Games").focus_group();
     if grid {
         strip = strip.flex_wrap().w_full();
@@ -314,7 +315,7 @@ fn scoreboard(s: &State, games: &[&GameSummary], ix: &StakeIndex, grid: bool, k:
                 .child(text(team.abbreviation.clone()).font(LABEL).color(if lead { k.fg } else { k.muted }).w(34.0))
                 .child(text(num(sc)).font(NUM_SM).color(if lead { k.fg } else { k.muted }))
         };
-        let st = stakes::game_stakes(g, ix, &s.account.follows);
+        let st = game_stakes(g);
         let key = format!("tile-{}", g.id);
         let opener = key.clone();
         let mut label = format!("{} at {}, {}", g.away_team.abbreviation, g.home_team.abbreviation, game_status(g));
@@ -353,7 +354,7 @@ fn scoreboard(s: &State, games: &[&GameSummary], ix: &StakeIndex, grid: bool, k:
                             .min_w(0.0),
                     )
                     .child(el().w(0.0).grow(1.0))
-                    .child(text(marks(&st)).font(LABEL).color(k.live))
+                    .child(text(marks(st)).font(LABEL).color(k.live))
             })
             .child(line(&g.away_team, g.score.away, g.score.away >= g.score.home))
             .child(line(&g.home_team, g.score.home, g.score.home >= g.score.away))
@@ -540,22 +541,20 @@ fn catch_up_pane(s: &State, k: Sig) -> El {
 }
 
 /// Under a bubble: whose Starter the Play named, and which of the Viewer's Legs it moved.
-fn stake_tags(it: &TimelineItem, ix: &StakeIndex, k: Sig) -> Option<El> {
-    let st = stakes::item_stakes(it, ix);
-    if st.is_empty() {
-        return None;
-    }
+/// (The server's Stakes: none until it has said.)
+fn stake_tags(it: &TimelineItem, k: Sig) -> Option<El> {
+    let st = it.stakes.as_ref()?.as_ref()?;
     let mut r = row().key(format!("stakes-{}", it.id)).gap(10.0).px(6.0).flex_wrap().min_w(0.0);
-    if let Some((side, names)) = &st.fantasy {
-        let (lead, color) = match side {
-            stakes::Side::Mine => ("★ YOUR STARTER", k.live),
-            stakes::Side::Opponent => ("OPPONENT", k.notable),
+    if let Some(f) = &st.fantasy {
+        let (lead, color) = match f.side {
+            FantasySide::Mine => ("★ YOUR STARTER", k.live),
+            FantasySide::Opponent => ("OPPONENT", k.notable),
         };
-        r = r.child(text(format!("{lead} · {}", names.join(", ").to_uppercase())).font(LABEL).color(color));
+        r = r.child(text(format!("{lead} · {}", f.names.join(", ").to_uppercase())).font(LABEL).color(color));
     }
     for l in &st.legs {
-        let progress = l.progress.map(|(c, t)| format!(" {}/{}", num(c), num(t))).unwrap_or_default();
-        r = r.child(text(format!("◆ {}{progress}", l.title.to_uppercase())).font(LABEL).color(k.live));
+        let progress = l.leg.progress.as_ref().map(|p| format!(" {}/{}", num(p.current), num(p.target))).unwrap_or_default();
+        r = r.child(text(format!("◆ {}{progress}", l.leg.title.to_uppercase())).font(LABEL).color(k.live));
     }
     Some(r)
 }
@@ -563,10 +562,9 @@ fn stake_tags(it: &TimelineItem, ix: &StakeIndex, k: Sig) -> Option<El> {
 /// The feed: the board as a grid, the narrowing, Catch-up, the Plays, then older pages.
 fn feed(s: &State, k: Sig) -> El {
     let mut list = page("timeline").gap(14.0);
-    let ix = s.stakes();
     if !s.view.board_row {
-        let games = s.board_games(&ix);
-        list = list.child(scoreboard(s, &games, &ix, true, k));
+        let games = s.board_games();
+        list = list.child(scoreboard(s, &games, true, k));
     }
     if let Some(n) = narrowed_strip(s, k) {
         list = list.child(n);
@@ -622,7 +620,7 @@ fn feed(s: &State, k: Sig) -> El {
             );
         }
         let at = it.occurred_at.clone();
-        let entry = if it.kind == ItemKind::Milestone { milestone(it, k) } else { cluster(s, it, &ix, k) };
+        let entry = if it.kind == ItemKind::Milestone { milestone(it, k) } else { cluster(s, it, k) };
         let key = item_key(&it.id);
         let (id, game, opener) = (it.id.clone(), it.game_id.clone(), key.clone());
         let mut entry = entry
@@ -761,7 +759,7 @@ fn milestone(it: &TimelineItem, k: Sig) -> El {
 }
 
 /// One Play: the acting team's avatar, the label line, the bubble, and its Stakes.
-fn cluster(s: &State, it: &TimelineItem, ix: &StakeIndex, k: Sig) -> El {
+fn cluster(s: &State, it: &TimelineItem, k: Sig) -> El {
     let team = match it.side {
         Some(Side::Home) => Some(&it.home_team),
         Some(Side::Away) => Some(&it.away_team),
@@ -780,7 +778,7 @@ fn cluster(s: &State, it: &TimelineItem, ix: &StakeIndex, k: Sig) -> El {
         label = label.child(text(" · LIVE").font(LABEL).color(k.live));
     }
     let mut body = col().gap(4.0).shrink().min_w(0.0).child(label).child(bubble(it, k));
-    if let Some(tags) = stake_tags(it, ix, k) {
+    if let Some(tags) = stake_tags(it, k) {
         body = body.child(tags);
     }
     row()

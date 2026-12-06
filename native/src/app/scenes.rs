@@ -546,6 +546,15 @@ pub fn production_predictions(s: &mut State) {
           "legs": [ leg("Joe Burrow: 2+ passing touchdowns", 0.44, "pending", &cin, "tm_cin", Some(("pl_burrow", "Joe Burrow")), Some((1.0, 2.0, "PASS TD"))) ] }
     ]);
     let Ok(extra) = serde_json::from_value::<Vec<crate::api::accounts::Prediction>>(preds) else { return };
+    // As the server marks the day's Games: each open Prediction's Legs' Games carry one.
+    for id in extra.iter().flat_map(|p| &p.legs).filter_map(|l| l.game.as_ref().map(|g| g.id.clone())) {
+        if let Some(g) = s.tl.games.get_mut(&id) {
+            let marks = g.stakes.get_or_insert_with(Vec::new);
+            if !marks.contains(&crate::api::GameStake::Prediction) {
+                marks.push(crate::api::GameStake::Prediction);
+            }
+        }
+    }
     if let super::Load::Ready((p, _)) = &mut s.preds {
         p.predictions.retain(|p| p.status != "open");
         p.predictions.splice(0..0, extra);

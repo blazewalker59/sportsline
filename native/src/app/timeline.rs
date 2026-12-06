@@ -1,5 +1,6 @@
 //! The Timeline's view, as `impl State` kept apart from app/mod.rs: the Sports Day picked,
-//! Highlights and "Affects me", narrowing to a Prediction or Matchup, Catch-up, the board's
+//! Highlights and "Affects me" (the server's Stakes), narrowing to a Prediction or Matchup (a
+//! `scope=prediction:`/`matchup:` page of its own), Catch-up, the board's
 //! layout, stepping through Scopes (keys and trackpad swipes), the open Game's own socket,
 //! reconnecting when the Mac wakes, and the screen's commands (`COMMANDS`): what its keys and
 //! buttons run, for the app's keymap to bind (native-keyboard-spec.md).
@@ -10,8 +11,7 @@ use super::{Detail, Load, State, Tab};
 use crate::api::{GameSummary, ItemKind, Side, TimelineEvent, TimelineItem, TimelinePage, TimelineQuery};
 use crate::backend::{self, Request, Response};
 use crate::prefs;
-use crate::stakes::StakeIndex;
-use crate::timeline::{self, CatchUp, Cover, Narrow, Timeline, View};
+use crate::timeline::{self, CatchUp, Narrow, Timeline, View};
 
 /// A fresh view, with this Mac's saved preferences.
 pub(super) fn fresh_view() -> View {
@@ -63,6 +63,11 @@ impl State {
     /// Ask for the Scope's first page on the day shown (a Scope switch).
     pub(super) fn request_page(&mut self, query: TimelineQuery) {
         self.view.narrow = None;
+        self.request_query(query);
+    }
+
+    /// Ask for `query`'s first page on the day shown.
+    fn request_query(&mut self, query: TimelineQuery) {
         self.view.older_failed = false;
         // The All tab returns to the League row's choice.
         if (self.scope == "all" || self.scope.starts_with("league:")) && self.view.last_league.as_deref() != Some(&self.scope) {
@@ -152,7 +157,35 @@ impl State {
     /// Narrow to one Prediction or Matchup; the same again (or None) widens back.
     pub fn narrow(&mut self, n: Option<Narrow>) {
         self.select(None);
-        self.view.narrow = if n == self.view.narrow { None } else { n };
+        let next = if n == self.view.narrow { None } else { n };
+        self.set_narrow(next);
+    }
+
+    /// What the feed is read with: the Scope, or the one Prediction or Matchup it's narrowed to,
+    /// which the server covers (`prediction:<id>`, `matchup:<leagueId>`).
+    pub fn timeline_scope(&self) -> String {
+        match &self.view.narrow {
+            Some(Narrow::Prediction(id)) => format!("prediction:{id}"),
+            Some(Narrow::Matchup(id)) => format!("matchup:{id}"),
+            None => self.scope.clone(),
+        }
+    }
+
+    /// Narrow (or widen back): the feed is read again for it, and `/live` follows it.
+    pub(super) fn set_narrow(&mut self, n: Option<Narrow>) {
+        if n == self.view.narrow {
+            return;
+        }
+        self.view.narrow = n;
+        if self.query.is_none() {
+            return; // not booted: the boot's page is the Scope's
+        }
+        let query = TimelineQuery::Scope(self.timeline_scope());
+        self.query = Some(query.clone());
+        self.tl = self.tl.rescoped(&self.tl.sports_day.clone());
+        self.loading_older = false;
+        self.page_loading = true;
+        self.request_query(query);
     }
 
     /// What the Predictions or Fantasy Scope can be narrowed to, in order: the open Predictions,
@@ -175,21 +208,30 @@ impl State {
     }
 
     /// The Games on the board for what the Timeline shows (the Scope's, or the narrowing's), in
-    /// the board's order: the Viewer's stakes first, then by start.
-    pub fn board_games(&self, ix: &StakeIndex) -> Vec<&GameSummary> {
+    /// the board's order: the Viewer's stakes first, then by start. Narrowed, the Games its plays
+    /// came from, and a Prediction's Legs' Games before any play.
+    pub fn board_games(&self) -> Vec<&GameSummary> {
         let row: Vec<crate::api::League> = self.scopes.as_ref().map(|sc| sc.leagues.iter().map(|l| l.league).collect()).unwrap_or_default();
-        let cover = self.cover();
+        let legs: Vec<&str> = match &self.view.narrow {
+            Some(Narrow::Prediction(id)) => self
+                .preds
+                .ready()
+                .and_then(|(p, _)| p.predictions.iter().find(|p| &p.id == id))
+                .map(|p| p.legs.iter().filter_map(|l| l.game.as_ref().map(|g| g.id.as_str())).collect())
+                .unwrap_or_default(),
+            _ => vec![],
+        };
         let mut games: Vec<&GameSummary> = self
             .tl
             .games
             .values()
-            .filter(|g| match &cover {
-                Some(c) => c.covers_game(g, &self.tl.items),
-                None => timeline::in_scope(g, &self.scope, &row, &self.account.follows, &self.tl.items, &ix.prediction_games),
+            .filter(|g| match &self.view.narrow {
+                Some(_) => legs.contains(&g.id.as_str()) || self.tl.items.values().any(|i| i.game_id == g.id),
+                None => timeline::in_scope(g, &self.scope, &row, &self.account.follows, &self.tl.items),
             })
             .collect();
         games.sort_by(|a, b| a.starts_at.cmp(&b.starts_at));
-        crate::stakes::board_order(&games, |g| !crate::stakes::game_stakes(g, ix, &self.account.follows).is_empty())
+        timeline::board_order(&games, |g| !timeline::game_stakes(g).is_empty())
     }
 
     /// Step the narrowing (⇧] ⇧[): under Predictions and Fantasy through the cards, under the
@@ -201,7 +243,7 @@ impl State {
             let at = self.view.narrow.as_ref().and_then(|n| options.iter().position(|o| o == n));
             let next = step_stop(at, by, options.len()).map(|i| options[i].clone());
             self.select(None);
-            self.view.narrow = next.clone();
+            self.set_narrow(next.clone());
             let key = match &next {
                 Some(n) => narrow_key(n),
                 None => options.first().map(narrow_key).unwrap_or_default(),
@@ -212,8 +254,7 @@ impl State {
             }
             return true;
         }
-        let ix = self.stakes();
-        let ids: Vec<String> = self.board_games(&ix).iter().map(|g| g.id.clone()).collect();
+        let ids: Vec<String> = self.board_games().iter().map(|g| g.id.clone()).collect();
         if ids.is_empty() {
             return false;
         }
@@ -235,7 +276,7 @@ impl State {
     /// ⌘⌫ (and Esc in the cards): back to the whole Scope. Whether it was narrowed.
     pub fn clear_narrowing(&mut self) -> bool {
         if self.view.narrow.is_some() {
-            self.view.narrow = None;
+            self.set_narrow(None);
             return true;
         }
         if self.selected.is_some() && self.tab == Tab::Timeline {
@@ -245,19 +286,9 @@ impl State {
         false
     }
 
-    /// What the narrowing covers, if there is one to read.
-    pub fn cover(&self) -> Option<Cover> {
-        match self.view.narrow.as_ref()? {
-            Narrow::Prediction(id) => self.preds.ready()?.0.predictions.iter().find(|p| &p.id == id).map(Cover::prediction),
-            Narrow::Matchup(id) => self.fantasy.ready()?.leagues.iter().find(|l| &l.id == id).map(Cover::matchup),
-        }
-    }
-
-    /// The Viewer's stakes, from their Matchups and open Predictions (empty until they load).
-    pub fn stakes(&self) -> StakeIndex {
-        let preds = self.preds.ready().map(|(p, _)| p.predictions.as_slice()).unwrap_or_default();
-        let leagues = self.fantasy.ready().map(|f| f.leagues.as_slice()).unwrap_or_default();
-        StakeIndex::new(leagues, preds)
+    /// The Viewer has Stakes ("Affects me" is worth offering), as the server said.
+    pub fn has_stakes(&self) -> bool {
+        self.has_stakes
     }
 
     /// Catch-up, today only, until dismissed for this Read Marker.
@@ -309,19 +340,28 @@ impl State {
         self.view.by_key || tx.focus_visible()
     }
 
-    /// The Plays on screen, in order: the Scope's items, through the narrowing (a Game, a
-    /// Prediction, a Matchup), Highlights and "Affects me".
+    /// The Plays on screen, in order: the Scope's (or narrowing's) items, through the open Game,
+    /// Highlights and "Affects me" (what the server said moves one of the Viewer's stakes).
     pub fn shown(&self) -> Vec<&TimelineItem> {
-        let cover = self.cover();
-        let stakes = self.view.mine.then(|| self.stakes());
         self.tl
             .ordered()
             .into_iter()
             .filter(|it| self.selected.as_ref().is_none_or(|g| g == &it.game_id))
-            .filter(|it| cover.as_ref().is_none_or(|c| c.covers(it)))
             .filter(|it| !self.view.highlights || timeline::is_highlight(it))
-            .filter(|it| stakes.as_ref().is_none_or(|ix| crate::stakes::affects_viewer(it, ix)))
+            .filter(|it| !self.view.mine || it.stakes.as_ref().and_then(Option::as_ref).is_some_and(|s| s.affects_me))
             .collect()
+    }
+
+    /// `/live` upserts carry no Stakes: ask for the new ones naming a Player (today, while the
+    /// Viewer has any).
+    pub(super) fn ask_stakes(&mut self) {
+        if !self.has_stakes || !self.view.is_today() {
+            return;
+        }
+        let ids = self.tl.to_tag();
+        if !ids.is_empty() {
+            self.request(Request::Stakes(ids));
+        }
     }
 
     /// Put the keyboard on a Play (its ring shows). With a Game open (the feed narrowed to it),
@@ -465,7 +505,7 @@ impl State {
             return true;
         }
         if self.view.narrow.is_some() {
-            self.view.narrow = None;
+            self.set_narrow(None);
             return true;
         }
         false
@@ -530,6 +570,7 @@ impl State {
                         self.tl.with_items(page.items);
                         self.tl.with_games(games);
                         self.setup = page.setup;
+                        self.has_stakes = page.has_stakes;
                     }
                     Err(e) => self.error = Some(e.user_message()),
                 }
@@ -584,6 +625,7 @@ impl State {
                     self.tl.next_before = page.next_before;
                     self.tl.with_items(page.items);
                     self.tl.with_games(games);
+                    self.has_stakes = page.has_stakes;
                     self.loading_older = false;
                     self.view.older_failed = false;
                 }
@@ -680,7 +722,7 @@ pub const COMMANDS: &[Command] = &[
         name: "Only Plays That Affect Me",
         keys: &["m"],
         run: |s, _| {
-            s.view.mine = !s.view.mine && s.stakes().any();
+            s.view.mine = !s.view.mine && s.has_stakes();
             true
         },
     },

@@ -1,26 +1,20 @@
 /**
- * Under a bubble: what the play did for the Viewer (src/lib/timeline/
- * stakes.ts). Whose Fantasy Starter it named, and which of their open
- * Predictions' Legs it moved, with the Leg's count so far.
+ * Under a bubble: what the play did for the Viewer, as the server read it
+ * (the item's `stakes`, src/lib/timeline/stakes.ts). Whose Fantasy Starter
+ * it named, and which of their open Predictions' Legs it moved, with the
+ * Leg's count. Only where a StakesProvider says so (the Timeline).
  */
 
 import { createContext, useContext } from 'react'
 import type { TimelineItem } from '@/lib/model/timeline'
-import type { StakeIndex } from '@/lib/timeline/stakes'
 import { marginText, progressShare } from '@/lib/kalshi/props'
-import { itemStakes } from '@/lib/timeline/stakes'
 import { cn } from '@/lib/utils'
 
-const Stakes = createContext<StakeIndex | null>(null)
+const Stakes = createContext(false)
 
-export function StakesProvider({
-  index,
-  children,
-}: {
-  index: StakeIndex
-  children: React.ReactNode
-}) {
-  return <Stakes.Provider value={index}>{children}</Stakes.Provider>
+/** Show the plays' Stakes under them (the Timeline does). */
+export function StakesProvider({ children }: { children: React.ReactNode }) {
+  return <Stakes.Provider value>{children}</Stakes.Provider>
 }
 
 export function StakeTags({
@@ -30,10 +24,9 @@ export function StakeTags({
   item: TimelineItem
   align: 'left' | 'right'
 }) {
-  const index = useContext(Stakes)
-  if (!index) return null
-  const { fantasy, legs } = itemStakes(item, index)
-  if (!fantasy && legs.length === 0) return null
+  const shown = useContext(Stakes)
+  if (!shown || !item.stakes) return null
+  const { fantasy, legs } = item.stakes
   return (
     <span
       className={cn(

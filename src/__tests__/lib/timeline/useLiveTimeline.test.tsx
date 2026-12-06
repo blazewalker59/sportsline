@@ -15,6 +15,7 @@ import {
   applyLiveEvents,
   useLiveTimeline,
 } from '@/lib/timeline/useLiveTimeline'
+import { applyStakes, untagged } from '@/lib/timeline/liveStakes'
 
 /** The cursor pages are read at (undefined: a server without one). */
 const server = vi.hoisted(() => ({ cursor: undefined as number | undefined }))
@@ -24,11 +25,15 @@ vi.mock('@/lib/timeline/server', () => ({
       sportsDay: data.sportsDay,
       items: [],
       nextBefore: null,
+      follows: 'league:mlb',
+      scope: 'league:mlb',
+      setup: null,
       ...(server.cursor === undefined ? {} : { cursor: server.cursor }),
     }),
   ),
   getGames: vi.fn(() => Promise.resolve([])),
   getTimelineChanges: vi.fn(),
+  getTimelineStakes: vi.fn(),
 }))
 vi.mock('@/lib/games/server', () => ({
   getGameDetail: vi.fn(() => Promise.resolve(null)),
@@ -37,7 +42,7 @@ vi.mock('@/lib/games/server', () => ({
 
 const DAY = '2026-10-01'
 const MLB: Array<Follow> = [{ kind: 'league', league: 'mlb' }]
-const MLB_SOURCE = { follows: MLB }
+const MLB_SOURCE = { scope: 'mlb' as const, basis: '' }
 const NHL: Array<Follow> = [{ kind: 'league', league: 'nhl' }]
 
 function item(id: string, overrides: Partial<TimelineItem> = {}): TimelineItem {
@@ -84,13 +89,22 @@ function game(id: string, overrides: Partial<GameSummary> = {}): GameSummary {
   }
 }
 
-const page = (items: Array<TimelineItem>, follows?: string) => ({
+/** A cached page, read with these Follows (a Scope's, as resolved). */
+const page = (
+  items: Array<TimelineItem>,
+  follows: string,
+  extra: Partial<TimelinePage> = {},
+) => ({
   pages: [
     {
       sportsDay: DAY,
       items,
       nextBefore: null,
-      ...(follows === undefined ? {} : { follows, scope: null, setup: null }),
+      follows,
+      scope: null,
+      setup: null,
+      cursor: 0,
+      ...extra,
     },
   ],
   pageParams: [null],
@@ -111,8 +125,14 @@ function client() {
 describe('applyLiveEvents', () => {
   it('gives each cached Scope only the plays its Follows cover', () => {
     const qc = client()
-    qc.setQueryData(timelineKey(DAY, followsToParam(MLB)), page([]))
-    qc.setQueryData(timelineKey(DAY, followsToParam(NHL)), page([]))
+    qc.setQueryData(
+      timelineKey(DAY, followsToParam(MLB)),
+      page([], followsToParam(MLB)),
+    )
+    qc.setQueryData(
+      timelineKey(DAY, followsToParam(NHL)),
+      page([], followsToParam(NHL)),
+    )
 
     applyLiveEvents(qc, DAY, [
       { type: 'upsert', item: item('mlb-1') },
@@ -147,9 +167,88 @@ describe('applyLiveEvents', () => {
     expect(ids?.sort()).toEqual(['nhl-1', 'phi-1'])
   })
 
+  it('keeps what the server said a play and a Game did for the Viewer', () => {
+    const qc = client()
+    const mine = {
+      affectsMe: true,
+      fantasy: { side: 'mine' as const, names: ['Harper'] },
+      legs: [],
+    }
+    const key = timelineKey(DAY, followsToParam(MLB))
+    qc.setQueryData(
+      key,
+      page([item('p1', { stakes: mine })], followsToParam(MLB)),
+    )
+    qc.setQueryData(gamesKey(DAY), [game('g1', { stakes: ['fantasy'] })])
+    // A revision and a Game update off the socket carry no Viewer's Stakes.
+    applyLiveEvents(qc, DAY, [
+      { type: 'upsert', item: item('p1', { description: 'revised' }) },
+      { type: 'game', game: game('g1', { status: 'final' }) },
+    ])
+    const held = qc.getQueryData<Pages>(key)?.pages[0].items[0]
+    expect(held).toMatchObject({ description: 'revised', stakes: mine })
+    expect(
+      qc.getQueryData<Array<GameSummary>>(gamesKey(DAY))?.[0],
+    ).toMatchObject({ status: 'final', stakes: ['fantasy'] })
+  })
+
+  it('asks for the Stakes of new plays naming a Player, and puts them in', () => {
+    const qc = client()
+    const key = timelineKey(DAY, followsToParam(MLB))
+    qc.setQueryData(
+      key,
+      page([item('p1', { stakes: null })], followsToParam(MLB), {
+        hasStakes: true,
+      }),
+    )
+    const harper = [{ id: 'pl_harper', name: 'Bryce Harper', role: 'batter' }]
+    const events = [
+      { type: 'upsert' as const, item: item('p2', { players: harper }) },
+      { type: 'upsert' as const, item: item('p3') }, // names no one
+      {
+        type: 'upsert' as const,
+        item: item('nhl', { league: 'nhl', players: harper }),
+      },
+    ]
+    applyLiveEvents(qc, DAY, events)
+    // Not p3 (no Player), not the NHL play (no cached page took it).
+    expect(untagged(qc, DAY, events)).toEqual(['p2'])
+    const stakes = { affectsMe: true, fantasy: null, legs: [] }
+    applyStakes(qc, DAY, {
+      hasStakes: true,
+      items: [{ id: 'p2', stakes }],
+    })
+    expect(
+      qc.getQueryData<Pages>(key)?.pages[0].items.find((i) => i.id === 'p2')
+        ?.stakes,
+    ).toEqual(stakes)
+    expect(untagged(qc, DAY, events)).toEqual([])
+  })
+
+  it('asks nothing while the Viewer has no Stakes', () => {
+    const qc = client()
+    qc.setQueryData(
+      timelineKey(DAY, followsToParam(MLB)),
+      page([], followsToParam(MLB), { hasStakes: false }),
+    )
+    const events = [
+      {
+        type: 'upsert' as const,
+        item: item('p2', {
+          players: [{ id: 'pl_x', name: 'X', role: 'batter' }],
+        }),
+      },
+    ]
+    applyLiveEvents(qc, DAY, events)
+    expect(untagged(qc, DAY, events)).toEqual([])
+  })
+
   it('removes a play from every Scope', () => {
     const qc = client()
-    qc.setQueryData(timelineKey(DAY, followsToParam(MLB)), page([item('p1')]))
+    qc.setQueryData(
+      timelineKey(DAY, followsToParam(MLB)),
+      page([item('p1')], followsToParam(MLB)),
+    )
     applyLiveEvents(qc, DAY, [{ type: 'remove', id: 'p1', gameId: 'g1' }])
     expect(pageIds(qc, MLB)).toEqual([])
   })

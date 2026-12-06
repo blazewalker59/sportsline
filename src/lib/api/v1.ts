@@ -49,6 +49,10 @@ import {
 } from '@/lib/timeline/read'
 import { readScopeTabs } from '@/lib/timeline/scopes'
 import {
+  readTimelineStakes,
+  timelineStakesInput,
+} from '@/lib/timeline/stakesRead'
+import {
   readTimelineChanges,
   timelineChangesInput,
 } from '@/lib/timeline/changes'
@@ -137,6 +141,8 @@ export interface Route {
    * that never answered gets this rather than running again.
    */
   record?: (call: Call) => Promise<unknown>
+  /** Headers on its answer (a deprecated route's `Deprecation` and `Sunset`). */
+  headers?: Record<string, string>
 }
 
 const get = (
@@ -159,9 +165,24 @@ const SCOPE_SWITCH: Record<TokenScope, string> = {
   roster: 'Switch on “Can make roster moves” for this Mac on the Agents page.',
 }
 
+/**
+ * `/me` is deprecated for `/viewer` (docs/adr/0013, "Deprecations"): kept
+ * for Mac builds already installed (16 and before boot from it) until its
+ * Sunset, and said so on every answer (RFC 9745's `Deprecation`, RFC 8594's
+ * `Sunset`, a `Link` to its successor).
+ */
+export const ME_DEPRECATION = {
+  deprecation: '@1796515200', // 2026-12-06: the Mac app moved to /viewer
+  sunset: 'Mon, 01 Feb 2027 00:00:00 GMT',
+  link: '</api/v1/viewer>; rel="successor-version"',
+} as const
+
 const ROUTES: Array<Route> = [
-  // Deprecated for clients other than the web: /viewer is the shared part.
-  get(/^\/me$/, ({ ctx }) => readViewerState(ctx)),
+  // Deprecated: native Mac builds up to 16 boot from it; /viewer replaces it.
+  {
+    ...get(/^\/me$/, ({ ctx }) => readViewerState(ctx)),
+    headers: ME_DEPRECATION,
+  },
   get(/^\/viewer$/, async ({ ctx }) => {
     const [state, scopes] = await Promise.all([
       readViewerState(ctx),
@@ -171,24 +192,28 @@ const ROUTES: Array<Route> = [
   }),
   get(/^\/timeline$/, ({ ctx, url }) =>
     readTimeline(
-      ctx,
+      noFollows(ctx, url),
       timelineInput.parse({
         sportsDay: param(url, 'sportsDay'),
         scope: param(url, 'scope'),
-        follows: param(url, 'follows'),
         includeRoutine: flag(param(url, 'includeRoutine')),
         before: param(url, 'before'),
       }),
     ),
   ),
   get(/^\/timeline\/scopes$/, ({ ctx }) => readScopeTabs(ctx)),
+  get(/^\/timeline\/stakes$/, ({ ctx, url }) =>
+    readTimelineStakes(
+      ctx,
+      timelineStakesInput.parse({ items: param(url, 'items') }),
+    ),
+  ),
   get(/^\/timeline\/changes$/, ({ ctx, url }) =>
     readTimelineChanges(
-      ctx,
+      noFollows(ctx, url),
       timelineChangesInput.parse({
         since: param(url, 'since'),
         scope: param(url, 'scope'),
-        follows: param(url, 'follows'),
         includeRoutine: flag(param(url, 'includeRoutine')),
         sportsDay: param(url, 'sportsDay'),
         limit: param(url, 'limit'),
@@ -495,6 +520,7 @@ export async function serveApiV1(
           device,
           representation: false,
         }),
+        route.headers,
       )
     } catch (error) {
       return errorResponse(error, env, url, auth.viewer.id)
@@ -674,13 +700,15 @@ function permission(auth: Authenticated, route: Route): Response | null {
   })
 }
 
-function answer(body: unknown): Response {
+function answer(body: unknown, headers?: Record<string, string>): Response {
   if (body === undefined)
     return new Response(null, {
       status: 204,
-      headers: { 'cache-control': 'no-store' },
+      headers: { 'cache-control': 'no-store', ...headers },
     })
-  return Response.json(body, { headers: { 'cache-control': 'no-store' } })
+  return Response.json(body, {
+    headers: { 'cache-control': 'no-store', ...headers },
+  })
 }
 
 async function errorResponse(
@@ -730,6 +758,19 @@ function prefersRepresentation(headers: Headers): boolean {
         .toLowerCase()
         .replace(/\s*=\s*/, '=') === 'return=representation',
   )
+}
+
+/**
+ * `follows=` (Follows built on the client) was retired for `scope=`
+ * (docs/adr/0013, "Deprecations"): say so, rather than quietly answering
+ * for every League.
+ */
+function noFollows<T>(ctx: T, url: URL): T {
+  if (url.searchParams.has('follows'))
+    throw new UserError(
+      'follows= is no longer taken: send scope= (docs/api-v1.md, "Scopes")',
+    )
+  return ctx
 }
 
 function param(url: URL, name: string): string | undefined {

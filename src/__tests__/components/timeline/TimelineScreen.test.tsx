@@ -42,10 +42,15 @@ import { parseScope } from '@/lib/model/scope'
 const day = sportsDayOf(new Date())
 const fx = timelineFixture(day)
 
+// The page says what an empty Scope still needs (the server's `setup`):
+// a test sets it through `scopeOver`, as it sets the Scope.
 vi.mock('@/lib/timeline/useLiveTimeline', () => ({
   useLiveTimeline: () => ({
-    items: fx.items,
+    items: (scopeOver.current as { items?: typeof fx.items }).items ?? fx.items,
     follows: [],
+    setup: (scopeOver.current as { setup?: string }).setup ?? null,
+    hasStakes:
+      (scopeOver.current as { hasStakes?: boolean }).hasStakes ?? false,
     previousItems: [],
     previousGames: [],
     games: fx.games,
@@ -148,7 +153,6 @@ vi.mock('@/components/timeline/useTimelineScope', async () => {
         : {}
       return {
         scope: requestedScope ?? 'all',
-        setup: null,
         follows: visibleLeagues(DEFAULT_LEAGUE_SETTINGS).map((league) => ({
           kind: 'league',
           league,
@@ -1005,5 +1009,62 @@ describe('TimelineScreen, narrow: the home board', () => {
       expect(document.querySelector('[data-scope-prompt]')).toBeTruthy(),
     )
     expect(board()).toBeNull()
+  })
+})
+
+describe('TimelineScreen, Stakes (read on the server)', () => {
+  beforeEach(() => setWide(false))
+  afterEach(() => {
+    cleanup()
+    scopeOver.current = {}
+  })
+
+  // The server tagged Brunson's shot as the Viewer's own Starter and
+  // Tatum's as their opponent's; the rest carry nothing.
+  const tagged = () =>
+    fx.items.map((i) =>
+      i.id === 'p_nba_2'
+        ? {
+            ...i,
+            stakes: {
+              affectsMe: true,
+              fantasy: { side: 'mine' as const, names: ['Brunson'] },
+              legs: [],
+            },
+          }
+        : i.id === 'p_nba_1'
+          ? {
+              ...i,
+              stakes: {
+                affectsMe: false,
+                fantasy: { side: 'opponent' as const, names: ['Tatum'] },
+                legs: [],
+              },
+            }
+          : { ...i, stakes: null },
+    )
+
+  it('tags each play as the server said, and “Affects me” keeps the Viewer’s own', async () => {
+    scopeOver.current = { items: tagged(), hasStakes: true }
+    renderTimeline('/?scope=all')
+    await waitFor(() =>
+      expect(scopeFeed()!.textContent).toContain('★ Your starter · Brunson'),
+    )
+    expect(scopeFeed()!.textContent).toContain('Opponent · Tatum')
+    fireEvent.click(screen.getByRole('button', { name: 'Affects me' }))
+    await waitFor(() =>
+      expect(scopeFeed()!.textContent).not.toContain('Jayson Tatum'),
+    )
+    expect(scopeFeed()!.textContent).toContain('Jalen Brunson')
+    expect(scopeFeed()!.textContent).not.toContain('Josh Allen')
+  })
+
+  it('offers no “Affects me” when the server says there are no Stakes', async () => {
+    scopeOver.current = { items: tagged(), hasStakes: false }
+    renderTimeline('/?scope=all')
+    await waitFor(() =>
+      expect(scopeFeed()!.textContent).toContain('Jalen Brunson'),
+    )
+    expect(screen.queryByRole('button', { name: 'Affects me' })).toBeNull()
   })
 })

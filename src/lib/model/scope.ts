@@ -115,6 +115,46 @@ interface Starter {
   playerId?: string | null
 }
 
+/** A Prediction, as narrowing to it cares: its Legs' Players and Games. */
+export interface PredictionLegs {
+  legs: ReadonlyArray<{
+    playerId?: string | null
+    game: { id: string } | null
+  }>
+}
+
+/**
+ * What one Prediction covers: plays naming each Player a Leg is about, and
+ * the whole Game for every other Leg.
+ */
+export function predictionCover(p: PredictionLegs): Array<Follow> {
+  const out = new Map<string, Follow>()
+  for (const leg of p.legs) {
+    if (leg.playerId)
+      out.set(`p:${leg.playerId}`, { kind: 'player', playerId: leg.playerId })
+    else if (leg.game)
+      out.set(`g:${leg.game.id}`, { kind: 'game', gameId: leg.game.id })
+  }
+  return [...out.values()]
+}
+
+/**
+ * What one Fantasy Matchup covers: plays naming either side's Starters.
+ * (Unmatched Starters, team defenses among them, can't be followed by play.)
+ */
+export function matchupCover(league: FantasyStarters): Array<Follow> {
+  const m = league.matchup
+  const ids = [...(m?.mine.lineup ?? []), ...(m?.opponent?.lineup ?? [])]
+    .filter((p) => p.starter && p.playerId)
+    .map((p) => p.playerId!)
+  // As Player Follows (a few dozen ids at most); with no Starters matched
+  // yet, an id that covers nothing rather than every league's.
+  return (ids.length ? [...new Set(ids)] : ['pl_none']).map((playerId) => ({
+    kind: 'player' as const,
+    playerId,
+  }))
+}
+
 /** The Games the Viewer's open Predictions depend on, each once. */
 export function predictionGamesOf(
   open: ReadonlyArray<PredictionGames>,
@@ -182,15 +222,43 @@ export interface ScopeBasis {
   fantasyLeagues: ReadonlyArray<FantasyStarters>
   kalshiLinked: boolean
   fantasyLinked: boolean
+  /**
+   * For `prediction:<id>`: that Prediction of the Viewer's (any status),
+   * or null if they have none by that id.
+   */
+  prediction?: PredictionLegs | null
+  /**
+   * For `matchup:<leagueId>`: that league of the Viewer's, if it's on and
+   * has a Matchup (else null: there's nothing to narrow to).
+   */
+  matchup?: FantasyStarters | null
 }
 
 /**
  * A Timeline's Scope as the API names it: a Scope, with a League as
- * `league:<league>`, or one Game (`game:<gameId>`).
+ * `league:<league>`; one Game (`game:<gameId>`); or the Predictions or
+ * Fantasy Scope narrowed to one Prediction (`prediction:<id>`) or one
+ * league's Matchup (`matchup:<leagueId>`).
  */
-export type TimelineScope = Scope | `game:${string}`
+export type TimelineScope =
+  Scope | `game:${string}` | `prediction:${string}` | `matchup:${string}`
 
-/** `all`, `following`, `predictions`, `fantasy`, `league:nfl`, `game:gm_…`. */
+/** What one Prediction or Matchup a Scope is narrowed to, if it is. */
+export function narrowedTo(
+  scope: TimelineScope,
+): { kind: 'prediction' | 'matchup'; id: string } | null {
+  for (const kind of ['prediction', 'matchup'] as const)
+    if (scope.startsWith(`${kind}:`))
+      return { kind, id: scope.slice(kind.length + 1) }
+  return null
+}
+
+/**
+ * `all`, `following`, `predictions`, `fantasy`, `league:nfl`, `game:gm_…`,
+ * `prediction:<id>`, `matchup:<leagueId>`. A Prediction's id holds its
+ * market's ticker (`<viewer>~KX…`), so those two take any id without
+ * spaces or commas.
+ */
 export function parseTimelineScope(value: unknown): TimelineScope | undefined {
   if (typeof value !== 'string') return undefined
   if (value.startsWith('league:')) {
@@ -198,6 +266,8 @@ export function parseTimelineScope(value: unknown): TimelineScope | undefined {
     return isRowItem(league) ? league : undefined
   }
   if (/^game:gm_\w+$/.test(value)) return value as `game:${string}`
+  if (/^(prediction|matchup):[^\s,]{1,200}$/.test(value))
+    return value as `prediction:${string}` | `matchup:${string}`
   return value === 'all' ||
     value === 'following' ||
     value === 'predictions' ||
@@ -222,9 +292,17 @@ export function scopeSetup(
     fantasyLeagues: ReadonlyArray<FantasyStarters>
   },
 ): ScopeSetup | null {
+  // Narrowed to one Prediction or Matchup: its Scope's link first (a
+  // Matchup's league needn't have its Matchup in yet).
+  const narrowed = narrowedTo(scope)?.kind
   if (scope === 'following' && basis.followed.length === 0) return 'following'
-  if (scope === 'predictions' && !basis.kalshiLinked) return 'predictions'
-  if (scope === 'fantasy' && !basis.fantasyLinked) return 'fantasy'
+  if (
+    (scope === 'predictions' || narrowed === 'prediction') &&
+    !basis.kalshiLinked
+  )
+    return 'predictions'
+  if ((scope === 'fantasy' || narrowed === 'matchup') && !basis.fantasyLinked)
+    return 'fantasy'
   if (scope === 'fantasy' && matchupLeagues(basis.fantasyLeagues).length === 0)
     return 'fantasy-matchups'
   return null
@@ -243,6 +321,18 @@ export function coverScope(
   if (scope.startsWith('game:'))
     return {
       follows: [{ kind: 'game', gameId: scope.slice('game:'.length) }],
+      setup: null,
+    }
+  // One Prediction or Matchup; one the Viewer doesn't have covers nothing.
+  const narrowed = narrowedTo(scope)
+  if (narrowed?.kind === 'prediction')
+    return {
+      follows: basis.prediction ? predictionCover(basis.prediction) : [],
+      setup: null,
+    }
+  if (narrowed?.kind === 'matchup')
+    return {
+      follows: basis.matchup ? matchupCover(basis.matchup) : [],
       setup: null,
     }
   return {

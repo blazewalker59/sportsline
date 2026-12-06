@@ -9,8 +9,7 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { getGames, getTimeline } from './server'
 import type { QueryClient } from '@tanstack/react-query'
 import type { TimelinePage } from './server'
-import type { Scope } from '@/lib/model/scope'
-import type { Follow } from '@/lib/model/timeline'
+import type { Scope, TimelineScope } from '@/lib/model/scope'
 import type { ViewerState } from '@/lib/viewer/server'
 import {
   defaultScope,
@@ -19,23 +18,22 @@ import {
   timelineScopeParam,
 } from '@/lib/model/scope'
 import { DEFAULT_LEAGUE_SETTINGS, visibleLeagues } from '@/lib/model/leagues'
-import { followsToParam } from '@/lib/model/timeline'
 
 const STALE_MS = 30_000
 
 /**
- * What a Timeline reads: a Scope, turned into Follows on the server
- * (`basis`: what those Follows depend on, for the cache key), or Follows
- * of its own (one Prediction or Matchup selected, or nothing yet).
+ * What a Timeline reads: a Scope (or one Prediction or Matchup it's
+ * narrowed to), turned into Follows on the server; `basis` is what those
+ * Follows depend on, for the cache key.
  */
-export type TimelineSource =
-  { scope: Scope; basis: string } | { follows: ReadonlyArray<Follow> }
+export interface TimelineSource {
+  scope: TimelineScope
+  basis: string
+}
 
-/** A source's place in the cache: its Follows param, or its Scope's. */
+/** A source's place in the cache: its Scope, and what that depends on. */
 export function timelineSourceKey(source: TimelineSource): string {
-  return 'scope' in source
-    ? `scope:${source.scope}|${source.basis}`
-    : followsToParam(source.follows)
+  return `scope:${source.scope}|${source.basis}`
 }
 
 export function timelineKey(sportsDay: string, sourceKey: string) {
@@ -58,9 +56,7 @@ export function timelineQuery(sportsDay: string, source: TimelineSource) {
       getTimeline({
         data: {
           sportsDay,
-          ...('scope' in source
-            ? { scope: timelineScopeParam(source.scope) }
-            : { follows: followsToParam(source.follows) }),
+          scope: timelineScopeParam(source.scope),
           includeRoutine: true,
           ...(pageParam ? { before: pageParam } : {}),
         },
@@ -93,8 +89,6 @@ export function openingSource(
   const viewerFollows = state.follows.map((f) => f.follow)
   const scope = requested ?? defaultScope(viewerFollows)
   if (scope === 'predictions' || scope === 'fantasy') return null
-  // Following with nothing followed offers to set it up: no feed.
-  if (scope === 'following' && viewerFollows.length === 0) return null
   return {
     scope,
     basis: scopeBasisKey(scope, {

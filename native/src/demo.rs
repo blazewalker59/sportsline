@@ -37,6 +37,7 @@ pub fn respond(req: Request) -> Option<Response> {
             Response::Page(query, r)
         }
         Request::Scopes => Response::Scopes(Ok(scopes())),
+        Request::Stakes(ids) => Response::Stakes(Ok(stakes_of(&ids))),
         Request::Game(id) => {
             let r = detail(&id);
             Response::Game(id, r)
@@ -217,24 +218,116 @@ fn act(a: Act) -> Response {
             });
             Response::MoveMade { league_id, move_id, result }
         }
-        Act::Me => Response::Me(boot().map(|b| b.me)),
+        Act::Viewer => Response::Viewer(boot().map(|b| b.me)),
         Act::More(ask, before) => Response::More(ask.demo(before)),
         Act::Extra(a) => Response::Extra(crate::api::fantasy_extras::demo::act(a)),
     }
 }
 
 pub fn boot() -> std::result::Result<Boot, Error> {
-    let me: Me = decode(json!({
+    let me: ViewerState = decode(json!({
         "viewer": { "id": "demo", "name": "Demo", "image": null, "email": "" },
         "follows": [], "readAt": null,
-        "leagues": { "order": ["mlb", "nba", "nfl", "nhl"], "hidden": [] }
+        "leagues": { "order": ["mlb", "nba", "nfl", "nhl"], "hidden": [] },
+        "scopes": { "default": "all", "tabs": [], "leagues": [] }
     }))?;
     let mut me = me;
     me.follows = follows_list();
-    let scopes = scopes();
+    me.scopes = scopes();
+    let scopes = me.scopes.clone();
     let query = TimelineQuery::Scope(scopes.default.clone());
     let page = page(&query)?;
-    Ok(Boot { me, scope: scopes.default.clone(), scopes, legacy: false, query, page, games: games() })
+    Ok(Boot { me, scope: scopes.default.clone(), scopes, query, page, games: games() })
+}
+
+// ---------------------------------------------------------------- Stakes, as the server says them
+// The demo stands in for the server, which reads the Viewer's Stakes from their Matchups and
+// open Predictions (src/lib/timeline/stakes.ts). These are its answers for the demo's own
+// Matchup and Predictions (`fantasy()`, `predictions()`), by Player and by Game.
+
+/// The demo Viewer's Starters (and their opponent's).
+const STARTERS: [(&str, FantasySide); 8] = [
+    ("pl_hurts", FantasySide::Mine),
+    ("pl_kelce", FantasySide::Mine),
+    ("pl_lamb", FantasySide::Mine),
+    ("pl_pacheco", FantasySide::Mine),
+    ("pl_mahomes", FantasySide::Opponent),
+    ("pl_brown", FantasySide::Opponent),
+    ("pl_cook", FantasySide::Opponent),
+    ("pl_goedert", FantasySide::Opponent),
+];
+
+/// What the demo Viewer has riding on each Game (Following aside): an open Prediction's Leg, a
+/// Starter's team.
+const GAME_STAKES: [(&str, &[GameStake]); 5] = [
+    ("gm_lad_sf", &[GameStake::Prediction]),
+    ("gm_bos_nyk", &[GameStake::Prediction]),
+    ("gm_kc_buf", &[GameStake::Prediction, GameStake::Fantasy]),
+    ("gm_phi_dal", &[GameStake::Prediction, GameStake::Fantasy]),
+    ("gm_tor_mtl", &[GameStake::Prediction]),
+];
+
+/// The open Predictions' pending Legs on the demo's Players.
+fn leg_stakes(player_id: &str) -> Vec<LegStake> {
+    match player_id {
+        "pl_matthews" => vec![LegStake {
+            prediction: StakePrediction { id: "pr_2".into(), title: "Auston Matthews 2+ points".into(), kind: "single".into() },
+            leg: StakeLeg {
+                title: "Matthews 2+ points".into(),
+                player_name: Some("Auston Matthews".into()),
+                progress: Some(crate::api::accounts::Progress { current: 1.0, target: 2.0, label: "PTS".into(), margin: None }),
+                status: "pending".into(),
+            },
+        }],
+        _ => vec![],
+    }
+}
+
+/// What a demo play did for the Viewer, as the server would say.
+fn item_stakes(players: &[crate::api::Player]) -> Option<ItemStakes> {
+    let side_of = |id: &str| STARTERS.iter().find(|(p, _)| *p == id).map(|(_, s)| *s);
+    let mine = players.iter().any(|p| side_of(&p.id) == Some(FantasySide::Mine));
+    let side = if mine { FantasySide::Mine } else { FantasySide::Opponent };
+    let mut names: Vec<String> = vec![];
+    for p in players.iter().filter(|p| side_of(&p.id) == Some(side)) {
+        let n = p.name.split_once(' ').map(|(_, rest)| rest.to_string()).unwrap_or_else(|| p.name.clone());
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    let legs: Vec<LegStake> = players.iter().flat_map(|p| leg_stakes(&p.id)).collect();
+    let fantasy = (!names.is_empty()).then_some(FantasyStake { side, names });
+    if fantasy.is_none() && legs.is_empty() {
+        return None;
+    }
+    Some(ItemStakes { affects_me: mine || !legs.is_empty(), fantasy, legs })
+}
+
+/// `/timeline/stakes`: the demo's items (its page's, and the ticker's `mock-live-<n>`).
+fn stakes_of(ids: &[String]) -> crate::api::TimelineStakes {
+    let page = items();
+    let items = ids
+        .iter()
+        .filter_map(|id| {
+            let it = match id.strip_prefix("mock-live-").and_then(|n| n.parse().ok()) {
+                Some(n) => live_pool(n),
+                None => page.iter().find(|i| &i.id == id)?.clone(),
+            };
+            Some(crate::api::ItemStakesOf { id: id.clone(), stakes: item_stakes(&it.players) })
+        })
+        .collect();
+    crate::api::TimelineStakes { has_stakes: true, items }
+}
+
+/// A demo Game's marks, with Following from the demo's Follows.
+fn game_stakes(g: &GameSummary) -> Vec<GameStake> {
+    let following = follows_list().iter().any(|f| match &f.follow {
+        ViewerFollow::League { league } => *league == g.league,
+        ViewerFollow::Team { team_id } => *team_id == g.away_team.id || *team_id == g.home_team.id,
+        ViewerFollow::Player { .. } => false,
+    });
+    let rest = GAME_STAKES.iter().find(|(id, _)| *id == g.id).map(|(_, s)| s.to_vec()).unwrap_or_default();
+    following.then_some(GameStake::Following).into_iter().chain(rest).collect()
 }
 
 /// The demo's tabs, as `/timeline/scopes` gives them.
@@ -252,7 +345,7 @@ fn scopes() -> TimelineScopes {
 
 /// A Scope's page, as the server would resolve it over the demo slate.
 fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
-    let TimelineQuery::Scope(scope) = query else { return Err(not_found("Scope")) };
+    let TimelineQuery::Scope(scope) = query;
     let follows = follows_list();
     let (items, setup, resolved): (Vec<TimelineItem>, Option<&str>, String) = match scope.as_str() {
         "all" => (items(), None, "league:mlb,league:nba,league:nfl,league:nhl".into()),
@@ -280,6 +373,15 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
             )
         }
         "fantasy" => (vec![], Some("fantasy-matchups"), String::new()),
+        // Narrowed to one of the demo's Predictions or Matchups, as the server covers them.
+        s if s.starts_with("prediction:") || s.starts_with("matchup:") => {
+            let (players, games) = narrowed_cover(s);
+            let shown =
+                items().into_iter().filter(|i| games.contains(&i.game_id) || i.players.iter().any(|p| players.contains(&p.id))).collect();
+            let follows =
+                players.iter().map(|p| format!("player:{p}")).chain(games.iter().map(|g| format!("game:{g}"))).collect::<Vec<_>>();
+            (shown, None, follows.join(","))
+        }
         s => match s.strip_prefix("league:").and_then(|l| serde_json::from_value::<League>(json!(l)).ok()) {
             Some(l) => (items().into_iter().filter(|i| i.league == l).collect(), None, s.to_string()),
             None => return Err(Error::Api { status: 400, code: "bad_request".into(), message: "scope: Unknown scope".into() }),
@@ -288,12 +390,45 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
     Ok(TimelinePage {
         cursor: Some(DEMO_CURSOR),
         sports_day: SPORTS_DAY.into(),
-        items,
+        items: items
+            .into_iter()
+            .map(|mut i| {
+                i.stakes = Some(item_stakes(&i.players));
+                i
+            })
+            .collect(),
         next_before: None,
         follows: resolved,
         scope: Some(scope.clone()),
         setup: setup.map(Into::into),
+        has_stakes: true,
     })
+}
+
+/// What `prediction:<id>` or `matchup:<leagueId>` covers over the demo's own Predictions and
+/// Matchups, as the server would: a Prediction's Player Legs' Players and its other Legs' Games;
+/// a Matchup's Starters, either side. (Players, Games.)
+fn narrowed_cover(scope: &str) -> (Vec<String>, Vec<String>) {
+    let (mut players, mut games) = (vec![], vec![]);
+    if let Some(id) = scope.strip_prefix("prediction:") {
+        let preds = predictions().map(|(p, _)| p.predictions).unwrap_or_default();
+        for leg in preds.iter().filter(|p| p.id == id).flat_map(|p| &p.legs) {
+            match (&leg.player_id, &leg.game) {
+                (Some(pl), _) => players.push(pl.clone()),
+                (None, Some(g)) => games.push(g.id.clone()),
+                (None, None) => {}
+            }
+        }
+    } else if let Some(id) = scope.strip_prefix("matchup:") {
+        let leagues = fantasy().map(|f| f.leagues).unwrap_or_default();
+        for m in leagues.iter().filter(|l| l.id == id && l.enabled).filter_map(|l| l.matchup.as_ref()) {
+            let opp = m.opponent.as_ref().map(|o| o.lineup.as_slice()).unwrap_or_default();
+            players.extend(m.mine.lineup.iter().chain(opp).filter(|p| p.starter).filter_map(|p| p.player_id.clone()));
+        }
+    }
+    players.dedup();
+    games.dedup();
+    (players, games)
 }
 
 pub const SPORTS_DAY: &str = "2026-12-05";
@@ -529,6 +664,11 @@ pub fn games() -> Vec<GameSummary> {
             home_team: team(league, h.0, h.1),
             score: Score { away: sa, home: sh },
             situation: Some(Situation { segment_label: seg.into(), detail: serde_json::from_str(sit).ok() }),
+            stakes: None,
+        })
+        .map(|mut g| {
+            g.stakes = Some(game_stakes(&g));
+            g
         })
         .collect()
 }
@@ -595,6 +735,8 @@ fn item(
         summary: None,
         reactions: None,
         detail: None,
+        // As `/live` sends it: the page (`page`) adds the Viewer's.
+        stakes: None,
     }
 }
 
