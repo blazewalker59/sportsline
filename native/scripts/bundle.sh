@@ -8,6 +8,8 @@
 #
 # SIGN_IDENTITY picks the signing identity (default "-", ad hoc). A Developer ID identity
 # (and notarization) is what a distributed build needs; see README "Known gaps".
+# Without --install it only builds: nothing outside native/ is written and nothing is opened,
+# so CI runs it as is.
 set -eu
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,8 +31,8 @@ cd "$here"
 cargo build --release --bin "$exe"
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-# A build number that only grows: commits on this branch.
-build="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+# A build number that only grows: BUILD_NUMBER if given, CI's run number, else commits here.
+build="${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}}"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

@@ -51,4 +51,14 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: cargo build --release
+      # The release build, as the app bundle: native/dist/Sportsline.app, ad-hoc signed.
+      - name: Bundle Sportsline.app
+        run: scripts/bundle.sh
+      - name: Zip the bundle
+        run: ditto -c -k --keepParent dist/Sportsline.app dist/Sportsline.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Sportsline-${{ github.sha }}
+          path: native/dist/Sportsline.zip
+          retention-days: 7
+          if-no-files-found: error
