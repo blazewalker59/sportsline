@@ -20,6 +20,8 @@ pub static HANDLE: OnceLock<AppHandle<State>> = OnceLock::new();
 static CMDS: OnceLock<Mutex<Sender<Cmd>>> = OnceLock::new();
 
 /// Run `f` on the UI thread with the state (no-op before the app's handle exists).
+pub fn log() -> bool { std::env::var_os("SPORTSLINE_LOG").is_some() }
+
 pub fn push(f: impl FnOnce(&mut State, &mut Tx) + Send + 'static) {
     if let Some(h) = HANDLE.get() { h.update(f); }
 }
@@ -71,7 +73,7 @@ pub fn start(client: Client) {
         match boot(&c) {
             Ok(b) => {
                 let follows = b.follows.clone();
-                push(move |s, _| s.apply_boot(b));
+                push(move |s, _| { s.apply_boot(b); if log() { eprintln!("ui: booted, {} items, {} games", s.tl.items.len(), s.tl.games.len()); } });
                 let live = c.clone();
                 std::thread::Builder::new().name("sl-live".into())
                     .spawn(move || run_live(live, follows)).ok();
@@ -83,7 +85,10 @@ pub fn start(client: Client) {
         while let Ok(cmd) = rx.recv() {
             match cmd {
                 Cmd::LoadOlder { follows, before } => match client.timeline(&follows, Some(&before)) {
-                    Ok(page) => push(move |s, _| { s.tl.next_before = page.next_before; s.tl.with_items(page.items); s.loading_older = false; }),
+                    Ok(page) => push(move |s, _| {
+                        s.tl.next_before = page.next_before; s.tl.with_items(page.items); s.loading_older = false;
+                        if log() { eprintln!("ui: older page merged, {} items", s.tl.items.len()); }
+                    }),
                     Err(e) => push(move |s, _| { s.loading_older = false; s.error = Some(e.to_string()); }),
                 },
                 Cmd::LoadGame(id) => {
@@ -147,15 +152,19 @@ pub fn run_live(client: Client, follows: String) {
     let mut missed = false;
     loop {
         push(move |s, _| s.conn = if attempts == 0 { Conn::Connecting } else { Conn::Reconnecting(attempts) });
+        if log() { eprintln!("net: connecting (attempt {attempts})"); }
         match connect(&client, &follows) {
             Ok(mut ws) => {
                 if missed {
                     if let (Ok(page), Ok(games)) = (client.timeline(&follows, None), client.games()) {
-                        push(move |s, tx| { s.tl.with_items(page.items); s.tl.with_games(games); s.refetches += 1; tx.animated(); });
+                        push(move |s, tx| {
+                            s.tl.with_items(page.items); s.tl.with_games(games); s.refetches += 1; tx.animated();
+                            if log() { eprintln!("ui: gap refetch {} merged, {} items", s.refetches, s.tl.items.len()); }
+                        });
                     }
                 }
                 attempts = 0;
-                push(|s, _| s.conn = Conn::Live);
+                push(|s, _| { s.conn = Conn::Live; if log() { eprintln!("ui: conn = live"); } });
                 let mut pinged = Instant::now();
                 let why = loop {
                     if pinged.elapsed() >= Duration::from_secs(25) {
@@ -165,6 +174,7 @@ pub fn run_live(client: Client, follows: String) {
                     match read(&mut ws) {
                         Read::Frame(events) if !events.is_empty() => push(move |s, tx| {
                             s.frames += 1;
+                            if log() { eprintln!("ui: frame {} ({} events), {} items", s.frames, events.len(), s.tl.items.len()); }
                             if s.apply_events(events) { tx.animated(); }
                         }),
                         Read::Frame(_) | Read::Idle => {}
@@ -182,18 +192,20 @@ pub fn run_live(client: Client, follows: String) {
         missed = true;
         attempts += 1;
         push(move |s, _| s.conn = Conn::Reconnecting(attempts));
-        std::thread::sleep(backoff(attempts));
+        let wait = backoff(attempts);
+        if log() { eprintln!("net: retry in {wait:?}"); }
+        std::thread::sleep(wait);
     }
 }
 
-/// Headless verification: connect, wait up to `wait` for the first non-empty frame.
+/// Headless verification: connect, wait up to `wait` for the first frame carrying an upsert.
 pub fn first_frame(client: &Client, follows: &str, wait: Duration) -> Result<Vec<TimelineEvent>, String> {
     let mut ws = connect(client, follows)?;
     let start = Instant::now();
     ws.send(Message::text("ping")).map_err(|e| e.to_string())?;
     while start.elapsed() < wait {
         match read(&mut ws) {
-            Read::Frame(ev) if !ev.is_empty() => return Ok(ev),
+            Read::Frame(ev) if ev.iter().any(|e| matches!(e, TimelineEvent::Upsert { .. })) => return Ok(ev),
             Read::Closed(why) => return Err(why),
             _ => {}
         }

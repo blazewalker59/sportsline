@@ -180,6 +180,12 @@ impl State {
         self.tl.next_before = b.page.next_before;
         self.tl.with_items(b.page.items);
         self.tl.with_games(b.games);
+        // SPORTSLINE_SELFTEST: exercise the worker's paging and Game Detail without clicking.
+        if std::env::var_os("SPORTSLINE_SELFTEST").is_some() && !headless() {
+            self.load_older();
+            let id = first_live_game(self);
+            self.select(id);
+        }
     }
 
     pub fn apply_events(&mut self, events: Vec<TimelineEvent>) -> bool {
@@ -205,6 +211,7 @@ impl State {
 
     pub fn set_detail(&mut self, id: &str, r: Result<GameDetail, String>) {
         if self.detail.as_ref().is_none_or(|d| d.id != id) { return; }
+        if net::log() { eprintln!("ui: game detail {id}: {}", r.as_ref().map(|d| format!("{} items", d.items.len())).unwrap_or_else(|e| e.clone())); }
         self.detail = Some(match r {
             Ok(d) => Detail { id: id.into(), data: Some(d), error: None },
             Err(e) => Detail { id: id.into(), data: None, error: Some(e) },
