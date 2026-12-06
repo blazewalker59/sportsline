@@ -5,7 +5,7 @@
  * Serves Better Auth (`/api/auth/*`), the health check, logo copies
  * (`/logo`), the LiveHub WebSocket (`/live`), the MCP server for Agents
  * (`/mcp`) and the public JSON API for native clients (`/api/v1/*`,
- * docs/adr/0013) directly; everything else falls through to TanStack
+ * docs/adr/0013) and its browser sign-in (`/native/connect`) directly; everything else falls through to TanStack
  * Start inside a per-request context carrying the env. Also exports the
  * Durable Object classes, and keeps the Scheduler loop running
  * (docs/adr/0001, "Scheduling"), from requests and from a five-minute Cron
@@ -40,6 +40,8 @@ export { ViewerSync } from '@/lib/live/ViewerSync'
 const MCP_PATH = '/mcp'
 /** The public JSON API; the same prefix as `v1.API_V1_PREFIX`. */
 const API_V1_PREFIX = '/api/v1'
+/** The native app's sign-in; the same path as `connect.CONNECT_PATH`. */
+const NATIVE_CONNECT_PATH = '/native/connect'
 
 /**
  * Any request makes sure the Scheduler loop is running, at most once per
@@ -123,6 +125,16 @@ async function route(
   if (url.pathname === MCP_PATH) {
     const { serveMcp } = await import('@/lib/agents/endpoint')
     return serveMcp(request, env)
+  }
+
+  // The native app's "Sign in with browser" (docs/adr/0013): straight into
+  // the Google sign-in, then back to the app's loopback listener.
+  if (
+    url.pathname === NATIVE_CONNECT_PATH ||
+    url.pathname === `${NATIVE_CONNECT_PATH}/complete`
+  ) {
+    const { serveNativeConnect } = await import('@/lib/native/connect')
+    return serveNativeConnect(request, env)
   }
 
   if (url.pathname.startsWith('/api/auth')) {
