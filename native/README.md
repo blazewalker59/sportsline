@@ -45,7 +45,11 @@ The Timeline also has:
 - older pages as it scrolls
 
 The open Game has its own `/live?game=` socket. Sockets reconnect at once when the Mac wakes, the
-network changes, or a ping goes unanswered.
+network changes, or a ping goes unanswered. Gaps are filled from the server's catch-up cursor:
+after every connect the app asks `/timeline/changes?since=` (the page's `cursor`, then the last
+applied event's `seq`), pages while `more`, and applies the changes like `/live` frames (Reaction
+counts kept from the page). Only `reset: true`, or a server without catch-up, reads the first page
+and `/games` again. A Play from the next Sports Day rolls today over.
 
 Keyboard (native-keyboard-spec.md): every control is a labelled Tab stop with a keyboard-only
 ring, each row is one roving group, and the Plays are a list. Timeline keys:
@@ -218,7 +222,8 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
 - `src/timeline.rs`: Timeline items and Games merged by id (port of src/lib/timeline/merge.ts).
 - `src/backend.rs`: `Request`s and `Response`s; a worker thread per signed-in session (answers
   arrive through `AppHandle::update`), inline for tooling and tests, or the demo.
-- `src/live.rs`: the `/live` socket: 25s ping, jittered backoff, a gap refetch after reconnects.
+- `src/live.rs`: the `/live` socket: 25s ping, jittered backoff, catch-up from the cursor after
+  every connect (`catch_up`), frames already caught up dropped (`fresh`).
 - `src/auth.rs`: the loopback sign-in and the Keychain (`rune::credentials`).
 - `src/api/actions.rs`: the action types and the one POST client (idempotency keys, retries,
   409/422/403 handling); `src/cashout.rs`: cash out as a state machine.
@@ -259,10 +264,8 @@ Not production-ready yet, and not fixed in this round:
 - **Older servers**: against a server from before Scopes (production until the next deploy),
   the Timeline offers All and the League row only, asked for by `follows=` (`src/api/legacy.rs`,
   to delete once every server has Scopes).
-- **Live**: no `/live?game=` socket for an open Game; no reconnect on wake/network change
-  (only backoff); the first page and the socket open separately, so an event in that gap waits
-  for the next reconnect's refetch.
-- **Paging**: a LOAD OLDER button, not on scroll.
+- **Live**: the open Game's socket reads its Game Detail again after a drop (no catch-up per
+  Game); Reaction counts don't move until the page is read again.
 - **Predictions**: no live Progress updates; the odds chart has no tap-for-the-nearest-play or
   overview scrubber (the web's); the price display can't be saved to the account from the Mac
   yet (no endpoint).

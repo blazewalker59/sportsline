@@ -276,6 +276,7 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
         },
     };
     Ok(TimelinePage {
+        cursor: Some(DEMO_CURSOR),
         sports_day: SPORTS_DAY.into(),
         items,
         next_before: None,
@@ -286,6 +287,8 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
 }
 
 pub const SPORTS_DAY: &str = "2026-12-05";
+/// The demo page's catch-up cursor (the demo has no `/live` to catch up with).
+pub const DEMO_CURSOR: u64 = 1000;
 
 /// A Sports Day in the demo: today's as it is; a past one the same Games, finished, with the
 /// Scope's scoring and notable plays from them, that many days back.

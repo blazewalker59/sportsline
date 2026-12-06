@@ -153,7 +153,11 @@ pub enum Response {
     /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
     GameLive(String, Vec<TimelineEvent>),
     /// After a reconnect: the first page and the Games again, merged by id.
-    GapFilled(TimelinePage, Vec<GameSummary>),
+    /// After a catch-up reset (or from a server without catch-up): the Scope's first page and
+    /// the Games, read again in place of what was held.
+    GapFilled(TimelineQuery, TimelinePage, Vec<GameSummary>),
+    /// After a (re)connect: the changes since the cursor, for the Scope they were asked for.
+    Changes(TimelineQuery, Vec<TimelineEvent>),
     Conn(Conn),
     Followed(std::result::Result<Vec<MeFollow>, ActionError>),
     Reacted {
@@ -385,7 +389,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
             if let Some((q, page)) = page
                 && let Ok(mut t) = worker_target.lock()
             {
-                *t = live::Target { query: Some(q.clone()), follows: live_follows(q, page) };
+                *t = live::Target { query: Some(q.clone()), follows: live_follows(q, page), cursor: page.cursor };
             }
             deliver(id, r);
         }
@@ -398,7 +402,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
             Some(b) => Ok(b),
             None => boot(&client),
         };
-        let first = b.as_ref().ok().map(|b| live::Target { query: Some(b.query.clone()), follows: b.follows() });
+        let first = b.as_ref().ok().map(|b| live::Target { query: Some(b.query.clone()), follows: b.follows(), cursor: b.page.cursor });
         deliver(id, Response::Booted(b));
         if let Some(first) = first {
             if let Ok(mut t) = target.lock() {

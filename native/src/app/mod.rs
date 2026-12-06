@@ -366,7 +366,9 @@ impl State {
             Response::Scopes(Ok(scopes)) => self.scopes = Some(scopes),
             Response::Scopes(Err(e)) => log::info("scopes", e.to_string()),
             // WS3: older pages, past days, the open Game's socket (app/timeline.rs).
-            r @ (Response::Older(..) | Response::Day { .. } | Response::GameLive(..)) => return self.apply_timeline(r),
+            r @ (Response::Older(..) | Response::Day { .. } | Response::GameLive(..) | Response::Changes(..) | Response::GapFilled(..)) => {
+                return self.apply_timeline(r);
+            }
             Response::Game(id, r) => {
                 let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return false };
                 d.load = Load::from(r);
@@ -382,12 +384,6 @@ impl State {
                 self.frames += 1;
                 return self.apply_events(events);
             }
-            Response::GapFilled(page, games) => {
-                self.refetches += 1;
-                self.roll_day(&page); // WS3: after a night asleep, today moves on
-                self.tl.with_items(page.items);
-                self.tl.with_games(games);
-            }
             Response::Conn(c) => {
                 if self.conn == c {
                     return false;
@@ -401,6 +397,7 @@ impl State {
 
     /// `/live` events into the Timeline, and into the open Game Detail for its Game.
     pub fn apply_events(&mut self, events: Vec<TimelineEvent>) -> bool {
+        self.roll_on_events(&events); // a newer Sports Day began: today moves on
         self.detail_events(&events);
         self.tl.apply(events)
     }
