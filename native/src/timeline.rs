@@ -57,10 +57,14 @@ impl Timeline {
                     if item.sports_day != self.sports_day {
                         continue;
                     }
-                    if !self.items.contains_key(&item.id) {
-                        self.live_ids.push(item.id.clone());
+                    let mut item = *item;
+                    match self.items.get(&item.id) {
+                        None => self.live_ids.push(item.id.clone()),
+                        // Upserts carry no Reactions: keep the page's.
+                        Some(had) if item.reactions.is_none() => item.reactions.clone_from(&had.reactions),
+                        Some(_) => {}
                     }
-                    self.items.insert(item.id.clone(), *item);
+                    self.items.insert(item.id.clone(), item);
                     changed = true;
                 }
                 TimelineEvent::Remove { id, .. } => changed |= self.items.remove(&id).is_some(),
@@ -95,5 +99,33 @@ impl Timeline {
         let mut v: Vec<&GameSummary> = self.games.values().collect();
         v.sort_by(|a, b| rank(&a.status).cmp(&rank(&b.status)).then(a.starts_at.cmp(&b.starts_at)));
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{ItemReactions, ReactionCount};
+
+    #[test]
+    fn an_upsert_without_reactions_keeps_the_pages() {
+        let mut item = crate::demo::live_pool(0);
+        let mut t = Timeline::new(&item.sports_day);
+        let counts = ItemReactions { counts: vec![ReactionCount { emoji: "🔥".into(), count: 2 }], mine: Some("🔥".into()) };
+        item.reactions = Some(counts.clone());
+        t.with_items([item.clone()]);
+
+        let mut revised = item.clone();
+        revised.reactions = None;
+        revised.description = "Revised".into();
+        assert!(t.apply(vec![TimelineEvent::Upsert { item: Box::new(revised) }]));
+        let now = &t.items[&item.id];
+        assert_eq!(now.description, "Revised");
+        assert_eq!(now.reactions.as_ref(), Some(&counts));
+
+        let mut fresh = item.clone();
+        fresh.reactions = Some(ItemReactions::default());
+        t.apply(vec![TimelineEvent::Upsert { item: Box::new(fresh) }]);
+        assert_eq!(t.items[&item.id].reactions, Some(ItemReactions::default()), "a read one replaces it");
     }
 }

@@ -4,7 +4,10 @@
 
 pub mod accounts;
 pub mod actions;
+pub mod alerts;
 pub mod legacy;
+pub mod record;
+pub mod sharp;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -147,6 +150,27 @@ pub struct TimelineItem {
     pub summary: Option<String>,
     #[serde(default)]
     pub detail: Value,
+    /// Its Reactions, on a `/timeline` page and Game Detail; absent (None) where the server
+    /// doesn't read them (a `/live` or `/timeline/changes` upsert, `/reactions`, entity
+    /// screens): the Timeline keeps the ones it has (docs/api-v1.md, "Reactions on items").
+    #[serde(default)]
+    pub reactions: Option<ItemReactions>,
+}
+
+/// An item's Reaction tallies, as the web shows them under a bubble.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemReactions {
+    /// Most first; emojis no one chose left out.
+    pub counts: Vec<ReactionCount>,
+    /// The Viewer's own, if any.
+    pub mine: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionCount {
+    /// One of 🔥 😱 😭 💀 🐐 👏.
+    pub emoji: String,
+    pub count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -318,6 +342,9 @@ pub struct Me {
     pub follows: Vec<MeFollow>,
     pub read_at: Option<String>,
     pub leagues: MeLeagues,
+    /// How the Viewer reads Kalshi prices (cents unless they chose otherwise).
+    #[serde(default)]
+    pub price_display: sharp::PriceDisplay,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -552,6 +579,9 @@ mod tests {
         let page: TimelinePage = serde_json::from_str(TIMELINE).unwrap();
         let item = serde_json::to_value(&page.items[0]).unwrap();
         assert_eq!(keys(&item), props(&s, "TimelineItem", "properties"));
+        let r = serde_json::to_value(ItemReactions { counts: vec![ReactionCount { emoji: "🔥".into(), count: 2 }], mine: None }).unwrap();
+        assert_eq!(keys(&r), props(&s, "ItemReactions", "properties"));
+        assert_eq!(keys(&r["counts"][0]), keys(&s["$defs"]["ItemReactions"]["properties"]["counts"]["items"]["properties"]));
         let team = keys(&item["awayTeam"]);
         assert!(team.is_subset(&props(&s, "TeamRef", "properties")), "{team:?}");
 

@@ -9,11 +9,12 @@ use rune::{Color, El, Phase as Press, col, el, row, text};
 
 use super::format::*;
 use super::theme::*;
-use super::{Ui, loading_or_error, page};
+use super::{Ui, loading_or_error};
 use crate::api::League;
 use crate::api::accounts::Prediction;
 use crate::api::actions::{FantasyPlayers, MoveDraft, MoveOptions, REACTIONS, Scope, TradeProposal, Trading};
-use crate::app::act::{HOLD, MoveState, follow_target, move_outcome, pending};
+use crate::app::act::{HOLD, MoveState, move_outcome, pending};
+use crate::app::extras::CountMode;
 use crate::app::{Load, State};
 use crate::cashout::{self, Phase};
 
@@ -82,10 +83,12 @@ pub fn modal(key: &'static str, title: &str, body: El, ui: Ui, close: fn(&mut St
                 .w_full()
                 .center_y()
                 .child(text(title.to_uppercase()).font(LABEL).color(k.fg).w(0.0).grow(1.0))
-                .child(pill("sheet-close", "CLOSE ×", k).label("Close").on_press(close)),
+                .child(pill("sheet-close", "CLOSE ×", k).label("Close").focus_ring(2.0, 2.0, signal()).on_press(close)),
         )
         .child(body);
-    col().key("sheet-layer").absolute(0.0, 0.0).w_full().h_full().fill(Color::BLACK.alpha(0.45)).center().child(card)
+    // Focus stays in the sheet while it's open (Tab cycles inside; Esc closes it and hands focus
+    // back to what opened it).
+    col().key("sheet-layer").absolute(0.0, 0.0).w_full().h_full().fill(Color::BLACK.alpha(0.45)).center().child(card.modal(false, close))
 }
 
 fn label_value(label: &str, value: String, k: Sig) -> El {
@@ -100,29 +103,96 @@ fn label_value(label: &str, value: String, k: Sig) -> El {
 
 // ---------------------------------------------------------------- Cash out
 
-/// The Prediction pane's key: Cash out ≈ $28.40 (open Predictions).
+/// Kalshi's page for a Prediction (the web's KalshiActions): a single's event, else (a Combo,
+/// or no event known) the Viewer's portfolio, where Combos live.
+pub fn kalshi_url(p: &Prediction) -> String {
+    let event = if p.kind == "single" { p.legs.first().and_then(|l| l.event_ticker.as_deref()) } else { None };
+    match event.and_then(|e| e.split('-').next().map(|series| (series, e))) {
+        Some((series, e)) if !series.is_empty() => format!("https://kalshi.com/markets/{}/{}", series.to_lowercase(), e.to_lowercase()),
+        _ => "https://kalshi.com/portfolio".into(),
+    }
+}
+
+/// The Prediction pane's keys: Open in Kalshi, and Cash out ≈ $28.40 (open ones).
+pub fn kalshi_actions(p: &Prediction, open: bool, k: Sig) -> El {
+    let url = kalshi_url(p);
+    let market = !url.ends_with("/portfolio");
+    let kalshi = text("Open in Kalshi ↗")
+        .key("open-kalshi")
+        .role("link")
+        .label(if market { "Open this market in Kalshi" } else { "Open your Kalshi portfolio" })
+        .focusable(true)
+        .focus_ring(2.0, 2.0, signal())
+        .font(BODY_BOLD)
+        .color(k.fg)
+        .w(0.0)
+        .grow(1.0)
+        .align(rune::Align::Center)
+        .px(16.0)
+        .py(12.0)
+        .radius(12.0)
+        .fill(k.surface)
+        .border(1.0, k.border)
+        .press_scale(0.98)
+        .on_press_tx(move |_: &mut State, tx| {
+            if let Err(e) = tx.open_url(&url) {
+                crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
+            }
+        });
+    let mut r = row().key("kalshi-actions").w_full().gap(10.0).child(kalshi);
+    if open {
+        r = r.child(cash_out_key(p, k).w(0.0).grow(1.0));
+    }
+    r
+}
+
+/// Cash out ≈ $28.40: opens the sheet (also C); the hold key takes focus when its price shows.
 pub fn cash_out_key(p: &Prediction, k: Sig) -> El {
     let combo = p.kind == "combo";
     let value = p.value.map(|v| format!("  {}{}", if combo { "≈ " } else { "" }, money(v))).unwrap_or_default();
-    let (id, c) = (p.id.clone(), combo);
+    let id = p.id.clone();
     text(format!("Cash out{value}"))
         .key("cash-out")
         .role("button")
         .label("Cash out")
         .focusable(true)
+        .focus_ring(2.0, 2.0, signal())
+        .press_on_return()
         .font(BODY_BOLD)
         .color(k.bg)
-        .w_full()
+        .align(rune::Align::Center)
         .px(16.0)
         .py(12.0)
         .radius(12.0)
         .fill(k.fg)
         .press_scale(0.98)
-        .on_press(move |s: &mut State| s.open_cash_out(&id, c))
+        .on_press_tx(move |s: &mut State, tx| {
+            if s.pred_sel.as_deref() != Some(&id) {
+                s.open_prediction(id.clone());
+            }
+            if crate::app::commands::run(s, crate::app::commands::CommandId::CashOut) {
+                tx.focus_when_shown("hold-confirm", false);
+            }
+        })
 }
 
 /// Hold to confirm: the key fills while it's held and sells when full; letting go early stops.
-fn hold_key(label: String, held: Option<Instant>, k: Sig) -> El {
+/// `blocked`: why it can't sell now (a typed count not yet priced); the key is off and says so.
+fn hold_key(label: String, held: Option<Instant>, blocked: Option<&str>, k: Sig) -> El {
+    if let Some(why) = blocked {
+        return row()
+            .key("hold-confirm")
+            .role("button")
+            .label(format!("{label}: {why}"))
+            .disabled(true)
+            .w_full()
+            .h(48.0)
+            .center()
+            .radius(12.0)
+            .fill(k.well)
+            .border(1.0, k.border)
+            .child(text(why.to_string()).key("hold-blocked").font(SMALL).color(k.muted));
+    }
     let progress = held.map(|t| (t.elapsed().as_secs_f32() / HOLD.as_secs_f32()).min(1.0)).unwrap_or(0.0);
     el().key("hold-confirm")
         .role("button")
@@ -133,6 +203,7 @@ fn hold_key(label: String, held: Option<Instant>, k: Sig) -> El {
         .radius(12.0)
         .fill(k.surface)
         .border(1.5, k.fg)
+        .focus_ring(2.0, 2.0, signal())
         .child(el().absolute(0.0, 0.0).h_full().w_frac(progress).radius(12.0).fill(signal()))
         .child(row().absolute(0.0, 0.0).w_full().h_full().center().child(text(label).font(BODY_BOLD).color(k.fg)))
         .on_drag(|s: &mut State, d: &mut rune::Drag, tx| match d.phase {
@@ -140,6 +211,36 @@ fn hold_key(label: String, held: Option<Instant>, k: Sig) -> El {
             Press::Up => s.hold_cash_out(false, tx),
             Press::Move => {}
         })
+        // Held Return or Space confirms, as the pointer does; a tap never does. Repeats are the
+        // same hold; letting go, or focus leaving the key, stops it.
+        .on_key(|s: &mut State, ev: &rune::KeyEvent, tx| {
+            if !is_hold_key(ev) {
+                return false;
+            }
+            if !tx.key_repeat() {
+                s.hold_cash_out(true, tx);
+            }
+            true
+        })
+        .on_key_up(|s: &mut State, ev: &rune::KeyEvent, tx| {
+            if !is_hold_key(ev) {
+                return false;
+            }
+            s.hold_cash_out(false, tx);
+            true
+        })
+        .on_focus_change(|s: &mut State, focused, tx| {
+            if !focused {
+                s.hold_cash_out(false, tx);
+            }
+        })
+}
+
+fn is_hold_key(ev: &rune::KeyEvent) -> bool {
+    !ev.mods.cmd
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && (matches!(ev.key, rune::Key::Enter) || matches!(&ev.key, rune::Key::Text(t) if t == " "))
 }
 
 /// What the sheet would sell at, and for how long.
@@ -195,25 +296,75 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
     if let Some(p) = prediction {
         body = body.child(wrapping(format!("{}{}", if p.side == "no" { "Not: " } else { "" }, p.title)).font(BODY_BOLD).color(k.fg));
     }
-    let again = |label: &'static str| pill("requote", label, k).on_press(|s: &mut State| s.requote(None));
+    let again = |label: &'static str| pill("requote", label, k).focus_ring(2.0, 2.0, signal()).on_press(|s: &mut State| s.requote());
     let held = prediction.map(|p| p.contracts).unwrap_or(0.0);
     let half = (held / 2.0).floor();
+    let blocked = s.sell_blocked();
+    // All, half, or a typed number (the web's CountPicker). A typed one sells only once its own
+    // price is shown: until then the key says why it can't.
     let count_picker = || {
-        let mut r = row()
-            .key("count")
-            .gap(6.0)
-            .child(chip_key("count-all", &format!("ALL {}", num(held)), !sheet.half, k).on_press(|s: &mut State| s.requote(Some(false))));
+        let mode = sheet.count;
+        let mut r = row().key("count").role("tablist").label("How many to sell").focus_group().gap(6.0).child(
+            chip_key("count-all", &format!("ALL {}", num(held)), mode == CountMode::All, k)
+                .on_press(|s: &mut State| s.cash_count_mode(CountMode::All)),
+        );
         if half >= 1.0 {
             r = r.child(
-                chip_key("count-half", &format!("HALF ({})", num(half)), sheet.half, k).on_press(|s: &mut State| s.requote(Some(true))),
+                chip_key("count-half", &format!("HALF ({})", num(half)), mode == CountMode::Half, k)
+                    .on_press(|s: &mut State| s.cash_count_mode(CountMode::Half)),
             );
         }
-        r
+        r = r.child(
+            chip_key("count-custom", "CUSTOM", mode == CountMode::Custom, k).on_press(|s: &mut State| s.cash_count_mode(CountMode::Custom)),
+        );
+        let mut c = col().w_full().gap(8.0).child(r);
+        if mode == CountMode::Custom {
+            c = c.child(
+                row()
+                    .key("count-typed")
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .px(12.0)
+                    .py(6.0)
+                    .radius(10.0)
+                    .fill(k.well)
+                    .child(text("CONTRACTS").font(LABEL_LIGHT).color(k.muted))
+                    .child(
+                        rune::text_input(&s.more.cash_count, BODY_BOLD)
+                            .key("count-input")
+                            .label("Contracts to sell")
+                            .single_line()
+                            .placeholder("0", k.muted)
+                            .color(k.fg)
+                            .w(0.0)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .on_edit(|s: &mut State| &mut s.more.cash_count)
+                            .on_submit(|s: &mut State, _| s.quote_typed_count()),
+                    )
+                    .child(text(format!("OF {}", num(held))).font(LABEL_LIGHT).color(k.muted))
+                    .child(
+                        pill("count-quote", "GET PRICE", k).focus_ring(2.0, 2.0, signal()).on_press(|s: &mut State| s.quote_typed_count()),
+                    ),
+            );
+        }
+        c
     };
     body = match &f.phase {
         Phase::Quoting => {
             body.child(text(if f.combo { "Asking Kalshi…" } else { "Reading Kalshi…" }).key("quoting").font(LABEL).color(k.muted))
         }
+        // A typed count not yet priced: no price is shown for another count.
+        Phase::Single { .. } | Phase::Asking { quote: Some(_), .. } if blocked.is_some() => body
+            .child(
+                card(k)
+                    .key("count-unpriced")
+                    .child(text("HOW MANY TO SELL").font(LABEL_LIGHT).color(k.muted))
+                    .child(wrapping("Type a number of contracts, then Return or GET PRICE for its price.").font(SMALL).color(k.fg)),
+            )
+            .child(count_picker())
+            .child(hold_key("Hold to cash out".into(), None, blocked, k)),
         Phase::Single { quote, count, side, .. } => body
             .child(proceeds_card(
                 Offer {
@@ -230,7 +381,7 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
                 k,
             ))
             .child(count_picker())
-            .child(hold_key("Hold to cash out".into(), sheet.hold, k)),
+            .child(hold_key("Hold to cash out".into(), sheet.hold, blocked, k)),
         Phase::Asking { quote: Some(q), count, side, expires, since, .. } => body
             .child(proceeds_card(
                 Offer {
@@ -246,10 +397,11 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
                 },
                 k,
             ))
-            .child(hold_key(format!("Hold to sell at {}", cashout::cents(q.price)), sheet.hold, k)),
+            .child(count_picker())
+            .child(hold_key(format!("Hold to sell at {}", cashout::cents(q.price)), sheet.hold, blocked, k)),
         Phase::Asking { quote: None, since, .. } => {
             let waited = (now - *since).num_milliseconds() as f64 / 1000.0;
-            body.child(
+            body.child(count_picker()).child(
                 card(k)
                     .key("asking")
                     .child(
@@ -304,6 +456,8 @@ fn chip_key(key: &'static str, label: &str, on: bool, k: Sig) -> El {
         .role("tab")
         .checked(on)
         .focusable(true)
+        .focus_ring(2.0, 2.0, signal())
+        .press_on_return()
         .font(LABEL)
         .color(if on { k.bg } else { k.fg })
         .px(11.0)
@@ -377,23 +531,45 @@ fn trade_card(s: &State, t: &TradeProposal, k: Sig) -> El {
     if let Some(n) = &t.note {
         c = c.child(wrapping(format!("“{n}”")).font(SMALL).color(k.notable).px(12.0).py(8.0).radius(10.0).fill(k.well));
     }
-    let (reject_id, approve_id) = (t.id.clone(), t.id.clone());
+    let (reject_id, approve_id, key_id) = (t.id.clone(), t.id.clone(), t.id.clone());
+    // A asks before approving (as the button); R rejects. Focus anywhere on the card.
+    let c = c.on_key(move |s: &mut State, ev: &rune::KeyEvent, _| {
+        let letter = |l: &str| !ev.mods.cmd && !ev.mods.ctrl && matches!(&ev.key, rune::Key::Text(t) if t.eq_ignore_ascii_case(l));
+        if s.desk.busy.is_some() {
+            return false;
+        }
+        if letter("a") {
+            s.desk.confirm = Some(key_id.clone());
+            true
+        } else if letter("r") {
+            s.decide_trade(key_id.clone(), false);
+            true
+        } else {
+            false
+        }
+    });
     c.child(wrapping(cost).font(SMALL).color(k.muted)).child(
         row()
             .w_full()
             .gap(10.0)
-            .child(button("trade-reject", "Reject", false, k).w(0.0).grow(1.0).on_press(move |s: &mut State| {
-                if s.desk.busy.is_none() {
-                    s.decide_trade(reject_id.clone(), false)
-                }
-            }))
-            .child(button("trade-approve", if busy { "Placing…" } else { "Approve" }, true, k).w(0.0).grow(1.0).on_press(
+            .child(button("trade-reject", "Reject", false, k).focus_ring(2.0, 2.0, signal()).w(0.0).grow(1.0).on_press(
                 move |s: &mut State| {
                     if s.desk.busy.is_none() {
-                        s.desk.confirm = Some(approve_id.clone())
+                        s.decide_trade(reject_id.clone(), false)
                     }
                 },
-            )),
+            ))
+            .child(
+                button("trade-approve", if busy { "Placing…" } else { "Approve" }, true, k)
+                    .focus_ring(2.0, 2.0, signal())
+                    .w(0.0)
+                    .grow(1.0)
+                    .on_press(move |s: &mut State| {
+                        if s.desk.busy.is_none() {
+                            s.desk.confirm = Some(approve_id.clone())
+                        }
+                    }),
+            ),
     )
 }
 
@@ -413,9 +589,17 @@ pub fn trade_confirm_sheet(s: &State, ui: Ui) -> Option<El> {
             row()
                 .w_full()
                 .gap(10.0)
-                .child(button("trade-cancel", "Cancel", false, k).w(0.0).grow(1.0).on_press(|s: &mut State| s.desk.confirm = None))
+                .child(
+                    button("trade-cancel", "Cancel", false, k)
+                        .focus_ring(2.0, 2.0, signal())
+                        .autofocus()
+                        .w(0.0)
+                        .grow(1.0)
+                        .on_press(|s: &mut State| s.desk.confirm = None),
+                )
                 .child(
                     button("trade-send", "Send to Kalshi", true, k)
+                        .focus_ring(2.0, 2.0, signal())
                         .w(0.0)
                         .grow(1.0)
                         .on_press(move |s: &mut State| s.decide_trade(yes.clone(), true)),
@@ -479,11 +663,12 @@ pub fn roster_section(s: &State, league_id: &str, k: Sig) -> Option<El> {
     Some(c)
 }
 
-fn pill_keyed(key: String, label: &str, k: Sig) -> El {
+pub(super) fn pill_keyed(key: String, label: &str, k: Sig) -> El {
     text(label.to_string())
         .key(key)
         .role("button")
         .focusable(true)
+        .focus_ring(2.0, 2.0, signal())
         .font(LABEL)
         .color(k.fg)
         .px(10.0)
@@ -636,12 +821,14 @@ pub fn players_panel(s: &State, k: Sig) -> Option<El> {
     Some(c)
 }
 
-fn chip_key_owned(key: String, label: &str, on: bool, k: Sig) -> El {
+pub(super) fn chip_key_owned(key: String, label: &str, on: bool, k: Sig) -> El {
     text(label.to_string())
         .key(key)
         .role("tab")
         .checked(on)
         .focusable(true)
+        .focus_ring(2.0, 2.0, signal())
+        .press_on_return()
         .font(LABEL)
         .color(if on { k.bg } else { k.fg })
         .px(11.0)
@@ -770,91 +957,4 @@ pub fn reaction_strip(s: &State, item_id: &str, k: Sig) -> El {
         );
     }
     r
-}
-
-// ---------------------------------------------------------------- Settings
-
-pub fn settings(s: &State, ui: Ui) -> El {
-    let k = ui.k;
-    let mut list = page("settings").child(
-        row()
-            .w_full()
-            .center_y()
-            .child(text("LEAGUES").font(LABEL).color(k.fg).w(0.0).grow(1.0))
-            .child(pill("settings-save", "SAVE", k).on_press(|s: &mut State| s.save_settings())),
-    );
-    list = list.child(
-        wrapping("The order of the League row, and which Leagues All shows. Following a League puts it in Following.")
-            .font(SMALL)
-            .color(k.muted),
-    );
-    let Some(d) = &s.account.draft else {
-        return super::list_column("settings-col", None, list.child(text("Loading…").font(SMALL).color(k.muted)));
-    };
-    let mut rows = card(k).key("league-settings").gap(0.0);
-    let n = d.order.len();
-    for (i, l) in d.order.iter().copied().enumerate() {
-        let shown = !d.hidden.contains(&l);
-        let college = l.is_college();
-        let mut r = row()
-            .key(format!("league-{}", l.slug()))
-            .w_full()
-            .gap(8.0)
-            .py(8.0)
-            .center_y()
-            .border_sides([0.0, 0.0, if i + 1 < n { 1.0 } else { 0.0 }, 0.0], k.border)
-            .child(el().size(10.0, 10.0).radius(2.0).fill(league_color(l)))
-            .child(text(l.label()).font(BODY_BOLD).color(if shown { k.fg } else { k.muted }).w(0.0).grow(1.0));
-        if i > 0 {
-            r = r.child(
-                pill_keyed(format!("up-{}", l.slug()), "↑", k)
-                    .label(format!("Move {} up", l.label()))
-                    .on_press(move |s: &mut State| s.move_league(l, true)),
-            );
-        }
-        if i + 1 < n {
-            r = r.child(
-                pill_keyed(format!("down-{}", l.slug()), "↓", k)
-                    .label(format!("Move {} down", l.label()))
-                    .on_press(move |s: &mut State| s.move_league(l, false)),
-            );
-        }
-        r = r.child(
-            chip_key_owned(
-                format!("show-{}", l.slug()),
-                if college {
-                    "OPT-IN"
-                } else if shown {
-                    "IN ALL"
-                } else {
-                    "HIDDEN"
-                },
-                shown && !college,
-                k,
-            )
-            .on_press(move |s: &mut State| {
-                if !college {
-                    s.toggle_hidden(l)
-                }
-            }),
-        );
-        if !college {
-            r = r.child(follow_pill(s, "league", l.slug(), l.label(), l, k));
-        }
-        rows = rows.child(r);
-    }
-    let mut follows = col().key("follows").w_full().gap(6.0).child(section(format!("FOLLOWING · {}", s.account.follows.len()), k));
-    for f in &s.account.follows {
-        let (kind, target) = follow_target(&f.follow);
-        follows = follows.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(text(f.label.clone()).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0))
-                .child(text(f.detail.clone().unwrap_or_default()).font(LABEL_LIGHT).color(k.muted))
-                .child(follow_pill(s, kind, &target, "", f.league, k)),
-        );
-    }
-    super::list_column("settings-col", None, list.child(rows).child(follows))
 }

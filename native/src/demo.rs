@@ -205,6 +205,7 @@ fn act(a: Act) -> Response {
             Response::MoveMade { league_id, move_id, result }
         }
         Act::Me => Response::Me(boot().map(|b| b.me)),
+        Act::More(ask, before) => Response::More(ask.demo(before)),
     }
 }
 
@@ -375,6 +376,7 @@ fn item(
         players: vec![],
         headline: None,
         summary: None,
+        reactions: None,
         detail: Value::Null,
     }
 }
@@ -661,7 +663,8 @@ pub fn predictions() -> std::result::Result<(Predictions, PredictionRecord), Err
               "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(300), "settledAt": null,
               "chance": 0.71, "entryChance": 0.53, "value": 28.4, "history": history(0.53, 0.71),
               "legs": [{ "title": "New York wins", "side": "yes", "chance": 0.71, "status": "pending", "game": game_json("gm_bos_nyk"),
-                         "playerId": null, "playerName": null, "teamId": "tm_nyk", "progress": null }] },
+                         "playerId": null, "playerName": null, "teamId": "tm_nyk", "progress": null,
+                         "eventTicker": "KXNBAGAME-26DEC05BOSNYK" }] },
             { "id": "pr_2", "kind": "single", "side": "yes", "title": "Auston Matthews 2+ points", "contracts": 25, "cost": 9.0,
               "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(200), "settledAt": null,
               "chance": 0.48, "entryChance": 0.36, "value": 12.0, "history": history(0.36, 0.48),
@@ -693,7 +696,10 @@ pub fn predictions() -> std::result::Result<(Predictions, PredictionRecord), Err
         { "id": "pr_5", "kind": "single", "title": "x", "cost": 10.4, "status": "settled", "result": "lost", "pnl": -10.4, "madeAt": iso_ago(3000), "settledAt": iso_ago(1500), "legs": [] },
         { "id": "pr_6", "kind": "combo", "title": "x", "cost": 5.0, "status": "settled", "result": "won", "pnl": 22.5, "madeAt": iso_ago(5000), "settledAt": iso_ago(4000), "legs": [] }
     ]});
-    Ok((decode(p)?, decode(r)?))
+    let mut record: PredictionRecord = decode(r)?;
+    // Two months more, so the Record's ranges, trend and calibration have something to show.
+    record.record.extend(crate::api::record::fake::entries(chrono::Utc::now()));
+    Ok((decode(p)?, record))
 }
 
 fn player(name: &str, slot: &str, team: &str, pts: f64, proj: f64) -> Value {

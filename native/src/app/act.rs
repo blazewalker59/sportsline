@@ -60,8 +60,8 @@ pub struct CashSheet {
     /// Holding the confirm key since.
     pub hold: Option<Instant>,
     pub last_poll: Option<Instant>,
-    /// What the count picker says: all, or half.
-    pub half: bool,
+    /// What the count picker says: all, half, or a typed number (`State::more.cash_count`).
+    pub count: super::extras::CountMode,
 }
 
 /// A roster move waiting for confirmation, or sent.
@@ -219,7 +219,8 @@ impl State {
 
     pub fn open_cash_out(&mut self, prediction_id: &str, combo: bool) {
         let (flow, effects) = CashOutFlow::start(prediction_id, combo);
-        self.cash = Some(CashSheet { flow, hold: None, last_poll: None, half: false });
+        self.cash = Some(CashSheet { flow, hold: None, last_poll: None, count: Default::default() });
+        self.more.cash_count = rune::TextEdit::new("");
         self.run_cash(effects);
     }
 
@@ -230,22 +231,19 @@ impl State {
         }
     }
 
-    pub fn requote(&mut self, half: Option<bool>) {
+    /// A new price for the same count (a moved price, an expired quote).
+    pub fn requote(&mut self) {
         let Some(sheet) = &mut self.cash else { return };
-        if let Some(h) = half {
-            sheet.half = h;
-        }
-        let held =
-            self.preds.ready().and_then(|(p, _)| p.predictions.iter().find(|p| p.id == sheet.flow.prediction_id)).map(|p| p.contracts);
-        let count = if sheet.half { held.map(|h| (h / 2.0).floor()).filter(|c| *c >= 1.0) } else { None };
+        let count = sheet.flow.count;
         let effects = sheet.flow.requote(count);
         self.run_cash(effects);
     }
 
     /// The confirm key went down (`true`) or up (`false`).
     pub fn hold_cash_out(&mut self, down: bool, tx: &mut Tx) {
+        let blocked = self.sell_blocked().is_some();
         let Some(sheet) = &mut self.cash else { return };
-        if down && sheet.flow.offer().is_some() {
+        if down && !blocked && sheet.flow.offer().is_some() {
             sheet.hold = Some(Instant::now());
             tx.wake_after(Duration::from_millis(30));
         } else {
@@ -255,8 +253,12 @@ impl State {
 
     /// Held long enough: sell.
     pub fn confirm_cash_out(&mut self) {
+        let blocked = self.sell_blocked().is_some();
         let Some(sheet) = &mut self.cash else { return };
         sheet.hold = None;
+        if blocked {
+            return;
+        }
         let effects = sheet.flow.confirm(Utc::now());
         self.run_cash(effects);
     }
@@ -272,12 +274,15 @@ impl State {
 
     /// The sheet's clock: holds, countdowns, polls. Whether it changed what's shown.
     pub fn tick_cash_out(&mut self, now: Instant, tx: &mut Tx) -> bool {
+        let blocked = self.sell_blocked().is_some();
         let Some(sheet) = &mut self.cash else { return false };
         let mut effects = sheet.flow.tick(Utc::now());
         let mut changed = !effects.is_empty();
         if let Some(t) = sheet.hold {
             changed = true;
-            if now.duration_since(t) >= HOLD {
+            if blocked {
+                sheet.hold = None;
+            } else if now.duration_since(t) >= HOLD {
                 sheet.hold = None;
                 effects.extend(sheet.flow.confirm(Utc::now()));
             } else {
@@ -361,6 +366,7 @@ impl State {
                 self.act(Act::Me);
             }
             Response::Me(Ok(me)) => {
+                self.more.price_display = me.price_display;
                 self.account.follows = me.follows;
                 self.account.leagues = Some(LeagueSettings { order: me.leagues.order, hidden: me.leagues.hidden });
             }
@@ -502,6 +508,7 @@ impl State {
                     Err(e) => sheet.state = MoveState::Failed(e.user_message()),
                 }
             }
+            Response::More(a) => return self.apply_more(a),
             _ => return false,
         }
         true
