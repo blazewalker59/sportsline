@@ -12,6 +12,7 @@ import { boxCell, boxColumns, boxValue } from './boxScore'
 import { categoryValue, formatCategory, isRate } from './categories'
 import { isPitcher, isPitching, searchAvailable } from './freeAgents'
 import { POSITIONS } from './positions'
+import type { fantasyPlayersSchema } from '@/lib/api/schemas'
 import type { BoxColumn } from './boxScore'
 import type { LeagueCategory } from './categories'
 import type { AvailablePlayer, AvailablePlayers, SpanStats } from './freeAgents'
@@ -226,35 +227,7 @@ export const availableViewInput = z
   .meta({ id: 'FantasyPlayersInput' })
 
 /** `GET /api/v1/fantasy/{leagueId}/players`: one page of the Players tab. */
-export interface AvailableView {
-  provider: 'espn' | 'sleeper'
-  sport: FantasySport
-  /** ESPN: most rostered first; Sleeper: by this week's projection. */
-  order: AvailablePlayers['order']
-  recentLabel: string | null
-  perGame: boolean
-  /** The position filter's choices. */
-  positions: Array<{ label: string; ids: Array<number> }>
-  /** The position applied (null: all, or one not listed). */
-  position: string | null
-  span: 'season' | 'recent'
-  /** Players the search and position find, across the tables. */
-  found: number
-  tables: Array<{
-    title: string | null
-    columns: Array<{ key: string; label: string; reverse: boolean }>
-    /** The column sorted by here, or null for the list's own order. */
-    sort: string | null
-    /** Players in this table before paging. */
-    total: number
-    /** This page, each with its cells as the web shows them (for `span`). */
-    players: Array<AvailablePlayer & { cells: Record<string, string> }>
-  }>
-  offset: number
-  limit: number
-  /** Another page has more in some table: ask with `offset + limit`. */
-  more: boolean
-}
+export type AvailableView = z.output<typeof fantasyPlayersSchema>
 
 /** One page of a league's Available players, browsed as the web browses them. */
 export function availableView(

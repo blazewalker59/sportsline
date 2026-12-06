@@ -402,7 +402,7 @@
         },
         "rank": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -437,10 +437,10 @@
       "type": "object",
       "properties": {
         "away": {
-          "type": "number"
+          "type": "integer"
         },
         "home": {
-          "type": "number"
+          "type": "integer"
         }
       },
       "required": [

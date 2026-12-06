@@ -43,7 +43,7 @@
               "ids": {
                 "type": "array",
                 "items": {
-                  "type": "number"
+                  "type": "integer"
                 }
               }
             },
@@ -67,7 +67,7 @@
           ]
         },
         "found": {
-          "type": "number"
+          "type": "integer"
         },
         "tables": {
           "type": "array",
@@ -109,7 +109,7 @@
                 ]
               },
               "total": {
-                "type": "number"
+                "type": "integer"
               },
               "players": {
                 "type": "array",
@@ -117,7 +117,7 @@
                   "type": "object",
                   "properties": {
                     "espnId": {
-                      "type": "number"
+                      "type": "integer"
                     },
                     "sourcePlayerId": {
                       "type": "string"
@@ -139,13 +139,13 @@
                     },
                     "positionId": {
                       "type": [
-                        "number",
+                        "integer",
                         "null"
                       ]
                     },
                     "proTeamId": {
                       "type": [
-                        "number",
+                        "integer",
                         "null"
                       ]
                     },
@@ -229,7 +229,7 @@
                           "type": "object",
                           "properties": {
                             "startsAt": {
-                              "type": "number"
+                              "type": "integer"
                             },
                             "opponent": {
                               "type": [
@@ -291,10 +291,10 @@
           }
         },
         "offset": {
-          "type": "number"
+          "type": "integer"
         },
         "limit": {
-          "type": "number"
+          "type": "integer"
         },
         "more": {
           "type": "boolean"

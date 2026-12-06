@@ -5,6 +5,8 @@
  */
 
 import { LEAGUES } from './types'
+import type { z } from 'zod'
+import type { leagueSettingsSchema } from '@/lib/api/schemas'
 import type { League } from './types'
 
 /**
@@ -20,10 +22,7 @@ export type RowItem = League
 /** The default row: every League, in the app's order. */
 export const ROW_ITEMS: ReadonlyArray<RowItem> = [...LEAGUES]
 
-export interface LeagueSettings {
-  order: Array<RowItem>
-  hidden: Array<RowItem>
-}
+export type LeagueSettings = z.output<typeof leagueSettingsSchema>
 
 export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
   order: [...ROW_ITEMS],

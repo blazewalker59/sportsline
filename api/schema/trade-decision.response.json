@@ -49,10 +49,10 @@
           ]
         },
         "count": {
-          "type": "number"
+          "type": "integer"
         },
         "limitCents": {
-          "type": "number"
+          "type": "integer"
         },
         "maxCostDollars": {
           "type": "number"

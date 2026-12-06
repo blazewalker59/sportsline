@@ -39,7 +39,7 @@
         },
         "bid": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -83,7 +83,7 @@
       "type": "object",
       "properties": {
         "espnId": {
-          "type": "number"
+          "type": "integer"
         },
         "name": {
           "type": "string"

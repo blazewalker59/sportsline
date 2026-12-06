@@ -63,7 +63,7 @@ Errors are always:
 | 429 | `rate_limited`: see `Retry-After` |
 | 500 | `internal`: reported on our side; try again (with the same `Idempotency-Key`) |
 
-JSON Schemas for every answer, the `/live` frame, the error and each endpoint's input are in [`api/schema/`](../api/schema) (draft 2020-12, named types under `$defs`). Regenerate with `bun scripts/export-api-schema.ts`.
+JSON Schemas for every answer, the `/live` frame, the error and each endpoint's input are in [`api/schema/`](../api/schema) (draft 2020-12, named types under `$defs`). Whole numbers (scores, `sequence`, ranks, ESPN ids, counts and pages) are `integer`; money, chances and Fantasy points are `number`. Regenerate with `bun scripts/export-api-schema.ts`.
 
 ## Endpoints
 

@@ -38,13 +38,13 @@ Why per device and opt-in for money and rosters: a device token is a long-lived 
 
 ## Contracts
 
-`src/lib/api/schemas.ts` describes each v1 answer and the `/live` frame in zod. The web app's TypeScript types stay the source of truth: a type-level check there fails the typecheck when a schema and its type drift. `bun scripts/export-api-schema.ts` writes them, with the handlers' input schemas, as JSON Schema to `api/schema/`, for the Rust client's serde types; a test fails while those files are stale. Answers may gain fields within v1, so the schemas don't forbid unknown ones and clients must ignore them; removing or retyping a field is a v2.
+`src/lib/api/schemas.ts` describes each v1 answer and the `/live` frame in zod, and is the single source of those shapes: the web app's types for them (`TimelineItem`, `GameSummary`, `ViewerState`, `PredictionView`, `MatchupView`, `CashOutView`…) are `z.output` of the schemas, re-exported under their old names from their old modules so no screen's imports changed. Client code imports them with `import type`, so zod's classic API stays out of the browser bundle. Whole numbers (scores, sequences, ranks, ESPN ids, counts of rows) are `z.number().int()`, `integer` in the JSON Schema. The one shape with another source is a `TradeProposal`, which is its D1 row as Drizzle infers it; a type-level check holds that schema to the row. `bun scripts/export-api-schema.ts` writes them, with the handlers' input schemas, as JSON Schema to `api/schema/`, for the Rust client's serde types; a test fails while those files are stale. Answers may gain fields within v1, so the schemas don't forbid unknown ones and clients must ignore them; removing or retyping a field is a v2.
 
 ## Considered Options
 
 - **Call the server functions from native.** Their URLs are compiler-made ids and their wire format is Start's serializer: not a contract anyone outside the app should hold.
 - **Move the web app onto `/api/v1` too.** One transport, but it gives up server functions' typed calls, SSR prefetch and the serialization of `UserError`, for nothing the web needs. Maybe later, if keeping two wrappers costs more than it saves.
-- **Derive the TypeScript types from the zod schemas.** One definition instead of two plus a check, but it rewrites types every screen imports; the check gives the same guarantee for a slice this size.
+- **Keep hand-written TypeScript types beside the schemas, with a drift check.** What the first slice did: two definitions of every shape plus a type-level check that they agree. Fine for four GET routes; with the Predictions, Fantasy and action shapes it was most of the file, and comments lived on the copy the JSON Schema never saw. Replaced by deriving the types from the schemas (above).
 - **OpenAPI or tRPC.** More machinery than four GET routes need; JSON Schema per answer is what a Rust generator (typify, quicktype) takes.
 - **Validate every answer at runtime.** Parsing a 100-item page on every request costs Worker CPU for a guarantee the typecheck and tests already give.
 

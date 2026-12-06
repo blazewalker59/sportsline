@@ -20,7 +20,7 @@ import {
   rosteredBy,
 } from './moves'
 import { loadSession } from './sync'
-import type { ActivityPlayer } from './activity'
+import type { moveOptionsSchema, rosterPlayerSchema } from '@/lib/api/schemas'
 import type { FantasyMove, MoveBudget, MoveKind, MovePlayer } from './moves'
 import type { Device } from '@/lib/agents/tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
@@ -34,23 +34,10 @@ type LeagueRow = typeof fantasyLeagues.$inferSelect
 type Env = Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>
 
 /** One of the Viewer's Players, as the move sheet offers them to drop. */
-export type RosterPlayer = ActivityPlayer & {
-  slot: string
-  starter: boolean
-  injury: string | null
-}
+export type RosterPlayer = z.output<typeof rosterPlayerSchema>
 
 /** What a league's move sheet needs. */
-export interface MoveOptions {
-  /** The Viewer turned roster moves on for ESPN. */
-  enabled: boolean
-  /** Their team as last synced, starters first. */
-  roster: Array<RosterPlayer>
-  /** A budget league's bidding, read from ESPN now (null: no budget). */
-  budget: MoveBudget | null
-  /** Their latest moves here, newest first. */
-  moves: Array<FantasyMove>
-}
+export type MoveOptions = z.output<typeof moveOptionsSchema>
 
 /** How many of a league's moves the Players tab lists. */
 const MOVES_SHOWN = 8

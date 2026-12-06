@@ -6,13 +6,12 @@
  */
 
 import { and, eq, sql } from 'drizzle-orm'
+import type { z } from 'zod'
+import type { followEntrySchema, meSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from './context'
 import type { ViewerProfile } from './session'
 import type { CloudflareEnv, Database } from '@/lib/db'
-import type { ViewerFollow } from '@/lib/model/timeline'
 import type { League } from '@/lib/model/types'
-import type { LeagueSettings } from '@/lib/model/leagues'
-import type { PriceDisplay } from '@/lib/model/price'
 import {
   follows,
   leagueSettings,
@@ -27,30 +26,11 @@ import { isAdmin, reportError } from '@/lib/ops/errors'
 import { firstRunDoneOf, priceDisplayOf } from '@/lib/viewer/prefs'
 
 /** A Follow with what the UI needs to show it. */
-export interface FollowEntry {
-  follow: ViewerFollow
-  label: string
-  detail: string | null
-  league: League
-  /** The Team's logo, or a Player's current Team's. */
-  logoUrl: string | null
-  /** A Player's headshot, when the roster sync has one. */
-  headshotUrl?: string | null
-}
+export type FollowEntry = z.output<typeof followEntrySchema>
 
-export interface ViewerState {
+/** `/me`'s shape, signed out too (viewer null). */
+export type ViewerState = Omit<z.output<typeof meSchema>, 'viewer'> & {
   viewer: ViewerProfile | null
-  follows: Array<FollowEntry>
-  /** occurredAt of the newest item the Viewer had seen, if any. */
-  readAt: string | null
-  /** League order on the Scope row, and which Leagues are hidden. */
-  leagues: LeagueSettings
-  /** Sees the health page (docs/adr/0005). */
-  isAdmin?: boolean
-  /** Kalshi prices as cents or as a payout multiplier. */
-  priceDisplay?: PriceDisplay
-  /** The first-run Follow picker is behind them (finished, skipped or moot). */
-  firstRunDone?: boolean
 }
 
 const LEAGUE_LABELS: Record<League, string> = {

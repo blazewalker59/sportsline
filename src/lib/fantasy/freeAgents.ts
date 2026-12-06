@@ -6,41 +6,18 @@
  */
 
 import { toStats } from './categories'
-import type { ActivityPlayer } from './activity'
-import type { LeagueCategory, Stats } from './categories'
+import type { availablePlayerSchema, spanStatsSchema } from '@/lib/api/schemas'
+import type { z } from 'zod'
+import type { LeagueCategory } from './categories'
 import type { FantasySport } from './sports'
-import type { NextGame } from './proSchedule'
 
 /** How many Players a read lists: enough for any league's real options. */
 export const AVAILABLE_LIMIT = 300
 
-export type AvailablePlayer = ActivityPlayer & {
-  injury: string | null
-  /** ESPN: the share of its leagues that roster the Player (0–100). */
-  owned: number | null
-  /** ESPN: how that share moved over the last week, in points. */
-  ownedChange: number | null
-  /** ESPN: on waivers (a claim), not a free agent (an add). */
-  waivers: boolean
-  /** Sleeper: Fantasy points projected this week, under the league's scoring. */
-  projected: number | null
-  /** What they've done: this season, and lately (ESPN: the last 15 days). */
-  stats?: { season: SpanStats | null; recent: SpanStats | null }
-  /** Their Team's next Game (ESPN's pro schedule), when it's known. */
-  nextGame?: NextGame | null
-}
+export type AvailablePlayer = z.output<typeof availablePlayerSchema>
 
 /** A Player's figures over a span, for the table's columns. */
-export interface SpanStats {
-  /**
-   * Their line by ESPN stat id, as the league's Categories need it: per
-   * game in basketball, totals in baseball. Null in a points league.
-   */
-  stats: Stats | null
-  /** Fantasy points over the span, and per game (points leagues). */
-  points: number | null
-  average: number | null
-}
+export type SpanStats = z.output<typeof spanStatsSchema>
 
 export interface AvailablePlayers {
   players: Array<AvailablePlayer>

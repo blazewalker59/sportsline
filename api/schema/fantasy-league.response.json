@@ -121,10 +121,10 @@
           "type": "string"
         },
         "matchupPeriod": {
-          "type": "number"
+          "type": "integer"
         },
         "scoringPeriod": {
-          "type": "number"
+          "type": "integer"
         },
         "mine": {
           "$ref": "#/$defs/MatchupSide"
@@ -153,7 +153,7 @@
           ]
         },
         "ties": {
-          "type": "number"
+          "type": "integer"
         },
         "today": {
           "anyOf": [
@@ -171,7 +171,7 @@
         "days": {
           "type": "array",
           "items": {
-            "type": "number"
+            "type": "integer"
           }
         },
         "others": {
@@ -198,7 +198,7 @@
       "type": "object",
       "properties": {
         "teamId": {
-          "type": "number"
+          "type": "integer"
         },
         "name": {
           "type": "string"
@@ -262,7 +262,7 @@
       "type": "object",
       "properties": {
         "espnId": {
-          "type": "number"
+          "type": "integer"
         },
         "sourcePlayerId": {
           "type": "string"
@@ -286,11 +286,11 @@
           "type": "string"
         },
         "slotId": {
-          "type": "number"
+          "type": "integer"
         },
         "positionId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -311,7 +311,7 @@
         },
         "proTeamId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -330,7 +330,7 @@
             "type": "object",
             "properties": {
               "statId": {
-                "type": "number"
+                "type": "integer"
               },
               "label": {
                 "type": "string"
@@ -427,7 +427,7 @@
       "type": "object",
       "properties": {
         "statId": {
-          "type": "number"
+          "type": "integer"
         },
         "label": {
           "type": "string"
@@ -485,7 +485,7 @@
           "type": "object",
           "properties": {
             "teamId": {
-              "type": "number"
+              "type": "integer"
             },
             "name": {
               "type": "string"
@@ -524,7 +524,7 @@
               "type": "object",
               "properties": {
                 "teamId": {
-                  "type": "number"
+                  "type": "integer"
                 },
                 "name": {
                   "type": "string"
@@ -563,7 +563,7 @@
           ]
         },
         "ties": {
-          "type": "number"
+          "type": "integer"
         }
       },
       "required": [
@@ -580,7 +580,7 @@
             "type": "object",
             "properties": {
               "teamId": {
-                "type": "number"
+                "type": "integer"
               },
               "name": {
                 "type": "string"
@@ -595,16 +595,16 @@
                 ]
               },
               "rank": {
-                "type": "number"
+                "type": "integer"
               },
               "wins": {
-                "type": "number"
+                "type": "integer"
               },
               "losses": {
-                "type": "number"
+                "type": "integer"
               },
               "ties": {
-                "type": "number"
+                "type": "integer"
               },
               "pointsFor": {
                 "type": [
@@ -646,7 +646,7 @@
         },
         "playoffTeams": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         }
@@ -660,7 +660,7 @@
       "type": "object",
       "properties": {
         "scoringPeriod": {
-          "type": "number"
+          "type": "integer"
         },
         "players": {
           "type": "array",
@@ -674,7 +674,7 @@
             "type": "object",
             "properties": {
               "positionId": {
-                "type": "number"
+                "type": "integer"
               },
               "players": {
                 "type": "array",
@@ -719,7 +719,7 @@
             "type": "object",
             "properties": {
               "teamId": {
-                "type": "number"
+                "type": "integer"
               },
               "name": {
                 "type": "string"
@@ -755,7 +755,7 @@
       "type": "object",
       "properties": {
         "espnId": {
-          "type": "number"
+          "type": "integer"
         },
         "sourcePlayerId": {
           "type": "string"
@@ -777,13 +777,13 @@
         },
         "positionId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
         "proTeamId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -812,7 +812,7 @@
           "type": "number"
         },
         "fantasyTeamId": {
-          "type": "number"
+          "type": "integer"
         },
         "fantasyTeam": {
           "type": "string"
@@ -837,7 +837,7 @@
       "type": "object",
       "properties": {
         "statId": {
-          "type": "number"
+          "type": "integer"
         },
         "label": {
           "type": "string"
@@ -854,7 +854,7 @@
             "type": "object",
             "properties": {
               "espnId": {
-                "type": "number"
+                "type": "integer"
               },
               "sourcePlayerId": {
                 "type": "string"
@@ -876,13 +876,13 @@
               },
               "positionId": {
                 "type": [
-                  "number",
+                  "integer",
                   "null"
                 ]
               },
               "proTeamId": {
                 "type": [
-                  "number",
+                  "integer",
                   "null"
                 ]
               },
@@ -911,7 +911,7 @@
                 "type": "number"
               },
               "fantasyTeamId": {
-                "type": "number"
+                "type": "integer"
               },
               "fantasyTeam": {
                 "type": "string"
@@ -952,7 +952,7 @@
       "type": "object",
       "properties": {
         "statId": {
-          "type": "number"
+          "type": "integer"
         },
         "label": {
           "type": "string"
@@ -966,7 +966,7 @@
             "type": "object",
             "properties": {
               "teamId": {
-                "type": "number"
+                "type": "integer"
               },
               "name": {
                 "type": "string"

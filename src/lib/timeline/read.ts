@@ -7,8 +7,9 @@
 import { aliasedTable, and, desc, eq, lt } from 'drizzle-orm'
 import { z } from 'zod'
 import { coverageWhere } from './coverage'
+import type { timelinePageSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
-import type { GameSummary, TeamRef, TimelineItem } from '@/lib/model/timeline'
+import type { GameSummary, TeamRef } from '@/lib/model/timeline'
 import type { League } from '@/lib/model/types'
 import { teamColors } from '@/lib/brand/teamColors'
 import { games, teams, timelineItems } from '@/lib/db/schema'
@@ -29,12 +30,7 @@ export const timelineInput = z.object({
 
 export const gamesInput = z.object({ sportsDay: SPORTS_DAY.optional() })
 
-export interface TimelinePage {
-  sportsDay: string
-  items: Array<TimelineItem>
-  /** Pass as `before` for the next page; null at the end. */
-  nextBefore: string | null
-}
+export type TimelinePage = z.output<typeof timelinePageSchema>
 
 /** One page of a Sports Day's Timeline for these Follows, newest first. */
 export async function readTimeline(

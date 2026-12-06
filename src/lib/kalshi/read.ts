@@ -12,9 +12,13 @@ import { aliasedTable, and, desc, eq, gte, inArray } from 'drizzle-orm'
 import { progressOf } from './props'
 import { bookChance, positionValue, predictionYesChance } from './pricing'
 import { inChunks } from './inChunks'
-import type { Progress } from './props'
+import type {
+  kalshiConnectionSchema,
+  legViewSchema,
+  predictionViewSchema,
+} from '@/lib/api/schemas'
+import type { z } from 'zod'
 import type { RecordEntry } from './record'
-import type { GameSummary } from '@/lib/model/timeline'
 import type { ViewerContext } from '@/lib/viewer/context'
 import {
   games,
@@ -28,45 +32,9 @@ import {
 } from '@/lib/db/schema'
 import { toGameSummary } from '@/lib/live/rows'
 
-export interface LegView {
-  title: string
-  side: 'yes' | 'no'
-  /** The chance this Leg goes the Viewer's way (0–1), if priced. */
-  chance: number | null
-  status: 'pending' | 'won' | 'lost'
-  game: GameSummary | null
-  playerId: string | null
-  playerName: string | null
-  teamId: string | null
-  /** A stat prop's count so far against its line (212 of 300 rec yds). */
-  progress: Progress | null
-  /** Its Kalshi event, for the event's page there (kalshi/cashOutRun.ts). */
-  eventTicker?: string
-}
+export type LegView = z.output<typeof legViewSchema>
 
-export interface PredictionView {
-  id: string
-  kind: 'single' | 'combo'
-  side: 'yes' | 'no'
-  title: string
-  contracts: number
-  cost: number
-  status: 'open' | 'settled' | 'closed'
-  result: 'won' | 'lost' | 'void' | null
-  payout: number | null
-  pnl: number | null
-  openedAt: string
-  settledAt: string | null
-  /** The chance of the Viewer's side now (0–1), if priced. */
-  chance: number | null
-  /** The chance they got in at: what they paid per contract. */
-  entryChance: number | null
-  /** What the position would sell for now (dollars), if priced. */
-  value: number | null
-  /** The Viewer's side's chance over the last day, oldest first. */
-  history: Array<{ at: string; chance: number }>
-  legs: Array<LegView>
-}
+export type PredictionView = z.output<typeof predictionViewSchema>
 
 const HISTORY_MS = 24 * 3_600_000
 const SETTLED_SHOWN = 100
@@ -314,16 +282,9 @@ export async function readPredictionRecord({
   }))
 }
 
-export type ChangeDisplay = 'dollars' | 'percent'
+export type ChangeDisplay = KalshiConnection['changeDisplay']
 
-export interface KalshiConnection {
-  keyId: string
-  status: 'ok' | 'error'
-  lastError: string | null
-  syncedAt: string | null
-  /** How Prediction cards show profit or loss. */
-  changeDisplay: ChangeDisplay
-}
+export type KalshiConnection = z.output<typeof kalshiConnectionSchema>
 
 /** The Viewer's read-only Kalshi key, or null when they haven't linked one. */
 export async function readKalshiConnection({

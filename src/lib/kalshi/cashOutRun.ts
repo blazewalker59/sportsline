@@ -41,6 +41,8 @@ import {
 } from './client'
 import { loadAccount } from './account'
 import { placeOrder } from './orders'
+import type { cashOutViewSchema } from '@/lib/api/schemas'
+import type { z } from 'zod'
 import type { KalshiQuote } from './cashOut'
 import type { KalshiAccount } from './client'
 import type { CloudflareEnv, Database } from '@/lib/db'
@@ -96,25 +98,7 @@ export interface CashOutPreview {
 }
 
 /** The Viewer's cash outs: the record a sheet shows, newest first. */
-export interface CashOutView {
-  id: string
-  status: CashOutStatus
-  kind: 'single' | 'combo'
-  side: 'yes' | 'no'
-  count: number
-  filledCount: number | null
-  avgPriceDollars: number | null
-  feesDollars: number | null
-  /** A Combo's best quote right now, while it's quoting. */
-  quote: {
-    id: string
-    price: number
-    gross: number
-    fees: number
-    net: number
-  } | null
-  error: string | null
-}
+export type CashOutView = z.output<typeof cashOutViewSchema>
 
 async function openPrediction(db: Database, viewerId: string, id: string) {
   const p = await db

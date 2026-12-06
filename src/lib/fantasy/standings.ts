@@ -6,33 +6,13 @@
  */
 
 import { teamName } from './matchup'
+import type { z } from 'zod'
+import type { standingsRowSchema, standingsSchema } from '@/lib/api/schemas'
 import type { WireLeague } from './matchup'
 
-export interface StandingsRow {
-  teamId: number
-  name: string
-  abbrev: string
-  logo: string | null
-  /** Place in the league, 1 first. */
-  rank: number
-  wins: number
-  losses: number
-  ties: number
-  /** Points leagues: Fantasy points scored and allowed this season. */
-  pointsFor: number | null
-  pointsAgainst: number | null
-  /** "W3", "L1": the current run of results (null before any). */
-  streak: string | null
-  /** The Viewer's team. */
-  mine: boolean
-}
+export type StandingsRow = z.output<typeof standingsRowSchema>
 
-export interface Standings {
-  /** First place to last. */
-  rows: Array<StandingsRow>
-  /** How many teams make the playoffs (null when the league doesn't say). */
-  playoffTeams: number | null
-}
+export type Standings = z.output<typeof standingsSchema>
 
 const round = (n: number) => Math.round(n * 100) / 100
 

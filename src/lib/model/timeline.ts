@@ -5,64 +5,22 @@
  */
 
 import { LEAGUES, isCollege } from './types'
-import type { TeamColors } from '@/lib/brand/teamColors'
-import type { Conference } from './leagues'
+import type { z } from 'zod'
 import type {
-  Json,
-  League,
-  MilestoneKind,
-  Side,
-  Significance,
-  Situation,
-} from './types'
+  gameSummarySchema,
+  teamRefSchema,
+  timelineEventSchema,
+  timelineItemSchema,
+  timelinePlayerSchema,
+} from '@/lib/api/schemas'
+import type { League } from './types'
 
-export interface TimelinePlayer {
-  id: string
-  name: string
-  role: string
-}
+export type TimelinePlayer = z.output<typeof timelinePlayerSchema>
 
 /** How a Team is shown wherever it appears: logo plus abbreviation. */
-export interface TeamRef {
-  id: string
-  abbreviation: string
-  logoUrl: string | null
-  /** Primary/secondary brand colors, when known. */
-  colors?: TeamColors | null
-  /** College football: AP Top 25 rank at this Game, if ranked. */
-  rank?: number | null
-  /** College football: major conference at this Game, if any. */
-  conference?: Conference | null
-}
+export type TeamRef = z.output<typeof teamRefSchema>
 
-export interface TimelineItem {
-  id: string
-  gameId: string
-  league: League
-  sportsDay: string
-  /** `overturn` is the news item surfaced when a Play is Overturned. */
-  kind: 'play' | 'milestone' | 'overturn'
-  /** The team whose action this Play is (null for Milestones and neutral Plays). */
-  side: Side | null
-  sequence: number
-  occurredAt: string
-  segmentLabel: string
-  score: { away: number; home: number }
-  awayTeam: TeamRef
-  homeTeam: TeamRef
-  description: string
-  playType: string | null
-  significance: Significance | null
-  milestone: MilestoneKind | null
-  /** `overturned` Plays stay visible, struck through. */
-  status: 'active' | 'overturned'
-  /** Set once a Revision has changed this item's facts. */
-  revisedAt: string | null
-  /** For an `overturn` item, the Play it overturns. */
-  overturnOf: string | null
-  players: Array<TimelinePlayer>
-  detail: Json
-}
+export type TimelineItem = z.output<typeof timelineItemSchema>
 
 export type Follow =
   | { kind: 'league'; league: League }
@@ -95,22 +53,9 @@ export interface TimelineFilter {
 }
 
 /** What a Viewer's socket receives as the Timeline changes. */
-export type TimelineEvent =
-  | { type: 'upsert'; item: TimelineItem }
-  | { type: 'remove'; id: string; gameId: string }
-  | { type: 'game'; game: GameSummary }
+export type TimelineEvent = z.output<typeof timelineEventSchema>
 
-export interface GameSummary {
-  id: string
-  league: League
-  sportsDay: string
-  status: string
-  startsAt: string
-  awayTeam: TeamRef & { name: string }
-  homeTeam: TeamRef & { name: string }
-  score: { away: number; home: number }
-  situation: Situation | null
-}
+export type GameSummary = z.output<typeof gameSummarySchema>
 
 /**
  * Does this item belong on a Timeline with these Follows?

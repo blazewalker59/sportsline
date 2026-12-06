@@ -23,6 +23,8 @@ import {
   spentOn,
   statusOf,
 } from './proposal'
+import type { z } from 'zod'
+import type { tradingSchema } from '@/lib/api/schemas'
 import type { TradeProposal } from './proposal'
 import type { Caller, Device } from './tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
@@ -415,17 +417,7 @@ export async function expireTrades(
 
 export type TradeView = TradeProposal
 
-export interface TradingState {
-  key: {
-    keyId: string
-    maxOrderDollars: number
-    maxDailyDollars: number
-    connectedAt: string
-  } | null
-  spentToday: number
-  /** Pending first, then the rest, newest first. */
-  trades: Array<TradeView>
-}
+export type TradingState = z.output<typeof tradingSchema>
 
 /** The Agents page's trading: the trade key, today's spend, proposals. */
 export async function readTrading(

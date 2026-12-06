@@ -194,10 +194,10 @@
           "type": "string"
         },
         "matchupPeriod": {
-          "type": "number"
+          "type": "integer"
         },
         "scoringPeriod": {
-          "type": "number"
+          "type": "integer"
         },
         "mine": {
           "$ref": "#/$defs/MatchupSide"
@@ -226,7 +226,7 @@
           ]
         },
         "ties": {
-          "type": "number"
+          "type": "integer"
         },
         "today": {
           "anyOf": [
@@ -244,7 +244,7 @@
         "days": {
           "type": "array",
           "items": {
-            "type": "number"
+            "type": "integer"
           }
         },
         "others": {
@@ -271,7 +271,7 @@
       "type": "object",
       "properties": {
         "teamId": {
-          "type": "number"
+          "type": "integer"
         },
         "name": {
           "type": "string"
@@ -335,7 +335,7 @@
       "type": "object",
       "properties": {
         "espnId": {
-          "type": "number"
+          "type": "integer"
         },
         "sourcePlayerId": {
           "type": "string"
@@ -359,11 +359,11 @@
           "type": "string"
         },
         "slotId": {
-          "type": "number"
+          "type": "integer"
         },
         "positionId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -384,7 +384,7 @@
         },
         "proTeamId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -403,7 +403,7 @@
             "type": "object",
             "properties": {
               "statId": {
-                "type": "number"
+                "type": "integer"
               },
               "label": {
                 "type": "string"
@@ -500,7 +500,7 @@
       "type": "object",
       "properties": {
         "statId": {
-          "type": "number"
+          "type": "integer"
         },
         "label": {
           "type": "string"
@@ -558,7 +558,7 @@
           "type": "object",
           "properties": {
             "teamId": {
-              "type": "number"
+              "type": "integer"
             },
             "name": {
               "type": "string"
@@ -597,7 +597,7 @@
               "type": "object",
               "properties": {
                 "teamId": {
-                  "type": "number"
+                  "type": "integer"
                 },
                 "name": {
                   "type": "string"
@@ -636,7 +636,7 @@
           ]
         },
         "ties": {
-          "type": "number"
+          "type": "integer"
         }
       },
       "required": [

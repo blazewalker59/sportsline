@@ -25,9 +25,7 @@
               "type": "object",
               "properties": {
                 "espnId": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991
+                  "type": "integer"
                 },
                 "name": {
                   "type": "string",
@@ -46,15 +44,9 @@
           ]
         },
         "dropId": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "integer",
+            "null"
           ]
         },
         "bid": {

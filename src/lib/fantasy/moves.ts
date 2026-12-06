@@ -6,39 +6,22 @@
  * the league's rosters later. Pure.
  */
 
+import type { z } from 'zod'
+import type {
+  fantasyMoveSchema,
+  moveBudgetSchema,
+  movePlayerSchema,
+} from '@/lib/api/schemas'
 import type { WireLeague } from './matchup'
 
-export type MoveKind = 'add' | 'claim' | 'drop'
+export type MoveKind = FantasyMove['kind']
 
-/**
- * - sending: on its way (a move stuck here, its Worker gone, is unknown)
- * - done: ESPN made it (a claim: won)
- * - pending: a claim ESPN took, waiting for the league's waivers to run
- * - lost: a claim another team won
- * - refused: ESPN said no, so nothing changed
- * - unknown: sent, but no answer came back; it may have gone through
- */
-export type MoveStatus =
-  'sending' | 'done' | 'pending' | 'lost' | 'refused' | 'unknown'
+/** Where a move stands (fantasyMoveSchema's `status` says what each means). */
+export type MoveStatus = FantasyMove['status']
 
-export interface MovePlayer {
-  espnId: number
-  name: string
-}
+export type MovePlayer = z.output<typeof movePlayerSchema>
 
-export interface FantasyMove {
-  id: string
-  kind: MoveKind
-  add: MovePlayer | null
-  drop: MovePlayer | null
-  /** A claim's bid, where the league bids. */
-  bid: number | null
-  status: MoveStatus
-  /** ESPN's reason, or why it settled as it did. */
-  reason: string | null
-  createdAt: string
-  updatedAt: string
-}
+export type FantasyMove = z.output<typeof fantasyMoveSchema>
 
 /** A Viewer's moves in an hour, at most. */
 export const MOVES_PER_HOUR = 10
@@ -224,11 +207,7 @@ export function settleMove(
 }
 
 /** A budget league's bidding: what the Viewer's team has left to bid. */
-export interface MoveBudget {
-  left: number
-  total: number
-  minimum: number
-}
+export type MoveBudget = z.output<typeof moveBudgetSchema>
 
 export function budgetOf(
   league: WireLeague,

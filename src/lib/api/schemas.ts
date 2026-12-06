@@ -1,80 +1,45 @@
 /**
  * The `/api/v1` contract (docs/adr/0013, docs/api-v1.md): zod schemas for
- * what each endpoint answers and what `/live` sends. The TypeScript types
- * the web app uses stay the source of truth; the checks at the bottom fail
- * the typecheck the moment a schema and its type drift apart.
+ * what each endpoint answers and what `/live` sends. They are the single
+ * source of these shapes: the web app's types for them (TimelineItem,
+ * GameSummary, PredictionView, MatchupView…) are `z.output` of the schemas
+ * here, re-exported under their old names from their own modules.
  * `bun scripts/export-api-schema.ts` writes these as JSON Schema to
  * api/schema/ for the native client. Inputs are the handlers' own schemas
  * (src/lib/timeline/read.ts, src/lib/games/read.ts), reused as they are.
  *
- * Shared, pure: no server imports.
+ * Shared, pure: no server imports. Client code imports from here with
+ * `import type` only, so zod's classic API stays out of the browser bundle.
  */
 
 import { z } from 'zod'
-import type { FollowEntry, ViewerState } from '@/lib/viewer/read'
-import type { ViewerProfile } from '@/lib/viewer/session'
-import type { GameDetail } from '@/lib/games/read'
-import type { TimelinePage } from '@/lib/timeline/read'
-import type {
-  GameSummary,
-  TeamRef,
-  TimelineEvent,
-  TimelineItem,
-} from '@/lib/model/timeline'
-import type { GameBox } from '@/lib/model/types'
-import type {
-  KalshiConnection,
-  LegView,
-  PredictionView,
-} from '@/lib/kalshi/read'
-import type { Progress } from '@/lib/kalshi/props'
-import type { RecordEntry } from '@/lib/kalshi/record'
-import type {
-  EspnConnection,
-  FantasyLeaguePage,
-  FantasyLeagueView,
-  SleeperConnection,
-} from '@/lib/fantasy/read'
-import type {
-  LeagueMatchup,
-  LineupPlayer,
-  MatchupSide,
-  MatchupView,
-} from '@/lib/fantasy/matchup'
-import type { CategoryResult } from '@/lib/fantasy/categories'
-import type { Standings } from '@/lib/fantasy/standings'
-import type { ScoringLeaders } from '@/lib/fantasy/leaders'
-import type { LeagueSettings } from '@/lib/model/leagues'
-import type { CashOutQuote } from '@/lib/kalshi/cashOutQuote'
-import type { CashOutView } from '@/lib/kalshi/cashOutRun'
-import type { TradeProposal } from '@/lib/agents/proposal'
-import type { TradingState } from '@/lib/agents/trading'
-import type { FantasyMove } from '@/lib/fantasy/moves'
-import type { MoveOptions, RosterPlayer } from '@/lib/fantasy/rosterMoves'
-import type { TokenScope } from '@/lib/agents/tokens'
-import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
-import type { AvailableView } from '@/lib/fantasy/availableView'
+import type { tradeProposals } from '@/lib/db/schema'
 import { CONFERENCES } from '@/lib/model/leagues'
 import { LEAGUES, SIGNIFICANCES } from '@/lib/model/types'
+
+/** A whole number: `integer` in the JSON Schema. */
+const int = () => z.number().int()
 
 export const leagueSchema = z.enum(LEAGUES).meta({ id: 'League' })
 
 const sideSchema = z.enum(['away', 'home']).meta({ id: 'Side' })
 
 /** League-specific payloads (Play Detail, Situation): any JSON. */
-const jsonSchema = z.json().meta({ id: 'Json' })
+export const jsonSchema = z.json().meta({ id: 'Json' })
 
-const scoreSchema = z
-  .object({ away: z.number(), home: z.number() })
-  .meta({ id: 'Score' })
+const scoreSchema = z.object({ away: int(), home: int() }).meta({ id: 'Score' })
 
+/** How a Team is shown wherever it appears: logo plus abbreviation. */
 export const teamRefSchema = z
   .object({
     id: z.string(),
     abbreviation: z.string(),
     logoUrl: z.string().nullable(),
+    /** Primary/secondary brand colors, when known. */
     colors: z.object({ primary: z.string(), secondary: z.string() }).nullish(),
-    rank: z.number().nullish(),
+    /** College football: AP Top 25 rank at this Game, if ranked. */
+    rank: int().nullish(),
+    /** College football: major conference at this Game, if any. */
     conference: z.enum(CONFERENCES).nullish(),
   })
   .meta({ id: 'TeamRef' })
@@ -83,15 +48,23 @@ const namedTeamSchema = teamRefSchema
   .extend({ name: z.string() })
   .meta({ id: 'NamedTeamRef' })
 
+export const timelinePlayerSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: z.string(),
+})
+
 export const timelineItemSchema = z
   .object({
     id: z.string(),
     gameId: z.string(),
     league: leagueSchema,
     sportsDay: z.string(),
+    /** `overturn` is the news item surfaced when a Play is Overturned. */
     kind: z.enum(['play', 'milestone', 'overturn']),
+    /** The team whose action this Play is (null for Milestones and neutral Plays). */
     side: sideSchema.nullable(),
-    sequence: z.number(),
+    sequence: int(),
     occurredAt: z.string(),
     segmentLabel: z.string(),
     score: scoreSchema,
@@ -103,12 +76,13 @@ export const timelineItemSchema = z
     milestone: z
       .enum(['start', 'segment_end', 'final', 'delay', 'postponed'])
       .nullable(),
+    /** `overturned` Plays stay visible, struck through. */
     status: z.enum(['active', 'overturned']),
+    /** Set once a Revision has changed this item's facts. */
     revisedAt: z.string().nullable(),
+    /** For an `overturn` item, the Play it overturns. */
     overturnOf: z.string().nullable(),
-    players: z.array(
-      z.object({ id: z.string(), name: z.string(), role: z.string() }),
-    ),
+    players: z.array(timelinePlayerSchema),
     detail: jsonSchema,
   })
   .meta({ id: 'TimelineItem' })
@@ -130,15 +104,34 @@ export const gameSummarySchema = z
   })
   .meta({ id: 'GameSummary' })
 
-const boxSchema = z
+/** One team total for both sides, as shown ("9-18", "31:20", "463"). */
+export const teamStatSchema = z.object({
+  label: z.string(),
+  away: z.string(),
+  home: z.string(),
+  /**
+   * How the two compare: as numbers (the default), as made of attempted
+   * ("9-18" → 50%), by the first figure ("8-78" penalties → 8), or as a
+   * clock ("31:20" possession).
+   */
+  compare: z.enum(['rate', 'first', 'clock']).optional(),
+  /** Fewer is better (turnovers, penalties). */
+  lower: z.boolean().optional(),
+})
+
+/**
+ * A box score as stored: a linescore by segment plus stat tables per side,
+ * players by Sportsline id (null if never resolved).
+ */
+export const gameBoxSchema = z
   .object({
     linescore: z.object({
       segments: z.array(z.string()),
-      away: z.array(z.number().nullable()),
-      home: z.array(z.number().nullable()),
+      away: z.array(int().nullable()),
+      home: z.array(int().nullable()),
       totalColumns: z.array(z.string()),
-      awayTotals: z.array(z.number()),
-      homeTotals: z.array(z.number()),
+      awayTotals: z.array(int()),
+      homeTotals: z.array(int()),
     }),
     tables: z.array(
       z.object({
@@ -148,24 +141,21 @@ const boxSchema = z
         rows: z.array(
           z.object({
             player: z.object({ id: z.string().nullable(), name: z.string() }),
+            /** e.g. position. */
             note: z.string().nullable(),
+            /** Entered the Game as a substitute. */
             sub: z.boolean(),
             values: z.array(z.union([z.string(), z.number()])),
           }),
         ),
       }),
     ),
-    teamStats: z
-      .array(
-        z.object({
-          label: z.string(),
-          away: z.string(),
-          home: z.string(),
-          compare: z.enum(['rate', 'first', 'clock']).optional(),
-          lower: z.boolean().optional(),
-        }),
-      )
-      .optional(),
+    /**
+     * The teams' totals side by side (Total yards, Rebounds, Hits), as the
+     * Source counts them. Absent from boxes stored before the Source gave
+     * them; lib/games/teamStats derives what it can from the tables then.
+     */
+    teamStats: z.array(teamStatSchema).optional(),
   })
   .meta({ id: 'GameBox' })
 
@@ -174,6 +164,7 @@ export const timelinePageSchema = z
   .object({
     sportsDay: z.string(),
     items: z.array(timelineItemSchema),
+    /** Pass as `before` for the next page; null at the end. */
     nextBefore: z.string().nullable(),
   })
   .meta({ id: 'TimelinePage' })
@@ -185,12 +176,14 @@ export const gamesSchema = z.array(gameSummarySchema).meta({ id: 'Games' })
 export const gameDetailSchema = z
   .object({
     game: gameSummarySchema,
-    box: boxSchema.nullable(),
+    box: gameBoxSchema.nullable(),
+    /** Every Play and Game Milestone, in Game order. */
     items: z.array(timelineItemSchema),
   })
   .meta({ id: 'GameDetail' })
 
-const viewerFollowSchema = z
+/** A Follow a Viewer can save (CONTEXT.md, "Follow"). */
+export const viewerFollowSchema = z
   .discriminatedUnion('kind', [
     z.object({ kind: z.literal('league'), league: leagueSchema }),
     z.object({ kind: z.literal('team'), teamId: z.string() }),
@@ -198,7 +191,7 @@ const viewerFollowSchema = z
   ])
   .meta({ id: 'ViewerFollow' })
 
-const viewerProfileSchema = z
+export const viewerProfileSchema = z
   .object({
     id: z.string(),
     name: z.string(),
@@ -207,13 +200,16 @@ const viewerProfileSchema = z
   })
   .meta({ id: 'ViewerProfile' })
 
-const followEntrySchema = z
+/** A Follow with what the UI needs to show it. */
+export const followEntrySchema = z
   .object({
     follow: viewerFollowSchema,
     label: z.string(),
     detail: z.string().nullable(),
     league: leagueSchema,
+    /** The Team's logo, or a Player's current Team's. */
     logoUrl: z.string().nullable(),
+    /** A Player's headshot, when the roster sync has one. */
     headshotUrl: z.string().nullish(),
   })
   .meta({ id: 'FollowEntry' })
@@ -231,15 +227,20 @@ export const meSchema = z
   .object({
     viewer: viewerProfileSchema,
     follows: z.array(followEntrySchema),
+    /** occurredAt of the newest item the Viewer had seen, if any. */
     readAt: z.string().nullable(),
+    /** League order on the Scope row, and which Leagues are hidden. */
     leagues: leagueSettingsSchema,
+    /** Sees the health page (docs/adr/0005). */
     isAdmin: z.boolean().optional(),
+    /** Kalshi prices as cents or as a payout multiplier. */
     priceDisplay: z.enum(['cents', 'multiplier']).optional(),
+    /** The first-run Follow picker is behind them (finished, skipped or moot). */
     firstRunDone: z.boolean().optional(),
   })
   .meta({ id: 'Me' })
 
-/** One `/live` frame is a JSON array of these. */
+/** What a Viewer's socket receives as the Timeline changes. */
 export const timelineEventSchema = z
   .discriminatedUnion('type', [
     z.object({ type: z.literal('upsert'), item: timelineItemSchema }),
@@ -252,6 +253,7 @@ export const timelineEventSchema = z
   ])
   .meta({ id: 'TimelineEvent' })
 
+/** One `/live` frame is a JSON array of these. */
 export const liveFrameSchema = z
   .array(timelineEventSchema)
   .meta({ id: 'LiveFrame' })
@@ -259,41 +261,50 @@ export const liveFrameSchema = z
 // ─── Predictions (read-only; docs/adr/0003) ────────────────────────────────
 
 /** A Viewer's read-only Kalshi key, as linked in the web app. */
-const kalshiConnectionSchema = z
+export const kalshiConnectionSchema = z
   .object({
     keyId: z.string(),
     status: z.enum(['ok', 'error']),
     lastError: z.string().nullable(),
     syncedAt: z.string().nullable(),
+    /** How Prediction cards show profit or loss. */
     changeDisplay: z.enum(['dollars', 'percent']),
   })
   .meta({ id: 'KalshiConnection' })
 
-const progressSchema = z
+/** Where a stat prop stands against its line (212 of 300 rec yds). */
+export const progressSchema = z
   .object({
+    /** A count, or for a spread the team's lead (negative when behind). */
     current: z.number(),
+    /** The value that wins: "300" for 300+, "3" for over 2.5 points. */
     target: z.number(),
+    /** What's counted: "rec yds", "pts". */
     label: z.string(),
+    /** A spread's margin rather than a count. */
     margin: z.boolean().optional(),
   })
   .meta({ id: 'Progress' })
 
-const legViewSchema = z
+export const legViewSchema = z
   .object({
     title: z.string(),
     side: z.enum(['yes', 'no']),
+    /** The chance this Leg goes the Viewer's way (0–1), if priced. */
     chance: z.number().nullable(),
     status: z.enum(['pending', 'won', 'lost']),
     game: gameSummarySchema.nullable(),
     playerId: z.string().nullable(),
     playerName: z.string().nullable(),
     teamId: z.string().nullable(),
+    /** A stat prop's count so far against its line (212 of 300 rec yds). */
     progress: progressSchema.nullable(),
+    /** Its Kalshi event, for the event's page there (kalshi/cashOutRun.ts). */
     eventTicker: z.string().optional(),
   })
   .meta({ id: 'Leg' })
 
-const predictionViewSchema = z
+export const predictionViewSchema = z
   .object({
     id: z.string(),
     kind: z.enum(['single', 'combo']),
@@ -307,15 +318,26 @@ const predictionViewSchema = z
     pnl: z.number().nullable(),
     openedAt: z.string(),
     settledAt: z.string().nullable(),
+    /** The chance of the Viewer's side now (0–1), if priced. */
     chance: z.number().nullable(),
+    /** The chance they got in at: what they paid per contract. */
     entryChance: z.number().nullable(),
+    /** What the position would sell for now (dollars), if priced. */
     value: z.number().nullable(),
+    /** The Viewer's side's chance over the last day, oldest first. */
     history: z.array(z.object({ at: z.string(), chance: z.number() })),
     legs: z.array(legViewSchema),
   })
   .meta({ id: 'Prediction' })
 
-const recordEntrySchema = z
+export const recordLegSchema = z.object({
+  /** Kalshi's series: the event ticker's first part ("KXNFLTD"). */
+  series: z.string(),
+  playerProp: z.boolean(),
+  status: z.enum(['won', 'lost', 'pending']),
+})
+
+export const recordEntrySchema = z
   .object({
     id: z.string(),
     kind: z.enum(['single', 'combo']),
@@ -324,16 +346,15 @@ const recordEntrySchema = z
     status: z.enum(['open', 'settled', 'closed']),
     result: z.enum(['won', 'lost', 'void']).nullable(),
     pnl: z.number().nullable(),
+    /** When it was made (Kalshi's first fill), else first seen. */
     madeAt: z.string(),
     settledAt: z.string().nullable(),
+    /**
+     * The chance they bought in at: what they paid per contract (the
+     * implied chance of their side). Null when it can't be known.
+     */
     entryChance: z.number().nullish(),
-    legs: z.array(
-      z.object({
-        series: z.string(),
-        playerProp: z.boolean(),
-        status: z.enum(['won', 'lost', 'pending']),
-      }),
-    ),
+    legs: z.array(recordLegSchema),
   })
   .meta({ id: 'RecordEntry' })
 
@@ -360,103 +381,144 @@ const fantasySportSchema = z
   .enum(['football', 'basketball', 'baseball'])
   .meta({ id: 'FantasySport' })
 
-const lineupPlayerSchema = z
+export const lineupPlayerSchema = z
   .object({
-    espnId: z.number(),
+    /**
+     * ESPN's player id (an ESPN athlete id; negative for D/ST). For another
+     * provider, a stand-in unique within the league (see sleeper/read.ts).
+     */
+    espnId: int(),
+    /** The provider's own player id, when that isn't ESPN. */
     sourcePlayerId: z.string().optional(),
+    /** A headshot found for the Player (when ESPN's id can't give one). */
     headshot: z.string().nullish(),
+    /** Our Player, once matched (for links, the feed and Alerts). */
     playerId: z.string().nullish(),
     name: z.string(),
     slot: z.string(),
-    slotId: z.number(),
-    positionId: z.number().nullable(),
+    slotId: int(),
+    /** ESPN's position id (football: 1 QB, 2 RB, 3 WR, 4 TE, 5 K, 16 D/ST). */
+    positionId: int().nullable(),
     starter: z.boolean(),
+    /** Fantasy points this scoring period so far (null before any stats). */
     points: z.number().nullable(),
     projected: z.number().nullable(),
-    proTeamId: z.number().nullable(),
+    proTeamId: int().nullable(),
     injury: z.string().nullable(),
+    /** ESPN: the share of its leagues that roster the Player (0–100). */
     owned: z.number().optional(),
+    /** Where this period's points came from: each stat's value and points. */
     breakdown: z.array(
       z.object({
-        statId: z.number(),
+        statId: int(),
+        /** The stat's name, when it isn't one of ESPN's stat ids. */
         label: z.string().optional(),
         value: z.number(),
         points: z.number(),
       }),
     ),
+    /** Category leagues: their line today in the league's categories. */
     dayLine: z
       .array(z.object({ label: z.string(), value: z.string() }))
       .nullish(),
+    /** Category leagues: their raw stats that day, by ESPN stat id. */
     dayStats: z.record(z.string(), z.number()).nullish(),
+    /** Our Team, its logo and abbreviation (for D/ST, and the Game's state). */
     teamId: z.string().nullish(),
     teamLogo: z.string().nullish(),
     teamAbbrev: z.string().nullish(),
   })
   .meta({ id: 'LineupPlayer' })
 
-const matchupSideSchema = z
+export const matchupSideSchema = z
   .object({
-    teamId: z.number(),
+    teamId: int(),
     name: z.string(),
     abbrev: z.string(),
     logo: z.string().nullable(),
     record: z.string().nullable(),
+    /** Live Fantasy points (Starters). */
     score: z.number(),
     projected: z.number().nullable(),
     lineup: z.array(lineupPlayerSchema),
+    /**
+     * Category leagues: the whole matchup so far, a row per Player who's on
+     * the roster or counted this matchup, `dayStats` holding their matchup
+     * line. `starter` marks who counted.
+     */
     summary: z.array(lineupPlayerSchema).nullish(),
   })
   .meta({ id: 'MatchupSide' })
 
-const categoryResultSchema = z
+export const categoryResultSchema = z
   .object({
-    statId: z.number(),
+    statId: int(),
     label: z.string(),
     reverse: z.boolean(),
     mine: z.string(),
     opponent: z.string(),
+    /** The values behind `mine` and `opponent` (null: nothing yet, or none). */
     mineValue: z.number().nullish(),
     opponentValue: z.number().nullish(),
     leader: z.enum(['mine', 'opponent', 'tie']).nullable(),
   })
   .meta({ id: 'CategoryResult' })
 
-const leagueMatchupSideSchema = z.object({
-  teamId: z.number(),
+/** One side of another Matchup in the league, as its scoreboard shows it. */
+export const leagueMatchupSideSchema = z.object({
+  teamId: int(),
   name: z.string(),
   abbrev: z.string(),
   logo: z.string().nullable(),
   record: z.string().nullable(),
+  /** Fantasy points, or in a category league the categories it leads. */
   score: z.number(),
 })
 
-const leagueMatchupSchema = z
+/** Another Matchup in the Viewer's league: two teams, or one on a bye. */
+export const leagueMatchupSchema = z
   .object({
     left: leagueMatchupSideSchema,
     right: leagueMatchupSideSchema.nullable(),
-    ties: z.number().optional(),
+    /** Category leagues: categories neither side leads. */
+    ties: int().optional(),
   })
   .meta({ id: 'LeagueMatchup' })
 
-const matchupViewSchema = z
+export const matchupViewSchema = z
   .object({
     sport: fantasySportSchema,
     leagueName: z.string(),
     scoringType: z.string(),
-    matchupPeriod: z.number(),
-    scoringPeriod: z.number(),
+    matchupPeriod: int(),
+    scoringPeriod: int(),
     mine: matchupSideSchema,
+    /** Null on a bye week. */
     opponent: matchupSideSchema.nullable(),
+    /**
+     * Category leagues: each category's values and leader. Each side's
+     * `score` is then the categories it leads; ties are counted here.
+     */
     categories: z.array(categoryResultSchema).nullish(),
-    ties: z.number().optional(),
+    ties: int().optional(),
+    /** Category leagues: each category from today's Starters alone. */
     today: z.array(categoryResultSchema).nullish(),
-    days: z.array(z.number()).optional(),
+    /** The matchup's scoring periods (days), first to last. */
+    days: z.array(int()).optional(),
+    /**
+     * The league's other Matchups this period, as scores: the Viewer's own
+     * Matchup only (each opens in full on demand, readLeagueMatchup).
+     */
     others: z.array(leagueMatchupSchema).optional(),
+    /**
+     * When it was read from its provider, once stored: a failed sync keeps
+     * the last one, so its age is how old the scores are.
+     */
     asOf: z.string().optional(),
   })
   .meta({ id: 'Matchup' })
 
-const fantasyLeagueViewSchema = z
+export const fantasyLeagueViewSchema = z
   .object({
     id: z.string(),
     sport: fantasySportSchema,
@@ -464,6 +526,7 @@ const fantasyLeagueViewSchema = z
     name: z.string(),
     teamName: z.string().nullable(),
     enabled: z.boolean(),
+    /** Who Has? offered from this league (opted into). */
     whoHasEnabled: z.boolean(),
     lastError: z.string().nullable(),
     updatedAt: z.string(),
@@ -471,118 +534,150 @@ const fantasyLeagueViewSchema = z
   })
   .meta({ id: 'FantasyLeague' })
 
-const standingsSchema = z
+export const standingsRowSchema = z.object({
+  teamId: int(),
+  name: z.string(),
+  abbrev: z.string(),
+  logo: z.string().nullable(),
+  /** Place in the league, 1 first. */
+  rank: int(),
+  wins: int(),
+  losses: int(),
+  ties: int(),
+  /** Points leagues: Fantasy points scored and allowed this season. */
+  pointsFor: z.number().nullable(),
+  pointsAgainst: z.number().nullable(),
+  /** "W3", "L1": the current run of results (null before any). */
+  streak: z.string().nullable(),
+  /** The Viewer's team. */
+  mine: z.boolean(),
+})
+
+export const standingsSchema = z
   .object({
-    rows: z.array(
-      z.object({
-        teamId: z.number(),
-        name: z.string(),
-        abbrev: z.string(),
-        logo: z.string().nullable(),
-        rank: z.number(),
-        wins: z.number(),
-        losses: z.number(),
-        ties: z.number(),
-        pointsFor: z.number().nullable(),
-        pointsAgainst: z.number().nullable(),
-        streak: z.string().nullable(),
-        mine: z.boolean(),
-      }),
-    ),
-    playoffTeams: z.number().nullable(),
+    /** First place to last. */
+    rows: z.array(standingsRowSchema),
+    /** How many teams make the playoffs (null when the league doesn't say). */
+    playoffTeams: int().nullable(),
   })
   .meta({ id: 'Standings' })
 
-const leaderPlayerSchema = z
-  .object({
-    espnId: z.number(),
-    sourcePlayerId: z.string().optional(),
-    headshot: z.string().nullish(),
-    playerId: z.string().nullish(),
-    name: z.string(),
-    positionId: z.number().nullable(),
-    proTeamId: z.number().nullable(),
-    teamId: z.string().nullish(),
-    teamAbbrev: z.string().nullish(),
-    teamLogo: z.string().nullish(),
-    starter: z.boolean(),
+/** A Player as the leaders show them, with the Fantasy team that has them. */
+export const leaderPlayerSchema = lineupPlayerSchema
+  .pick({
+    espnId: true,
+    sourcePlayerId: true,
+    headshot: true,
+    playerId: true,
+    name: true,
+    positionId: true,
+    proTeamId: true,
+    teamId: true,
+    teamAbbrev: true,
+    teamLogo: true,
+    starter: true,
+  })
+  .extend({
+    /** Fantasy points, or the Category's count. */
     points: z.number(),
-    fantasyTeamId: z.number(),
+    fantasyTeamId: int(),
     fantasyTeam: z.string(),
     mine: z.boolean(),
   })
   .meta({ id: 'LeaderPlayer' })
 
-const categoryLeadersSchema = z
+/** A Player's place in a Category: `points` holds their value. */
+export const categoryPlaceSchema = leaderPlayerSchema.extend({
+  /** Their value, as the Category shows it. */
+  value: z.string(),
+  /** A rate's parts: "8-15", "5.1 IP". */
+  parts: z.string().optional(),
+})
+
+/** One Category's top Players, its leader first. */
+export const categoryLeadersSchema = z
   .object({
-    statId: z.number(),
+    statId: int(),
     label: z.string(),
+    /**
+     * Lower wins (ERA, turnovers): a rate then ranks lowest first, and a
+     * count most first, as who's costing their side the Category.
+     */
     reverse: z.boolean(),
+    /** A rate's volume to rank: "5+ FGA". */
     minimum: z.string().optional(),
-    players: z.array(
-      leaderPlayerSchema.extend({
-        value: z.string(),
-        parts: z.string().optional(),
-      }),
-    ),
+    /** At most TOP_PLAYERS. */
+    players: z.array(categoryPlaceSchema),
   })
   .meta({ id: 'CategoryLeaders' })
 
-const teamCategoryLeadersSchema = z
+/** A Fantasy team's place in a Category: its total, as the Category shows it. */
+export const teamPlaceSchema = z.object({
+  teamId: int(),
+  name: z.string(),
+  abbrev: z.string(),
+  value: z.string(),
+  mine: z.boolean(),
+})
+
+/** One Category's every team, its leader first. */
+export const teamCategoryLeadersSchema = z
   .object({
-    statId: z.number(),
+    statId: int(),
     label: z.string(),
+    /** Lower wins (ERA, turnovers): ranked lowest first. */
     reverse: z.boolean(),
-    teams: z.array(
-      z.object({
-        teamId: z.number(),
-        name: z.string(),
-        abbrev: z.string(),
-        value: z.string(),
-        mine: z.boolean(),
-      }),
-    ),
+    /** Every team with a total, best first. */
+    teams: z.array(teamPlaceSchema),
   })
   .meta({ id: 'TeamCategoryLeaders' })
 
-const scoringLeadersSchema = z
+export const teamLeaderSchema = z.object({
+  teamId: int(),
+  name: z.string(),
+  abbrev: z.string(),
+  score: z.number(),
+  mine: z.boolean(),
+})
+
+export const positionLeadersSchema = z.object({
+  /** ESPN's position id (fantasy/sports.ts). */
+  positionId: int(),
+  /** Best first. */
+  players: z.array(leaderPlayerSchema),
+})
+
+export const scoringLeadersSchema = z
   .object({
-    scoringPeriod: z.number(),
+    scoringPeriod: int(),
+    /** Points leagues: the top Players this scoring period, best first. */
     players: z.array(leaderPlayerSchema),
-    positions: z
-      .array(
-        z.object({
-          positionId: z.number(),
-          players: z.array(leaderPlayerSchema),
-        }),
-      )
-      .optional(),
+    /** Points leagues: each position's top Players this scoring period. */
+    positions: z.array(positionLeadersSchema).optional(),
+    /** Category leagues: each Category's top Players today. */
     categories: z.array(categoryLeadersSchema),
+    /** Category leagues: each Category's top Players over the matchup. */
     matchupCategories: z.array(categoryLeadersSchema).optional(),
+    /** Category leagues: each Category's teams ranked on today's Starters. */
     teamCategories: z.array(teamCategoryLeadersSchema).optional(),
+    /** Category leagues: each Category's teams ranked over the matchup. */
     matchupTeamCategories: z.array(teamCategoryLeadersSchema).optional(),
-    teams: z.array(
-      z.object({
-        teamId: z.number(),
-        name: z.string(),
-        abbrev: z.string(),
-        score: z.number(),
-        mine: z.boolean(),
-      }),
-    ),
+    /** Points leagues: every team's score this matchup, best first. */
+    teams: z.array(teamLeaderSchema),
   })
   .meta({ id: 'ScoringLeaders' })
 
-const espnConnectionSchema = z
+export const espnConnectionSchema = z
   .object({
     status: z.enum(['ok', 'error']),
     lastError: z.string().nullable(),
     syncedAt: z.string().nullable(),
+    /** Roster moves turned on (docs/adr/0010). */
     movesEnabled: z.boolean(),
   })
   .meta({ id: 'EspnConnection' })
 
-const sleeperConnectionSchema = z
+export const sleeperConnectionSchema = z
   .object({
     username: z.string(),
     status: z.enum(['ok', 'error']),
@@ -605,7 +700,10 @@ export const fantasySchema = z
   })
   .meta({ id: 'Fantasy' })
 
-/** `GET /api/v1/fantasy/:leagueId`: one league's page. */
+/**
+ * `GET /api/v1/fantasy/:leagueId`: one of the Viewer's leagues for its
+ * page: the league, its Standings and its Scoring leaders.
+ */
 export const fantasyLeaguePageSchema = z
   .object({
     league: fantasyLeagueViewSchema,
@@ -616,6 +714,15 @@ export const fantasyLeaguePageSchema = z
 
 // ─── Actions (docs/adr/0013, "Actions from native") ─────────────────────────
 
+/**
+ * What a token may do. `read` always. An Agent's `trade` lets it propose
+ * Kalshi orders over /mcp (docs/adr/0008). A device's scopes are what its
+ * Mac app may do over /api/v1 (docs/adr/0013, "Actions from native"):
+ * `account` (Follows, Reactions, Read Marker, League order), `trade`
+ * (cash out, approving Agents' trades) and `roster` (ESPN roster moves).
+ */
+export const tokenScopeSchema = z.enum(['read', 'account', 'trade', 'roster'])
+
 /** `POST /api/v1/follows`: every Follow, after the change. */
 export const followsSchema = z.array(followEntrySchema).meta({ id: 'Follows' })
 
@@ -625,29 +732,40 @@ const moneySchema = {
   net: z.number(),
 }
 
-/** `POST /api/v1/predictions/{id}/cash-out/quote`. */
+/** What cashing out would bring now: `POST …/cash-out/quote`. */
 export const cashOutQuoteSchema = z
   .object({
     kind: z.enum(['single', 'combo']),
+    /** The cash out's id: send it back to sell, read a Combo's by it. */
     cashOutId: z.string(),
     predictionId: z.string(),
     side: z.enum(['yes', 'no']),
     count: z.number(),
+    /**
+     * A single's price now. Null for a Combo until market makers answer:
+     * read `GET /api/v1/cash-outs/{cashOutId}` for its best quote.
+     */
     quote: z
       .object({
         quoteId: z.string(),
+        /** Per contract, in dollars: the best bid for the side held. */
         price: z.number(),
+        /** Per contract, in dollars: the worst the order may fill at. */
         limitPrice: z.number(),
+        /** All `count` contracts at `price`, Kalshi's fee and what's left. */
         ...moneySchema,
+        /** `count × limitPrice`: send it back as `minProceeds`. */
         minProceeds: z.number(),
       })
       .nullable(),
+    /** Past this, selling answers 409 `quote_expired`: ask again. */
     expiresAt: z.string(),
+    /** A Combo's request Kalshi refused (nothing was sent), else null. */
     error: z.string().nullable(),
   })
   .meta({ id: 'CashOutQuote' })
 
-/** A cash out as it stands: the web's CashOutView. */
+/** A cash out as it stands: the record a sheet shows. */
 export const cashOutViewSchema = z
   .object({
     id: z.string(),
@@ -668,6 +786,7 @@ export const cashOutViewSchema = z
     filledCount: z.number().nullable(),
     avgPriceDollars: z.number().nullable(),
     feesDollars: z.number().nullable(),
+    /** A Combo's best quote right now, while it's quoting. */
     quote: z
       .object({ id: z.string(), price: z.number(), ...moneySchema })
       .nullable(),
@@ -675,7 +794,11 @@ export const cashOutViewSchema = z
   })
   .meta({ id: 'CashOut' })
 
-/** An Agent's proposed Kalshi order (docs/adr/0008), as kept. */
+/**
+ * An Agent's proposed Kalshi order (docs/adr/0008), as kept. Its row
+ * (tradeProposals) is the source; the check at the bottom holds the two
+ * together.
+ */
 const tradeProposalSchema = z
   .object({
     id: z.string(),
@@ -686,8 +809,8 @@ const tradeProposalSchema = z
     marketTitle: z.string(),
     side: z.enum(['yes', 'no']),
     action: z.enum(['buy', 'sell']),
-    count: z.number(),
-    limitCents: z.number(),
+    count: int(),
+    limitCents: int(),
     maxCostDollars: z.number(),
     note: z.string().nullable(),
     status: z.enum([
@@ -728,6 +851,7 @@ export const tradingSchema = z
       })
       .nullable(),
     spentToday: z.number(),
+    /** Pending first, then the rest, newest first. */
     trades: z.array(tradeProposalSchema),
   })
   .meta({ id: 'Trading' })
@@ -737,8 +861,8 @@ export const tradeDecisionSchema = tradeProposalSchema
   .nullable()
   .meta({ id: 'TradeDecision' })
 
-const movePlayerSchema = z
-  .object({ espnId: z.number(), name: z.string() })
+export const movePlayerSchema = z
+  .object({ espnId: int(), name: z.string() })
   .meta({ id: 'MovePlayer' })
 
 /** A roster move as kept, with its outcome (docs/adr/0010). */
@@ -748,7 +872,16 @@ export const fantasyMoveSchema = z
     kind: z.enum(['add', 'claim', 'drop']),
     add: movePlayerSchema.nullable(),
     drop: movePlayerSchema.nullable(),
-    bid: z.number().nullable(),
+    /** A claim's bid, where the league bids. */
+    bid: int().nullable(),
+    /**
+     * - sending: on its way (a move stuck here, its Worker gone, is unknown)
+     * - done: ESPN made it (a claim: won)
+     * - pending: a claim ESPN took, waiting for the league's waivers to run
+     * - lost: a claim another team won
+     * - refused: ESPN said no, so nothing changed
+     * - unknown: sent, but no answer came back; it may have gone through
+     */
     status: z.enum([
       'sending',
       'done',
@@ -757,84 +890,104 @@ export const fantasyMoveSchema = z
       'refused',
       'unknown',
     ]),
+    /** ESPN's reason, or why it settled as it did. */
     reason: z.string().nullable(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
   .meta({ id: 'FantasyMove' })
 
-const rosterPlayerSchema = lineupPlayerSchema
-  .pick({
-    espnId: true,
-    sourcePlayerId: true,
-    headshot: true,
-    playerId: true,
-    name: true,
-    positionId: true,
-    proTeamId: true,
-    teamId: true,
-    teamAbbrev: true,
-    teamLogo: true,
-    slot: true,
-    starter: true,
-    injury: true,
+/** A Player in a move, enough for their name, Team and headshot. */
+export const activityPlayerSchema = lineupPlayerSchema.pick({
+  espnId: true,
+  sourcePlayerId: true,
+  headshot: true,
+  playerId: true,
+  name: true,
+  positionId: true,
+  proTeamId: true,
+  teamId: true,
+  teamAbbrev: true,
+  teamLogo: true,
+})
+
+/** One of the Viewer's Players, as the move sheet offers them to drop. */
+export const rosterPlayerSchema = activityPlayerSchema
+  .extend({
+    slot: z.string(),
+    starter: z.boolean(),
+    injury: z.string().nullable(),
   })
   .meta({ id: 'RosterPlayer' })
+
+/** A budget league's bidding, read from ESPN now. */
+export const moveBudgetSchema = z.object({
+  left: int(),
+  total: int(),
+  minimum: int(),
+})
 
 /** `GET /api/v1/fantasy/{leagueId}/moves`: what the move sheet offers. */
 export const moveOptionsSchema = z
   .object({
+    /** The Viewer turned roster moves on for ESPN. */
     enabled: z.boolean(),
+    /** Their team as last synced, starters first. */
     roster: z.array(rosterPlayerSchema),
-    budget: z
-      .object({ left: z.number(), total: z.number(), minimum: z.number() })
-      .nullable(),
+    /** A budget league's bidding, read from ESPN now (null: no budget). */
+    budget: moveBudgetSchema.nullable(),
+    /** Their latest moves here, newest first. */
     moves: z.array(fantasyMoveSchema),
   })
   .meta({ id: 'MoveOptions' })
 
-const spanStatsSchema = z
+/** A Player's figures over a span, for the table's columns. */
+export const spanStatsSchema = z
   .object({
+    /**
+     * Their line by ESPN stat id, as the league's Categories need it: per
+     * game in basketball, totals in baseball. Null in a points league.
+     */
     stats: z.record(z.string(), z.number()).nullable(),
+    /** Fantasy points over the span, and per game (points leagues). */
     points: z.number().nullable(),
     average: z.number().nullable(),
   })
   .meta({ id: 'SpanStats' })
 
+/** A Team's next Game (ESPN's pro schedule). */
+export const nextGameSchema = z.object({
+  /** When it starts, epoch ms. */
+  startsAt: int(),
+  /** The other Team's abbreviation ("LAL"), when ESPN names it. */
+  opponent: z.string().nullable(),
+  /** At home ("vs LAL") rather than away ("@ LAL"). */
+  home: z.boolean(),
+  /** ESPN hasn't set the start time yet: show the day only. */
+  tbd: z.boolean(),
+})
+
 /** One of a league's Available players: what a roster add picks from. */
-const availablePlayerSchema = lineupPlayerSchema
-  .pick({
-    espnId: true,
-    sourcePlayerId: true,
-    headshot: true,
-    playerId: true,
-    name: true,
-    positionId: true,
-    proTeamId: true,
-    teamId: true,
-    teamAbbrev: true,
-    teamLogo: true,
-    injury: true,
-  })
+export const availablePlayerSchema = activityPlayerSchema
   .extend({
+    injury: z.string().nullable(),
+    /** ESPN: the share of its leagues that roster the Player (0–100). */
     owned: z.number().nullable(),
+    /** ESPN: how that share moved over the last week, in points. */
     ownedChange: z.number().nullable(),
+    /** ESPN: on waivers (a claim), not a free agent (an add). */
     waivers: z.boolean(),
+    /** Sleeper: Fantasy points projected this week, under the league's scoring. */
     projected: z.number().nullable(),
+    /** What they've done: this season, and lately (ESPN: the last 15 days). */
     stats: z
       .object({
         season: spanStatsSchema.nullable(),
         recent: spanStatsSchema.nullable(),
       })
       .optional(),
-    nextGame: z
-      .object({
-        startsAt: z.number(),
-        opponent: z.string().nullable(),
-        home: z.boolean(),
-        tbd: z.boolean(),
-      })
-      .nullish(),
+    /** Their Team's next Game (ESPN's pro schedule), when it's known. */
+    nextGame: nextGameSchema.nullish(),
   })
   .meta({ id: 'AvailablePlayer' })
 
@@ -843,15 +996,17 @@ export const fantasyPlayersSchema = z
   .object({
     provider: z.enum(['espn', 'sleeper']),
     sport: fantasySportSchema,
+    /** ESPN: most rostered first; Sleeper: by this week's projection. */
     order: z.enum(['owned', 'projected']),
     recentLabel: z.string().nullable(),
     perGame: z.boolean(),
-    positions: z.array(
-      z.object({ label: z.string(), ids: z.array(z.number()) }),
-    ),
+    /** The position filter's choices. */
+    positions: z.array(z.object({ label: z.string(), ids: z.array(int()) })),
+    /** The position applied (null: all, or one not listed). */
     position: z.string().nullable(),
     span: z.enum(['season', 'recent']),
-    found: z.number(),
+    /** Players the search and position find, across the tables. */
+    found: int(),
     tables: z.array(
       z.object({
         title: z.string().nullable(),
@@ -862,8 +1017,11 @@ export const fantasyPlayersSchema = z
             reverse: z.boolean(),
           }),
         ),
+        /** The column sorted by here, or null for the list's own order. */
         sort: z.string().nullable(),
-        total: z.number(),
+        /** Players in this table before paging. */
+        total: int(),
+        /** This page, each with its cells as the web shows them (for `span`). */
         players: z.array(
           availablePlayerSchema.extend({
             cells: z.record(z.string(), z.string()),
@@ -871,8 +1029,9 @@ export const fantasyPlayersSchema = z
         ),
       }),
     ),
-    offset: z.number(),
-    limit: z.number(),
+    offset: int(),
+    limit: int(),
+    /** Another page has more in some table: ask with `offset + limit`. */
     more: z.boolean(),
   })
   .meta({ id: 'FantasyPlayers' })
@@ -900,7 +1059,7 @@ export const apiErrorSchema = z
       code: z.enum(API_ERROR_CODES),
       message: z.string(),
       /** With `missing_scope`: the scope the token needs. */
-      scope: z.enum(['read', 'account', 'trade', 'roster']).optional(),
+      scope: tokenScopeSchema.optional(),
     }),
   })
   .meta({ id: 'ApiError' })
@@ -929,8 +1088,8 @@ export const API_SCHEMAS = {
   error: apiErrorSchema,
 } as const
 
-// Drift checks: each schema's output type and the web app's type must be
-// assignable both ways, or the typecheck fails here.
+// The one shape with another source: a TradeProposal is its D1 row
+// (Drizzle's inferred type), so the schema is checked against it, both ways.
 type Same<TLeft, TRight> = [TLeft] extends [TRight]
   ? [TRight] extends [TLeft]
     ? true
@@ -939,40 +1098,6 @@ type Same<TLeft, TRight> = [TLeft] extends [TRight]
 function same<T extends true>(): T | undefined {
   return undefined
 }
-same<Same<z.output<typeof teamRefSchema>, TeamRef>>()
-same<Same<z.output<typeof timelineItemSchema>, TimelineItem>>()
-same<Same<z.output<typeof gameSummarySchema>, GameSummary>>()
-same<Same<z.output<typeof boxSchema>, GameBox>>()
-same<Same<z.output<typeof timelinePageSchema>, TimelinePage>>()
-same<Same<z.output<typeof gameDetailSchema>, GameDetail>>()
-same<Same<z.output<typeof viewerProfileSchema>, ViewerProfile>>()
-same<Same<z.output<typeof meSchema>, ViewerState & { viewer: ViewerProfile }>>()
-same<Same<z.output<typeof timelineEventSchema>, TimelineEvent>>()
-same<Same<z.output<typeof kalshiConnectionSchema>, KalshiConnection>>()
-same<Same<z.output<typeof progressSchema>, Progress>>()
-same<Same<z.output<typeof legViewSchema>, LegView>>()
-same<Same<z.output<typeof predictionViewSchema>, PredictionView>>()
-same<Same<z.output<typeof recordEntrySchema>, RecordEntry>>()
-same<Same<z.output<typeof lineupPlayerSchema>, LineupPlayer>>()
-same<Same<z.output<typeof matchupSideSchema>, MatchupSide>>()
-same<Same<z.output<typeof categoryResultSchema>, CategoryResult>>()
-same<Same<z.output<typeof leagueMatchupSchema>, LeagueMatchup>>()
-same<Same<z.output<typeof matchupViewSchema>, MatchupView>>()
-same<Same<z.output<typeof standingsSchema>, Standings>>()
-same<Same<z.output<typeof scoringLeadersSchema>, ScoringLeaders>>()
-same<Same<z.output<typeof espnConnectionSchema>, EspnConnection>>()
-same<Same<z.output<typeof sleeperConnectionSchema>, SleeperConnection>>()
-same<Same<z.output<typeof fantasyLeagueViewSchema>, FantasyLeagueView>>()
-same<Same<z.output<typeof fantasyLeaguePageSchema>, FantasyLeaguePage>>()
-same<Same<z.output<typeof followEntrySchema>, FollowEntry>>()
-same<Same<z.output<typeof leagueSettingsSchema>, LeagueSettings>>()
-same<Same<z.output<typeof cashOutQuoteSchema>, CashOutQuote>>()
-same<Same<z.output<typeof cashOutViewSchema>, CashOutView>>()
-same<Same<z.output<typeof tradeProposalSchema>, TradeProposal>>()
-same<Same<z.output<typeof tradingSchema>, TradingState>>()
-same<Same<z.output<typeof fantasyMoveSchema>, FantasyMove>>()
-same<Same<z.output<typeof rosterPlayerSchema>, RosterPlayer>>()
-same<Same<z.output<typeof moveOptionsSchema>, MoveOptions>>()
-same<Same<TokenScope, NonNullable<ApiError['error']['scope']>>>()
-same<Same<z.output<typeof availablePlayerSchema>, AvailablePlayer>>()
-same<Same<z.output<typeof fantasyPlayersSchema>, AvailableView>>()
+same<
+  Same<z.output<typeof tradeProposalSchema>, typeof tradeProposals.$inferSelect>
+>()

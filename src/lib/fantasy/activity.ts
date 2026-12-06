@@ -7,22 +7,11 @@
  * Pure.
  */
 
-import type { LineupPlayer } from './matchup'
+import type { z } from 'zod'
+import type { activityPlayerSchema } from '@/lib/api/schemas'
 
 /** A Player in a move, enough for their name, Team and headshot. */
-export type ActivityPlayer = Pick<
-  LineupPlayer,
-  | 'espnId'
-  | 'sourcePlayerId'
-  | 'headshot'
-  | 'playerId'
-  | 'name'
-  | 'positionId'
-  | 'proTeamId'
-  | 'teamId'
-  | 'teamAbbrev'
-  | 'teamLogo'
->
+export type ActivityPlayer = z.output<typeof activityPlayerSchema>
 
 export type ActivityKind = 'add' | 'drop' | 'add_drop' | 'waiver' | 'trade'
 

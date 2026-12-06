@@ -6,20 +6,15 @@
 
 import { aliasedTable, asc, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import type { gameDetailSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
 import type { ItemRow } from '@/lib/live/rows'
 import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
-import type { GameBox } from '@/lib/model/types'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 import { games, teams, timelineItems } from '@/lib/db/schema'
 
-export interface GameDetail {
-  game: GameSummary
-  box: GameBox | null
-  /** Every Play and Game Milestone, in Game order. */
-  items: Array<TimelineItem>
-}
+export type GameDetail = z.output<typeof gameDetailSchema>
 
 export const ID = z.string().min(1).max(200)
 

@@ -47,6 +47,16 @@ export function apiJsonSchemas(): Record<string, string> {
       override: ({ jsonSchema }) => {
         if (io === 'output' && jsonSchema.additionalProperties === false)
           delete jsonSchema.additionalProperties
+        // `z.number().int()` is `integer`; zod's safe-integer bounds are
+        // noise to a client (an i64 holds them).
+        if (
+          jsonSchema.type === 'integer' &&
+          jsonSchema.minimum === Number.MIN_SAFE_INTEGER &&
+          jsonSchema.maximum === Number.MAX_SAFE_INTEGER
+        ) {
+          delete jsonSchema.minimum
+          delete jsonSchema.maximum
+        }
       },
     })
     files[name] = `${JSON.stringify({ title: name, ...json }, null, 2)}\n`

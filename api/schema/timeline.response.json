@@ -62,7 +62,7 @@
           ]
         },
         "sequence": {
-          "type": "number"
+          "type": "integer"
         },
         "occurredAt": {
           "type": "string"
@@ -211,10 +211,10 @@
       "type": "object",
       "properties": {
         "away": {
-          "type": "number"
+          "type": "integer"
         },
         "home": {
-          "type": "number"
+          "type": "integer"
         }
       },
       "required": [
@@ -261,7 +261,7 @@
         },
         "rank": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },

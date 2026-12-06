@@ -21,13 +21,13 @@
               "type": "object",
               "properties": {
                 "left": {
-                  "type": "number"
+                  "type": "integer"
                 },
                 "total": {
-                  "type": "number"
+                  "type": "integer"
                 },
                 "minimum": {
-                  "type": "number"
+                  "type": "integer"
                 }
               },
               "required": [
@@ -59,7 +59,7 @@
       "type": "object",
       "properties": {
         "espnId": {
-          "type": "number"
+          "type": "integer"
         },
         "sourcePlayerId": {
           "type": "string"
@@ -81,13 +81,13 @@
         },
         "positionId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
         "proTeamId": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -168,7 +168,7 @@
         },
         "bid": {
           "type": [
-            "number",
+            "integer",
             "null"
           ]
         },
@@ -212,7 +212,7 @@
       "type": "object",
       "properties": {
         "espnId": {
-          "type": "number"
+          "type": "integer"
         },
         "name": {
           "type": "string"

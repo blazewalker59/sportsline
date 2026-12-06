@@ -4,6 +4,8 @@
  */
 
 import { and, eq, isNull } from 'drizzle-orm'
+import type { z } from 'zod'
+import type { tokenScopeSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
 import { apiTokens } from '@/lib/db/schema'
 
@@ -21,7 +23,7 @@ const TOUCH_EVERY_MS = 60_000
  * `account` (Follows, Reactions, Read Marker, League order), `trade`
  * (cash out, approving Agents' trades) and `roster` (ESPN roster moves).
  */
-export type TokenScope = 'read' | 'account' | 'trade' | 'roster'
+export type TokenScope = z.output<typeof tokenScopeSchema>
 
 /** A new Mac app's: no money and no external accounts until the Viewer says. */
 export const DEVICE_DEFAULT_SCOPES: Array<TokenScope> = ['read', 'account']

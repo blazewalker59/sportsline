@@ -9,53 +9,29 @@
 
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { currentLeaders } from './leaders'
-import type { MatchupView } from './matchup'
-import type { FantasySport } from './sports'
-import type { ScoringLeaders } from './leaders'
-import type { Standings } from './standings'
+import type { z } from 'zod'
+import type {
+  espnConnectionSchema,
+  fantasyLeaguePageSchema,
+  fantasyLeagueViewSchema,
+  sleeperConnectionSchema,
+} from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
 
 type Reader = Pick<ViewerContext, 'db' | 'viewer'>
 
-export interface EspnConnection {
-  status: 'ok' | 'error'
-  lastError: string | null
-  syncedAt: string | null
-  /** Roster moves turned on (docs/adr/0010). */
-  movesEnabled: boolean
-}
+export type EspnConnection = z.output<typeof espnConnectionSchema>
 
-export interface SleeperConnection {
-  username: string
-  status: 'ok' | 'error'
-  lastError: string | null
-  syncedAt: string | null
-}
+export type SleeperConnection = z.output<typeof sleeperConnectionSchema>
 
-export interface FantasyLeagueView {
-  id: string
-  sport: FantasySport
-  provider: 'espn' | 'sleeper'
-  name: string
-  teamName: string | null
-  enabled: boolean
-  /** Who Has? offered from this league (opted into). */
-  whoHasEnabled: boolean
-  lastError: string | null
-  updatedAt: string
-  matchup: MatchupView | null
-}
+export type FantasyLeagueView = z.output<typeof fantasyLeagueViewSchema>
 
 /**
  * One of the Viewer's leagues for its page: the league, its Standings and
  * its Scoring leaders.
  */
-export interface FantasyLeaguePage {
-  league: FantasyLeagueView
-  standings: Standings | null
-  leaders: ScoringLeaders | null
-}
+export type FantasyLeaguePage = z.output<typeof fantasyLeaguePageSchema>
 
 export async function readEspnConnection({
   db,

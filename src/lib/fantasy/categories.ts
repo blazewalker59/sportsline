@@ -10,6 +10,8 @@
  * own per-category `result` lags, so leaders are decided here.
  */
 
+import type { z } from 'zod'
+import type { categoryResultSchema } from '@/lib/api/schemas'
 import type { FantasySport } from './sports'
 
 export type Stats = Readonly<Record<string, number>>
@@ -358,14 +360,7 @@ export function formatCategory(
 
 type Leader = 'mine' | 'opponent' | 'tie'
 
-export interface CategoryResult extends LeagueCategory {
-  mine: string
-  opponent: string
-  /** The values behind `mine` and `opponent` (null: nothing yet, or none). */
-  mineValue?: number | null
-  opponentValue?: number | null
-  leader: Leader | null
-}
+export type CategoryResult = z.output<typeof categoryResultSchema>
 
 /**
  * Each category's values and who leads it. A pitching rate (ERA, WHIP)

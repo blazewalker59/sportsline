@@ -25,6 +25,7 @@ import {
   sellSingle,
 } from './cashOutRun'
 import { proceeds, validCount } from './cashOut'
+import type { cashOutQuoteSchema } from '@/lib/api/schemas'
 import type { CashOutView } from './cashOutRun'
 import type { CloudflareEnv } from '@/lib/db'
 import type { Device } from '@/lib/agents/tokens'
@@ -63,35 +64,7 @@ export const cashOutInput = z
   .meta({ id: 'CashOutInput' })
 
 /** What cashing out would bring now: `POST …/cash-out/quote`. */
-export interface CashOutQuote {
-  kind: 'single' | 'combo'
-  /** The cash out's id: send it back to sell, read a Combo's by it. */
-  cashOutId: string
-  predictionId: string
-  side: 'yes' | 'no'
-  count: number
-  /**
-   * A single's price now. Null for a Combo until market makers answer:
-   * read `GET /api/v1/cash-outs/{cashOutId}` for its best quote.
-   */
-  quote: {
-    quoteId: string
-    /** Per contract, in dollars: the best bid for the side held. */
-    price: number
-    /** Per contract, in dollars: the worst the order may fill at. */
-    limitPrice: number
-    /** All `count` contracts at `price`, Kalshi's fee and what's left. */
-    gross: number
-    fees: number
-    net: number
-    /** `count × limitPrice`: send it back as `minProceeds`. */
-    minProceeds: number
-  } | null
-  /** Past this, selling answers 409 `quote_expired`: ask again. */
-  expiresAt: string
-  /** A Combo's request Kalshi refused (nothing was sent), else null. */
-  error: string | null
-}
+export type CashOutQuote = z.output<typeof cashOutQuoteSchema>
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
