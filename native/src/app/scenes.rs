@@ -232,6 +232,31 @@ pub const SCENES: &[Scene] = &[
     }),
     ("settings-display", |s| s.open_settings_tab(super::extras::SettingsTab::Display)),
     ("settings-keyboard", |s| s.open_settings_tab(super::extras::SettingsTab::Keyboard)),
+    // The keyboard (keys/): ⌘K Quick Jump, the ⌘/ help, keycap hints on buttons.
+    ("palette", |s| {
+        s.keys.palette = true;
+    }),
+    ("palette-query", |s| {
+        s.keys.palette = true;
+        s.keys.palette_q = rune::TextEdit::new("bo");
+    }),
+    ("help", |s| {
+        open_prediction(s, "single");
+        s.keys.help = true;
+    }),
+    ("help-filter", |s| {
+        s.keys.help = true;
+        s.keys.help_q = rune::TextEdit::new("pane");
+    }),
+    ("hints", |s| {
+        let id = first_game(s);
+        s.select(id);
+        s.more.show_shortcut_hints = true;
+    }),
+    ("hints-predictions", |s| {
+        open_prediction(s, "single");
+        s.more.show_shortcut_hints = true;
+    }),
     ("signin", |s| s.signed_out(None)),
     ("signin-error", |s| s.signed_out(Some("Timed out waiting for the browser. Try again.".into()))),
     ("signin-waiting", |s| {
