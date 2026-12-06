@@ -3,8 +3,9 @@
  * Custom Cloudflare Worker entry (same shape as dreamteam).
  *
  * Serves Better Auth (`/api/auth/*`), the health check, logo copies
- * (`/logo`), the LiveHub WebSocket (`/live`) and the MCP server for Agents
- * (`/mcp`) directly; everything else falls through to TanStack
+ * (`/logo`), the LiveHub WebSocket (`/live`), the MCP server for Agents
+ * (`/mcp`) and the public JSON API for native clients (`/api/v1/*`,
+ * docs/adr/0013) directly; everything else falls through to TanStack
  * Start inside a per-request context carrying the env. Also exports the
  * Durable Object classes, and keeps the Scheduler loop running
  * (docs/adr/0001, "Scheduling"), from requests and from a five-minute Cron
@@ -17,6 +18,7 @@ import {
   defaultStreamHandler,
 } from '@tanstack/react-start/server'
 import type { CloudflareEnv } from '@/lib/db'
+import { UNAUTHORIZED_HEADERS, authenticate } from '@/lib/api/auth'
 import { getAuth } from '@/lib/auth/server'
 import { canonicalRedirect } from '@/lib/canonical'
 import { serverRequestContext } from '@/lib/db'
@@ -36,6 +38,8 @@ export { ViewerSync } from '@/lib/live/ViewerSync'
 
 /** Where Agents reach the MCP server; the same path as `endpoint.MCP_PATH`. */
 const MCP_PATH = '/mcp'
+/** The public JSON API; the same prefix as `v1.API_V1_PREFIX`. */
+const API_V1_PREFIX = '/api/v1'
 
 /**
  * Any request makes sure the Scheduler loop is running, at most once per
@@ -97,12 +101,27 @@ async function route(
   }
 
   if (url.pathname === LIVE_PATH) {
-    // Live updates are for signed-in Viewers, like everything else.
-    const session = await getAuth(env, url.origin).api.getSession({
-      headers: request.headers,
-    })
-    if (!session?.user) return new Response('Sign in required', { status: 401 })
+    // Live updates are for signed-in Viewers, like everything else: the
+    // web app's session cookie, or a native client's API token
+    // (docs/adr/0013).
+    const auth = await authenticate(request, env)
+    if (!auth.ok)
+      return new Response(auth.message, {
+        status: 401,
+        headers: UNAUTHORIZED_HEADERS,
+      })
     return env.LIVE_HUB.get(env.LIVE_HUB.idFromName('global')).fetch(request)
+  }
+
+  // The public JSON API (docs/adr/0013): the same handlers as the web
+  // app's server functions, for native clients. Loaded on first use, as
+  // /mcp is.
+  if (
+    url.pathname === API_V1_PREFIX ||
+    url.pathname.startsWith(`${API_V1_PREFIX}/`)
+  ) {
+    const { serveApiV1 } = await import('@/lib/api/v1')
+    return serveApiV1(request, env)
   }
 
   // Agents sign in with an API token, not a session (docs/adr/0007). The
