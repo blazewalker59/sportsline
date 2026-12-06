@@ -186,6 +186,8 @@ fn outcomes_in_words() {
     assert_eq!(outcome_words(&cash_out("filled")), ("Sold", "120 contracts at 61¢.".to_string()));
     let partial = CashOut { filled_count: Some(40.0), ..cash_out("partial") };
     assert_eq!(outcome_words(&partial).1, "40 of 120 contracts at 61¢. The rest are still yours.");
+    let one = CashOut { filled_count: Some(1.0), count: 1.0, ..cash_out("filled") };
+    assert_eq!(outcome_words(&one).1, "1 contract at 61¢.");
     assert!((proceeds(&cash_out("filled")).unwrap_or(0.0) - (120.0 * 0.61 - 2.0)).abs() < 1e-9);
     assert_eq!(cents(0.055), "5.5¢");
 }

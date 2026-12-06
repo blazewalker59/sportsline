@@ -131,13 +131,18 @@ fn header(s: &State, k: Sig) -> El {
         .shadow(1.0, 0.0, k.highlight)
         .child(
             row().gap(8.0).center_y().child(led(live > 0)).child(
-                text(format!("{}{day} · {live} LIVE · {} GAMES", scope_label(s), games.len()))
-                    .key("hero-title")
-                    .font(LABEL)
-                    .color(k.muted)
-                    .truncate()
-                    .shrink()
-                    .min_w(0.0),
+                text(format!(
+                    "{}{day} · {live} LIVE · {} {}",
+                    scope_label(s),
+                    games.len(),
+                    crate::ui::format::plural(games.len() as f64, "GAME", "GAMES")
+                ))
+                .key("hero-title")
+                .font(LABEL)
+                .color(k.muted)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
             ),
         );
     if s.view.board_row {
