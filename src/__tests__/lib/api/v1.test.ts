@@ -14,12 +14,17 @@ import type * as Db from '@/lib/db'
 import type { serveApiV1 as ServeApiV1 } from '@/lib/api/v1'
 import type { connectLive as ConnectLive } from '@/lib/api/live'
 import type { RateWindow } from '@/lib/agents/rateLimit'
+import type { MatchupView } from '@/lib/fantasy/matchup'
 import { hit } from '@/lib/agents/rateLimit'
 import {
   apiErrorSchema,
+  fantasyLeaguePageSchema,
+  fantasySchema,
   gameDetailSchema,
   gamesSchema,
   meSchema,
+  predictionRecordSchema,
+  predictionsSchema,
   timelinePageSchema,
 } from '@/lib/api/schemas'
 
@@ -92,6 +97,64 @@ state.env = env
 
 let token = ''
 let otherToken = ''
+let deviceToken = ''
+
+/** Run a web server function as the cookie's Viewer, as the app would. */
+async function asWeb(
+  fn: ServerFn,
+  data?: unknown,
+): Promise<{ result?: unknown; error?: unknown }> {
+  const { serverRequestContext } = await import('@/lib/db')
+  return runWithStartContext(
+    {
+      getRouter: () => ({}) as never,
+      request: new Request(`${BASE}/`),
+      startOptions: {},
+      contextAfterGlobalMiddlewares: {},
+      executedRequestMiddlewares: new Set(),
+      handlerType: 'serverFn',
+    },
+    () =>
+      serverRequestContext.run({ headers: new Headers(cookie), env }, () =>
+        fn({ data }),
+      ),
+  )
+}
+
+const MATCHUP: MatchupView = {
+  sport: 'football',
+  leagueName: 'Office League',
+  scoringType: 'H2H_POINTS',
+  matchupPeriod: 7,
+  scoringPeriod: 7,
+  mine: {
+    teamId: 1,
+    name: 'Mine',
+    abbrev: 'MINE',
+    logo: null,
+    record: '4-2',
+    score: 88.5,
+    projected: 101.2,
+    lineup: [
+      {
+        espnId: 3916387,
+        name: 'Some Receiver',
+        slot: 'WR',
+        slotId: 4,
+        positionId: 3,
+        starter: true,
+        points: 12.4,
+        projected: 14,
+        proTeamId: 2,
+        injury: null,
+        breakdown: [{ statId: 42, value: 64, points: 6.4 }],
+        teamId: 'tm_b',
+      },
+    ],
+  },
+  opponent: null,
+  asOf: '2026-10-17T18:00:00Z',
+}
 
 function get(path: string, headers: Record<string, string> = {}) {
   return new Request(`${BASE}${path}`, { headers })
@@ -124,8 +187,18 @@ describe.skipIf(!isBun)('/api/v1', () => {
       "INSERT INTO follows (viewer_id, kind, target, created_at) VALUES ('u1','team','tm_b','2026-10-01T00:00:00Z')",
     )
     const { createToken } = await import('@/lib/agents/tokens')
-    token = (await createToken(db as AppDb as never, 'u1', 'Mac app')).token
+    token = (await createToken(db as AppDb as never, 'u1', 'Grok')).token
     otherToken = (await createToken(db as AppDb as never, 'u2', 'Other')).token
+    deviceToken = (
+      await createToken(
+        db as AppDb as never,
+        'u1',
+        'Studio Mac',
+        ['read', 'trade'],
+        new Date(),
+        'device',
+      )
+    ).token
     ;({ serveApiV1 } = await import('@/lib/api/v1'))
     ;({ connectLive } = await import('@/lib/api/live'))
   })
@@ -267,27 +340,11 @@ describe.skipIf(!isBun)('/api/v1', () => {
         // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
         '@/lib/timeline/server?tss-serverfn-split'
       )) as Record<string, ServerFn>
-      const { serverRequestContext } = await import('@/lib/db')
-      const web = await runWithStartContext(
-        {
-          getRouter: () => ({}) as never,
-          request: new Request(`${BASE}/`),
-          startOptions: {},
-          contextAfterGlobalMiddlewares: {},
-          executedRequestMiddlewares: new Set(),
-          handlerType: 'serverFn',
-        },
-        () =>
-          serverRequestContext.run({ headers: new Headers(cookie), env }, () =>
-            provider.getTimeline_createServerFn_handler({
-              data: {
-                sportsDay: DAY,
-                follows: 'team:tm_b',
-                includeRoutine: true,
-              },
-            }),
-          ),
-      )
+      const web = await asWeb(provider.getTimeline_createServerFn_handler, {
+        sportsDay: DAY,
+        follows: 'team:tm_b',
+        includeRoutine: true,
+      })
       expect(web.error).toBeUndefined()
       expect(timelinePageSchema.parse(web.result).items).toHaveLength(2)
       const native = await serveApiV1(
@@ -313,6 +370,307 @@ describe.skipIf(!isBun)('/api/v1', () => {
       const detail = gameDetailSchema.parse(await res.json())
       expect(detail.game.awayTeam.name).toBe('A')
       expect(detail.items.map((i) => i.id)).toEqual(['it_1', 'it_2'])
+    })
+  })
+
+  describe('device tokens', () => {
+    it('signs a Mac app in to /api/v1 and /live, read-only', async () => {
+      const res = await serveApiV1(get('/api/v1/me', bearer(deviceToken)), env)
+      expect(res.status).toBe(200)
+      expect(meSchema.parse(await res.json()).viewer.id).toBe('u1')
+      hubRequests.length = 0
+      expect(
+        await (
+          await connectLive(get('/live', bearer(deviceToken)), env)
+        ).text(),
+      ).toBe('upgraded')
+
+      const { apiTokens } = await import('@/lib/db/schema')
+      const { eq } = await import('drizzle-orm')
+      const row = await (state.db as AppDb)
+        .select()
+        .from(apiTokens)
+        .where(eq(apiTokens.name, 'Studio Mac'))
+        .get()
+      // Asked for trade, but a device only ever reads.
+      expect(row).toMatchObject({ kind: 'device', scopes: ['read'] })
+    })
+
+    it('keeps /mcp for Agents’ tokens', async () => {
+      const { serveMcp } = await import('@/lib/agents/endpoint')
+      const call = (t: string) =>
+        serveMcp(
+          new Request(`${BASE}/mcp`, {
+            method: 'POST',
+            headers: { ...bearer(t), 'content-type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'tools/list',
+            }),
+          }),
+          env,
+        )
+      const agent = await call(token)
+      expect(agent.status).toBe(200)
+      expect(
+        ((await agent.json()) as { result: { tools: Array<unknown> } }).result
+          .tools.length,
+      ).toBeGreaterThan(0)
+      expect((await call(deviceToken)).status).toBe(401)
+    })
+
+    it('lists Mac apps beside Agents, and revokes them the same way', async () => {
+      const provider = (await import(
+        // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
+        '@/lib/agents/server?tss-serverfn-split'
+      )) as Record<string, ServerFn>
+      const listed = await asWeb(provider.getApiTokens_createServerFn_handler)
+      const rows = listed.result as Array<{
+        name: string
+        kind: string
+        id: string
+      }>
+      expect(rows.find((r) => r.name === 'Studio Mac')?.kind).toBe('device')
+      expect(rows.find((r) => r.name === 'Grok')?.kind).toBe('agent')
+
+      const { createToken } = await import('@/lib/agents/tokens')
+      const spare = await createToken(
+        state.db as never,
+        'u1',
+        'Spare Mac',
+        ['read'],
+        new Date(),
+        'device',
+      )
+      const revoked = await asWeb(
+        provider.revokeApiToken_createServerFn_handler,
+        {
+          id: spare.id,
+        },
+      )
+      expect(revoked.error).toBeUndefined()
+      expect(
+        (await serveApiV1(get('/api/v1/me', bearer(spare.token)), env)).status,
+      ).toBe(401)
+    })
+  })
+
+  describe('Predictions and Fantasy, read-only', () => {
+    it('says when Kalshi and Fantasy aren’t linked', async () => {
+      const predictions = predictionsSchema.parse(
+        await (
+          await serveApiV1(get('/api/v1/predictions', bearer()), env)
+        ).json(),
+      )
+      expect(predictions).toEqual({
+        linked: false,
+        connection: null,
+        predictions: [],
+      })
+      const record = predictionRecordSchema.parse(
+        await (
+          await serveApiV1(get('/api/v1/predictions/record', bearer()), env)
+        ).json(),
+      )
+      expect(record).toEqual({ linked: false, record: [] })
+      const fantasy = fantasySchema.parse(
+        await (await serveApiV1(get('/api/v1/fantasy', bearer()), env)).json(),
+      )
+      expect(fantasy).toEqual({
+        linked: false,
+        espn: null,
+        sleeper: null,
+        leagues: [],
+      })
+    })
+
+    it('reads linked Predictions as the web app does', async () => {
+      const db = state.db as AppDb
+      const { kalshiAccounts, predictions } = await import('@/lib/db/schema')
+      await db.insert(kalshiAccounts).values({
+        viewerId: 'u1',
+        keyId: 'key-0001',
+        keyType: 'rsa',
+        keyCiphertext: 'x',
+        keyIv: 'x',
+        scopes: ['read'],
+        status: 'ok',
+        lastError: null,
+        connectedAt: `${DAY}T00:00:00Z`,
+        syncedAt: `${DAY}T12:00:00Z`,
+      } as never)
+      await db.insert(predictions).values({
+        id: 'pr_1',
+        viewerId: 'u1',
+        marketTicker: 'KXNFLGAME-26OCT17AB-B',
+        kind: 'single',
+        side: 'yes',
+        title: 'B to win',
+        contracts: 10,
+        cost: 4.5,
+        status: 'open',
+        openedAt: `${DAY}T12:00:00Z`,
+        updatedAt: `${DAY}T12:00:00Z`,
+      } as never)
+
+      const res = await serveApiV1(get('/api/v1/predictions', bearer()), env)
+      expect(res.status).toBe(200)
+      const native = predictionsSchema.parse(await res.json())
+      expect(native.linked).toBe(true)
+      expect(native.connection?.keyId).toBe('key-0001')
+      expect(native.predictions.map((p) => p.id)).toEqual(['pr_1'])
+
+      const views = (await import(
+        // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
+        '@/lib/kalshi/predictionViews?tss-serverfn-split'
+      )) as Record<string, ServerFn>
+      const server = (await import(
+        // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
+        '@/lib/kalshi/server?tss-serverfn-split'
+      )) as Record<string, ServerFn>
+      const webPredictions = await asWeb(
+        views.getPredictions_createServerFn_handler,
+      )
+      const webConnection = await asWeb(
+        server.getKalshiConnection_createServerFn_handler,
+      )
+      const webRecord = await asWeb(
+        views.getPredictionRecord_createServerFn_handler,
+      )
+      expect(native.predictions).toEqual(webPredictions.result)
+      expect(native.connection).toEqual(webConnection.result)
+      const record = predictionRecordSchema.parse(
+        await (
+          await serveApiV1(get('/api/v1/predictions/record', bearer()), env)
+        ).json(),
+      )
+      expect(record.record).toEqual(webRecord.result)
+      expect(record.record).toHaveLength(1)
+    })
+
+    it('reads linked Fantasy leagues and one league as the web app does', async () => {
+      const db = state.db as AppDb
+      const { espnAccounts, fantasyLeagues } = await import('@/lib/db/schema')
+      await db.insert(espnAccounts).values({
+        viewerId: 'u1',
+        swidCiphertext: 'x',
+        swidIv: 'x',
+        s2Ciphertext: 'x',
+        s2Iv: 'x',
+        status: 'ok',
+        lastError: null,
+        connectedAt: `${DAY}T00:00:00Z`,
+        syncedAt: `${DAY}T12:00:00Z`,
+      } as never)
+      await db.insert(fantasyLeagues).values([
+        {
+          id: 'fl_1',
+          viewerId: 'u1',
+          sport: 'football',
+          leagueId: '123',
+          season: 2026,
+          teamId: 1,
+          name: 'Office League',
+          teamName: 'Mine',
+          matchup: MATCHUP,
+          standings: {
+            rows: [
+              {
+                teamId: 1,
+                name: 'Mine',
+                abbrev: 'MINE',
+                logo: null,
+                rank: 1,
+                wins: 4,
+                losses: 2,
+                ties: 0,
+                pointsFor: 612.3,
+                pointsAgainst: 580,
+                streak: 'W2',
+                mine: true,
+              },
+            ],
+            playoffTeams: 4,
+          },
+          updatedAt: `${DAY}T12:00:00Z`,
+        },
+        {
+          id: 'fl_other',
+          viewerId: 'u2',
+          sport: 'football',
+          leagueId: '456',
+          season: 2026,
+          name: 'Theirs',
+          updatedAt: `${DAY}T12:00:00Z`,
+        },
+      ] as never)
+
+      const fantasy = fantasySchema.parse(
+        await (await serveApiV1(get('/api/v1/fantasy', bearer()), env)).json(),
+      )
+      expect(fantasy.linked).toBe(true)
+      expect(fantasy.espn?.status).toBe('ok')
+      expect(fantasy.leagues.map((l) => l.id)).toEqual(['fl_1'])
+      expect(fantasy.leagues[0]?.matchup?.mine.lineup[0]?.name).toBe(
+        'Some Receiver',
+      )
+
+      const res = await serveApiV1(get('/api/v1/fantasy/fl_1', bearer()), env)
+      expect(res.status).toBe(200)
+      const page = fantasyLeaguePageSchema.parse(await res.json())
+      expect(page.standings?.rows[0]?.streak).toBe('W2')
+
+      const server = (await import(
+        // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
+        '@/lib/fantasy/server?tss-serverfn-split'
+      )) as Record<string, ServerFn>
+      expect(fantasy.leagues).toEqual(
+        (await asWeb(server.getFantasy_createServerFn_handler)).result,
+      )
+      expect(fantasy.espn).toEqual(
+        (await asWeb(server.getEspnConnection_createServerFn_handler)).result,
+      )
+      expect(page).toEqual(
+        (
+          await asWeb(server.getFantasyLeague_createServerFn_handler, {
+            leagueId: 'fl_1',
+          })
+        ).result,
+      )
+
+      // Another Viewer's league, or none, is not found.
+      for (const id of ['fl_other', 'fl_nope']) {
+        const missing = await serveApiV1(
+          get(`/api/v1/fantasy/${id}`, bearer()),
+          env,
+        )
+        expect(missing.status, id).toBe(404)
+      }
+    })
+
+    it('has nothing that writes', async () => {
+      for (const path of [
+        '/api/v1/predictions',
+        '/api/v1/predictions/record',
+        '/api/v1/fantasy',
+        '/api/v1/fantasy/fl_1',
+      ]) {
+        const res = await serveApiV1(
+          new Request(`${BASE}${path}`, { method: 'POST', headers: bearer() }),
+          env,
+        )
+        expect(res.status, path).toBe(405)
+      }
+      for (const path of [
+        '/api/v1/predictions/pr_1/cash-out',
+        '/api/v1/fantasy/fl_1/moves',
+        '/api/v1/trades',
+      ]) {
+        expect((await serveApiV1(get(path, bearer()), env)).status, path).toBe(
+          404,
+        )
+      }
     })
   })
 

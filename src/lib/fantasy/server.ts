@@ -4,7 +4,7 @@
  */
 
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, desc, eq, gte, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { EspnError, bracedSwid, fanProfile } from './client'
 import { discoverConnectedLeagues } from './discoverNow'
@@ -29,10 +29,21 @@ import {
   syncAccount as syncSleeper,
 } from './sleeper/sync'
 import { WHO_HAS_FOR_MS } from './whoHas'
+import {
+  readEspnConnection,
+  readFantasyLeague,
+  readFantasyLeagues,
+  readSleeperConnection,
+} from './read'
 import { readWhatIf } from './whatIfRead'
 import { readHistory } from './historyRead'
-import { currentLeaders } from './leaders'
 import { moveOptions, sendMove } from './rosterMoves'
+import type {
+  EspnConnection,
+  FantasyLeaguePage,
+  FantasyLeagueView,
+  SleeperConnection,
+} from './read'
 import type { MatchupDay, MatchupView } from './matchup'
 import type { RacePoint } from './race'
 import type { FantasySport } from './sports'
@@ -42,8 +53,6 @@ import type { FantasyMove } from './moves'
 import type { MoveOptions } from './rosterMoves'
 import type { LeagueWhatIf } from './whatIfRead'
 import type { LeagueHistory } from './history'
-import type { ScoringLeaders } from './leaders'
-import type { Standings } from './standings'
 import type { WhoHasOption, WhoHasPlayer } from './whoHas'
 import type { Database } from '@/lib/db'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
@@ -60,46 +69,18 @@ import { reportError } from '@/lib/ops/errors'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
-export interface EspnConnection {
-  status: 'ok' | 'error'
-  lastError: string | null
-  syncedAt: string | null
-  /** Roster moves turned on (docs/adr/0010). */
-  movesEnabled: boolean
-}
+export type {
+  EspnConnection,
+  FantasyLeaguePage,
+  FantasyLeagueView,
+  SleeperConnection,
+} from './read'
 
-export interface FantasyLeagueView {
-  id: string
-  sport: FantasySport
-  provider: 'espn' | 'sleeper'
-  name: string
-  teamName: string | null
-  enabled: boolean
-  /** Who Has? offered from this league (opted into). */
-  whoHasEnabled: boolean
-  lastError: string | null
-  updatedAt: string
-  matchup: MatchupView | null
-}
-
+// The reads the native app shares live in ./read (docs/adr/0013).
 export const getEspnConnection = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
-  .handler(
-    async ({ context: { db, viewerId } }): Promise<EspnConnection | null> => {
-      const row = await db
-        .select()
-        .from(espnAccounts)
-        .where(eq(espnAccounts.viewerId, viewerId))
-        .get()
-      return row
-        ? {
-            status: row.status,
-            lastError: row.lastError,
-            syncedAt: row.syncedAt,
-            movesEnabled: row.movesEnabled,
-          }
-        : null
-    },
+  .handler(({ context: { db, viewer } }): Promise<EspnConnection | null> =>
+    readEspnConnection({ db, viewer }),
   )
 
 /**
@@ -239,33 +220,10 @@ export const syncFantasyNow = createServerFn({ method: 'POST' })
     return espn + sleeperCount
   })
 
-export interface SleeperConnection {
-  username: string
-  status: 'ok' | 'error'
-  lastError: string | null
-  syncedAt: string | null
-}
-
 export const getSleeperConnection = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
-  .handler(
-    async ({
-      context: { db, viewerId },
-    }): Promise<SleeperConnection | null> => {
-      const row = await db
-        .select()
-        .from(sleeperAccounts)
-        .where(eq(sleeperAccounts.viewerId, viewerId))
-        .get()
-      return row
-        ? {
-            username: row.username,
-            status: row.status,
-            lastError: row.lastError,
-            syncedAt: row.syncedAt,
-          }
-        : null
-    },
+  .handler(({ context: { db, viewer } }): Promise<SleeperConnection | null> =>
+    readSleeperConnection({ db, viewer }),
   )
 
 /** Connect Sleeper by username: public, so nothing secret is kept. */
@@ -589,44 +547,14 @@ export const getLeagueMatchup = createServerFn({ method: 'GET' })
  * One of the Viewer's leagues for its page: the league, its Standings and
  * its Scoring leaders.
  */
-export interface FantasyLeaguePage {
-  league: FantasyLeagueView
-  standings: Standings | null
-  leaders: ScoringLeaders | null
-}
-
 export const getFantasyLeague = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
   .validator((data: { leagueId: string }) =>
     z.object({ leagueId: z.string().max(300) }).parse(data),
   )
   .handler(
-    async ({
-      data,
-      context: { db, viewerId },
-    }): Promise<FantasyLeaguePage | null> => {
-      const row = await db
-        .select({
-          ...LEAGUE_VIEW,
-          standings: fantasyLeagues.standings,
-          leaders: fantasyLeagues.leaders,
-        })
-        .from(fantasyLeagues)
-        .where(
-          and(
-            eq(fantasyLeagues.id, data.leagueId),
-            eq(fantasyLeagues.viewerId, viewerId),
-          ),
-        )
-        .get()
-      return row
-        ? {
-            league: leagueView(row),
-            standings: row.standings ?? null,
-            leaders: currentLeaders(row.leaders ?? null),
-          }
-        : null
-    },
+    ({ data, context: { db, viewer } }): Promise<FantasyLeaguePage | null> =>
+      readFantasyLeague({ db, viewer }, data.leagueId),
   )
 
 /** A Who Has? encounter as it's offered: the Player and four teams. */
@@ -745,36 +673,6 @@ export const answerWhoHas = createServerFn({ method: 'POST' })
   )
 
 /** The columns a league's view reads (not its Standings, leaders or rosters). */
-const LEAGUE_VIEW = {
-  id: fantasyLeagues.id,
-  sport: fantasyLeagues.sport,
-  provider: fantasyLeagues.provider,
-  name: fantasyLeagues.name,
-  teamName: fantasyLeagues.teamName,
-  enabled: fantasyLeagues.enabled,
-  whoHasEnabled: fantasyLeagues.whoHasEnabled,
-  lastError: fantasyLeagues.lastError,
-  updatedAt: fantasyLeagues.updatedAt,
-  matchup: fantasyLeagues.matchup,
-}
-
-function leagueView(
-  r: Pick<typeof fantasyLeagues.$inferSelect, keyof typeof LEAGUE_VIEW>,
-): FantasyLeagueView {
-  return {
-    id: r.id,
-    sport: r.sport,
-    provider: r.provider,
-    name: r.name,
-    teamName: r.teamName,
-    enabled: r.enabled,
-    whoHasEnabled: r.whoHasEnabled,
-    lastError: r.lastError,
-    updatedAt: r.updatedAt,
-    matchup: r.matchup ?? null,
-  }
-}
-
 /**
  * A Viewer's league's Activity, read from its provider while they look
  * (never stored).
@@ -1005,22 +903,6 @@ export const getLeagueHistory = createServerFn({ method: 'GET' })
 
 export const getFantasy = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
-  .handler(
-    async ({
-      context: { db, viewerId },
-    }): Promise<Array<FantasyLeagueView>> => {
-      const rows = await db
-        .select(LEAGUE_VIEW)
-        .from(fantasyLeagues)
-        .where(eq(fantasyLeagues.viewerId, viewerId))
-        // The Viewer's order; leagues they haven't placed after, by sport.
-        .orderBy(
-          sql`${fantasyLeagues.position} is null`,
-          fantasyLeagues.position,
-          desc(fantasyLeagues.enabled),
-          fantasyLeagues.sport,
-          fantasyLeagues.name,
-        )
-      return rows.map(leagueView)
-    },
+  .handler(({ context: { db, viewer } }): Promise<Array<FantasyLeagueView>> =>
+    readFantasyLeagues({ db, viewer }),
   )

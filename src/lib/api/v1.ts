@@ -5,13 +5,23 @@
  * calls the handler as the authenticated Viewer, and answers JSON. Errors
  * always come back as `{ error: { code, message } }`.
  *
- * Read-only for now: the slice a native client needs to show the live
- * Timeline and a Game.
+ * Read-only: the slice a native client needs to show the live Timeline,
+ * a Game, the Viewer's Predictions and their Fantasy leagues. Nothing here
+ * moves money or changes an external account (no cash-out, trades or
+ * roster moves), and linking Kalshi, ESPN or Sleeper stays in the web app:
+ * an unlinked account reads as `linked: false`.
  */
 
 import { ZodError } from 'zod'
 import { UNAUTHORIZED_HEADERS, authenticate } from './auth'
-import type { ApiError, ApiErrorCode } from './schemas'
+import type {
+  ApiError,
+  ApiErrorCode,
+  fantasySchema,
+  predictionRecordSchema,
+  predictionsSchema,
+} from './schemas'
+import type { z } from 'zod'
 import type { CloudflareEnv } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { MCP_REQUESTS_PER_MINUTE, rateLimit } from '@/lib/agents/rateLimit'
@@ -26,6 +36,17 @@ import {
 } from '@/lib/timeline/read'
 import { UserError } from '@/lib/userError'
 import { readViewerState } from '@/lib/viewer/read'
+import {
+  readKalshiConnection,
+  readPredictionRecord,
+  readPredictions,
+} from '@/lib/kalshi/read'
+import {
+  readEspnConnection,
+  readFantasyLeague,
+  readFantasyLeagues,
+  readSleeperConnection,
+} from '@/lib/fantasy/read'
 
 export const API_V1_PREFIX = '/api/v1'
 
@@ -63,7 +84,49 @@ const ROUTES: Array<[RegExp, Route]> = [
       return detail
     },
   ],
+  [/^\/predictions$/, readPredictionsView],
+  [
+    /^\/predictions\/record$/,
+    async (ctx): Promise<z.output<typeof predictionRecordSchema>> => {
+      const linked = (await readKalshiConnection(ctx)) !== null
+      return { linked, record: linked ? await readPredictionRecord(ctx) : [] }
+    },
+  ],
+  [/^\/fantasy$/, readFantasyView],
+  [
+    /^\/fantasy\/([^/]+)$/,
+    async (ctx, _url, [leagueId]) => {
+      const id = decoded(leagueId)
+      const page = id.length <= 300 ? await readFantasyLeague(ctx, id) : null
+      if (!page) throw new UserError('No such Fantasy league', 404)
+      return page
+    },
+  ],
 ]
+
+/** The Predictions screen's main view: the Kalshi link and Predictions. */
+async function readPredictionsView(
+  ctx: ViewerContext,
+): Promise<z.output<typeof predictionsSchema>> {
+  const connection = await readKalshiConnection(ctx)
+  return {
+    linked: connection !== null,
+    connection,
+    predictions: connection ? await readPredictions(ctx) : [],
+  }
+}
+
+/** The Fantasy screen: the ESPN and Sleeper links, and every league. */
+async function readFantasyView(
+  ctx: ViewerContext,
+): Promise<z.output<typeof fantasySchema>> {
+  const [espn, sleeper, leagues] = await Promise.all([
+    readEspnConnection(ctx),
+    readSleeperConnection(ctx),
+    readFantasyLeagues(ctx),
+  ])
+  return { linked: espn !== null || sleeper !== null, espn, sleeper, leagues }
+}
 
 export function apiError(
   status: number,

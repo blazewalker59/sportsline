@@ -1,0 +1,1002 @@
+{
+  "title": "fantasy-league.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/FantasyLeaguePage",
+  "$defs": {
+    "FantasyLeaguePage": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "$ref": "#/$defs/FantasyLeague"
+        },
+        "standings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Standings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leaders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScoringLeaders"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "league",
+        "standings",
+        "leaders"
+      ]
+    },
+    "FantasyLeague": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sport": {
+          "$ref": "#/$defs/FantasySport"
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "espn",
+            "sleeper"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "teamName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "whoHasEnabled": {
+          "type": "boolean"
+        },
+        "lastError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "matchup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Matchup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "sport",
+        "provider",
+        "name",
+        "teamName",
+        "enabled",
+        "whoHasEnabled",
+        "lastError",
+        "updatedAt",
+        "matchup"
+      ]
+    },
+    "FantasySport": {
+      "type": "string",
+      "enum": [
+        "football",
+        "basketball",
+        "baseball"
+      ]
+    },
+    "Matchup": {
+      "type": "object",
+      "properties": {
+        "sport": {
+          "$ref": "#/$defs/FantasySport"
+        },
+        "leagueName": {
+          "type": "string"
+        },
+        "scoringType": {
+          "type": "string"
+        },
+        "matchupPeriod": {
+          "type": "number"
+        },
+        "scoringPeriod": {
+          "type": "number"
+        },
+        "mine": {
+          "$ref": "#/$defs/MatchupSide"
+        },
+        "opponent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatchupSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "categories": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CategoryResult"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ties": {
+          "type": "number"
+        },
+        "today": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CategoryResult"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "others": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LeagueMatchup"
+          }
+        },
+        "asOf": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sport",
+        "leagueName",
+        "scoringType",
+        "matchupPeriod",
+        "scoringPeriod",
+        "mine",
+        "opponent"
+      ]
+    },
+    "MatchupSide": {
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "abbrev": {
+          "type": "string"
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "score": {
+          "type": "number"
+        },
+        "projected": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "lineup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LineupPlayer"
+          }
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LineupPlayer"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "teamId",
+        "name",
+        "abbrev",
+        "logo",
+        "record",
+        "score",
+        "projected",
+        "lineup"
+      ]
+    },
+    "LineupPlayer": {
+      "type": "object",
+      "properties": {
+        "espnId": {
+          "type": "number"
+        },
+        "sourcePlayerId": {
+          "type": "string"
+        },
+        "headshot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "slotId": {
+          "type": "number"
+        },
+        "positionId": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "starter": {
+          "type": "boolean"
+        },
+        "points": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "projected": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "proTeamId": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "injury": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owned": {
+          "type": "number"
+        },
+        "breakdown": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "statId": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              },
+              "points": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "statId",
+              "value",
+              "points"
+            ]
+          }
+        },
+        "dayLine": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dayStats": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamLogo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamAbbrev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "espnId",
+        "name",
+        "slot",
+        "slotId",
+        "positionId",
+        "starter",
+        "points",
+        "projected",
+        "proTeamId",
+        "injury",
+        "breakdown"
+      ]
+    },
+    "CategoryResult": {
+      "type": "object",
+      "properties": {
+        "statId": {
+          "type": "number"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reverse": {
+          "type": "boolean"
+        },
+        "mine": {
+          "type": "string"
+        },
+        "opponent": {
+          "type": "string"
+        },
+        "mineValue": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "opponentValue": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "leader": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "mine",
+                "opponent",
+                "tie"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "statId",
+        "label",
+        "reverse",
+        "mine",
+        "opponent",
+        "leader"
+      ]
+    },
+    "LeagueMatchup": {
+      "type": "object",
+      "properties": {
+        "left": {
+          "type": "object",
+          "properties": {
+            "teamId": {
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "abbrev": {
+              "type": "string"
+            },
+            "logo": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "record": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "score": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "teamId",
+            "name",
+            "abbrev",
+            "logo",
+            "record",
+            "score"
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "teamId": {
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "abbrev": {
+                  "type": "string"
+                },
+                "logo": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "record": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "score": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "teamId",
+                "name",
+                "abbrev",
+                "logo",
+                "record",
+                "score"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ties": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "left",
+        "right"
+      ]
+    },
+    "Standings": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "abbrev": {
+                "type": "string"
+              },
+              "logo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rank": {
+                "type": "number"
+              },
+              "wins": {
+                "type": "number"
+              },
+              "losses": {
+                "type": "number"
+              },
+              "ties": {
+                "type": "number"
+              },
+              "pointsFor": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pointsAgainst": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "streak": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mine": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "teamId",
+              "name",
+              "abbrev",
+              "logo",
+              "rank",
+              "wins",
+              "losses",
+              "ties",
+              "pointsFor",
+              "pointsAgainst",
+              "streak",
+              "mine"
+            ]
+          }
+        },
+        "playoffTeams": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "rows",
+        "playoffTeams"
+      ]
+    },
+    "ScoringLeaders": {
+      "type": "object",
+      "properties": {
+        "scoringPeriod": {
+          "type": "number"
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LeaderPlayer"
+          }
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "positionId": {
+                "type": "number"
+              },
+              "players": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/LeaderPlayer"
+                }
+              }
+            },
+            "required": [
+              "positionId",
+              "players"
+            ]
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CategoryLeaders"
+          }
+        },
+        "matchupCategories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CategoryLeaders"
+          }
+        },
+        "teamCategories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TeamCategoryLeaders"
+          }
+        },
+        "matchupTeamCategories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TeamCategoryLeaders"
+          }
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "abbrev": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "mine": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "teamId",
+              "name",
+              "abbrev",
+              "score",
+              "mine"
+            ]
+          }
+        }
+      },
+      "required": [
+        "scoringPeriod",
+        "players",
+        "categories",
+        "teams"
+      ]
+    },
+    "LeaderPlayer": {
+      "type": "object",
+      "properties": {
+        "espnId": {
+          "type": "number"
+        },
+        "sourcePlayerId": {
+          "type": "string"
+        },
+        "headshot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "positionId": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "proTeamId": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamAbbrev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamLogo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "starter": {
+          "type": "boolean"
+        },
+        "points": {
+          "type": "number"
+        },
+        "fantasyTeamId": {
+          "type": "number"
+        },
+        "fantasyTeam": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "espnId",
+        "name",
+        "positionId",
+        "proTeamId",
+        "starter",
+        "points",
+        "fantasyTeamId",
+        "fantasyTeam",
+        "mine"
+      ]
+    },
+    "CategoryLeaders": {
+      "type": "object",
+      "properties": {
+        "statId": {
+          "type": "number"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reverse": {
+          "type": "boolean"
+        },
+        "minimum": {
+          "type": "string"
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "espnId": {
+                "type": "number"
+              },
+              "sourcePlayerId": {
+                "type": "string"
+              },
+              "headshot": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "playerId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "positionId": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "proTeamId": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "teamId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "teamAbbrev": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "teamLogo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "starter": {
+                "type": "boolean"
+              },
+              "points": {
+                "type": "number"
+              },
+              "fantasyTeamId": {
+                "type": "number"
+              },
+              "fantasyTeam": {
+                "type": "string"
+              },
+              "mine": {
+                "type": "boolean"
+              },
+              "value": {
+                "type": "string"
+              },
+              "parts": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "espnId",
+              "name",
+              "positionId",
+              "proTeamId",
+              "starter",
+              "points",
+              "fantasyTeamId",
+              "fantasyTeam",
+              "mine",
+              "value"
+            ]
+          }
+        }
+      },
+      "required": [
+        "statId",
+        "label",
+        "reverse",
+        "players"
+      ]
+    },
+    "TeamCategoryLeaders": {
+      "type": "object",
+      "properties": {
+        "statId": {
+          "type": "number"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reverse": {
+          "type": "boolean"
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "abbrev": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              },
+              "mine": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "teamId",
+              "name",
+              "abbrev",
+              "value",
+              "mine"
+            ]
+          }
+        }
+      },
+      "required": [
+        "statId",
+        "label",
+        "reverse",
+        "teams"
+      ]
+    }
+  }
+}
