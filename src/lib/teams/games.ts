@@ -5,10 +5,9 @@
 
 import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
-import type { Database } from '@/lib/db'
+import type { CloudflareEnv, Database } from '@/lib/db'
 import type { League } from '@/lib/model/types'
 import { LEAGUES, isCollege } from '@/lib/model/types'
-import { getCloudflareEnv, getDb } from '@/lib/db'
 import { sourceIds } from '@/lib/db/schema'
 import { syncLeague } from '@/lib/live/schedule'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
@@ -57,6 +56,7 @@ export const RESYNC_AFTER_MS = 60_000
 const recentSyncs = new Map<string, { at: number; done: Promise<void> }>()
 
 function syncOnce(
+  env: CloudflareEnv,
   league: League,
   sportsDay: string,
   now: Date,
@@ -74,7 +74,7 @@ function syncOnce(
   // A college League's whole slate isn't read for one Game (CONTEXT.md,
   // "Opt-in"): just this one, which the Viewer asked for.
   const done = syncLeague(
-    getCloudflareEnv(),
+    env,
     league,
     sportsDay,
     now,
@@ -102,10 +102,10 @@ export const OpenTeamGameInput = z.object({
  * be backfilled (BACKFILL_DAYS), and a few days ahead.
  */
 export async function openGame(
+  { db, env }: { db: Database; env: CloudflareEnv },
   data: z.infer<typeof OpenTeamGameInput>,
   now: Date,
 ): Promise<{ gameId: string } | null> {
-  const db = getDb()
   const source = sourceFor(data.league).source
   const find = async () =>
     (await knownIds(db, 'game', source, [data.sourceGameId])).get(
@@ -121,7 +121,7 @@ export async function openGame(
   ) {
     return null
   }
-  await syncOnce(data.league, data.sportsDay, now, data.sourceGameId)
+  await syncOnce(env, data.league, data.sportsDay, now, data.sourceGameId)
   gameId = await find()
   return gameId ? { gameId } : null
 }

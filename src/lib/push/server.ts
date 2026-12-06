@@ -8,11 +8,11 @@ import { and, desc, eq, notInArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { vapidKeys } from './deliver'
 import { isPushEndpoint, sendPush } from './webpush'
-import { DEFAULT_LEVELS } from './alerts'
+import { alertLevelsInput, readAlertLevels, saveAlertLevels } from './levels'
 import type { AlertLevels } from './alerts'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv, getDb } from '@/lib/db'
-import { alertSettings, pushSubscriptions } from '@/lib/db/schema'
+import { pushSubscriptions } from '@/lib/db/schema'
 
 /** The VAPID public key browsers subscribe with; null when Alerts aren't configured. */
 export const getPushKey = createServerFn({ method: 'GET' })
@@ -123,39 +123,17 @@ export const deletePushSubscription = createServerFn({ method: 'POST' })
       )
   })
 
+// The levels live in ./levels, shared with /api/v1 (docs/adr/0013).
 /** The Viewer's Alert levels for each source (defaults until changed). */
 export const getAlertLevels = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
-  .handler(async ({ context: { viewerId: id } }): Promise<AlertLevels> => {
-    const row = await getDb()
-      .select()
-      .from(alertSettings)
-      .where(eq(alertSettings.viewerId, id))
-      .get()
-    return row
-      ? {
-          following: row.following,
-          predictions: row.predictions,
-          fantasy: row.fantasy,
-        }
-      : DEFAULT_LEVELS
-  })
-
-const levelsInput = z.object({
-  following: z.enum(['scores', 'finals', 'off']),
-  predictions: z.enum(['key', 'scores', 'off']),
-  fantasy: z.enum(['key', 'mine', 'off']),
-})
+  .handler(({ context: { db, viewer } }): Promise<AlertLevels> =>
+    readAlertLevels({ db, viewer }),
+  )
 
 export const setAlertLevels = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .validator((data: AlertLevels) => levelsInput.parse(data))
-  .handler(
-    async ({ data, context: { viewerId: id } }): Promise<AlertLevels> => {
-      await getDb()
-        .insert(alertSettings)
-        .values({ viewerId: id, ...data })
-        .onConflictDoUpdate({ target: alertSettings.viewerId, set: data })
-      return data
-    },
+  .validator((data: AlertLevels) => alertLevelsInput.parse(data))
+  .handler(({ data, context: { db, viewer } }): Promise<AlertLevels> =>
+    saveAlertLevels({ db, viewer }, data),
   )

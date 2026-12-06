@@ -24,6 +24,7 @@ import {
   sha256,
 } from './idempotency'
 import { EXTRA_ROUTES } from './v1Extras'
+import { ENTITY_ROUTES } from './entityRoutes'
 import type { Authenticated } from './auth'
 import type { Device, TokenScope } from '@/lib/agents/tokens'
 import type {
@@ -361,6 +362,9 @@ const ROUTES: Array<Route> = [
 
   // Sharp, a Prediction's odds, the Record, Fantasy extras, Who Has?.
   ...EXTRA_ROUTES,
+  // ─── Entity screens: Plays, Players, Teams, Follows search, Alerts ──────
+  // (No pattern overlaps the routes above, so their order doesn't matter.)
+  ...ENTITY_ROUTES,
 ]
 
 /** One of the Viewer's Fantasy leagues, by its id. */

@@ -1,0 +1,18 @@
+{
+  "title": "team-game.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/OpenedGame",
+  "$defs": {
+    "OpenedGame": {
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "gameId"
+      ]
+    }
+  }
+}

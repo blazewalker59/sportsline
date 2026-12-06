@@ -8,6 +8,7 @@
 import type { z } from 'zod'
 import type { Conference } from './leagues'
 import type { gameBoxSchema, teamStatSchema } from '@/lib/api/schemas'
+import type { playerOverviewSchema } from '@/lib/api/entitySchemas'
 
 export const LEAGUES = ['mlb', 'nba', 'nfl', 'cfb', 'cbb', 'nhl'] as const
 export type League = (typeof LEAGUES)[number]
@@ -228,43 +229,8 @@ export interface SourceAdapter {
   ) => Promise<PlayerOverview | null>
 }
 
-/** A Player at a glance, from their Source (a Player's page and sheet). */
-export interface PlayerOverview {
-  /** Season stats, e.g. "2026 Passing": labelled values. */
-  season: {
-    title: string
-    /** `group` splits a mixed line: Passing, then Rushing. */
-    stats: Array<{ label: string; value: string; group?: string }>
-  } | null
-  /** Recent Games, newest first, each with the Player's line. */
-  recent: Array<{
-    date: string
-    opponent: string
-    home: boolean
-    result: string | null
-    score: string | null
-    line: string
-    /** The game's headline stat (form.label), for the form chart. */
-    value: number | null
-  }>
-  /**
-   * What the form chart shows: the headline stat ("Rec yds", "PTS", "K")
-   * and its season per-game average (or the recent games' mean).
-   */
-  form: {
-    label: string
-    average: number | null
-    /** "Season avg" or "5-game avg". */
-    averageLabel: string
-  } | null
-  next: { date: string; opponent: string; home: boolean } | null
-  news: Array<{
-    headline: string
-    published: string | null
-    url: string | null
-  }>
-  /** The latest fantasy note (e.g. Rotowire's), if any. */
-  note: { headline: string; story: string | null } | null
-  /** Fantasy standing, e.g. "QB15 · 90% owned". */
-  fantasy: string | null
-}
+/**
+ * A Player at a glance, from their Source (a Player's page and sheet).
+ * Its shape is in the /api/v1 contract (src/lib/api/entitySchemas.ts).
+ */
+export type PlayerOverview = z.output<typeof playerOverviewSchema>

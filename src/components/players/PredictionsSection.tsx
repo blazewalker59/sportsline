@@ -6,6 +6,7 @@ import {
   useKalshiConnection,
   usePredictions,
 } from '@/lib/kalshi/usePredictions'
+import { predictionsOn } from '@/lib/model/entityStakes'
 
 /** The Viewer's open Predictions with a Leg on this Player (or Team). */
 export function PredictionsSection({
@@ -18,13 +19,7 @@ export function PredictionsSection({
   const { data: predictions } = usePredictions()
   const { data: connection } = useKalshiConnection()
   const [selected, setSelected] = useState<string | null>(null)
-  const mine = (predictions ?? []).filter(
-    (p) =>
-      p.status === 'open' &&
-      p.legs.some((l) =>
-        playerId ? l.playerId === playerId : teamId && l.teamId === teamId,
-      ),
-  )
+  const mine = predictionsOn(predictions ?? [], { playerId, teamId })
   if (mine.length === 0) return null
   const open = mine.find((p) => p.id === selected)
   return (

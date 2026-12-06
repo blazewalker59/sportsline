@@ -298,8 +298,8 @@ export const timelineItemSchema = z
     summary: z.string().nullable(),
     /**
      * Its Reactions, on a `/timeline` page and Game Detail. Absent where
-     * not read (a `/live` or `/timeline/changes` upsert, `/reactions`):
-     * keep the one you have.
+     * not read (a `/live` or `/timeline/changes` upsert, `/reactions`, the
+     * entity screens' `/plays`, `/players`, `/teams`): keep the one you have.
      */
     reactions: itemReactionsSchema.optional(),
   })
