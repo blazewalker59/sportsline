@@ -21,6 +21,7 @@ import { followsFromParam, followsToParam } from '@/lib/model/timeline'
 import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 import { inChunks } from '@/lib/kalshi/inChunks'
+import { withItemsReactions } from '@/lib/reactions/read'
 
 const PAGE_SIZE = 100
 export const SPORTS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -103,12 +104,12 @@ export async function readTimeline(
     .limit(PAGE_SIZE + 1)
 
   const page = rows.slice(0, PAGE_SIZE)
-  return {
+  return withItemsReactions(db, viewer.id, {
     ...read,
     items: page.map(toItem),
     nextBefore:
       rows.length > PAGE_SIZE ? (page.at(-1)?.item.occurredAt ?? null) : null,
-  }
+  })
 }
 
 /** Items with their Teams (colors, and their Game's ranks): add a where. */

@@ -63,6 +63,11 @@ import {
 } from '@/lib/viewer/actions'
 import { reactionInput, setReaction } from '@/lib/reactions/actions'
 import {
+  myReactionsInput,
+  readItemReactions,
+  readMyReactions,
+} from '@/lib/reactions/read'
+import {
   cashOut,
   cashOutIdInput,
   cashOutInput,
@@ -105,6 +110,8 @@ interface Call {
   body: unknown
   /** The Mac app acting, for the record (null for a session's reads). */
   device: Device | null
+  /** The client sent `Prefer: return=representation` (RFC 7240). */
+  representation: boolean
 }
 
 interface Route {
@@ -179,6 +186,12 @@ const ROUTES: Array<Route> = [
     if (!detail) throw new UserError('No such Game', 404)
     return detail
   }),
+  get(/^\/reactions$/, ({ ctx, url }) =>
+    readMyReactions(
+      ctx,
+      myReactionsInput.parse({ before: param(url, 'before') }),
+    ),
+  ),
   get(/^\/predictions$/, ({ ctx }) => readPredictionsView(ctx)),
   get(
     /^\/predictions\/record$/,
@@ -216,9 +229,14 @@ const ROUTES: Array<Route> = [
   post(/^\/follows$/, 'account', ({ ctx, body }) =>
     setFollow(ctx, followInput.parse(body)),
   ),
-  post(/^\/reactions$/, 'account', ({ ctx, body }) =>
-    setReaction(ctx, reactionInput.parse(body)),
-  ),
+  // 204 as before; the item's Reactions after the change (200) when asked
+  // for with `Prefer: return=representation`.
+  post(/^\/reactions$/, 'account', async ({ ctx, body, representation }) => {
+    const input = reactionInput.parse(body)
+    await setReaction(ctx, input)
+    if (representation)
+      return readItemReactions(ctx.db, ctx.viewer.id, input.itemId)
+  }),
   post(/^\/read-marker$/, 'account', ({ ctx, body }) =>
     markRead(ctx, readMarkerInput.parse(body)),
   ),
@@ -434,7 +452,16 @@ export async function serveApiV1(
 
   if (route.method === 'GET') {
     try {
-      return answer(await route.handle({ ctx, url, params, body: {}, device }))
+      return answer(
+        await route.handle({
+          ctx,
+          url,
+          params,
+          body: {},
+          device,
+          representation: false,
+        }),
+      )
     } catch (error) {
       return errorResponse(error, env, url, auth.viewer.id)
     }
@@ -462,11 +489,13 @@ export async function serveApiV1(
       return apiError(400, 'bad_request', 'Request body: not JSON')
     }
   }
+  const representation = prefersRepresentation(request.headers)
   const claim = await claimKey(ctx.db, {
     tokenId,
     viewerId: auth.viewer.id,
     key,
-    request: `POST ${url.pathname}`,
+    // The answer's shape depends on Prefer, so a retry must send the same.
+    request: `POST ${url.pathname}${representation ? ' return=representation' : ''}`,
     bodyHash: await sha256(text),
   })
   if (claim.kind === 'replay') {
@@ -496,7 +525,9 @@ export async function serveApiV1(
   }
   let response: Response
   try {
-    response = answer(await route.handle({ ctx, url, params, body, device }))
+    response = answer(
+      await route.handle({ ctx, url, params, body, device, representation }),
+    )
   } catch (error) {
     response = await errorResponse(error, env, url, auth.viewer.id)
   }
@@ -598,6 +629,18 @@ async function errorResponse(
   }
   await reportError(env, 'api', error, { path: url.pathname, viewerId })
   return apiError(500, 'internal', 'Something went wrong. Try again.')
+}
+
+/** `Prefer: return=representation` among the header's preferences. */
+function prefersRepresentation(headers: Headers): boolean {
+  return (headers.get('prefer') ?? '').split(',').some(
+    (p) =>
+      p
+        .split(';')[0]
+        .trim()
+        .toLowerCase()
+        .replace(/\s*=\s*/, '=') === 'return=representation',
+  )
 }
 
 function param(url: URL, name: string): string | undefined {

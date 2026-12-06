@@ -1,6 +1,6 @@
 # Sportsline API v1
 
-The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Predictions and their Fantasy leagues. [Actions](#actions): Follows, Reactions, the Read Marker and League order; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
+The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Reactions, Predictions and their Fantasy leagues. [Actions](#actions): Follows, Reactions, the Read Marker and League order; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
 
 Base URL: `https://sportsline.dev` (locally `http://localhost:3000`). Domain words (Scope, Follow, Sports Day, Game Milestone…) are as CONTEXT.md defines them.
 
@@ -98,7 +98,7 @@ One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope.
 | `sportsDay` | `YYYY-MM-DD`; default today's. |
 | `before` | Cursor: the previous page's `nextBefore`. |
 
-`nextBefore` is null on the last page. Each page also says how it was read:
+`nextBefore` is null on the last page. Each item carries its [Reactions](#reactions-on-items). Each page also says how it was read:
 
 - `follows`: the Follows the Scope resolved to (`league:nfl,team:tm_x,game:gm_y`, and `fantasy:pl_a|pl_b` for Fantasy). Keep a `/live` upsert in this Timeline when these cover it (the rules in CONTEXT.md, "Follow": a Team covers its Games' items, a Player the Plays naming them, a League or Game every item but Routine Plays unless asked for).
 - `scope`: the Scope asked for, or null for `follows=`.
@@ -143,7 +143,21 @@ A `TimelineItem` (on `/timeline`, `/games/{id}` and `/live`) is a Play, a Game M
 
 ### `GET /api/v1/games/{gameId}`
 
-Game Detail: the scoreboard, the box score (or null) and every Play and Game Milestone in Game order. 404 if there's no such Game. Schema: `game-detail.response.json`.
+Game Detail: the scoreboard, the box score (or null) and every Play and Game Milestone in Game order, each with its [Reactions](#reactions-on-items). 404 if there's no such Game. Schema: `game-detail.response.json`.
+
+### Reactions on items
+
+A `/timeline` page's and Game Detail's items each carry `reactions` (`ItemReactions`), the same tallies the web's Timeline shows under a bubble:
+
+```json
+"reactions": { "counts": [ { "emoji": "🔥", "count": 2 }, { "emoji": "😱", "count": 1 } ], "mine": "🔥" }
+```
+
+`counts` is most first (ties in the picker's order, 🔥 😱 😭 💀 🐐 👏), emojis no one chose left out; `mine` is the Viewer's own, or null. An item no one reacted to has `{"counts":[],"mine":null}`. `reactions` is **absent** where it isn't read: a `/live` upsert, a [`/timeline/changes`](#catch-up-get-apiv1timelinechanges) upsert and `/reactions` entries. On an upsert, keep the `reactions` you already have for that `id`. Friends' Reactions don't arrive over `/live`; the web refreshes them every 30 seconds, so refetch the page about as often to keep counts current.
+
+### `GET /api/v1/reactions`
+
+The Viewer's own Reactions, newest first, 50 a page, each with its Play: the web's Reactions screen (group by `item.sportsDay`). `{ reactions: [{item, emoji, reactedAt}], nextBefore }`; pass `?before=<nextBefore>` for the next page. Schema: `reactions.response.json`.
 
 ### `GET /api/v1/predictions`
 
@@ -210,11 +224,13 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | Endpoint | Body | Answer |
 | --- | --- | --- |
 | `POST /api/v1/follows` | `{kind:"league"\|"team"\|"player", target, following:boolean}` | every Follow, as in `/me` (`follows.response.json`) |
-| `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204 |
+| `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204; with `Prefer: return=representation`, 200 and the item's `ItemReactions` after the change (`reaction.response.json`) |
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
 | `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
 
 `target` is a League (`nfl`…; college Leagues are followed by Team), a Team id or a Player id.
+
+A Reaction's answer stays 204 by default, so clients built against it keep working; send `Prefer: return=representation` to get the counts back and skip a refetch. A retry must send the same `Prefer` as the first request (a different one is a 422 `idempotency_mismatch`, since the answer's shape differs). 404 if the item isn't on the Timeline.
 
 ### Cash out (`trade`)
 
@@ -275,7 +291,7 @@ What changed on the Timeline after a cursor, in order, so a client never refetch
   "cursor": 815, "more": false, "reset": false }
 ```
 
-- Changes are the `/live` events (Plays, Revisions, Overturns with the struck original, Removals, Game updates), each item or Game **once**, at its latest change in the answer, **as it stands now**. Apply them as you apply frames: upsert by `id`, remove by `id`, replace a Game.
+- Changes are the `/live` events (Plays, Revisions, Overturns with the struck original, Removals, Game updates), each item or Game **once**, at its latest change in the answer, **as it stands now**. Apply them as you apply frames: upsert by `id`, remove by `id`, replace a Game. Items carry no `reactions` (as on `/live`): keep the ones you have, and refetch the page for current counts.
 - `cursor`: send it as `since` next. It moves past every change looked at, kept by the filter or not. `more: true`: ask again at once.
 - `reset: true` (and no changes): the cursor is older than the changes kept (48 hours or more): read `/timeline` and `/games` again.
 - Cursors only grow and are never reused, across deploys and restarts. They are global: compare them only with each other.
@@ -328,6 +344,7 @@ curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=all&includeRoutine=true"
 curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=league:nfl&includeRoutine=true&before=2026-12-05T22:34:32.900Z"
 curl -H "$AUTH" localhost:3000/api/v1/games
 curl -H "$AUTH" localhost:3000/api/v1/games/gm_…
+curl -H "$AUTH" localhost:3000/api/v1/reactions
 curl -H "$AUTH" localhost:3000/api/v1/predictions
 curl -H "$AUTH" localhost:3000/api/v1/fantasy
 websocat -H "$AUTH" "ws://localhost:3000/live?follows=league:nhl&routine=1"   # type: ping

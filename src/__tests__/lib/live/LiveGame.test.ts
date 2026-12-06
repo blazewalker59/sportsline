@@ -1316,7 +1316,13 @@ describe.skipIf(!isBun)('LiveGame', () => {
         [...timeline.values()].sort((x, y) =>
           (x as { id: string }).id.localeCompare((y as { id: string }).id),
         ),
-      ).toEqual([...fresh.items].sort((x, y) => x.id.localeCompare(y.id)))
+      ).toEqual(
+        // Changes carry no Reactions (as /live; docs/api-v1.md): a client
+        // keeps the page's. Everything else matches the fresh page.
+        [...fresh.items]
+          .map(({ reactions: _reactions, ...item }) => item)
+          .sort((x, y) => x.id.localeCompare(y.id)),
+      )
       // The page's cursor is where the log stood when it was read.
       expect(fresh.cursor).toBe(since)
     })

@@ -16,6 +16,7 @@ import { z } from 'zod'
 import type { tradeProposals } from '@/lib/db/schema'
 import { CONFERENCES } from '@/lib/model/leagues'
 import { LEAGUES, SIGNIFICANCES } from '@/lib/model/types'
+import { REACTIONS } from '@/lib/reactions/model'
 
 /** A whole number: `integer` in the JSON Schema. */
 const int = () => z.number().int()
@@ -240,6 +241,18 @@ export const timelinePlayerSchema = z.object({
   role: z.string(),
 })
 
+export const reactionSchema = z.enum(REACTIONS).meta({ id: 'Reaction' })
+
+/** An item's Reactions as one Viewer sees them (CONTEXT.md, "Reaction"). */
+export const itemReactionsSchema = z
+  .object({
+    /** Count per emoji, most first; emojis no one chose are left out. */
+    counts: z.array(z.object({ emoji: reactionSchema, count: int() })),
+    /** This Viewer's own Reaction, if any. */
+    mine: reactionSchema.nullable(),
+  })
+  .meta({ id: 'ItemReactions' })
+
 export const timelineItemSchema = z
   .object({
     id: z.string(),
@@ -283,6 +296,12 @@ export const timelineItemSchema = z
      * as the web's card shows it under the headline, else null.
      */
     summary: z.string().nullable(),
+    /**
+     * Its Reactions, on a `/timeline` page and Game Detail. Absent where
+     * not read (a `/live` or `/timeline/changes` upsert, `/reactions`):
+     * keep the one you have.
+     */
+    reactions: itemReactionsSchema.optional(),
   })
   .meta({ id: 'TimelineItem' })
 
@@ -576,6 +595,21 @@ export const timelineChangesSchema = z
 export const liveFrameSchema = z
   .array(timelineEventSchema)
   .meta({ id: 'LiveFrame' })
+
+/** `GET /api/v1/reactions`: the Viewer's own Reactions, newest first. */
+export const myReactionsSchema = z
+  .object({
+    reactions: z.array(
+      z.object({
+        item: timelineItemSchema,
+        emoji: reactionSchema,
+        reactedAt: z.string(),
+      }),
+    ),
+    /** Pass as `before` for the next page; null at the end. */
+    nextBefore: z.string().nullable(),
+  })
+  .meta({ id: 'MyReactions' })
 
 // ─── Predictions (read-only; docs/adr/0003) ────────────────────────────────
 
@@ -1397,6 +1431,8 @@ export const API_SCHEMAS = {
   'fantasy.response': fantasySchema,
   'fantasy-league.response': fantasyLeaguePageSchema,
   'follows.response': followsSchema,
+  'reactions.response': myReactionsSchema,
+  'reaction.response': itemReactionsSchema,
   'league-order.response': leagueSettingsSchema,
   'cash-out-quote.response': cashOutQuoteSchema,
   'cash-out.response': cashOutViewSchema,

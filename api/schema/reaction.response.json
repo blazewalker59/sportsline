@@ -1,0 +1,55 @@
+{
+  "title": "reaction.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ItemReactions",
+  "$defs": {
+    "ItemReactions": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "emoji": {
+                "$ref": "#/$defs/Reaction"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "emoji",
+              "count"
+            ]
+          }
+        },
+        "mine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reaction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "counts",
+        "mine"
+      ]
+    },
+    "Reaction": {
+      "type": "string",
+      "enum": [
+        "🔥",
+        "😱",
+        "😭",
+        "💀",
+        "🐐",
+        "👏"
+      ]
+    }
+  }
+}

@@ -13,6 +13,7 @@ import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 import { games, teams, timelineItems } from '@/lib/db/schema'
+import { withItemsReactions } from '@/lib/reactions/read'
 
 export type GameDetail = z.output<typeof gameDetailSchema>
 
@@ -43,7 +44,7 @@ export function asItem(row: ItemRow, game: GameSummary): TimelineItem {
 
 /** One Game's scoreboard, box score and every item; null if unknown. */
 export async function readGameDetail(
-  { db, env }: Pick<ViewerContext, 'db' | 'env'>,
+  { db, env, viewer }: Pick<ViewerContext, 'db' | 'env' | 'viewer'>,
   data: z.output<typeof gameDetailInput>,
 ): Promise<GameDetail | null> {
   let game = await loadGame(db, data.gameId)
@@ -66,9 +67,14 @@ export async function readGameDetail(
     .where(eq(timelineItems.gameId, data.gameId))
     .orderBy(asc(timelineItems.sequence))
   const summary = game.summary
-  return {
-    game: summary,
-    box: game.box,
-    items: rows.map((r) => asItem(r, summary)),
-  }
+  return withItemsReactions(
+    db,
+    viewer.id,
+    {
+      game: summary,
+      box: game.box,
+      items: rows.map((r) => asItem(r, summary)),
+    },
+    data.gameId,
+  )
 }

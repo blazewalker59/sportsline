@@ -1,5 +1,8 @@
 /** Reactions (CONTEXT.md): one emoji per Viewer per Play. Pure. */
 
+import type { z } from 'zod'
+import type { itemReactionsSchema } from '@/lib/api/schemas'
+
 export const REACTIONS = ['🔥', '😱', '😭', '💀', '🐐', '👏'] as const
 export type Reaction = (typeof REACTIONS)[number]
 
@@ -7,12 +10,8 @@ export function isReaction(value: unknown): value is Reaction {
   return (REACTIONS as ReadonlyArray<unknown>).includes(value)
 }
 
-export interface ItemReactions {
-  /** Count per emoji, most first; emojis no one chose are left out. */
-  counts: Array<{ emoji: Reaction; count: number }>
-  /** This Viewer's own Reaction, if any. */
-  mine: Reaction | null
-}
+/** An item's tally for one Viewer (src/lib/api/schemas.ts). */
+export type ItemReactions = z.output<typeof itemReactionsSchema>
 
 /** Rows of (item, viewer, emoji) → each item's tally for one Viewer. */
 export function tally(

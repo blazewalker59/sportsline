@@ -251,6 +251,9 @@
             "string",
             "null"
           ]
+        },
+        "reactions": {
+          "$ref": "#/$defs/ItemReactions"
         }
       },
       "required": [
@@ -1085,6 +1088,54 @@
       },
       "required": [
         "league"
+      ]
+    },
+    "ItemReactions": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "emoji": {
+                "$ref": "#/$defs/Reaction"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "emoji",
+              "count"
+            ]
+          }
+        },
+        "mine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reaction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "counts",
+        "mine"
+      ]
+    },
+    "Reaction": {
+      "type": "string",
+      "enum": [
+        "🔥",
+        "😱",
+        "😭",
+        "💀",
+        "🐐",
+        "👏"
       ]
     },
     "GameSummary": {
