@@ -18,7 +18,7 @@ import {
   defaultStreamHandler,
 } from '@tanstack/react-start/server'
 import type { CloudflareEnv } from '@/lib/db'
-import { UNAUTHORIZED_HEADERS, authenticate } from '@/lib/api/auth'
+import { connectLive } from '@/lib/api/live'
 import { getAuth } from '@/lib/auth/server'
 import { canonicalRedirect } from '@/lib/canonical'
 import { serverRequestContext } from '@/lib/db'
@@ -101,16 +101,9 @@ async function route(
   }
 
   if (url.pathname === LIVE_PATH) {
-    // Live updates are for signed-in Viewers, like everything else: the
-    // web app's session cookie, or a native client's API token
-    // (docs/adr/0013).
-    const auth = await authenticate(request, env)
-    if (!auth.ok)
-      return new Response(auth.message, {
-        status: 401,
-        headers: UNAUTHORIZED_HEADERS,
-      })
-    return env.LIVE_HUB.get(env.LIVE_HUB.idFromName('global')).fetch(request)
+    // For signed-in Viewers, like everything else: the web app's session
+    // cookie, or a native client's API token (docs/adr/0013).
+    return connectLive(request, env)
   }
 
   // The public JSON API (docs/adr/0013): the same handlers as the web
