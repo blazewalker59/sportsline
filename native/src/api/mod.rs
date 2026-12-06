@@ -4,6 +4,9 @@
 
 pub mod accounts;
 pub mod actions;
+pub mod alerts;
+pub mod record;
+pub mod sharp;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -266,6 +269,9 @@ pub struct Me {
     pub follows: Vec<MeFollow>,
     pub read_at: Option<String>,
     pub leagues: MeLeagues,
+    /// How the Viewer reads Kalshi prices (cents unless they chose otherwise).
+    #[serde(default)]
+    pub price_display: sharp::PriceDisplay,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

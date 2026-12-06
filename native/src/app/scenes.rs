@@ -171,6 +171,42 @@ pub const SCENES: &[Scene] = &[
             scope: Some(Scope::Account),
         })
     }),
+    // Sharp picks, the Record, settings (app/extras.rs).
+    ("sharp", |s| {
+        s.go(Tab::Predictions);
+        s.more.explain = true;
+        s.more.open_picks.insert(format!("{}:1", crate::demo::SPORTS_DAY));
+        s.more.open_picks.insert(format!("{}:6", crate::demo::SPORTS_DAY));
+    }),
+    ("record", |s| {
+        s.go(Tab::Predictions);
+        s.set_range(crate::api::record::RangeKey::All);
+    }),
+    ("record-custom", |s| {
+        s.go(Tab::Predictions);
+        s.set_range(crate::api::record::RangeKey::Custom);
+    }),
+    ("multiplier", |s| {
+        s.go(Tab::Predictions);
+        s.set_price_display(crate::api::sharp::PriceDisplay::Multiplier);
+    }),
+    ("predictions-pane-life", |s| open_prediction(s, "single")),
+    ("predictions-pane-day", |s| {
+        open_prediction(s, "single");
+        s.set_odds_window(crate::api::record::OddsWindow::Day);
+    }),
+    ("cash-out-custom", |s| {
+        open_prediction(s, "single");
+        s.open_cash_out("pr_1", false);
+        s.cash_count_mode(super::extras::CountMode::Custom);
+        s.more.cash_count = rune::TextEdit::new("12");
+    }),
+    ("settings-college", |s| s.open_settings_tab(super::extras::SettingsTab::Leagues)),
+    ("settings-alerts", |s| {
+        s.open_settings_tab(super::extras::SettingsTab::Alerts);
+    }),
+    ("settings-display", |s| s.open_settings_tab(super::extras::SettingsTab::Display)),
+    ("settings-keyboard", |s| s.open_settings_tab(super::extras::SettingsTab::Keyboard)),
     ("signin", |s| s.signed_out(None)),
     ("signin-error", |s| s.signed_out(Some("Timed out waiting for the browser. Try again.".into()))),
     ("signin-waiting", |s| {

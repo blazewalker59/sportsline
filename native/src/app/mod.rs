@@ -2,6 +2,8 @@
 //! server goes through (`State::apply`).
 
 pub mod act;
+pub mod commands;
+pub mod extras;
 mod scenes;
 pub mod sign_in;
 #[cfg(test)]
@@ -130,6 +132,8 @@ pub struct State {
     pub notice: Option<Notice>,
     /// The Play opened in the Game pane (its Reactions and Follows).
     pub play_open: Option<String>,
+    /// Sharp picks, the Record, odds windows, Alerts, display settings (app/extras.rs).
+    pub more: extras::More,
 
     pub signin_cancel: Option<Arc<AtomicBool>>,
     pub signin_url: Option<String>,
@@ -149,7 +153,7 @@ impl State {
             backend: Backend::None,
             conn: Conn::Connecting,
             tab: Tab::Timeline,
-            dark: None,
+            dark: extras::saved().dark,
             error: None,
             viewer: None,
             leagues: vec![],
@@ -176,6 +180,7 @@ impl State {
             players_search: rune::TextEdit::new(""),
             notice: None,
             play_open: None,
+            more: extras::More::new(),
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
@@ -232,6 +237,7 @@ impl State {
         self.players = None;
         self.notice = None;
         self.play_open = None;
+        self.more = extras::More::new();
     }
 
     pub fn start_demo(&mut self) {
@@ -278,6 +284,7 @@ impl State {
         match r {
             Response::Booted(Ok(b)) => {
                 self.viewer = Some(b.me.viewer.name.clone());
+                self.more.price_display = b.me.price_display;
                 self.account.follows = b.me.follows.clone();
                 self.account.read_at = b.me.read_at.clone();
                 self.account.leagues =
@@ -379,6 +386,7 @@ impl State {
             Tab::Predictions if matches!(self.preds, Load::Idle) => {
                 self.load_predictions();
                 self.load_trades();
+                self.load_sharp();
             }
             Tab::Fantasy if matches!(self.fantasy, Load::Idle) => self.load_fantasy(),
             _ => {}
@@ -428,6 +436,7 @@ impl State {
     /// Open a Prediction in the pane; the same one again closes it.
     pub fn select_prediction(&mut self, id: String) {
         self.pred_sel = if self.pred_sel.as_deref() == Some(&id) { None } else { Some(id) };
+        self.load_odds();
     }
 
     /// Open a league's Matchup in the pane (and its roster moves, for ESPN); again closes it.
@@ -578,6 +587,7 @@ pub fn build() -> App<State> {
 
 /// Run the app (the window, or headless tooling when its flags are given).
 pub fn run() {
+    extras::persist_prefs();
     let app = build();
     backend::install(app.handle());
     app.run();

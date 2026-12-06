@@ -84,6 +84,8 @@ pub enum Act {
     },
     /// Re-read `/me` (after a Follow whose answer was lost).
     Me,
+    /// Sharp picks, odds windows, Alert levels, the price display (app/extras.rs).
+    More(crate::app::extras::Ask, crate::app::extras::Before),
 }
 
 pub struct Boot {
@@ -141,6 +143,7 @@ pub enum Response {
         result: std::result::Result<FantasyMove, ActionError>,
     },
     Me(Result<Me>),
+    More(crate::app::extras::Answer),
 }
 
 fn act(client: &Client, a: Act) -> Response {
@@ -188,6 +191,7 @@ fn act(client: &Client, a: Act) -> Response {
             Response::MoveMade { league_id, move_id, result }
         }
         Act::Me => Response::Me(client.me()),
+        Act::More(ask, before) => Response::More(ask.run(client, before)),
     }
 }
 

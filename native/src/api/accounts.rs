@@ -35,6 +35,9 @@ pub struct Leg {
     pub game: Option<GameSummary>,
     pub player_name: Option<String>,
     pub progress: Option<Progress>,
+    /// Kalshi's event, for "Open in Kalshi".
+    #[serde(default)]
+    pub event_ticker: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -86,6 +89,20 @@ pub struct RecordEntry {
     pub status: String,
     pub result: Option<String>,
     pub pnl: Option<f64>,
+    // What the Record builds on (api/record.rs).
+    /// single | combo
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub made_at: String,
+    #[serde(default)]
+    pub settled_at: Option<String>,
+    #[serde(default)]
+    pub entry_chance: Option<f64>,
+    #[serde(default)]
+    pub legs: Vec<crate::api::record::RecordLeg>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

@@ -1,0 +1,41 @@
+{
+  "title": "alerts.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/AlertLevels",
+  "$defs": {
+    "AlertLevels": {
+      "type": "object",
+      "properties": {
+        "following": {
+          "type": "string",
+          "enum": [
+            "scores",
+            "finals",
+            "off"
+          ]
+        },
+        "predictions": {
+          "type": "string",
+          "enum": [
+            "key",
+            "scores",
+            "off"
+          ]
+        },
+        "fantasy": {
+          "type": "string",
+          "enum": [
+            "key",
+            "mine",
+            "off"
+          ]
+        }
+      },
+      "required": [
+        "following",
+        "predictions",
+        "fantasy"
+      ]
+    }
+  }
+}
