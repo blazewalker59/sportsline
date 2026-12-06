@@ -26,6 +26,10 @@ pub fn respond(req: Request) -> Option<Response> {
     Some(match req {
         Request::Boot => Response::Booted(boot()),
         Request::Older { .. } => return None,
+        Request::Day { query, day } => {
+            let result = past_day(&query, &day);
+            Response::Day { query, day, result }
+        }
         Request::Timeline(query) => {
             let r = page(&query);
             Response::Page(query, r)
@@ -282,6 +286,42 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
 
 pub const SPORTS_DAY: &str = "2026-12-05";
 
+/// A Sports Day in the demo: today's as it is; a past one the same Games, finished, with the
+/// Scope's scoring and notable plays from them, that many days back.
+fn past_day(query: &TimelineQuery, day: &str) -> std::result::Result<(TimelinePage, Vec<GameSummary>), Error> {
+    let parse = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| not_found("Sports Day"));
+    let back = (parse(SPORTS_DAY)? - parse(day)?).num_days();
+    if back == 0 {
+        return Ok((page(query)?, games())); // today, asked for by its date
+    }
+    if back < 0 {
+        return Err(not_found("Sports Day"));
+    }
+    let shift = |iso: &str| {
+        chrono::DateTime::parse_from_rfc3339(iso)
+            .map(|t| (t - chrono::Duration::days(back)).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+            .unwrap_or_else(|_| iso.to_string())
+    };
+    let games = games()
+        .into_iter()
+        .map(|mut g| {
+            g.sports_day = day.into();
+            g.status = "final".into();
+            g.situation = None;
+            g
+        })
+        .collect();
+    let mut page = page(query)?;
+    page.sports_day = day.into();
+    page.items.retain(|i| i.significance != Some(Significance::Routine) && i.status == ItemStatus::Active);
+    for i in &mut page.items {
+        i.sports_day = day.into();
+        i.occurred_at = shift(&i.occurred_at);
+        i.revised_at = None;
+    }
+    Ok((page, games))
+}
+
 fn team(abbr: &str, color: &str) -> TeamRef {
     TeamRef {
         id: format!("tm_{}", abbr.to_lowercase()),
@@ -297,14 +337,62 @@ fn team(abbr: &str, color: &str) -> TeamRef {
 type G = (&'static str, League, (&'static str, &'static str), (&'static str, &'static str), (f64, f64), &'static str, &'static str);
 
 const GAMES: [G; 8] = [
-    ("gm_nyy_bos", League::Mlb, ("NYY", "#0c2340"), ("BOS", "#bd3039"), (4.0, 5.0), "BOT 8", "1 out · runner on 2nd · 2-1 count"),
-    ("gm_lad_sf", League::Mlb, ("LAD", "#005a9c"), ("SF", "#fd5a1e"), (2.0, 1.0), "TOP 6", "0 out · bases empty"),
-    ("gm_bos_nyk", League::Nba, ("BOS", "#007a33"), ("NYK", "#f58426"), (101.0, 103.0), "Q4 2:31", "NYK ball"),
-    ("gm_lal_den", League::Nba, ("LAL", "#552583"), ("DEN", "#0e2240"), (78.0, 84.0), "Q3 5:12", "LAL ball"),
-    ("gm_kc_buf", League::Nfl, ("KC", "#e31837"), ("BUF", "#00338d"), (17.0, 20.0), "Q3 8:04", "KC 2nd & 7 at BUF 34"),
-    ("gm_phi_dal", League::Nfl, ("PHI", "#004c54"), ("DAL", "#041e42"), (14.0, 7.0), "Q2 1:10", "DAL 3rd & 2 at DAL 41"),
-    ("gm_col_vgk", League::Nhl, ("COL", "#6f263d"), ("VGK", "#b4975a"), (2.0, 2.0), "P2 11:40", "Even strength"),
-    ("gm_tor_mtl", League::Nhl, ("TOR", "#00205b"), ("MTL", "#af1e2d"), (3.0, 1.0), "P3 4:22", "TOR power play 1:12"),
+    (
+        "gm_nyy_bos",
+        League::Mlb,
+        ("NYY", "#0c2340"),
+        ("BOS", "#bd3039"),
+        (4.0, 5.0),
+        "BOT 8",
+        r#"{"league":"mlb","outs":1,"balls":2,"strikes":1,"onSecond":true,"batter":"Judge"}"#,
+    ),
+    (
+        "gm_lad_sf",
+        League::Mlb,
+        ("LAD", "#005a9c"),
+        ("SF", "#fd5a1e"),
+        (2.0, 1.0),
+        "TOP 6",
+        r#"{"league":"mlb","outs":0,"balls":0,"strikes":0}"#,
+    ),
+    ("gm_bos_nyk", League::Nba, ("BOS", "#007a33"), ("NYK", "#f58426"), (101.0, 103.0), "Q4 2:31", r#"{"league":"nba","onCourt":[]}"#),
+    ("gm_lal_den", League::Nba, ("LAL", "#552583"), ("DEN", "#0e2240"), (78.0, 84.0), "Q3 5:12", r#"{"league":"nba","onCourt":[]}"#),
+    (
+        "gm_kc_buf",
+        League::Nfl,
+        ("KC", "#e31837"),
+        ("BUF", "#00338d"),
+        (17.0, 20.0),
+        "Q3 8:04",
+        r#"{"league":"nfl","downDistance":"2nd & 7 at BUF 34","possession":"KC"}"#,
+    ),
+    (
+        "gm_phi_dal",
+        League::Nfl,
+        ("PHI", "#004c54"),
+        ("DAL", "#041e42"),
+        (14.0, 7.0),
+        "Q2 1:10",
+        r#"{"league":"nfl","downDistance":"3rd & 2 at DAL 41","possession":"DAL"}"#,
+    ),
+    (
+        "gm_col_vgk",
+        League::Nhl,
+        ("COL", "#6f263d"),
+        ("VGK", "#b4975a"),
+        (2.0, 2.0),
+        "P2 11:40",
+        r#"{"league":"nhl","strength":null,"intermission":false}"#,
+    ),
+    (
+        "gm_tor_mtl",
+        League::Nhl,
+        ("TOR", "#00205b"),
+        ("MTL", "#af1e2d"),
+        (3.0, 1.0),
+        "P3 4:22",
+        r#"{"league":"nhl","strength":"TOR power play","intermission":false}"#,
+    ),
 ];
 
 pub fn games() -> Vec<GameSummary> {
@@ -319,7 +407,7 @@ pub fn games() -> Vec<GameSummary> {
             away_team: team(a.0, a.1),
             home_team: team(h.0, h.1),
             score: Score { away: sa, home: sh },
-            situation: Some(Situation { segment_label: seg.into(), detail: json!({ "text": sit }) }),
+            situation: Some(Situation { segment_label: seg.into(), detail: serde_json::from_str(sit).ok() }),
         })
         .collect()
 }
@@ -372,11 +460,41 @@ fn item(
         status: if k == Overturned { ItemStatus::Overturned } else { ItemStatus::Active },
         revised_at: (k == Revised).then(|| iso_ago(0)),
         overturn_of: (k == Overturn).then(|| "mock-15".into()),
-        players: vec![],
-        headline: None,
+        players: named_in(desc),
+        // What the server's `headline` says for these (src/lib/timeline/headline.ts).
+        headline: if k == Overturn {
+            Some("Overturned".into())
+        } else {
+            (sig != Routine && !play_type.is_empty()).then(|| {
+                let t = play_type.replace('-', " ");
+                let mut c = t.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            })
+        },
         summary: None,
-        detail: Value::Null,
+        detail: None,
     }
+}
+
+/// The demo's Players, as the server names them on a Play.
+const PLAYERS: [(&str, &str, &str); 9] = [
+    ("Brunson", "pl_brunson", "Jalen Brunson"),
+    ("Mahomes", "pl_mahomes", "Patrick Mahomes"),
+    ("Kelce", "pl_kelce", "Travis Kelce"),
+    ("Hurts", "pl_hurts", "Jalen Hurts"),
+    ("Matthews", "pl_matthews", "Auston Matthews"),
+    ("Pacheco", "pl_pacheco", "Isiah Pacheco"),
+    ("Allen", "pl_allen", "Josh Allen"),
+    ("Lamb", "pl_lamb", "CeeDee Lamb"),
+    ("Ohtani", "pl_ohtani", "Shohei Ohtani"),
+];
+
+fn named_in(desc: &str) -> Vec<crate::api::Player> {
+    PLAYERS
+        .iter()
+        .filter(|(needle, _, _)| desc.contains(needle))
+        .map(|(_, id, name)| crate::api::Player { id: (*id).into(), name: (*name).into(), role: "actor".into() })
+        .collect()
 }
 
 pub fn items() -> Vec<TimelineItem> {
@@ -712,8 +830,11 @@ fn player(name: &str, slot: &str, team: &str, pts: f64, proj: f64) -> Value {
         _ => json!([]),
     };
     let injury = if name == "CeeDee Lamb" { json!("QUESTIONABLE") } else { Value::Null };
+    // Matched to our Players and Teams, as the server does (Stakes read these).
+    let player_id = format!("pl_{}", name.rsplit(' ').next().unwrap_or(name).to_lowercase());
     json!({ "espnId": 1, "name": name, "slot": slot, "slotId": 0, "positionId": null, "starter": slot != "BE",
-            "points": pts, "projected": proj, "proTeamId": null, "injury": injury, "breakdown": breakdown, "teamAbbrev": team })
+            "points": pts, "projected": proj, "proTeamId": null, "injury": injury, "breakdown": breakdown, "teamAbbrev": team,
+            "playerId": player_id, "teamId": format!("tm_{}", team.to_lowercase()) })
 }
 
 fn league_json() -> Value {

@@ -35,6 +35,11 @@ pub struct Leg {
     pub game: Option<GameSummary>,
     pub player_name: Option<String>,
     pub progress: Option<Progress>,
+    /// The Player the Leg is about (Stakes match plays naming them), if it's about one.
+    #[serde(default)]
+    pub player_id: Option<String>,
+    #[serde(default)]
+    pub team_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -153,6 +158,11 @@ pub struct LineupPlayer {
     pub injury: Option<String>,
     #[serde(default)]
     pub team_abbrev: Option<String>,
+    /// Our Player and Team ids, when matched (Stakes: whose Starter a play named).
+    #[serde(default)]
+    pub player_id: Option<String>,
+    #[serde(default)]
+    pub team_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

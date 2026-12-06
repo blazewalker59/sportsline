@@ -178,6 +178,8 @@ pub fn list_column_paged(key: &'static str, header: Option<El>, page: El) -> El 
             .items_center()
             .child(page)
             .scroll(ScrollSpec::default())
+            // Live items arriving above keep the reader's place (WS3).
+            .scroll_anchor()
             .on_scroll_tail_gap_if(600.0, |s: &mut State, far| {
                 if !far {
                     s.load_older();

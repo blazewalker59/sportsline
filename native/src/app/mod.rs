@@ -6,6 +6,8 @@ mod scenes;
 pub mod sign_in;
 #[cfg(test)]
 mod tests;
+/// The Timeline's view and commands (WS3).
+pub mod timeline;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -113,6 +115,8 @@ pub struct State {
     /// The Follows the Scope resolved to (what `/live` follows).
     pub follows: String,
     pub tl: Timeline,
+    /// How the Viewer looks at the Timeline (app/timeline.rs).
+    pub view: crate::timeline::View,
     pub selected: Option<String>,
     pub detail: Option<Detail>,
     pub loading_older: bool,
@@ -170,6 +174,7 @@ impl State {
             page_loading: false,
             follows: String::new(),
             tl: Timeline::default(),
+            view: timeline::fresh_view(),
             selected: None,
             detail: None,
             loading_older: false,
@@ -229,6 +234,7 @@ impl State {
         self.page_loading = false;
         self.follows.clear();
         self.tl = Timeline::default();
+        self.view = timeline::fresh_view();
         self.selected = None;
         self.detail = None;
         self.loading_older = false;
@@ -313,6 +319,7 @@ impl State {
                 self.tl.next_before = b.page.next_before;
                 self.tl.with_items(b.page.items);
                 self.tl.with_games(b.games);
+                self.booted_timeline(); // WS3
                 self.error = None;
                 if self.config.dev.selftest && !rune::is_headless() {
                     self.load_older();
@@ -334,8 +341,8 @@ impl State {
                 self.error = Some(e.user_message());
             }
             Response::Page(query, r) => {
-                if self.query.as_ref() != Some(&query) {
-                    return false; // an earlier Scope's page
+                if self.query.as_ref() != Some(&query) || !self.view.is_today() {
+                    return false; // an earlier Scope's page, or today's while a past day shows
                 }
                 self.page_loading = false;
                 match r {
@@ -351,16 +358,8 @@ impl State {
             }
             Response::Scopes(Ok(scopes)) => self.scopes = Some(scopes),
             Response::Scopes(Err(e)) => log::info("scopes", e.to_string()),
-            Response::Older(r) => {
-                self.loading_older = false;
-                match r {
-                    Ok(page) => {
-                        self.tl.next_before = page.next_before;
-                        self.tl.with_items(page.items);
-                    }
-                    Err(e) => self.error = Some(e.user_message()),
-                }
-            }
+            // WS3: older pages, past days, the open Game's socket (app/timeline.rs).
+            r @ (Response::Older(..) | Response::Day { .. } | Response::GameLive(..)) => return self.apply_timeline(r),
             Response::Game(id, r) => {
                 let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return false };
                 d.load = Load::from(r);
@@ -378,6 +377,7 @@ impl State {
             }
             Response::GapFilled(page, games) => {
                 self.refetches += 1;
+                self.roll_day(&page); // WS3: after a night asleep, today moves on
                 self.tl.with_items(page.items);
                 self.tl.with_games(games);
             }
@@ -394,20 +394,7 @@ impl State {
 
     /// `/live` events into the Timeline, and into the open Game Detail for its Game.
     pub fn apply_events(&mut self, events: Vec<TimelineEvent>) -> bool {
-        if let Some(Detail { id, load: Load::Ready(d) }) = &mut self.detail {
-            for ev in &events {
-                match ev {
-                    TimelineEvent::Upsert { item } if &item.game_id == id => match d.items.iter_mut().find(|i| i.id == item.id) {
-                        Some(slot) => *slot = (**item).clone(),
-                        None => d.items.push((**item).clone()),
-                    },
-                    TimelineEvent::Remove { id: gone, .. } => d.items.retain(|i| &i.id != gone),
-                    TimelineEvent::Game { game } if &game.id == id => d.game = (**game).clone(),
-                    _ => {}
-                }
-            }
-            d.items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
-        }
+        self.detail_events(&events);
         self.tl.apply(events)
     }
 
@@ -416,11 +403,16 @@ impl State {
     pub fn go(&mut self, tab: Tab) {
         self.tab = tab;
         match tab {
-            Tab::Predictions if matches!(self.preds, Load::Idle) => {
-                self.load_predictions();
-                self.load_trades();
+            // Predictions and Fantasy may have loaded at boot (the Timeline's Stakes read them).
+            Tab::Predictions => {
+                if matches!(self.preds, Load::Idle | Load::Failed(_)) {
+                    self.load_predictions();
+                }
+                if matches!(self.trades, Load::Idle) {
+                    self.load_trades();
+                }
             }
-            Tab::Fantasy if matches!(self.fantasy, Load::Idle) => self.load_fantasy(),
+            Tab::Fantasy if matches!(self.fantasy, Load::Idle | Load::Failed(_)) => self.load_fantasy(),
             _ => {}
         }
     }
@@ -442,6 +434,11 @@ impl State {
 
     /// Open a Game beside the Timeline; the same Game again closes it.
     pub fn select(&mut self, id: Option<String>) {
+        self.select_game(id);
+        self.follow_open_game(); // WS3: its own `/live?game=` socket
+    }
+
+    fn select_game(&mut self, id: Option<String>) {
         if id.is_some() && id == self.selected {
             self.selected = None;
             self.detail = None;
@@ -463,7 +460,8 @@ impl State {
         }
         self.loading_older = true;
         let Some(query) = self.query.clone() else { return };
-        self.request(Request::Older { query, before });
+        self.view.older_failed = false;
+        self.request(Request::Older { query, before, day: self.view.day.clone() });
     }
 
     /// Show another Scope: its first page, and `/live` follows it.
@@ -483,7 +481,7 @@ impl State {
         self.setup = None;
         self.loading_older = false;
         self.page_loading = true;
-        self.request(Request::Timeline(query));
+        self.request_page(query); // WS3: on the day shown
     }
 
     /// The League a `league:` Scope shows, if it is one.
@@ -522,13 +520,14 @@ impl State {
         if self.notice.take().is_some() {
             return true;
         }
-        self.close_pane()
+        self.close_pane() || self.timeline_escape()
     }
 
     /// Close the screen's pane (Close, or Esc). Whether there was one.
     pub fn close_pane(&mut self) -> bool {
         match self.tab {
             Tab::Timeline if self.detail.is_some() => self.select(None),
+            Tab::Timeline if self.view.catchup_open => self.view.catchup_open = false,
             Tab::Predictions if self.pred_sel.is_some() => self.pred_sel = None,
             Tab::Fantasy if self.players.is_some() => self.players = None,
             Tab::Fantasy if self.matchup_sel.is_some() => self.matchup_sel = None,
@@ -576,9 +575,9 @@ fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-/// Esc closes the open pane, as on the web.
-pub fn on_key(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
-    matches!(ev.key, rune::Key::Escape) && s.dismiss()
+/// Esc closes the open pane, as on the web; then the screen's keys (WS3: the Timeline's).
+pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    (matches!(ev.key, rune::Key::Escape) && s.dismiss()) || s.timeline_key(ev, tx)
 }
 
 /// Sign in with the env token, if there is one. Headless tooling (which runs its scene before
@@ -638,12 +637,14 @@ pub fn spec() -> AppSpec<State> {
 pub fn build() -> App<State> {
     App::new(spec())
         .titlebar(Titlebar::new(crate::ui::TITLEBAR_H))
+        .on_power(timeline::on_power)
         .menu_item(MenuItem::new("Sign Out", |s: &mut State, _| sign_in::sign_out(s)).id("sign-out"))
         .menu_item(MenuItem::new("Try the Demo", |s: &mut State, _| s.start_demo()).id("demo"))
 }
 
 /// Run the app (the window, or headless tooling when its flags are given).
 pub fn run() {
+    crate::prefs::enable(); // WS3: this Mac's Timeline preferences
     let app = build();
     backend::install(app.handle());
     app.run();

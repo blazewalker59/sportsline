@@ -1,1 +1,537 @@
-[{"id":"gm_a17075bd47944b8c9c07","league":"nhl","sportsDay":"2026-12-05","status":"final","startsAt":"2026-12-05T18:00:00Z","awayTeam":{"id":"tm_86589ee270b2423a9c15","abbreviation":"DET","logoUrl":"https://assets.nhle.com/logos/nhl/svg/DET_dark.svg","name":"Detroit Red Wings","colors":{"primary":"#e30526","secondary":"#ffffff"},"rank":null,"conference":null},"homeTeam":{"id":"tm_85ee1380e03642f88c8c","abbreviation":"BOS","logoUrl":"https://assets.nhle.com/logos/nhl/svg/BOS_dark.svg","name":"Boston Bruins","colors":{"primary":"#231f20","secondary":"#fdb71a"},"rank":null,"conference":null},"score":{"away":3,"home":6},"situation":null},{"id":"gm_597a105368ac453a9847","league":"nhl","sportsDay":"2026-12-05","status":"final","startsAt":"2026-12-05T18:00:00Z","awayTeam":{"id":"tm_2ea8d57fba63468b8b44","abbreviation":"FLA","logoUrl":"https://assets.nhle.com/logos/nhl/svg/FLA_dark.svg","name":"Florida Panthers","colors":{"primary":"#e51937","secondary":"#002d62"},"rank":null,"conference":null},"homeTeam":{"id":"tm_b8347662acc848a0b429","abbreviation":"MTL","logoUrl":"https://assets.nhle.com/logos/nhl/svg/MTL_dark.svg","name":"Montréal Canadiens","colors":{"primary":"#c41230","secondary":"#013a81"},"rank":null,"conference":null},"score":{"away":2,"home":4},"situation":null},{"id":"gm_b49f041f66634087bfb1","league":"nhl","sportsDay":"2026-12-05","status":"final","startsAt":"2026-12-05T19:00:00Z","awayTeam":{"id":"tm_7372c0be69c841059532","abbreviation":"CBJ","logoUrl":"https://assets.nhle.com/logos/nhl/svg/CBJ_dark.svg","name":"Columbus Blue Jackets","colors":{"primary":"#002d62","secondary":"#e31937"},"rank":null,"conference":null},"homeTeam":{"id":"tm_a4667b510fa0405189d4","abbreviation":"NSH","logoUrl":"https://assets.nhle.com/logos/nhl/svg/NSH_dark.svg","name":"Nashville Predators","colors":{"primary":"#fdba31","secondary":"#002d62"},"rank":null,"conference":null},"score":{"away":2,"home":1},"situation":null},{"id":"gm_d7915f4f2baa4e18ba49","league":"nhl","sportsDay":"2026-12-05","status":"final","startsAt":"2026-12-05T20:00:00Z","awayTeam":{"id":"tm_dee93b7a247e49cb8687","abbreviation":"NJD","logoUrl":"https://assets.nhle.com/logos/nhl/svg/NJD_dark.svg","name":"New Jersey Devils","colors":{"primary":"#e30b2b","secondary":"#000000"},"rank":null,"conference":null},"homeTeam":{"id":"tm_78eb879fa4644942bdfa","abbreviation":"PIT","logoUrl":"https://assets.nhle.com/logos/nhl/svg/PIT_dark.svg","name":"Pittsburgh Penguins","colors":{"primary":"#000000","secondary":"#fdb71a"},"rank":null,"conference":null},"score":{"away":7,"home":4},"situation":null},{"id":"gm_dfb8dd4eab914a2aba75","league":"nhl","sportsDay":"2026-12-05","status":"final","startsAt":"2026-12-05T20:30:00Z","awayTeam":{"id":"tm_80a5e62cb9a4469099b4","abbreviation":"WSH","logoUrl":"https://assets.nhle.com/logos/nhl/svg/WSH_dark.svg","name":"Washington Capitals","colors":{"primary":"#d71830","secondary":"#0b1f41"},"rank":null,"conference":null},"homeTeam":{"id":"tm_da7aa0dad27245cba5ef","abbreviation":"CGY","logoUrl":"https://assets.nhle.com/logos/nhl/svg/CGY_dark.svg","name":"Calgary Flames","colors":{"primary":"#dd1a32","secondary":"#000000"},"rank":null,"conference":null},"score":{"away":10,"home":3},"situation":null},{"id":"gm_521a55a82e344c5ea814","league":"nhl","sportsDay":"2026-12-05","status":"live","startsAt":"2026-12-06T00:00:00Z","awayTeam":{"id":"tm_0270e4aed26f44ecb283","abbreviation":"TBL","logoUrl":"https://assets.nhle.com/logos/nhl/svg/TBL_dark.svg","name":"Tampa Bay Lightning","colors":{"primary":"#003e7e","secondary":"#ffffff"},"rank":null,"conference":null},"homeTeam":{"id":"tm_4ff15b0a8b484d2d84a6","abbreviation":"OTT","logoUrl":"https://assets.nhle.com/logos/nhl/svg/OTT_dark.svg","name":"Ottawa Senators","colors":{"primary":"#dd1a32","secondary":"#b79257"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":{"segmentLabel":"1st 17:44","detail":{"strength":"5 on 5","intermission":false}}},{"id":"gm_e2b6a327a25e4f779c18","league":"nhl","sportsDay":"2026-12-05","status":"live","startsAt":"2026-12-06T00:00:00Z","awayTeam":{"id":"tm_e24bfa293788404984af","abbreviation":"COL","logoUrl":"https://assets.nhle.com/logos/nhl/svg/COL_dark.svg","name":"Colorado Avalanche","colors":{"primary":"#860038","secondary":"#005ea3"},"rank":null,"conference":null},"homeTeam":{"id":"tm_75437ca9be7c42c2be6c","abbreviation":"NYR","logoUrl":"https://assets.nhle.com/logos/nhl/svg/NYR_dark.svg","name":"New York Rangers","colors":{"primary":"#0056ae","secondary":"#e51937"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":{"segmentLabel":"1st 11:53","detail":{"strength":"NYR power play (5 on 4)","intermission":false}}},{"id":"gm_1e7c77ebf879447d9581","league":"nhl","sportsDay":"2026-12-05","status":"live","startsAt":"2026-12-06T00:00:00Z","awayTeam":{"id":"tm_b52053117e83499faa6f","abbreviation":"TOR","logoUrl":"https://assets.nhle.com/logos/nhl/svg/TOR_dark.svg","name":"Toronto Maple Leafs","colors":{"primary":"#003e7e","secondary":"#ffffff"},"rank":null,"conference":null},"homeTeam":{"id":"tm_25be7ffd68cc40d1ac9e","abbreviation":"CAR","logoUrl":"https://assets.nhle.com/logos/nhl/svg/CAR_dark.svg","name":"Carolina Hurricanes","colors":{"primary":"#e30426","secondary":"#000000"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":{"segmentLabel":"1st 17:30","detail":{"strength":"5 on 5","intermission":false}}},{"id":"gm_838a3a56de6f40fc9d42","league":"nhl","sportsDay":"2026-12-05","status":"live","startsAt":"2026-12-06T00:00:00Z","awayTeam":{"id":"tm_2db6c018a6024e24a0b9","abbreviation":"WPG","logoUrl":"https://assets.nhle.com/logos/nhl/svg/WPG_dark.svg","name":"Winnipeg Jets","colors":{"primary":"#002d62","secondary":"#c41230"},"rank":null,"conference":null},"homeTeam":{"id":"tm_8035ddae09704c9cbc68","abbreviation":"VGK","logoUrl":"https://assets.nhle.com/logos/nhl/svg/VGK_dark.svg","name":"Vegas Golden Knights","colors":{"primary":"#344043","secondary":"#b4975a"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":{"segmentLabel":"1st 17:59","detail":{"strength":"5 on 5","intermission":false}}},{"id":"gm_488dec81ae764a428899","league":"nba","sportsDay":"2026-12-05","status":"scheduled","startsAt":"2026-12-06T00:30Z","awayTeam":{"id":"tm_0de1c1955f9f43e58c0d","abbreviation":"BOS","logoUrl":"https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/bos.png&w=80&h=80","name":"Boston Celtics","colors":{"primary":"#008348","secondary":"#ffffff"},"rank":null,"conference":null},"homeTeam":{"id":"tm_31882f8c30034cb0b56b","abbreviation":"DET","logoUrl":"https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/det.png&w=80&h=80","name":"Detroit Pistons","colors":{"primary":"#1d428a","secondary":"#c8102e"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":null},{"id":"gm_0ab96a7616d640738943","league":"nhl","sportsDay":"2026-12-05","status":"scheduled","startsAt":"2026-12-06T01:00:00Z","awayTeam":{"id":"tm_6af59219532c465486bd","abbreviation":"PHI","logoUrl":"https://assets.nhle.com/logos/nhl/svg/PHI_dark.svg","name":"Philadelphia Flyers","colors":{"primary":"#fe5823","secondary":"#000000"},"rank":null,"conference":null},"homeTeam":{"id":"tm_40276089a78f41d5a1c4","abbreviation":"MIN","logoUrl":"https://assets.nhle.com/logos/nhl/svg/MIN_dark.svg","name":"Minnesota Wild","colors":{"primary":"#124734","secondary":"#ae122a"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":null},{"id":"gm_cbb1e47a67094a3495c5","league":"nhl","sportsDay":"2026-12-05","status":"scheduled","startsAt":"2026-12-06T03:00:00Z","awayTeam":{"id":"tm_c1b2f0ab9b5d4a75a0d8","abbreviation":"UTA","logoUrl":"https://assets.nhle.com/logos/nhl/svg/UTA_dark.svg","name":"Utah Mammoth","colors":{"primary":"#000000","secondary":"#7ab2e1"},"rank":null,"conference":null},"homeTeam":{"id":"tm_4e993bc9baf04ccab7bf","abbreviation":"LAK","logoUrl":"https://assets.nhle.com/logos/nhl/svg/LAK_dark.svg","name":"Los Angeles Kings","colors":{"primary":"#121212","secondary":"#a2aaad"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":null},{"id":"gm_f5511cd36c744eb5b3d2","league":"nhl","sportsDay":"2026-12-05","status":"scheduled","startsAt":"2026-12-06T03:00:00Z","awayTeam":{"id":"tm_e460e89a9b1941d2bfa4","abbreviation":"DAL","logoUrl":"https://assets.nhle.com/logos/nhl/svg/DAL_dark.svg","name":"Dallas Stars","colors":{"primary":"#20864c","secondary":"#000000"},"rank":null,"conference":null},"homeTeam":{"id":"tm_fe079e56853242e79728","abbreviation":"VAN","logoUrl":"https://assets.nhle.com/logos/nhl/svg/VAN_dark.svg","name":"Vancouver Canucks","colors":{"primary":"#003e7e","secondary":"#008752"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":null},{"id":"gm_f65ab5382cb84fa6b80e","league":"nba","sportsDay":"2026-12-05","status":"scheduled","startsAt":"2026-12-06T03:00Z","awayTeam":{"id":"tm_a039f14fa5b744bda3f8","abbreviation":"MEM","logoUrl":"https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/mem.png&w=80&h=80","name":"Memphis Grizzlies","colors":{"primary":"#5d76a9","secondary":"#12173f"},"rank":null,"conference":null},"homeTeam":{"id":"tm_7973d8cfa8644c0e9d6d","abbreviation":"POR","logoUrl":"https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/por.png&w=80&h=80","name":"Portland Trail Blazers","colors":{"primary":"#e03a3e","secondary":"#000000"},"rank":null,"conference":null},"score":{"away":0,"home":0},"situation":null}]
+[
+  {
+    "id": "gm_a17075bd47944b8c9c07",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-05T18:00:00Z",
+    "awayTeam": {
+      "id": "tm_86589ee270b2423a9c15",
+      "abbreviation": "DET",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/DET_dark.svg",
+      "name": "Detroit Red Wings",
+      "colors": {
+        "primary": "#e30526",
+        "secondary": "#ffffff"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_85ee1380e03642f88c8c",
+      "abbreviation": "BOS",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/BOS_dark.svg",
+      "name": "Boston Bruins",
+      "colors": {
+        "primary": "#231f20",
+        "secondary": "#fdb71a"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 3,
+      "home": 6
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_597a105368ac453a9847",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-05T18:00:00Z",
+    "awayTeam": {
+      "id": "tm_2ea8d57fba63468b8b44",
+      "abbreviation": "FLA",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/FLA_dark.svg",
+      "name": "Florida Panthers",
+      "colors": {
+        "primary": "#e51937",
+        "secondary": "#002d62"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_b8347662acc848a0b429",
+      "abbreviation": "MTL",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/MTL_dark.svg",
+      "name": "Montr\u00e9al Canadiens",
+      "colors": {
+        "primary": "#c41230",
+        "secondary": "#013a81"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 2,
+      "home": 4
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_b49f041f66634087bfb1",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-05T19:00:00Z",
+    "awayTeam": {
+      "id": "tm_7372c0be69c841059532",
+      "abbreviation": "CBJ",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/CBJ_dark.svg",
+      "name": "Columbus Blue Jackets",
+      "colors": {
+        "primary": "#002d62",
+        "secondary": "#e31937"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_a4667b510fa0405189d4",
+      "abbreviation": "NSH",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/NSH_dark.svg",
+      "name": "Nashville Predators",
+      "colors": {
+        "primary": "#fdba31",
+        "secondary": "#002d62"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 2,
+      "home": 1
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_d7915f4f2baa4e18ba49",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-05T20:00:00Z",
+    "awayTeam": {
+      "id": "tm_dee93b7a247e49cb8687",
+      "abbreviation": "NJD",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/NJD_dark.svg",
+      "name": "New Jersey Devils",
+      "colors": {
+        "primary": "#e30b2b",
+        "secondary": "#000000"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_78eb879fa4644942bdfa",
+      "abbreviation": "PIT",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/PIT_dark.svg",
+      "name": "Pittsburgh Penguins",
+      "colors": {
+        "primary": "#000000",
+        "secondary": "#fdb71a"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 7,
+      "home": 4
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_dfb8dd4eab914a2aba75",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-05T20:30:00Z",
+    "awayTeam": {
+      "id": "tm_80a5e62cb9a4469099b4",
+      "abbreviation": "WSH",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/WSH_dark.svg",
+      "name": "Washington Capitals",
+      "colors": {
+        "primary": "#d71830",
+        "secondary": "#0b1f41"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_da7aa0dad27245cba5ef",
+      "abbreviation": "CGY",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/CGY_dark.svg",
+      "name": "Calgary Flames",
+      "colors": {
+        "primary": "#dd1a32",
+        "secondary": "#000000"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 10,
+      "home": 3
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_521a55a82e344c5ea814",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-06T00:00:00Z",
+    "awayTeam": {
+      "id": "tm_0270e4aed26f44ecb283",
+      "abbreviation": "TBL",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/TBL_dark.svg",
+      "name": "Tampa Bay Lightning",
+      "colors": {
+        "primary": "#003e7e",
+        "secondary": "#ffffff"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_4ff15b0a8b484d2d84a6",
+      "abbreviation": "OTT",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/OTT_dark.svg",
+      "name": "Ottawa Senators",
+      "colors": {
+        "primary": "#dd1a32",
+        "secondary": "#b79257"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 0,
+      "home": 4
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_e2b6a327a25e4f779c18",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-06T00:00:00Z",
+    "awayTeam": {
+      "id": "tm_e24bfa293788404984af",
+      "abbreviation": "COL",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/COL_dark.svg",
+      "name": "Colorado Avalanche",
+      "colors": {
+        "primary": "#860038",
+        "secondary": "#005ea3"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_75437ca9be7c42c2be6c",
+      "abbreviation": "NYR",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/NYR_dark.svg",
+      "name": "New York Rangers",
+      "colors": {
+        "primary": "#0056ae",
+        "secondary": "#e51937"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 4,
+      "home": 3
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_1e7c77ebf879447d9581",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "live",
+    "startsAt": "2026-12-06T00:00:00Z",
+    "awayTeam": {
+      "id": "tm_b52053117e83499faa6f",
+      "abbreviation": "TOR",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/TOR_dark.svg",
+      "name": "Toronto Maple Leafs",
+      "colors": {
+        "primary": "#003e7e",
+        "secondary": "#ffffff"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_25be7ffd68cc40d1ac9e",
+      "abbreviation": "CAR",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/CAR_dark.svg",
+      "name": "Carolina Hurricanes",
+      "colors": {
+        "primary": "#e30426",
+        "secondary": "#000000"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 3,
+      "home": 3
+    },
+    "situation": {
+      "segmentLabel": "3rd 00:16",
+      "detail": {
+        "strength": "5 on 5",
+        "intermission": false,
+        "league": "nhl"
+      }
+    }
+  },
+  {
+    "id": "gm_838a3a56de6f40fc9d42",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "final",
+    "startsAt": "2026-12-06T00:00:00Z",
+    "awayTeam": {
+      "id": "tm_2db6c018a6024e24a0b9",
+      "abbreviation": "WPG",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/WPG_dark.svg",
+      "name": "Winnipeg Jets",
+      "colors": {
+        "primary": "#002d62",
+        "secondary": "#c41230"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_8035ddae09704c9cbc68",
+      "abbreviation": "VGK",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/VGK_dark.svg",
+      "name": "Vegas Golden Knights",
+      "colors": {
+        "primary": "#344043",
+        "secondary": "#b4975a"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 2,
+      "home": 3
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_488dec81ae764a428899",
+    "league": "nba",
+    "sportsDay": "2026-12-05",
+    "status": "live",
+    "startsAt": "2026-12-06T00:30Z",
+    "awayTeam": {
+      "id": "tm_0de1c1955f9f43e58c0d",
+      "abbreviation": "BOS",
+      "logoUrl": "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/bos.png&w=80&h=80",
+      "name": "Boston Celtics",
+      "colors": {
+        "primary": "#008348",
+        "secondary": "#ffffff"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_31882f8c30034cb0b56b",
+      "abbreviation": "DET",
+      "logoUrl": "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/det.png&w=80&h=80",
+      "name": "Detroit Pistons",
+      "colors": {
+        "primary": "#1d428a",
+        "secondary": "#c8102e"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 106,
+      "home": 95
+    },
+    "situation": {
+      "segmentLabel": "Q4 4:54",
+      "detail": {
+        "onCourt": [
+          "pl_29db3e2b01c04e9fbedf",
+          "pl_8e1238b3b9a74b3194b8",
+          "pl_2269c58e396f4b58822f",
+          "pl_8c5b1b3c152247c18567",
+          "pl_e4f5b671a4de48f8acb9",
+          "pl_7f72a18290f8488799c7",
+          "pl_33c2da17a1214b59b743",
+          "pl_f9b0c895f1dc42efa41c",
+          "pl_16b317d9501244e0a1e4",
+          "pl_2e3d89978d3a44d7871a"
+        ],
+        "league": "nba"
+      }
+    }
+  },
+  {
+    "id": "gm_0ab96a7616d640738943",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "live",
+    "startsAt": "2026-12-06T01:00:00Z",
+    "awayTeam": {
+      "id": "tm_6af59219532c465486bd",
+      "abbreviation": "PHI",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/PHI_dark.svg",
+      "name": "Philadelphia Flyers",
+      "colors": {
+        "primary": "#fe5823",
+        "secondary": "#000000"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_40276089a78f41d5a1c4",
+      "abbreviation": "MIN",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/MIN_dark.svg",
+      "name": "Minnesota Wild",
+      "colors": {
+        "primary": "#124734",
+        "secondary": "#ae122a"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 1,
+      "home": 1
+    },
+    "situation": {
+      "segmentLabel": "End of 2nd",
+      "detail": {
+        "strength": "5 on 5",
+        "intermission": true,
+        "league": "nhl"
+      }
+    }
+  },
+  {
+    "id": "gm_cbb1e47a67094a3495c5",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "scheduled",
+    "startsAt": "2026-12-06T03:00:00Z",
+    "awayTeam": {
+      "id": "tm_c1b2f0ab9b5d4a75a0d8",
+      "abbreviation": "UTA",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/UTA_dark.svg",
+      "name": "Utah Mammoth",
+      "colors": {
+        "primary": "#000000",
+        "secondary": "#7ab2e1"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_4e993bc9baf04ccab7bf",
+      "abbreviation": "LAK",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/LAK_dark.svg",
+      "name": "Los Angeles Kings",
+      "colors": {
+        "primary": "#121212",
+        "secondary": "#a2aaad"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 0,
+      "home": 0
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_f5511cd36c744eb5b3d2",
+    "league": "nhl",
+    "sportsDay": "2026-12-05",
+    "status": "scheduled",
+    "startsAt": "2026-12-06T03:00:00Z",
+    "awayTeam": {
+      "id": "tm_e460e89a9b1941d2bfa4",
+      "abbreviation": "DAL",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/DAL_dark.svg",
+      "name": "Dallas Stars",
+      "colors": {
+        "primary": "#20864c",
+        "secondary": "#000000"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_fe079e56853242e79728",
+      "abbreviation": "VAN",
+      "logoUrl": "https://assets.nhle.com/logos/nhl/svg/VAN_dark.svg",
+      "name": "Vancouver Canucks",
+      "colors": {
+        "primary": "#003e7e",
+        "secondary": "#008752"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 0,
+      "home": 0
+    },
+    "situation": null
+  },
+  {
+    "id": "gm_f65ab5382cb84fa6b80e",
+    "league": "nba",
+    "sportsDay": "2026-12-05",
+    "status": "scheduled",
+    "startsAt": "2026-12-06T03:00Z",
+    "awayTeam": {
+      "id": "tm_a039f14fa5b744bda3f8",
+      "abbreviation": "MEM",
+      "logoUrl": "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/mem.png&w=80&h=80",
+      "name": "Memphis Grizzlies",
+      "colors": {
+        "primary": "#5d76a9",
+        "secondary": "#12173f"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "homeTeam": {
+      "id": "tm_7973d8cfa8644c0e9d6d",
+      "abbreviation": "POR",
+      "logoUrl": "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500-dark/por.png&w=80&h=80",
+      "name": "Portland Trail Blazers",
+      "colors": {
+        "primary": "#e03a3e",
+        "secondary": "#000000"
+      },
+      "rank": null,
+      "conference": null
+    },
+    "score": {
+      "away": 0,
+      "home": 0
+    },
+    "situation": null
+  }
+]

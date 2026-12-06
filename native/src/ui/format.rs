@@ -20,13 +20,6 @@ pub fn league_color(l: League) -> Color {
     }
 }
 
-/// `missed-shot` → `Missed shot`
-pub fn humanize(s: &str) -> String {
-    let t = s.replace(['-', '_'], " ");
-    let mut c = t.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}
-
 /// How long ago, compactly: now, 4m, 2h, 3d.
 pub fn ago(iso: &str) -> String {
     let Ok(t) = DateTime::parse_from_rfc3339(iso) else { return String::new() };
@@ -59,17 +52,7 @@ pub fn game_status(g: &GameSummary) -> String {
 pub fn situation_text(g: &GameSummary) -> String {
     let Some(sit) = &g.situation else { return game_status(g) };
     let mut parts = vec![sit.segment_label.clone()];
-    if let Some(o) = sit.detail.as_object() {
-        for (k, v) in o {
-            match v {
-                serde_json::Value::String(s) if k == "text" => parts.push(s.clone()),
-                serde_json::Value::String(s) => parts.push(format!("{k} {s}")),
-                serde_json::Value::Number(n) => parts.push(format!("{k} {n}")),
-                serde_json::Value::Bool(true) => parts.push(k.clone()),
-                _ => {}
-            }
-        }
-    }
+    parts.extend(sit.detail.iter().flat_map(|d| d.parts()));
     parts.join(" · ")
 }
 
@@ -116,6 +99,5 @@ mod tests {
         assert_eq!(num(3.0), "3");
         assert_eq!(num(87.4), "87.4");
         assert_eq!(pct(0.535), "54%");
-        assert_eq!(humanize("missed-shot"), "Missed shot");
     }
 }
