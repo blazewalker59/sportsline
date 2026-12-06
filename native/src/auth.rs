@@ -64,10 +64,21 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The page that starts the flow on the server.
-pub fn connect_url(base: &str, port: u16, state: &str) -> String {
+/// The page that starts the flow on the server (docs/api-v1.md, "Native sign-in"); `name` labels
+/// the device token on the web's Agents page.
+pub fn connect_url(base: &str, port: u16, state: &str, name: &str) -> String {
     let redirect = format!("http://127.0.0.1:{port}/callback");
-    format!("{}/native/connect?redirect={}&state={}", base.trim_end_matches('/'), encode(&redirect), encode(state))
+    format!("{}/native/connect?redirect={}&state={}&name={}", base.trim_end_matches('/'), encode(&redirect), encode(state), encode(name))
+}
+
+/// The Mac's name as Sharing settings shows it ("Blaze's MacBook Pro"), else the host name.
+pub fn device_name() -> String {
+    let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    run("scutil", &["--get", "ComputerName"]).or_else(|| run("hostname", &[])).unwrap_or_else(|| "Mac".into())
 }
 
 /// A started sign-in: the listener is bound before the browser opens.
@@ -125,9 +136,10 @@ pub fn wait(p: Pending) -> Result<String, String> {
             respond(stream, "400 Bad Request", "This sign-in link doesn't match the app's request. Start again from the app.");
             continue;
         }
+        // The server sends `error=access_denied` for a cancelled or failed Google sign-in.
         if let Some(err) = query_param(query, "error") {
-            respond(stream, "200 OK", "Sign-in was cancelled. You can close this tab.");
-            return Err(format!("server said: {err}"));
+            respond(stream, "200 OK", "Sign-in didn’t finish — you can close this tab and try again from the app.");
+            return Err(if err == "access_denied" { "sign-in was cancelled or Google said no".into() } else { format!("the server said {err}") });
         }
         match query_param(query, "token").filter(|t| t.starts_with("sl_")) {
             Some(token) => {
@@ -146,8 +158,8 @@ mod tests {
     #[test]
     fn connect_url_encodes_the_redirect() {
         assert_eq!(
-            connect_url("http://localhost:3000/", 5123, "abc"),
-            "http://localhost:3000/native/connect?redirect=http%3A%2F%2F127.0.0.1%3A5123%2Fcallback&state=abc"
+            connect_url("http://localhost:3000/", 5123, "abcdefgh", "Blaze's Mac"),
+            "http://localhost:3000/native/connect?redirect=http%3A%2F%2F127.0.0.1%3A5123%2Fcallback&state=abcdefgh&name=Blaze%27s%20Mac"
         );
     }
 
@@ -167,6 +179,16 @@ mod tests {
         assert!(get("/callback?token=sl_x&state=wrong".into()).starts_with("HTTP/1.1 400"));
         assert!(get(format!("/callback?token=sl_abc%2D1&state={state}")).starts_with("HTTP/1.1 200"));
         assert_eq!(t.join().unwrap().unwrap(), "sl_abc-1");
+    }
+
+    #[test]
+    fn access_denied_ends_the_attempt() {
+        let p = begin().unwrap();
+        let (port, state) = (p.port, p.state.clone());
+        let t = std::thread::spawn(move || wait(p));
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "GET /callback?error=access_denied&state={state} HTTP/1.1\r\n\r\n").unwrap();
+        assert!(t.join().unwrap().unwrap_err().contains("cancelled"));
     }
 
     #[test]

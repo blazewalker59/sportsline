@@ -1,0 +1,271 @@
+//! Predictions (Kalshi) and Fantasy (ESPN, Sleeper), read-only: `/api/v1/predictions`,
+//! `/predictions/record`, `/fantasy`, `/fantasy/{leagueId}`. Hand-written against
+//! api/schema/{predictions,prediction-record,fantasy,fantasy-league}.response.json; only the
+//! fields the screens use are typed, the rest ignored.
+
+use serde::Deserialize;
+
+use crate::api::{Client, Error, GameSummary};
+
+// ---------------------------------------------------------------- Predictions
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KalshiConnection {
+    pub status: String,
+    pub last_error: Option<String>,
+    pub synced_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Progress { pub current: f64, pub target: f64, pub label: String }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leg {
+    pub title: String,
+    pub side: String,
+    pub chance: Option<f64>,
+    /// pending | won | lost
+    pub status: String,
+    pub game: Option<GameSummary>,
+    pub player_name: Option<String>,
+    pub progress: Option<Progress>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Point { pub at: String, pub chance: f64 }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prediction {
+    pub id: String,
+    /// single | combo
+    pub kind: String,
+    pub side: String,
+    pub title: String,
+    /// What it pays if it hits, in dollars (one dollar a contract).
+    pub contracts: f64,
+    pub cost: f64,
+    /// open | settled | closed
+    pub status: String,
+    /// won | lost | void
+    pub result: Option<String>,
+    pub pnl: Option<f64>,
+    pub opened_at: String,
+    pub chance: Option<f64>,
+    pub entry_chance: Option<f64>,
+    /// What cashing out now would get, in dollars.
+    pub value: Option<f64>,
+    pub history: Vec<Point>,
+    pub legs: Vec<Leg>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Predictions {
+    pub linked: bool,
+    pub connection: Option<KalshiConnection>,
+    pub predictions: Vec<Prediction>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordEntry {
+    pub id: String,
+    pub cost: f64,
+    pub status: String,
+    pub result: Option<String>,
+    pub pnl: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PredictionRecord { pub linked: bool, pub record: Vec<RecordEntry> }
+
+/// The Record's headline: settled wins and losses, and net profit.
+pub struct RecordSummary { pub won: usize, pub lost: usize, pub pnl: f64, pub staked: f64 }
+
+impl PredictionRecord {
+    pub fn summary(&self) -> RecordSummary {
+        let settled = self.record.iter().filter(|r| r.status == "settled");
+        let mut s = RecordSummary { won: 0, lost: 0, pnl: 0.0, staked: 0.0 };
+        for r in settled {
+            match r.result.as_deref() { Some("won") => s.won += 1, Some("lost") => s.lost += 1, _ => {} }
+            s.pnl += r.pnl.unwrap_or(0.0);
+            s.staked += r.cost;
+        }
+        s
+    }
+}
+
+// ---------------------------------------------------------------- Fantasy
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EspnConnection { pub status: String, pub last_error: Option<String> }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SleeperConnection { pub username: String, pub status: String, pub last_error: Option<String> }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineupPlayer {
+    pub name: String,
+    pub slot: String,
+    pub starter: bool,
+    pub points: Option<f64>,
+    pub projected: Option<f64>,
+    pub injury: Option<String>,
+    #[serde(default)]
+    pub team_abbrev: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct MatchupSide {
+    pub name: String,
+    pub abbrev: String,
+    pub record: Option<String>,
+    pub score: f64,
+    pub projected: Option<f64>,
+    pub lineup: Vec<LineupPlayer>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryResult { pub label: String, pub mine: String, pub opponent: String, pub leader: Option<String> }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Matchup {
+    pub sport: String,
+    pub scoring_type: String,
+    pub matchup_period: f64,
+    pub mine: MatchupSide,
+    pub opponent: Option<MatchupSide>,
+    #[serde(default)]
+    pub categories: Option<Vec<CategoryResult>>,
+    #[serde(default)]
+    pub as_of: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FantasyLeague {
+    pub id: String,
+    pub sport: String,
+    /// espn | sleeper
+    pub provider: String,
+    pub name: String,
+    pub team_name: Option<String>,
+    pub enabled: bool,
+    pub last_error: Option<String>,
+    pub matchup: Option<Matchup>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Fantasy {
+    pub linked: bool,
+    pub espn: Option<EspnConnection>,
+    pub sleeper: Option<SleeperConnection>,
+    pub leagues: Vec<FantasyLeague>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StandingRow {
+    pub name: String,
+    pub rank: f64,
+    pub wins: f64,
+    pub losses: f64,
+    pub ties: f64,
+    pub points_for: Option<f64>,
+    pub streak: Option<String>,
+    pub mine: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Standings { pub rows: Vec<StandingRow>, pub playoff_teams: Option<f64> }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaderPlayer {
+    pub name: String,
+    pub points: f64,
+    pub fantasy_team: String,
+    pub mine: bool,
+    #[serde(default)]
+    pub team_abbrev: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoringLeaders { pub scoring_period: f64, pub players: Vec<LeaderPlayer> }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FantasyLeaguePage {
+    pub league: FantasyLeague,
+    pub standings: Option<Standings>,
+    pub leaders: Option<ScoringLeaders>,
+}
+
+impl Client {
+    pub fn predictions(&self) -> Result<Predictions, Error> { self.get("/api/v1/predictions", &[]) }
+    pub fn prediction_record(&self) -> Result<PredictionRecord, Error> { self.get("/api/v1/predictions/record", &[]) }
+    pub fn fantasy(&self) -> Result<Fantasy, Error> { self.get("/api/v1/fantasy", &[]) }
+    pub fn fantasy_league(&self, id: &str) -> Result<FantasyLeaguePage, Error> {
+        self.get(&format!("/api/v1/fantasy/{id}"), &[])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorded_unlinked_answers_deserialize() {
+        // Recorded from the local dev server for a Viewer with nothing linked.
+        let p: Predictions = serde_json::from_str(r#"{"linked":false,"connection":null,"predictions":[]}"#).unwrap();
+        assert!(!p.linked);
+        let r: PredictionRecord = serde_json::from_str(r#"{"linked":false,"record":[]}"#).unwrap();
+        assert_eq!(r.summary().won, 0);
+        let f: Fantasy = serde_json::from_str(r#"{"linked":false,"espn":null,"sleeper":null,"leagues":[]}"#).unwrap();
+        assert!(f.leagues.is_empty());
+    }
+
+    #[test]
+    fn mock_linked_answers_deserialize() {
+        let (p, r) = crate::mock::predictions();
+        assert!(p.linked && p.predictions.len() >= 3);
+        assert!(r.summary().won > 0);
+        let f = crate::mock::fantasy();
+        assert!(f.linked && !f.leagues.is_empty());
+        let page = crate::mock::fantasy_league(&f.leagues[0].id).unwrap();
+        assert!(page.standings.is_some() && page.leaders.is_some());
+    }
+
+    /// The fields we read are ones the schema has, under the same names.
+    #[test]
+    fn typed_fields_exist_in_the_schema() {
+        let read = |n: &str| -> serde_json::Value {
+            let p = format!("{}/../api/schema/{n}.json", env!("CARGO_MANIFEST_DIR"));
+            serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+        };
+        let has = |s: &serde_json::Value, def: &str, fields: &[&str]| {
+            for f in fields { assert!(s["$defs"][def]["properties"].get(*f).is_some(), "{def}.{f}"); }
+        };
+        let s = read("predictions.response");
+        has(&s, "Prediction", &["id", "kind", "side", "title", "contracts", "cost", "status", "result", "pnl", "openedAt", "chance", "entryChance", "value", "history", "legs"]);
+        has(&s, "Leg", &["title", "side", "chance", "status", "game", "playerName", "progress"]);
+        has(&s, "KalshiConnection", &["status", "lastError", "syncedAt"]);
+        let s = read("fantasy-league.response");
+        has(&s, "FantasyLeague", &["id", "sport", "provider", "name", "teamName", "enabled", "lastError", "matchup"]);
+        has(&s, "Matchup", &["sport", "scoringType", "matchupPeriod", "mine", "opponent", "categories", "asOf"]);
+        has(&s, "MatchupSide", &["name", "abbrev", "record", "score", "projected", "lineup"]);
+        has(&s, "LineupPlayer", &["name", "slot", "starter", "points", "projected", "injury", "teamAbbrev"]);
+        has(&s, "LeaderPlayer", &["name", "points", "fantasyTeam", "mine", "teamAbbrev"]);
+        has(&s, "ScoringLeaders", &["scoringPeriod", "players"]);
+        let rows = &s["$defs"]["Standings"]["properties"]["rows"]["items"]["properties"];
+        for f in ["name", "rank", "wins", "losses", "ties", "pointsFor", "streak", "mine"] { assert!(rows.get(f).is_some(), "rows.{f}"); }
+    }
+}

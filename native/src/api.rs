@@ -256,7 +256,7 @@ impl Client {
 
     pub fn token(&self) -> &str { &self.token }
 
-    fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, Error> {
+    pub(crate) fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, Error> {
         let mut req = self.agent.get(&format!("{}{path}", self.base))
             .set("Authorization", &format!("Bearer {}", self.token));
         for (k, v) in query { req = req.query(k, v); }

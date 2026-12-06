@@ -129,3 +129,112 @@ pub fn detail(game_id: &str, items: &[&TimelineItem]) -> Option<GameDetail> {
     items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
     Some(GameDetail { game, box_score: None, items })
 }
+
+// ---------------------------------------------------------------- Predictions and Fantasy (mock)
+
+use crate::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
+
+fn game_json(id: &str) -> Value {
+    serde_json::to_value(games().into_iter().find(|g| g.id == id).unwrap()).unwrap()
+}
+
+fn history(from: f64, to: f64) -> Value {
+    Value::Array((0..12).map(|i| {
+        let t = i as f64 / 11.0;
+        json!({ "at": iso_ago(60 * (12 - i)), "chance": from + (to - from) * t + if i % 3 == 0 { 0.03 } else { 0.0 } })
+    }).collect())
+}
+
+pub fn predictions() -> (Predictions, PredictionRecord) {
+    let p = json!({
+        "linked": true,
+        "connection": { "keyId": "mock", "status": "ok", "lastError": null, "syncedAt": iso_ago(1), "changeDisplay": "dollars" },
+        "predictions": [
+            { "id": "pr_1", "kind": "single", "side": "yes", "title": "Knicks to beat the Celtics", "contracts": 40, "cost": 21.2,
+              "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(300), "settledAt": null,
+              "chance": 0.71, "entryChance": 0.53, "value": 28.4, "history": history(0.53, 0.71),
+              "legs": [{ "title": "New York wins", "side": "yes", "chance": 0.71, "status": "pending", "game": game_json("gm_bos_nyk"),
+                         "playerId": null, "playerName": null, "teamId": "tm_nyk", "progress": null }] },
+            { "id": "pr_2", "kind": "single", "side": "yes", "title": "Auston Matthews 2+ points", "contracts": 25, "cost": 9.0,
+              "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(200), "settledAt": null,
+              "chance": 0.48, "entryChance": 0.36, "value": 12.0, "history": history(0.36, 0.48),
+              "legs": [{ "title": "Matthews 2+ points", "side": "yes", "chance": 0.48, "status": "pending", "game": game_json("gm_tor_mtl"),
+                         "playerId": "pl_matthews", "playerName": "Auston Matthews", "teamId": "tm_tor",
+                         "progress": { "current": 1, "target": 2, "label": "PTS" } }] },
+            { "id": "pr_3", "kind": "combo", "side": "yes", "title": "Chiefs, Eagles and Dodgers all win", "contracts": 60, "cost": 7.5,
+              "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(500), "settledAt": null,
+              "chance": 0.19, "entryChance": 0.125, "value": 11.4, "history": history(0.125, 0.19),
+              "legs": [
+                { "title": "Kansas City wins", "side": "yes", "chance": 0.41, "status": "pending", "game": game_json("gm_kc_buf"), "playerId": null, "playerName": null, "teamId": null, "progress": null },
+                { "title": "Philadelphia wins", "side": "yes", "chance": 0.83, "status": "pending", "game": game_json("gm_phi_dal"), "playerId": null, "playerName": null, "teamId": null, "progress": null },
+                { "title": "Los Angeles wins", "side": "yes", "chance": 1.0, "status": "won", "game": game_json("gm_lad_sf"), "playerId": null, "playerName": null, "teamId": null, "progress": null }
+              ] },
+            { "id": "pr_4", "kind": "single", "side": "no", "title": "Lakers to beat the Nuggets", "contracts": 30, "cost": 16.8,
+              "status": "settled", "result": "won", "payout": 30, "pnl": 13.2, "openedAt": iso_ago(2000), "settledAt": iso_ago(900),
+              "chance": null, "entryChance": 0.56, "value": null, "history": [], "legs": [] },
+            { "id": "pr_5", "kind": "single", "side": "yes", "title": "Bills cover -3.5", "contracts": 20, "cost": 10.4,
+              "status": "settled", "result": "lost", "payout": 0, "pnl": -10.4, "openedAt": iso_ago(3000), "settledAt": iso_ago(1500),
+              "chance": null, "entryChance": 0.52, "value": null, "history": [], "legs": [] }
+        ]
+    });
+    let r = json!({ "linked": true, "record": [
+        { "id": "pr_4", "kind": "single", "title": "x", "cost": 16.8, "status": "settled", "result": "won", "pnl": 13.2, "madeAt": iso_ago(2000), "settledAt": iso_ago(900), "legs": [] },
+        { "id": "pr_5", "kind": "single", "title": "x", "cost": 10.4, "status": "settled", "result": "lost", "pnl": -10.4, "madeAt": iso_ago(3000), "settledAt": iso_ago(1500), "legs": [] },
+        { "id": "pr_6", "kind": "combo", "title": "x", "cost": 5.0, "status": "settled", "result": "won", "pnl": 22.5, "madeAt": iso_ago(5000), "settledAt": iso_ago(4000), "legs": [] }
+    ]});
+    (serde_json::from_value(p).unwrap(), serde_json::from_value(r).unwrap())
+}
+
+fn player(name: &str, slot: &str, team: &str, pts: f64, proj: f64) -> Value {
+    json!({ "espnId": 1, "name": name, "slot": slot, "slotId": 0, "positionId": null, "starter": slot != "BE",
+            "points": pts, "projected": proj, "proTeamId": null, "injury": null, "breakdown": [], "teamAbbrev": team })
+}
+
+fn league_json() -> Value {
+    json!({
+        "id": "fl_mock_1", "sport": "football", "provider": "espn", "name": "Sunday Scaries", "teamName": "Tua Legit",
+        "enabled": true, "whoHasEnabled": true, "lastError": null, "updatedAt": iso_ago(2),
+        "matchup": {
+            "sport": "football", "leagueName": "Sunday Scaries", "scoringType": "H2H_POINTS", "matchupPeriod": 13, "scoringPeriod": 13,
+            "asOf": iso_ago(2),
+            "mine": { "teamId": 1, "name": "Tua Legit", "abbrev": "TUA", "logo": null, "record": "8-4", "score": 87.4, "projected": 118.2,
+                "lineup": [ player("Jalen Hurts", "QB", "PHI", 24.6, 22.1), player("Isiah Pacheco", "RB", "KC", 9.8, 13.4),
+                            player("CeeDee Lamb", "WR", "DAL", 3.1, 16.0), player("Travis Kelce", "TE", "KC", 11.2, 12.5),
+                            player("Josh Allen", "BE", "BUF", 0.0, 0.0) ] },
+            "opponent": { "teamId": 2, "name": "Bijan Mustard", "abbrev": "BIJ", "logo": null, "record": "7-5", "score": 76.0, "projected": 109.7,
+                "lineup": [ player("Patrick Mahomes", "QB", "KC", 18.2, 21.0), player("James Cook", "RB", "BUF", 14.0, 14.2),
+                            player("A.J. Brown", "WR", "PHI", 8.9, 15.1), player("Dallas Goedert", "TE", "PHI", 4.4, 8.3) ] },
+            "categories": null
+        }
+    })
+}
+
+pub fn fantasy() -> Fantasy {
+    serde_json::from_value(json!({
+        "linked": true,
+        "espn": { "status": "ok", "lastError": null, "syncedAt": iso_ago(2), "movesEnabled": false },
+        "sleeper": null,
+        "leagues": [league_json()]
+    })).unwrap()
+}
+
+pub fn fantasy_league(id: &str) -> Option<FantasyLeaguePage> {
+    if id != "fl_mock_1" { return None; }
+    let row = |rank: u32, name: &str, w: u32, l: u32, pf: f64, streak: &str, mine: bool| json!({
+        "teamId": rank, "name": name, "abbrev": "X", "logo": null, "rank": rank, "wins": w, "losses": l, "ties": 0,
+        "pointsFor": pf, "pointsAgainst": 1200.0, "streak": streak, "mine": mine });
+    let leader = |name: &str, team: &str, pts: f64, ft: &str, mine: bool| json!({
+        "espnId": 1, "name": name, "positionId": null, "proTeamId": null, "starter": true, "points": pts,
+        "fantasyTeamId": 1, "fantasyTeam": ft, "mine": mine, "teamAbbrev": team });
+    serde_json::from_value(json!({
+        "league": league_json(),
+        "standings": { "playoffTeams": 4, "rows": [
+            row(1, "Waddle Waddle", 9, 3, 1488.2, "W3", false), row(2, "Tua Legit", 8, 4, 1452.9, "W1", true),
+            row(3, "Bijan Mustard", 7, 5, 1401.0, "L1", false), row(4, "Puka Shells", 7, 5, 1388.6, "W2", false),
+            row(5, "Kittle Me This", 5, 7, 1302.4, "L2", false), row(6, "Hurts Donut", 4, 8, 1270.3, "L4", false) ] },
+        "leaders": { "scoringPeriod": 13, "players": [
+            leader("Jalen Hurts", "PHI", 24.6, "Tua Legit", true), leader("Patrick Mahomes", "KC", 18.2, "Bijan Mustard", false),
+            leader("Saquon Barkley", "PHI", 17.5, "Waddle Waddle", false), leader("James Cook", "BUF", 14.0, "Bijan Mustard", false),
+            leader("Travis Kelce", "KC", 11.2, "Tua Legit", true) ] }
+    })).ok()
+}

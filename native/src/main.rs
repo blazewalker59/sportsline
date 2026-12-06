@@ -3,11 +3,13 @@
 //! `cargo run --release` opens the window; debug builds take Rune's headless flags:
 //! `cargo run -- --snap screenshots/timeline.png --scene default`.
 
+mod accounts;
 mod api;
 mod auth;
 mod mock;
 mod model;
 mod net;
+mod screens;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +20,7 @@ use rune::{App, AppSpec, MenuItem, Color, Cx, El, ScrollSpec, Spring, Transition
 
 use api::{Client, GameDetail, GameSummary, ItemKind, ItemStatus, League, Side, Significance, TeamRef, TimelineEvent, TimelineItem};
 use model::Timeline;
+use accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
 use net::{Cmd, Conn};
 
 // ---------------------------------------------------------------- Signal tokens (docs/design)
@@ -108,8 +111,23 @@ pub enum Auth {
     Waiting,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tab { Timeline, Predictions, Fantasy }
+
+/// A screen's data: not asked for yet, on its way, here, or failed.
+pub enum Load<T> { Idle, Loading, Ready(T), Failed(String) }
+
+impl<T> Load<T> {
+    fn from(r: Result<T, String>) -> Self { match r { Ok(v) => Load::Ready(v), Err(e) => Load::Failed(e) } }
+}
+
 pub struct State {
     pub auth: Auth,
+    pub tab: Tab,
+    pub preds: Load<(Predictions, PredictionRecord)>,
+    pub fantasy: Load<Fantasy>,
+    /// The Fantasy league page open, by id.
+    pub league: Option<(String, Load<FantasyLeaguePage>)>,
     base: String,
     signin_cancel: Option<Arc<AtomicBool>>,
     signin_url: Option<String>,
@@ -142,7 +160,9 @@ fn headless() -> bool {
 }
 
 fn config() -> (String, Option<String>) {
-    let url = std::env::var("SPORTSLINE_URL").unwrap_or_else(|_| "http://localhost:3000".into());
+    // Debug builds talk to the local dev server; release builds to production.
+    let default = if cfg!(debug_assertions) { "http://localhost:3000" } else { "https://sportsline.dev" };
+    let url = std::env::var("SPORTSLINE_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| default.into());
     let token = std::env::var("SPORTSLINE_TOKEN").ok().filter(|t| !t.trim().is_empty());
     (url, token)
 }
@@ -157,6 +177,10 @@ impl State {
                 (None, false) => Auth::Checking,
             },
             base: url.trim_end_matches('/').to_string(),
+            tab: Tab::Timeline,
+            preds: Load::Idle,
+            fantasy: Load::Idle,
+            league: None,
             signin_cancel: None,
             signin_url: None,
             mock: token.is_none() && headless(),
@@ -230,6 +254,52 @@ impl State {
         self.note = None;
         self.ticking = false;
         self.conn = Conn::Connecting;
+        self.preds = Load::Idle;
+        self.fantasy = Load::Idle;
+        self.league = None;
+    }
+
+    fn go(&mut self, tab: Tab) {
+        self.tab = tab;
+        match tab {
+            Tab::Predictions if matches!(self.preds, Load::Idle) => self.load_predictions(),
+            Tab::Fantasy if matches!(self.fantasy, Load::Idle) => self.load_fantasy(),
+            _ => {}
+        }
+    }
+
+    pub fn load_predictions(&mut self) {
+        if self.mock { self.preds = Load::Ready(mock::predictions()); return; }
+        let Some(c) = self.client.clone() else { return };
+        if headless() {
+            self.preds = Load::from(c.predictions().and_then(|p| Ok((p, c.prediction_record()?))).map_err(|e| e.to_string()));
+        } else {
+            self.preds = Load::Loading;
+            net::send(Cmd::LoadPredictions);
+        }
+    }
+
+    pub fn load_fantasy(&mut self) {
+        if self.mock { self.fantasy = Load::Ready(mock::fantasy()); return; }
+        let Some(c) = self.client.clone() else { return };
+        if headless() {
+            self.fantasy = Load::from(c.fantasy().map_err(|e| e.to_string()));
+        } else {
+            self.fantasy = Load::Loading;
+            net::send(Cmd::LoadFantasy);
+        }
+    }
+
+    fn open_league(&mut self, id: String) {
+        let load = if self.mock {
+            Load::from(mock::fantasy_league(&id).ok_or_else(|| "no such league".to_string()))
+        } else if headless() {
+            match &self.client { Some(c) => Load::from(c.fantasy_league(&id).map_err(|e| e.to_string())), None => Load::Idle }
+        } else {
+            net::send(Cmd::LoadLeague(id.clone()));
+            Load::Loading
+        };
+        self.league = Some((id, load));
     }
 
     pub fn signed_in(&mut self, client: Client, from_env: bool) {
@@ -418,10 +488,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.dark.unwrap_or_else(|| cx.system_dark());
     let k = sig(dark);
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) { return sign_in_view(s, k); }
-    let feed_col = col().key("feed-col").grow(1.0).min_w(0.0).min_h(0.0).h_full()
-        .child(header(s, k, dark))
-        .child(feed(s, k));
-    let mut body = row().key("body").w_full().h_full().fill(k.bg).child(feed_col);
+    let main = match s.tab {
+        Tab::Timeline => col().key("feed-col").grow(1.0).min_w(0.0).min_h(0.0).h_full()
+            .child(top_bar(s, k, dark)).child(header(s, k)).child(feed(s, k)),
+        Tab::Predictions => col().key("preds-col").grow(1.0).min_w(0.0).min_h(0.0).h_full()
+            .child(top_bar(s, k, dark)).child(screens::predictions(s, k)),
+        Tab::Fantasy => col().key("fantasy-col").grow(1.0).min_w(0.0).min_h(0.0).h_full()
+            .child(top_bar(s, k, dark)).child(screens::fantasy(s, k)),
+    };
+    let mut body = row().key("body").w_full().h_full().fill(k.bg).child(main);
+    if s.tab != Tab::Timeline { return body; }
     if let Some(d) = &s.detail { body = body.child(game_pane(s, d, k)); }
     body
 }
@@ -444,19 +520,34 @@ fn conn_pill(s: &State, k: Sig) -> El {
         .on_press(|s: &mut State| if s.mock { s.ticking = !s.ticking })
 }
 
-fn header(s: &State, k: Sig, dark: bool) -> El {
+/// Wordmark, the three screens, connection, theme, account, and the server host.
+fn top_bar(s: &State, k: Sig, dark: bool) -> El {
     let theme_key = text(if dark { "☀ LIGHT" } else { "☾ DARK" }).key("theme-toggle").font(LABEL).color(k.fg)
         .px(10.0).py(6.0).radius(10.0).fill(k.surface).border(1.0, k.border)
         .on_press(move |s: &mut State| s.dark = Some(!dark));
-    let source = match (&s.client, &s.viewer) {
-        (None, _) => "MOCK DATA".to_string(),
-        (Some(c), v) => format!("{} · {}", c.base.trim_start_matches("http://").trim_start_matches("https://"),
-            v.clone().unwrap_or_else(|| "…".into())),
-    };
-    let top = row().w_full().center_y().justify_between().px(20.0).pt(18.0).pb(6.0)
+    let host = if s.mock { String::new() } else { s.base.trim_start_matches("http://").trim_start_matches("https://").to_string() };
+    let mut nav = row().key("nav").gap(4.0).role("tablist").label("Screens").ml(16.0);
+    for (tab, key, label) in [(Tab::Timeline, "nav-timeline", "TIMELINE"), (Tab::Predictions, "nav-predictions", "PREDICTIONS"), (Tab::Fantasy, "nav-fantasy", "FANTASY")] {
+        let on = s.tab == tab;
+        nav = nav.child(text(label).key(key).role("tab").label(label).checked(on).focusable(true).font(LABEL)
+            .color(if on { k.fg } else { k.muted }).px(10.0).py(7.0).radius(9.0)
+            .fill(if on { k.well } else { k.bg })
+            .on_press(move |s: &mut State| s.go(tab)));
+    }
+    row().w_full().center_y().justify_between().px(20.0).pt(18.0).pb(6.0)
         .child(row().gap(10.0).center_y().child(led(s.conn == Conn::Live || s.conn == Conn::Mock))
-            .child(text("SPORTSLINE").font(WORDMARK).color(k.fg)))
-        .child(row().gap(8.0).child(conn_pill(s, k)).child(theme_key).child(account_key(s, k)));
+            .child(text("SPORTSLINE").font(WORDMARK).color(k.fg)).child(nav))
+        .child(row().gap(8.0).center_y()
+            .child(text(host).key("host").font(LABEL_LIGHT).color(k.muted).mr(4.0))
+            .child(conn_pill(s, k)).child(theme_key).child(account_key(s, k)))
+}
+
+/// The Timeline's own header: counts, the scoreboard strip and the League row.
+fn header(s: &State, k: Sig) -> El {
+    let source = match &s.client {
+        None => "MOCK DATA".to_string(),
+        Some(_) => s.viewer.clone().unwrap_or_else(|| "…".into()),
+    };
     let mut stats = format!("{source} · {} · {} ITEMS · {} FRAMES", s.tl.sports_day, s.tl.items.len(), s.frames);
     if s.refetches > 0 { stats.push_str(&format!(" · {} REFETCH", s.refetches)); }
     if let Some(n) = s.note { stats.push_str(" · "); stats.push_str(n); }
@@ -473,7 +564,7 @@ fn header(s: &State, k: Sig, dark: bool) -> El {
             .child(text(format!("{} · {live} LIVE · {} GAMES", s.filter.map_or("ALL", |l| l.label()), games.len())).font(LABEL).color(k.muted)))
         .child(scoreboard_strip(s, &games, k))
         .child(chips);
-    let mut c = col().w_full().gap(2.0).child(top).child(sub).child(hero);
+    let mut c = col().w_full().gap(2.0).child(sub).child(hero);
     if let Some(e) = &s.error {
         c = c.child(text(format!("ERROR · {e}")).key("error").font(SMALL).color(k.live).mx(20.0).mt(8.0).px(12.0).py(8.0).radius(10.0).fill(k.well).wrap());
     }
@@ -719,7 +810,7 @@ fn sign_in(s: &mut State, tx: Option<&mut Tx>) {
         Err(e) => { s.auth = Auth::SignedOut(Some(format!("couldn't listen on 127.0.0.1: {e}"))); return; }
     };
     let connect_base = std::env::var("SPORTSLINE_CONNECT_URL").unwrap_or_else(|_| s.base.clone());
-    let url = auth::connect_url(&connect_base, pending.port, &pending.state);
+    let url = auth::connect_url(&connect_base, pending.port, &pending.state, &auth::device_name());
     s.signin_cancel = Some(pending.cancel.clone());
     s.signin_url = Some(url.clone());
     s.auth = Auth::Waiting;
@@ -937,6 +1028,13 @@ fn main() {
             ("live-real", real_frame),
             ("reconnecting", |s| { s.conn = Conn::Reconnecting(3); s.note = Some("FORCED STATE"); }),
             ("ticking", |s| s.ticking = true),
+            ("predictions", |s| s.go(Tab::Predictions)),
+            ("fantasy", |s| s.go(Tab::Fantasy)),
+            ("fantasy-league", |s| {
+                s.go(Tab::Fantasy);
+                if let Load::Ready(f) = &s.fantasy { if let Some(l) = f.leagues.first() { let id = l.id.clone(); s.open_league(id); } }
+            }),
+            ("predictions-dark", |s| { s.dark = Some(true); s.go(Tab::Predictions); }),
             ("signin", |s| s.signed_out(None)),
             ("signin-error", |s| s.signed_out(Some("timed out waiting for the browser".into()))),
             ("signin-waiting", |s| { s.signed_out(None); sign_in(s, None); }),

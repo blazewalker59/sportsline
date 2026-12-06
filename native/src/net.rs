@@ -55,6 +55,9 @@ pub enum Conn {
 pub enum Cmd {
     LoadOlder { follows: String, before: String },
     LoadGame(String),
+    LoadPredictions,
+    LoadFantasy,
+    LoadLeague(String),
 }
 
 /// Ask the worker for something; the answer arrives through `push`.
@@ -115,6 +118,18 @@ pub fn start(client: Client, booted: Option<Boot>) {
                     }),
                     Err(e) => push_s(session, move |s, _| { s.loading_older = false; s.error = Some(e.to_string()); }),
                 },
+                Cmd::LoadPredictions => {
+                    let r = client.predictions().and_then(|p| Ok((p, client.prediction_record()?))).map_err(|e| e.to_string());
+                    push_s(session, move |s, _| s.preds = crate::Load::from(r));
+                }
+                Cmd::LoadFantasy => {
+                    let r = client.fantasy().map_err(|e| e.to_string());
+                    push_s(session, move |s, _| s.fantasy = crate::Load::from(r));
+                }
+                Cmd::LoadLeague(id) => {
+                    let r = client.fantasy_league(&id).map_err(|e| e.to_string());
+                    push_s(session, move |s, _| if let Some((open, slot)) = &mut s.league { if *open == id { *slot = crate::Load::from(r); } });
+                }
                 Cmd::LoadGame(id) => {
                     let r = client.game(&id).map_err(|e| e.to_string());
                     push_s(session, move |s, tx| { s.set_detail(&id, r); tx.animated(); });
