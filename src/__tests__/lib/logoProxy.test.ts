@@ -83,6 +83,7 @@ describe('serveLogo', () => {
       'Wed, 01 Oct 2026 00:00:00 GMT',
     )
     expect(res.headers.get('cache-control')).toBe('public, max-age=604800')
+    expect(res.headers.get('content-security-policy')).toContain('sandbox')
   })
 
   it('answers 304 when the copy the client has is current', async () => {

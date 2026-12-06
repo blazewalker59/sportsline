@@ -65,6 +65,10 @@ export async function serveLogo(
     'content-type': type,
     'cache-control': `public, max-age=${MAX_AGE}`,
     'access-control-allow-origin': '*',
+    // SVG logos are served from our own origin: never let one run script or
+    // load anything if it is opened directly.
+    'content-security-policy':
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox",
   })
   const etag = upstream.headers.get('etag')
   const lastModified = upstream.headers.get('last-modified')
