@@ -1,5 +1,7 @@
 # Viewers cash out Predictions from Sportsline, with their trade key
 
+_Amended by ADR 0013 ("Actions from native"): a Mac app the Viewer has allowed to cash out can quote and sell over `/api/v1`, through the same code and checks; a Combo's quote request is now also refused at accept after 5 minutes._
+
 A Viewer watching a Prediction in Sportsline had to switch to Kalshi to act on it. Cash out sells it back from the Prediction's sheet; Open in Kalshi beside it links to the market there.
 
 **The trade key, widened by one use.** ADR 0008 gave the trade key one use: placing orders the Viewer approved for an Agent. Cash out adds a second: selling what the Viewer already holds, when they ask. The read-only connection (ADR 0003) is untouched: background syncs still never hold a key that can trade. A Viewer without a trade key sees how to connect one, and Open in Kalshi still works.

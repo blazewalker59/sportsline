@@ -1,6 +1,6 @@
 # Sportsline API v1
 
-The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental and read-only: the slice needed to show the live Timeline, a Game, the Viewer's Predictions and their Fantasy leagues. The web app runs the same handlers through its server functions.
+The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Predictions and their Fantasy leagues. [Actions](#actions): Follows, Reactions, the Read Marker and League order; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
 
 Base URL: `https://sportsline.dev` (locally `http://localhost:3000`). Domain words (Scope, Follow, Sports Day, Game Milestone…) are as CONTEXT.md defines them.
 
@@ -8,8 +8,8 @@ Base URL: `https://sportsline.dev` (locally `http://localhost:3000`). Domain wor
 
 Every endpoint needs a signed-in Viewer, one of:
 
-- **API token** (native clients): `Authorization: Bearer sl_…`. A native app gets a **device token** from [Sign in with browser](#sign-in-with-browser-nativeconnect); an Agent's token from the Agents page (docs/adr/0007) works too. Device tokens work on `/api/v1` and `/live` only (`/mcp` refuses them), are always read-only, and are listed under "Mac apps" on the Agents page, where the Viewer can revoke them.
-- **Session cookie** (the web app): Better Auth's cookie, as the browser already sends it.
+- **API token** (native clients): `Authorization: Bearer sl_…`. A native app gets a **device token** from [Sign in with browser](#sign-in-with-browser-nativeconnect); an Agent's token from the Agents page (docs/adr/0007) works too, for reads. Device tokens work on `/api/v1` and `/live` only (`/mcp` refuses them) and are listed under "Mac apps" on the Agents page, where the Viewer switches their [scopes](#scopes) and can revoke them.
+- **Session cookie** (the web app): Better Auth's cookie, as the browser already sends it. Reads only: a POST with the cookie is a 403 `forbidden`.
 
 If an `Authorization` header is sent, it alone decides: a bad or revoked token is a 401 even with a valid cookie. Each token may make 60 requests a minute across `/api/v1` and `/mcp`; past that, a 429 with `Retry-After` (seconds).
 
@@ -50,12 +50,18 @@ Errors are always:
 
 | Status | `code` |
 | --- | --- |
-| 400 | `bad_request`: a parameter failed validation (the message names it) |
+| 400 | `bad_request`: a parameter failed validation (the message names it), a missing `Idempotency-Key`, or an action refused (the message says why, in words to show the Viewer) |
 | 401 | `unauthorized`: no or bad credentials; `WWW-Authenticate: Bearer realm="sportsline"` |
-| 404 | `not_found`: no such endpoint, Game or Fantasy league |
-| 405 | `method_not_allowed`: everything is `GET` |
+| 403 | `missing_scope`: the token lacks `error.scope` (`account`, `trade` or `roster`); the message says what to switch on |
+| 403 | `forbidden`: an action from an Agent's token or the session cookie (actions take a device token) |
+| 404 | `not_found`: no such endpoint, Game, Fantasy league, cash out or quote |
+| 405 | `method_not_allowed`: see `Allow` |
+| 409 | `price_moved`: the market moved under a cash out; nothing was sent. Quote again |
+| 409 | `quote_expired`: the quote ran out; nothing was sent. Quote again |
+| 409 | `idempotency_in_progress`: the first request with this key is still running; retry with the same key (`Retry-After: 1`) |
+| 422 | `idempotency_mismatch`: the key was used for a different request |
 | 429 | `rate_limited`: see `Retry-After` |
-| 500 | `internal`: reported on our side; try again |
+| 500 | `internal`: reported on our side; try again (with the same `Idempotency-Key`) |
 
 JSON Schemas for every answer, the `/live` frame, the error and each endpoint's input are in [`api/schema/`](../api/schema) (draft 2020-12, named types under `$defs`). Regenerate with `bun scripts/export-api-schema.ts`.
 
@@ -108,7 +114,82 @@ The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, ea
 
 One league's page: the league with its Matchup, its Standings and its Scoring leaders. 404 if it isn't one of the Viewer's leagues. Schema: `fantasy-league.response.json`.
 
-Read-only, by design: there's no cash-out, trading, roster move or linking over `/api/v1`. Those stay in the web app.
+Linking Kalshi, ESPN or Sleeper stays in the web app.
+
+## Actions
+
+The same actions as the web app, through the same functions with the same validation (docs/adr/0013, "Actions from native"). All are `POST` with a JSON body (`content-type: application/json`, at most 16 KB), from a **device token** holding the endpoint's scope. Input schemas are `*.input.json` in `api/schema/`.
+
+### Scopes
+
+| Scope | What | A new Mac app |
+| --- | --- | --- |
+| `read` | every `GET` above | on |
+| `account` | Follows, Reactions, Read Marker, League order | on |
+| `trade` | cash out; Agents' trades (list, approve, reject) | **off** |
+| `roster` | ESPN roster moves | **off** |
+
+The Viewer switches `trade` ("Can cash out") and `roster` ("Can make roster moves") on or off per Mac on the Agents page, in the web app. Nothing on `/api/v1` changes a token's scopes. Without one: 403 `{"error":{"code":"missing_scope","scope":"trade","message":"…"}}`; show the message (it says where to switch it on).
+
+### Idempotency
+
+Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . : -` (a UUID). Make a fresh key for each action the Viewer takes, and send the **same** key when retrying it (a timeout, a lost connection, the app relaunching mid-request).
+
+- The first request with a key runs. Its answer (success or refusal) is kept for **24 hours**; a retry with the same key and the same body gets that answer back, with `Idempotent-Replayed: true`, and nothing runs again.
+- A retry while the first is still running: 409 `idempotency_in_progress`, `Retry-After: 1`.
+- The same key with another endpoint or body: 422 `idempotency_mismatch`.
+- A 500 isn't kept: retrying with the same key runs it again. A cash out or roster move still can't happen twice: each carries its own id (`cashOutId`, `moveId`), which the server refuses to send a second time.
+
+### Account (`account`)
+
+| Endpoint | Body | Answer |
+| --- | --- | --- |
+| `POST /api/v1/follows` | `{kind:"league"\|"team"\|"player", target, following:boolean}` | every Follow, as in `/me` (`follows.response.json`) |
+| `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204 |
+| `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
+| `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
+
+`target` is a League (`nfl`…; college Leagues are followed by Team), a Team id or a Player id.
+
+### Cash out (`trade`)
+
+Selling a Prediction back on Kalshi with the Viewer's trade key (docs/adr/0012): a single into its market's book, a Combo through market makers' quotes. The flow is quote, show, confirm (hold to confirm, as the web does), sell.
+
+1. `POST /api/v1/predictions/{predictionId}/cash-out/quote` `{count?}` (all held if left out) → `CashOutQuote` (`cash-out-quote.response.json`):
+
+   ```json
+   { "kind": "single", "cashOutId": "…", "predictionId": "…", "side": "yes", "count": 120,
+     "quote": { "quoteId": "…", "price": 0.61, "limitPrice": 0.59, "gross": 73.2, "fees": 2, "net": 71.2, "minProceeds": 70.8 },
+     "expiresAt": "…", "error": null }
+   ```
+
+   - **Single**: `price` is the best bid for the side held, `limitPrice` the order's worst price (2¢ under). Good for **30 seconds**.
+   - **Combo**: `quote` is null: Sportsline has asked Kalshi's market makers. Poll `GET /api/v1/cash-outs/{cashOutId}` (about every second) for `CashOut.quote` (`{id, price, gross, fees, net}`), the best maker quote now; it changes as makers requote. The request lasts **5 minutes**. `error` is set (and nothing was sent) if Kalshi refused the request.
+2. `POST /api/v1/predictions/{predictionId}/cash-out` `{cashOutId, quoteId, minProceeds}` → `CashOut` (`cash-out.response.json`):
+   - **Single**: `quoteId` from the quote; `minProceeds` is the least, before fees, all `count` contracts may bring: send the quote's `minProceeds`. It sets the order's worst price (`minProceeds / count`, to the cent above). The order is immediate-or-cancel and reduce-only.
+   - **Combo**: `quoteId` is the maker quote's `id`; send `minProceeds = count × price` (unrounded). The quote must still be open at no worse a price.
+   - 409 `price_moved` if the price is now under `minProceeds / count` (or, for a single, more than 5¢ above the worst price, as the web refuses); 409 `quote_expired` past `expiresAt`. Nothing was sent: quote again and show the new price.
+   - The answer's `status`: `filled`, `partial`, `unfilled` (nothing sold at that price), `failed` (Kalshi refused: nothing sold), `accepted` (a Combo still executing: read it again), or `unknown` (sent, the answer lost: Sportsline looks it up within minutes; read it later). Never retry a `failed` or `unknown` one with a new key.
+3. `GET /api/v1/cash-outs/{cashOutId}` → `CashOut`, as it stands. `POST /api/v1/cash-outs/{cashOutId}/cancel` closes a Combo's request when the Viewer leaves the sheet → `CashOut` (`expired`).
+
+A Viewer without a trade key gets 400 with "Connect one on the Agents page"; a settled Prediction, 400.
+
+### Agents' trades (`trade`)
+
+Approving what Agents propose (docs/adr/0008).
+
+- `GET /api/v1/trades` → `{key, spentToday, trades}` (`trades.response.json`): pending first. A proposal's `status` past its `expiresAt` reads `expired`.
+- `POST /api/v1/trades/{id}/approve` → the `TradeProposal` with its outcome (`filled`, `partial`, `unfilled`, `failed` with `error`, `unknown`). 400 if it's already decided, expired, or its Agent's token was revoked. The Viewer's spending limits apply.
+- `POST /api/v1/trades/{id}/reject` → the `TradeProposal`, or `null` if it was no longer waiting (`trade-decision.response.json`).
+
+### Roster moves (`roster`)
+
+ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in the web app (docs/adr/0010).
+
+- `GET /api/v1/fantasy/{leagueId}/moves` → `{enabled, roster, budget, moves}` (`roster-moves.response.json`): whether moves are on, the Viewer's Players (to drop), a budget league's `{left, total, minimum}` (read from ESPN now), and the latest moves. 404 for a Sleeper league or one that isn't theirs.
+- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` returns the move as it stands and sends nothing. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
+
+Every cash out, roster move and trade decision a Mac app makes is kept with that Mac's name and token id, as the web's are kept.
 
 ## Live: `/live`
 
@@ -145,7 +226,7 @@ bunx wrangler d1 execute sportsline-db --local --command "
     VALUES ('tok_local','u_local','Mac app','$HASH','sl_localNa','[\"read\"]','device','2026-12-05T00:00:00Z');"
 ```
 
-Then:
+Then (the token above is `read` only; set `scopes` to `["read","account","trade","roster"]` to try actions):
 
 ```sh
 AUTH="Authorization: Bearer $TOKEN"
@@ -157,6 +238,8 @@ curl -H "$AUTH" localhost:3000/api/v1/games/gm_…
 curl -H "$AUTH" localhost:3000/api/v1/predictions
 curl -H "$AUTH" localhost:3000/api/v1/fantasy
 websocat -H "$AUTH" "ws://localhost:3000/live?follows=league:nhl&routine=1"   # type: ping
+curl -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" -H 'content-type: application/json' \
+  -d '{"kind":"league","target":"nhl","following":true}' localhost:3000/api/v1/follows
 ```
 
 To run `/native/connect` without Google, start it with stand-in credentials (`--var GOOGLE_CLIENT_ID:x --var GOOGLE_CLIENT_SECRET:x`, which only lets Better Auth build the Google URL). After `GET /native/connect?…` (keep its `sl_native_connect` cookie), stand in for Google: insert a `session` row for a local user with `created_at` now (ms) and a random `token`. Then call `/native/connect/complete` with that cookie and `better-auth.session_token=<token>.<base64 HMAC-SHA256 of token with BETTER_AUTH_SECRET>` (URL-encoded). It answers 302 to your `redirect` with `token` and `state`.
