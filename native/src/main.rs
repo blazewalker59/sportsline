@@ -4,14 +4,17 @@
 //! `cargo run -- --snap screenshots/timeline.png --scene default`.
 
 mod api;
+mod auth;
 mod mock;
 mod model;
 mod net;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rune::tok::TextStyle;
-use rune::{App, AppSpec, Color, Cx, El, ScrollSpec, Spring, Transition, Tx, col, el, row, text};
+use rune::{App, AppSpec, MenuItem, Color, Cx, El, ScrollSpec, Spring, Transition, Tx, col, el, row, text};
 
 use api::{Client, GameDetail, GameSummary, ItemKind, ItemStatus, League, Side, Significance, TeamRef, TimelineEvent, TimelineItem};
 use model::Timeline;
@@ -90,7 +93,26 @@ pub struct Detail {
     error: Option<String>,
 }
 
+/// Where the token came from, or why there isn't one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Auth {
+    /// The Viewer chose mock data (or a headless run without a token).
+    Mock,
+    /// SPORTSLINE_TOKEN (a dev override) or the Keychain.
+    SignedIn { from_env: bool },
+    /// Reading the Keychain at launch.
+    Checking,
+    /// The sign-in screen, with the last attempt's error if any.
+    SignedOut(Option<String>),
+    /// The browser is open on /native/connect; the loopback listener waits.
+    Waiting,
+}
+
 pub struct State {
+    pub auth: Auth,
+    base: String,
+    signin_cancel: Option<Arc<AtomicBool>>,
+    signin_url: Option<String>,
     mock: bool,
     client: Option<Client>,
     pub conn: Conn,
@@ -129,9 +151,17 @@ impl State {
     fn init() -> State {
         let (url, token) = config();
         let mut s = State {
-            mock: token.is_none(),
+            auth: match (&token, headless()) {
+                (Some(_), _) => Auth::SignedIn { from_env: true },
+                (None, true) => Auth::Mock,
+                (None, false) => Auth::Checking,
+            },
+            base: url.trim_end_matches('/').to_string(),
+            signin_cancel: None,
+            signin_url: None,
+            mock: token.is_none() && headless(),
             client: token.as_deref().map(|t| Client::new(&url, t)),
-            conn: if token.is_none() { Conn::Mock } else { Conn::Connecting },
+            conn: if token.is_none() && headless() { Conn::Mock } else { Conn::Connecting },
             viewer: None,
             leagues: vec![League::Mlb, League::Nba, League::Nfl, League::Nhl],
             follows: String::new(),
@@ -145,7 +175,7 @@ impl State {
             frames: 0,
             refetches: 0,
             note: None,
-            ticking: token.is_none() && !headless(),
+            ticking: false,
             next_tick: 4.0,
             tick_n: 0,
         };
@@ -169,6 +199,55 @@ impl State {
             }
         }
         s
+    }
+
+    fn load_mock(&mut self) {
+        net::end_session();
+        self.reset();
+        self.auth = Auth::Mock;
+        self.mock = true;
+        self.conn = Conn::Mock;
+        self.ticking = !headless();
+        self.tl = Timeline::new(mock::SPORTS_DAY);
+        self.tl.with_games(mock::games());
+        self.tl.with_items(mock::items());
+    }
+
+    /// Back to an empty, signed-out app (data, selection and errors cleared).
+    fn reset(&mut self) {
+        self.client = None;
+        self.mock = false;
+        self.viewer = None;
+        self.follows.clear();
+        self.tl = Timeline::default();
+        self.filter = None;
+        self.selected = None;
+        self.detail = None;
+        self.loading_older = false;
+        self.error = None;
+        self.frames = 0;
+        self.refetches = 0;
+        self.note = None;
+        self.ticking = false;
+        self.conn = Conn::Connecting;
+    }
+
+    pub fn signed_in(&mut self, client: Client, from_env: bool) {
+        self.reset();
+        self.client = Some(client);
+        self.auth = Auth::SignedIn { from_env };
+        self.signin_cancel = None;
+        self.signin_url = None;
+    }
+
+    pub fn signed_out(&mut self, why: Option<String>) {
+        if net::log() { eprintln!("auth: signed out ({why:?})"); }
+        net::end_session();
+        if let Some(c) = &self.signin_cancel { c.store(true, Ordering::Relaxed); }
+        self.reset();
+        self.signin_cancel = None;
+        self.signin_url = None;
+        self.auth = Auth::SignedOut(why);
     }
 
     pub fn apply_boot(&mut self, b: net::Boot) {
@@ -338,6 +417,7 @@ fn situation_text(g: &GameSummary) -> String {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.dark.unwrap_or_else(|| cx.system_dark());
     let k = sig(dark);
+    if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) { return sign_in_view(s, k); }
     let feed_col = col().key("feed-col").grow(1.0).min_w(0.0).min_h(0.0).h_full()
         .child(header(s, k, dark))
         .child(feed(s, k));
@@ -369,14 +449,14 @@ fn header(s: &State, k: Sig, dark: bool) -> El {
         .px(10.0).py(6.0).radius(10.0).fill(k.surface).border(1.0, k.border)
         .on_press(move |s: &mut State| s.dark = Some(!dark));
     let source = match (&s.client, &s.viewer) {
-        (None, _) => "MOCK DATA · NO SPORTSLINE_TOKEN".to_string(),
+        (None, _) => "MOCK DATA".to_string(),
         (Some(c), v) => format!("{} · {}", c.base.trim_start_matches("http://").trim_start_matches("https://"),
             v.clone().unwrap_or_else(|| "…".into())),
     };
     let top = row().w_full().center_y().justify_between().px(20.0).pt(18.0).pb(6.0)
         .child(row().gap(10.0).center_y().child(led(s.conn == Conn::Live || s.conn == Conn::Mock))
             .child(text("SPORTSLINE").font(WORDMARK).color(k.fg)))
-        .child(row().gap(8.0).child(conn_pill(s, k)).child(theme_key));
+        .child(row().gap(8.0).child(conn_pill(s, k)).child(theme_key).child(account_key(s, k)));
     let mut stats = format!("{source} · {} · {} ITEMS · {} FRAMES", s.tl.sports_day, s.tl.items.len(), s.frames);
     if s.refetches > 0 { stats.push_str(&format!(" · {} REFETCH", s.refetches)); }
     if let Some(n) = s.note { stats.push_str(" · "); stats.push_str(n); }
@@ -628,6 +708,119 @@ fn game_pane(s: &State, d: &Detail, k: Sig) -> El {
     pane
 }
 
+// ---------------------------------------------------------------- Sign in
+
+/// "Sign in with Google": bind the loopback listener, open the browser on /native/connect, and
+/// wait off the UI thread. SPORTSLINE_CONNECT_URL (dev) points the connect page elsewhere, e.g. a
+/// stub; SPORTSLINE_OPENER (dev) runs a command with the URL instead of the system browser.
+fn sign_in(s: &mut State, tx: Option<&mut Tx>) {
+    let pending = match auth::begin() {
+        Ok(p) => p,
+        Err(e) => { s.auth = Auth::SignedOut(Some(format!("couldn't listen on 127.0.0.1: {e}"))); return; }
+    };
+    let connect_base = std::env::var("SPORTSLINE_CONNECT_URL").unwrap_or_else(|_| s.base.clone());
+    let url = auth::connect_url(&connect_base, pending.port, &pending.state);
+    s.signin_cancel = Some(pending.cancel.clone());
+    s.signin_url = Some(url.clone());
+    s.auth = Auth::Waiting;
+    if let Ok(opener) = std::env::var("SPORTSLINE_OPENER") {
+        let _ = std::process::Command::new("sh").arg("-c").arg(format!("{opener} '{url}'")).spawn();
+    } else if let Some(tx) = tx {
+        if let Err(e) = tx.open_url(&url) { s.auth = Auth::SignedOut(Some(format!("couldn't open the browser: {e:?}"))); return; }
+    }
+    if headless() { return; }
+    let base = s.base.clone();
+    std::thread::Builder::new().name("sl-signin".into()).spawn(move || {
+        let token = match auth::wait(pending) {
+            Ok(t) => t,
+            Err(e) => {
+                let why = (e != "cancelled").then_some(e);
+                net::push(move |s, _| if s.auth == Auth::Waiting { s.signed_out(why) });
+                return;
+            }
+        };
+        if let Some(h) = net::HANDLE.get() { h.open(); } // back to the front
+        let client = Client::new(&base, &token);
+        match net::boot(&client) {
+            Ok(b) => {
+                if let Err(e) = auth::write_token(&base, &token) { eprintln!("sportsline: {e}"); }
+                if net::log() { eprintln!("auth: signed in, token stored in Keychain"); }
+                let c = client.clone();
+                net::push(move |s, _| s.signed_in(c, false));
+                net::start(client, Some(b));
+            }
+            Err(e) => net::push(move |s, _| s.signed_out(Some(format!("the server didn't accept the new token: {e}")))),
+        }
+    }).ok();
+}
+
+fn sign_out(s: &mut State, _: &mut Tx) {
+    if let Auth::SignedIn { from_env: false } = s.auth {
+        let base = s.base.clone();
+        std::thread::spawn(move || auth::delete_token(&base));
+    }
+    s.signed_out(None);
+}
+
+fn button(key: &'static str, label: &str, primary: bool, k: Sig) -> El {
+    text(label.to_string()).key(key).role("button").label(label.to_string()).focusable(true).font(BODY_BOLD)
+        .color(if primary { k.bg } else { k.fg })
+        .px(18.0).py(12.0).radius(12.0)
+        .fill(if primary { k.fg } else { k.surface }).border(1.0, if primary { k.fg } else { k.border })
+        .press_scale(0.98)
+}
+
+fn sign_in_view(s: &State, k: Sig) -> El {
+    let host = s.base.trim_start_matches("http://").trim_start_matches("https://").to_string();
+    let mut card = col().key("sign-in").role("dialog").label("Sign in").w(420.0).padding(28.0).gap(16.0).radius(22.0)
+        .fill(k.surface).border(1.0, k.border).shadow(1.0, 0.0, k.highlight)
+        .child(row().gap(10.0).center_y().child(led(true)).child(text("SPORTSLINE").font(WORDMARK).color(k.fg)));
+    match &s.auth {
+        Auth::Checking => {
+            card = card.child(text("Checking for a saved sign-in…").font(BODY).color(k.muted));
+        }
+        Auth::Waiting => {
+            card = card
+                .child(text("Finish signing in with Google in your browser.").font(HEADLINE).color(k.fg).wrap())
+                .child(text("The app is waiting for the browser to send you back. This times out after 5 minutes.").font(SMALL).color(k.muted).wrap())
+                .child(text(s.signin_url.as_deref().map(|u| {
+                        let page = u.split('?').next().unwrap_or(u);
+                        let port = u.split("127.0.0.1%3A").nth(1).and_then(|r| r.split('%').next()).unwrap_or("?");
+                        format!("{page}\n→ back to 127.0.0.1:{port}")
+                    }).unwrap_or_default()).key("connect-url").font(LABEL_LIGHT).color(k.muted).wrap()
+                    .px(10.0).py(8.0).radius(10.0).fill(k.well))
+                .child(row().gap(8.0)
+                    .child(button("sign-in-reopen", "Open the page again", false, k).on_press_tx(|s: &mut State, tx: &mut Tx| {
+                        if let Some(u) = s.signin_url.clone() { let _ = tx.open_url(&u); }
+                    }))
+                    .child(button("sign-in-cancel", "Cancel", false, k).on_press(|s: &mut State| s.signed_out(None))));
+        }
+        Auth::SignedOut(why) => {
+            card = card
+                .child(text("Your live Timeline, on the Mac.").font(HEADLINE).color(k.fg).wrap())
+                .child(text(format!("Sign in with the Google account you use on {host}. Your browser opens; when you're done it sends you back here.")).font(SMALL).color(k.muted).wrap());
+            if let Some(e) = why {
+                card = card.child(text(format!("Couldn't sign in: {e}")).key("sign-in-error").font(SMALL).color(k.live).wrap()
+                    .px(10.0).py(8.0).radius(10.0).fill(k.well));
+            }
+            card = card
+                .child(button("sign-in-google", "Sign in with Google", true, k)
+                    .on_press_tx(|s: &mut State, tx: &mut Tx| sign_in(s, Some(tx))))
+                .child(button("use-mock", "Use mock data", false, k).on_press(|s: &mut State| s.load_mock()))
+                .child(text(format!("SERVER · {host}")).font(LABEL_LIGHT).color(k.muted));
+        }
+        _ => {}
+    }
+    col().key("sign-in-screen").w_full().h_full().fill(k.bg).center().child(card)
+}
+
+fn account_key(s: &State, k: Sig) -> El {
+    let label = if s.auth == Auth::Mock { "SIGN IN" } else { "SIGN OUT" };
+    text(label).key("account").role("button").font(LABEL).color(k.fg)
+        .px(10.0).py(6.0).radius(10.0).fill(k.surface).border(1.0, k.border)
+        .on_press_tx(|s: &mut State, tx: &mut Tx| sign_out(s, tx))
+}
+
 // ---------------------------------------------------------------- Scenes (headless)
 
 fn first_live_game(s: &State) -> Option<String> {
@@ -706,6 +899,13 @@ fn real_frame(s: &mut State) {
 }
 
 fn main() {
+    // `--sign-out`: forget the Keychain token for SPORTSLINE_URL and exit.
+    if std::env::args().any(|a| a == "--sign-out") {
+        let (url, _) = config();
+        auth::delete_token(&url);
+        println!("signed out of {url} (Keychain item {:?} removed)", auth::service(&url));
+        return;
+    }
     // `--probe-live`: print raw `/live` frames to stdout (no UI).
     if std::env::args().any(|a| a == "--probe-live") {
         let (url, token) = config();
@@ -737,15 +937,37 @@ fn main() {
             ("live-real", real_frame),
             ("reconnecting", |s| { s.conn = Conn::Reconnecting(3); s.note = Some("FORCED STATE"); }),
             ("ticking", |s| s.ticking = true),
+            ("signin", |s| s.signed_out(None)),
+            ("signin-error", |s| s.signed_out(Some("timed out waiting for the browser".into()))),
+            ("signin-waiting", |s| { s.signed_out(None); sign_in(s, None); }),
         ],
         poll: Some(poll),
         ..AppSpec::new("Sportsline", (1120.0, 860.0), State::init, view)
     };
-    let app = App::new(spec);
+    let app = App::new(spec)
+        .menu_item(MenuItem::new("Sign Out", sign_out).id("sign-out"))
+        .menu_item(MenuItem::new("Use Mock Data", |s: &mut State, _| s.load_mock()).id("use-mock"));
     net::HANDLE.set(app.handle()).ok();
     if !headless() {
         let (url, token) = config();
-        if let Some(t) = token { net::start(Client::new(&url, &t)); }
+        match token {
+            // SPORTSLINE_TOKEN: the dev override, never stored.
+            Some(t) => net::start(Client::new(&url, &t), None),
+            None => {
+                std::thread::spawn(move || match auth::read_token(&url) {
+                    Some(t) => {
+                        let c = Client::new(&url, &t);
+                        let c2 = c.clone();
+                        net::push(move |s, _| s.signed_in(c2, false));
+                        net::start(c, None);
+                    }
+                    None => net::push(|s, tx| {
+                        s.signed_out(None);
+                        if std::env::var_os("SPORTSLINE_AUTOSIGNIN").is_some() { sign_in(s, Some(tx)); }
+                    }),
+                });
+            }
+        }
     }
     app.run();
 }

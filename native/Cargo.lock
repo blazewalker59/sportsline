@@ -3482,6 +3482,7 @@ name = "sportsline-rune"
 version = "0.0.1"
 dependencies = [
  "chrono",
+ "getrandom 0.2.17",
  "rune",
  "serde",
  "serde_json",

@@ -3,6 +3,7 @@
 //! thread before the next frame.
 
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -17,7 +18,22 @@ use crate::State;
 use crate::api::{self, Client, GameSummary, League, Me, TimelineEvent, TimelinePage};
 
 pub static HANDLE: OnceLock<AppHandle<State>> = OnceLock::new();
-static CMDS: OnceLock<Mutex<Sender<Cmd>>> = OnceLock::new();
+static CMDS: Mutex<Option<Sender<Cmd>>> = Mutex::new(None);
+/// The signed-in session; sign-out bumps it so the old session's threads stop and their late
+/// answers are dropped.
+static SESSION: AtomicU64 = AtomicU64::new(0);
+
+pub fn current() -> u64 { SESSION.load(Ordering::SeqCst) }
+
+pub fn end_session() {
+    SESSION.fetch_add(1, Ordering::SeqCst);
+    *CMDS.lock().unwrap() = None;
+}
+
+/// `push`, dropped if the session it belongs to has ended by the time it runs.
+pub fn push_s(session: u64, f: impl FnOnce(&mut State, &mut Tx) + Send + 'static) {
+    push(move |s, tx| if current() == session { f(s, tx) });
+}
 
 /// Run `f` on the UI thread with the state (no-op before the app's handle exists).
 pub fn log() -> bool { std::env::var_os("SPORTSLINE_LOG").is_some() }
@@ -43,7 +59,7 @@ pub enum Cmd {
 
 /// Ask the worker for something; the answer arrives through `push`.
 pub fn send(cmd: Cmd) {
-    if let Some(tx) = CMDS.get() { let _ = tx.lock().unwrap().send(cmd); }
+    if let Some(tx) = CMDS.lock().unwrap().as_ref() { let _ = tx.send(cmd); }
 }
 
 pub struct Boot {
@@ -64,36 +80,44 @@ pub fn boot(client: &Client) -> Result<Boot, api::Error> {
     Ok(Boot { me, leagues, follows, page, games })
 }
 
-/// The interactive app: boot in the background, then serve commands and hold `/live` open.
-pub fn start(client: Client) {
+/// The interactive app: boot in the background (unless sign-in already did), then serve
+/// commands and hold `/live` open, all tied to a fresh session.
+pub fn start(client: Client, booted: Option<Boot>) {
+    end_session();
+    let session = current();
     let (tx, rx) = channel::<Cmd>();
-    CMDS.set(Mutex::new(tx)).ok();
+    *CMDS.lock().unwrap() = Some(tx);
     let c = client.clone();
     std::thread::Builder::new().name("sl-boot".into()).spawn(move || {
-        match boot(&c) {
+        match booted.map(Ok).unwrap_or_else(|| boot(&c)) {
             Ok(b) => {
                 let follows = b.follows.clone();
-                push(move |s, _| { s.apply_boot(b); if log() { eprintln!("ui: booted, {} items, {} games", s.tl.items.len(), s.tl.games.len()); } });
+                push_s(session, move |s, _| { s.apply_boot(b); if log() { eprintln!("ui: booted, {} items, {} games", s.tl.items.len(), s.tl.games.len()); } });
                 let live = c.clone();
                 std::thread::Builder::new().name("sl-live".into())
-                    .spawn(move || run_live(live, follows)).ok();
+                    .spawn(move || run_live(session, live, follows)).ok();
             }
-            Err(e) => push(move |s, _| { s.conn = Conn::Offline(e.to_string()); s.error = Some(e.to_string()); }),
+            // A revoked or expired token: forget it and ask again.
+            Err(api::Error::Api { status: 401, .. }) => {
+                if crate::auth::read_token(&c.base).as_deref() == Some(c.token()) { crate::auth::delete_token(&c.base); }
+                push_s(session, |s, _| s.signed_out(Some("your sign-in has expired or was revoked".into())));
+            }
+            Err(e) => push_s(session, move |s, _| { s.conn = Conn::Offline(e.to_string()); s.error = Some(e.to_string()); }),
         }
     }).ok();
     std::thread::Builder::new().name("sl-cmds".into()).spawn(move || {
         while let Ok(cmd) = rx.recv() {
             match cmd {
                 Cmd::LoadOlder { follows, before } => match client.timeline(&follows, Some(&before)) {
-                    Ok(page) => push(move |s, _| {
+                    Ok(page) => push_s(session, move |s, _| {
                         s.tl.next_before = page.next_before; s.tl.with_items(page.items); s.loading_older = false;
                         if log() { eprintln!("ui: older page merged, {} items", s.tl.items.len()); }
                     }),
-                    Err(e) => push(move |s, _| { s.loading_older = false; s.error = Some(e.to_string()); }),
+                    Err(e) => push_s(session, move |s, _| { s.loading_older = false; s.error = Some(e.to_string()); }),
                 },
                 Cmd::LoadGame(id) => {
                     let r = client.game(&id).map_err(|e| e.to_string());
-                    push(move |s, tx| { s.set_detail(&id, r); tx.animated(); });
+                    push_s(session, move |s, tx| { s.set_detail(&id, r); tx.animated(); });
                 }
             }
         }
@@ -147,32 +171,33 @@ fn read(ws: &mut Ws) -> Read {
 
 /// Hold `/live` open forever: ping every 25s, reconnect with backoff, and after every reconnect
 /// refetch the first `/timeline` page and `/games` to fill the gap (the Hub never replays).
-pub fn run_live(client: Client, follows: String) {
+pub fn run_live(session: u64, client: Client, follows: String) {
     let mut attempts = 0u32;
     let mut missed = false;
-    loop {
-        push(move |s, _| s.conn = if attempts == 0 { Conn::Connecting } else { Conn::Reconnecting(attempts) });
+    while current() == session {
+        push_s(session, move |s, _| s.conn = if attempts == 0 { Conn::Connecting } else { Conn::Reconnecting(attempts) });
         if log() { eprintln!("net: connecting (attempt {attempts})"); }
         match connect(&client, &follows) {
             Ok(mut ws) => {
                 if missed {
                     if let (Ok(page), Ok(games)) = (client.timeline(&follows, None), client.games()) {
-                        push(move |s, tx| {
+                        push_s(session, move |s, tx| {
                             s.tl.with_items(page.items); s.tl.with_games(games); s.refetches += 1; tx.animated();
                             if log() { eprintln!("ui: gap refetch {} merged, {} items", s.refetches, s.tl.items.len()); }
                         });
                     }
                 }
                 attempts = 0;
-                push(|s, _| { s.conn = Conn::Live; if log() { eprintln!("ui: conn = live"); } });
+                push_s(session, |s, _| { s.conn = Conn::Live; if log() { eprintln!("ui: conn = live"); } });
                 let mut pinged = Instant::now();
                 let why = loop {
+                    if current() != session { ws.close(None).ok(); return; }
                     if pinged.elapsed() >= Duration::from_secs(25) {
                         if let Err(e) = ws.send(Message::text("ping")) { break e.to_string(); }
                         pinged = Instant::now();
                     }
                     match read(&mut ws) {
-                        Read::Frame(events) if !events.is_empty() => push(move |s, tx| {
+                        Read::Frame(events) if !events.is_empty() => push_s(session, move |s, tx| {
                             s.frames += 1;
                             if log() { eprintln!("ui: frame {} ({} events), {} items", s.frames, events.len(), s.tl.items.len()); }
                             if s.apply_events(events) { tx.animated(); }
@@ -186,12 +211,12 @@ pub fn run_live(client: Client, follows: String) {
             Err(e) => {
                 eprintln!("sportsline: {e}");
                 let e2 = e.clone();
-                push(move |s, _| s.conn = Conn::Offline(e2));
+                push_s(session, move |s, _| s.conn = Conn::Offline(e2));
             }
         }
         missed = true;
         attempts += 1;
-        push(move |s, _| s.conn = Conn::Reconnecting(attempts));
+        push_s(session, move |s, _| s.conn = Conn::Reconnecting(attempts));
         let wait = backoff(attempts);
         if log() { eprintln!("net: retry in {wait:?}"); }
         std::thread::sleep(wait);
