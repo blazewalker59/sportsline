@@ -36,10 +36,38 @@ native"), each with a fresh `Idempotency-Key` and retried with the same one when
   Marker moves up as items scroll into view and is saved 3 seconds after the last one ("New since
   you looked" marks where it stood); League order and which Leagues All shows (⚙).
 - **Cash out** (needs "Can cash out" for this Mac on the web's Agents page): from the
-  Prediction pane. A single quotes at once (good 30 s, counted down); a Combo asks Kalshi's
+  Prediction pane (or C). A single quotes at once (good 30 s, counted down); a Combo asks Kalshi's
   market makers and shows their best quote as it arrives (the request is closed when you leave).
-  Hold the key to sell. A moved price or expired quote says so and offers a new one; a sale
-  whose answer is lost is read back, never sent twice.
+  Sell all, half, or a typed count (in hundredths, no more than held): a typed count shows no
+  price and can't be held until its own quote is in. Hold the key, or hold Return or Space, to
+  sell; a tap never does, and focus leaving the key stops the hold. A moved price or expired
+  quote says so and offers a new one; a sale whose answer is lost is read back, never sent twice.
+  **Open in Kalshi** beside it goes to a single's market, or to the portfolio for a Combo.
+- **Alert levels** (`account`): Settings › Alerts, for Following, Predictions and Fantasy (the
+  latter two once linked). A change shows at once and saves behind; a refusal puts it back.
+- **College opt-ins** (`account`): Settings › Leagues lists college Teams (`/follows/teams`),
+  with a filter; following one brings its Games into All.
+
+## Predictions, Sharp picks and the Record
+
+- **Sharp picks** (`/sharp`, `/sharp/history`): the day's slate, each pick opening to its fee,
+  form, sources and Open in Kalshi; the combo with its legs and "take it under"; how picks work;
+  the picks' record (beat the close, closing line value, return by grade, calibration).
+- **Your record** (`/predictions/record/summary`, built on the server): 7D, 30D, all, or two
+  days picked (in the Mac's zone); totals, the trend chart, "are you beating the odds?", what's
+  worth noticing, and breakdowns by sport, market, combo size and leg.
+- **Odds** in the pane: since you got in (`/predictions/{id}?window=life`, with the scoring plays
+  that moved them) or the last day.
+- **Prices** as cents or multipliers (`/viewer`'s `priceDisplay`; Predictions › Kalshi or
+  Settings › Display). Saving it from the Mac waits on a `/api/v1` endpoint: until then it
+  holds on this Mac for the session.
+- **Appearance**: the Mac's, Light or Graphite (☾/☀ or Settings › Display), and Settings ›
+  Keyboard's "Show shortcuts on buttons", remembered on this Mac
+  (`~/Library/Application Support/Sportsline/settings.json`; never written by tests or tooling).
+- **Keys** (app/commands.rs lists them for the keymap): ↑/↓ or K/J walk the Predictions and the
+  pane follows; Return or → opens; ← closes; C cashes out; A asks to approve and R rejects the
+  waiting trade; arrows move segmented controls and the custom range's days; sheets keep focus
+  and hand it back; Esc closes the sheet, then the pane, and clears the college filter.
 - **Agents' trades** (same switch): "Waiting for you" above Predictions; Approve asks first.
 - **Roster moves** (needs "Can make roster moves"; ESPN leagues with moves on): in the Matchup
   pane, Drop a Player, or ADD A PLAYER from Available players (search, position, last 15 days,
@@ -113,7 +141,10 @@ frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live
 `cash-out`, `cash-out-combo`, `cash-out-asking`, `cash-out-sold`, `cash-out-moved`,
 `cash-out-scope`, `trades`, `trade-confirm`, `trades-locked`, `roster`, `roster-drop`,
 `roster-locked`, `players`, `players-add`, `settings`, `game-actions`, `notice-scope`
-(screenshots in `screenshots/actions/`).
+(screenshots in `screenshots/actions/`); Predictions: `sharp`, `record`, `record-custom`,
+`multiplier`, `predictions-pane-life`, `predictions-pane-day`, `cash-out-custom`,
+`settings-college`, `settings-alerts`, `settings-display`, `settings-keyboard` (screenshots in
+`screenshots/predictions/`, 1440×900, `--theme light|dark`).
 
 Actions against a real server (local only; it puts back what it changes), with a device token
 holding `read` and `account`:
@@ -152,7 +183,12 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
 - `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
   (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
 - `src/demo.rs`: demo data, as API types.
-- `tests/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc).
+- `tests/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc);
+  `tests/keyboard.rs`: key sequences on the Predictions screens, the cash-out sheet and Settings.
+- `src/api/{sharp,record,alerts}.rs`, `src/app/{extras,commands}.rs`, `src/ui/{sharp,record,
+  settings,alerts}.rs`: Sharp picks, the Record, odds, Alerts, college opt-ins and display
+  settings. `tests/fixtures/schema/` holds copies of the schemas they're typed against (from the
+  API branches); once those merge, point the tests at `../api/schema/` and drop the copies.
 - `scripts/bundle.sh`: the app bundle; `scripts/vendor/`: Rune's installer (MIT), with an
   `--applications DIR` option added.
 
@@ -181,9 +217,11 @@ Not production-ready yet, and not fixed in this round:
   (only backoff); the first page and the socket open separately, so an event in that gap waits
   for the next reconnect's refetch.
 - **Paging**: a LOAD OLDER button, not on scroll.
-- **Predictions**: odds history is the last day from `/predictions` (the web's chart reads
-  more); no Record ranges or calibration, Sharp picks, or live Progress updates. Cash out sells
-  all or half (the web also takes a typed count); no "Open in Kalshi".
+- **Predictions**: no live Progress updates; the odds chart has no tap-for-the-nearest-play or
+  overview scrubber (the web's); the price display can't be saved to the account from the Mac
+  yet (no endpoint).
+- **Keyboard**: the app-wide keymap, menu items, ⌘K and the ⌘/ help come later; the
+  Predictions, Settings and Alerts commands are in app/commands.rs for it.
 - **Fantasy**: other Matchups in a league are scores only (their Lineups aren't served by
   `/api/v1`); no category day-by-day, Who Has or history. Lineup changes (start/sit) aren't
   offered: the server's moves are add, claim and drop. No FAAB bid on claims yet.

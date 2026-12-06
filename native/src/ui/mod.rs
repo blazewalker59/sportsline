@@ -6,9 +6,13 @@
 //! centred in what's left.
 
 mod actions;
+mod alerts;
 mod fantasy;
 pub mod format;
 mod predictions;
+mod record;
+mod settings;
+mod sharp;
 mod sign_in;
 pub mod theme;
 mod timeline;
@@ -56,7 +60,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Tab::Timeline => (timeline::list(s, ui), timeline::pane(s, ui)),
         Tab::Predictions => (predictions::list(s, ui), predictions::pane(s, ui)),
         Tab::Fantasy => (fantasy::list(s, ui), fantasy::pane(s, ui)),
-        Tab::Settings => (actions::settings(s, ui), None),
+        Tab::Settings => (settings::view(s, ui), None),
     };
     let mut root = col().key("root").w_full().h_full().fill(ui.k.bg).child(top_bar(s, ui)).child(split(list, pane, ui));
     if let Some(n) = actions::notice_bar(s, ui.k) {
@@ -111,12 +115,19 @@ fn top_bar(s: &State, ui: Ui) -> El {
     if ui.width >= 1100.0 && !s.is_demo() {
         right = right.child(text(s.config.host().to_string()).key("host").font(LABEL_LIGHT).color(k.muted).mr(4.0));
     }
-    let theme = pill("theme-toggle", if dark { "☀" } else { "☾" }, k).on_press(move |s: &mut State| s.dark = Some(!dark));
+    // Light or Graphite, remembered on this Mac (Settings › Display also offers the Mac's own).
+    let theme = pill("theme-toggle", if dark { "☀" } else { "☾" }, k)
+        .label(if dark { "Light appearance" } else { "Graphite appearance" })
+        .on_press(move |s: &mut State| s.set_dark(Some(!dark)));
     let on_settings = s.tab == Tab::Settings;
-    let gear = pill("settings", "⚙", k)
-        .label("League settings")
-        .checked(on_settings)
-        .on_press(move |s: &mut State| if on_settings { s.go(Tab::Timeline) } else { s.open_settings() });
+    let gear = pill("settings", "⚙", k).label("Settings").checked(on_settings).on_press(move |s: &mut State| {
+        if on_settings {
+            s.go(Tab::Timeline)
+        } else {
+            let last = s.more.settings_tab;
+            s.open_settings_tab(last)
+        }
+    });
     right = right.child(timeline::conn_pill(s, k)).child(gear).child(theme).child(account_key(s, k));
     row()
         .key("titlebar")
