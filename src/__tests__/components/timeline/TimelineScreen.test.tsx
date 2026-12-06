@@ -45,6 +45,7 @@ const fx = timelineFixture(day)
 vi.mock('@/lib/timeline/useLiveTimeline', () => ({
   useLiveTimeline: () => ({
     items: fx.items,
+    follows: [],
     previousItems: [],
     previousGames: [],
     games: fx.games,

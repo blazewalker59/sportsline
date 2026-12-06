@@ -18,6 +18,14 @@ import {
   toStats,
 } from './categories'
 import { SPORTS, slotName } from './sports'
+import type { z } from 'zod'
+import type {
+  leagueMatchupSchema,
+  leagueMatchupSideSchema,
+  lineupPlayerSchema,
+  matchupSideSchema,
+  matchupViewSchema,
+} from '@/lib/api/schemas'
 import type { CategoryResult, LeagueCategory, Stats } from './categories'
 import type { WhatIfMatchupInput, WhatIfPlayer } from './whatIf'
 import type { FantasySport } from './sports'
@@ -166,116 +174,17 @@ export interface WireLeague {
 
 // ─── What Sportsline keeps ─────────────────────────────────────────────────
 
-export interface LineupPlayer {
-  /**
-   * ESPN's player id (an ESPN athlete id; negative for D/ST). For another
-   * provider, a stand-in unique within the league (see sleeper/read.ts).
-   */
-  espnId: number
-  /** The provider's own player id, when that isn't ESPN. */
-  sourcePlayerId?: string
-  /** A headshot found for the Player (when ESPN's id can't give one). */
-  headshot?: string | null
-  /** Our Player, once matched (for links, the feed and Alerts). */
-  playerId?: string | null
-  name: string
-  slot: string
-  slotId: number
-  /** ESPN's position id (football: 1 QB, 2 RB, 3 WR, 4 TE, 5 K, 16 D/ST). */
-  positionId: number | null
-  starter: boolean
-  /** Fantasy points this scoring period so far (null before any stats). */
-  points: number | null
-  projected: number | null
-  proTeamId: number | null
-  injury: string | null
-  /** ESPN: the share of its leagues that roster the Player (0–100). */
-  owned?: number
-  /** Where this period's points came from: each stat's value and points. */
-  breakdown: Array<{
-    statId: number
-    /** The stat's name, when it isn't one of ESPN's stat ids. */
-    label?: string
-    value: number
-    points: number
-  }>
-  /** Category leagues: their line today in the league's categories. */
-  dayLine?: Array<{ label: string; value: string }> | null
-  /** Category leagues: their raw stats that day, by ESPN stat id. */
-  dayStats?: Stats | null
-  /** Our Team, its logo and abbreviation (for D/ST, and the Game's state). */
-  teamId?: string | null
-  teamLogo?: string | null
-  teamAbbrev?: string | null
-}
+export type LineupPlayer = z.output<typeof lineupPlayerSchema>
 
-export interface MatchupSide {
-  teamId: number
-  name: string
-  abbrev: string
-  logo: string | null
-  record: string | null
-  /** Live Fantasy points (Starters). */
-  score: number
-  projected: number | null
-  lineup: Array<LineupPlayer>
-  /**
-   * Category leagues: the whole matchup so far, a row per Player who's on
-   * the roster or counted this matchup, `dayStats` holding their matchup
-   * line. `starter` marks who counted.
-   */
-  summary?: Array<LineupPlayer> | null
-}
+export type MatchupSide = z.output<typeof matchupSideSchema>
 
-export interface MatchupView {
-  sport: FantasySport
-  leagueName: string
-  scoringType: string
-  matchupPeriod: number
-  scoringPeriod: number
-  mine: MatchupSide
-  /** Null on a bye week. */
-  opponent: MatchupSide | null
-  /**
-   * Category leagues: each category's values and leader. Each side's
-   * `score` is then the categories it leads; ties are counted here.
-   */
-  categories?: Array<CategoryResult> | null
-  ties?: number
-  /** Category leagues: each category from today's Starters alone. */
-  today?: Array<CategoryResult> | null
-  /** The matchup's scoring periods (days), first to last. */
-  days?: Array<number>
-  /**
-   * The league's other Matchups this period, as scores: the Viewer's own
-   * Matchup only (each opens in full on demand, readLeagueMatchup).
-   */
-  others?: Array<LeagueMatchup>
-  /**
-   * When it was read from its provider, once stored: a failed sync keeps
-   * the last one, so its age is how old the scores are.
-   */
-  asOf?: string
-}
+export type MatchupView = z.output<typeof matchupViewSchema>
 
 /** One side of another Matchup in the league, as its scoreboard shows it. */
-export interface LeagueMatchupSide {
-  teamId: number
-  name: string
-  abbrev: string
-  logo: string | null
-  record: string | null
-  /** Fantasy points, or in a category league the categories it leads. */
-  score: number
-}
+export type LeagueMatchupSide = z.output<typeof leagueMatchupSideSchema>
 
 /** Another Matchup in the Viewer's league: two teams, or one on a bye. */
-export interface LeagueMatchup {
-  left: LeagueMatchupSide
-  right: LeagueMatchupSide | null
-  /** Category leagues: categories neither side leads. */
-  ties?: number
-}
+export type LeagueMatchup = z.output<typeof leagueMatchupSchema>
 
 /** A Matchup read as if `left` were the Viewer's, down to its scores. */
 export function asLeagueMatchup(view: MatchupView): LeagueMatchup {

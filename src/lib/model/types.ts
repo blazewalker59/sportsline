@@ -5,7 +5,10 @@
  * (docs/adr/0002).
  */
 
+import type { z } from 'zod'
 import type { Conference } from './leagues'
+import type { gameBoxSchema, teamStatSchema } from '@/lib/api/schemas'
+import type { playerOverviewSchema } from '@/lib/api/entitySchemas'
 
 export const LEAGUES = ['mlb', 'nba', 'nfl', 'cfb', 'cbb', 'nhl'] as const
 export type League = (typeof LEAGUES)[number]
@@ -20,7 +23,7 @@ export const COLLEGE_LEAGUES: ReadonlyArray<League> = ['cfb', 'cbb']
 export const isCollege = (league: League): boolean =>
   COLLEGE_LEAGUES.includes(league)
 
-const SIGNIFICANCES = ['scoring', 'notable', 'routine'] as const
+export const SIGNIFICANCES = ['scoring', 'notable', 'routine'] as const
 export type Significance = (typeof SIGNIFICANCES)[number]
 
 export type Side = 'away' | 'home'
@@ -118,60 +121,26 @@ export interface Situation {
 }
 
 /**
- * A Game's box score in a League-agnostic table shape: a linescore by
- * segment plus stat tables per side. `TPlayer` is how a row names its player: a
- * SourceRef from the adapter, a Sportsline id once stored.
+ * A box score as stored (players by Sportsline id, null if never
+ * resolved): a linescore by segment plus stat tables per side. Its shape
+ * is the API's (gameBoxSchema).
  */
-interface Box<TPlayer> {
-  linescore: {
-    segments: Array<string>
-    away: Array<number | null>
-    home: Array<number | null>
-    totalColumns: Array<string>
-    awayTotals: Array<number>
-    homeTotals: Array<number>
-  }
-  tables: Array<BoxTable<TPlayer>>
-  /**
-   * The teams' totals side by side (Total yards, Rebounds, Hits), as the
-   * Source counts them. Absent from boxes stored before the Source gave
-   * them; lib/games/teamStats derives what it can from the tables then.
-   */
-  teamStats?: Array<TeamStat>
-}
+export type GameBox = z.output<typeof gameBoxSchema>
 
 /** One team total for both sides, as shown ("9-18", "31:20", "463"). */
-export interface TeamStat {
-  label: string
-  away: string
-  home: string
-  /**
-   * How the two compare: as numbers (the default), as made of attempted
-   * ("9-18" → 50%), by the first figure ("8-78" penalties → 8), or as a
-   * clock ("31:20" possession).
-   */
-  compare?: 'rate' | 'first' | 'clock'
-  /** Fewer is better (turnovers, penalties). */
-  lower?: boolean
-}
+export type TeamStat = z.output<typeof teamStatSchema>
 
-interface BoxTable<TPlayer> {
-  side: Side
-  title: string
-  columns: Array<string>
-  rows: Array<{
-    player: TPlayer
-    /** e.g. position. */
-    note: string | null
-    /** Entered the Game as a substitute. */
-    sub: boolean
-    values: Array<string | number>
-  }>
-}
+type BoxTable = GameBox['tables'][number]
+type BoxRow = BoxTable['rows'][number]
 
-export type SourceBox = Box<SourceRef>
-/** A box score as stored: players by Sportsline id (null if never resolved). */
-export type GameBox = Box<{ id: string | null; name: string }>
+/** A box score as an adapter reports it: each row names a SourceRef. */
+export type SourceBox = Omit<GameBox, 'tables'> & {
+  tables: Array<
+    Omit<BoxTable, 'rows'> & {
+      rows: Array<Omit<BoxRow, 'player'> & { player: SourceRef }>
+    }
+  >
+}
 
 /** Everything an adapter knows about one Game at one moment. */
 export interface GameSnapshot {
@@ -260,43 +229,8 @@ export interface SourceAdapter {
   ) => Promise<PlayerOverview | null>
 }
 
-/** A Player at a glance, from their Source (a Player's page and sheet). */
-export interface PlayerOverview {
-  /** Season stats, e.g. "2026 Passing": labelled values. */
-  season: {
-    title: string
-    /** `group` splits a mixed line: Passing, then Rushing. */
-    stats: Array<{ label: string; value: string; group?: string }>
-  } | null
-  /** Recent Games, newest first, each with the Player's line. */
-  recent: Array<{
-    date: string
-    opponent: string
-    home: boolean
-    result: string | null
-    score: string | null
-    line: string
-    /** The game's headline stat (form.label), for the form chart. */
-    value: number | null
-  }>
-  /**
-   * What the form chart shows: the headline stat ("Rec yds", "PTS", "K")
-   * and its season per-game average (or the recent games' mean).
-   */
-  form: {
-    label: string
-    average: number | null
-    /** "Season avg" or "5-game avg". */
-    averageLabel: string
-  } | null
-  next: { date: string; opponent: string; home: boolean } | null
-  news: Array<{
-    headline: string
-    published: string | null
-    url: string | null
-  }>
-  /** The latest fantasy note (e.g. Rotowire's), if any. */
-  note: { headline: string; story: string | null } | null
-  /** Fantasy standing, e.g. "QB15 · 90% owned". */
-  fantasy: string | null
-}
+/**
+ * A Player at a glance, from their Source (a Player's page and sheet).
+ * Its shape is in the /api/v1 contract (src/lib/api/entitySchemas.ts).
+ */
+export type PlayerOverview = z.output<typeof playerOverviewSchema>

@@ -152,7 +152,7 @@ function Timeline({
   const viewer = data?.viewer ?? null
   const followed = data?.follows
   const s = useTimelineScope({ requestedScope, predictionId, matchupId })
-  const { scope, follows } = s
+  const { scope, source: feed } = s
   const [predictionOpen, setPredictionOpen] = useState<string | null>(null)
   // A league's sheet: the Viewer's Matchup, or another in the league.
   const [matchupOpen, setMatchupOpen] = useState<{
@@ -186,7 +186,7 @@ function Timeline({
   // Highlights = Scoring and Notable Plays only. It starts on when the
   // Viewer sees every League (the default Follows), off for their own Follows.
   const [highlights, setHighlights] = useState(() => !followed?.length)
-  const timeline = useLiveTimeline(follows, sportsDay, today)
+  const timeline = useLiveTimeline(feed, sportsDay, today)
   // What the Viewer has riding on the plays: their Starters (and their
   // opponents'), and their open Predictions' Players and Games.
   const stakes = useMemo(
@@ -361,9 +361,11 @@ function Timeline({
   const scopeTyping = useMemo(
     () =>
       isToday
-        ? typingRows(timeline.games.filter((g) => followsGame(g, follows)))
+        ? typingRows(
+            timeline.games.filter((g) => followsGame(g, timeline.follows)),
+          )
         : [],
-    [timeline.games, follows, isToday],
+    [timeline.games, timeline.follows, isToday],
   )
   const gameTyping = useMemo(
     () =>

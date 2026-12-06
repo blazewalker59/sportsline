@@ -11,6 +11,7 @@ const server = vi.hoisted(() => ({
   getApiTokens: vi.fn(),
   getTrading: vi.fn(),
   getBetRecord: vi.fn(),
+  setMacAppScopes: vi.fn(),
 }))
 vi.mock('@/lib/agents/server', () => server)
 vi.mock('@/lib/ops/useClientErrors', () => ({ sendClientError: vi.fn() }))
@@ -23,6 +24,7 @@ const TOKEN: ApiTokenRow = {
   name: 'Grok',
   prefix: 'sl_ab12',
   scopes: ['read'],
+  kind: 'agent',
   createdAt: '2026-11-01T12:00:00Z',
   lastUsedAt: null,
 }
@@ -65,6 +67,71 @@ describe('AgentsScreen', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('lists Mac apps’ sign-ins apart from Agents’ tokens', async () => {
+    server.getApiTokens.mockResolvedValue([
+      TOKEN,
+      { ...TOKEN, id: 't2', name: 'Studio Mac', kind: 'device' },
+    ])
+    renderScreen(AgentsScreen)
+    const macs = (await screen.findByText('Mac apps')).closest('section')!
+    expect(within(macs).getByText('Studio Mac')).toBeTruthy()
+    expect(within(macs).getByText('Mac app')).toBeTruthy()
+    expect(within(macs).queryByText('Grok')).toBeNull()
+    expect(within(macs).getByRole('button', { name: 'Revoke' })).toBeTruthy()
+  })
+
+  it('switches cash out and roster moves on per Mac, after asking', async () => {
+    const mac: ApiTokenRow = {
+      ...TOKEN,
+      id: 't2',
+      name: 'Studio Mac',
+      kind: 'device',
+      scopes: ['read', 'account'],
+    }
+    server.getApiTokens.mockResolvedValue([TOKEN, mac])
+    server.setMacAppScopes.mockResolvedValue(['read', 'account', 'trade'])
+    const confirm = vi.fn()
+    vi.stubGlobal('confirm', confirm)
+    renderScreen(AgentsScreen)
+    const macs = (await screen.findByText('Mac apps')).closest('section')!
+    const box = (name: RegExp) =>
+      within(macs).getByRole<HTMLInputElement>('checkbox', { name })
+    expect(box(/Can cash out/).checked).toBe(false)
+    expect(box(/Can make roster moves/).checked).toBe(false)
+    // An Agent's token has no such switches.
+    expect(
+      screen.getAllByRole('checkbox', { name: /Can cash out/ }),
+    ).toHaveLength(1)
+
+    confirm.mockReturnValueOnce(false)
+    fireEvent.click(box(/Can cash out/))
+    expect(server.setMacAppScopes).not.toHaveBeenCalled()
+
+    // Switched on once the Viewer says yes; the list is read again.
+    server.getApiTokens.mockResolvedValue([
+      TOKEN,
+      { ...mac, scopes: ['read', 'account', 'trade'] },
+    ])
+    confirm.mockReturnValueOnce(true)
+    fireEvent.click(box(/Can cash out/))
+    await vi.waitFor(() =>
+      expect(server.setMacAppScopes).toHaveBeenCalledWith({
+        data: { id: 't2', trade: true },
+      }),
+    )
+    await vi.waitFor(() => expect(box(/Can cash out/).checked).toBe(true))
+
+    // Switching off doesn't ask.
+    fireEvent.click(box(/Can cash out/))
+    await vi.waitFor(() =>
+      expect(server.setMacAppScopes).toHaveBeenLastCalledWith({
+        data: { id: 't2', trade: false },
+      }),
+    )
+    expect(confirm).toHaveBeenCalledTimes(2)
+    vi.unstubAllGlobals()
+  })
+
   it('a failed tokens read says so instead of “None yet”, and retries', async () => {
     server.getApiTokens
       .mockRejectedValueOnce(new Error('offline'))
@@ -101,6 +168,8 @@ describe('AgentsScreen', () => {
           expiresAt: new Date(now + 7 * 60_000).toISOString(),
           decidedAt: null,
           approvedDay: null,
+          deviceTokenId: null,
+          deviceName: null,
           orderId: null,
           filledCount: null,
           avgPriceDollars: null,

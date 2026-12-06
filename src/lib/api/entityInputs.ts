@@ -1,0 +1,29 @@
+/**
+ * The entity screens' part of api/schema/ (./jsonSchema): their answers
+ * (./entitySchemas) and the handlers' own input schemas, as the routes
+ * (./entityRoutes) parse them. Server-only (the inputs live with their
+ * handlers).
+ */
+
+import { teamGameInput } from './entityRoutes'
+import { playDetailInput } from '@/lib/games/playDetail'
+import { playerIdInput, playerPageInput } from '@/lib/players/read'
+import { teamIdInput } from '@/lib/teams/read'
+import {
+  followablesSearchInput,
+  leagueFollowablesInput,
+} from '@/lib/viewer/followables'
+import { alertLevelsInput } from '@/lib/push/levels'
+
+export { ENTITY_SCHEMAS } from './entitySchemas'
+
+export const ENTITY_INPUTS = {
+  'play.input': playDetailInput,
+  'player.input': playerIdInput,
+  'player-plays.input': playerPageInput,
+  'team.input': teamIdInput,
+  'team-game.input': teamGameInput,
+  'follows-search.input': followablesSearchInput,
+  'follows-teams.input': leagueFollowablesInput,
+  'alerts.input': alertLevelsInput,
+} as const

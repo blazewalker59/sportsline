@@ -1,0 +1,32 @@
+//! Sportsline for Mac: the live Timeline, Predictions and Fantasy, on Rune, reading the same
+//! `/api/v1` and `/live` the web app's data comes from (docs/adr/0013, docs/api-v1.md).
+//!
+//! - `api`: the v1 types and the HTTP client.
+//! - `timeline`: the Timeline's items and Games, merged by id (Revisions, Overturns, Removals).
+//! - `stakes`: what the Viewer has riding on a play or Game (Fantasy Starters, Prediction Legs).
+//! - `backend`, `live`: requests on a worker thread and the `/live` socket, as `Response`s.
+//! - `auth`: signing in through the browser and the Keychain.
+//! - `app`: state, actions and the reducer; `ui`: the views.
+//! - `keys`: the one keymap (key handling, the menu bar, ⌘K, the ⌘/ help, keycap hints).
+//! - `demo`: sample data for demo mode and tests.
+//! - `media`: team logos, headshots and League marks (async loader, disk cache, `/logo`).
+//! - `update`: in-app updates (Check for Updates…, the signed manifest, install and rollback).
+
+pub mod api;
+pub mod app;
+pub mod auth;
+pub mod backend;
+pub mod cashout;
+pub mod config;
+pub mod demo;
+pub mod keys;
+pub mod live;
+pub mod log;
+pub mod media;
+pub mod net;
+pub mod notify;
+pub mod prefs;
+pub mod stakes;
+pub mod timeline;
+pub mod ui;
+pub mod update;

@@ -8,106 +8,41 @@
  */
 
 import { categoryValue, formatCategory, rateVolume } from './categories'
+import type {
+  categoryLeadersSchema,
+  categoryPlaceSchema,
+  leaderPlayerSchema,
+  positionLeadersSchema,
+  scoringLeadersSchema,
+  teamCategoryLeadersSchema,
+  teamLeaderSchema,
+  teamPlaceSchema,
+} from '@/lib/api/schemas'
+import type { z } from 'zod'
 import type { CategoryResult, LeagueCategory } from './categories'
 import type { LineupPlayer, MatchupSide, MatchupView } from './matchup'
 import type { FantasySport } from './sports'
 
 /** A Player as the leaders show them, with the Fantasy team that has them. */
-export type LeaderPlayer = Pick<
-  LineupPlayer,
-  | 'espnId'
-  | 'sourcePlayerId'
-  | 'headshot'
-  | 'playerId'
-  | 'name'
-  | 'positionId'
-  | 'proTeamId'
-  | 'teamId'
-  | 'teamAbbrev'
-  | 'teamLogo'
-  | 'starter'
-> & {
-  /** Fantasy points, or the Category's count. */
-  points: number
-  fantasyTeamId: number
-  fantasyTeam: string
-  mine: boolean
-}
+export type LeaderPlayer = z.output<typeof leaderPlayerSchema>
 
 /** A Player's place in a Category: `points` holds their value. */
-export type CategoryPlace = LeaderPlayer & {
-  /** Their value, as the Category shows it. */
-  value: string
-  /** A rate's parts: "8-15", "5.1 IP". */
-  parts?: string
-}
+export type CategoryPlace = z.output<typeof categoryPlaceSchema>
 
 /** One Category's top Players, its leader first. */
-export interface CategoryLeaders {
-  statId: number
-  label: string
-  /**
-   * Lower wins (ERA, turnovers): a rate then ranks lowest first, and a
-   * count most first, as who's costing their side the Category.
-   */
-  reverse: boolean
-  /** A rate's volume to rank: "5+ FGA". */
-  minimum?: string
-  /** At most TOP_PLAYERS. */
-  players: Array<CategoryPlace>
-}
+export type CategoryLeaders = z.output<typeof categoryLeadersSchema>
 
 /** A Fantasy team's place in a Category: its total, as the Category shows it. */
-export interface TeamPlace {
-  teamId: number
-  name: string
-  abbrev: string
-  value: string
-  mine: boolean
-}
+export type TeamPlace = z.output<typeof teamPlaceSchema>
 
 /** One Category's every team, its leader first. */
-export interface TeamCategoryLeaders {
-  statId: number
-  label: string
-  /** Lower wins (ERA, turnovers): ranked lowest first. */
-  reverse: boolean
-  /** Every team with a total, best first. */
-  teams: Array<TeamPlace>
-}
+export type TeamCategoryLeaders = z.output<typeof teamCategoryLeadersSchema>
 
-export interface TeamLeader {
-  teamId: number
-  name: string
-  abbrev: string
-  score: number
-  mine: boolean
-}
+export type TeamLeader = z.output<typeof teamLeaderSchema>
 
-export interface PositionLeaders {
-  /** ESPN's position id (fantasy/sports.ts). */
-  positionId: number
-  /** Best first. */
-  players: Array<LeaderPlayer>
-}
+export type PositionLeaders = z.output<typeof positionLeadersSchema>
 
-export interface ScoringLeaders {
-  scoringPeriod: number
-  /** Points leagues: the top Players this scoring period, best first. */
-  players: Array<LeaderPlayer>
-  /** Points leagues: each position's top Players this scoring period. */
-  positions?: Array<PositionLeaders>
-  /** Category leagues: each Category's top Players today. */
-  categories: Array<CategoryLeaders>
-  /** Category leagues: each Category's top Players over the matchup. */
-  matchupCategories?: Array<CategoryLeaders>
-  /** Category leagues: each Category's teams ranked on today's Starters. */
-  teamCategories?: Array<TeamCategoryLeaders>
-  /** Category leagues: each Category's teams ranked over the matchup. */
-  matchupTeamCategories?: Array<TeamCategoryLeaders>
-  /** Points leagues: every team's score this matchup, best first. */
-  teams: Array<TeamLeader>
-}
+export type ScoringLeaders = z.output<typeof scoringLeadersSchema>
 
 /** How many Players the leaders list. */
 export const TOP_PLAYERS = 10

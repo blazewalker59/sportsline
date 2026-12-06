@@ -1,0 +1,61 @@
+{
+  "title": "fantasy-players.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/FantasyPlayersInput",
+  "$defs": {
+    "FantasyPlayersInput": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "default": "",
+          "type": "string",
+          "maxLength": 60
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "span": {
+          "default": "season",
+          "type": "string",
+          "enum": [
+            "season",
+            "recent"
+          ]
+        },
+        "sort": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "flipped": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      }
+    }
+  }
+}

@@ -28,6 +28,8 @@ function item(overrides: Partial<TimelineItem> = {}): TimelineItem {
     status: 'active',
     revisedAt: null,
     overturnOf: null,
+    headline: null,
+    summary: null,
     players: [{ id: 'pl_judge', name: 'Aaron Judge', role: 'batter' }],
     detail: null,
     ...overrides,

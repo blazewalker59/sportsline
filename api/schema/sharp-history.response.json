@@ -1,0 +1,76 @@
+{
+  "title": "sharp-history.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/SharpHistory",
+  "$defs": {
+    "SharpHistory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "day": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "single",
+              "combo"
+            ]
+          },
+          "grade": {
+            "$ref": "#/$defs/SharpGrade"
+          },
+          "price": {
+            "type": "number"
+          },
+          "fair": {
+            "type": "number"
+          },
+          "closingPrice": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "won",
+                  "lost",
+                  "void"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "day",
+          "kind",
+          "grade",
+          "price",
+          "fair",
+          "closingPrice",
+          "result"
+        ]
+      }
+    },
+    "SharpGrade": {
+      "type": "string",
+      "enum": [
+        "strong",
+        "edge",
+        "thin"
+      ]
+    }
+  }
+}

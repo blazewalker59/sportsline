@@ -1,0 +1,39 @@
+{
+  "title": "reaction.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/SetReactionInput",
+  "$defs": {
+    "SetReactionInput": {
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "emoji": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "🔥",
+                "😱",
+                "😭",
+                "💀",
+                "🐐",
+                "👏"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "itemId",
+        "emoji"
+      ]
+    }
+  }
+}

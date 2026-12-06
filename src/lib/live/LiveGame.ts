@@ -23,7 +23,7 @@ import {
   nextPollDelay,
   retryAfterFailure,
 } from './pacing'
-import { itemRow, storedSituation, toTimelineItem } from './rows'
+import { apiSituation, itemRow, storedSituation, toTimelineItem } from './rows'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { SeenItem } from './diff'
 import type { ItemRow, TrackedGame } from './rows'
@@ -38,7 +38,13 @@ import type {
 } from '@/lib/model/types'
 import { sourceFor } from '@/lib/sources'
 import { isCollege } from '@/lib/model/types'
-import { games, itemPlayers, players, timelineItems } from '@/lib/db/schema'
+import {
+  games,
+  itemPlayers,
+  players,
+  timelineChanges,
+  timelineItems,
+} from '@/lib/db/schema'
 import { teamColors } from '@/lib/brand/teamColors'
 import { dbFromD1 } from '@/lib/db'
 import { isAlertCandidate } from '@/lib/push/alerts'
@@ -93,6 +99,8 @@ const ITEM_ROWS_PER_INSERT = 3
 const PLAYER_ROWS_PER_INSERT = 45
 /** Ids a statement matches with `inArray`, beside a few other values. */
 const IDS_PER_STATEMENT = 90
+/** Change-log rows per insert: 5 bound values each, under D1's 100. */
+const CHANGE_ROWS_PER_INSERT = 19
 
 export interface TrackRequest extends TrackedGame {
   awayTeam: TrackedGame['awayTeam'] & { name: string }
@@ -512,9 +520,54 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
           .onConflictDoNothing(),
       )
     }
+    // The change log (docs/adr/0013, "Catch-up"): a row per event /live
+    // gets, in the same batch, so a change and its cursor commit together.
+    const logged: Array<{
+      kind: 'upsert' | 'remove' | 'game'
+      targetId: string
+    }> = [
+      ...(gameChanged
+        ? [{ kind: 'game' as const, targetId: game.gameId }]
+        : []),
+      ...[...upserts.map((r) => r.id), ...overturnedIds].map((targetId) => ({
+        kind: 'upsert' as const,
+        targetId,
+      })),
+      ...removedIds.map((targetId) => ({ kind: 'remove' as const, targetId })),
+    ]
+    const logFrom = statements.length
+    for (const part of chunk(logged, CHANGE_ROWS_PER_INSERT)) {
+      statements.push(
+        db
+          .insert(timelineChanges)
+          .values(
+            part.map((c) => ({
+              ...c,
+              gameId: game.gameId,
+              sportsDay: game.sportsDay,
+              changedAt: now,
+            })),
+          )
+          .returning({
+            seq: timelineChanges.seq,
+            kind: timelineChanges.kind,
+            targetId: timelineChanges.targetId,
+          }),
+      )
+    }
+    /** Each logged change's cursor, by `kind:targetId`. */
+    const seqOf = new Map<string, number>()
     if (statements.length > 0) {
       const [first, ...rest] = statements
-      await db.batch([first, ...rest])
+      const results = await db.batch([first, ...rest])
+      for (const rows of results.slice(logFrom) as Array<
+        Array<{ seq: number; kind: string; targetId: string }>
+      >)
+        for (const r of rows) seqOf.set(`${r.kind}:${r.targetId}`, r.seq)
+    }
+    const seq = (kind: string, id: string) => {
+      const at = seqOf.get(`${kind}:${id}`)
+      return at === undefined ? {} : { seq: at }
     }
 
     // Remember only once D1 has the changes, so a failed write is retried.
@@ -566,6 +619,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
         ? [
             {
               type: 'game' as const,
+              ...seq('game', game.gameId),
               game: {
                 id: game.gameId,
                 league: game.league,
@@ -575,17 +629,19 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
                 awayTeam: away,
                 homeTeam: home,
                 score: snapshot.score,
-                situation,
+                situation: apiSituation(game.league, situation),
               },
             },
           ]
         : []),
       ...[...upserts, ...overturnedRows].map((row) => ({
         type: 'upsert' as const,
+        ...seq('upsert', row.id),
         item: toTimelineItem(row, away, home),
       })),
       ...removedIds.map((id) => ({
         type: 'remove' as const,
+        ...seq('remove', id),
         id,
         gameId: game.gameId,
       })),

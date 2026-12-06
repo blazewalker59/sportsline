@@ -56,6 +56,8 @@ export function play(
     status: 'active',
     revisedAt: null,
     overturnOf: null,
+    headline: null,
+    summary: null,
     players: [],
     detail: null,
     ...over,
@@ -67,7 +69,7 @@ export function timelineFixture(sportsDay: string) {
     {
       id: 'g_mlb',
       score: { away: 2, home: 3 },
-      situation: { segmentLabel: 'Bot 6th', detail: {} },
+      situation: { segmentLabel: 'Bot 6th', detail: { league: 'mlb' } },
     },
     sportsDay,
   )
@@ -89,7 +91,7 @@ export function timelineFixture(sportsDay: string) {
       awayTeam: team('KC', 'Kansas City Chiefs'),
       homeTeam: team('BUF', 'Buffalo Bills'),
       score: { away: 14, home: 10 },
-      situation: { segmentLabel: 'Q3 8:12', detail: {} },
+      situation: { segmentLabel: 'Q3 8:12', detail: { league: 'nfl' } },
     },
     sportsDay,
   )

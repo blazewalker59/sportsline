@@ -16,181 +16,23 @@ import {
   injuryLabel,
   injuryTone,
   nextGameLabel,
-  pts,
   shortName,
 } from './format'
 import type { NextGame } from '@/lib/fantasy/proSchedule'
-import type { BoxColumn } from '@/lib/fantasy/boxScore'
-import type { LeagueCategory } from '@/lib/fantasy/categories'
-import type {
-  AvailablePlayer,
-  AvailablePlayers,
-  SpanStats,
-} from '@/lib/fantasy/freeAgents'
+import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
+import type { StatColumn } from '@/lib/fantasy/availableView'
 import type { FantasySport } from '@/lib/fantasy/sports'
 import { useTimeZone } from '@/lib/time/useTimeZone'
-import { boxCell, boxColumns, boxValue } from '@/lib/fantasy/boxScore'
-import { categoryValue, formatCategory, isRate } from '@/lib/fantasy/categories'
-import { isPitcher, isPitching } from '@/lib/fantasy/freeAgents'
+import { sortedBy } from '@/lib/fantasy/availableView'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { PlayerButton } from '@/components/players/playerSheet'
 import { cn } from '@/lib/utils'
 
-/** One of the table's columns: its header, its cell, and what it sorts by. */
-export interface StatColumn {
-  key: string
-  label: string
-  /** Lower is better (turnovers, ERA): sorted lowest first. */
-  reverse?: boolean
-  cell: (p: AvailablePlayer, span: SpanStats | null) => string
-  value: (p: AvailablePlayer, span: SpanStats | null) => number | null
-}
+// The tables' columns and their sorting are shared with /api/v1.
+export { availableTables, sortedBy } from '@/lib/fantasy/availableView'
+export type { StatColumn } from '@/lib/fantasy/availableView'
 
 const DASH = '–'
-
-/** A Category's column: per game (basketball) or a box score's (totals). */
-function categoryColumn(
-  sport: FantasySport,
-  c: LeagueCategory,
-  box: BoxColumn,
-  perGame: boolean,
-): StatColumn {
-  if (!perGame)
-    return {
-      key: String(c.statId),
-      label: box.label,
-      reverse: c.reverse,
-      cell: (_p, s) => (s?.stats ? boxCell(sport, box, s.stats) : DASH),
-      value: (_p, s) => (s?.stats ? boxValue(sport, box, s.stats) : null),
-    }
-  const value = (s: SpanStats | null) => {
-    const n = s?.stats ? categoryValue(sport, c.statId, s.stats) : null
-    return n !== null && Number.isFinite(n) ? n : null
-  }
-  return {
-    key: String(c.statId),
-    label: c.label,
-    reverse: c.reverse,
-    cell: (_p, s) => {
-      const n = value(s)
-      if (n === null) return DASH
-      return isRate(sport, c.statId)
-        ? formatCategory(sport, c.statId, n)
-        : n.toFixed(1)
-    },
-    value: (_p, s) => value(s),
-  }
-}
-
-/** What a list's Players are weighed by besides their stats. */
-function standingColumns(available: AvailablePlayers): Array<StatColumn> {
-  if (available.order === 'projected')
-    return [
-      {
-        key: 'proj',
-        label: 'Proj',
-        cell: (p) => pts(p.projected),
-        value: (p) => p.projected,
-      },
-    ]
-  return [
-    {
-      key: 'owned',
-      label: 'Rost%',
-      cell: (p) => (p.owned === null ? DASH : p.owned.toFixed(1)),
-      value: (p) => p.owned,
-    },
-    {
-      key: 'change',
-      label: '+/−',
-      cell: (p) =>
-        p.ownedChange === null
-          ? DASH
-          : `${p.ownedChange > 0 ? '+' : ''}${p.ownedChange.toFixed(1)}`,
-      value: (p) => p.ownedChange,
-    },
-  ]
-}
-
-/**
- * The tables a list shows: one in basketball and points leagues, a
- * batters' and a pitchers' in baseball, each with its own columns.
- */
-export function availableTables(
-  sport: FantasySport,
-  available: AvailablePlayers,
-  players: ReadonlyArray<AvailablePlayer>,
-): Array<{
-  title: string | null
-  players: Array<AvailablePlayer>
-  columns: Array<StatColumn>
-}> {
-  const standing = standingColumns(available)
-  const categories = available.categories
-  if (!categories) {
-    const points: Array<StatColumn> = [
-      {
-        key: 'fpts',
-        label: 'FPTS',
-        cell: (_p, s) => pts(s?.points ?? null),
-        value: (_p, s) => s?.points ?? null,
-      },
-      {
-        key: 'avg',
-        label: 'Avg',
-        cell: (_p, s) => pts(s?.average ?? null),
-        value: (_p, s) => s?.average ?? null,
-      },
-    ]
-    return [
-      { title: null, players: [...players], columns: [...points, ...standing] },
-    ]
-  }
-  const perGame = available.perGame === true
-  const columnsOf = (cats: ReadonlyArray<LeagueCategory>) => {
-    const boxes = boxColumns(sport, cats)
-    return [
-      ...cats.map((c, i) => categoryColumn(sport, c, boxes[i], perGame)),
-      ...standing,
-    ]
-  }
-  if (sport !== 'baseball')
-    return [
-      { title: null, players: [...players], columns: columnsOf(categories) },
-    ]
-  const tables = [
-    {
-      title: 'Batters',
-      players: players.filter((p) => !isPitcher(sport, p.positionId)),
-      columns: columnsOf(categories.filter((c) => !isPitching(c.statId))),
-    },
-    {
-      title: 'Pitchers',
-      players: players.filter((p) => isPitcher(sport, p.positionId)),
-      columns: columnsOf(categories.filter((c) => isPitching(c.statId))),
-    },
-  ]
-  return tables.filter((t) => t.players.length > 0)
-}
-
-/** Players by a column, best first (lowest first where lower is better). */
-export function sortedBy(
-  players: ReadonlyArray<AvailablePlayer>,
-  column: StatColumn,
-  span: 'season' | 'recent',
-  flipped: boolean,
-): Array<AvailablePlayer> {
-  const lowFirst = Boolean(column.reverse) !== flipped
-  return [...players]
-    .map((p, i) => ({ p, i, n: column.value(p, p.stats?.[span] ?? null) }))
-    .sort((a, b) => {
-      // Nothing to compare goes last, either way.
-      if (a.n === null || b.n === null)
-        return a.n === b.n ? a.i - b.i : a.n === null ? 1 : -1
-      return (lowFirst ? a.n - b.n : b.n - a.n) || a.i - b.i
-    })
-    .map((x) => x.p)
-}
 
 export function AvailableTable({
   sport,

@@ -9,16 +9,13 @@
  * `withUser`.
  */
 
+import type { z } from 'zod'
+import type { viewerProfileSchema } from '@/lib/api/schemas'
 import type { ServerRequestContext } from '@/lib/db'
 import { getAuth } from '@/lib/auth/server'
 import { getCloudflareEnv, serverRequestContext } from '@/lib/db'
 
-export interface ViewerProfile {
-  id: string
-  name: string
-  image: string | null
-  email: string
-}
+export type ViewerProfile = z.output<typeof viewerProfileSchema>
 
 /** One lookup per request, however many server functions a page runs. */
 const resolved = new WeakMap<

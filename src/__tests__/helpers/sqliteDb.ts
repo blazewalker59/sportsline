@@ -39,9 +39,16 @@ export async function sqliteDb() {
   return { sqlite, db: withBatch(db) }
 }
 
-type Runnable = { run: () => unknown }
+type Runnable = {
+  run: () => unknown
+  all?: () => unknown
+  config?: { returning?: unknown }
+}
 
-/** D1's `db.batch` on a Bun SQLite client: run each statement in order. */
+/**
+ * D1's `db.batch` on a Bun SQLite client: run each statement in order. As
+ * on D1, a statement with RETURNING answers its rows.
+ */
 export function withBatch<T extends object>(
   db: T,
 ): T & { batch: (queries: Array<Runnable>) => Promise<Array<unknown>> } {
@@ -50,7 +57,12 @@ export function withBatch<T extends object>(
   }
   batched.batch = async (queries) => {
     const results: Array<unknown> = []
-    for (const query of queries) results.push(await query.run())
+    for (const query of queries)
+      results.push(
+        await (query.config?.returning && query.all
+          ? query.all()
+          : query.run()),
+      )
     return results
   }
   return batched

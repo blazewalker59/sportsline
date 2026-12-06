@@ -1,5 +1,7 @@
 # Viewers make ESPN roster moves from Sportsline, one confirmed tap at a time
 
+_Amended by ADR 0013 ("Actions from native"): a Mac app the Viewer has allowed roster moves can make the same moves over `/api/v1`, through the same code and checks._
+
 The league page lists each Fantasy league's Available players (CONTEXT.md). Viewers want to act on what they find there: pick up a free agent, put in a waiver claim, drop someone to make room. Until now ESPN connections were read-only by Sportsline's choice (docs/adr/0004), not ESPN's: the stored `SWID` and `espn_s2` cookies are the Viewer's full ESPN session and could always make moves. This changes that choice for roster moves only. It doesn't change what's stored or how it's sealed.
 
 **The moves.** In an ESPN league, a Viewer can, for their own team only:

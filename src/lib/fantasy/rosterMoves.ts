@@ -7,6 +7,7 @@
  */
 
 import { and, desc, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
 import { bracedSwid, leagueRosters, postMove } from './client'
 import { myTeamId } from './matchup'
 import {
@@ -19,36 +20,24 @@ import {
   rosteredBy,
 } from './moves'
 import { loadSession } from './sync'
-import type { ActivityPlayer } from './activity'
+import type { moveOptionsSchema, rosterPlayerSchema } from '@/lib/api/schemas'
 import type { FantasyMove, MoveBudget, MoveKind, MovePlayer } from './moves'
+import type { Device } from '@/lib/agents/tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
 import { espnAccounts, fantasyMoves } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
-import { UserError } from '@/lib/userError'
+import { TryAgain, UserError } from '@/lib/userError'
 
 type LeagueRow = typeof fantasyLeagues.$inferSelect
 type Env = Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>
 
 /** One of the Viewer's Players, as the move sheet offers them to drop. */
-export type RosterPlayer = ActivityPlayer & {
-  slot: string
-  starter: boolean
-  injury: string | null
-}
+export type RosterPlayer = z.output<typeof rosterPlayerSchema>
 
 /** What a league's move sheet needs. */
-export interface MoveOptions {
-  /** The Viewer turned roster moves on for ESPN. */
-  enabled: boolean
-  /** Their team as last synced, starters first. */
-  roster: Array<RosterPlayer>
-  /** A budget league's bidding, read from ESPN now (null: no budget). */
-  budget: MoveBudget | null
-  /** Their latest moves here, newest first. */
-  moves: Array<FantasyMove>
-}
+export type MoveOptions = z.output<typeof moveOptionsSchema>
 
 /** How many of a league's moves the Players tab lists. */
 const MOVES_SHOWN = 8
@@ -124,6 +113,19 @@ export async function moveOptions(
   return { enabled, roster, budget, moves: moves.map(moveOf) }
 }
 
+/** A move as the web's sheet and `/api/v1` send it (docs/adr/0010). */
+export const moveInput = z
+  .object({
+    moveId: z.string().uuid(),
+    kind: z.enum(['add', 'claim', 'drop']),
+    add: z
+      .object({ espnId: z.number().int(), name: z.string().min(1).max(120) })
+      .nullable(),
+    dropId: z.number().int().nullable(),
+    bid: z.number().int().min(0).max(100_000).nullable(),
+  })
+  .meta({ id: 'RosterMoveInput' })
+
 export interface MoveRequest {
   /** The page's id for the move, made when its sheet opened. */
   moveId: string
@@ -133,12 +135,18 @@ export interface MoveRequest {
   /** Who to drop: an ESPN id, named from the Viewer's roster. */
   dropId: number | null
   bid: number | null
+  /** The Mac app it came from, for the record (absent: the web). */
+  device?: Device | null
 }
+
+/** A move id already used in another of the Viewer's leagues. */
+const OTHER_LEAGUE = 'This moveId was used for a move in another league.'
 
 /**
  * Make a move the Viewer confirmed: checked against the league's rosters
  * read now, recorded, then sent to ESPN once. A move already recorded
- * under its id is returned as it stands, never sent again.
+ * under its id in this league is returned as it stands, never sent again;
+ * the id used in another league is refused (422).
  */
 export async function sendMove(
   env: Env,
@@ -160,7 +168,10 @@ export async function sendMove(
       ),
     )
     .get()
-  if (existing) return moveOf(existing)
+  if (existing) {
+    if (existing.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
+    return moveOf(existing)
+  }
   if (!(await movesEnabled(db, viewerId)))
     throw new UserError('Turn on roster moves for ESPN on the Fantasy page.')
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString()
@@ -190,7 +201,7 @@ export async function sendMove(
         Date.parse(m.updatedAt) > stuck,
     )
   )
-    throw new UserError('Another move in this league is still on its way.')
+    throw new TryAgain('Another move in this league is still on its way.')
   const session = await loadSession(env, viewerId)
   if (!session) throw new UserError('Connect ESPN again to make moves.')
   const league = await leagueRosters(
@@ -199,7 +210,7 @@ export async function sendMove(
     row.season,
     row.leagueId,
   ).catch(() => {
-    throw new UserError('Couldn’t read the league from ESPN. Nothing was sent.')
+    throw new TryAgain('Couldn’t read the league from ESPN. Nothing was sent.')
   })
   const teamId = myTeamId(league, session.swid, row.teamId)
   if (teamId === null)
@@ -243,6 +254,8 @@ export async function sendMove(
       bid,
       status: 'sending',
       reason: null,
+      deviceTokenId: request.device?.tokenId ?? null,
+      deviceName: request.device?.name ?? null,
       createdAt: stamp,
       updatedAt: stamp,
     })
@@ -257,6 +270,7 @@ export async function sendMove(
       .get()
     if (!other || other.viewerId !== viewerId)
       throw new UserError('That move couldn’t be made.')
+    if (other.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
     return moveOf(other)
   }
   const reply = await postMove(session, row.sport, row.season, row.leagueId, {

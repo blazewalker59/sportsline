@@ -4,17 +4,11 @@
  * players shows beside each Player. Pure.
  */
 
+import type { z } from 'zod'
+import type { nextGameSchema } from '@/lib/api/schemas'
+
 /** A Player's Team's next Game, as a row shows it. */
-export interface NextGame {
-  /** When it starts, epoch ms. */
-  startsAt: number
-  /** The other Team's abbreviation ("LAL"), when ESPN names it. */
-  opponent: string | null
-  /** At home ("vs LAL") rather than away ("@ LAL"). */
-  home: boolean
-  /** ESPN hasn't set the start time yet: show the day only. */
-  tbd: boolean
-}
+export type NextGame = z.output<typeof nextGameSchema>
 
 /** One of ESPN's pro Games. */
 export interface WireProGame {

@@ -1,0 +1,115 @@
+{
+  "title": "followables.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Followables",
+  "$defs": {
+    "Followables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FollowEntry"
+      }
+    },
+    "FollowEntry": {
+      "type": "object",
+      "properties": {
+        "follow": {
+          "$ref": "#/$defs/ViewerFollow"
+        },
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headshotUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "follow",
+        "label",
+        "detail",
+        "league",
+        "logoUrl"
+      ]
+    },
+    "ViewerFollow": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "league"
+            },
+            "league": {
+              "$ref": "#/$defs/League"
+            }
+          },
+          "required": [
+            "kind",
+            "league"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "team"
+            },
+            "teamId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "teamId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "player"
+            },
+            "playerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "playerId"
+          ]
+        }
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    }
+  }
+}

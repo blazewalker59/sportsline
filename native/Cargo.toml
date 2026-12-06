@@ -1,0 +1,55 @@
+[package]
+name = "sportsline-mac"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "sportsline"
+description = "Sportsline for Mac, on Rune"
+
+[lib]
+name = "sportsline"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sportsline"
+path = "src/main.rs"
+
+# The release tool: makes the update key pair, signs a release's zip into its manifest and
+# checks one, with the same code the app verifies with (README "Updates").
+[[bin]]
+name = "sportsline-update"
+path = "src/bin/sportsline-update.rs"
+
+[features]
+# Developer switches in release builds (an opener command, another connect page, self-tests).
+dev = []
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.2"
+ureq = { version = "2", features = ["json"] }
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+libc = "0.2"
+# Updates: Ed25519 and SHA-256 (already in the tree through rustls), the key and signature as base64.
+ring = "0.17"
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile = "3"
+# Encodes the test images the media tests decode (already in the tree through Rune).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "804d4a0910a3ed623ff244e72fc20490cdb98ce3" }

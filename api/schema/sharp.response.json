@@ -1,0 +1,385 @@
+{
+  "title": "sharp.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/SharpSlate",
+  "$defs": {
+    "SharpSlate": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "day": {
+              "type": "string"
+            },
+            "picks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SharpPick"
+              }
+            }
+          },
+          "required": [
+            "day",
+            "picks"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "SharpPick": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string"
+        },
+        "rank": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "single",
+            "combo"
+          ]
+        },
+        "league": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/League"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gameId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startsAt": {
+          "type": "string"
+        },
+        "marketTicker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "side": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "marketKind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "moneyline",
+                "spread",
+                "total"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "gameLabel": {
+          "type": "string"
+        },
+        "gameTitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fair": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "fee": {
+          "type": "number"
+        },
+        "edge": {
+          "type": "number"
+        },
+        "evPerDollar": {
+          "type": "number"
+        },
+        "grade": {
+          "$ref": "#/$defs/SharpGrade"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "prob": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "source",
+              "prob"
+            ]
+          }
+        },
+        "legs": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "marketTicker": {
+                    "type": "string"
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "yes",
+                      "no"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "gameLabel": {
+                    "type": "string"
+                  },
+                  "gameTitle": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "league": {
+                    "$ref": "#/$defs/League"
+                  },
+                  "startsAt": {
+                    "type": "string"
+                  },
+                  "fair": {
+                    "type": "number"
+                  },
+                  "price": {
+                    "type": "number"
+                  },
+                  "form": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "lean": {
+                            "type": "number"
+                          },
+                          "note": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "lean",
+                          "note"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "currentPrice": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "closingPrice": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "result": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "won",
+                          "lost"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "marketTicker",
+                  "side",
+                  "title",
+                  "gameLabel",
+                  "league",
+                  "startsAt",
+                  "fair",
+                  "price",
+                  "currentPrice",
+                  "closingPrice",
+                  "result"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "form": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "lean": {
+                  "type": "number"
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "lean",
+                "note"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worthItUnder": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "currentPrice": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "currentEdge": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "checkedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "closingPrice": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "won",
+                "lost",
+                "void"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "day",
+        "rank",
+        "kind",
+        "league",
+        "gameId",
+        "startsAt",
+        "marketTicker",
+        "side",
+        "marketKind",
+        "title",
+        "gameLabel",
+        "gameTitle",
+        "fair",
+        "price",
+        "fee",
+        "edge",
+        "evPerDollar",
+        "grade",
+        "sources",
+        "legs",
+        "form",
+        "worthItUnder",
+        "currentPrice",
+        "currentEdge",
+        "checkedAt",
+        "closingPrice",
+        "result",
+        "createdAt"
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    },
+    "SharpGrade": {
+      "type": "string",
+      "enum": [
+        "strong",
+        "edge",
+        "thin"
+      ]
+    }
+  }
+}

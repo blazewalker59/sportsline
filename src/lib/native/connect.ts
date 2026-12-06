@@ -1,0 +1,373 @@
+/**
+ * "Sign in with browser" for the native app (docs/adr/0013, "Native
+ * sign-in"): a loopback flow in the shape of RFC 8252.
+ *
+ *   1. The app listens on 127.0.0.1:<port> and opens the system browser at
+ *      `GET /native/connect?redirect=http://127.0.0.1:<port>/callback&state=<s>`
+ *      (and optionally `&name=<device name>`).
+ *   2. We check the redirect strictly (loopback, `/callback`, nothing
+ *      else), keep the request in a signed, short-lived cookie, and send
+ *      the browser straight into the web app's Google sign-in (Better
+ *      Auth), with Google's account chooser shown every time.
+ *   3. Google returns through Better Auth to `/native/connect/complete`,
+ *      now with a fresh session for that Google account, the same Viewer
+ *      the web app has. We mint a device token and 302 to
+ *      `<redirect>?token=sl_…&state=<s>` (or `?error=…&state=<s>`).
+ *
+ * There is no Sportsline consent page: the Google sign-in is the consent.
+ * In its place, a pending request lives five minutes, completes once (its
+ * id becomes the token's id), and only with a session made after it.
+ */
+
+import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm'
+import type { CloudflareEnv } from '@/lib/db'
+import { createToken } from '@/lib/agents/tokens'
+import { getAuth } from '@/lib/auth/server'
+import { dbFromD1 } from '@/lib/db'
+import { apiTokens } from '@/lib/db/schema'
+import { reportError } from '@/lib/ops/errors'
+
+export const CONNECT_PATH = '/native/connect'
+export const COMPLETE_PATH = '/native/connect/complete'
+
+/** How long a sign-in may take, from the app opening the browser. */
+export const PENDING_MS = 5 * 60_000
+/** A Viewer's Mac apps signed in at once; past it, the oldest is signed out. */
+export const MAX_DEVICES = 10
+
+const COOKIE = 'sl_native_connect'
+const DEFAULT_NAME = 'Mac'
+
+/**
+ * Only the app's own loopback listener: `http`, `127.0.0.1` or
+ * `localhost`, an explicit port, the path `/callback`, and nothing more
+ * (no user info, query or fragment).
+ */
+const REDIRECT =
+  /^http:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d{0,4})\/callback$/
+
+/** The app's own random value, echoed back: URL-safe, 8 to 256 chars. */
+const STATE = /^[\w.~-]{8,256}$/
+
+export function validRedirect(value: string | null): string | null {
+  const match = value ? REDIRECT.exec(value) : null
+  return match && Number(match[1]) <= 65_535 ? value : null
+}
+
+interface Pending {
+  /** Becomes the device token's id: the request completes once. */
+  id: string
+  redirect: string
+  state: string
+  name: string
+  /** When it was made (ms). */
+  at: number
+}
+
+export async function serveNativeConnect(
+  request: Request,
+  env: CloudflareEnv,
+): Promise<Response> {
+  if (request.method !== 'GET') {
+    return page(405, 'This page only opens from the Mac app.', {
+      allow: 'GET',
+    })
+  }
+  const url = new URL(request.url)
+  try {
+    return url.pathname === COMPLETE_PATH
+      ? await complete(request, env, url)
+      : await start(request, env, url)
+  } catch (error) {
+    await reportError(env, 'native-connect', error, { path: url.pathname })
+    return page(500, 'Something went wrong. Try signing in from the app again.')
+  }
+}
+
+/** Step 2: check the request, keep it, and go to Google. */
+async function start(
+  request: Request,
+  env: CloudflareEnv,
+  url: URL,
+): Promise<Response> {
+  const redirect = validRedirect(url.searchParams.get('redirect'))
+  const state = url.searchParams.get('state') ?? ''
+  // A bad request never redirects anywhere: it can't be trusted to.
+  if (!redirect || !STATE.test(state)) {
+    return page(
+      400,
+      'This sign-in link isn’t valid. Start again from the Sportsline app.',
+    )
+  }
+  const pending: Pending = {
+    id: crypto.randomUUID(),
+    redirect,
+    state,
+    name: deviceName(url.searchParams.get('name')),
+    at: Date.now(),
+  }
+
+  const auth = getAuth(env, url.origin)
+  const { headers, response } = await auth.api.signInSocial({
+    body: {
+      provider: 'google',
+      callbackURL: COMPLETE_PATH,
+      errorCallbackURL: COMPLETE_PATH,
+      disableRedirect: true,
+    },
+    headers: request.headers,
+    returnHeaders: true,
+  })
+  if (!response.url) throw new Error('Google sign-in gave no URL')
+  // Google's account chooser every time, so the Viewer sees which account
+  // the app signs in as (the web app's own sign-in is unchanged).
+  const google = new URL(response.url)
+  google.searchParams.set('prompt', 'select_account')
+
+  const out = new Headers({ location: google.href, 'cache-control': 'no-store' })
+  // Better Auth's OAuth state cookie, and ours.
+  for (const cookie of headers.getSetCookie()) out.append('set-cookie', cookie)
+  out.append(
+    'set-cookie',
+    cookieHeader(url, await seal(env, pending), PENDING_MS / 1000),
+  )
+  return new Response(null, { status: 302, headers: out })
+}
+
+/** Step 3: signed in; mint the device token and hand it to the app. */
+async function complete(
+  request: Request,
+  env: CloudflareEnv,
+  url: URL,
+): Promise<Response> {
+  const pending = await unseal(env, readCookie(request, COOKIE))
+  const clear = cookieHeader(url, '', 0)
+  if (!pending || Date.now() - pending.at > PENDING_MS) {
+    return page(
+      400,
+      'This sign-in has expired. Start again from the Sportsline app.',
+      { 'set-cookie': clear },
+    )
+  }
+  const back = (params: Record<string, string>) => {
+    const to = new URL(pending.redirect)
+    for (const [k, v] of Object.entries({ ...params, state: pending.state }))
+      to.searchParams.set(k, v)
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: to.href,
+        'set-cookie': clear,
+        'cache-control': 'no-store',
+      },
+    })
+  }
+
+  // Better Auth sends a failed or cancelled Google sign-in here as ?error=.
+  if (url.searchParams.has('error')) return back({ error: 'access_denied' })
+
+  const session = await getAuth(env, url.origin).api.getSession({
+    headers: request.headers,
+  })
+  // Only a session this sign-in made: an older one in the same browser
+  // (the web app's) never stands in for choosing an account just now.
+  const madeAt = session ? new Date(session.session.createdAt).getTime() : NaN
+  if (!session?.user || !(madeAt >= pending.at - 1_000)) {
+    return back({ error: 'access_denied' })
+  }
+
+  const db = dbFromD1(env.DB)
+  // The pending id is the token's id: a second complete of the same
+  // request fails here, on the primary key.
+  const exists = await db
+    .select({ id: apiTokens.id })
+    .from(apiTokens)
+    .where(eq(apiTokens.id, pending.id))
+    .get()
+  if (exists) {
+    return page(
+      400,
+      'This sign-in was already used. Start again from the Sportsline app.',
+      { 'set-cookie': clear },
+    )
+  }
+  const { token } = await createToken(
+    db,
+    session.user.id,
+    pending.name,
+    ['read'],
+    new Date(),
+    'device',
+    pending.id,
+  )
+  await retireOldDevices(env, session.user.id, pending.id)
+  return back({ token })
+}
+
+/**
+ * Past MAX_DEVICES, sign out the Viewer's least recently used Mac apps,
+ * never the one just signed in (`keepId`).
+ */
+async function retireOldDevices(
+  env: CloudflareEnv,
+  viewerId: string,
+  keepId: string,
+): Promise<void> {
+  const db = dbFromD1(env.DB)
+  const active = await db
+    .select({ id: apiTokens.id })
+    .from(apiTokens)
+    .where(
+      and(
+        eq(apiTokens.viewerId, viewerId),
+        eq(apiTokens.kind, 'device'),
+        isNull(apiTokens.revokedAt),
+        ne(apiTokens.id, keepId),
+      ),
+    )
+    // Least recently used first: last use, or when made if never used
+    // (a bare last_used_at would put every never-used token, NULL, first).
+    .orderBy(
+      asc(sql`coalesce(${apiTokens.lastUsedAt}, ${apiTokens.createdAt})`),
+      asc(apiTokens.createdAt),
+    )
+  // The new token counts toward the cap but is never a candidate.
+  const extra = active.slice(0, Math.max(0, active.length + 1 - MAX_DEVICES))
+  const at = new Date().toISOString()
+  for (const { id } of extra) {
+    await db
+      .update(apiTokens)
+      .set({ revokedAt: at })
+      .where(and(eq(apiTokens.id, id), eq(apiTokens.viewerId, viewerId)))
+  }
+}
+
+/** What the Agents page calls it: the app's name for the Mac, or "Mac". */
+function deviceName(value: string | null): string {
+  // eslint-disable-next-line no-control-regex
+  const name = (value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  return name.slice(0, 60) || DEFAULT_NAME
+}
+
+// ─── The signed cookie ──────────────────────────────────────────────────────
+
+function cookieHeader(url: URL, value: string, maxAge: number): string {
+  return [
+    `${COOKIE}=${value}`,
+    `Path=${CONNECT_PATH}`,
+    `Max-Age=${maxAge}`,
+    'HttpOnly',
+    // Google's return is a top-level GET navigation: Lax still sends it.
+    'SameSite=Lax',
+    ...(url.protocol === 'https:' ? ['Secure'] : []),
+  ].join('; ')
+}
+
+function readCookie(request: Request, name: string): string | null {
+  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+    const at = part.indexOf('=')
+    if (at > 0 && part.slice(0, at).trim() === name)
+      return part.slice(at + 1).trim()
+  }
+  return null
+}
+
+const encoder = new TextEncoder()
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '')
+}
+
+function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
+  const b64 = text.replaceAll('-', '+').replaceAll('_', '/')
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+}
+
+function hmacKey(env: CloudflareEnv): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'raw',
+    encoder.encode(`native-connect:${env.BETTER_AUTH_SECRET}`),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  )
+}
+
+/** `payload.signature`, both base64url: readable, but not forgeable. */
+async function seal(env: CloudflareEnv, pending: Pending): Promise<string> {
+  const body = encoder.encode(JSON.stringify(pending))
+  const signature = await crypto.subtle.sign('HMAC', await hmacKey(env), body)
+  return `${base64url(body)}.${base64url(new Uint8Array(signature))}`
+}
+
+async function unseal(
+  env: CloudflareEnv,
+  value: string | null,
+): Promise<Pending | null> {
+  const [body, signature, extra] = value?.split('.') ?? []
+  if (!body || !signature || extra !== undefined) return null
+  try {
+    const bytes = fromBase64url(body)
+    const ok = await crypto.subtle.verify(
+      'HMAC',
+      await hmacKey(env),
+      fromBase64url(signature),
+      bytes,
+    )
+    if (!ok) return null
+    const pending = JSON.parse(new TextDecoder().decode(bytes)) as Pending
+    // Signed by us, but checked again as if it weren't.
+    return validRedirect(pending.redirect) &&
+      STATE.test(pending.state) &&
+      typeof pending.id === 'string' &&
+      typeof pending.at === 'number'
+      ? pending
+      : null
+  } catch {
+    return null
+  }
+}
+
+// ─── The only page: when something's wrong ──────────────────────────────────
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
+/** A small page in Signal's colors, saying what went wrong. */
+function page(
+  status: number,
+  message: string,
+  headers: Record<string, string> = {},
+): Response {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sportsline for Mac</title>
+<style>
+:root{--bg:#e9e8e3;--surface:#f5f4ef;--fg:#121212;--muted:#64635d;--signal:#ff4f00}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--surface:#1a1a1a;--fg:#ededed;--muted:#8a8a84}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 Inter,system-ui,sans-serif}
+main{max-width:22rem;margin:1rem;padding:1.5rem;border-radius:14px;background:var(--surface);box-shadow:inset 0 1px 0 rgb(255 255 255 / .08)}
+h1{margin:0 0 .5rem;font-size:1.05rem;display:flex;align-items:center;gap:.5rem}
+h1 i{width:.5rem;height:.5rem;border-radius:50%;background:var(--signal)}
+p{margin:0;color:var(--muted)}
+</style></head>
+<body><main><h1><i></i>Sportsline for Mac</h1><p>${escapeHtml(message)}</p></main></body></html>`
+  return new Response(html, {
+    status,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      ...headers,
+    },
+  })
+}

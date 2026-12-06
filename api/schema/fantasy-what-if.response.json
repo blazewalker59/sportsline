@@ -1,0 +1,88 @@
+{
+  "title": "fantasy-what-if.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/WhatIf",
+  "$defs": {
+    "WhatIf": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "abbrev": {
+                    "type": "string"
+                  },
+                  "wins": {
+                    "type": "integer"
+                  },
+                  "losses": {
+                    "type": "integer"
+                  },
+                  "ties": {
+                    "type": "integer"
+                  },
+                  "whatIfWins": {
+                    "type": "integer"
+                  },
+                  "whatIfLosses": {
+                    "type": "integer"
+                  },
+                  "whatIfTies": {
+                    "type": "integer"
+                  },
+                  "benchLeft": {
+                    "type": "number"
+                  },
+                  "flips": {
+                    "type": "integer"
+                  },
+                  "oneMoveFlips": {
+                    "type": "integer"
+                  },
+                  "weeks": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "name",
+                  "abbrev",
+                  "wins",
+                  "losses",
+                  "ties",
+                  "whatIfWins",
+                  "whatIfLosses",
+                  "whatIfTies",
+                  "benchLeft",
+                  "flips",
+                  "oneMoveFlips",
+                  "weeks"
+                ]
+              }
+            },
+            "weeks": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows",
+            "weeks"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

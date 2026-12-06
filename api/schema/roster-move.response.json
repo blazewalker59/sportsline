@@ -1,0 +1,98 @@
+{
+  "title": "roster-move.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/FantasyMove",
+  "$defs": {
+    "FantasyMove": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "add",
+            "claim",
+            "drop"
+          ]
+        },
+        "add": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MovePlayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MovePlayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bid": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "sending",
+            "done",
+            "pending",
+            "lost",
+            "refused",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "add",
+        "drop",
+        "bid",
+        "status",
+        "reason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MovePlayer": {
+      "type": "object",
+      "properties": {
+        "espnId": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "espnId",
+        "name"
+      ]
+    }
+  }
+}

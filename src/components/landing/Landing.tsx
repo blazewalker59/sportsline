@@ -14,7 +14,7 @@
  * visitor's zone, which the server rendering this doesn't know.
  */
 
-import type { GameSummary } from '@/lib/model/timeline'
+import type { GameSummary, SituationDetail } from '@/lib/model/timeline'
 import type { ScopePage } from '@/components/timeline/scopePages'
 import type { GameStake } from '@/lib/timeline/stakes'
 import type { IconName } from '@/components/layout/NavIcon'
@@ -54,7 +54,9 @@ const game = (
   awayTeam: away,
   homeTeam: home,
   score: { away: score[0], home: score[1] },
-  situation: segment ? { segmentLabel: segment, detail: {} } : null,
+  situation: segment
+    ? { segmentLabel: segment, detail: { league } as SituationDetail }
+    : null,
 })
 
 /** A night of Games, as the board shows them. */

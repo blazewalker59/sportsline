@@ -11,9 +11,11 @@ import type {
   PredictionRecord,
   Range,
 } from '@/lib/kalshi/record'
+import type { RecordRangeKey } from '@/lib/kalshi/recordRange'
 import { Segmented } from '@/components/signal/Segmented'
 import { CalibrationChart, RecordTrend } from '@/components/charts/lazy'
 import { buildRecord, calibrationOf, winRate } from '@/lib/kalshi/record'
+import { defaultCustomDays, recordRange } from '@/lib/kalshi/recordRange'
 import { usePredictionRecord } from '@/lib/kalshi/usePredictions'
 import { useStoredValue } from '@/lib/useStoredValue'
 import { StatGrid, StatTile } from '@/components/layout/StatTile'
@@ -21,10 +23,10 @@ import { InlineError } from '@/components/layout/RouteStates'
 import { CardSkeleton } from '@/components/layout/Skeleton'
 import { SectionLabel } from '@/components/signal/Section'
 import { cn } from '@/lib/utils'
-import { dayOf, formatNumber, shiftDay, startOfDay } from '@/lib/time/format'
+import { formatNumber } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
 
-type RangeKey = '7d' | '30d' | 'all' | 'custom'
+type RangeKey = RecordRangeKey
 const RANGE_KEY = 'sportsline:recordRange'
 
 const usd = (n: number) =>
@@ -62,23 +64,14 @@ export function PredictionRecordSection() {
   const [picked, setPicked] = useState<{ from: string; to: string } | null>(
     null,
   )
-  const custom = picked ?? {
-    from: shiftDay(dayOf(Date.now(), timeZone), -13),
-    to: dayOf(Date.now(), timeZone),
-  }
+  const custom = picked ?? defaultCustomDays(timeZone)
   const choose = (k: RangeKey) => setStored(k)
-  const range = useMemo((): Range => {
-    const now = Date.now()
-    if (key === '7d') return { from: new Date(now - 7 * 86_400_000), to: null }
-    if (key === '30d')
-      return { from: new Date(now - 30 * 86_400_000), to: null }
-    if (key === 'custom')
-      return {
-        from: startOfDay(custom.from, timeZone),
-        to: startOfDay(shiftDay(custom.to, 1), timeZone),
-      }
-    return { from: null, to: null }
-  }, [key, custom.from, custom.to, timeZone])
+  // The same instants /api/v1/predictions/record/summary counts.
+  const range = useMemo(
+    (): Range => recordRange(key, custom, timeZone),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by its days
+    [key, custom.from, custom.to, timeZone],
+  )
   const record = useMemo(
     () => (history.data ? buildRecord(history.data, range, timeZone) : null),
     [history.data, range, timeZone],

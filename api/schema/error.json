@@ -1,0 +1,53 @@
+{
+  "title": "error",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ApiError",
+  "$defs": {
+    "ApiError": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "bad_request",
+                "unauthorized",
+                "forbidden",
+                "missing_scope",
+                "not_found",
+                "method_not_allowed",
+                "idempotency_in_progress",
+                "idempotency_mismatch",
+                "price_moved",
+                "quote_expired",
+                "rate_limited",
+                "internal"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "read",
+                "account",
+                "trade",
+                "roster"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ]
+    }
+  }
+}

@@ -5,33 +5,13 @@
  * switch ranges without asking the server again.
  */
 
+import type { z } from 'zod'
+import type { recordEntrySchema, recordLegSchema } from '@/lib/api/schemas'
 import { LOCALE, dayOf } from '@/lib/time/format'
 
-export interface RecordLeg {
-  /** Kalshi's series: the event ticker's first part ("KXNFLTD"). */
-  series: string
-  playerProp: boolean
-  status: 'won' | 'lost' | 'pending'
-}
+export type RecordLeg = z.output<typeof recordLegSchema>
 
-export interface RecordEntry {
-  id: string
-  kind: 'single' | 'combo'
-  title: string
-  cost: number
-  status: 'open' | 'settled' | 'closed'
-  result: 'won' | 'lost' | 'void' | null
-  pnl: number | null
-  /** When it was made (Kalshi's first fill), else first seen. */
-  madeAt: string
-  settledAt: string | null
-  /**
-   * The chance they bought in at: what they paid per contract (the
-   * implied chance of their side). Null when it can't be known.
-   */
-  entryChance?: number | null
-  legs: Array<RecordLeg>
-}
+export type RecordEntry = z.output<typeof recordEntrySchema>
 
 export type Sport = 'NFL' | 'College football' | 'MLB' | 'NBA' | 'NHL' | 'Other'
 export type Market =

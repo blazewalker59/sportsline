@@ -1,0 +1,22 @@
+{
+  "title": "price-display.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/SetPriceDisplayInput",
+  "$defs": {
+    "SetPriceDisplayInput": {
+      "type": "object",
+      "properties": {
+        "priceDisplay": {
+          "type": "string",
+          "enum": [
+            "cents",
+            "multiplier"
+          ]
+        }
+      },
+      "required": [
+        "priceDisplay"
+      ]
+    }
+  }
+}

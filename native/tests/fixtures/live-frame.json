@@ -1,0 +1,118 @@
+[
+ {
+  "type": "game",
+  "game": {
+   "id": "gm_e2b6a327a25e4f779c18",
+   "league": "nhl",
+   "sportsDay": "2026-12-05",
+   "status": "live",
+   "startsAt": "2026-12-06T00:00:00Z",
+   "awayTeam": {
+    "id": "tm_e24bfa293788404984af",
+    "abbreviation": "COL",
+    "logoUrl": "https://assets.nhle.com/logos/nhl/svg/COL_dark.svg",
+    "name": "Colorado Avalanche",
+    "colors": {
+     "primary": "#860038",
+     "secondary": "#005ea3"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_75437ca9be7c42c2be6c",
+    "abbreviation": "NYR",
+    "logoUrl": "https://assets.nhle.com/logos/nhl/svg/NYR_dark.svg",
+    "name": "New York Rangers",
+    "colors": {
+     "primary": "#0056ae",
+     "secondary": "#e51937"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "score": {
+    "away": 0,
+    "home": 0
+   },
+   "situation": {
+    "segmentLabel": "1st 08:21",
+    "detail": {
+     "strength": "5 on 5",
+     "intermission": false
+    }
+   }
+  }
+ },
+ {
+  "type": "upsert",
+  "item": {
+   "id": "gm_e2b6a327a25e4f779c18~ev:279",
+   "gameId": "gm_e2b6a327a25e4f779c18",
+   "league": "nhl",
+   "sportsDay": "2026-12-05",
+   "kind": "play",
+   "side": "away",
+   "sequence": 179,
+   "occurredAt": "2026-12-06T00:24:44.195Z",
+   "segmentLabel": "1st 08:30",
+   "score": {
+    "away": 0,
+    "home": 0
+   },
+   "awayTeam": {
+    "id": "tm_e24bfa293788404984af",
+    "abbreviation": "COL",
+    "logoUrl": "https://assets.nhle.com/logos/nhl/svg/COL_dark.svg",
+    "name": "Colorado Avalanche",
+    "colors": {
+     "primary": "#860038",
+     "secondary": "#005ea3"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_75437ca9be7c42c2be6c",
+    "abbreviation": "NYR",
+    "logoUrl": "https://assets.nhle.com/logos/nhl/svg/NYR_dark.svg",
+    "name": "New York Rangers",
+    "colors": {
+     "primary": "#0056ae",
+     "secondary": "#e51937"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "description": "T.J. Hughes's shot blocked by COL T.J. Hughes.",
+   "playType": "blocked-shot",
+   "significance": "routine",
+   "milestone": null,
+   "status": "active",
+   "revisedAt": null,
+   "overturnOf": null,
+   "players": [
+    {
+     "id": "pl_e36f4f375bc4475d8497",
+     "name": "T.J. Hughes",
+     "role": "shooter"
+    }
+   ],
+   "detail": {
+    "shotType": null,
+    "strength": "even strength",
+    "zone": "O",
+    "x": 90,
+    "y": 3,
+    "reason": "teammate blocked",
+    "penalty": null,
+    "shotsOnGoal": null
+   }
+  }
+ },
+ {
+  "type": "remove",
+  "id": "gm_e2b6a327a25e4f779c18~ev:255",
+  "gameId": "gm_e2b6a327a25e4f779c18"
+ }
+]

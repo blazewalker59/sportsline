@@ -61,6 +61,8 @@ describe.skipIf(!isBun)('Following Alerts for many devices', () => {
       status: 'active',
       revisedAt: null,
       overturnOf: null,
+      headline: null,
+      summary: null,
       players: [],
       detail: null,
     }

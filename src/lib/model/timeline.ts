@@ -5,64 +5,31 @@
  */
 
 import { LEAGUES, isCollege } from './types'
-import type { TeamColors } from '@/lib/brand/teamColors'
-import type { Conference } from './leagues'
+import type { z } from 'zod'
 import type {
-  Json,
-  League,
-  MilestoneKind,
-  Side,
-  Significance,
-  Situation,
-} from './types'
+  gameSummarySchema,
+  teamRefSchema,
+  timelineEventSchema,
+  timelineItemSchema,
+  timelinePlayerSchema,
+} from '@/lib/api/schemas'
+import type { League } from './types'
 
-export interface TimelinePlayer {
-  id: string
-  name: string
-  role: string
-}
+export type TimelinePlayer = z.output<typeof timelinePlayerSchema>
 
 /** How a Team is shown wherever it appears: logo plus abbreviation. */
-export interface TeamRef {
-  id: string
-  abbreviation: string
-  logoUrl: string | null
-  /** Primary/secondary brand colors, when known. */
-  colors?: TeamColors | null
-  /** College football: AP Top 25 rank at this Game, if ranked. */
-  rank?: number | null
-  /** College football: major conference at this Game, if any. */
-  conference?: Conference | null
-}
+export type TeamRef = z.output<typeof teamRefSchema>
 
-export interface TimelineItem {
-  id: string
-  gameId: string
-  league: League
-  sportsDay: string
-  /** `overturn` is the news item surfaced when a Play is Overturned. */
-  kind: 'play' | 'milestone' | 'overturn'
-  /** The team whose action this Play is (null for Milestones and neutral Plays). */
-  side: Side | null
-  sequence: number
-  occurredAt: string
-  segmentLabel: string
-  score: { away: number; home: number }
-  awayTeam: TeamRef
-  homeTeam: TeamRef
-  description: string
-  playType: string | null
-  significance: Significance | null
-  milestone: MilestoneKind | null
-  /** `overturned` Plays stay visible, struck through. */
-  status: 'active' | 'overturned'
-  /** Set once a Revision has changed this item's facts. */
-  revisedAt: string | null
-  /** For an `overturn` item, the Play it overturns. */
-  overturnOf: string | null
-  players: Array<TimelinePlayer>
-  detail: Json
-}
+export type TimelineItem = z.output<typeof timelineItemSchema>
+
+/** An item before the server adds how the web presents it (headline, summary). */
+export type ItemFacts = Omit<TimelineItem, 'headline' | 'summary'>
+
+/** League-specific Play Detail, as it leaves the server (with its `league`). */
+export type PlayDetail = NonNullable<TimelineItem['detail']>
+
+/** League-specific Situation detail, as it leaves the server. */
+export type SituationDetail = NonNullable<GameSummary['situation']>['detail']
 
 export type Follow =
   | { kind: 'league'; league: League }
@@ -95,22 +62,9 @@ export interface TimelineFilter {
 }
 
 /** What a Viewer's socket receives as the Timeline changes. */
-export type TimelineEvent =
-  | { type: 'upsert'; item: TimelineItem }
-  | { type: 'remove'; id: string; gameId: string }
-  | { type: 'game'; game: GameSummary }
+export type TimelineEvent = z.output<typeof timelineEventSchema>
 
-export interface GameSummary {
-  id: string
-  league: League
-  sportsDay: string
-  status: string
-  startsAt: string
-  awayTeam: TeamRef & { name: string }
-  homeTeam: TeamRef & { name: string }
-  score: { away: number; home: number }
-  situation: Situation | null
-}
+export type GameSummary = z.output<typeof gameSummarySchema>
 
 /**
  * Does this item belong on a Timeline with these Follows?
@@ -214,3 +168,48 @@ export function followsFromParam(
 export const DEFAULT_FOLLOWS: ReadonlyArray<Follow> = LEAGUES.filter(
   (league) => !isCollege(league),
 ).map((league) => ({ kind: 'league' as const, league }))
+
+/**
+ * Does a socket (or a catch-up) with this filter get this event? An item's
+ * upsert when the filter covers the item; a Game's update when it covers
+ * the Game; every removal (but one Game's filter: that Game's only).
+ */
+export function coversEvent(
+  event: TimelineEvent,
+  filter: TimelineFilter,
+): boolean {
+  switch (event.type) {
+    case 'upsert':
+      return matchesFilter(event.item, filter)
+    case 'game':
+      return gameCovered(event.game, filter)
+    case 'remove':
+      return !filter.gameId || event.gameId === filter.gameId
+  }
+}
+
+/**
+ * Does a socket's filter cover this Game's scoreboard? The Games its Team,
+ * League and Game Follows cover (the Timeline's socket
+ * asks for every League, so its games strip sees every Game). Player and
+ * Fantasy Follows name no Game: they get the Plays, not the scoreboards.
+ */
+function gameCovered(game: GameSummary, filter: TimelineFilter): boolean {
+  if (filter.gameId) return game.id === filter.gameId
+  return filter.follows.some((follow) => {
+    switch (follow.kind) {
+      case 'team':
+        return (
+          game.awayTeam.id === follow.teamId ||
+          game.homeTeam.id === follow.teamId
+        )
+      case 'league':
+        return game.league === follow.league
+      case 'game':
+        return game.id === follow.gameId
+      case 'player':
+      case 'fantasy':
+        return false
+    }
+  })
+}

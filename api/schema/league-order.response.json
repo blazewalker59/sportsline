@@ -1,0 +1,39 @@
+{
+  "title": "league-order.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LeagueSettings",
+  "$defs": {
+    "LeagueSettings": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/League"
+          }
+        },
+        "hidden": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/League"
+          }
+        }
+      },
+      "required": [
+        "order",
+        "hidden"
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    }
+  }
+}

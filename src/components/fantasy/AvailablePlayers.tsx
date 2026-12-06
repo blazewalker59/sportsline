@@ -8,7 +8,6 @@
  */
 
 import { useState } from 'react'
-import { POSITIONS } from './format'
 import { Picker } from './Picker'
 import { AvailableTable, availableTables } from './AvailableTable'
 import type {
@@ -17,29 +16,12 @@ import type {
 } from '@/lib/fantasy/freeAgents'
 import type { FantasySport } from '@/lib/fantasy/sports'
 import { searchAvailable } from '@/lib/fantasy/freeAgents'
+import { AVAILABLE_PAGE, availablePositions } from '@/lib/fantasy/availableView'
 
 /** How many rows show at a time; the rest one tap away. */
-export const SHOWN = 50
+export const SHOWN = AVAILABLE_PAGE
 
-/** Each position among the Players, those sharing a name merged (OF). */
-export function availablePositions(
-  sport: FantasySport,
-  players: ReadonlyArray<AvailablePlayer>,
-): Array<{ label: string; ids: Array<number> }> {
-  const groups: Array<{ label: string; ids: Array<number> }> = []
-  const ids = [
-    ...new Set(
-      players.flatMap((p) => (p.positionId === null ? [] : [p.positionId])),
-    ),
-  ].sort((a, b) => a - b)
-  for (const id of ids) {
-    const label = POSITIONS[sport][id] ?? `Pos ${id}`
-    const group = groups.find((g) => g.label === label)
-    if (group) group.ids.push(id)
-    else groups.push({ label, ids: [id] })
-  }
-  return groups
-}
+export { availablePositions }
 
 export function AvailablePlayers({
   sport,

@@ -33,6 +33,8 @@ function item(overrides: Partial<TimelineItem> = {}): TimelineItem {
     status: 'active',
     revisedAt: null,
     overturnOf: null,
+    headline: null,
+    summary: null,
     players: [],
     detail: null,
     ...overrides,
@@ -168,7 +170,7 @@ describe('Fantasy key events', () => {
     const long = item({
       significance: 'notable',
       playType: 'Pass Reception',
-      detail: { yards: 38 },
+      detail: { league: 'nfl', yards: 38 },
       players: [{ id: 'wr', name: 'George Pickens', role: 'receiver' }],
     })
     expect(fantasyEvent(long, 'wr', 'mine', 'key', now)?.kind).toBe('big')
@@ -186,7 +188,10 @@ describe('Fantasy key events', () => {
       league: 'nba',
       segmentLabel: 'Q3 6:29',
       players: [{ id: 'kat', name: 'Karl-Anthony Towns', role: 'shooter' }],
-      detail: { credits: [{ id: 'kat', credit: 'fantasy:points-20' }] },
+      detail: {
+        league: 'nba',
+        credits: [{ id: 'kat', credit: 'fantasy:points-20' }],
+      },
     })
     expect(fantasyEvent(nba, 'kat', 'mine', 'key', now)).toEqual({
       kind: 'milestone',
@@ -211,7 +216,7 @@ describe('Alert candidates', () => {
     ).toBe(false)
     expect(
       isAlertCandidate(
-        item({ significance: 'notable', detail: { yards: 30 } }),
+        item({ significance: 'notable', detail: { league: 'nfl', yards: 30 } }),
         now,
       ),
     ).toBe(true)
@@ -225,6 +230,7 @@ describe('Alert candidates', () => {
           significance: 'routine',
           segmentLabel: 'Q2 4:00',
           detail: {
+            league: 'nba',
             credits: [{ id: 'p', credit: 'fantasy:double-double' }],
           },
         }),

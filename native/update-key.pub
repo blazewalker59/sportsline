@@ -1,0 +1,5 @@
+# Sportsline's update signing keys (Ed25519 public keys, base64, one per line), compiled into
+# the app: an update signed with any of them is accepted. The private half is
+# native/.secrets/update-key (scripts/make-update-key.sh).
+# added 2026-12-05
+slXTieWpE7hrirl0FwjhN1SUlLnJR7cdWUGrTDQF9Js=

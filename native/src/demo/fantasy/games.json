@@ -1,0 +1,21 @@
+[
+ {"id": "gm_fx_sea_det", "league": "nfl", "status": "final", "startsAt": "2026-12-06T18:00:00Z", "away": ["SEA", "#002244"], "home": ["DET", "#0076b6"], "score": [24, 27]},
+ {"id": "gm_fx_lac_ne", "league": "nfl", "status": "final", "startsAt": "2026-12-06T18:00:00Z", "away": ["LAC", "#0080c6"], "home": ["NE", "#002244"], "score": [20, 23]},
+ {"id": "gm_fx_ind_wsh", "league": "nfl", "status": "final", "startsAt": "2026-12-06T18:00:00Z", "away": ["IND", "#002c5f"], "home": ["WSH", "#5a1414"], "score": [17, 31]},
+ {"id": "gm_fx_cin_cle", "league": "nfl", "status": "final", "startsAt": "2026-12-06T18:00:00Z", "away": ["CIN", "#fb4f14"], "home": ["CLE", "#311d00"], "score": [13, 16]},
+ {"id": "gm_fx_nyg_pit", "league": "nfl", "status": "final", "startsAt": "2026-12-06T18:00:00Z", "away": ["NYG", "#0b2265"], "home": ["PIT", "#101820"], "score": [21, 24]},
+ {"id": "gm_fx_lv_ari", "league": "nfl", "status": "live", "startsAt": "2026-12-06T21:05:00Z", "away": ["LV", "#000000"], "home": ["ARI", "#97233f"], "score": [13, 10], "segment": "Q3 5:40", "detail": {"league": "nfl", "downDistance": "1st & 10 at LV 12", "possession": "ARI"}},
+ {"id": "gm_fx_sf_lar", "league": "nfl", "status": "live", "startsAt": "2026-12-06T21:25:00Z", "away": ["SF", "#aa0000"], "home": ["LAR", "#003594"], "score": [7, 14], "segment": "Q2 0:48", "detail": {"league": "nfl", "downDistance": "2nd & 6 at SF 45", "possession": "LAR"}},
+ {"id": "gm_fx_ten_hou", "league": "nfl", "status": "live", "startsAt": "2026-12-06T21:05:00Z", "away": ["TEN", "#0c2340"], "home": ["HOU", "#03202f"], "score": [10, 6], "segment": "Q3 11:20", "detail": {"league": "nfl", "downDistance": "3rd & 8 at TEN 30", "possession": "TEN"}},
+ {"id": "gm_fx_atl_den", "league": "nfl", "status": "live", "startsAt": "2026-12-06T21:25:00Z", "away": ["ATL", "#a71930"], "home": ["DEN", "#fb4f14"], "score": [3, 10], "segment": "Q2 3:15", "detail": {"league": "nfl", "downDistance": "1st & 10 at ATL 25", "possession": "DEN"}},
+ {"id": "gm_fx_gb_no", "league": "nfl", "status": "scheduled", "startsAt": "2026-12-07T01:20:00Z", "away": ["GB", "#203731"], "home": ["NO", "#d3bc8d"], "score": [0, 0]},
+ {"id": "gm_fx_bal_min", "league": "nfl", "status": "scheduled", "startsAt": "2026-12-08T01:15:00Z", "away": ["BAL", "#241773"], "home": ["MIN", "#4f2683"], "score": [0, 0]},
+ {"id": "gm_fx_nyj_chi", "league": "nfl", "status": "scheduled", "startsAt": "2026-12-08T01:15:00Z", "away": ["NYJ", "#125740"], "home": ["CHI", "#0b162a"], "score": [0, 0]},
+ {"id": "gm_fx_gsw_phx", "league": "nba", "status": "live", "startsAt": "2026-12-07T02:00:00Z", "away": ["GSW", "#1d428a"], "home": ["PHX", "#1d1160"], "score": [78, 81], "segment": "Q3 4:10", "detail": {"league": "nba", "onCourt": []}},
+ {"id": "gm_fx_orl_mil", "league": "nba", "status": "live", "startsAt": "2026-12-07T01:00:00Z", "away": ["ORL", "#0077c0"], "home": ["MIL", "#00471b"], "score": [88, 94], "segment": "Q4 6:02", "detail": {"league": "nba", "onCourt": []}},
+ {"id": "gm_fx_cle_mia", "league": "nba", "status": "final", "startsAt": "2026-12-07T00:30:00Z", "away": ["CLE", "#860038"], "home": ["MIA", "#98002e"], "score": [112, 104]},
+ {"id": "gm_fx_mem_min", "league": "nba", "status": "final", "startsAt": "2026-12-07T00:00:00Z", "away": ["MEM", "#5d76a9"], "home": ["MIN", "#0c2340"], "score": [118, 121]},
+ {"id": "gm_fx_uta_dal", "league": "nba", "status": "final", "startsAt": "2026-12-07T00:30:00Z", "away": ["UTA", "#002b5c"], "home": ["DAL", "#00538c"], "score": [99, 110]},
+ {"id": "gm_fx_sac_det", "league": "nba", "status": "live", "startsAt": "2026-12-07T00:00:00Z", "away": ["SAC", "#5a2d81"], "home": ["DET", "#c8102e"], "score": [97, 101], "segment": "Q4 0:41", "detail": {"league": "nba", "onCourt": []}},
+ {"id": "gm_fx_ind_lac", "league": "nba", "status": "scheduled", "startsAt": "2026-12-07T03:30:00Z", "away": ["IND", "#002d62"], "home": ["LAC", "#c8102e"], "score": [0, 0]}
+]

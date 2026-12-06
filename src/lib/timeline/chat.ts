@@ -5,7 +5,8 @@
  * centered notices.
  */
 
-import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
+import { scoringSummary } from './sides'
+import type { GameSummary, ItemFacts, TimelineItem } from '@/lib/model/timeline'
 import type { Side } from '@/lib/model/types'
 
 export type Bubble =
@@ -98,7 +99,7 @@ interface Detail {
   down?: number | null
 }
 
-function detailOf(item: TimelineItem): Detail {
+function detailOf(item: ItemFacts): Detail {
   return item.detail &&
     typeof item.detail === 'object' &&
     !Array.isArray(item.detail)
@@ -120,8 +121,27 @@ const MLB_HIT_SCORING: Record<string, string> = {
   hit_by_pitch: 'Run scores, hit by pitch',
 }
 
+/**
+ * The big line on an item's card: a Scoring Play's or Overturn's headline,
+ * a Notable Play's short lead, else null. The server sends it as the
+ * item's `headline` (src/lib/live/rows.ts), so clients don't map Play
+ * Types themselves.
+ */
+export function itemHeadline(item: ItemFacts): string | null {
+  if (item.kind === 'overturn' || item.significance === 'scoring')
+    return scoringHeadline(item)
+  return notableLead(item)
+}
+
+/** A Scoring Play's or Overturn's short "who did what", else null. */
+export function itemSummary(item: ItemFacts): string | null {
+  return item.kind === 'overturn' || item.significance === 'scoring'
+    ? scoringSummary(item)
+    : null
+}
+
 /** The big line on a Scoring bubble ("Touchdown", "Power-play goal"…). */
-export function scoringHeadline(item: TimelineItem): string {
+export function scoringHeadline(item: ItemFacts): string {
   if (item.kind === 'overturn') return 'Overturned'
   const type = item.playType ?? ''
   switch (item.league) {
@@ -155,7 +175,7 @@ export function scoringHeadline(item: TimelineItem): string {
 }
 
 /** A short bold lead for a Notable bubble ("Sack.", "36 yards."), or null. */
-export function notableLead(item: TimelineItem): string | null {
+export function notableLead(item: ItemFacts): string | null {
   if (item.significance !== 'notable') return null
   const type = item.playType ?? ''
   const d = detailOf(item)

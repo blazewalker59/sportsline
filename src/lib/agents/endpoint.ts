@@ -35,7 +35,9 @@ export async function serveMcp(
 
   const db = dbFromD1(env.DB)
   const token = bearerToken(request.headers.get('authorization'))
-  const caller = token ? await verifyToken(db, token) : null
+  const verified = token ? await verifyToken(db, token) : null
+  // A native app's device token reads /api/v1 and /live; it isn't an Agent.
+  const caller = verified?.kind === 'agent' ? verified : null
   if (!caller) {
     return new Response('A Sportsline API token is required', {
       status: 401,

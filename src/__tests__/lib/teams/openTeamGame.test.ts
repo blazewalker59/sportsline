@@ -49,6 +49,7 @@ const NOW = new Date('2026-10-18T18:00:00Z')
 
 const open = (sportsDay: string, sourceGameId = '401') =>
   openGame(
+    { db: state.db as never, env: {} as never },
     OpenTeamGameInput.parse({ league: 'nfl', sourceGameId, sportsDay }),
     new Date(),
   )

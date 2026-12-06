@@ -1,0 +1,170 @@
+{
+  "title": "trade-decision.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/TradeDecision",
+  "$defs": {
+    "TradeDecision": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TradeProposal"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "TradeProposal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "viewerId": {
+          "type": "string"
+        },
+        "tokenId": {
+          "type": "string"
+        },
+        "agentName": {
+          "type": "string"
+        },
+        "marketTicker": {
+          "type": "string"
+        },
+        "marketTitle": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no"
+          ]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "buy",
+            "sell"
+          ]
+        },
+        "count": {
+          "type": "integer"
+        },
+        "limitCents": {
+          "type": "integer"
+        },
+        "maxCostDollars": {
+          "type": "number"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "rejected",
+            "cancelled",
+            "expired",
+            "placing",
+            "filled",
+            "partial",
+            "unfilled",
+            "failed",
+            "unknown"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "decidedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approvedDay": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "orderId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filledCount": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "avgPriceDollars": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "feesDollars": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deviceTokenId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deviceName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "viewerId",
+        "tokenId",
+        "agentName",
+        "marketTicker",
+        "marketTitle",
+        "side",
+        "action",
+        "count",
+        "limitCents",
+        "maxCostDollars",
+        "note",
+        "status",
+        "createdAt",
+        "expiresAt",
+        "decidedAt",
+        "approvedDay",
+        "orderId",
+        "filledCount",
+        "avgPriceDollars",
+        "feesDollars",
+        "error",
+        "deviceTokenId",
+        "deviceName"
+      ]
+    }
+  }
+}

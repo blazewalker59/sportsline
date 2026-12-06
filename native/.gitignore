@@ -1,0 +1,5 @@
+target/
+*.log
+# Update signing key and code-signing identity (scripts/make-update-key.sh, make-signing-cert.sh): never commit.
+.secrets/
+tests/fixtures/images/real/

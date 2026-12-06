@@ -1,0 +1,79 @@
+{
+  "player": {
+    "id": "pl_tatum",
+    "name": "Jayson Tatum",
+    "league": "nba",
+    "position": "SF",
+    "headshotUrl": null,
+    "team": {
+      "id": "tm_bos_nba",
+      "abbreviation": "BOS",
+      "logoUrl": null,
+      "name": "Boston Celtics",
+      "colors": {
+        "primary": "#007a33",
+        "secondary": "#ffffff"
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "pl_fixture_0",
+      "gameId": "gm_bos_nyk",
+      "league": "nba",
+      "sportsDay": "2026-12-05",
+      "kind": "play",
+      "side": "away",
+      "sequence": 3,
+      "occurredAt": "2026-12-06T00:05:00.000Z",
+      "segmentLabel": "Q1 9:12",
+      "score": {
+        "away": 2,
+        "home": 0
+      },
+      "awayTeam": {
+        "id": "tm_bos_nba",
+        "abbreviation": "BOS",
+        "logoUrl": null,
+        "colors": {
+          "primary": "#007a33",
+          "secondary": "#ffffff"
+        }
+      },
+      "homeTeam": {
+        "id": "tm_nyk",
+        "abbreviation": "NYK",
+        "logoUrl": null,
+        "colors": {
+          "primary": "#f58426",
+          "secondary": "#ffffff"
+        }
+      },
+      "description": "Jayson Tatum 8' floater (2 PTS).",
+      "playType": "two-pointer",
+      "significance": "scoring",
+      "status": "active",
+      "players": [
+        {
+          "id": "pl_tatum",
+          "name": "Jayson Tatum",
+          "role": "shooter"
+        }
+      ],
+      "detail": {
+        "league": "nba",
+        "type": "Floating Jump Shot",
+        "points": 2,
+        "shot": true,
+        "x": 4,
+        "y": 8
+      },
+      "revisedAt": null,
+      "overturnOf": null,
+      "milestone": null,
+      "headline": "THREE",
+      "summary": null
+    }
+  ],
+  "nextBefore": null
+}

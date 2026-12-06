@@ -1,0 +1,1265 @@
+{
+ "id": "fl_espn_nba_points",
+ "name": "Hardwood Heroes Points",
+ "teamName": "Splash Bros Inc",
+ "matchup": {
+  "sport": "basketball",
+  "leagueName": "Hardwood Heroes Points",
+  "scoringType": "H2H_POINTS",
+  "matchupPeriod": 12,
+  "scoringPeriod": 85,
+  "mine": {
+   "teamId": 1,
+   "name": "Splash Bros Inc",
+   "abbrev": "SPLA",
+   "logo": "https://example.com/logo1.png",
+   "record": "8-3",
+   "score": 944.5,
+   "projected": 1240.9,
+   "lineup": [
+    {
+     "espnId": 3975,
+     "name": "Stephen Curry",
+     "slot": "PG",
+     "slotId": 0,
+     "positionId": 1,
+     "starter": true,
+     "points": 65,
+     "projected": 53.7,
+     "proTeamId": 9,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 32,
+       "points": 32
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 5,
+       "points": 5
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 8,
+       "points": 16
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 2,
+       "points": 8
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 2,
+       "points": -4
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 11,
+       "points": 22
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 22,
+       "points": -22
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 6,
+       "points": 6
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 6,
+       "points": -6
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 4,
+       "points": 4
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "GSW"
+    },
+    {
+     "espnId": 3136193,
+     "name": "Devin Booker",
+     "slot": "SG",
+     "slotId": 1,
+     "positionId": 2,
+     "starter": true,
+     "points": 44,
+     "projected": 50.9,
+     "proTeamId": 21,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 27,
+       "points": 27
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 4,
+       "points": 4
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 7,
+       "points": 14
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 3,
+       "points": -6
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 10,
+       "points": 20
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 21,
+       "points": -21
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 5,
+       "points": 5
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 5,
+       "points": -5
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 2,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "PHX"
+    },
+    {
+     "espnId": 3934672,
+     "name": "Jalen Brunson",
+     "slot": "G",
+     "slotId": 5,
+     "positionId": 1,
+     "starter": true,
+     "points": 47,
+     "projected": 50.7,
+     "proTeamId": 18,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 31,
+       "points": 31
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 3,
+       "points": 3
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 6,
+       "points": 12
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 2,
+       "points": -4
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 11,
+       "points": 22
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 22,
+       "points": -22
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 7,
+       "points": 7
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 8,
+       "points": -8
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 2,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "NYK"
+    },
+    {
+     "espnId": 3945,
+     "name": "Kevin Durant",
+     "slot": "SF",
+     "slotId": 2,
+     "positionId": 3,
+     "starter": true,
+     "points": 51,
+     "projected": 49.2,
+     "proTeamId": 21,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 28,
+       "points": 28
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 8,
+       "points": 8
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 5,
+       "points": 10
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 2,
+       "points": 8
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 3,
+       "points": -6
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 10,
+       "points": 20
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 18,
+       "points": -18
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 6,
+       "points": 6
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 7,
+       "points": -7
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 2,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "PHX"
+    },
+    {
+     "espnId": 4432573,
+     "name": "Paolo Banchero",
+     "slot": "PF",
+     "slotId": 3,
+     "positionId": 4,
+     "starter": true,
+     "points": 40,
+     "projected": 43,
+     "proTeamId": 19,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 24,
+       "points": 24
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 9,
+       "points": 9
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 5,
+       "points": 10
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 4,
+       "points": -8
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 9,
+       "points": 18
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 19,
+       "points": -19
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 6,
+       "points": 6
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 8,
+       "points": -8
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "ORL"
+    },
+    {
+     "espnId": 4433134,
+     "name": "Scottie Barnes",
+     "slot": "F",
+     "slotId": 6,
+     "positionId": 3,
+     "starter": true,
+     "points": null,
+     "projected": 32.7,
+     "proTeamId": 28,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "TOR"
+    },
+    {
+     "espnId": 4432158,
+     "name": "Evan Mobley",
+     "slot": "UTIL",
+     "slotId": 11,
+     "positionId": 4,
+     "starter": true,
+     "points": 47,
+     "projected": 39.9,
+     "proTeamId": 5,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 17,
+       "points": 17
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 11,
+       "points": 11
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 3,
+       "points": 6
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 3,
+       "points": 12
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 2,
+       "points": -4
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 7,
+       "points": 14
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 12,
+       "points": -12
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 3,
+       "points": 3
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 4,
+       "points": -4
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "CLE"
+    },
+    {
+     "espnId": 3078576,
+     "name": "Derrick White",
+     "slot": "UTIL",
+     "slotId": 11,
+     "positionId": 2,
+     "starter": true,
+     "points": 38,
+     "projected": 34.1,
+     "proTeamId": 2,
+     "injury": "DAY_TO_DAY",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 14,
+       "points": 14
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 3,
+       "points": 3
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 4,
+       "points": 8
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 2,
+       "points": 8
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 1,
+       "points": -2
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 5,
+       "points": 10
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 11,
+       "points": -11
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 4,
+       "points": 4
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "BOS"
+    },
+    {
+     "espnId": 4066261,
+     "name": "Bam Adebayo",
+     "slot": "Bench",
+     "slotId": 12,
+     "positionId": 5,
+     "starter": false,
+     "points": 46,
+     "projected": 42.8,
+     "proTeamId": 14,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 19,
+       "points": 19
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 12,
+       "points": 12
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 4,
+       "points": 8
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 2,
+       "points": 8
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 3,
+       "points": -6
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 8,
+       "points": 16
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 14,
+       "points": -14
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 3,
+       "points": 3
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 4,
+       "points": -4
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "MIA"
+    },
+    {
+     "espnId": 4279888,
+     "name": "Ja Morant",
+     "slot": "IR",
+     "slotId": 13,
+     "positionId": 1,
+     "starter": false,
+     "points": null,
+     "projected": 49.7,
+     "proTeamId": 29,
+     "injury": "OUT",
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "MEM"
+    }
+   ]
+  },
+  "opponent": {
+   "teamId": 2,
+   "name": "Luka at Me Now",
+   "abbrev": "LUKA",
+   "logo": "https://example.com/logo2.png",
+   "record": "7-4",
+   "score": 930,
+   "projected": 1231.8,
+   "lineup": [
+    {
+     "espnId": 6583,
+     "name": "Luka Doncic",
+     "slot": "PG",
+     "slotId": 0,
+     "positionId": 1,
+     "starter": true,
+     "points": 44,
+     "projected": 51.5,
+     "proTeamId": 6,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 28,
+       "points": 28
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 8,
+       "points": 8
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 9,
+       "points": 18
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 4,
+       "points": -8
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 9,
+       "points": 18
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 25,
+       "points": -25
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 8,
+       "points": 8
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 10,
+       "points": -10
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 3,
+       "points": 3
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "DAL"
+    },
+    {
+     "espnId": 4594268,
+     "name": "Anthony Edwards",
+     "slot": "SG",
+     "slotId": 1,
+     "positionId": 2,
+     "starter": true,
+     "points": 57,
+     "projected": 59.6,
+     "proTeamId": 16,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 33,
+       "points": 33
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 6,
+       "points": 6
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 4,
+       "points": 8
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 2,
+       "points": 8
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 3,
+       "points": -6
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 12,
+       "points": 24
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 24,
+       "points": -24
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 4,
+       "points": 4
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 5,
+       "points": -5
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 5,
+       "points": 5
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "MIN"
+    },
+    {
+     "espnId": 4431678,
+     "name": "Tyrese Maxey",
+     "slot": "G",
+     "slotId": 5,
+     "positionId": 1,
+     "starter": true,
+     "points": null,
+     "projected": 46.6,
+     "proTeamId": 20,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "PHI"
+    },
+    {
+     "espnId": 4065648,
+     "name": "Jayson Tatum",
+     "slot": "SF",
+     "slotId": 2,
+     "positionId": 3,
+     "starter": true,
+     "points": 49,
+     "projected": 57.9,
+     "proTeamId": 2,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 26,
+       "points": 26
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 10,
+       "points": 10
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 6,
+       "points": 12
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 3,
+       "points": -6
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 9,
+       "points": 18
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 21,
+       "points": -21
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 5,
+       "points": 5
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 6,
+       "points": -6
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 3,
+       "points": 3
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "BOS"
+    },
+    {
+     "espnId": 3032977,
+     "name": "Giannis Antetokounmpo",
+     "slot": "PF",
+     "slotId": 3,
+     "positionId": 4,
+     "starter": true,
+     "points": 67,
+     "projected": 58.3,
+     "proTeamId": 15,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 35,
+       "points": 35
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 13,
+       "points": 13
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 7,
+       "points": 14
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 2,
+       "points": 8
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 4,
+       "points": -8
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 14,
+       "points": 28
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 22,
+       "points": -22
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 7,
+       "points": 7
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 12,
+       "points": -12
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "MIL"
+    },
+    {
+     "espnId": 4277961,
+     "name": "Jaren Jackson Jr.",
+     "slot": "F",
+     "slotId": 6,
+     "positionId": 4,
+     "starter": true,
+     "points": 37,
+     "projected": 43.4,
+     "proTeamId": 29,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 18,
+       "points": 18
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 6,
+       "points": 6
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 1,
+       "points": 2
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 1,
+       "label": "BLK",
+       "value": 3,
+       "points": 12
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 2,
+       "points": -4
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 6,
+       "points": 12
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 14,
+       "points": -14
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 4,
+       "points": 4
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 5,
+       "points": -5
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 2,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "MEM"
+    },
+    {
+     "espnId": 3155942,
+     "name": "Domantas Sabonis",
+     "slot": "UTIL",
+     "slotId": 11,
+     "positionId": 5,
+     "starter": true,
+     "points": 40,
+     "projected": 46.7,
+     "proTeamId": 23,
+     "injury": "QUESTIONABLE",
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 15,
+       "points": 15
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 14,
+       "points": 14
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 7,
+       "points": 14
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 4,
+       "points": -8
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 6,
+       "points": 12
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 10,
+       "points": -10
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 3,
+       "points": 3
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 4,
+       "points": -4
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "SAC"
+    },
+    {
+     "espnId": 4432166,
+     "name": "Cade Cunningham",
+     "slot": "UTIL",
+     "slotId": 11,
+     "positionId": 1,
+     "starter": true,
+     "points": 38,
+     "projected": 39.2,
+     "proTeamId": 8,
+     "injury": null,
+     "breakdown": [
+      {
+       "statId": 0,
+       "label": "PTS",
+       "value": 22,
+       "points": 22
+      },
+      {
+       "statId": 6,
+       "label": "REB",
+       "value": 5,
+       "points": 5
+      },
+      {
+       "statId": 3,
+       "label": "AST",
+       "value": 9,
+       "points": 18
+      },
+      {
+       "statId": 2,
+       "label": "STL",
+       "value": 1,
+       "points": 4
+      },
+      {
+       "statId": 11,
+       "label": "TO",
+       "value": 5,
+       "points": -10
+      },
+      {
+       "statId": 13,
+       "label": "FGM",
+       "value": 8,
+       "points": 16
+      },
+      {
+       "statId": 14,
+       "label": "FGA",
+       "value": 19,
+       "points": -19
+      },
+      {
+       "statId": 15,
+       "label": "FTM",
+       "value": 4,
+       "points": 4
+      },
+      {
+       "statId": 16,
+       "label": "FTA",
+       "value": 4,
+       "points": -4
+      },
+      {
+       "statId": 17,
+       "label": "3PM",
+       "value": 2,
+       "points": 2
+      }
+     ],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "DET"
+    },
+    {
+     "espnId": 4593803,
+     "name": "Jalen Williams",
+     "slot": "Bench",
+     "slotId": 12,
+     "positionId": 3,
+     "starter": false,
+     "points": null,
+     "projected": 28.6,
+     "proTeamId": 25,
+     "injury": null,
+     "breakdown": [],
+     "dayLine": null,
+     "dayStats": null,
+     "teamAbbrev": "OKC"
+    }
+   ]
+  }
+ }
+}

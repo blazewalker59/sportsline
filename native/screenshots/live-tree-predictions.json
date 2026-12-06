@@ -1,0 +1,1151 @@
+{
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      1120.0,
+      860.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1120.0,
+          860.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              1120.0,
+              860.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  38.0,
+                  20.9,
+                  125.1,
+                  21.3
+                ],
+                "name": "SPORTSLINE",
+                "role": "label"
+              },
+              {
+                "bounds": [
+                  189.1,
+                  18.0,
+                  247.2,
+                  27.1
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      189.1,
+                      18.0,
+                      75.1,
+                      27.1
+                    ],
+                    "key": "nav-timeline",
+                    "name": "TIMELINE",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      268.2,
+                      18.0,
+                      95.8,
+                      27.1
+                    ],
+                    "key": "nav-predictions",
+                    "name": "PREDICTIONS",
+                    "role": "tab",
+                    "states": [
+                      "selected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      368.0,
+                      18.0,
+                      68.3,
+                      27.1
+                    ],
+                    "key": "nav-fantasy",
+                    "name": "FANTASY",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  }
+                ],
+                "key": "nav",
+                "name": "Screens",
+                "role": "tab-list"
+              },
+              {
+                "bounds": [
+                  776.6,
+                  25.0,
+                  90.9,
+                  13.1
+                ],
+                "key": "host",
+                "name": "localhost:3000",
+                "role": "label"
+              },
+              {
+                "actions": [
+                  "click"
+                ],
+                "bounds": [
+                  879.4,
+                  19.0,
+                  61.3,
+                  25.1
+                ],
+                "key": "conn",
+                "name": "● LIVE",
+                "role": "status",
+                "states": [
+                  "live-polite"
+                ]
+              },
+              {
+                "actions": [
+                  "click"
+                ],
+                "bounds": [
+                  948.8,
+                  19.0,
+                  68.1,
+                  25.1
+                ],
+                "key": "theme-toggle",
+                "name": "☀ LIGHT",
+                "role": "label"
+              },
+              {
+                "actions": [
+                  "click"
+                ],
+                "bounds": [
+                  1024.9,
+                  19.0,
+                  75.1,
+                  25.1
+                ],
+                "key": "account",
+                "name": "SIGN OUT",
+                "role": "button"
+              },
+              {
+                "actions": [
+                  "scroll-up",
+                  "scroll-down",
+                  "set-scroll-offset"
+                ],
+                "bounds": [
+                  0.0,
+                  51.1,
+                  1120.0,
+                  808.9
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      220.0,
+                      51.1,
+                      680.0,
+                      265.8
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          240.0,
+                          71.1,
+                          137.8,
+                          13.1
+                        ],
+                        "name": "PREDICTIONS · KALSHI",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          811.8,
+                          65.1,
+                          68.3,
+                          25.1
+                        ],
+                        "key": "refresh-predictions",
+                        "name": "REFRESH",
+                        "role": "button"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          240.0,
+                          102.3,
+                          640.0,
+                          174.6
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              256.0,
+                              118.3,
+                              608.0,
+                              27.5
+                            ],
+                            "name": "Link Kalshi in the web app",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              256.0,
+                              153.8,
+                              608.0,
+                              34.0
+                            ],
+                            "name": "Your Predictions come from a read-only Kalshi key. Add one on the Predictions page in Sportsline on the web, then refresh here.",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "click",
+                              "focus",
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              256.0,
+                              195.8,
+                              276.4,
+                              44.0
+                            ],
+                            "key": "open-web",
+                            "name": "Open localhost:3000/predictions",
+                            "role": "button"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              256.0,
+                              247.8,
+                              608.0,
+                              13.1
+                            ],
+                            "name": "Linking stays in the web app: the Mac app only reads.",
+                            "role": "label"
+                          }
+                        ],
+                        "key": "link-kalshi",
+                        "role": "group"
+                      }
+                    ],
+                    "key": "predictions",
+                    "role": "group"
+                  }
+                ],
+                "key": "predictions-scroll",
+                "role": "scroll-view",
+                "scroll": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "states": [
+                  "clips"
+                ]
+              }
+            ],
+            "key": "preds-col",
+            "role": "group"
+          }
+        ],
+        "key": "body",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Sportsline",
+    "role": "window"
+  },
+  "anim_t": 0.0,
+  "animating": false,
+  "dark_system": true,
+  "elements": [
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "body",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        0.0,
+        1120.0,
+        860.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "preds-col",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        0.0,
+        1120.0,
+        860.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        0.0,
+        1120.0,
+        51.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        20.0,
+        18.0,
+        416.27,
+        27.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/#0",
+      "radius": 4.0,
+      "rect": [
+        20.0,
+        27.56,
+        8.0,
+        8.0
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 6.0,
+          "color": "#ff4f0099",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        38.0,
+        20.94,
+        125.09,
+        21.25
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "SPORTSLINE",
+      "textSize": [
+        125.09,
+        21.25
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 21.25,
+        "size": 17.0,
+        "tracking": 2.0,
+        "weight": 800.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "nav",
+      "label": "Screens",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav",
+      "radius": 0.0,
+      "rect": [
+        189.09,
+        18.0,
+        247.18,
+        27.13
+      ],
+      "role": "tablist",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "nav-timeline",
+      "label": "TIMELINE",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav/nav-timeline",
+      "radius": 9.0,
+      "rect": [
+        189.09,
+        18.0,
+        75.13,
+        27.13
+      ],
+      "role": "tab",
+      "scale": 1.0,
+      "text": "TIMELINE",
+      "textSize": [
+        55.13,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "nav-predictions",
+      "label": "PREDICTIONS",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav/nav-predictions",
+      "radius": 9.0,
+      "rect": [
+        268.23,
+        18.0,
+        95.8,
+        27.13
+      ],
+      "role": "tab",
+      "scale": 1.0,
+      "text": "PREDICTIONS",
+      "textSize": [
+        75.8,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "nav-fantasy",
+      "label": "FANTASY",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav/nav-fantasy",
+      "radius": 9.0,
+      "rect": [
+        368.03,
+        18.0,
+        68.24,
+        27.13
+      ],
+      "role": "tab",
+      "scale": 1.0,
+      "text": "FANTASY",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        776.57,
+        19.0,
+        323.43,
+        25.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "host",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/host",
+      "radius": 0.0,
+      "rect": [
+        776.57,
+        25.0,
+        90.88,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "localhost:3000",
+      "textSize": [
+        90.88,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ff6a2bff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "conn",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/conn",
+      "radius": 10.0,
+      "rect": [
+        879.45,
+        19.0,
+        61.35,
+        25.13
+      ],
+      "role": "status",
+      "scale": 1.0,
+      "text": "● LIVE",
+      "textSize": [
+        41.35,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ecebe6ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "theme-toggle",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/theme-toggle",
+      "radius": 10.0,
+      "rect": [
+        948.8,
+        19.0,
+        68.07,
+        25.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "☀ LIGHT",
+      "textSize": [
+        48.07,
+        13.13
+      ],
+      "textStyle": {
+        "family": "Menlo",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ecebe6ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "account",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/account",
+      "radius": 10.0,
+      "rect": [
+        1024.87,
+        19.0,
+        75.13,
+        25.13
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "text": "SIGN OUT",
+      "textSize": [
+        55.13,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "clips": true,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "predictions-scroll",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        51.13,
+        1120.0,
+        808.88
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "predictions",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions",
+      "radius": 0.0,
+      "rect": [
+        220.0,
+        51.13,
+        680.0,
+        265.75
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#0",
+      "radius": 0.0,
+      "rect": [
+        240.0,
+        65.13,
+        640.0,
+        25.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        240.0,
+        71.13,
+        137.82,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "PREDICTIONS · KALSHI",
+      "textSize": [
+        137.82,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ecebe6ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "refresh-predictions",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#0/refresh-predictions",
+      "radius": 10.0,
+      "rect": [
+        811.76,
+        65.13,
+        68.24,
+        25.13
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "text": "REFRESH",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "link-kalshi",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/link-kalshi",
+      "radius": 18.0,
+      "rect": [
+        240.0,
+        102.25,
+        640.0,
+        174.63
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/link-kalshi/#0",
+      "radius": 0.0,
+      "rect": [
+        256.0,
+        118.25,
+        608.0,
+        27.5
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Link Kalshi in the web app",
+      "textSize": [
+        265.14,
+        27.5
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 27.5,
+        "size": 22.0,
+        "tracking": -0.4,
+        "weight": 800.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/link-kalshi/#1",
+      "radius": 0.0,
+      "rect": [
+        256.0,
+        153.75,
+        608.0,
+        34.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Your Predictions come from a read-only Kalshi key. Add one on the Predictions page in Sportsline on the web, then refresh here.",
+      "textSize": [
+        593.84,
+        34.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/link-kalshi/#2",
+      "radius": 0.0,
+      "rect": [
+        256.0,
+        195.75,
+        608.0,
+        44.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#ecebe6ff",
+      "color": "#111111ff",
+      "fill": "#ecebe6ff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "open-web",
+      "label": "Open localhost:3000/predictions",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/link-kalshi/#2/open-web",
+      "radius": 12.0,
+      "rect": [
+        256.0,
+        195.75,
+        276.4,
+        44.0
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "text": "Open localhost:3000/predictions",
+      "textSize": [
+        240.4,
+        20.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 20.0,
+        "size": 15.0,
+        "tracking": 0.0,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/link-kalshi/#3",
+      "radius": 0.0,
+      "rect": [
+        256.0,
+        247.75,
+        608.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Linking stays in the web app: the Mac app only reads.",
+      "textSize": [
+        344.01,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    }
+  ],
+  "reduced_motion": false,
+  "scale": 2.0,
+  "t": 0.0,
+  "time_scale": 1.0,
+  "title": "Sportsline",
+  "viewport": [
+    1120.0,
+    860.0
+  ],
+  "warnings": []
+}

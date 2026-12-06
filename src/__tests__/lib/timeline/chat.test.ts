@@ -32,6 +32,8 @@ function item(id: string, overrides: Partial<TimelineItem> = {}): TimelineItem {
     status: 'active',
     revisedAt: null,
     overturnOf: null,
+    headline: null,
+    summary: null,
     players: [],
     detail: null,
     ...overrides,
@@ -117,7 +119,7 @@ describe('headlines', () => {
         item('x', {
           league: 'nhl',
           playType: 'goal',
-          detail: { strength: 'power play' },
+          detail: { league: 'nhl', strength: 'power play' },
         }),
       ),
     ).toBe('Power-play goal')
@@ -133,7 +135,7 @@ describe('headlines', () => {
         item('x', {
           significance: 'notable',
           playType: 'Pass Reception',
-          detail: { yards: 36 },
+          detail: { league: 'nfl', yards: 36 },
         }),
       ),
     ).toBe('36 yards')
@@ -155,7 +157,11 @@ describe('typingFor', () => {
     score: { away: 24, home: 24 },
     situation: {
       segmentLabel: 'Q4 0:19',
-      detail: { downDistance: '3rd & 8 at PIT 38', possession: 'CLE' },
+      detail: {
+        league: 'nfl',
+        downDistance: '3rd & 8 at PIT 38',
+        possession: 'CLE',
+      },
     },
   }
 
@@ -173,7 +179,12 @@ describe('typingFor', () => {
       league: 'mlb',
       situation: {
         segmentLabel: 'Bot 4th',
-        detail: { outs: 1, onFirst: true, batter: 'Drake Baldwin' },
+        detail: {
+          league: 'mlb',
+          outs: 1,
+          onFirst: true,
+          batter: 'Drake Baldwin',
+        },
       },
     })
     expect(t).toEqual({

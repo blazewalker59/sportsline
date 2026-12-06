@@ -4,6 +4,8 @@
  */
 
 import { and, eq, isNull } from 'drizzle-orm'
+import type { z } from 'zod'
+import type { tokenScopeSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
 import { apiTokens } from '@/lib/db/schema'
 
@@ -14,7 +16,34 @@ const SHOWN_CHARS = 10
 /** Don't rewrite last_used_at more often than this. */
 const TOUCH_EVERY_MS = 60_000
 
-export type TokenScope = 'read' | 'trade'
+/**
+ * What a token may do. `read` always. An Agent's `trade` lets it propose
+ * Kalshi orders over /mcp (docs/adr/0008). A device's scopes are what its
+ * Mac app may do over /api/v1 (docs/adr/0013, "Actions from native"):
+ * `account` (Follows, Reactions, Read Marker, League order), `trade`
+ * (cash out, approving Agents' trades) and `roster` (ESPN roster moves).
+ */
+export type TokenScope = z.output<typeof tokenScopeSchema>
+
+/** A new Mac app's: no money and no external accounts until the Viewer says. */
+export const DEVICE_DEFAULT_SCOPES: Array<TokenScope> = ['read', 'account']
+
+/** What the Viewer switches on or off per Mac on the Agents page. */
+export const DEVICE_OPT_IN_SCOPES = ['trade', 'roster'] as const
+export type DeviceOptInScope = (typeof DEVICE_OPT_IN_SCOPES)[number]
+
+/** The scopes a token works with on /api/v1. */
+export function apiScopes(caller: Pick<Caller, 'kind' | 'scopes'>) {
+  // An Agent's `trade` is for proposing over /mcp: on /api/v1 it reads.
+  return caller.kind === 'device' ? caller.scopes : (['read'] as const)
+}
+
+/**
+ * Who a token is for: an Agent (made on the Agents page; /mcp and
+ * /api/v1), or a device a native app signed in on (made by
+ * /native/connect; /api/v1 and /live, never /mcp). docs/adr/0013.
+ */
+export type TokenKind = 'agent' | 'device'
 
 /** A new random token: "sl_" and 32 random bytes, base64url. */
 export function newToken(): string {
@@ -50,19 +79,36 @@ export async function createToken(
   name: string,
   scopes: Array<TokenScope> = ['read'],
   now = new Date(),
+  kind: TokenKind = 'agent',
+  /** Its id, when the caller needs one it chose (native/connect.ts). */
+  id: string = crypto.randomUUID(),
 ): Promise<{ id: string; token: string }> {
   const token = newToken()
-  const id = crypto.randomUUID()
   await db.insert(apiTokens).values({
     id,
     viewerId,
     name,
     tokenHash: await hashToken(token),
     prefix: token.slice(0, SHOWN_CHARS),
-    scopes,
+    // A device starts with the defaults; only the Viewer's session widens
+    // them (setDeviceScopes), never the device itself.
+    scopes:
+      kind === 'device'
+        ? DEVICE_DEFAULT_SCOPES
+        : scopes.filter((s) => s === 'read' || s === 'trade'),
+    kind,
     createdAt: now.toISOString(),
   })
   return { id, token }
+}
+
+/**
+ * The Mac app an action came from, kept on what it did (cash outs, roster
+ * moves, trade decisions) for the record; the web's are null.
+ */
+export interface Device {
+  tokenId: string
+  name: string
 }
 
 export interface Caller {
@@ -71,6 +117,7 @@ export interface Caller {
   agentName: string
   viewerId: string
   scopes: Array<TokenScope>
+  kind: TokenKind
 }
 
 /** Whose token this is and what it may do, or null if unknown or revoked. */
@@ -102,5 +149,46 @@ export async function verifyToken(
     agentName: row.name,
     viewerId: row.viewerId,
     scopes: row.scopes,
+    kind: row.kind,
   }
+}
+
+/**
+ * Switch a Mac app's opt-in scopes (`trade`, `roster`). Called only from
+ * the Agents page, behind the Viewer's session: no /api/v1 route reaches
+ * it, so a device token can never grant itself anything. Returns the
+ * token's scopes, or null if it isn't one of the Viewer's working devices.
+ */
+export async function setDeviceScopes(
+  db: Database,
+  viewerId: string,
+  tokenId: string,
+  optIn: Partial<Record<DeviceOptInScope, boolean>>,
+): Promise<Array<TokenScope> | null> {
+  const row = await db
+    .select({ scopes: apiTokens.scopes })
+    .from(apiTokens)
+    .where(
+      and(
+        eq(apiTokens.id, tokenId),
+        eq(apiTokens.viewerId, viewerId),
+        eq(apiTokens.kind, 'device'),
+        isNull(apiTokens.revokedAt),
+      ),
+    )
+    .get()
+  if (!row) return null
+  const on = new Set<TokenScope>(row.scopes)
+  for (const scope of DEVICE_OPT_IN_SCOPES) {
+    const want = optIn[scope]
+    if (want === true) on.add(scope)
+    if (want === false) on.delete(scope)
+  }
+  const ORDER: Array<TokenScope> = ['read', 'account', 'trade', 'roster']
+  const scopes = ORDER.filter((s) => on.has(s))
+  await db
+    .update(apiTokens)
+    .set({ scopes })
+    .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.viewerId, viewerId)))
+  return scopes
 }

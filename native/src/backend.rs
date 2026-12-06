@@ -1,0 +1,511 @@
+//! Where the app's data comes from. The UI asks with a `Request`; every answer is a `Response`
+//! that one reducer (`State::apply`) folds into state, however it arrived:
+//!
+//! - `Threaded` (the app): requests go to a worker thread, answers come back through
+//!   `AppHandle::update` on the UI thread. Each sign-in is a session; when it ends its threads
+//!   stop and their late answers are dropped.
+//! - `Inline` (headless tooling and tests): the request runs on the spot.
+//! - `Demo`: built-in sample data, no server.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use rune::{AppHandle, Tx};
+
+use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
+use crate::api::actions::{
+    ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
+    Trading,
+};
+use crate::api::entity::{EntityAnswer, EntityRead};
+use crate::api::fantasy_extras::{ExtraAct, ExtraRequest, ExtraResponse};
+use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage, TimelineQuery, TimelineScopes};
+use crate::app::State;
+use crate::cashout;
+use crate::live::{self, Conn};
+use crate::{demo, log};
+
+pub type Result<T> = std::result::Result<T, api::Error>;
+
+#[derive(Clone, Debug)]
+pub enum Request {
+    Boot,
+    /// A Scope's first page (switching tabs; `/live` follows it).
+    Timeline(TimelineQuery),
+    /// The next older page (of `day`; None: today's).
+    Older {
+        query: TimelineQuery,
+        before: String,
+        day: Option<String>,
+    },
+    /// A past Sports Day: the Scope's first page and the day's Games.
+    Day {
+        query: TimelineQuery,
+        day: String,
+    },
+    /// The tabs again (after the League order changed).
+    Scopes,
+    Game(String),
+    Predictions,
+    Fantasy,
+    League(String),
+    /// A Fantasy extra (race, days, other Matchups, Activity, What-if, History, Who Has?, Alert
+    /// levels): `api::fantasy_extras`.
+    Extra(ExtraRequest),
+    /// The entity pane's reads (Play, Player, Team, a Game opened in it).
+    Entity(EntityRead),
+    /// An action, or a read that goes with one.
+    Act(Act),
+}
+
+/// What the Viewer does (POSTs with an Idempotency-Key each), and the reads around them.
+#[derive(Clone, Debug)]
+pub enum Act {
+    Follow {
+        key: String,
+        kind: &'static str,
+        target: String,
+        following: bool,
+    },
+    React {
+        key: String,
+        item_id: String,
+        emoji: Option<String>,
+    },
+    ReadMarker {
+        key: String,
+        read_at: String,
+    },
+    LeagueOrder {
+        key: String,
+        order: Vec<League>,
+        hidden: Vec<League>,
+    },
+    CashOut(cashout::Effect),
+    Trades,
+    Decide {
+        key: String,
+        id: String,
+        approve: bool,
+    },
+    Moves(String),
+    Players {
+        league_id: String,
+        query: PlayersQuery,
+    },
+    Move {
+        key: String,
+        league_id: String,
+        move_id: String,
+        draft: MoveDraft,
+    },
+    /// Re-read `/me` (after a Follow whose answer was lost).
+    Me,
+    /// Sharp picks, odds windows, Alert levels, the price display (app/extras.rs).
+    More(crate::app::extras::Ask, crate::app::extras::Before),
+    /// A Fantasy extra's action (a Who Has? answer, Alert levels).
+    Extra(ExtraAct),
+}
+
+pub struct Boot {
+    pub me: Me,
+    pub scopes: TimelineScopes,
+    /// A server from before Scopes: pages are asked for by Follows built here (api::legacy).
+    pub legacy: bool,
+    /// The Scope it opened on, and how it was asked for.
+    pub scope: String,
+    pub query: TimelineQuery,
+    pub page: TimelinePage,
+    pub games: Vec<GameSummary>,
+}
+
+impl Boot {
+    /// What `/live` subscribes with for the first page.
+    pub fn follows(&self) -> String {
+        live_follows(&self.query, &self.page)
+    }
+}
+
+/// The Follows `/live` takes for a page: the server's resolution, or (older server) our own.
+pub fn live_follows(query: &TimelineQuery, page: &TimelinePage) -> String {
+    match query {
+        _ if !page.follows.is_empty() => page.follows.clone(),
+        TimelineQuery::Follows(f) => f.clone(),
+        TimelineQuery::Scope(_) => String::new(),
+    }
+}
+
+/// How to ask for `scope`'s pages: by Scope, or on an older server by Follows (None: that
+/// server can't show it).
+pub fn query_for(scope: &str, legacy: bool, scopes: &TimelineScopes) -> Option<TimelineQuery> {
+    if legacy { api::legacy::follows(scope, scopes).map(TimelineQuery::Follows) } else { Some(TimelineQuery::Scope(scope.to_string())) }
+}
+
+pub enum Response {
+    Booted(Result<Boot>),
+    Page(TimelineQuery, Result<TimelinePage>),
+    Scopes(Result<TimelineScopes>),
+    /// An older page, for the Scope it was asked for.
+    Older(TimelineQuery, Result<TimelinePage>),
+    /// A past Sports Day's first page and Games, for the Scope and day asked for.
+    Day {
+        query: TimelineQuery,
+        day: String,
+        result: Result<(TimelinePage, Vec<GameSummary>)>,
+    },
+    Game(String, Result<GameDetail>),
+    Predictions(Result<(Predictions, PredictionRecord)>),
+    Fantasy(Result<Fantasy>),
+    League(String, Result<FantasyLeaguePage>),
+    Extra(ExtraResponse),
+    Entity(Box<EntityAnswer>),
+    Live(Vec<TimelineEvent>),
+    /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
+    GameLive(String, Vec<TimelineEvent>),
+    /// After a reconnect: the first page and the Games again, merged by id.
+    /// After a catch-up reset (or from a server without catch-up): the Scope's first page and
+    /// the Games, read again in place of what was held.
+    GapFilled(TimelineQuery, TimelinePage, Vec<GameSummary>),
+    /// After a (re)connect: the changes since the cursor, for the Scope they were asked for.
+    Changes(TimelineQuery, Vec<TimelineEvent>),
+    Conn(Conn),
+    Followed(std::result::Result<Vec<MeFollow>, ActionError>),
+    Reacted {
+        item_id: String,
+        emoji: Option<String>,
+        result: std::result::Result<(), ActionError>,
+    },
+    ReadMarked {
+        read_at: String,
+        result: std::result::Result<(), ActionError>,
+    },
+    LeagueOrdered(std::result::Result<LeagueSettings, ActionError>),
+    Quoted(std::result::Result<CashOutQuote, ActionError>),
+    CashOutStatus(std::result::Result<CashOut, String>),
+    Sold(std::result::Result<CashOut, ActionError>),
+    /// A Combo's request closed (nothing to show).
+    CashOutClosed,
+    Trades(Result<Trading>),
+    Decided {
+        id: String,
+        result: std::result::Result<Option<TradeProposal>, ActionError>,
+    },
+    Moves {
+        league_id: String,
+        result: Result<MoveOptions>,
+    },
+    Players {
+        league_id: String,
+        query: PlayersQuery,
+        result: Result<FantasyPlayers>,
+    },
+    MoveMade {
+        league_id: String,
+        move_id: String,
+        result: std::result::Result<FantasyMove, ActionError>,
+    },
+    Me(Result<Me>),
+    More(crate::app::extras::Answer),
+}
+
+fn act(client: &Client, a: Act) -> Response {
+    use cashout::Effect;
+    match a {
+        Act::Follow { key, kind, target, following } => Response::Followed(client.follow(&key, kind, &target, following)),
+        Act::React { key, item_id, emoji } => {
+            let result = client.react(&key, &item_id, emoji.as_deref());
+            Response::Reacted { item_id, emoji, result }
+        }
+        Act::ReadMarker { key, read_at } => {
+            let result = client.read_marker(&key, &read_at);
+            Response::ReadMarked { read_at, result }
+        }
+        Act::LeagueOrder { key, order, hidden } => Response::LeagueOrdered(client.league_order(&key, &order, &hidden)),
+        Act::CashOut(Effect::Quote { prediction_id, key, count }) => Response::Quoted(client.cash_out_quote(&key, &prediction_id, count)),
+        Act::CashOut(Effect::Poll { cash_out_id }) => {
+            Response::CashOutStatus(client.cash_out_status(&cash_out_id).map_err(|e| e.user_message()))
+        }
+        Act::CashOut(Effect::Sell { prediction_id, key, cash_out_id, quote_id, min_proceeds }) => {
+            Response::Sold(client.cash_out(&key, &prediction_id, &cash_out_id, &quote_id, min_proceeds))
+        }
+        Act::CashOut(Effect::Cancel { cash_out_id, key }) => {
+            if let Err(e) = client.cancel_cash_out(&key, &cash_out_id) {
+                log::info("cash-out", format!("cancel {cash_out_id}: {e:?}"));
+            }
+            Response::CashOutClosed
+        }
+        Act::CashOut(Effect::Refresh) => Response::CashOutClosed,
+        Act::Trades => Response::Trades(client.trades()),
+        Act::Decide { key, id, approve } => {
+            let result = client.decide_trade(&key, &id, approve);
+            Response::Decided { id, result }
+        }
+        Act::Moves(league_id) => {
+            let result = client.moves(&league_id);
+            Response::Moves { league_id, result }
+        }
+        Act::Players { league_id, query } => {
+            let result = client.available_players(&league_id, &query);
+            Response::Players { league_id, query, result }
+        }
+        Act::Move { key, league_id, move_id, draft } => {
+            let result = client.roster_move(&key, &league_id, &move_id, &draft);
+            Response::MoveMade { league_id, move_id, result }
+        }
+        Act::Me => Response::Me(client.me()),
+        Act::More(ask, before) => Response::More(ask.run(client, before)),
+        Act::Extra(a) => Response::Extra(client.extra_act(a)),
+    }
+}
+
+/// `/me` → the tabs (`/timeline/scopes`) → the default Scope's first page → `/games`. A server
+/// from before Scopes (404 for the tabs, 400 for `scope=`) gets All by Follows instead.
+pub fn boot(client: &Client) -> Result<Boot> {
+    let me = client.me()?;
+    let (mut scopes, mut legacy) = match client.timeline_scopes() {
+        Ok(s) => (s, false),
+        Err(e) if e.is_unsupported() => (api::legacy::scopes(&me), true),
+        Err(e) => return Err(e),
+    };
+    let mut scope = scopes.default.clone();
+    let mut query = query_for(&scope, legacy, &scopes).unwrap_or_else(|| TimelineQuery::Scope(scope.clone()));
+    let page = match client.timeline(&query, None) {
+        Err(e) if !legacy && e.is_unsupported() => {
+            log::info("boot", "the server doesn't take scope=: falling back to follows=");
+            scopes = api::legacy::scopes(&me);
+            legacy = true;
+            scope = scopes.default.clone();
+            query = query_for(&scope, true, &scopes).unwrap_or(TimelineQuery::Follows(String::new()));
+            client.timeline(&query, None)?
+        }
+        other => other?,
+    };
+    let games = client.games()?;
+    Ok(Boot { me, scopes, legacy, scope, query, page, games })
+}
+
+fn fetch(client: &Client, req: Request) -> Response {
+    match req {
+        Request::Boot => Response::Booted(boot(client)),
+        Request::Timeline(query) => {
+            let r = client.timeline(&query, None);
+            Response::Page(query, r)
+        }
+        Request::Scopes => Response::Scopes(client.timeline_scopes()),
+        Request::Older { query, before, day } => {
+            let r = client.timeline_on(&query, Some(&before), day.as_deref());
+            Response::Older(query, r)
+        }
+        Request::Day { query, day } => {
+            let result = client.timeline_on(&query, None, Some(&day)).and_then(|page| Ok((page, client.games_on(Some(&day))?)));
+            Response::Day { query, day, result }
+        }
+        Request::Game(id) => {
+            let r = client.game(&id);
+            Response::Game(id, r)
+        }
+        Request::Predictions => Response::Predictions(client.predictions().and_then(|p| Ok((p, client.prediction_record()?)))),
+        Request::Fantasy => Response::Fantasy(client.fantasy()),
+        Request::League(id) => {
+            let r = client.fantasy_league(&id);
+            Response::League(id, r)
+        }
+        Request::Extra(r) => Response::Extra(client.extra(r)),
+        Request::Entity(r) => Response::Entity(Box::new(client.read_entity(r))),
+        Request::Act(a) => act(client, a),
+    }
+}
+
+// ---------------------------------------------------------------- Sessions
+
+static HANDLE: OnceLock<AppHandle<State>> = OnceLock::new();
+static SESSION: AtomicU64 = AtomicU64::new(0);
+
+/// Called once, before the app runs, so threads can reach the UI.
+/// The running app's handle (None in tests and headless tooling until `install`).
+pub fn handle() -> Option<&'static AppHandle<State>> {
+    HANDLE.get()
+}
+
+pub fn install(handle: AppHandle<State>) {
+    let _ = HANDLE.set(handle);
+}
+
+/// Run `f` on the UI thread (dropped before the app runs, and in tests).
+pub fn on_ui(f: impl FnOnce(&mut State, &mut Tx) + Send + 'static) {
+    if let Some(h) = HANDLE.get() {
+        h.update(f);
+    }
+}
+
+/// Bring the window to the front (after the browser hands sign-in back).
+pub fn activate() {
+    if let Some(h) = HANDLE.get() {
+        h.open();
+    }
+}
+
+pub fn is_current(session: u64) -> bool {
+    SESSION.load(Ordering::SeqCst) == session
+}
+
+/// Hand `response` to the UI, unless its session has ended by then.
+pub fn deliver(session: u64, response: Response) {
+    on_ui(move |s, tx| {
+        if is_current(session) && s.apply(response) {
+            tx.animated();
+        }
+    });
+}
+
+/// A running session: the worker's inbox. Dropping it (sign-out, demo, a new sign-in) ends it.
+pub struct Session {
+    id: u64,
+    inbox: Mutex<Sender<Request>>,
+    client: Client,
+    /// The Game in the pane, which its own `/live?game=` socket follows.
+    game: live::GameTarget,
+}
+
+/// What a session's `/live` follows: the Scope shown, and the Follows it resolved to. The
+/// worker moves it when the Viewer switches Scope; the socket follows.
+pub type Target = Arc<Mutex<live::Target>>;
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = SESSION.compare_exchange(self.id, self.id + 1, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// Start a session for `client`: a worker for requests, then boot (or use `booted`, when
+/// sign-in already loaded it), then hold `/live` open.
+fn start(client: Client, booted: Option<Boot>) -> Session {
+    let id = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+    let (tx, rx) = channel::<Request>();
+    let worker = client.clone();
+    let session_client = client.clone();
+    let target: Target = Arc::new(Mutex::new(live::Target::default()));
+    let worker_target = target.clone();
+    let game: live::GameTarget = Arc::new(Mutex::new(None));
+    let (game_client, game_target) = (client.clone(), game.clone());
+    if let Err(e) =
+        std::thread::Builder::new().name("sportsline-live-game".into()).spawn(move || live::run_game(id, game_client, game_target))
+    {
+        log::warn("backend", format!("couldn't start the Game socket: {e}"));
+    }
+    let spawned = std::thread::Builder::new().name("sportsline-worker".into()).spawn(move || {
+        while let Ok(req) = rx.recv() {
+            if !is_current(id) {
+                break;
+            }
+            let r = fetch(&worker, req);
+            // A new Scope's page (today's, or a past day's): `/live` moves to its Follows.
+            let page = match &r {
+                Response::Page(q, Ok(page)) | Response::Day { query: q, result: Ok((page, _)), .. } => Some((q, page)),
+                _ => None,
+            };
+            if let Some((q, page)) = page
+                && let Ok(mut t) = worker_target.lock()
+            {
+                *t = live::Target { query: Some(q.clone()), follows: live_follows(q, page), cursor: page.cursor };
+            }
+            deliver(id, r);
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn("backend", format!("couldn't start the worker: {e}"));
+    }
+    let booting = std::thread::Builder::new().name("sportsline-boot".into()).spawn(move || {
+        let b = match booted {
+            Some(b) => Ok(b),
+            None => boot(&client),
+        };
+        let first = b.as_ref().ok().map(|b| live::Target { query: Some(b.query.clone()), follows: b.follows(), cursor: b.page.cursor });
+        deliver(id, Response::Booted(b));
+        if let Some(first) = first {
+            if let Ok(mut t) = target.lock() {
+                *t = first;
+            }
+            live::run(id, client, target);
+        }
+    });
+    if let Err(e) = booting {
+        log::warn("backend", format!("couldn't start loading: {e}"));
+    }
+    Session { id, inbox: Mutex::new(tx), client: session_client, game }
+}
+
+pub enum Backend {
+    /// Signed out: nothing to ask.
+    None,
+    Demo,
+    Inline(Client),
+    Threaded(Session),
+}
+
+impl Backend {
+    /// The app's backend for a signed-in client: threaded, or inline under headless tooling
+    /// (virtual time, so it loads before the first frame).
+    pub fn for_client(client: Client, booted: Option<Boot>) -> Backend {
+        if rune::is_headless() { Backend::Inline(client) } else { Backend::Threaded(start(client, booted)) }
+    }
+
+    /// Follow `game` (the one open in the pane) on its own socket; None stops.
+    pub fn watch_game(&self, game: Option<String>) {
+        if let Backend::Threaded(s) = self
+            && let Ok(mut g) = s.game.lock()
+        {
+            *g = game;
+        }
+    }
+
+    pub fn client(&self) -> Option<&Client> {
+        match self {
+            Backend::Inline(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Ask. Answers that are ready now come back; the rest arrive through `deliver`.
+    pub fn request(&self, req: Request) -> Vec<Response> {
+        match self {
+            Backend::None => vec![],
+            Backend::Demo => demo::respond(req).into_iter().collect(),
+            Backend::Inline(client) => {
+                let boot = matches!(req, Request::Boot);
+                let r = fetch(client, req);
+                // Headless tooling: show whether the live upgrade works; the app holds it open.
+                let conn = match (&r, boot) {
+                    (Response::Booted(Ok(b)), true) => Some(match live::connect(client, &b.follows()) {
+                        Ok(mut ws) => {
+                            let _ = ws.close(None);
+                            Conn::Live
+                        }
+                        Err(e) => Conn::Offline(e),
+                    }),
+                    _ => None,
+                };
+                std::iter::once(r).chain(conn.map(Response::Conn)).collect()
+            }
+            // Actions on their own thread: a retrying POST never holds up reads. So are the
+            // account reads (Kalshi, ESPN, Sleeper behind them can be slow): a Scope's page never
+            // waits behind them.
+            Backend::Threaded(s) if matches!(req, Request::Act(_) | Request::Predictions | Request::Fantasy | Request::League(_)) => {
+                let (id, client) = (s.id, s.client.clone());
+                let spawned = std::thread::Builder::new().name("sportsline-action".into()).spawn(move || deliver(id, fetch(&client, req)));
+                if let Err(e) = spawned {
+                    log::warn("backend", format!("couldn't start an action: {e}"));
+                }
+                vec![]
+            }
+            Backend::Threaded(s) => {
+                let sent = s.inbox.lock().map(|tx| tx.send(req).is_ok()).unwrap_or(false);
+                if !sent {
+                    log::warn("backend", "the worker has stopped");
+                }
+                vec![]
+            }
+        }
+    }
+}

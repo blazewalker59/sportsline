@@ -6,10 +6,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 import { FIELD, FIELD_LABEL, KEY, WIDE_KEY } from './shared'
+import type { ReactNode } from 'react'
+import type { ApiTokenRow } from '@/lib/agents/server'
 import { timeAgo, useNow } from '@/components/timeline/format'
 import { InlineError } from '@/components/layout/RouteStates'
 import { RowsSkeleton } from '@/components/layout/Skeleton'
-import { createApiToken, revokeApiToken } from '@/lib/agents/server'
+import {
+  createApiToken,
+  revokeApiToken,
+  setMacAppScopes,
+} from '@/lib/agents/server'
 import { apiTokensQuery, useApiTokens } from '@/lib/agents/queries'
 import { SectionLabel } from '@/components/signal/Section'
 import { cn } from '@/lib/utils'
@@ -42,6 +48,14 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
     mutationFn: (id: string) => revokeApiToken({ data: { id } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: TOKENS_KEY }),
   })
+  const allow = useMutation({
+    mutationFn: (d: { id: string; trade?: boolean; roster?: boolean }) =>
+      setMacAppScopes({ data: d }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: TOKENS_KEY }),
+  })
+  // Tokens a Mac app made when it signed in are listed on their own.
+  const agentTokens = tokens.data?.filter((t) => t.kind !== 'device')
+  const deviceTokens = tokens.data?.filter((t) => t.kind === 'device')
   const endpoint = useSyncExternalStore(
     noSubscription,
     () => `${window.location.origin}/mcp`,
@@ -148,7 +162,7 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
 
       <section>
         <SectionLabel title="Your tokens" index="J2">
-          {tokens.data?.length || null}
+          {agentTokens?.length || null}
         </SectionLabel>
         {tokens.isPending ? (
           <RowsSkeleton rows={2} label="Loading your tokens" />
@@ -158,63 +172,175 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
             error={tokens.error}
             onRetry={() => tokens.refetch()}
           />
-        ) : !tokens.data?.length ? (
+        ) : !agentTokens?.length ? (
           <p className="well rounded-card px-4 py-5 text-center text-sm text-muted">
             None yet.
           </p>
         ) : (
           <ul className="divide-y divide-border rounded-card bg-surface">
-            {tokens.data.map((t) => {
-              // Lit while its agent is at work (used in the last hour).
-              const active =
-                now !== null &&
-                t.lastUsedAt !== null &&
-                now - Date.parse(t.lastUsedAt) < ACTIVE_MS
-              return (
-                <li
-                  key={t.id}
-                  className="flex items-center gap-3 px-4 py-3 text-sm"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate font-semibold">{t.name}</span>
-                      {t.scopes.includes('trade') && (
-                        <span className="well shrink-0 rounded-[5px] px-1.5 py-0.5 text-3xs uppercase">
-                          Can trade
-                        </span>
-                      )}
-                    </span>
-                    <span className="block truncate text-3xs text-muted uppercase">
-                      <span className="font-mono normal-case">{t.prefix}…</span>{' '}
-                      ·{' '}
-                      {t.lastUsedAt
-                        ? `used ${timeAgo(t.lastUsedAt, now)}`
-                        : 'never used'}
-                    </span>
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={cn('led', !active && 'led-off')}
-                  />
-                  <button
-                    type="button"
-                    disabled={revoke.isPending}
-                    onClick={() => {
-                      if (
-                        confirm(`Revoke “${t.name}”? Its agent stops working.`)
-                      )
-                        revoke.mutate(t.id)
-                    }}
-                    className={cn(KEY, 'text-muted')}
-                  >
-                    Revoke
-                  </button>
-                </li>
-              )
-            })}
+            {agentTokens.map((t) => (
+              <TokenRow
+                key={t.id}
+                token={t}
+                now={now}
+                revoking={revoke.isPending}
+                onRevoke={() => {
+                  if (confirm(`Revoke “${t.name}”? Its agent stops working.`))
+                    revoke.mutate(t.id)
+                }}
+              />
+            ))}
           </ul>
         )}
       </section>
+
+      {deviceTokens?.length ? (
+        <section>
+          <SectionLabel title="Mac apps" index="J2·M">
+            {deviceTokens.length}
+          </SectionLabel>
+          <p className="mb-2 text-xs text-muted">
+            A Mac app reads, and changes your Follows, Reactions and League
+            order. Cashing out and roster moves stay off until you switch them
+            on for that Mac here.
+          </p>
+          <ul className="divide-y divide-border rounded-card bg-surface">
+            {deviceTokens.map((t) => (
+              <TokenRow
+                key={t.id}
+                token={t}
+                now={now}
+                revoking={revoke.isPending}
+                onRevoke={() => {
+                  if (
+                    confirm(
+                      `Sign out “${t.name}”? The Mac app stops working until you connect it again.`,
+                    )
+                  )
+                    revoke.mutate(t.id)
+                }}
+              >
+                <MacAppScopes
+                  token={t}
+                  busy={allow.isPending}
+                  onChange={(change) => allow.mutate({ id: t.id, ...change })}
+                />
+              </TokenRow>
+            ))}
+          </ul>
+          {allow.error && (
+            <p role="alert" className="mt-2 text-sm text-negative">
+              {allow.error.message}
+            </p>
+          )}
+        </section>
+      ) : null}
     </>
+  )
+}
+
+/** What a Mac app may do beyond reading: each switched on per Mac. */
+function MacAppScopes({
+  token: t,
+  busy,
+  onChange,
+}: {
+  token: ApiTokenRow
+  busy: boolean
+  onChange: (change: { trade?: boolean; roster?: boolean }) => void
+}) {
+  const options = [
+    {
+      scope: 'trade' as const,
+      label: 'Can cash out',
+      note: 'Sell Predictions and approve Agents’ trades, with your trade key.',
+    },
+    {
+      scope: 'roster' as const,
+      label: 'Can make roster moves',
+      note: 'Add, claim and drop Players in your ESPN leagues.',
+    },
+  ]
+  return (
+    <span className="mt-2 flex flex-col gap-1.5">
+      {options.map((o) => (
+        <label key={o.scope} className="flex items-start gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={t.scopes.includes(o.scope)}
+            disabled={busy}
+            onChange={(e) => {
+              const on = e.target.checked
+              if (
+                on &&
+                !confirm(
+                  `Let “${t.name}” ${o.scope === 'trade' ? 'cash out Predictions and approve trades' : 'make roster moves'}? You can switch it off here at any time.`,
+                )
+              )
+                return
+              onChange({ [o.scope]: on })
+            }}
+            className="mt-0.5 size-4 accent-foreground"
+          />
+          <span>
+            <span className="font-semibold">{o.label}</span>
+            <span className="block text-muted">{o.note}</span>
+          </span>
+        </label>
+      ))}
+    </span>
+  )
+}
+
+function TokenRow({
+  token: t,
+  now,
+  revoking,
+  onRevoke,
+  children,
+}: {
+  token: ApiTokenRow
+  now: number | null
+  revoking: boolean
+  onRevoke: () => void
+  children?: ReactNode
+}) {
+  // Lit while it's at work (used in the last hour).
+  const active =
+    now !== null &&
+    t.lastUsedAt !== null &&
+    now - Date.parse(t.lastUsedAt) < ACTIVE_MS
+  return (
+    <li className="flex items-center gap-3 px-4 py-3 text-sm">
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="truncate font-semibold">{t.name}</span>
+          {t.kind === 'device' && (
+            <span className="well shrink-0 rounded-[5px] px-1.5 py-0.5 text-3xs uppercase">
+              Mac app
+            </span>
+          )}
+          {t.kind !== 'device' && t.scopes.includes('trade') && (
+            <span className="well shrink-0 rounded-[5px] px-1.5 py-0.5 text-3xs uppercase">
+              Can trade
+            </span>
+          )}
+        </span>
+        <span className="block truncate text-3xs text-muted uppercase">
+          <span className="font-mono normal-case">{t.prefix}…</span> ·{' '}
+          {t.lastUsedAt ? `used ${timeAgo(t.lastUsedAt, now)}` : 'never used'}
+        </span>
+        {children}
+      </span>
+      <span aria-hidden="true" className={cn('led', !active && 'led-off')} />
+      <button
+        type="button"
+        disabled={revoking}
+        onClick={onRevoke}
+        className={cn(KEY, 'text-muted')}
+      >
+        Revoke
+      </button>
+    </li>
   )
 }

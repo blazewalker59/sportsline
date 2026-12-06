@@ -1,0 +1,490 @@
+# Sportsline API v1
+
+The public JSON API, for the native client and anything else outside the web app (docs/adr/0013). Experimental. Reads: the live Timeline, a Game, the Viewer's Reactions, Predictions and their Fantasy leagues; Sharp picks; a Prediction's odds and the Record for a range; a league's race, days, other Matchups, Activity, What-if, History and Who Has?. [Actions](#actions): Follows, Reactions, the Read Marker, League order, price display and Who Has? answers; cash out and Agents' trades; ESPN roster moves. The web app runs the same handlers through its server functions.
+
+Base URL: `https://sportsline.dev` (locally `http://localhost:3000`). Domain words (Scope, Follow, Sports Day, Game Milestone…) are as CONTEXT.md defines them.
+
+## Auth
+
+Every endpoint needs a signed-in Viewer, one of:
+
+- **API token** (native clients): `Authorization: Bearer sl_…`. A native app gets a **device token** from [Sign in with browser](#sign-in-with-browser-nativeconnect); an Agent's token from the Agents page (docs/adr/0007) works too, for reads. Device tokens work on `/api/v1` and `/live` only (`/mcp` refuses them) and are listed under "Mac apps" on the Agents page, where the Viewer switches their [scopes](#scopes) and can revoke them.
+- **Session cookie** (the web app): Better Auth's cookie, as the browser already sends it. Reads only: a POST with the cookie is a 403 `forbidden`.
+
+If an `Authorization` header is sent, it alone decides: a bad or revoked token is a 401 even with a valid cookie. Each token may make 60 requests a minute across `/api/v1` and `/mcp`; past that, a 429 with `Retry-After` (seconds).
+
+## Sign in with browser: `/native/connect`
+
+A loopback flow in the shape of RFC 8252. It looks like the web app's own Google sign-in: there's no Sportsline consent page.
+
+1. The app listens on `127.0.0.1` (or `localhost`) on a port of its choosing, makes a random `state`, and opens the system browser at
+
+   ```
+   GET /native/connect?redirect=http://127.0.0.1:<port>/callback&state=<state>[&name=<device name>]
+   ```
+
+   - `redirect` must be exactly `http://127.0.0.1:<port>/callback` or `http://localhost:<port>/callback`: `http`, port 1–65535, path `/callback`, no user info, query or fragment. Anything else is a 400 page and no redirect at all.
+   - `state`: 8–256 of `A–Z a–z 0–9 _ . ~ -`. Echoed back unchanged; the app must check it.
+   - `name` (optional): what the Agents page calls the token, up to 60 chars (default `Mac`).
+2. The browser goes straight to Google's account chooser (`prompt=select_account`), through Better Auth as on the web, so the token is for the same Viewer the web app has for that Google account (with their Kalshi and Fantasy links).
+3. Back from Google, `/native/connect/complete` redirects (302) to the app:
+
+   ```
+   http://127.0.0.1:<port>/callback?token=sl_…&state=<state>        signed in
+   http://127.0.0.1:<port>/callback?error=access_denied&state=<state>   cancelled or failed
+   ```
+
+   Keep the token in the Keychain and send it as `Authorization: Bearer`. The app's listener should answer the browser with a small "You're signed in, return to the app" page.
+
+The request is kept in a signed, HttpOnly cookie for **5 minutes**, completes **once**, and only with a session made after it started; past those, the browser shows a short "start again from the app" page (no redirect). A Viewer has at most 10 Mac apps signed in: an eleventh signs out the least recently used. Signing out is revoking the token on the Agents page; a revoked token is a 401 at once.
+
+## Responses
+
+JSON, `cache-control: no-store`. Answers may gain fields within v1: ignore fields you don't know. Times are ISO 8601 UTC strings; Sports Days are `YYYY-MM-DD` (the day rolls over at 6am Eastern).
+
+Errors are always:
+
+```json
+{ "error": { "code": "bad_request", "message": "scope: Send scope (or the deprecated follows)" } }
+```
+
+| Status | `code` |
+| --- | --- |
+| 400 | `bad_request`: a parameter failed validation (the message names it), a missing `Idempotency-Key`, or an action refused (the message says why, in words to show the Viewer) |
+| 401 | `unauthorized`: no or bad credentials; `WWW-Authenticate: Bearer realm="sportsline"` |
+| 403 | `missing_scope`: the token lacks `error.scope` (`account`, `trade` or `roster`); the message says what to switch on |
+| 403 | `forbidden`: an action from an Agent's token or the session cookie (actions take a device token) |
+| 404 | `not_found`: no such endpoint, Game, Fantasy league, cash out or quote |
+| 405 | `method_not_allowed`: see `Allow` |
+| 409 | `price_moved`: the market moved under a cash out; nothing was sent. Quote again |
+| 409 | `quote_expired`: the quote ran out; nothing was sent. Quote again |
+| 409 | `idempotency_in_progress`: the first request with this key is still running; retry with the same key (`Retry-After: 1`) |
+| 422 | `idempotency_mismatch`: the key was used for a different request (or a roster move's `moveId`, for a move in another league) |
+| 429 | `rate_limited`: see `Retry-After` |
+| 500 | `internal`: reported on our side; try again (with the same `Idempotency-Key`) |
+
+JSON Schemas for every answer, the `/live` frame, the error and each endpoint's input are in [`api/schema/`](../api/schema) (draft 2020-12, named types under `$defs`). Whole numbers (scores, `sequence`, ranks, ESPN ids, counts and pages) are `integer`; money, chances and Fantasy points are `number`. Regenerate with `bun scripts/export-api-schema.ts`.
+
+## Endpoints
+
+### `GET /api/v1/viewer`
+
+Who the Viewer is and what every client shows the same way. Schema: `viewer.response.json`.
+
+```json
+{ "viewer": { "id": "…", "name": "…", "image": null, "email": "…" },
+  "follows": [ { "follow": { "kind": "team", "teamId": "tm_…" }, "label": "Phillies", "detail": null, "league": "mlb", "logoUrl": "…" } ],
+  "readAt": "2026-12-05T22:34:32.900Z",
+  "leagues": { "order": ["nfl", "nba", …], "hidden": ["cbb"] },
+  "priceDisplay": "cents",
+  "scopes": { "default": "following", "tabs": […], "leagues": […] } }
+```
+
+`leagues.order` is the League row's order and `leagues.hidden` the Leagues left out of All. `follows[].follow` is a `ViewerFollow`: `{kind:"league",league}`, `{kind:"team",teamId}` or `{kind:"player",playerId}`. `priceDisplay` is how the Viewer reads Kalshi prices: `cents` (61¢) or `multiplier` (1.6×). `scopes` is [`/timeline/scopes`](#get-apiv1timelinescopes)' answer.
+
+### `GET /api/v1/me` (deprecated)
+
+The web app's ViewerState: `/viewer`'s `viewer`, `follows`, `readAt`, `leagues` and `priceDisplay`, plus web-only preferences (`firstRunDone`, `isAdmin`), without `scopes`. Unchanged and still served; use `/viewer` instead. Schema: `me.response.json`.
+
+### `GET /api/v1/timeline`
+
+One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope. Schema: `timeline.response.json`.
+
+| Query | |
+| --- | --- |
+| `scope` | **Required** (or the deprecated `follows`, not both). `all`, `following`, `predictions`, `fantasy`, `league:<league>` (`league:nfl`) or `game:<gameId>`. The server turns it into Follows from what it knows of the Viewer, exactly as the web app's Timeline does: Following is their Follows; All is every visible League in their order, with college (`cfb`, `cbb`) only as the Games and Teams they opted into (an open Prediction's Game, a followed Team); a college League likewise; Predictions is the Games their open Predictions depend on; Fantasy the Players starting on either side of their Matchups. |
+| `follows` | **Deprecated** (use `scope`; kept working until the native app has moved). Comma-separated Follows: `league:nfl`, `team:tm_…`, `player:pl_…`, `game:gm_…`. Empty returns nothing. |
+| `includeRoutine` | `true`/`1` to include Routine Plays for League and Game Follows (the web app always does; Highlights is a client filter). Team and Player Follows always include them. |
+| `sportsDay` | `YYYY-MM-DD`; default today's. |
+| `before` | Cursor: the previous page's `nextBefore`. |
+
+`nextBefore` is null on the last page. Each item carries its [Reactions](#reactions-on-items). Each page also says how it was read:
+
+- `follows`: the Follows the Scope resolved to (`league:nfl,team:tm_x,game:gm_y`, and `fantasy:pl_a|pl_b` for Fantasy). Keep a `/live` upsert in this Timeline when these cover it (the rules in CONTEXT.md, "Follow": a Team covers its Games' items, a Player the Plays naming them, a League or Game every item but Routine Plays unless asked for).
+- `scope`: the Scope asked for, or null for `follows=`.
+- `setup`: what the Scope needs before it shows anything, with no items until then: `following` (no Follows yet), `predictions` (no Kalshi link), `fantasy` (no ESPN or Sleeper link), `fantasy-matchups` (linked, no Matchup this week). Null otherwise. Say so and point the Viewer to the web app, as the web's Timeline does.
+- `cursor`: the [catch-up](#catch-up-get-apiv1timelinechanges) cursor as the page was read; every change up to it is in the page.
+
+### `GET /api/v1/timeline/scopes`
+
+The Viewer's Timeline tabs, as the web's navigation shows them. Schema: `timeline-scopes.response.json`.
+
+```json
+{ "default": "following",
+  "tabs": [ { "tab": "following", "scope": "following", "label": "Following", "setup": null },
+            { "tab": "all", "scope": "all", "label": "All", "setup": null },
+            { "tab": "predictions", "scope": "predictions", "label": "Predictions", "setup": "predictions" },
+            { "tab": "fantasy", "scope": "fantasy", "label": "Fantasy", "setup": null } ],
+  "leagues": [ { "scope": "league:nfl", "league": "nfl", "label": "NFL" }, … ] }
+```
+
+`default` is where the Timeline opens (Following for a Viewer who follows anything). `tabs` are always the four, in the nav's order; `setup` as on `/timeline`. `leagues` is the League row under All: the Viewer's order, hidden Leagues left out. Each `scope` is what `/timeline?scope=` takes.
+
+### `GET /api/v1/games`
+
+Every Game on a Sports Day (`?sportsDay=`, default today's), by start time, with score and Situation. Schema: `games.response.json`.
+
+A live Game's `situation` is `{ segmentLabel, detail }`, `detail` tagged by `league` (`SituationDetail` in the schema):
+
+| `league` | `detail` |
+| --- | --- |
+| `mlb` | `outs`, `balls`, `strikes`, `onFirst`/`onSecond`/`onThird` (booleans), `batter`, `pitcher` (names) |
+| `nfl`, `cfb` | `downDistance` ("3rd & 4 at KC 38"), `possession` (the team's abbreviation) |
+| `nba`, `cbb` | `onCourt`: Player ids on the court (absent at halftime) |
+| `nhl` | `strength` ("BOS power play (5 on 4)", "5 on 5"), `intermission` |
+
+## Items
+
+A `TimelineItem` (on `/timeline`, `/games/{id}` and `/live`) is a Play, a Game Milestone (`kind: "milestone"`) or an Overturn (`kind: "overturn"`). Besides its facts:
+
+- `headline`: the big line the web shows on its card, so clients needn't map `playType`: a Scoring Play's or Overturn's ("Touchdown", "Pick six", "Home run", "RBI double", "Power-play goal", "Three-pointer", "Overturned"), a Notable Play's short lead ("Sack", "36 yards", "Stolen base", "Fight"), else null.
+- `summary`: a Scoring Play's or Overturn's short "who did what" ("Mahomes → Kelce · 23 yds", "Judge homers"), else null.
+- `detail`: the Play's League-specific detail, tagged by `league` (`PlayDetail` in the schema); null for Milestones. `mlb`: `event`, `rbi`, `outs`, `basesBefore`/`basesAfter` (`{first, second, third}`: names or null), `pitches` (each with `type`, `mph`, `call`, `px`/`pz`, the count after), `hit` (`exitVelocity`, `launchAngle`, `distance`, `trajectory`). `nfl`/`cfb`: `type`, `yards`, `down`, `distance`, `before`/`after` (down and distance), `isPenalty`, `isTurnover`, `drive`. `nba`/`cbb`: `type`, `points`, `shot`, `x`/`y`. `nhl`: `shotType`, `strength`, `zone`, `x`/`y`, `reason`, `penalty` (`{infraction, minutes}`), `shotsOnGoal`. Any League: `credits` (`[{id, credit}]`, Players credited without being named). Fields are optional (older items may lack newer ones), and more may appear.
+
+### `GET /api/v1/games/{gameId}`
+
+Game Detail: the scoreboard, the box score (or null) and every Play and Game Milestone in Game order, each with its [Reactions](#reactions-on-items). 404 if there's no such Game. Schema: `game-detail.response.json`.
+
+### Reactions on items
+
+A `/timeline` page's and Game Detail's items each carry `reactions` (`ItemReactions`), the same tallies the web's Timeline shows under a bubble:
+
+```json
+"reactions": { "counts": [ { "emoji": "🔥", "count": 2 }, { "emoji": "😱", "count": 1 } ], "mine": "🔥" }
+```
+
+`counts` is most first (ties in the picker's order, 🔥 😱 😭 💀 🐐 👏), emojis no one chose left out; `mine` is the Viewer's own, or null. An item no one reacted to has `{"counts":[],"mine":null}`. `reactions` is **absent** where it isn't read: a `/live` upsert, a [`/timeline/changes`](#catch-up-get-apiv1timelinechanges) upsert, `/reactions` entries, and the entity screens' items (`/plays/{id}`, `/players/…`, `/teams/…`). On an upsert, keep the `reactions` you already have for that `id`. Friends' Reactions don't arrive over `/live`; the web refreshes them every 30 seconds, so refetch the page about as often to keep counts current.
+
+### `GET /api/v1/reactions`
+
+The Viewer's own Reactions, newest first, 50 a page, each with its Play: the web's Reactions screen (group by `item.sportsDay`). `{ reactions: [{item, emoji, reactedAt}], nextBefore }`; pass `?before=<nextBefore>` for the next page. Schema: `reactions.response.json`.
+
+### `GET /api/v1/predictions`
+
+The Predictions screen's main view: the Viewer's Kalshi link and their Predictions (every open one, then the last 100 settled), each with its chance, value, last day's odds and Legs (with each Leg's Game and Progress). Schema: `predictions.response.json`.
+
+`linked` is false (and `connection` null, `predictions` empty) until the Viewer links a read-only Kalshi key in the web app: say so and point them there. `connection.status` is `error` (with `lastError`) when the key stopped working.
+
+### `GET /api/v1/predictions/record`
+
+Every Prediction the Viewer has made, compactly, for their Record (the web app builds the Record's ranges and calibration on the device from this, src/lib/kalshi/record.ts). `{ linked, record }`. Schema: `prediction-record.response.json`.
+
+### `GET /api/v1/fantasy`
+
+The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, each with its stored Matchup (both Lineups, scores, projections; category leagues' categories). Schema: `fantasy.response.json`.
+
+`linked` is false (`espn` and `sleeper` null) until the Viewer links ESPN or Sleeper in the web app. A league with `enabled: false` is one they've turned off; `matchup.asOf` says how old its scores are.
+
+### `GET /api/v1/fantasy/{leagueId}`
+
+One league's page: the league with its Matchup, its Standings and its Scoring leaders. 404 if it isn't one of the Viewer's leagues. Schema: `fantasy-league.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/players`
+
+A league's Available players (free agents, and ESPN's waiver Players), browsed as the web's Players tab browses them: the same search, position filter, tables, column sort and pages of 50 (src/lib/fantasy/availableView.ts runs for both). Read from ESPN or Sleeper while the Viewer looks, never stored; scope `read`. 404 if it isn't one of the Viewer's leagues; 400 if the provider can't be read. Schemas: `fantasy-players.input.json`, `fantasy-players.response.json`.
+
+| Query | |
+| --- | --- |
+| `q` | Search: every word must start a word of the Player's name or Team (`luka don`, `lal`). |
+| `position` | A label from `positions` (`PG`, `OF`); anything else is all positions (`position: null` in the answer). |
+| `span` | `season` (default) or `recent` (ESPN's last 15 days, when `recentLabel` is set): which stats `cells` and sorting use. |
+| `sort`, `flipped` | A column `key` to sort each table by, best first (lowest first for a `reverse` column); `flipped=1` the other way. A table without that column keeps the list's order (`sort: null`). |
+| `offset`, `limit` | Rows to skip and show **per table** (default 0 and 50, `limit` up to 300). `more` says another page has rows. |
+
+Players come most rostered first on ESPN (`order: "owned"`), by this week's projection on Sleeper (`"projected"`). There's one table, or baseball's `Batters` and `Pitchers`, each with its `columns` (`key`, `label`, `reverse`), its `total` before paging, and its page of Players. Each Player carries `cells`, the strings the web shows in each column for that `span`, and `waivers`. To add one, see [Roster moves](#roster-moves-roster): `kind: "claim"` when `waivers` is true, else `"add"`, with `add: {espnId, name}`.
+
+Linking Kalshi, ESPN or Sleeper stays in the web app.
+
+### `GET /api/v1/sharp`
+
+Today's Sharp picks (docs/adr/0006), or the latest slate before today (before 10am Eastern, yesterday's): `{ day, picks }`, picks by `rank`, or `null` before the first slate. The same for every Viewer; re-checked through the day (`currentPrice`, `currentEdge`, `checkedAt`), so read it again every few minutes. Schema: `sharp.response.json`.
+
+A `single` has its `marketTicker`, `side` and `marketKind`; the day's `combo` (at most one) has `legs` and `worthItUnder` instead. `grade` is `strong` (3+ points of edge), `edge` (1–3) or `thin` (under 1). `form` is the Teams' recent form (`lean` in points, negative against the pick). The web's "Open in Kalshi" goes to the pick's Game: `https://kalshi.com/markets/<series>/<slug>/<event>`, where `series` is the ticker's first part with a trailing `SPREAD`/`TOTAL` made `GAME`, `event` that plus `-` and the ticker's second part, and `slug` the lowercased `gameTitle` with accents and punctuation dropped and spaces as `-` (`game` when there's no `gameTitle`): src/lib/sharp/view.ts.
+
+### `GET /api/v1/sharp/history`
+
+Every pick so far, compactly (`id`, `day`, `kind`, `grade`, `price`, `fair`, `closingPrice`, `result`), newest day first, for the picks' track record (the web builds it on the device). Schema: `sharp-history.response.json`.
+
+On-demand trend picks (docs/adr/0009) are an Agent's `find_bet` over `/mcp`, not a web screen: there's no endpoint for them here.
+
+### `GET /api/v1/predictions/{predictionId}`
+
+One Prediction's odds and what moved them, as the web's Prediction sheet draws them: `history` (the Viewer's side's chance, a point a minute, oldest first; a settled one ends at 1 or 0), `entryChance` (what they paid per contract) and `moves` (up to 60 Scoring Plays in its Games, each with its `headline`, `description` and the scoring team's abbreviation and `color`). 404 if it isn't one of theirs. Schemas: `prediction-detail.input.json`, `prediction-detail.response.json`.
+
+| Query | |
+| --- | --- |
+| `window` | `life` (default; the sheet's): since it was made, to its settlement or now. `day`: its last 24 hours (the card's line, as `/predictions`' `history`). |
+
+The web opens the chart on the latest burst of action and scans the rest in an overview underneath (src/components/charts/timeWindow.ts): that's drawing, done on the device from `life`.
+
+### `GET /api/v1/predictions/record/summary`
+
+The Viewer's Record for a range, built as the web's Record view builds it on the device from `/predictions/record` (src/lib/kalshi/record.ts and recordRange.ts run for both): totals, streak, by sport, market and Combo size, Legs, near misses, the trend's `days` and the `insights` in the words the web shows, plus the calibration ("Are you beating the odds?"). `linked: false` (and an empty Record) until Kalshi is linked. Schemas: `prediction-record-summary.input.json`, `prediction-record-summary.response.json`.
+
+| Query | |
+| --- | --- |
+| `range` | `7d` (default), `30d`, `all` or `custom`: the web's switch. `7d` and `30d` count back from now. |
+| `from`, `to` | `custom`'s first and last days, `YYYY-MM-DD`, in `tz`, both included (default: the last 14 days, as the web). |
+| `tz` | The Viewer's IANA zone (default `UTC`): custom days and the trend's `days` are in it. Send the Mac's. |
+
+`range` echoes what was counted: `from` inclusive, `to` exclusive (ISO, null when open). A Record with `totals.count` 0 is "No predictions in this range."
+
+### `GET /api/v1/fantasy/{leagueId}/race`
+
+Both sides' points over the current matchup period, oldest first (`[{at, mine, opponent}]`), for the Matchup sheet's race chart (points leagues; a point whenever the score moved, or every 10 minutes). Empty before a Matchup is stored. Schema: `fantasy-race.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/day?scoringPeriod=<n>[&teamId=<n>]`
+
+One day of a category Matchup (ESPN), for stepping through its `days` (`Matchup.days`): its `categories` and both sides' lineups for that day, or `null` when ESPN has none. `teamId` is another Matchup's left team (from `Matchup.others`); the Viewer's by default. Read from ESPN while the Viewer looks; a past day doesn't change. 400 with words to show if ESPN can't be read. Schemas: `fantasy-day.input.json`, `fantasy-day.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/matchups/{teamId}`
+
+Another Matchup in the league, in full (both Lineups, as `Matchup`): `teamId` is its left team in `Matchup.others`. Read from ESPN or Sleeper now, never stored; the web re-reads it every 2 minutes while its sheet is open. 404 if it isn't one of the league's Matchups this week. Schema: `fantasy-matchup.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/activity`
+
+The league's latest moves (up to 50, newest first), read from ESPN or Sleeper while the Viewer looks: adds, drops, waiver claims (`bid`, the winning FAAB bid, and the competing `claims`) and trades, with `teams` to name each `teamId`. Schema: `fantasy-activity.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/what-if`
+
+A football points league's What-if standings: each team's record had it started its best lineup each finished week, points left on the bench, and the losses a best lineup (`flips`) or one swap (`oneMoveFlips`) would have won. `null` for any other league. Finished weeks are read once and kept. Schema: `fantasy-what-if.response.json`.
+
+### `GET /api/v1/fantasy/{leagueId}/history`
+
+The league's History over every season its provider keeps: champions, every manager's all-time record, the Viewer's rivals head to head, and the records (highest, lowest, blowout, closest; points seasons only). `missing` lists seasons the provider wouldn't answer for. Schema: `fantasy-history.response.json`.
+
+Each Fantasy read above is 404 for a league that isn't the Viewer's, and 400 (in words to show) when ESPN or Sleeper can't be read.
+
+### `GET /api/v1/who-has`
+
+A Who Has? encounter to offer now, across the Viewer's leagues (fresh: under 48 hours since the Player's injury news; unanswered; from a league they show and opted into Who Has?), picked at random, and their record: `{ encounter, record: {right, answered} }`, `encounter` null when there's none. The web asks once each time it opens and never again mid-visit. Answer it with [`POST /who-has/{id}/answer`](#account-account). Schema: `who-has.response.json`.
+
+## Actions
+
+The same actions as the web app, through the same functions with the same validation (docs/adr/0013, "Actions from native"). All are `POST` with a JSON body (`content-type: application/json`, at most 16 KB), from a **device token** holding the endpoint's scope. Input schemas are `*.input.json` in `api/schema/`.
+
+### Scopes
+
+| Scope | What | A new Mac app |
+| --- | --- | --- |
+| `read` | every `GET` above | on |
+| `account` | Follows, Reactions, Read Marker, League order, price display, Who Has? answers, Alert levels | on |
+| `trade` | cash out; Agents' trades (list, approve, reject) | **off** |
+| `roster` | ESPN roster moves | **off** |
+
+The Viewer switches `trade` ("Can cash out") and `roster` ("Can make roster moves") on or off per Mac on the Agents page, in the web app. Nothing on `/api/v1` changes a token's scopes. Without one: 403 `{"error":{"code":"missing_scope","scope":"trade","message":"…"}}`; show the message (it says where to switch it on).
+
+### Idempotency
+
+Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . : -` (a UUID). Make a fresh key for each action the Viewer takes, and send the **same** key when retrying it (a timeout, a lost connection, the app relaunching mid-request).
+
+- The first request with a key runs. Its answer (success or refusal: a bad request, `price_moved`, `quote_expired`, …) is kept for **24 hours**; a retry with the same key and the same body gets that answer back, with `Idempotent-Replayed: true`, and nothing runs again.
+- A retry while the first is still running: 409 `idempotency_in_progress`, `Retry-After: 1`.
+- The same key with another endpoint or body: 422 `idempotency_mismatch`.
+- Not kept, so retrying with the same key runs it again: a 500, and a 400 that says Kalshi or ESPN didn't answer or another move in the league is still on its way (nothing was done; it may work in a moment). A request that never answered (the server went away mid-run) can be retried with the same key after 2 minutes; until then it's 409 `idempotency_in_progress`.
+- When a retry runs again, a cash out (`POST …/cash-out`) or a proposal decision (`POST /trades/:id/approve|reject`) that already got as far as its record is answered with that record as it stands (`CashOut`, `TradeDecision`; for a cash out, maybe still `placing` or `unknown`: follow it with `GET /cash-outs/:id`), and nothing is sent again. A refusal kept for such an action is replayed the same way, as its record. A roster move answers with the move under its `moveId`.
+- A cash out or roster move can't happen twice even under a fresh key: each carries its own id (`cashOutId`, `moveId`), which the server refuses to send a second time.
+
+### Account (`account`)
+
+| Endpoint | Body | Answer |
+| --- | --- | --- |
+| `POST /api/v1/follows` | `{kind:"league"\|"team"\|"player", target, following:boolean}` | every Follow, as in `/me` (`follows.response.json`) |
+| `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204; with `Prefer: return=representation`, 200 and the item's `ItemReactions` after the change (`reaction.response.json`) |
+| `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
+| `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
+| `POST /api/v1/price-display` | `{priceDisplay}`: `cents` or `multiplier` | the saved `{priceDisplay}` (`price-display.response.json`); every client shows Kalshi prices this way (`/viewer`'s `priceDisplay`) |
+| `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
+
+`target` is a League (`nfl`…; college Leagues are followed by Team), a Team id or a Player id.
+
+A Reaction's answer stays 204 by default, so clients built against it keep working; send `Prefer: return=representation` to get the counts back and skip a refetch. A retry must send the same `Prefer` as the first request (a different one is a 422 `idempotency_mismatch`, since the answer's shape differs). 404 if the item isn't on the Timeline.
+
+### Cash out (`trade`)
+
+Selling a Prediction back on Kalshi with the Viewer's trade key (docs/adr/0012): a single into its market's book, a Combo through market makers' quotes. The flow is quote, show, confirm (hold to confirm, as the web does), sell.
+
+1. `POST /api/v1/predictions/{predictionId}/cash-out/quote` `{count?}` (all held if left out) → `CashOutQuote` (`cash-out-quote.response.json`):
+
+   ```json
+   { "kind": "single", "cashOutId": "…", "predictionId": "…", "side": "yes", "count": 120,
+     "quote": { "quoteId": "…", "price": 0.61, "limitPrice": 0.59, "gross": 73.2, "fees": 2, "net": 71.2, "minProceeds": 70.8 },
+     "expiresAt": "…", "error": null }
+   ```
+
+   - **Single**: `price` is the best bid for the side held, `limitPrice` the order's worst price (2¢ under). Good for **30 seconds**.
+   - **Combo**: `quote` is null: Sportsline has asked Kalshi's market makers. Poll `GET /api/v1/cash-outs/{cashOutId}` (about every second) for `CashOut.quote` (`{id, price, gross, fees, net}`), the best maker quote now; it changes as makers requote. The request lasts **5 minutes**. `error` is set (and nothing was sent) if Kalshi refused the request.
+2. `POST /api/v1/predictions/{predictionId}/cash-out` `{cashOutId, quoteId, minProceeds}` → `CashOut` (`cash-out.response.json`):
+   - **Single**: `quoteId` from the quote; `minProceeds` is the least, before fees, all `count` contracts may bring: send the quote's `minProceeds`. It sets the order's worst price (`minProceeds / count`, to the cent above). The order is immediate-or-cancel and reduce-only.
+   - **Combo**: `quoteId` is the maker quote's `id`; send `minProceeds = count × price` (unrounded). The quote must still be open at no worse a price.
+   - 409 `price_moved` if the price is now under `minProceeds / count` (or, for a single, more than 5¢ above the worst price, as the web refuses); 409 `quote_expired` past `expiresAt`. Nothing was sent: quote again and show the new price.
+   - The answer's `status`: `filled`, `partial`, `unfilled` (nothing sold at that price), `failed` (Kalshi refused: nothing sold), `accepted` (a Combo still executing: read it again), or `unknown` (sent, the answer lost: Sportsline looks it up within minutes; read it later). Never retry a `failed` or `unknown` one with a new key.
+3. `GET /api/v1/cash-outs/{cashOutId}` → `CashOut`, as it stands. `POST /api/v1/cash-outs/{cashOutId}/cancel` closes a Combo's request when the Viewer leaves the sheet → `CashOut` (`expired`).
+
+A Viewer without a trade key gets 400 with "Connect one on the Agents page"; a settled Prediction, 400.
+
+### Agents' trades (`trade`)
+
+Approving what Agents propose (docs/adr/0008).
+
+- `GET /api/v1/trades` → `{key, spentToday, trades}` (`trades.response.json`): pending first. A proposal's `status` past its `expiresAt` reads `expired`.
+- `POST /api/v1/trades/{id}/approve` → the `TradeProposal` with its outcome (`filled`, `partial`, `unfilled`, `failed` with `error`, `unknown`). 400 if it's already decided, expired, or its Agent's token was revoked. The Viewer's spending limits apply.
+- `POST /api/v1/trades/{id}/reject` → the `TradeProposal`, or `null` if it was no longer waiting (`trade-decision.response.json`).
+
+### Roster moves (`roster`)
+
+ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in the web app (docs/adr/0010).
+
+- `GET /api/v1/fantasy/{leagueId}/moves` → `{enabled, roster, budget, moves}` (`roster-moves.response.json`): whether moves are on, the Viewer's Players (to drop), a budget league's `{left, total, minimum}` (read from ESPN now), and the latest moves. 404 for a Sleeper league or one that isn't theirs.
+- `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null}` (`add` from [`/players`](#get-apiv1fantasyleagueidplayers), `dropId` an `espnId` from the move options' `roster`) (`bid`: a claim's FAAB bid in a budget league, whole dollars from `budget.minimum` to `budget.left`; 0 when left out; null elsewhere) → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` in the same league returns the move as it stands and sends nothing; in another league it's 422 `idempotency_mismatch`. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
+
+Every cash out, roster move and trade decision a Mac app makes is kept with that Mac's name and token id, as the web's are kept.
+
+### Catch-up: `GET /api/v1/timeline/changes`
+
+What changed on the Timeline after a cursor, in order, so a client never refetches to fill a gap. Schemas: `timeline-changes.input.json`, `timeline-changes.response.json`.
+
+| Query | |
+| --- | --- |
+| `since` | **Required.** The highest cursor you have: a page's `cursor`, or the last `/live` event's `seq`. |
+| `scope` / `follows` | As on `/timeline` (one or neither): keep only what that Timeline covers, as `/live` filters. Neither: every change. Removals always come. |
+| `includeRoutine` | As on `/timeline`. |
+| `sportsDay` | Only that Sports Day's items and Games. |
+| `limit` | Changes looked at per answer (default 500, at most 1000). |
+
+```json
+{ "changes": [ { "type": "upsert", "seq": 812, "item": TimelineItem },
+               { "type": "game", "seq": 813, "game": GameSummary },
+               { "type": "remove", "seq": 815, "id": "gm_…~play:…", "gameId": "gm_…" } ],
+  "cursor": 815, "more": false, "reset": false }
+```
+
+- Changes are the `/live` events (Plays, Revisions, Overturns with the struck original, Removals, Game updates), each item or Game **once**, at its latest change in the answer, **as it stands now**. Apply them as you apply frames: upsert by `id`, remove by `id`, replace a Game. Items carry no `reactions` (as on `/live`): keep the ones you have, and refetch the page for current counts.
+- `cursor`: send it as `since` next. It moves past every change looked at, kept by the filter or not. `more: true`: ask again at once.
+- `reset: true` (and no changes): the cursor is older than the changes kept (48 hours or more): read `/timeline` and `/games` again.
+- Cursors only grow and are never reused, across deploys and restarts. They are global: compare them only with each other.
+
+## Live: `/live`
+
+A WebSocket to the Live Hub (docs/adr/0001, "Fan-out"), carrying what happens after you connect. Send the same `Authorization: Bearer sl_…` header on the upgrade request (a missing or bad one gets a plain 401 before the upgrade).
+
+```
+wss://sportsline.dev/live?follows=league:nfl,team:tm_x&routine=1
+wss://sportsline.dev/live?game=gm_x
+```
+
+- **Query**: `follows` in the Follows form (`league:nfl,team:tm_x`, as a `/timeline` page's `follows` says); `routine=1` to get Routine Plays for League and Game Follows; or `game=<gameId>` for one Game. The web app opens one socket for every League (`follows=league:mlb,league:nba,…&routine=1`) and keeps in each Timeline the upserts its page's `follows` cover.
+- **Frames** (server → client): each text frame is a JSON array of events (schema: `live.frame.json`):
+  - `{"type":"upsert","item":TimelineItem}`: a new Play or Milestone, or a Revision of one (same `id`; replace it in place). An Overturn arrives as a new `kind:"overturn"` item plus an upsert of the original with `status:"overturned"`.
+  - `{"type":"remove","id":…,"gameId":…}`: a Removal; drop it.
+  - `{"type":"game","game":GameSummary}`: a Game's new score, status or Situation.
+  - Each event also carries `seq`, its catch-up cursor (absent only from a server older than catch-up). Keep the highest you've applied.
+- **Keepalive**: send the text `ping` every ~25s; the Hub answers `pong` (without waking up). Ignore `pong` when parsing.
+- **Connect and reconnect**: the Hub keeps no history and never replays; the change log does. Load the page (note its `cursor`), connect, then ask [`/timeline/changes?since=`](#catch-up-get-apiv1timelinechanges) the page's cursor: that fills the gap between reading and connecting. On any close, reconnect with jittered exponential backoff (the web app waits between half and all of `min(30s, 1s·2^attempt)`), reconnect at once when the network or app comes back, and after every reconnect ask for the changes since the highest cursor you applied (the last event's `seq`). Only on `reset: true` refetch `/timeline` (first page) and `/games`. Merge by item `id`; applying a change twice is harmless.
+
+## Try it locally
+
+```sh
+bun install && bun run db:migrate:local && bun run dev
+```
+
+Sign in at http://localhost:3000 and make a token on the Agents page, or try `/native/connect` (both need Google credentials in `.dev.vars`), or insert a test Viewer and token straight into the local D1:
+
+```sh
+TOKEN=sl_localNativeTestToken0123456789abcdefghijk
+HASH=$(printf %s "$TOKEN" | shasum -a 256 | cut -d' ' -f1)
+bunx wrangler d1 execute sportsline-db --local --command "
+  INSERT INTO user (id,name,email,email_verified,created_at,updated_at)
+    VALUES ('u_local','Local Viewer','local@example.com',1,0,0);
+  INSERT INTO api_tokens (id,viewer_id,name,token_hash,prefix,scopes,kind,created_at)
+    VALUES ('tok_local','u_local','Mac app','$HASH','sl_localNa','[\"read\"]','device','2026-12-05T00:00:00Z');"
+```
+
+Then (the token above is `read` only; set `scopes` to `["read","account","trade","roster"]` to try actions):
+
+```sh
+AUTH="Authorization: Bearer $TOKEN"
+curl -H "$AUTH" localhost:3000/api/v1/me
+curl -H "$AUTH" localhost:3000/api/v1/viewer
+curl -H "$AUTH" localhost:3000/api/v1/timeline/scopes
+curl -H "$AUTH" "localhost:3000/api/v1/timeline/changes?since=0&scope=all"
+curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=all&includeRoutine=true"
+curl -H "$AUTH" "localhost:3000/api/v1/timeline?scope=league:nfl&includeRoutine=true&before=2026-12-05T22:34:32.900Z"
+curl -H "$AUTH" localhost:3000/api/v1/games
+curl -H "$AUTH" localhost:3000/api/v1/games/gm_…
+curl -H "$AUTH" localhost:3000/api/v1/reactions
+curl -H "$AUTH" localhost:3000/api/v1/predictions
+curl -H "$AUTH" localhost:3000/api/v1/fantasy
+websocat -H "$AUTH" "ws://localhost:3000/live?follows=league:nhl&routine=1"   # type: ping
+curl -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" -H 'content-type: application/json' \
+  -d '{"kind":"league","target":"nhl","following":true}' localhost:3000/api/v1/follows
+```
+
+To run `/native/connect` without Google, start it with stand-in credentials (`--var GOOGLE_CLIENT_ID:x --var GOOGLE_CLIENT_SECRET:x`, which only lets Better Auth build the Google URL). After `GET /native/connect?…` (keep its `sl_native_connect` cookie), stand in for Google: insert a `session` row for a local user with `created_at` now (ms) and a random `token`. Then call `/native/connect/complete` with that cookie and `better-auth.session_token=<token>.<base64 HMAC-SHA256 of token with BETTER_AUTH_SECRET>` (URL-encoded). It answers 302 to your `redirect` with `token` and `state`.
+
+The Scheduler starts on the first request and syncs today's schedules within a minute or so; until then `/games` may be empty.
+
+## Entity screens
+
+What the web's Play sheet, Player and Team pages, Follows search and Alerts screen read, through the same functions as their server functions (`src/lib/games/playDetail.ts`, `src/lib/players/read.ts`, `src/lib/teams/read.ts`, `src/lib/viewer/followables.ts`, `src/lib/push/levels.ts`); tests hold each answer equal to the web's. Routes are in `src/lib/api/entityRoutes.ts`, answer shapes in `src/lib/api/entitySchemas.ts`. Every `GET` here is scope `read`; an unknown id is a 404 `not_found`, a bad query a 400 `bad_request`.
+
+### `GET /api/v1/plays/{playId}`
+
+A Play (any Timeline item id) with its Game and each Involved Player: `{ item: TimelineItem, game: GameSummary, players: [{ player, lines, headshotUrl, team }] }`. `lines` are the Player's in-Game stat lines as of this Play (`"2-3, HR, 2 RBI"`), MLB only, else empty; `team` is their current Team (a `TeamRef`), for the photo's badge. Schemas: `play.input.json`, `play.response.json`.
+
+### `GET /api/v1/players/{playerId}`
+
+The Player screen's first load: `{ player, items, nextBefore, predictions, fantasy }`. Schemas: `player.input.json`, `player.response.json`.
+
+- `player`: `id`, `name`, `league`, `position`, `headshotUrl`, and `team` (a `TeamRef` with `name`, or null).
+- `items`: up to 50 Plays naming them, newest first (`TimelineItem`s); `nextBefore` is the cursor for `/plays` below, null at the end.
+- `predictions`: the Viewer's open Predictions with a Leg on this Player (`Prediction`, as `/predictions` has them); empty without a Kalshi link.
+- `fantasy`: this week's Matchups with the Player on either side: `{ league: {id, sport, provider, name, teamName}, side: "mine"|"opponent", team, player: LineupPlayer }`. `side: "mine"` is the Viewer's team (`player.starter` says whether they start); `opponent` is the team facing them, named by `team`.
+
+### `GET /api/v1/players/{playerId}/plays`
+
+A further page of their Plays: `?before=` the last page's `nextBefore`. `{ player, items, nextBefore }`. Schemas: `player-plays.input.json`, `player-plays.response.json`.
+
+### `GET /api/v1/players/{playerId}/detail`
+
+What the Player screen reads from the Source, apart, as it can be slow: `{ overview, game, line }`. Schemas: `player.input.json`, `player-detail.response.json`.
+
+- `overview` (`PlayerOverview`, null when the Source has none or can't be reached): `season` (`title`, `stats` of `{label, value, group?}`), `recent` Games newest first (`date`, `opponent` abbreviation, `home`, `result`, `score`, `line`, and `value`, the form chart's stat), `form` (`label`, `average`, `averageLabel`: the chart's headline stat and its average line), `next` Game, `news`, the latest fantasy `note`, and a `fantasy` standing (`"WR12 · 98% owned"`).
+- `game`: their Team's Game: live now, else the next one within 10 days, else today's Final (a `GameSummary`, or null). `line`: their rows in its box score, each `{title, columns, values}`.
+
+The web asks again every 30 seconds while `game.status` is `live`.
+
+### `GET /api/v1/teams/{teamId}`
+
+The Team page: `{ team, games, roster, scheduleError, predictions }`. Schemas: `team.input.json`, `team.response.json`.
+
+- `team`: `id`, `name`, `abbreviation`, `logoUrl`, `league`, `colors`, college football's `rank` and `conference`, and `record` from the season's Finals (`"10–7"`, `"6–2–1"` in the NHL with overtime losses).
+- `games`: the season from the Source, by start time: `sourceGameId`, `gameId` (Sportsline's id when the Game is stored, else null), `sportsDay`, `startsAt`, `status`, `home`, `opponent` (`id` when known, `name`, `abbreviation`, `logoUrl`, `rank`), `score` (`team`, `opponent`) and Finals' `result` (`W`, `L`, `T`, `OTL`).
+- `roster`: by position then name, `{id, name, position, headshotUrl}`.
+- `scheduleError`: the Source couldn't be reached; `games` is empty, the rest stands.
+- `predictions`: the Viewer's open Predictions with a Leg on this Team.
+
+### `GET /api/v1/teams/{teamId}/games/{sourceGameId}?sportsDay=`
+
+Open one of the Team's `games` that has no `gameId` yet, as the web's Team page does before going to it: a Game already stored answers at once; otherwise its League's `sportsDay` (the row's) is read from the Source (at most once a minute), storing the Game and backfilling it if it has been played. Answers `{ gameId }`; then read it with `/games/{gameId}`. 404 when the Source doesn't list it or the day is out of reach (earlier than a past Sports Day can be backfilled, or more than 3 days ahead). Offer it, as the web does, when `gameId` is set or `status` is `final` or `live`. Schemas: `team-game.input.json`, `team-game.response.json`.
+
+### `GET /api/v1/follows/search?q=`
+
+The Follows search box: Teams (up to 8) whose name or abbreviation contains `q`, then Players (up to 15) whose name does, those on a Team first. `q` is 2–60 characters. Each is a `FollowEntry`, as in `/viewer`'s `follows` (for a Player, `detail` is `"PHI · SS"` and `logoUrl` their Team's); follow one with `POST /follows`. Schemas: `follows-search.input.json`, `followables.response.json`.
+
+### `GET /api/v1/follows/teams?leagues=`
+
+The first-run picker's list: every Team in these Leagues (comma-separated, `leagues=nfl,nba`), by name, as `FollowEntry`s. Schemas: `follows-teams.input.json` (the Leagues as an array), `followables.response.json`. Whether the web's first-run picker has been done or dismissed is web-only (`/me`'s `firstRunDone`).
+
+### `GET /api/v1/alerts` and `POST /api/v1/alerts` (`account`)
+
+The Viewer's Alert level for each source, defaults until changed: `{ following: "scores"|"finals"|"off", predictions: "key"|"scores"|"off", fantasy: "key"|"mine"|"off" }`. POST takes all three, saves them and answers them. It is an action like the other `account` ones: a device token holding `account`, an `Idempotency-Key`, the same answers to retries. The levels apply to every device the Viewer gets Alerts on. Schemas: `alerts.input.json`, `alerts.response.json`.
+
+```sh
+curl -H "$AUTH" localhost:3000/api/v1/plays/it_…
+curl -H "$AUTH" localhost:3000/api/v1/players/pl_…
+curl -H "$AUTH" localhost:3000/api/v1/teams/tm_…
+curl -H "$AUTH" "localhost:3000/api/v1/follows/search?q=phil"
+curl -H "$AUTH" -H "Idempotency-Key: $(uuidgen)" -H 'content-type: application/json' \
+  -d '{"following":"finals","predictions":"key","fantasy":"mine"}' localhost:3000/api/v1/alerts
+```

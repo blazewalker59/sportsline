@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { Follow } from '@/lib/model/timeline'
 import {
   SCOPE_TABS,
+  chooseScope,
   defaultScope,
   neighborScope,
   parseScope,
-  resolveScope,
   scopeFollows,
   scopeStops,
   scopeTab,
@@ -82,32 +82,32 @@ describe('the nav’s Scope tabs', () => {
   })
 })
 
-describe('resolveScope', () => {
+describe('chooseScope', () => {
   it('takes the asked-for Scope, then the remembered one, then the default', () => {
     expect(
-      resolveScope({ requested: 'nba', stored: 'fantasy', viewerFollows: [] }),
+      chooseScope({ requested: 'nba', stored: 'fantasy', viewerFollows: [] }),
     ).toBe('nba')
-    expect(resolveScope({ stored: 'fantasy', viewerFollows: [] })).toBe(
+    expect(chooseScope({ stored: 'fantasy', viewerFollows: [] })).toBe(
       'fantasy',
     )
-    expect(resolveScope({ viewerFollows: mine })).toBe('following')
-    expect(resolveScope({ viewerFollows: [] })).toBe('all')
+    expect(chooseScope({ viewerFollows: mine })).toBe('following')
+    expect(chooseScope({ viewerFollows: [] })).toBe('all')
   })
 
   it('keeps a Scope with nothing behind it (its tab offers to set it up)', () => {
-    expect(resolveScope({ requested: 'following', viewerFollows: [] })).toBe(
+    expect(chooseScope({ requested: 'following', viewerFollows: [] })).toBe(
       'following',
     )
-    expect(resolveScope({ stored: 'predictions', viewerFollows: [] })).toBe(
+    expect(chooseScope({ stored: 'predictions', viewerFollows: [] })).toBe(
       'predictions',
     )
   })
 
   it('reads one Prediction or Matchup narrowed to as its Scope', () => {
     expect(
-      resolveScope({ requested: 'all', predictionId: 'p1', viewerFollows: [] }),
+      chooseScope({ requested: 'all', predictionId: 'p1', viewerFollows: [] }),
     ).toBe('predictions')
-    expect(resolveScope({ matchupId: 'espn-1', viewerFollows: [] })).toBe(
+    expect(chooseScope({ matchupId: 'espn-1', viewerFollows: [] })).toBe(
       'fantasy',
     )
   })

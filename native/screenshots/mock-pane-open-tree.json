@@ -1,0 +1,8054 @@
+{
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      1120.0,
+      860.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1120.0,
+          860.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              720.0,
+              860.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  38.0,
+                  20.9,
+                  125.1,
+                  21.3
+                ],
+                "name": "SPORTSLINE",
+                "role": "label"
+              },
+              {
+                "bounds": [
+                  189.1,
+                  18.0,
+                  247.2,
+                  27.1
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      189.1,
+                      18.0,
+                      75.1,
+                      27.1
+                    ],
+                    "key": "nav-timeline",
+                    "name": "TIMELINE",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      268.2,
+                      18.0,
+                      95.8,
+                      27.1
+                    ],
+                    "key": "nav-predictions",
+                    "name": "PREDICTIONS",
+                    "role": "tab",
+                    "states": [
+                      "selected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      368.0,
+                      18.0,
+                      68.3,
+                      27.1
+                    ],
+                    "key": "nav-fantasy",
+                    "name": "FANTASY",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  }
+                ],
+                "key": "nav",
+                "name": "Screens",
+                "role": "tab-list"
+              },
+              {
+                "bounds": [
+                  436.3,
+                  25.0,
+                  6.5,
+                  13.1
+                ],
+                "key": "host",
+                "name": "",
+                "role": "label"
+              },
+              {
+                "actions": [
+                  "click"
+                ],
+                "bounds": [
+                  454.8,
+                  19.0,
+                  123.2,
+                  25.1
+                ],
+                "key": "conn",
+                "name": "◇ MOCK · PAUSED",
+                "role": "status",
+                "states": [
+                  "live-polite"
+                ]
+              },
+              {
+                "actions": [
+                  "click"
+                ],
+                "bounds": [
+                  586.0,
+                  19.0,
+                  68.1,
+                  25.1
+                ],
+                "key": "theme-toggle",
+                "name": "☀ LIGHT",
+                "role": "label"
+              },
+              {
+                "actions": [
+                  "click"
+                ],
+                "bounds": [
+                  662.0,
+                  19.0,
+                  68.3,
+                  25.1
+                ],
+                "key": "account",
+                "name": "SIGN IN",
+                "role": "button"
+              },
+              {
+                "actions": [
+                  "scroll-up",
+                  "scroll-down",
+                  "set-scroll-offset"
+                ],
+                "bounds": [
+                  0.0,
+                  51.1,
+                  720.0,
+                  808.9
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      20.0,
+                      51.1,
+                      680.0,
+                      875.1
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          71.1,
+                          137.8,
+                          13.1
+                        ],
+                        "name": "PREDICTIONS · KALSHI",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          611.8,
+                          65.1,
+                          68.3,
+                          25.1
+                        ],
+                        "key": "refresh-predictions",
+                        "name": "REFRESH",
+                        "role": "button"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          102.3,
+                          640.0,
+                          72.1
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              118.3,
+                              112.0,
+                              13.1
+                            ],
+                            "name": "OPEN",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              133.4,
+                              112.0,
+                              25.0
+                            ],
+                            "name": "3",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              180.0,
+                              118.3,
+                              112.0,
+                              13.1
+                            ],
+                            "name": "WORTH NOW",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              180.0,
+                              133.4,
+                              112.0,
+                              25.0
+                            ],
+                            "name": "$51.80",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              304.0,
+                              118.3,
+                              112.0,
+                              13.1
+                            ],
+                            "name": "IF CASHED OUT",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              304.0,
+                              133.4,
+                              112.0,
+                              25.0
+                            ],
+                            "name": "+$14.10",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              428.0,
+                              118.3,
+                              112.0,
+                              13.1
+                            ],
+                            "name": "RECORD",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              428.0,
+                              133.4,
+                              112.0,
+                              25.0
+                            ],
+                            "name": "2–1",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              552.0,
+                              118.3,
+                              112.0,
+                              13.1
+                            ],
+                            "name": "NET",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              552.0,
+                              133.4,
+                              112.0,
+                              25.0
+                            ],
+                            "name": "+$25.30",
+                            "role": "label"
+                          }
+                        ],
+                        "key": "portfolio",
+                        "role": "group"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          196.4,
+                          640.0,
+                          13.1
+                        ],
+                        "name": "OPEN · 3",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "focus",
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          221.5,
+                          640.0,
+                          138.5
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              72.0,
+                              237.5,
+                              172.3,
+                              13.1
+                            ],
+                            "name": "NBA · BOS @ NYK · Q4 2:31",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              287.5,
+                              75.2,
+                              42.5
+                            ],
+                            "name": "71%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              608.9,
+                              286.6,
+                              55.1,
+                              13.1
+                            ],
+                            "name": "▲ +$7.20",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              579.6,
+                              301.8,
+                              84.4,
+                              13.1
+                            ],
+                            "name": "▲ 18 FROM 53%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              501.7,
+                              316.9,
+                              162.3,
+                              13.1
+                            ],
+                            "name": "PAYS $40.00 · COST $21.20",
+                            "role": "label"
+                          }
+                        ],
+                        "key": "pred-pr_1",
+                        "name": "Knicks to beat the Celtics",
+                        "role": "button",
+                        "states": [
+                          "focused",
+                          "checked"
+                        ]
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "focus",
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          372.0,
+                          640.0,
+                          159.6
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              72.0,
+                              388.0,
+                              172.3,
+                              13.1
+                            ],
+                            "name": "NHL · TOR @ MTL · P3 4:22",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              438.0,
+                              75.2,
+                              42.5
+                            ],
+                            "name": "48%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              608.9,
+                              437.1,
+                              55.1,
+                              13.1
+                            ],
+                            "name": "▲ +$3.00",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              579.6,
+                              452.3,
+                              84.4,
+                              13.1
+                            ],
+                            "name": "▲ 12 FROM 36%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              508.2,
+                              467.4,
+                              155.8,
+                              13.1
+                            ],
+                            "name": "PAYS $25.00 · COST $9.00",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              502.5,
+                              608.0,
+                              13.1
+                            ],
+                            "name": "1 / 2 PTS",
+                            "role": "label"
+                          }
+                        ],
+                        "key": "pred-pr_2",
+                        "name": "Auston Matthews 2+ points",
+                        "role": "button",
+                        "states": [
+                          "unchecked"
+                        ]
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "focus",
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          543.6,
+                          640.0,
+                          213.5
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              72.0,
+                              559.6,
+                              103.4,
+                              13.1
+                            ],
+                            "name": "COMBO · 1/3 HIT",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              609.6,
+                              75.2,
+                              42.5
+                            ],
+                            "name": "19%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              608.9,
+                              608.8,
+                              55.1,
+                              13.1
+                            ],
+                            "name": "▲ +$3.90",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              586.1,
+                              623.9,
+                              77.9,
+                              13.1
+                            ],
+                            "name": "▲ 7 FROM 13%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              508.2,
+                              639.0,
+                              155.8,
+                              13.1
+                            ],
+                            "name": "PAYS $60.00 · COST $7.50",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              674.1,
+                              12.0,
+                              17.0
+                            ],
+                            "name": "○",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              76.0,
+                              674.1,
+                              560.5,
+                              17.0
+                            ],
+                            "name": "Kansas City wins",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              644.5,
+                              676.1,
+                              19.5,
+                              13.1
+                            ],
+                            "name": "41%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              699.1,
+                              12.0,
+                              17.0
+                            ],
+                            "name": "○",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              76.0,
+                              699.1,
+                              560.5,
+                              17.0
+                            ],
+                            "name": "Philadelphia wins",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              644.5,
+                              701.1,
+                              19.5,
+                              13.1
+                            ],
+                            "name": "83%",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              56.0,
+                              724.1,
+                              12.0,
+                              17.0
+                            ],
+                            "name": "●",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              76.0,
+                              724.1,
+                              554.0,
+                              17.0
+                            ],
+                            "name": "Los Angeles wins",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              638.0,
+                              726.1,
+                              26.0,
+                              13.1
+                            ],
+                            "name": "100%",
+                            "role": "label"
+                          }
+                        ],
+                        "key": "pred-pr_3",
+                        "name": "Chiefs, Eagles and Dodgers all win",
+                        "role": "button",
+                        "states": [
+                          "unchecked"
+                        ]
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          779.1,
+                          640.0,
+                          13.1
+                        ],
+                        "name": "SETTLED · 2",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "focus",
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          804.3,
+                          640.0,
+                          35.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              46.0,
+                              815.2,
+                              52.0,
+                              13.1
+                            ],
+                            "name": "WON",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              108.0,
+                              813.3,
+                              507.8,
+                              17.0
+                            ],
+                            "name": "Not: Lakers to beat the Nuggets",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              625.8,
+                              815.2,
+                              48.3,
+                              13.1
+                            ],
+                            "name": "+$13.20",
+                            "role": "label"
+                          }
+                        ],
+                        "key": "settled-pr_4",
+                        "name": "WON Not: Lakers to beat the Nuggets +$13.20",
+                        "role": "button"
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "focus",
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          40.0,
+                          851.3,
+                          640.0,
+                          35.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              46.0,
+                              862.2,
+                              52.0,
+                              13.1
+                            ],
+                            "name": "LOST",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              108.0,
+                              860.3,
+                              507.8,
+                              17.0
+                            ],
+                            "name": "Bills cover -3.5",
+                            "role": "label"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              625.8,
+                              862.2,
+                              48.3,
+                              13.1
+                            ],
+                            "name": "−$10.40",
+                            "role": "label"
+                          }
+                        ],
+                        "key": "settled-pr_5",
+                        "name": "LOST Bills cover -3.5 −$10.40",
+                        "role": "button"
+                      }
+                    ],
+                    "key": "predictions",
+                    "role": "group"
+                  }
+                ],
+                "key": "predictions-scroll",
+                "role": "scroll-view",
+                "scroll": [
+                  0.0,
+                  0.0,
+                  66.3
+                ],
+                "states": [
+                  "clips"
+                ]
+              }
+            ],
+            "key": "preds-col",
+            "role": "group"
+          },
+          {
+            "bounds": [
+              720.0,
+              0.0,
+              400.0,
+              860.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  736.0,
+                  22.0,
+                  289.8,
+                  13.1
+                ],
+                "name": "PREDICTION",
+                "role": "label"
+              },
+              {
+                "actions": [
+                  "click"
+                ],
+                "bounds": [
+                  1035.8,
+                  16.0,
+                  68.3,
+                  25.1
+                ],
+                "key": "close-pane",
+                "name": "Close",
+                "role": "button"
+              },
+              {
+                "actions": [
+                  "scroll-up",
+                  "scroll-down",
+                  "set-scroll-offset"
+                ],
+                "bounds": [
+                  736.0,
+                  55.1,
+                  368.0,
+                  788.9
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      736.0,
+                      55.1,
+                      368.0,
+                      182.6
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          768.0,
+                          71.1,
+                          137.8,
+                          13.1
+                        ],
+                        "name": "$21.20 TO WIN $40.00",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          752.0,
+                          92.3,
+                          336.0,
+                          27.5
+                        ],
+                        "name": "Knicks to beat the Celtics",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          752.0,
+                          127.8,
+                          141.1,
+                          80.0
+                        ],
+                        "name": "71%",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          1036.1,
+                          164.4,
+                          51.9,
+                          13.1
+                        ],
+                        "name": "ODDS NOW",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          977.7,
+                          179.5,
+                          110.3,
+                          13.1
+                        ],
+                        "name": "▲ 18 PTS FROM 53%",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          990.6,
+                          194.6,
+                          97.4,
+                          13.1
+                        ],
+                        "name": "WHEN YOU GOT IN",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "prediction-head",
+                    "role": "group"
+                  },
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      736.0,
+                      251.8,
+                      368.0,
+                      44.0
+                    ],
+                    "key": "cash-out-disabled",
+                    "name": "Cash out in the web app (disabled)",
+                    "role": "button"
+                  },
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      736.0,
+                      309.8,
+                      368.0,
+                      117.1
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          752.0,
+                          325.8,
+                          103.4,
+                          13.1
+                        ],
+                        "name": "ODDS · LAST DAY",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          893.3,
+                          325.8,
+                          194.7,
+                          13.1
+                        ],
+                        "name": "LOW 55% · HIGH 71% · IN AT 53%",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "odds-chart",
+                    "role": "group"
+                  },
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      736.0,
+                      440.9,
+                      368.0,
+                      89.3
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          752.0,
+                          456.9,
+                          104.0,
+                          13.1
+                        ],
+                        "name": "CONTRACTS",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          752.0,
+                          473.0,
+                          104.0,
+                          25.0
+                        ],
+                        "name": "40",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          868.0,
+                          456.9,
+                          104.0,
+                          13.1
+                        ],
+                        "name": "COST",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          868.0,
+                          473.0,
+                          104.0,
+                          25.0
+                        ],
+                        "name": "$21.20",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          984.0,
+                          456.9,
+                          104.0,
+                          13.1
+                        ],
+                        "name": "CASH OUT NOW",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          984.0,
+                          473.0,
+                          104.0,
+                          25.0
+                        ],
+                        "name": "$28.40",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          984.0,
+                          501.0,
+                          104.0,
+                          13.1
+                        ],
+                        "name": "+$7.20 (+34%)",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "prediction-money",
+                    "role": "group"
+                  },
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      736.0,
+                      554.1,
+                      368.0,
+                      13.1
+                    ],
+                    "name": "MARKET",
+                    "role": "label"
+                  },
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      736.0,
+                      581.3,
+                      368.0,
+                      87.1
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          752.0,
+                          600.7,
+                          16.0,
+                          13.1
+                        ],
+                        "name": "○",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          776.0,
+                          597.3,
+                          283.3,
+                          20.0
+                        ],
+                        "name": "New York wins",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          1067.3,
+                          600.7,
+                          20.7,
+                          13.1
+                        ],
+                        "name": "71%",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          778.0,
+                          631.3,
+                          246.6,
+                          13.1
+                        ],
+                        "name": "NBA · BOS 101 – 103 NYK",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          1032.6,
+                          631.3,
+                          45.4,
+                          13.1
+                        ],
+                        "name": "Q4 2:31",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "leg-0",
+                    "role": "group"
+                  }
+                ],
+                "key": "prediction-pane-scroll",
+                "role": "scroll-view",
+                "scroll": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "states": [
+                  "clips"
+                ]
+              }
+            ],
+            "key": "prediction-pane",
+            "name": "Prediction",
+            "role": "dialog"
+          }
+        ],
+        "key": "body",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Sportsline",
+    "role": "window"
+  },
+  "anim_t": 1.0000000000000013,
+  "animating": true,
+  "dark_system": true,
+  "elements": [
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "body",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "opacity": 1.0,
+      "path": "body",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        0.0,
+        1120.0,
+        860.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "preds-col",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        0.0,
+        720.0,
+        860.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        0.0,
+        720.0,
+        51.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        20.0,
+        18.0,
+        416.27,
+        27.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/#0",
+      "radius": 4.0,
+      "rect": [
+        20.0,
+        27.56,
+        8.0,
+        8.0
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 6.0,
+          "color": "#ff4f0099",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        38.0,
+        20.94,
+        125.09,
+        21.25
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "SPORTSLINE",
+      "textSize": [
+        125.09,
+        21.25
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 21.25,
+        "size": 17.0,
+        "tracking": 2.0,
+        "weight": 800.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "nav",
+      "label": "Screens",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav",
+      "radius": 0.0,
+      "rect": [
+        189.09,
+        18.0,
+        247.18,
+        27.13
+      ],
+      "role": "tablist",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "nav-timeline",
+      "label": "TIMELINE",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav/nav-timeline",
+      "radius": 9.0,
+      "rect": [
+        189.09,
+        18.0,
+        75.13,
+        27.13
+      ],
+      "role": "tab",
+      "scale": 1.0,
+      "text": "TIMELINE",
+      "textSize": [
+        55.13,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "nav-predictions",
+      "label": "PREDICTIONS",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav/nav-predictions",
+      "radius": 9.0,
+      "rect": [
+        268.23,
+        18.0,
+        95.8,
+        27.13
+      ],
+      "role": "tab",
+      "scale": 1.0,
+      "text": "PREDICTIONS",
+      "textSize": [
+        75.8,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "nav-fantasy",
+      "label": "FANTASY",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#0/nav/nav-fantasy",
+      "radius": 9.0,
+      "rect": [
+        368.03,
+        18.0,
+        68.24,
+        27.13
+      ],
+      "role": "tab",
+      "scale": 1.0,
+      "text": "FANTASY",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        436.28,
+        19.0,
+        294.0,
+        25.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "host",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/host",
+      "radius": 0.0,
+      "rect": [
+        436.28,
+        25.0,
+        6.49,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "",
+      "textSize": [
+        0.0,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#8f8e88ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "conn",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/conn",
+      "radius": 10.0,
+      "rect": [
+        454.77,
+        19.0,
+        123.2,
+        25.13
+      ],
+      "role": "status",
+      "scale": 1.0,
+      "text": "◇ MOCK · PAUSED",
+      "textSize": [
+        103.2,
+        13.13
+      ],
+      "textStyle": {
+        "family": "Menlo",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ecebe6ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "theme-toggle",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/theme-toggle",
+      "radius": 10.0,
+      "rect": [
+        585.97,
+        19.0,
+        68.07,
+        25.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "☀ LIGHT",
+      "textSize": [
+        48.07,
+        13.13
+      ],
+      "textStyle": {
+        "family": "Menlo",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ecebe6ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "account",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/#0/#1/account",
+      "radius": 10.0,
+      "rect": [
+        662.04,
+        19.0,
+        68.24,
+        25.13
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "text": "SIGN IN",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "clips": true,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "predictions-scroll",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll",
+      "radius": 0.0,
+      "rect": [
+        0.0,
+        51.13,
+        720.0,
+        808.88
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "predictions",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions",
+      "radius": 0.0,
+      "rect": [
+        20.0,
+        51.13,
+        680.0,
+        875.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#0",
+      "radius": 0.0,
+      "rect": [
+        40.0,
+        65.13,
+        640.0,
+        25.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        40.0,
+        71.13,
+        137.82,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "PREDICTIONS · KALSHI",
+      "textSize": [
+        137.82,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ecebe6ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "refresh-predictions",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#0/refresh-predictions",
+      "radius": 10.0,
+      "rect": [
+        611.76,
+        65.13,
+        68.24,
+        25.13
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "text": "REFRESH",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "portfolio",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio",
+      "radius": 18.0,
+      "rect": [
+        40.0,
+        102.25,
+        640.0,
+        72.13
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        118.25,
+        608.0,
+        40.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        118.25,
+        112.0,
+        40.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        118.25,
+        112.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "OPEN",
+      "textSize": [
+        25.97,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        133.38,
+        112.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "3",
+      "textSize": [
+        12.45,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        180.0,
+        118.25,
+        112.0,
+        40.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#1/#0",
+      "radius": 0.0,
+      "rect": [
+        180.0,
+        118.25,
+        112.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "WORTH NOW",
+      "textSize": [
+        58.42,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#1/#1",
+      "radius": 0.0,
+      "rect": [
+        180.0,
+        133.38,
+        112.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "$51.80",
+      "textSize": [
+        67.14,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#2",
+      "radius": 0.0,
+      "rect": [
+        304.0,
+        118.25,
+        112.0,
+        40.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#2/#0",
+      "radius": 0.0,
+      "rect": [
+        304.0,
+        118.25,
+        112.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "IF CASHED OUT",
+      "textSize": [
+        84.38,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#2/#1",
+      "radius": 0.0,
+      "rect": [
+        304.0,
+        133.38,
+        112.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "+$14.10",
+      "textSize": [
+        79.58,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#3",
+      "radius": 0.0,
+      "rect": [
+        428.0,
+        118.25,
+        112.0,
+        40.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#3/#0",
+      "radius": 0.0,
+      "rect": [
+        428.0,
+        118.25,
+        112.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "RECORD",
+      "textSize": [
+        38.95,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#3/#1",
+      "radius": 0.0,
+      "rect": [
+        428.0,
+        133.38,
+        112.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "2–1",
+      "textSize": [
+        34.38,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#4",
+      "radius": 0.0,
+      "rect": [
+        552.0,
+        118.25,
+        112.0,
+        40.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#4/#0",
+      "radius": 0.0,
+      "rect": [
+        552.0,
+        118.25,
+        112.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "NET",
+      "textSize": [
+        19.48,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/portfolio/#0/#4/#1",
+      "radius": 0.0,
+      "rect": [
+        552.0,
+        133.38,
+        112.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "+$25.30",
+      "textSize": [
+        79.58,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#2",
+      "radius": 0.0,
+      "rect": [
+        40.0,
+        196.38,
+        640.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "OPEN · 3",
+      "textSize": [
+        55.13,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#ecebe6ff",
+      "cursor": "default",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": true,
+      "inert": false,
+      "key": "pred-pr_1",
+      "label": "Knicks to beat the Celtics",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1",
+      "radius": 18.0,
+      "rect": [
+        40.0,
+        221.5,
+        640.0,
+        138.5
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        237.5,
+        608.0,
+        13.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#0/#0",
+      "radius": 4.0,
+      "rect": [
+        56.0,
+        240.06,
+        8.0,
+        8.0
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 6.0,
+          "color": "#ff4f0099",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ff6a2bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        72.0,
+        237.5,
+        172.27,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "NBA · BOS @ NYK · Q4 2:31",
+      "textSize": [
+        172.27,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#1",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        258.63,
+        608.0,
+        20.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Knicks to beat the Celtics",
+      "textSize": [
+        184.5,
+        20.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 20.0,
+        "size": 15.0,
+        "tracking": 0.0,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#2",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        286.63,
+        608.0,
+        43.38
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#2/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        287.5,
+        75.15,
+        42.5
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "71%",
+      "textSize": [
+        75.15,
+        42.5
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 42.5,
+        "size": 34.0,
+        "tracking": -1.0,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#2/#1",
+      "radius": 0.0,
+      "rect": [
+        501.73,
+        286.63,
+        162.27,
+        43.38
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#2/#1/#0",
+      "radius": 0.0,
+      "rect": [
+        608.87,
+        286.63,
+        55.13,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "▲ +$7.20",
+      "textSize": [
+        55.13,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#2/#1/#1",
+      "radius": 0.0,
+      "rect": [
+        579.62,
+        301.75,
+        84.38,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "▲ 18 FROM 53%",
+      "textSize": [
+        84.38,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#2/#1/#2",
+      "radius": 0.0,
+      "rect": [
+        501.73,
+        316.88,
+        162.27,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "PAYS $40.00 · COST $21.20",
+      "textSize": [
+        162.27,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        338.0,
+        608.0,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#0",
+      "radius": 1.5,
+      "rect": [
+        56.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#1",
+      "radius": 1.5,
+      "rect": [
+        86.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#2",
+      "radius": 1.5,
+      "rect": [
+        117.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#3",
+      "radius": 1.5,
+      "rect": [
+        147.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#4",
+      "radius": 1.5,
+      "rect": [
+        178.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#5",
+      "radius": 1.5,
+      "rect": [
+        208.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#6",
+      "radius": 1.5,
+      "rect": [
+        239.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#7",
+      "radius": 1.5,
+      "rect": [
+        269.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#8",
+      "radius": 1.5,
+      "rect": [
+        300.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#9",
+      "radius": 1.5,
+      "rect": [
+        330.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#10",
+      "radius": 1.5,
+      "rect": [
+        361.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#11",
+      "radius": 1.5,
+      "rect": [
+        391.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#12",
+      "radius": 1.5,
+      "rect": [
+        422.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#13",
+      "radius": 1.5,
+      "rect": [
+        452.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#14",
+      "radius": 1.5,
+      "rect": [
+        483.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#15",
+      "radius": 1.5,
+      "rect": [
+        513.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#16",
+      "radius": 1.5,
+      "rect": [
+        544.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#17",
+      "radius": 1.5,
+      "rect": [
+        574.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#18",
+      "radius": 1.5,
+      "rect": [
+        605.0,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_1/#3/#19",
+      "radius": 1.5,
+      "rect": [
+        635.5,
+        338.0,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "pred-pr_2",
+      "label": "Auston Matthews 2+ points",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2",
+      "radius": 18.0,
+      "rect": [
+        40.0,
+        372.0,
+        640.0,
+        159.63
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        388.0,
+        608.0,
+        13.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#0/#0",
+      "radius": 4.0,
+      "rect": [
+        56.0,
+        390.56,
+        8.0,
+        8.0
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 6.0,
+          "color": "#ff4f0099",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ff6a2bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        72.0,
+        388.0,
+        172.27,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "NHL · TOR @ MTL · P3 4:22",
+      "textSize": [
+        172.27,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#1",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        409.13,
+        608.0,
+        20.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Auston Matthews 2+ points",
+      "textSize": [
+        199.21,
+        20.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 20.0,
+        "size": 15.0,
+        "tracking": 0.0,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#2",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        437.13,
+        608.0,
+        43.38
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#2/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        438.0,
+        75.15,
+        42.5
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "48%",
+      "textSize": [
+        75.15,
+        42.5
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 42.5,
+        "size": 34.0,
+        "tracking": -1.0,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#2/#1",
+      "radius": 0.0,
+      "rect": [
+        508.22,
+        437.13,
+        155.78,
+        43.38
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#2/#1/#0",
+      "radius": 0.0,
+      "rect": [
+        608.87,
+        437.13,
+        55.13,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "▲ +$3.00",
+      "textSize": [
+        55.13,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#2/#1/#1",
+      "radius": 0.0,
+      "rect": [
+        579.62,
+        452.25,
+        84.38,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "▲ 12 FROM 36%",
+      "textSize": [
+        84.38,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#2/#1/#2",
+      "radius": 0.0,
+      "rect": [
+        508.22,
+        467.38,
+        155.78,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "PAYS $25.00 · COST $9.00",
+      "textSize": [
+        155.78,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        488.5,
+        608.0,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#0",
+      "radius": 1.5,
+      "rect": [
+        56.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#1",
+      "radius": 1.5,
+      "rect": [
+        86.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#2",
+      "radius": 1.5,
+      "rect": [
+        117.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#3",
+      "radius": 1.5,
+      "rect": [
+        147.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#4",
+      "radius": 1.5,
+      "rect": [
+        178.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#5",
+      "radius": 1.5,
+      "rect": [
+        208.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#6",
+      "radius": 1.5,
+      "rect": [
+        239.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#7",
+      "radius": 1.5,
+      "rect": [
+        269.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#8",
+      "radius": 1.5,
+      "rect": [
+        300.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#9",
+      "radius": 1.5,
+      "rect": [
+        330.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#10",
+      "radius": 1.5,
+      "rect": [
+        361.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#11",
+      "radius": 1.5,
+      "rect": [
+        391.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#12",
+      "radius": 1.5,
+      "rect": [
+        422.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#13",
+      "radius": 1.5,
+      "rect": [
+        452.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#14",
+      "radius": 1.5,
+      "rect": [
+        483.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#15",
+      "radius": 1.5,
+      "rect": [
+        513.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#16",
+      "radius": 1.5,
+      "rect": [
+        544.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#17",
+      "radius": 1.5,
+      "rect": [
+        574.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#18",
+      "radius": 1.5,
+      "rect": [
+        605.0,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#3/#19",
+      "radius": 1.5,
+      "rect": [
+        635.5,
+        488.5,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_2/#4",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        502.5,
+        608.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "1 / 2 PTS",
+      "textSize": [
+        62.02,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "pred-pr_3",
+      "label": "Chiefs, Eagles and Dodgers all win",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3",
+      "radius": 18.0,
+      "rect": [
+        40.0,
+        543.63,
+        640.0,
+        213.5
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        559.63,
+        608.0,
+        13.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#0/#0",
+      "radius": 4.0,
+      "rect": [
+        56.0,
+        562.19,
+        8.0,
+        8.0
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 6.0,
+          "color": "#ff4f0099",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ff6a2bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        72.0,
+        559.63,
+        103.37,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "COMBO · 1/3 HIT",
+      "textSize": [
+        103.37,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#1",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        580.75,
+        608.0,
+        20.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Chiefs, Eagles and Dodgers all win",
+      "textSize": [
+        249.38,
+        20.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 20.0,
+        "size": 15.0,
+        "tracking": 0.0,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#2",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        608.75,
+        608.0,
+        43.38
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#2/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        609.63,
+        75.15,
+        42.5
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "19%",
+      "textSize": [
+        75.15,
+        42.5
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 42.5,
+        "size": 34.0,
+        "tracking": -1.0,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#2/#1",
+      "radius": 0.0,
+      "rect": [
+        508.22,
+        608.75,
+        155.78,
+        43.38
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#2/#1/#0",
+      "radius": 0.0,
+      "rect": [
+        608.87,
+        608.75,
+        55.13,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "▲ +$3.90",
+      "textSize": [
+        55.13,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#2/#1/#1",
+      "radius": 0.0,
+      "rect": [
+        586.11,
+        623.88,
+        77.89,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "▲ 7 FROM 13%",
+      "textSize": [
+        77.89,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#2/#1/#2",
+      "radius": 0.0,
+      "rect": [
+        508.22,
+        639.0,
+        155.78,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "PAYS $60.00 · COST $7.50",
+      "textSize": [
+        155.78,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        660.13,
+        608.0,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#0",
+      "radius": 1.5,
+      "rect": [
+        56.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#1",
+      "radius": 1.5,
+      "rect": [
+        86.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#2",
+      "radius": 1.5,
+      "rect": [
+        117.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#3",
+      "radius": 1.5,
+      "rect": [
+        147.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#4",
+      "radius": 1.5,
+      "rect": [
+        178.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#5",
+      "radius": 1.5,
+      "rect": [
+        208.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#6",
+      "radius": 1.5,
+      "rect": [
+        239.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#7",
+      "radius": 1.5,
+      "rect": [
+        269.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#8",
+      "radius": 1.5,
+      "rect": [
+        300.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#9",
+      "radius": 1.5,
+      "rect": [
+        330.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#10",
+      "radius": 1.5,
+      "rect": [
+        361.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#11",
+      "radius": 1.5,
+      "rect": [
+        391.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#12",
+      "radius": 1.5,
+      "rect": [
+        422.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#13",
+      "radius": 1.5,
+      "rect": [
+        452.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#14",
+      "radius": 1.5,
+      "rect": [
+        483.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#15",
+      "radius": 1.5,
+      "rect": [
+        513.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#16",
+      "radius": 1.5,
+      "rect": [
+        544.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#17",
+      "radius": 1.5,
+      "rect": [
+        574.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#18",
+      "radius": 1.5,
+      "rect": [
+        605.0,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#3/#19",
+      "radius": 1.5,
+      "rect": [
+        635.5,
+        660.13,
+        28.5,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#4",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        674.13,
+        608.0,
+        17.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#4/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        674.13,
+        12.0,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "○",
+      "textSize": [
+        11.43,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#4/#1",
+      "radius": 0.0,
+      "rect": [
+        76.0,
+        674.13,
+        560.52,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Kansas City wins",
+      "textSize": [
+        100.81,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#4/#2",
+      "radius": 0.0,
+      "rect": [
+        644.52,
+        676.06,
+        19.48,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "41%",
+      "textSize": [
+        19.48,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#5",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        699.13,
+        608.0,
+        17.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#5/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        699.13,
+        12.0,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "○",
+      "textSize": [
+        11.43,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#5/#1",
+      "radius": 0.0,
+      "rect": [
+        76.0,
+        699.13,
+        560.52,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Philadelphia wins",
+      "textSize": [
+        102.27,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#5/#2",
+      "radius": 0.0,
+      "rect": [
+        644.52,
+        701.06,
+        19.48,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "83%",
+      "textSize": [
+        19.48,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#6",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        724.13,
+        608.0,
+        17.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#6/#0",
+      "radius": 0.0,
+      "rect": [
+        56.0,
+        724.13,
+        12.0,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "●",
+      "textSize": [
+        11.43,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#6/#1",
+      "radius": 0.0,
+      "rect": [
+        76.0,
+        724.13,
+        554.03,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Los Angeles wins",
+      "textSize": [
+        103.31,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/pred-pr_3/#6/#2",
+      "radius": 0.0,
+      "rect": [
+        638.03,
+        726.06,
+        25.97,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "100%",
+      "textSize": [
+        25.97,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/#6",
+      "radius": 0.0,
+      "rect": [
+        40.0,
+        779.13,
+        640.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "SETTLED · 2",
+      "textSize": [
+        75.8,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "settled-pr_4",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_4",
+      "radius": 8.0,
+      "rect": [
+        40.0,
+        804.25,
+        640.0,
+        35.0
+      ],
+      "role": "button",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_4/#0",
+      "radius": 0.0,
+      "rect": [
+        46.0,
+        815.19,
+        52.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "WON",
+      "textSize": [
+        20.67,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_4/#1",
+      "radius": 0.0,
+      "rect": [
+        108.0,
+        813.25,
+        507.76,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Not: Lakers to beat the Nuggets",
+      "textSize": [
+        187.84,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_4/#2",
+      "radius": 0.0,
+      "rect": [
+        625.76,
+        815.19,
+        48.24,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "+$13.20",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": true,
+      "focused": false,
+      "inert": false,
+      "key": "settled-pr_5",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_5",
+      "radius": 8.0,
+      "rect": [
+        40.0,
+        851.25,
+        640.0,
+        35.0
+      ],
+      "role": "button",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_5/#0",
+      "radius": 0.0,
+      "rect": [
+        46.0,
+        862.19,
+        52.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "LOST",
+      "textSize": [
+        27.56,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_5/#1",
+      "radius": 0.0,
+      "rect": [
+        108.0,
+        860.25,
+        507.76,
+        17.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Bills cover -3.5",
+      "textSize": [
+        87.95,
+        17.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 17.0,
+        "size": 12.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ff6a2bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/preds-col/predictions-scroll/predictions/settled-pr_5/#2",
+      "radius": 0.0,
+      "rect": [
+        625.76,
+        862.19,
+        48.24,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "−$10.40",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#111111ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "prediction-pane",
+      "label": "Prediction",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane",
+      "radius": 0.0,
+      "rect": [
+        720.0,
+        0.0,
+        400.0,
+        860.0
+      ],
+      "role": "dialog",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/#0",
+      "radius": 0.0,
+      "rect": [
+        736.0,
+        16.0,
+        368.0,
+        25.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        736.0,
+        22.0,
+        289.76,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "PREDICTION",
+      "textSize": [
+        68.91,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#ecebe6ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "close-pane",
+      "label": "Close",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/#0/close-pane",
+      "radius": 10.0,
+      "rect": [
+        1035.76,
+        16.0,
+        68.24,
+        25.13
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "text": "CLOSE ×",
+      "textSize": [
+        48.24,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "clips": true,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "prediction-pane-scroll",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll",
+      "radius": 0.0,
+      "rect": [
+        736.0,
+        55.13,
+        368.0,
+        788.88
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0",
+      "radius": 0.0,
+      "rect": [
+        736.0,
+        55.13,
+        368.0,
+        613.25
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "prediction-head",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head",
+      "radius": 18.0,
+      "rect": [
+        736.0,
+        55.13,
+        368.0,
+        182.63
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        71.13,
+        336.0,
+        13.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#0/#0",
+      "radius": 4.0,
+      "rect": [
+        752.0,
+        73.69,
+        8.0,
+        8.0
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 6.0,
+          "color": "#ff4f0099",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        768.0,
+        71.13,
+        137.82,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "$21.20 TO WIN $40.00",
+      "textSize": [
+        137.82,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#1",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        92.25,
+        336.0,
+        27.5
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Knicks to beat the Celtics",
+      "textSize": [
+        260.2,
+        27.5
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 27.5,
+        "size": 22.0,
+        "tracking": -0.4,
+        "weight": 800.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#2",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        127.75,
+        336.0,
+        80.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#2/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        127.75,
+        141.09,
+        80.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "71%",
+      "textSize": [
+        141.09,
+        80.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 80.0,
+        "size": 64.0,
+        "tracking": -2.0,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#2/#1",
+      "radius": 0.0,
+      "rect": [
+        977.66,
+        164.38,
+        110.34,
+        43.38
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#2/#1/#0",
+      "radius": 0.0,
+      "rect": [
+        1036.07,
+        164.38,
+        51.93,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "ODDS NOW",
+      "textSize": [
+        51.93,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#2/#1/#1",
+      "radius": 0.0,
+      "rect": [
+        977.66,
+        179.5,
+        110.34,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "▲ 18 PTS FROM 53%",
+      "textSize": [
+        110.34,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#2/#1/#2",
+      "radius": 0.0,
+      "rect": [
+        990.63,
+        194.63,
+        97.37,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "WHEN YOU GOT IN",
+      "textSize": [
+        97.37,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        215.75,
+        336.0,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#0",
+      "radius": 1.5,
+      "rect": [
+        752.0,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#1",
+      "radius": 1.5,
+      "rect": [
+        768.9,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#2",
+      "radius": 1.5,
+      "rect": [
+        785.8,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#3",
+      "radius": 1.5,
+      "rect": [
+        802.7,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#4",
+      "radius": 1.5,
+      "rect": [
+        819.6,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#5",
+      "radius": 1.5,
+      "rect": [
+        836.5,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#6",
+      "radius": 1.5,
+      "rect": [
+        853.4,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#7",
+      "radius": 1.5,
+      "rect": [
+        870.3,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#8",
+      "radius": 1.5,
+      "rect": [
+        887.2,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#9",
+      "radius": 1.5,
+      "rect": [
+        904.1,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#10",
+      "radius": 1.5,
+      "rect": [
+        921.0,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#11",
+      "radius": 1.5,
+      "rect": [
+        937.9,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#12",
+      "radius": 1.5,
+      "rect": [
+        954.8,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#13",
+      "radius": 1.5,
+      "rect": [
+        971.7,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#14",
+      "radius": 1.5,
+      "rect": [
+        988.6,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#15",
+      "radius": 1.5,
+      "rect": [
+        1005.5,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#16",
+      "radius": 1.5,
+      "rect": [
+        1022.4,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#17",
+      "radius": 1.5,
+      "rect": [
+        1039.3,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#18",
+      "radius": 1.5,
+      "rect": [
+        1056.2,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-head/#3/#19",
+      "radius": 1.5,
+      "rect": [
+        1073.1,
+        215.75,
+        14.9,
+        6.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "color": "#8f8e88ff",
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "cash-out-disabled",
+      "label": "Cash out in the web app (disabled)",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 0.699999988079071,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/cash-out-disabled",
+      "radius": 12.0,
+      "rect": [
+        736.0,
+        251.75,
+        368.0,
+        44.0
+      ],
+      "role": "button",
+      "scale": 1.0,
+      "text": "Cash out in the web app",
+      "textSize": [
+        174.02,
+        20.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 20.0,
+        "size": 15.0,
+        "tracking": 0.0,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "odds-chart",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart",
+      "radius": 18.0,
+      "rect": [
+        736.0,
+        309.75,
+        368.0,
+        117.13
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        325.75,
+        336.0,
+        13.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        325.75,
+        103.37,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "ODDS · LAST DAY",
+      "textSize": [
+        103.37,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        893.27,
+        325.75,
+        194.73,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "LOW 55% · HIGH 71% · IN AT 53%",
+      "textSize": [
+        194.73,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        346.88,
+        336.0,
+        64.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#0",
+      "radius": 1.5,
+      "rect": [
+        752.0,
+        375.03,
+        26.16,
+        35.84
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#1",
+      "radius": 1.5,
+      "rect": [
+        780.16,
+        375.91,
+        26.16,
+        34.97
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#2",
+      "radius": 1.5,
+      "rect": [
+        808.33,
+        374.86,
+        26.16,
+        36.02
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#3",
+      "radius": 1.5,
+      "rect": [
+        836.5,
+        371.89,
+        26.16,
+        38.98
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#4",
+      "radius": 1.5,
+      "rect": [
+        864.66,
+        372.77,
+        26.16,
+        38.11
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#5",
+      "radius": 1.5,
+      "rect": [
+        892.83,
+        371.72,
+        26.16,
+        39.16
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#6",
+      "radius": 1.5,
+      "rect": [
+        921.0,
+        368.75,
+        26.16,
+        42.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#7",
+      "radius": 1.5,
+      "rect": [
+        949.16,
+        369.63,
+        26.16,
+        41.25
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#8",
+      "radius": 1.5,
+      "rect": [
+        977.33,
+        368.58,
+        26.16,
+        42.3
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#9",
+      "radius": 1.5,
+      "rect": [
+        1005.5,
+        365.61,
+        26.16,
+        45.27
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#10",
+      "radius": 1.5,
+      "rect": [
+        1033.66,
+        366.48,
+        26.16,
+        44.39
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/odds-chart/#1/#11",
+      "radius": 1.5,
+      "rect": [
+        1061.83,
+        365.44,
+        26.16,
+        45.44
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "prediction-money",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money",
+      "radius": 18.0,
+      "rect": [
+        736.0,
+        440.88,
+        368.0,
+        89.25
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        456.88,
+        336.0,
+        57.25
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        456.88,
+        104.0,
+        57.25
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        456.88,
+        104.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "CONTRACTS",
+      "textSize": [
+        58.42,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        473.0,
+        104.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "40",
+      "textSize": [
+        24.88,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        868.0,
+        456.88,
+        104.0,
+        57.25
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#1/#0",
+      "radius": 0.0,
+      "rect": [
+        868.0,
+        456.88,
+        104.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "COST",
+      "textSize": [
+        25.97,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#1/#1",
+      "radius": 0.0,
+      "rect": [
+        868.0,
+        473.0,
+        104.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "$21.20",
+      "textSize": [
+        67.14,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#2",
+      "radius": 0.0,
+      "rect": [
+        984.0,
+        456.88,
+        104.0,
+        57.25
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#2/#0",
+      "radius": 0.0,
+      "rect": [
+        984.0,
+        456.88,
+        104.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "CASH OUT NOW",
+      "textSize": [
+        77.89,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#2/#1",
+      "radius": 0.0,
+      "rect": [
+        984.0,
+        473.0,
+        104.0,
+        25.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "$28.40",
+      "textSize": [
+        67.14,
+        25.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 25.0,
+        "size": 20.0,
+        "tracking": -0.5,
+        "weight": 900.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#2f9e5bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/prediction-money/#0/#2/#2",
+      "radius": 0.0,
+      "rect": [
+        984.0,
+        501.0,
+        104.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "+$7.20 (+34%)",
+      "textSize": [
+        89.59,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/#4",
+      "radius": 0.0,
+      "rect": [
+        736.0,
+        554.13,
+        368.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "MARKET",
+      "textSize": [
+        41.35,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "borderColor": "#262626ff",
+      "fill": "#1a1a1aff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "key": "leg-0",
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0",
+      "radius": 18.0,
+      "rect": [
+        736.0,
+        581.25,
+        368.0,
+        87.13
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 0.0,
+          "color": "#ffffff0f",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 1.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        597.25,
+        336.0,
+        20.0
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#8f8e88ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#0/#0",
+      "radius": 0.0,
+      "rect": [
+        752.0,
+        600.69,
+        16.0,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "○",
+      "textSize": [
+        6.89,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#0/#1",
+      "radius": 0.0,
+      "rect": [
+        776.0,
+        597.25,
+        283.33,
+        20.0
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "New York wins",
+      "textSize": [
+        107.2,
+        20.0
+      ],
+      "textStyle": {
+        "family": "Inter",
+        "italic": false,
+        "lineHeight": 20.0,
+        "size": 15.0,
+        "tracking": 0.0,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#0/#2",
+      "radius": 0.0,
+      "rect": [
+        1067.33,
+        600.69,
+        20.67,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "71%",
+      "textSize": [
+        20.67,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#0b0b0bff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#1",
+      "radius": 10.0,
+      "rect": [
+        752.0,
+        623.25,
+        336.0,
+        29.13
+      ],
+      "role": "group",
+      "scale": 1.0
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "fill": "#ff4f00ff",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#1/#0",
+      "radius": 4.0,
+      "rect": [
+        762.0,
+        633.81,
+        8.0,
+        8.0
+      ],
+      "role": "group",
+      "scale": 1.0,
+      "shadows": [
+        {
+          "blur": 6.0,
+          "color": "#ff4f0099",
+          "inset": false,
+          "spread": 0.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ]
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ecebe6ff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#1/#1",
+      "radius": 0.0,
+      "rect": [
+        778.0,
+        631.25,
+        246.56,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "NBA · BOS 101 – 103 NYK",
+      "textSize": [
+        158.49,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.4,
+        "weight": 700.0
+      }
+    },
+    {
+      "backdropBlur": 0.0,
+      "blur": 0.0,
+      "color": "#ff6a2bff",
+      "fill": "#00000000",
+      "focusVisible": false,
+      "focusable": false,
+      "focused": false,
+      "inert": false,
+      "layerOpacity": 1.0,
+      "loopPhase": null,
+      "moving": true,
+      "opacity": 1.0,
+      "path": "body/prediction-pane/prediction-pane-scroll/#0/leg-0/#1/#2",
+      "radius": 0.0,
+      "rect": [
+        1032.56,
+        631.25,
+        45.44,
+        13.13
+      ],
+      "role": "text",
+      "scale": 1.0,
+      "text": "Q4 2:31",
+      "textSize": [
+        45.44,
+        13.13
+      ],
+      "textStyle": {
+        "family": ".SF NS Mono",
+        "italic": false,
+        "lineHeight": 13.13,
+        "size": 10.5,
+        "tracking": 0.0,
+        "weight": 400.0
+      }
+    }
+  ],
+  "pointer": {
+    "at": [
+      560.0,
+      290.75
+    ],
+    "cursor": "default"
+  },
+  "reduced_motion": false,
+  "scale": 2.0,
+  "t": 1.0,
+  "time_scale": 1.0,
+  "title": "Sportsline",
+  "viewport": [
+    1120.0,
+    860.0
+  ],
+  "warnings": []
+}

@@ -8,6 +8,7 @@ import { z } from 'zod'
 import {
   acceptQuote,
   dropQuote,
+  kalshiGuarded,
   kalshiLinks,
   previewCashOut,
   readCashOut,
@@ -16,8 +17,6 @@ import {
 } from './cashOutRun'
 import type { CashOutPreview, CashOutView, KalshiLinks } from './cashOutRun'
 import { getCloudflareEnv } from '@/lib/db'
-import { reportError } from '@/lib/ops/errors'
-import { UserError } from '@/lib/userError'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 
 export type { CashOutPreview, CashOutView, KalshiLinks }
@@ -27,18 +26,8 @@ const cashOutId = z.string().uuid()
 const count = z.number().positive().max(1_000_000)
 
 /** Kalshi's own trouble, in the Viewer's words; ours stay as they are. */
-async function guarded<T>(
-  step: string,
-  viewerId: string,
-  run: () => Promise<T>,
-) {
-  try {
-    return await run()
-  } catch (error) {
-    if (error instanceof UserError) throw error
-    await reportError(getCloudflareEnv(), 'cash-out', error, { step, viewerId })
-    throw new UserError('Kalshi didn’t answer. Nothing was sold; try again.')
-  }
+function guarded<T>(step: string, viewerId: string, run: () => Promise<T>) {
+  return kalshiGuarded(getCloudflareEnv(), step, viewerId, run)
 }
 
 export const getKalshiLinks = createServerFn({ method: 'GET' })

@@ -1,0 +1,129 @@
+{
+  "title": "prediction-record.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/PredictionRecord",
+  "$defs": {
+    "PredictionRecord": {
+      "type": "object",
+      "properties": {
+        "linked": {
+          "type": "boolean"
+        },
+        "record": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordEntry"
+          }
+        }
+      },
+      "required": [
+        "linked",
+        "record"
+      ]
+    },
+    "RecordEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "single",
+            "combo"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "cost": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "settled",
+            "closed"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "won",
+                "lost",
+                "void"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pnl": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "madeAt": {
+          "type": "string"
+        },
+        "settledAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entryChance": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "legs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "series": {
+                "type": "string"
+              },
+              "playerProp": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "won",
+                  "lost",
+                  "pending"
+                ]
+              }
+            },
+            "required": [
+              "series",
+              "playerProp",
+              "status"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "cost",
+        "status",
+        "result",
+        "pnl",
+        "madeAt",
+        "settledAt",
+        "legs"
+      ]
+    }
+  }
+}

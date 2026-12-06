@@ -1,0 +1,17 @@
+{
+  "title": "cash-out-quote.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/CashOutQuoteInput",
+  "$defs": {
+    "CashOutQuoteInput": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1969 @@
+{
+  "title": "player.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/PlayerScreen",
+  "$defs": {
+    "PlayerScreen": {
+      "type": "object",
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/PlayerProfile"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TimelineItem"
+          }
+        },
+        "nextBefore": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "predictions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Prediction"
+          }
+        },
+        "fantasy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlayerFantasyEntry"
+          }
+        }
+      },
+      "required": [
+        "player",
+        "items",
+        "nextBefore",
+        "predictions",
+        "fantasy"
+      ]
+    },
+    "PlayerProfile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "position": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headshotUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "abbreviation": {
+                  "type": "string"
+                },
+                "logoUrl": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "colors": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "primary": {
+                          "type": "string"
+                        },
+                        "secondary": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "primary",
+                        "secondary"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rank": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "conference": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "sec",
+                        "big10",
+                        "big12",
+                        "acc"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "abbreviation",
+                "logoUrl",
+                "name"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "league",
+        "position",
+        "headshotUrl",
+        "team"
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    },
+    "TimelineItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "gameId": {
+          "type": "string"
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "sportsDay": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "play",
+            "milestone",
+            "overturn"
+          ]
+        },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Side"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "occurredAt": {
+          "type": "string"
+        },
+        "segmentLabel": {
+          "type": "string"
+        },
+        "score": {
+          "$ref": "#/$defs/Score"
+        },
+        "awayTeam": {
+          "$ref": "#/$defs/TeamRef"
+        },
+        "homeTeam": {
+          "$ref": "#/$defs/TeamRef"
+        },
+        "description": {
+          "type": "string"
+        },
+        "playType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "significance": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "scoring",
+                "notable",
+                "routine"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "milestone": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "start",
+                "segment_end",
+                "final",
+                "delay",
+                "postponed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "overturned"
+          ]
+        },
+        "revisedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "overturnOf": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "role"
+            ]
+          }
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayDetail"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headline": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reactions": {
+          "$ref": "#/$defs/ItemReactions"
+        }
+      },
+      "required": [
+        "id",
+        "gameId",
+        "league",
+        "sportsDay",
+        "kind",
+        "side",
+        "sequence",
+        "occurredAt",
+        "segmentLabel",
+        "score",
+        "awayTeam",
+        "homeTeam",
+        "description",
+        "playType",
+        "significance",
+        "milestone",
+        "status",
+        "revisedAt",
+        "overturnOf",
+        "players",
+        "detail",
+        "headline",
+        "summary"
+      ]
+    },
+    "Side": {
+      "type": "string",
+      "enum": [
+        "away",
+        "home"
+      ]
+    },
+    "Score": {
+      "type": "object",
+      "properties": {
+        "away": {
+          "type": "integer"
+        },
+        "home": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "away",
+        "home"
+      ]
+    },
+    "TeamRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "abbreviation": {
+          "type": "string"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "primary": {
+                  "type": "string"
+                },
+                "secondary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "primary",
+                "secondary"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conference": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "sec",
+                "big10",
+                "big12",
+                "acc"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "abbreviation",
+        "logoUrl"
+      ]
+    },
+    "PlayDetail": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MlbPlayDetail"
+        },
+        {
+          "$ref": "#/$defs/NbaPlayDetail"
+        },
+        {
+          "$ref": "#/$defs/CbbPlayDetail"
+        },
+        {
+          "$ref": "#/$defs/NflPlayDetail"
+        },
+        {
+          "$ref": "#/$defs/CfbPlayDetail"
+        },
+        {
+          "$ref": "#/$defs/NhlPlayDetail"
+        }
+      ]
+    },
+    "MlbPlayDetail": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "mlb"
+        },
+        "event": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rbi": {
+          "type": "integer"
+        },
+        "outs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "batSide": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pitchHand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "menOnBase": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewed": {
+          "type": "boolean"
+        },
+        "basesBefore": {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "second": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "third": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "first",
+            "second",
+            "third"
+          ]
+        },
+        "basesAfter": {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "second": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "third": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "first",
+            "second",
+            "third"
+          ]
+        },
+        "pitches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "typeCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mph": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "call": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isStrike": {
+                "type": "boolean"
+              },
+              "isBall": {
+                "type": "boolean"
+              },
+              "isInPlay": {
+                "type": "boolean"
+              },
+              "px": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pz": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "zone": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "zoneTop": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "zoneBottom": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "balls": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "strikes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "type",
+              "typeCode",
+              "mph",
+              "call",
+              "isStrike",
+              "isBall",
+              "isInPlay",
+              "px",
+              "pz",
+              "zone",
+              "zoneTop",
+              "zoneBottom",
+              "balls",
+              "strikes"
+            ]
+          }
+        },
+        "hit": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "exitVelocity": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "launchAngle": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "distance": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "trajectory": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "exitVelocity",
+                "launchAngle",
+                "distance",
+                "trajectory"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "credit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "credit"
+            ]
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "NbaPlayDetail": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "nba"
+        },
+        "type": {
+          "type": "string"
+        },
+        "points": {
+          "type": "integer"
+        },
+        "shot": {
+          "type": "boolean"
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "credit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "credit"
+            ]
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "CbbPlayDetail": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "cbb"
+        },
+        "type": {
+          "type": "string"
+        },
+        "points": {
+          "type": "integer"
+        },
+        "shot": {
+          "type": "boolean"
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "credit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "credit"
+            ]
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "NflPlayDetail": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "nfl"
+        },
+        "type": {
+          "type": "string"
+        },
+        "yards": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "down": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "distance": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "isPenalty": {
+          "type": "boolean"
+        },
+        "isTurnover": {
+          "type": "boolean"
+        },
+        "drive": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "result": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "number",
+                "description",
+                "result"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "credit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "credit"
+            ]
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "CfbPlayDetail": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "cfb"
+        },
+        "type": {
+          "type": "string"
+        },
+        "yards": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "down": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "distance": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "isPenalty": {
+          "type": "boolean"
+        },
+        "isTurnover": {
+          "type": "boolean"
+        },
+        "drive": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "result": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "number",
+                "description",
+                "result"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "credit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "credit"
+            ]
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "NhlPlayDetail": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "nhl"
+        },
+        "shotType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strength": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "penalty": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "infraction": {
+                  "type": "string"
+                },
+                "minutes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "infraction",
+                "minutes"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shotsOnGoal": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "away": {
+                  "type": "integer"
+                },
+                "home": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "away",
+                "home"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "credit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "credit"
+            ]
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "ItemReactions": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "emoji": {
+                "$ref": "#/$defs/Reaction"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "emoji",
+              "count"
+            ]
+          }
+        },
+        "mine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reaction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "counts",
+        "mine"
+      ]
+    },
+    "Reaction": {
+      "type": "string",
+      "enum": [
+        "🔥",
+        "😱",
+        "😭",
+        "💀",
+        "🐐",
+        "👏"
+      ]
+    },
+    "Prediction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "single",
+            "combo"
+          ]
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "contracts": {
+          "type": "number"
+        },
+        "cost": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "settled",
+            "closed"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "won",
+                "lost",
+                "void"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "payout": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "pnl": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "openedAt": {
+          "type": "string"
+        },
+        "settledAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chance": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "entryChance": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "chance": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "at",
+              "chance"
+            ]
+          }
+        },
+        "legs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Leg"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "side",
+        "title",
+        "contracts",
+        "cost",
+        "status",
+        "result",
+        "payout",
+        "pnl",
+        "openedAt",
+        "settledAt",
+        "chance",
+        "entryChance",
+        "value",
+        "history",
+        "legs"
+      ]
+    },
+    "Leg": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no"
+          ]
+        },
+        "chance": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "won",
+            "lost"
+          ]
+        },
+        "game": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GameSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "playerName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Progress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eventTicker": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "side",
+        "chance",
+        "status",
+        "game",
+        "playerId",
+        "playerName",
+        "teamId",
+        "progress"
+      ]
+    },
+    "GameSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "sportsDay": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "startsAt": {
+          "type": "string"
+        },
+        "awayTeam": {
+          "$ref": "#/$defs/NamedTeamRef"
+        },
+        "homeTeam": {
+          "$ref": "#/$defs/NamedTeamRef"
+        },
+        "score": {
+          "$ref": "#/$defs/Score"
+        },
+        "situation": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "segmentLabel": {
+                  "type": "string"
+                },
+                "detail": {
+                  "$ref": "#/$defs/SituationDetail"
+                }
+              },
+              "required": [
+                "segmentLabel",
+                "detail"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "league",
+        "sportsDay",
+        "status",
+        "startsAt",
+        "awayTeam",
+        "homeTeam",
+        "score",
+        "situation"
+      ]
+    },
+    "NamedTeamRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "abbreviation": {
+          "type": "string"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "primary": {
+                  "type": "string"
+                },
+                "secondary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "primary",
+                "secondary"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conference": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "sec",
+                "big10",
+                "big12",
+                "acc"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "abbreviation",
+        "logoUrl",
+        "name"
+      ]
+    },
+    "SituationDetail": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MlbSituation"
+        },
+        {
+          "$ref": "#/$defs/NbaSituation"
+        },
+        {
+          "$ref": "#/$defs/CbbSituation"
+        },
+        {
+          "$ref": "#/$defs/NflSituation"
+        },
+        {
+          "$ref": "#/$defs/CfbSituation"
+        },
+        {
+          "$ref": "#/$defs/NhlSituation"
+        }
+      ]
+    },
+    "MlbSituation": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "mlb"
+        },
+        "outs": {
+          "type": "integer"
+        },
+        "balls": {
+          "type": "integer"
+        },
+        "strikes": {
+          "type": "integer"
+        },
+        "onFirst": {
+          "type": "boolean"
+        },
+        "onSecond": {
+          "type": "boolean"
+        },
+        "onThird": {
+          "type": "boolean"
+        },
+        "batter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pitcher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "NbaSituation": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "nba"
+        },
+        "onCourt": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "CbbSituation": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "cbb"
+        },
+        "onCourt": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "NflSituation": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "nfl"
+        },
+        "downDistance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "possession": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "CfbSituation": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "cfb"
+        },
+        "downDistance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "possession": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "NhlSituation": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "string",
+          "const": "nhl"
+        },
+        "strength": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "intermission": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "league"
+      ]
+    },
+    "Progress": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "number"
+        },
+        "target": {
+          "type": "number"
+        },
+        "label": {
+          "type": "string"
+        },
+        "margin": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current",
+        "target",
+        "label"
+      ]
+    },
+    "PlayerFantasyEntry": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "sport": {
+              "$ref": "#/$defs/FantasySport"
+            },
+            "provider": {
+              "type": "string",
+              "enum": [
+                "espn",
+                "sleeper"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "teamName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "sport",
+            "provider",
+            "name",
+            "teamName"
+          ]
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "opponent"
+          ]
+        },
+        "team": {
+          "type": "string"
+        },
+        "player": {
+          "$ref": "#/$defs/LineupPlayer"
+        }
+      },
+      "required": [
+        "league",
+        "side",
+        "team",
+        "player"
+      ]
+    },
+    "FantasySport": {
+      "type": "string",
+      "enum": [
+        "football",
+        "basketball",
+        "baseball"
+      ]
+    },
+    "LineupPlayer": {
+      "type": "object",
+      "properties": {
+        "espnId": {
+          "type": "integer"
+        },
+        "sourcePlayerId": {
+          "type": "string"
+        },
+        "headshot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "slotId": {
+          "type": "integer"
+        },
+        "positionId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "starter": {
+          "type": "boolean"
+        },
+        "points": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "projected": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "proTeamId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "injury": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owned": {
+          "type": "number"
+        },
+        "breakdown": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "statId": {
+                "type": "integer"
+              },
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              },
+              "points": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "statId",
+              "value",
+              "points"
+            ]
+          }
+        },
+        "dayLine": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dayStats": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamLogo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamAbbrev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "espnId",
+        "name",
+        "slot",
+        "slotId",
+        "positionId",
+        "starter",
+        "points",
+        "projected",
+        "proTeamId",
+        "injury",
+        "breakdown"
+      ]
+    }
+  }
+}

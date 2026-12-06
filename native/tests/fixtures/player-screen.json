@@ -1,0 +1,152 @@
+{
+  "player": {
+    "id": "pl_tatum",
+    "name": "Jayson Tatum",
+    "league": "nba",
+    "position": "SF",
+    "headshotUrl": null,
+    "team": {
+      "id": "tm_bos_nba",
+      "abbreviation": "BOS",
+      "logoUrl": null,
+      "name": "Boston Celtics",
+      "colors": {
+        "primary": "#007a33",
+        "secondary": "#ffffff"
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "pl_fixture_2",
+      "gameId": "gm_bos_nyk",
+      "league": "nba",
+      "sportsDay": "2026-12-05",
+      "kind": "play",
+      "side": "away",
+      "sequence": 19,
+      "occurredAt": "2026-12-06T00:44:00.000Z",
+      "segmentLabel": "Q4 2:31",
+      "score": {
+        "away": 101,
+        "home": 103
+      },
+      "awayTeam": {
+        "id": "tm_bos_nba",
+        "abbreviation": "BOS",
+        "logoUrl": null,
+        "colors": {
+          "primary": "#007a33",
+          "secondary": "#ffffff"
+        }
+      },
+      "homeTeam": {
+        "id": "tm_nyk",
+        "abbreviation": "NYK",
+        "logoUrl": null,
+        "colors": {
+          "primary": "#f58426",
+          "secondary": "#ffffff"
+        }
+      },
+      "description": "Jayson Tatum 24' three point jumper (32 PTS), assist White.",
+      "playType": "three-pointer",
+      "significance": "scoring",
+      "status": "active",
+      "players": [
+        {
+          "id": "pl_tatum",
+          "name": "Jayson Tatum",
+          "role": "shooter"
+        }
+      ],
+      "detail": {
+        "league": "nba",
+        "type": "three-pointer",
+        "points": 3,
+        "shot": true,
+        "x": -120,
+        "y": 45
+      },
+      "revisedAt": null,
+      "overturnOf": null,
+      "milestone": null,
+      "headline": "THREE",
+      "summary": null
+    }
+  ],
+  "nextBefore": "2026-12-06T00:44:00.000Z",
+  "predictions": [
+    {
+      "id": "pr_1",
+      "kind": "single",
+      "side": "yes",
+      "title": "Tatum 30+ points",
+      "contracts": 40,
+      "cost": 21.2,
+      "status": "open",
+      "result": null,
+      "payout": null,
+      "pnl": null,
+      "openedAt": "2026-12-05T22:00:00.000Z",
+      "settledAt": null,
+      "chance": 0.71,
+      "entryChance": 0.53,
+      "value": 28.4,
+      "history": [
+        {
+          "at": "2026-12-05T22:00:00.000Z",
+          "chance": 0.53
+        },
+        {
+          "at": "2026-12-06T00:40:00.000Z",
+          "chance": 0.71
+        }
+      ],
+      "legs": [
+        {
+          "title": "Tatum 30+ points",
+          "side": "yes",
+          "chance": 0.71,
+          "status": "pending",
+          "game": null,
+          "playerId": "pl_tatum",
+          "playerName": "Jayson Tatum",
+          "teamId": null,
+          "progress": {
+            "current": 32,
+            "target": 30,
+            "label": "PTS"
+          }
+        }
+      ]
+    }
+  ],
+  "fantasy": [
+    {
+      "league": {
+        "id": "fl_1",
+        "sport": "basketball",
+        "provider": "espn",
+        "name": "Hoops",
+        "teamName": "Tatum Tots"
+      },
+      "side": "mine",
+      "team": "Tatum Tots",
+      "player": {
+        "espnId": 4065648,
+        "name": "Jayson Tatum",
+        "slot": "SF",
+        "slotId": 3,
+        "positionId": 3,
+        "starter": true,
+        "points": 41.5,
+        "projected": 44.0,
+        "proTeamId": 2,
+        "injury": null,
+        "breakdown": [],
+        "teamAbbrev": "BOS"
+      }
+    }
+  ]
+}

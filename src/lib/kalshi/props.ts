@@ -5,19 +5,12 @@
  * the box score (or the score itself, for totals) says where it's at. Pure.
  */
 
+import type { z } from 'zod'
+import type { progressSchema } from '@/lib/api/schemas'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { GameBox, League, Side } from '@/lib/model/types'
 
-export interface Progress {
-  /** A count, or for a spread the team's lead (negative when behind). */
-  current: number
-  /** The value that wins: "300" for 300+, "3" for over 2.5 points. */
-  target: number
-  /** What's counted: "rec yds", "pts". */
-  label: string
-  /** A spread's margin rather than a count. */
-  margin?: boolean
-}
+export type Progress = z.output<typeof progressSchema>
 
 /** A spread's lead in words: "Up 4", "Down 3", "Tied". */
 export function marginText(lead: number): string {

@@ -12,6 +12,8 @@ import { importSigningKey } from './keys'
 import { isReadOnly } from './scopes'
 import { refreshPrices, syncAccount } from './sync'
 import { seal } from './vault'
+import { readKalshiConnection } from './read'
+import type { KalshiConnection } from './read'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
 import { kalshiAccounts, predictions } from '@/lib/db/schema'
@@ -19,36 +21,13 @@ import { reportError } from '@/lib/ops/errors'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
-export type ChangeDisplay = 'dollars' | 'percent'
+export type { ChangeDisplay, KalshiConnection } from './read'
 
-export interface KalshiConnection {
-  keyId: string
-  status: 'ok' | 'error'
-  lastError: string | null
-  syncedAt: string | null
-  /** How Prediction cards show profit or loss. */
-  changeDisplay: ChangeDisplay
-}
-
+// The read lives in ./read, shared with /api/v1 (docs/adr/0013).
 export const getKalshiConnection = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
-  .handler(
-    async ({ context: { db, viewerId } }): Promise<KalshiConnection | null> => {
-      const row = await db
-        .select()
-        .from(kalshiAccounts)
-        .where(eq(kalshiAccounts.viewerId, viewerId))
-        .get()
-      return row
-        ? {
-            keyId: row.keyId,
-            status: row.status,
-            lastError: row.lastError,
-            syncedAt: row.syncedAt,
-            changeDisplay: row.changeDisplay,
-          }
-        : null
-    },
+  .handler(({ context: { db, viewer } }): Promise<KalshiConnection | null> =>
+    readKalshiConnection({ db, viewer }),
   )
 
 /**

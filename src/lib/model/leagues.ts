@@ -5,25 +5,34 @@
  */
 
 import { LEAGUES } from './types'
+import type { z } from 'zod'
+import type { leagueSettingsSchema } from '@/lib/api/schemas'
 import type { League } from './types'
 
 /**
  * College football's major conferences: a Game records each team's, to
  * show beside it. Not a Scope or a Follow (college is opt-in by Game).
  */
-const CONFERENCES = ['sec', 'big10', 'big12', 'acc'] as const
+export const CONFERENCES = ['sec', 'big10', 'big12', 'acc'] as const
 export type Conference = (typeof CONFERENCES)[number]
 
 /** Anything with a place on the League row: the Leagues. */
 export type RowItem = League
 
+/** Each League's short name, as the League row and its logos label it. */
+export const LEAGUE_LABELS: Record<League, string> = {
+  mlb: 'MLB',
+  nba: 'NBA',
+  nfl: 'NFL',
+  cfb: 'CFB',
+  cbb: 'CBB',
+  nhl: 'NHL',
+}
+
 /** The default row: every League, in the app's order. */
 export const ROW_ITEMS: ReadonlyArray<RowItem> = [...LEAGUES]
 
-export interface LeagueSettings {
-  order: Array<RowItem>
-  hidden: Array<RowItem>
-}
+export type LeagueSettings = z.output<typeof leagueSettingsSchema>
 
 export const DEFAULT_LEAGUE_SETTINGS: LeagueSettings = {
   order: [...ROW_ITEMS],

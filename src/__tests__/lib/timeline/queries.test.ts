@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FollowEntry, ViewerState } from '@/lib/viewer/server'
 import { DEFAULT_LEAGUE_SETTINGS } from '@/lib/model/leagues'
-import { openingFollowParam } from '@/lib/timeline/queries'
+import { openingSource, timelineSourceKey } from '@/lib/timeline/queries'
 
 vi.mock('@/lib/timeline/server', () => ({
   getTimeline: vi.fn(),
@@ -28,25 +28,35 @@ function state(
   }
 }
 
-describe('openingFollowParam', () => {
+const scopeOf = (source: ReturnType<typeof openingSource>) =>
+  source && 'scope' in source ? source.scope : null
+
+describe('openingSource', () => {
   it('opens on Following for a Viewer who follows something', () => {
-    expect(openingFollowParam(state([phillies]), undefined)).toBe('team:phi')
+    const source = openingSource(state([phillies]), undefined)
+    expect(scopeOf(source)).toBe('following')
+    // Keyed by what Following's Follows depend on: the Viewer's Follows.
+    expect(timelineSourceKey(source!)).toContain('phi')
   })
 
-  it('opens on All, without hidden Leagues, otherwise', () => {
-    const param = openingFollowParam(state([], ['nba']), undefined)
-    expect(param).toContain('league:mlb')
-    expect(param).not.toContain('league:nba')
-    // Following with nothing followed is All too.
-    expect(openingFollowParam(state([], ['nba']), 'following')).toBe(param)
+  it('opens on All otherwise, keyed by the visible Leagues', () => {
+    const shown = openingSource(state([], ['nba']), undefined)
+    expect(scopeOf(shown)).toBe('all')
+    const everything = openingSource(state([]), undefined)
+    expect(timelineSourceKey(shown!)).not.toBe(timelineSourceKey(everything!))
+  })
+
+  it('has nothing to read for Following with nothing followed', () => {
+    // The Timeline offers to set Following up instead of a feed.
+    expect(openingSource(state([]), 'following')).toBeNull()
   })
 
   it('takes the Scope asked for', () => {
-    expect(openingFollowParam(state([phillies]), 'nhl')).toBe('league:nhl')
+    expect(scopeOf(openingSource(state([phillies]), 'nhl'))).toBe('nhl')
   })
 
   it('leaves Scopes that load in the browser alone', () => {
-    expect(openingFollowParam(state([phillies]), 'predictions')).toBeNull()
-    expect(openingFollowParam(state([phillies]), 'fantasy')).toBeNull()
+    expect(openingSource(state([phillies]), 'predictions')).toBeNull()
+    expect(openingSource(state([phillies]), 'fantasy')).toBeNull()
   })
 })

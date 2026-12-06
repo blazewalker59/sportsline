@@ -16,9 +16,17 @@ import {
   lte,
   sql,
 } from 'drizzle-orm'
-import { SPENDING, capProblem, describeOrder, spentOn } from './proposal'
+import {
+  SPENDING,
+  capProblem,
+  describeOrder,
+  spentOn,
+  statusOf,
+} from './proposal'
+import type { z } from 'zod'
+import type { tradingSchema } from '@/lib/api/schemas'
 import type { TradeProposal } from './proposal'
-import type { Caller } from './tokens'
+import type { Caller, Device } from './tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { OrderIntent } from '@/lib/kalshi/orders'
 import { dbFromD1 } from '@/lib/db'
@@ -145,6 +153,8 @@ export async function proposeTrade(
     expiresAt: new Date(now.getTime() + PROPOSAL_TTL_MS).toISOString(),
     decidedAt: null,
     approvedDay: null,
+    deviceTokenId: null,
+    deviceName: null,
     orderId: null,
     filledCount: null,
     avgPriceDollars: null,
@@ -224,6 +234,8 @@ export async function approveTrade(
   viewerId: string,
   id: string,
   now = new Date(),
+  /** The Mac app approving it, for the record (null: the web). */
+  device: Device | null = null,
 ): Promise<TradeProposal> {
   const key = await tradeKeyRow(db, viewerId)
   if (!key) throw new UserError('Connect a Kalshi trade key first.')
@@ -232,7 +244,13 @@ export async function approveTrade(
   // works, moves to placing.
   const [claimed] = await db
     .update(tradeProposals)
-    .set({ status: 'placing', decidedAt: now.toISOString(), approvedDay: day })
+    .set({
+      status: 'placing',
+      decidedAt: now.toISOString(),
+      approvedDay: day,
+      deviceTokenId: device?.tokenId ?? null,
+      deviceName: device?.name ?? null,
+    })
     .where(
       and(
         eq(tradeProposals.id, id),
@@ -326,10 +344,18 @@ export async function closeTrade(
   status: 'rejected' | 'cancelled',
   tokenId?: string,
   now = new Date(),
+  /** The Mac app rejecting it, for the record (null: the web or the Agent). */
+  device: Device | null = null,
 ): Promise<TradeProposal | null> {
   const [row] = await db
     .update(tradeProposals)
-    .set({ status, decidedAt: now.toISOString() })
+    .set({
+      status,
+      decidedAt: now.toISOString(),
+      ...(device
+        ? { deviceTokenId: device.tokenId, deviceName: device.name }
+        : {}),
+    })
     .where(
       and(
         eq(tradeProposals.id, id),
@@ -387,4 +413,40 @@ export async function expireTrades(
         lte(tradeProposals.expiresAt, now.toISOString()),
       ),
     )
+}
+
+export type TradeView = TradeProposal
+
+export type TradingState = z.output<typeof tradingSchema>
+
+/** The Agents page's trading: the trade key, today's spend, proposals. */
+export async function readTrading(
+  db: Database,
+  viewerId: string,
+): Promise<TradingState> {
+  await expireTrades(db, viewerId)
+  const key = await tradeKeyRow(db, viewerId)
+  const now = Date.now()
+  const today = sportsDayOf(new Date())
+  const trades = (await recentTrades(db, viewerId, 30)).map((p) => ({
+    ...p,
+    status: statusOf(p, now),
+  }))
+  return {
+    key: key
+      ? {
+          keyId: key.keyId,
+          maxOrderDollars: key.maxOrderDollars,
+          maxDailyDollars: key.maxDailyDollars,
+          connectedAt: key.connectedAt,
+        }
+      : null,
+    spentToday: trades
+      .filter((t) => t.approvedDay === today && SPENDING.includes(t.status))
+      .reduce((n, t) => n + spentOn(t), 0),
+    trades: [
+      ...trades.filter((t) => t.status === 'pending'),
+      ...trades.filter((t) => t.status !== 'pending'),
+    ],
+  }
 }

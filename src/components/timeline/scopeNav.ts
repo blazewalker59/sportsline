@@ -10,7 +10,7 @@ import { useEffect, useMemo } from 'react'
 import { readStoredScope } from './timelineScope'
 import type { Scope } from '@/lib/model/scope'
 import type { RowItem } from '@/lib/model/leagues'
-import { parseScope, resolveScope, scopeTab } from '@/lib/model/scope'
+import { chooseScope, parseScope, scopeTab } from '@/lib/model/scope'
 import { DEFAULT_LEAGUE_SETTINGS, visibleRowItems } from '@/lib/model/leagues'
 import { notifyDeviceValue, useDeviceValue } from '@/lib/useDeviceValue'
 import { useViewer } from '@/lib/viewer/useViewer'
@@ -51,7 +51,7 @@ export function useLastLeague(
 
 /**
  * The Scope the Timeline at the current address shows, or null away from
- * the Timeline. The same rule the Timeline itself follows (resolveScope),
+ * the Timeline. The same rule the Timeline itself follows (chooseScope),
  * read from the address, this device and the Viewer's Follows, so the nav
  * and the Timeline always agree.
  */
@@ -74,7 +74,7 @@ export function useCurrentScope(): Scope | null {
     [followed],
   )
   if (!onTimeline) return null
-  return resolveScope({
+  return chooseScope({
     requested,
     stored,
     viewerFollows,

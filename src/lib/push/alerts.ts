@@ -7,8 +7,10 @@
  * FANTASY) and why it matters to the Viewer; the body carries the play.
  */
 
+import type { z } from 'zod'
+import type { alertLevelsSchema } from '@/lib/api/entitySchemas'
 import type { TimelineItem } from '@/lib/model/timeline'
-import { notableLead, scoringHeadline } from '@/lib/timeline/chat'
+import { itemHeadline } from '@/lib/timeline/chat'
 import { segmentDescription } from '@/lib/timeline/format'
 import {
   BASKETBALL_MILESTONE_CREDIT,
@@ -21,15 +23,11 @@ const STALE_MS = 15 * 60_000
 
 type AlertSource = 'following' | 'prediction' | 'fantasy'
 
-/** How much each source sends (CONTEXT.md, "Alert level"). */
-export interface AlertLevels {
-  /** Scores, Overturns and Finals; Finals only; or nothing. */
-  following: 'scores' | 'finals' | 'off'
-  /** Key moments (odds swings, Legs, results); plus every score; or nothing. */
-  predictions: 'key' | 'scores' | 'off'
-  /** Key events for both sides' Starters; the Viewer's own only; or nothing. */
-  fantasy: 'key' | 'mine' | 'off'
-}
+/**
+ * How much each source sends (CONTEXT.md, "Alert level"). Its shape is in
+ * the /api/v1 contract (src/lib/api/entitySchemas.ts).
+ */
+export type AlertLevels = z.output<typeof alertLevelsSchema>
 
 export const DEFAULT_LEVELS: AlertLevels = {
   following: 'scores',
@@ -219,9 +217,7 @@ function scoreLine(item: TimelineItem): string {
 
 /** What happened, briefly: "Touchdown", "Home run", "38 yards". */
 function headline(item: TimelineItem): string {
-  if (item.kind === 'overturn' || item.significance === 'scoring')
-    return scoringHeadline(item)
-  return notableLead(item) ?? 'Big play'
+  return itemHeadline(item) ?? 'Big play'
 }
 
 function playText(item: TimelineItem): string {
