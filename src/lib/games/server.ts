@@ -4,10 +4,10 @@
  */
 
 import { createServerFn } from '@tanstack/react-start'
-import { aliasedTable, and, asc, eq, lte } from 'drizzle-orm'
+import { and, eq, lte } from 'drizzle-orm'
 import { z } from 'zod'
-import type { Database } from '@/lib/db'
-import type { ItemRow } from '@/lib/live/rows'
+import { ID, asItem, gameDetailInput, loadGame, readGameDetail } from './read'
+import type { GameDetail } from './read'
 import type { StatPlay } from '@/lib/leagues/mlb/stats'
 import type {
   GameSummary,
@@ -15,20 +15,13 @@ import type {
   TimelineItem,
   TimelinePlayer,
 } from '@/lib/model/timeline'
-import type { GameBox } from '@/lib/model/types'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { playerCards } from '@/lib/players/cards'
-import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 import { formatLine, mlbLinesAsOf } from '@/lib/leagues/mlb/stats'
-import { games, teams, timelineItems } from '@/lib/db/schema'
+import { timelineItems } from '@/lib/db/schema'
 import { getCloudflareEnv, getDb } from '@/lib/db'
 
-export interface GameDetail {
-  game: GameSummary
-  box: GameBox | null
-  /** Every Play and Game Milestone, in Game order. */
-  items: Array<TimelineItem>
-}
+export type { GameDetail } from './read'
 
 export interface PlayDetail {
   item: TimelineItem
@@ -43,60 +36,15 @@ export interface PlayDetail {
   }>
 }
 
-async function loadGame(db: Database, gameId: string) {
-  const away = aliasedTable(teams, 'away')
-  const home = aliasedTable(teams, 'home')
-  const row = await db
-    .select({ game: games, away, home })
-    .from(games)
-    .innerJoin(away, eq(away.id, games.awayTeamId))
-    .innerJoin(home, eq(home.id, games.homeTeamId))
-    .where(eq(games.id, gameId))
-    .get()
-  if (!row) return null
-  return {
-    summary: toGameSummary(row.game, row.away, row.home),
-    box: row.game.box ?? null,
-  }
-}
-
-function asItem(row: ItemRow, game: GameSummary): TimelineItem {
-  return toTimelineItem(row, game.awayTeam, game.homeTeam)
-}
-
-const ID = z.string().min(1).max(200)
-
+// The read itself lives in ./read, shared with /api/v1 (docs/adr/0013).
 export const getGameDetail = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
-  .validator((data: { gameId: string }) => z.object({ gameId: ID }).parse(data))
-  .handler(async ({ data }): Promise<GameDetail | null> => {
-    const db = getDb()
-    let game = await loadGame(db, data.gameId)
-    if (!game) return null
-    // A finished Game with no box score (it ended before box scores were
-    // stored, or its Source omitted it): ask its LiveGame to read it. The
-    // LiveGame throttles these (every page view asks) and skips one while
-    // its own alarm is due; only a refresh that polled is worth a reload.
-    if (!game.box && game.summary.status === 'final') {
-      const env = getCloudflareEnv()
-      const refreshed = await env.LIVE_GAME.get(
-        env.LIVE_GAME.idFromName(data.gameId),
-      )
-        .refresh()
-        .catch(() => false)
-      if (refreshed) game = (await loadGame(db, data.gameId)) ?? game
-    }
-    const rows = await db
-      .select()
-      .from(timelineItems)
-      .where(eq(timelineItems.gameId, data.gameId))
-      .orderBy(asc(timelineItems.sequence))
-    return {
-      game: game.summary,
-      box: game.box,
-      items: rows.map((r) => asItem(r, game.summary)),
-    }
-  })
+  .validator((data: z.input<typeof gameDetailInput>) =>
+    gameDetailInput.parse(data),
+  )
+  .handler(({ data, context: { db } }): Promise<GameDetail | null> =>
+    readGameDetail({ db, env: getCloudflareEnv() }, data),
+  )
 
 export const getPlayDetail = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
