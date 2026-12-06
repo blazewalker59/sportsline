@@ -3,7 +3,9 @@
  * one side at a time, chosen with a toggle; a row per Player and a column
  * per category, shooting as makes/attempts; each column's leader on the
  * team picked out; the Starters' totals under them; the bench dimmed.
- * The Player column stays put while the stats scroll sideways.
+ * The Player column stays put while the stats scroll sideways, an edge
+ * fade and a key at the right saying more columns are there (ScrollX); on
+ * a phone the column narrows and drops the avatar, so more stats fit.
  */
 
 import { useState } from 'react'
@@ -32,6 +34,7 @@ import {
   played,
 } from '@/lib/fantasy/boxScore'
 import { teamNameStyle } from '@/lib/brand/subject'
+import { ScrollX } from '@/components/signal/ScrollX'
 import { cn } from '@/lib/utils'
 
 type Side = 'mine' | 'opponent'
@@ -173,17 +176,26 @@ export function CategoryLineup({
           </div>
         )}
       </div>
-      <div className="overflow-x-auto rounded-card border border-border bg-surface">
+      <ScrollX
+        label={`${side === 'mine' || !opponent ? mine.name : opponent.name} box score`}
+        className="rounded-card border border-border bg-surface"
+      >
         <table className="w-max min-w-full border-separate border-spacing-0 text-xs tabular-nums">
           <thead>
             <tr>
-              <th className="sticky left-0 z-20 min-w-[9.5rem] border-r border-b border-border bg-surface px-2 py-1.5 text-left text-3xs font-normal text-muted uppercase">
-                {side === 'mine' || !opponent ? mine.name : opponent.name}
+              <th
+                data-sticky-col=""
+                className="sticky left-0 z-20 min-w-[6.5rem] border-r border-b border-border bg-surface px-2 py-1.5 text-left text-3xs font-normal text-muted uppercase sm:min-w-[9.5rem]"
+              >
+                <span className="block max-w-[7rem] truncate sm:max-w-[11rem]">
+                  {side === 'mine' || !opponent ? mine.name : opponent.name}
+                </span>
               </th>
               {columns.map((c) => (
                 <th
                   key={c.statId}
-                  className="min-w-[2.75rem] border-b border-border px-1 py-1.5 text-center text-3xs font-normal text-muted uppercase"
+                  scope="col"
+                  className="min-w-[2.5rem] border-b border-border px-1 py-1.5 text-center text-3xs font-normal text-muted uppercase sm:min-w-[2.75rem]"
                 >
                   {c.label}
                 </th>
@@ -211,7 +223,7 @@ export function CategoryLineup({
             {bench.map(row)}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
     </section>
   )
 }
@@ -278,11 +290,12 @@ function PlayerLabel({
     )
   }
   return (
-    <span className="flex max-w-[11rem] items-center gap-1.5">
+    <span className="flex max-w-[7rem] items-center gap-1.5 sm:max-w-[11rem]">
       <PlayerAvatar
         name={player.name}
         headshotUrl={headshotOf(sport, player)}
         size={24}
+        className="max-sm:hidden"
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1">

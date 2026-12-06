@@ -20,6 +20,7 @@ import { AppShell } from '@/components/layout/AppNav'
 import { Mark } from '@/components/signal/Logo'
 import { Landing } from '@/components/landing/LazyLanding'
 import { WhoHasPopup } from '@/components/fantasy/LazyWhoHas'
+import { KeyboardProvider } from '@/components/keys/Keyboard'
 import { useViewer } from '@/lib/viewer/useViewer'
 import { ensureViewer } from '@/lib/viewer/queries'
 import { sendClientError, useClientErrors } from '@/lib/ops/useClientErrors'
@@ -112,10 +113,12 @@ function Gate() {
   if (!viewer.data?.viewer) return <Landing />
   return (
     <PlayerSheetProvider>
-      <AppShell>
-        <Outlet />
-      </AppShell>
-      <WhoHasPopup />
+      <KeyboardProvider>
+        <AppShell>
+          <Outlet />
+        </AppShell>
+        <WhoHasPopup />
+      </KeyboardProvider>
     </PlayerSheetProvider>
   )
 }
