@@ -72,6 +72,14 @@ fi
 if [ "$import" = 1 ]; then
   kc="$HOME/Library/Keychains/login.keychain-db"
   # Only codesign may use the key without asking.
-  security import "$p12" -k "$kc" -f pkcs12 -P "$(cat "$out/signing.p12.password")" -T /usr/bin/codesign
+  if security find-identity -p codesigning "$kc" | grep -q "\"$name\""; then
+    echo "\"$name\" is already in the login keychain"
+  else
+    security import "$p12" -k "$kc" -f pkcs12 -P "$(cat "$out/signing.p12.password")" -T /usr/bin/codesign
+  fi
+  # Without this, macOS asks "codesign wants to sign using key…" at every build (the -T list
+  # alone isn't enough on current macOS). It asks for your login password once, here.
+  echo "allowing codesign to use the key without asking (enter your login password):"
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -l "$name" "$kc" >/dev/null
   echo "imported \"$name\" into the login keychain; bundle.sh now signs with it"
 fi

@@ -77,20 +77,42 @@ with open(path, "wb") as f:
 EOF
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
-keychain_args=""
-[ -n "${SIGN_KEYCHAIN:-}" ] && keychain_args="--keychain $SIGN_KEYCHAIN"
-identity="${SIGN_IDENTITY:-}"
-if [ -z "$identity" ]; then
-  # shellcheck disable=SC2086
-  if security find-identity -p codesigning ${SIGN_KEYCHAIN:-} 2>/dev/null | grep -q "\"$local_identity\""; then
-    identity="$local_identity"
+# The signing identity, resolved to its certificate's SHA-1 and signed with by hash: a
+# self-signed identity is "untrusted" (`find-identity -v` hides it, and codesign may not find
+# it by name), yet it signs fine. Looked up in SIGN_KEYCHAIN if set (CI's temporary keychain),
+# else the keychain search list (the login keychain, after make-signing-cert.sh --import).
+identity_hash() { # name → SHA-1, or nothing
+  case "$1" in
+    *[!0-9A-Fa-f]*|'') ;;
+    *) [ ${#1} = 40 ] && { echo "$1"; return; } ;;
+  esac
+  if [ -n "${SIGN_KEYCHAIN:-}" ]; then
+    security find-identity -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null
   else
+    security find-identity -p codesigning 2>/dev/null
+  fi | awk -v name="\"$1\"" 'index($0, name) && $2 ~ /^[0-9A-F]{40}$/ { print $2; exit }'
+}
+if [ "${SIGN_IDENTITY:-}" = "-" ]; then
+  identity="-"
+elif [ -n "${SIGN_IDENTITY:-}" ]; then
+  identity="$(identity_hash "$SIGN_IDENTITY")"
+  if [ -z "$identity" ]; then
+    echo "bundle.sh: no code-signing identity \"$SIGN_IDENTITY\" in ${SIGN_KEYCHAIN:-the keychain search list}" >&2
+    exit 1
+  fi
+else
+  identity="$(identity_hash "$local_identity")"
+  if [ -z "$identity" ]; then
     identity="-"
     echo "bundle.sh: signing ad hoc (no \"$local_identity\" identity; see scripts/make-signing-cert.sh)"
   fi
 fi
-# shellcheck disable=SC2086
-codesign --force $keychain_args --sign "$identity" --identifier "$bundle_id" "$app"
+[ "$identity" = "-" ] || echo "bundle.sh: signing with ${SIGN_IDENTITY:-$local_identity} ($identity)"
+if [ -n "${SIGN_KEYCHAIN:-}" ] && [ "$identity" != "-" ]; then
+  codesign --force --keychain "$SIGN_KEYCHAIN" --sign "$identity" --identifier "$bundle_id" "$app"
+else
+  codesign --force --sign "$identity" --identifier "$bundle_id" "$app"
+fi
 codesign --verify --strict "$app"
 echo "built $app ($version, build $build, $UPDATE_CHANNEL channel)"
 codesign -d -r- "$app" 2>&1 | sed -n 's/^.*designated => /signed: /p'
