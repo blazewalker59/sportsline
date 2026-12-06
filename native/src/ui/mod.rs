@@ -12,6 +12,15 @@ mod predictions;
 mod sign_in;
 pub mod theme;
 mod timeline;
+// The entity pane (Play, Player, Team, Game visuals).
+mod boxscore;
+mod charts;
+mod entity;
+mod field;
+mod game;
+mod play;
+mod player;
+mod team;
 
 use rune::{Cx, El, ScrollSpec, Spring, Transition, col, row, text};
 
@@ -53,7 +62,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         return col().key("root").w_full().h_full().fill(ui.k.bg).child(drag_band(ui)).child(sign_in::view(s, ui));
     }
     let (list, pane) = match s.tab {
-        Tab::Timeline => (timeline::list(s, ui), timeline::pane(s, ui)),
+        Tab::Timeline => (timeline::list(s, ui), entity::view(s, ui).or_else(|| timeline::pane(s, ui))),
         Tab::Predictions => (predictions::list(s, ui), predictions::pane(s, ui)),
         Tab::Fantasy => (fantasy::list(s, ui), fantasy::pane(s, ui)),
         Tab::Settings => (actions::settings(s, ui), None),
