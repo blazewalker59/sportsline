@@ -258,7 +258,7 @@ describe.skipIf(!isBun)('/native/connect', () => {
         viewerId: 'u1',
         kind: 'device',
         name: 'Studio Mac',
-        scopes: ['read'],
+        scopes: ['read', 'account'],
       })
     })
 

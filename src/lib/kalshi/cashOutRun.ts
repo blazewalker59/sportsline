@@ -44,6 +44,7 @@ import { placeOrder } from './orders'
 import type { KalshiQuote } from './cashOut'
 import type { KalshiAccount } from './client'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import type { Device } from '@/lib/agents/tokens'
 import { dbFromD1 } from '@/lib/db'
 import {
   cashOuts,
@@ -54,7 +55,7 @@ import {
 import { fillStatus, tradeAccount, tradeKeyRow } from '@/lib/agents/trading'
 import { fillsOf, findOrder } from '@/lib/agents/reconcile'
 import { reportError } from '@/lib/ops/errors'
-import { UserError } from '@/lib/userError'
+import { PriceConflict, UserError } from '@/lib/userError'
 
 type Env = Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>
 type CashOutRow = typeof cashOuts.$inferSelect
@@ -235,6 +236,29 @@ async function record(
   }
 }
 
+/**
+ * Run a cash-out step for the web or `/api/v1` alike: Kalshi's own trouble
+ * (anything but a UserError) is reported and told to the Viewer in their
+ * words, since nothing was sold.
+ */
+export async function kalshiGuarded<T>(
+  env: Pick<CloudflareEnv, 'DB'>,
+  step: string,
+  viewerId: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof UserError) throw error
+    await reportError(env as CloudflareEnv, 'cash-out', error, {
+      step,
+      viewerId,
+    })
+    throw new UserError('Kalshi didn’t answer. Nothing was sold; try again.')
+  }
+}
+
 /** Kalshi refused it (4xx): nothing happened. Anything else may have. */
 function refused(error: unknown): boolean {
   return (
@@ -252,6 +276,12 @@ export async function sellSingle(
     id: string
     count: number
     limitCents: number
+    /**
+     * Refuse, sending nothing, if a contract now sells for less than this
+     * (cents): `/api/v1`'s `minProceeds`. The web leaves it to the limit.
+     */
+    floorCents?: number
+    device?: Device | null
   },
   now = new Date(),
 ): Promise<CashOutView> {
@@ -272,13 +302,22 @@ export async function sellSingle(
     noBid: dollars(m.no_bid_dollars),
   })
   if (cents === null) throw new UserError('No one’s buying this right now.')
+  if (input.floorCents !== undefined && cents < input.floorCents) {
+    throw new PriceConflict(
+      'The price has moved. Look again before you cash out.',
+      'price_moved',
+    )
+  }
   if (
     !Number.isInteger(input.limitCents) ||
     input.limitCents < 1 ||
     input.limitCents > 99 ||
     input.limitCents < cents - MAX_ALLOWANCE_CENTS
   ) {
-    throw new UserError('The price has moved. Look again before you cash out.')
+    throw new PriceConflict(
+      'The price has moved. Look again before you cash out.',
+      'price_moved',
+    )
   }
 
   await record(db, {
@@ -304,6 +343,8 @@ export async function sellSingle(
     error: null,
     createdAt: now.toISOString(),
     sentAt: now.toISOString(),
+    deviceTokenId: input.device?.tokenId ?? null,
+    deviceName: input.device?.name ?? null,
   })
   try {
     const result = await placeOrder(
@@ -380,7 +421,12 @@ async function heldNow(
 export async function requestQuote(
   env: Env,
   viewerId: string,
-  input: { predictionId: string; id: string; count: number },
+  input: {
+    predictionId: string
+    id: string
+    count: number
+    device?: Device | null
+  },
   now = new Date(),
 ): Promise<CashOutView> {
   const db = dbFromD1(env.DB)
@@ -418,6 +464,8 @@ export async function requestQuote(
     error: null,
     createdAt: now.toISOString(),
     sentAt: null,
+    deviceTokenId: input.device?.tokenId ?? null,
+    deviceName: input.device?.name ?? null,
   })
   const body = {
     market_ticker: p.marketTicker,
@@ -528,13 +576,21 @@ export async function readCashOut(
 export async function acceptQuote(
   env: Env,
   viewerId: string,
-  input: { id: string; quoteId: string; price: number },
+  input: { id: string; quoteId: string; price: number; device?: Device | null },
   now = new Date(),
 ): Promise<CashOutView> {
   const db = dbFromD1(env.DB)
   const row = await ownCashOut(db, viewerId, input.id)
   if (row.status !== 'quoting' || !row.rfqId) {
     throw new UserError('This cash out has already been decided.')
+  }
+  // A request is closed after QUOTE_TTL_MS in any case (docs/adr/0012).
+  if (now.getTime() - Date.parse(row.createdAt) > QUOTE_TTL_MS) {
+    await dropQuote(env, viewerId, row.id, now)
+    throw new PriceConflict(
+      'Those quotes ran out. Ask for a new price.',
+      'quote_expired',
+    )
   }
   const account = await trader(env, db, viewerId)
   const held = await heldNow(account, row.marketTicker, row.side)
@@ -557,7 +613,10 @@ export async function acceptQuote(
   const q = quotes.find((x) => x.id === input.quoteId)
   const best = q ? bestQuote(row.side, [q]) : null
   if (!best || best.price < input.price - 1e-9) {
-    throw new UserError('That price was withdrawn. Wait for the next one.')
+    throw new PriceConflict(
+      'That price was withdrawn. Wait for the next one.',
+      'price_moved',
+    )
   }
   // One tap wins.
   const claimed = await update(
@@ -569,6 +628,9 @@ export async function acceptQuote(
       quotePrice: best.price,
       expectedDollars: proceeds(row.count, best.price).gross,
       sentAt: now.toISOString(),
+      ...(input.device
+        ? { deviceTokenId: input.device.tokenId, deviceName: input.device.name }
+        : {}),
     },
     now,
     ['quoting'],

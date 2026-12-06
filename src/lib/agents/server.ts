@@ -7,11 +7,11 @@
 import { createServerFn } from '@tanstack/react-start'
 import { and, desc, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
-import { approveTrade, closeTrade, expireTrades, recentTrades } from './trading'
-import { SPENDING, spentOn, statusOf } from './proposal'
-import { createToken } from './tokens'
+import { readTrading } from './trading'
+import { approveProposal, proposalIdInput, rejectProposal } from './decide'
+import { createToken, setDeviceScopes } from './tokens'
 import { CAP_LIMITS } from './caps'
-import type { TradeProposal } from './proposal'
+import type { TradingState } from './trading'
 import type { TrendPickRow, TrendStats } from '@/lib/sharp/trendRecord'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { KalshiError, apiKeys } from '@/lib/kalshi/client'
@@ -20,9 +20,7 @@ import { isTradeOnly } from '@/lib/kalshi/scopes'
 import { seal } from '@/lib/kalshi/vault'
 import { getCloudflareEnv } from '@/lib/db'
 import { apiTokens, kalshiTradeKeys, tradeProposals } from '@/lib/db/schema'
-import { sportsDayOf } from '@/lib/model/sportsDay'
 import { viewerTrendRecord } from '@/lib/sharp/trendRecord'
-import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
 /** Enough for a few Agents; more is likely tokens nobody revoked. */
@@ -122,55 +120,40 @@ export const revokeApiToken = createServerFn({ method: 'POST' })
     ])
   })
 
+/**
+ * Switch what a Mac app may do beyond reading and the Viewer's own account
+ * (docs/adr/0013, "Actions from native"): `trade` (cash out, approve
+ * Agents' trades) and `roster` (ESPN roster moves). Session only, like
+ * every server function: a device token can't reach this.
+ */
+export const setMacAppScopes = createServerFn({ method: 'POST' })
+  .middleware([viewerMiddleware])
+  .validator((data: { id: string; trade?: boolean; roster?: boolean }) =>
+    z
+      .object({
+        id: z.string().min(1).max(64),
+        trade: z.boolean().optional(),
+        roster: z.boolean().optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context: { db, viewerId } }) => {
+    const { id, ...optIn } = data
+    const scopes = await setDeviceScopes(db, viewerId, id, optIn)
+    if (!scopes) throw new UserError('No such Mac app.', 404)
+    return scopes
+  })
+
 // ─── Trading (docs/adr/0008) ────────────────────────────────────────────────
 
-export type TradeView = TradeProposal
+export type { TradeView, TradingState } from './trading'
 
-export interface TradingState {
-  key: {
-    keyId: string
-    maxOrderDollars: number
-    maxDailyDollars: number
-    connectedAt: string
-  } | null
-  spentToday: number
-  /** Pending first, then the rest, newest first. */
-  trades: Array<TradeView>
-}
-
+// The read lives in ./trading, shared with /api/v1 (docs/adr/0013).
 export const getTrading = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
-  .handler(async ({ context: { db, viewerId } }): Promise<TradingState> => {
-    await expireTrades(db, viewerId)
-    const key = await db
-      .select()
-      .from(kalshiTradeKeys)
-      .where(eq(kalshiTradeKeys.viewerId, viewerId))
-      .get()
-    const now = Date.now()
-    const today = sportsDayOf(new Date())
-    const trades = (await recentTrades(db, viewerId, 30)).map((p) => ({
-      ...p,
-      status: statusOf(p, now),
-    }))
-    return {
-      key: key
-        ? {
-            keyId: key.keyId,
-            maxOrderDollars: key.maxOrderDollars,
-            maxDailyDollars: key.maxDailyDollars,
-            connectedAt: key.connectedAt,
-          }
-        : null,
-      spentToday: trades
-        .filter((t) => t.approvedDay === today && SPENDING.includes(t.status))
-        .reduce((n, t) => n + spentOn(t), 0),
-      trades: [
-        ...trades.filter((t) => t.status === 'pending'),
-        ...trades.filter((t) => t.status !== 'pending'),
-      ],
-    }
-  })
+  .handler(({ context: { db, viewerId } }): Promise<TradingState> =>
+    readTrading(db, viewerId),
+  )
 
 const Caps = z.object({
   maxOrderDollars: z.number().min(1).max(CAP_LIMITS.maxOrderDollars),
@@ -279,27 +262,19 @@ export const disconnectTradeKey = createServerFn({ method: 'POST' })
       .where(eq(kalshiTradeKeys.viewerId, viewerId))
   })
 
-const ProposalId = z.object({ id: z.string().min(1).max(64) })
-
 /** Approve an Agent's proposal: the order is sent to Kalshi now. */
 export const approveTradeProposal = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .validator((data: { id: string }) => ProposalId.parse(data))
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    const env = getCloudflareEnv()
-    const trade = await approveTrade(env, db, viewerId, data.id)
-    // Kalshi's reply was lost: their sync looks the order up.
-    if (trade.status === 'unknown') {
-      await startViewerSync(env, viewerId).catch(() => undefined)
-    }
-    return trade
-  })
+  .validator((data: { id: string }) => proposalIdInput.parse(data))
+  .handler(({ data, context: { db, viewerId } }) =>
+    approveProposal(getCloudflareEnv(), db, viewerId, data.id),
+  )
 
 export const rejectTradeProposal = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .validator((data: { id: string }) => ProposalId.parse(data))
+  .validator((data: { id: string }) => proposalIdInput.parse(data))
   .handler(async ({ data, context: { db, viewerId } }) => {
-    await closeTrade(db, viewerId, data.id, 'rejected')
+    await rejectProposal(db, viewerId, data.id)
   })
 
 // ─── find_bet record (docs/adr/0009) ────────────────────────────────────────

@@ -3,14 +3,15 @@
 import { createServerFn } from '@tanstack/react-start'
 import { aliasedTable, and, desc, eq, lt } from 'drizzle-orm'
 import { z } from 'zod'
-import { REACTIONS, tally } from './model'
+import { tally } from './model'
+import { reactionInput, setReaction as saveReaction } from './actions'
 import type { ItemReactions, Reaction } from './model'
 import type { TimelineItem } from '@/lib/model/timeline'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { teamColors } from '@/lib/brand/teamColors'
 import { toTimelineItem } from '@/lib/live/rows'
 import { games, reactions, teams, timelineItems } from '@/lib/db/schema'
-import { UserError } from '@/lib/userError'
+import { getCloudflareEnv } from '@/lib/db'
 
 const SPORTS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
@@ -41,47 +42,10 @@ export const getReactions = createServerFn({ method: 'GET' })
 /** React to a Play (replacing your earlier Reaction), or clear it with null. */
 export const setReaction = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .validator((data: { itemId: string; emoji: string | null }) =>
-    z
-      .object({
-        itemId: z.string().min(1).max(200),
-        emoji: z.enum(REACTIONS).nullable(),
-      })
-      .parse(data),
+  .validator((data: z.input<typeof reactionInput>) => reactionInput.parse(data))
+  .handler(({ data, context: { db, viewer } }) =>
+    saveReaction({ db, env: getCloudflareEnv(), viewer }, data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    if (data.emoji === null) {
-      await db
-        .delete(reactions)
-        .where(
-          and(
-            eq(reactions.itemId, data.itemId),
-            eq(reactions.viewerId, viewerId),
-          ),
-        )
-      return
-    }
-    // Only to an item on the Timeline (the foreign key would refuse
-    // anything else, less helpfully).
-    const item = await db
-      .select({ id: timelineItems.id })
-      .from(timelineItems)
-      .where(eq(timelineItems.id, data.itemId))
-      .get()
-    if (!item) throw new UserError('No such Play', 404)
-    await db
-      .insert(reactions)
-      .values({
-        itemId: data.itemId,
-        viewerId,
-        emoji: data.emoji,
-        createdAt: new Date().toISOString(),
-      })
-      .onConflictDoUpdate({
-        target: [reactions.itemId, reactions.viewerId],
-        set: { emoji: data.emoji },
-      })
-  })
 
 const PAGE_SIZE = 50
 

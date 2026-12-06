@@ -37,7 +37,7 @@ import {
 } from './read'
 import { readWhatIf } from './whatIfRead'
 import { readHistory } from './historyRead'
-import { moveOptions, sendMove } from './rosterMoves'
+import { moveInput, moveOptions, sendMove } from './rosterMoves'
 import type {
   EspnConnection,
   FantasyLeaguePage,
@@ -793,16 +793,7 @@ export const getMoveOptions = createServerFn({ method: 'GET' })
     },
   )
 
-const MOVE = z.object({
-  leagueId: z.string().max(300),
-  moveId: z.string().uuid(),
-  kind: z.enum(['add', 'claim', 'drop']),
-  add: z
-    .object({ espnId: z.number().int(), name: z.string().min(1).max(120) })
-    .nullable(),
-  dropId: z.number().int().nullable(),
-  bid: z.number().int().min(0).max(100_000).nullable(),
-})
+const MOVE = moveInput.extend({ leagueId: z.string().max(300) })
 
 /**
  * Make a roster move the Viewer confirmed (docs/adr/0010): checked, kept,

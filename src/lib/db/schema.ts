@@ -694,6 +694,9 @@ export const fantasyMoves = sqliteTable(
     bid: integer('bid'),
     status: text('status').$type<MoveStatus>().notNull(),
     reason: text('reason'),
+    /** The Mac app (device token) that made it; null from the web. */
+    deviceTokenId: text('device_token_id'),
+    deviceName: text('device_name'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -838,9 +841,13 @@ export const apiTokens = sqliteTable(
     tokenHash: text('token_hash').notNull().unique(),
     /** The token's first characters, to tell tokens apart on screen. */
     prefix: text('prefix').notNull(),
-    /** `read` always; `trade` lets its Agent propose Kalshi orders. */
+    /**
+     * `read` always. An Agent's `trade` lets it propose Kalshi orders
+     * (docs/adr/0008). A device's `account`, `trade` and `roster` let its
+     * Mac app act over /api/v1 (docs/adr/0013, "Actions from native").
+     */
     scopes: text('scopes', { mode: 'json' })
-      .$type<Array<'read' | 'trade'>>()
+      .$type<Array<'read' | 'account' | 'trade' | 'roster'>>()
       .notNull(),
     /**
      * `agent`: made on the Agents page for an Agent (/mcp, and /api/v1).
@@ -856,6 +863,56 @@ export const apiTokens = sqliteTable(
   },
   (table) => [index('api_tokens_viewer_idx').on(table.viewerId)],
 )
+
+/**
+ * `/api/v1` POSTs by `Idempotency-Key` (docs/api-v1.md): the first answer
+ * is kept for 24 hours and replayed to a retry instead of acting again.
+ * `pending` while the first request runs; a second one meanwhile is a 409.
+ */
+export const apiIdempotency = sqliteTable(
+  'api_idempotency',
+  {
+    /** The token that sent it: keys are the client's, per token. */
+    tokenId: text('token_id').notNull(),
+    key: text('key').notNull(),
+    viewerId: text('viewer_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** `POST /api/v1/…` and a SHA-256 of the body: a reused key must match. */
+    request: text('request').notNull(),
+    bodyHash: text('body_hash').notNull(),
+    status: text('status', { enum: ['pending', 'done'] }).notNull(),
+    responseStatus: integer('response_status'),
+    responseBody: text('response_body'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tokenId, table.key] }),
+    index('api_idempotency_created_idx').on(table.createdAt),
+  ],
+)
+
+/**
+ * A single's cash-out price as `/api/v1` quoted it to a Mac app
+ * (docs/adr/0012, 0013): what selling would bring, good until `expiresAt`.
+ * The web shows the same price from previewCashOut and keeps it on the page.
+ */
+export const cashOutQuotes = sqliteTable('cash_out_quotes', {
+  id: text('id').primaryKey(),
+  viewerId: text('viewer_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  predictionId: text('prediction_id').notNull(),
+  /** The cash out's id (and client order id) once it's sold. */
+  cashOutId: text('cash_out_id').notNull(),
+  count: real('count').notNull(),
+  /** What a contract sold for when quoted, in cents. */
+  cents: integer('cents').notNull(),
+  /** The order's worst price: `cents` less the allowance. */
+  limitCents: integer('limit_cents').notNull(),
+  createdAt: text('created_at').notNull(),
+  expiresAt: text('expires_at').notNull(),
+})
 
 /**
  * A Viewer's Kalshi key for trading (docs/adr/0008), apart from the
@@ -925,6 +982,9 @@ export const tradeProposals = sqliteTable(
     avgPriceDollars: real('avg_price_dollars'),
     feesDollars: real('fees_dollars'),
     error: text('error'),
+    /** The Mac app (device token) that approved or rejected it; null from the web. */
+    deviceTokenId: text('device_token_id'),
+    deviceName: text('device_name'),
   },
   (table) => [
     index('trade_proposals_viewer_idx').on(table.viewerId, table.createdAt),
@@ -989,6 +1049,9 @@ export const cashOuts = sqliteTable(
     /** When it was sent to Kalshi (an order placed, a quote accepted). */
     sentAt: text('sent_at'),
     updatedAt: text('updated_at').notNull(),
+    /** The Mac app (device token) that made it; null from the web. */
+    deviceTokenId: text('device_token_id'),
+    deviceName: text('device_name'),
   },
   (table) => [
     index('cash_outs_viewer_idx').on(table.viewerId, table.createdAt),

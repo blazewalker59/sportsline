@@ -7,6 +7,7 @@
  */
 
 import { and, desc, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
 import { bracedSwid, leagueRosters, postMove } from './client'
 import { myTeamId } from './matchup'
 import {
@@ -21,6 +22,7 @@ import {
 import { loadSession } from './sync'
 import type { ActivityPlayer } from './activity'
 import type { FantasyMove, MoveBudget, MoveKind, MovePlayer } from './moves'
+import type { Device } from '@/lib/agents/tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
@@ -124,6 +126,19 @@ export async function moveOptions(
   return { enabled, roster, budget, moves: moves.map(moveOf) }
 }
 
+/** A move as the web's sheet and `/api/v1` send it (docs/adr/0010). */
+export const moveInput = z
+  .object({
+    moveId: z.string().uuid(),
+    kind: z.enum(['add', 'claim', 'drop']),
+    add: z
+      .object({ espnId: z.number().int(), name: z.string().min(1).max(120) })
+      .nullable(),
+    dropId: z.number().int().nullable(),
+    bid: z.number().int().min(0).max(100_000).nullable(),
+  })
+  .meta({ id: 'RosterMoveInput' })
+
 export interface MoveRequest {
   /** The page's id for the move, made when its sheet opened. */
   moveId: string
@@ -133,6 +148,8 @@ export interface MoveRequest {
   /** Who to drop: an ESPN id, named from the Viewer's roster. */
   dropId: number | null
   bid: number | null
+  /** The Mac app it came from, for the record (absent: the web). */
+  device?: Device | null
 }
 
 /**
@@ -243,6 +260,8 @@ export async function sendMove(
       bid,
       status: 'sending',
       reason: null,
+      deviceTokenId: request.device?.tokenId ?? null,
+      deviceName: request.device?.name ?? null,
       createdAt: stamp,
       updatedAt: stamp,
     })

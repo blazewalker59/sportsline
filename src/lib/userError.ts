@@ -21,6 +21,20 @@ export class UserError extends Error {
   }
 }
 
+/**
+ * A money action refused because the market moved under it: the price
+ * shown is gone or its quote ran out (docs/adr/0012). Nothing was sent.
+ * The web shows the message; `/api/v1` answers 409 with the code.
+ */
+export class PriceConflict extends UserError {
+  readonly code: 'price_moved' | 'quote_expired'
+  constructor(message: string, code: 'price_moved' | 'quote_expired') {
+    super(message, 409)
+    this.name = 'PriceConflict'
+    this.code = code
+  }
+}
+
 /** The session is missing or over: a 401, which shows the Landing. */
 export class SignInRequired extends UserError {
   constructor() {

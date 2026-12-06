@@ -25,6 +25,8 @@ const base: TradeProposal = {
   expiresAt: '2026-10-07T20:10:00.000Z',
   decidedAt: null,
   approvedDay: null,
+  deviceTokenId: null,
+  deviceName: null,
   orderId: null,
   filledCount: null,
   avgPriceDollars: null,
