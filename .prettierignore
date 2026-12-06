@@ -5,3 +5,4 @@ bun.lock
 public
 src/routeTree.gen.ts
 *.md
+native
