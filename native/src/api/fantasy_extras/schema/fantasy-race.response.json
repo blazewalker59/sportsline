@@ -1,0 +1,29 @@
+{
+  "title": "fantasy-race.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/MatchupRace",
+  "$defs": {
+    "MatchupRace": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "number"
+          },
+          "opponent": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "mine",
+          "opponent"
+        ]
+      }
+    }
+  }
+}

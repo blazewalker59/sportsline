@@ -17,5 +17,6 @@ pub mod config;
 pub mod demo;
 pub mod live;
 pub mod log;
+pub mod notify;
 pub mod timeline;
 pub mod ui;

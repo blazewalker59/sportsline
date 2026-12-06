@@ -1,0 +1,37 @@
+{
+  "title": "who-has-answer.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/WhoHasAnswer",
+  "$defs": {
+    "WhoHasAnswer": {
+      "type": "object",
+      "properties": {
+        "ownerTeamId": {
+          "type": "integer"
+        },
+        "record": {
+          "$ref": "#/$defs/WhoHasRecord"
+        }
+      },
+      "required": [
+        "ownerTeamId",
+        "record"
+      ]
+    },
+    "WhoHasRecord": {
+      "type": "object",
+      "properties": {
+        "right": {
+          "type": "integer"
+        },
+        "answered": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "right",
+        "answered"
+      ]
+    }
+  }
+}

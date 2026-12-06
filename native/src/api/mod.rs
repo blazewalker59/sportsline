@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod actions;
+pub mod fantasy_extras;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

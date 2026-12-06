@@ -1,0 +1,237 @@
+//! The extras' reducer and actions, on demo data.
+
+use super::*;
+use crate::api::actions::{Budget, MoveOptions};
+use crate::api::fantasy_extras::demo;
+use crate::config::{Config, Dev};
+
+const LEAGUE: &str = "fl_mock_1";
+
+fn state() -> State {
+    let mut s = State::demo(Config { base: "http://localhost:3000".into(), token: None, dev: Dev::default() });
+    s.go(Tab::Fantasy);
+    s
+}
+
+fn with_hoops(s: &mut State) {
+    if let Load::Ready(f) = &mut s.fantasy {
+        f.leagues.push(demo::hoops_league());
+    }
+}
+
+fn budget(s: &mut State) {
+    let mut m: MoveOptions = match s.moves.remove(LEAGUE) {
+        Some(Load::Ready(m)) => m,
+        _ => panic!("moves not loaded"),
+    };
+    m.budget = Some(Budget { left: 64.0, total: 100.0, minimum: 1.0 });
+    s.moves.insert(LEAGUE.into(), Load::Ready(m));
+}
+
+#[test]
+fn opening_a_points_matchup_reads_its_race() {
+    let mut s = state();
+    s.select_matchup(LEAGUE.into());
+    let race = s.fx.leagues[LEAGUE].race.ready().expect("race read");
+    assert!(race.len() > 3);
+    assert_eq!(race.last().map(|p| (p.mine, p.opponent)), Some((87.4, 76.0)));
+}
+
+#[test]
+fn league_tabs_read_once_and_refresh_on_demand() {
+    let mut s = state();
+    s.open_league(LEAGUE.into());
+    s.select_league_tab(LEAGUE, LeagueTab::Activity);
+    assert_eq!(s.fx.leagues[LEAGUE].tab, LeagueTab::Activity);
+    assert_eq!(s.fx.leagues[LEAGUE].activity.ready().map(|a| a.entries.len()), Some(5));
+    s.select_league_tab(LEAGUE, LeagueTab::WhatIf);
+    assert!(matches!(s.fx.leagues[LEAGUE].what_if, Load::Ready(Some(_))));
+    s.select_league_tab(LEAGUE, LeagueTab::History);
+    assert!(matches!(s.fx.leagues[LEAGUE].history, Load::Ready(Some(_))));
+    s.refresh_league_tab(LEAGUE);
+    assert!(matches!(s.fx.leagues[LEAGUE].history, Load::Ready(Some(_))), "read again");
+}
+
+#[test]
+fn sorting_toggles_direction_on_the_same_column() {
+    assert_eq!(Sort::toggle(None, 3, true), Some(Sort { col: 3, desc: true }));
+    assert_eq!(Sort::toggle(Some(Sort { col: 3, desc: true }), 3, true), Some(Sort { col: 3, desc: false }));
+    assert_eq!(Sort::toggle(Some(Sort { col: 3, desc: false }), 0, false), Some(Sort { col: 0, desc: false }));
+    let mut s = state();
+    s.sort_what_if(LEAGUE, 3);
+    assert_eq!(s.fx.leagues[LEAGUE].what_if_sort, Some(Sort { col: 3, desc: true }), "numbers sort high first");
+    s.sort_managers(LEAGUE, 0);
+    assert_eq!(s.fx.leagues[LEAGUE].managers_sort, Some(Sort { col: 0, desc: false }), "names A to Z");
+}
+
+#[test]
+fn another_matchup_opens_in_the_pane_and_esc_goes_back_first() {
+    let mut s = state();
+    s.select_matchup(LEAGUE.into());
+    s.open_other(LEAGUE, 3);
+    let other = s.fx.leagues[LEAGUE].other.as_ref().expect("open");
+    assert_eq!(other.1.ready().map(|m| m.mine.name.as_str()), Some("Waddle Waddle"));
+    assert!(s.dismiss(), "Esc");
+    assert!(s.fx.leagues[LEAGUE].other.is_none(), "back to the Viewer's Matchup");
+    assert_eq!(s.matchup_sel.as_deref(), Some(LEAGUE), "the pane stays open");
+    assert!(s.dismiss());
+    assert!(s.matchup_sel.is_none(), "then the pane closes");
+    // A Matchup that isn't this week's says so.
+    s.select_matchup(LEAGUE.into());
+    s.open_other(LEAGUE, 99);
+    assert!(matches!(s.fx.leagues[LEAGUE].other, Some((99, Load::Failed(_)))));
+}
+
+#[test]
+fn category_days_step_through_and_read_each_day_once() {
+    let mut s = state();
+    with_hoops(&mut s);
+    let id = demo::HOOPS;
+    s.select_matchup(id.into());
+    let days = vec![39, 40, 41, 42, 43, 44, 45];
+    assert_eq!(step(&days, None, true), Some(39));
+    assert_eq!(step(&days, Some(39), false), None, "before the first day: the whole Matchup");
+    assert_eq!(step(&days, Some(45), true), Some(45), "the last day stays");
+    assert_eq!(step(&days, None, false), None);
+    assert!(s.step_day(id, &days, true));
+    assert_eq!(s.fx.leagues[id].day, Some(39));
+    assert!(matches!(s.fx.leagues[id].day_load(39), Some(Load::Ready(Some(d))) if d.scoring_period == 39));
+    assert!(s.step_day(id, &days, false));
+    assert_eq!(s.fx.leagues[id].day, None);
+    assert!(!s.step_day(id, &days, false), "nothing before the whole Matchup");
+    // Opening the Matchup again starts from the whole of it.
+    s.set_day(id, Some(41));
+    s.close_pane();
+    s.select_matchup(id.into());
+    assert_eq!(s.fx.leagues[id].day, None);
+}
+
+#[test]
+fn a_claim_bids_inside_the_budget() {
+    let mut s = state();
+    s.select_matchup(LEAGUE.into());
+    budget(&mut s);
+    let add = MovePlayer { espn_id: 5000, name: "Jaxon Smith-Njigba".into() };
+    s.open_move(LEAGUE.into(), MoveDraft::Claim { add, drop: None, bid: None });
+    let bid = |s: &State| match s.move_sheet.as_ref().map(|m| &m.draft) {
+        Some(MoveDraft::Claim { bid, .. }) => *bid,
+        _ => None,
+    };
+    assert_eq!(bid(&s), Some(1), "starts at the minimum");
+    s.step_bid(10);
+    assert_eq!(bid(&s), Some(11));
+    s.set_bid(500);
+    assert_eq!(bid(&s), Some(64), "no more than what's left");
+    s.step_bid(-100);
+    assert_eq!(bid(&s), Some(1), "no less than the minimum");
+    assert_eq!(s.bid_range(LEAGUE), Some((1, 64)));
+}
+
+#[test]
+fn backspace_on_a_starter_asks_to_drop_them_from_the_roster() {
+    let mut s = state();
+    s.select_matchup(LEAGUE.into());
+    // The Lineup's id isn't the roster's: the roster's entry (by name) is what's dropped.
+    s.fx.focused = Some((LEAGUE.into(), MovePlayer { espn_id: 1, name: "Isiah Pacheco".into() }));
+    assert!(s.drop_focused());
+    match s.move_sheet.as_ref().map(|m| &m.draft) {
+        Some(MoveDraft::Drop { player }) => assert_eq!((player.espn_id, player.name.as_str()), (1001, "Isiah Pacheco")),
+        other => panic!("{other:?}"),
+    }
+    assert!(!s.drop_focused(), "one sheet at a time");
+    s.move_sheet = None;
+    s.fx.focused = Some((LEAGUE.into(), MovePlayer { espn_id: 0, name: "Patrick Mahomes".into() }));
+    assert!(!s.drop_focused(), "not on the Viewer's roster");
+}
+
+#[test]
+fn command_n_opens_available_players_when_moves_are_on() {
+    let mut s = state();
+    assert!(!s.add_player_here(), "no pane");
+    s.select_matchup(LEAGUE.into());
+    assert!(s.add_player_here());
+    assert_eq!(s.players.as_ref().map(|p| p.league_id.as_str()), Some(LEAGUE));
+}
+
+#[test]
+fn who_has_is_answered_once_and_closing_passes() {
+    let mut s = state();
+    s.offer_who_has(demo::who_has());
+    assert!(s.fx.who_has.showing());
+    s.pick_who_has(5);
+    match &s.fx.who_has.state {
+        WhoHasState::Answered { pick, answer } => assert_eq!((*pick, answer.owner_team_id, answer.record.answered), (5, 3, 6)),
+        other => panic!("{other:?}"),
+    }
+    s.pick_who_has(3);
+    assert!(matches!(s.fx.who_has.state, WhoHasState::Answered { pick: 5, .. }), "a second pick does nothing");
+    assert!(s.dismiss(), "Esc closes it");
+    assert_eq!(s.fx.who_has.state, WhoHasState::Closed);
+
+    let mut s = state();
+    s.offer_who_has(demo::who_has());
+    assert!(s.dismiss(), "Esc before answering passes");
+    assert_eq!(s.fx.who_has.state, WhoHasState::Closed);
+    let fresh = demo::who_has();
+    s.apply_extra(ExtraResponse::WhoHas(Ok(fresh)));
+    assert_eq!(s.fx.who_has.state, WhoHasState::Closed, "never offered again this run");
+}
+
+#[test]
+fn a_failed_answer_can_be_retried_with_the_same_key() {
+    let mut s = state();
+    s.offer_who_has(demo::who_has());
+    let k1 = s.fx.who_has.key_for(Some(3));
+    assert_eq!(s.fx.who_has.key_for(Some(3)), k1, "the same answer reuses its key");
+    assert_ne!(s.fx.who_has.key_for(None), k1, "a different answer gets its own");
+    s.fx.who_has.state = WhoHasState::Sending { pick: 3 };
+    s.apply_extra(ExtraResponse::WhoHasAnswered {
+        id: "wh_demo".into(),
+        team_id: Some(3),
+        result: Err(ActionError::Uncertain("timed out".into())),
+    });
+    assert!(matches!(&s.fx.who_has.state, WhoHasState::Asking { error: Some(_) }));
+}
+
+#[test]
+fn the_demo_reads_alert_levels_at_boot_and_saves_changes() {
+    let mut s = state();
+    assert_eq!(s.fx.notify.levels, Some(AlertLevels::default()));
+    let l = AlertLevels { fantasy: notify::FantasyLevel::Mine, ..AlertLevels::default() };
+    s.set_alert_levels(l);
+    assert_eq!(s.fx.notify.levels, Some(l));
+    assert!(!s.fx.notify.saving);
+}
+
+#[test]
+fn the_notify_context_has_follows_predictions_and_both_sides_starters() {
+    let mut s = state();
+    if let Load::Ready(f) = &mut s.fantasy {
+        let m = f.leagues[0].matchup.as_mut().unwrap();
+        m.mine.lineup[0].player_id = Some("pl_hurts".into());
+        m.opponent.as_mut().unwrap().lineup[0].player_id = Some("pl_mahomes".into());
+        m.mine.lineup[4].player_id = Some("pl_bench".into());
+    }
+    let ctx = s.notify_context();
+    let starters: Vec<(&str, Side, Option<&str>)> =
+        ctx.starters.iter().map(|s| (s.player_id.as_str(), s.side, s.matchup.as_deref())).collect();
+    assert_eq!(
+        starters,
+        vec![("pl_hurts", Side::Mine, Some("Sunday Scaries 87.4–76")), ("pl_mahomes", Side::Opponent, Some("Sunday Scaries 87.4–76"))]
+    );
+    assert!(!ctx.starters.iter().any(|s| s.player_id == "pl_bench"), "bench Players don't alert");
+}
+
+#[test]
+fn a_clicked_alert_opens_its_item() {
+    let mut s = state();
+    s.open_alert(&OpenTarget::Matchup { league_id: LEAGUE.into() });
+    assert_eq!((s.tab, s.matchup_sel.as_deref()), (Tab::Fantasy, Some(LEAGUE)));
+    s.open_alert(&OpenTarget::Matchup { league_id: LEAGUE.into() });
+    assert_eq!(s.matchup_sel.as_deref(), Some(LEAGUE), "a second click doesn't close it");
+    let game = s.tl.ordered_games().first().map(|g| g.id.clone()).unwrap();
+    s.open_alert(&OpenTarget::Game { game_id: game.clone(), play_id: Some("p1".into()) });
+    assert_eq!((s.tab, s.selected.as_deref(), s.play_open.as_deref()), (Tab::Timeline, Some(game.as_str()), Some("p1")));
+    s.open_alert(&OpenTarget::Prediction { prediction_id: "pr_1".into() });
+    assert_eq!((s.tab, s.pred_sel.as_deref()), (Tab::Predictions, Some("pr_1")));
+}

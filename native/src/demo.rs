@@ -36,6 +36,7 @@ pub fn respond(req: Request) -> Option<Response> {
             let r = fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Extra(r) => Response::Extra(crate::api::fantasy_extras::demo::respond(r)),
         Request::Act(a) => act(a),
     })
 }
@@ -200,6 +201,7 @@ fn act(a: Act) -> Response {
             Response::MoveMade { league_id, move_id, result }
         }
         Act::Me => Response::Me(boot().map(|b| b.me)),
+        Act::Extra(a) => Response::Extra(crate::api::fantasy_extras::demo::act(a)),
     }
 }
 

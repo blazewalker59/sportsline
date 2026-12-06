@@ -18,6 +18,7 @@ use crate::api::actions::{
     ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
     Trading,
 };
+use crate::api::fantasy_extras::{ExtraAct, ExtraRequest, ExtraResponse};
 use crate::api::{self, Client, GameDetail, GameSummary, League, Me, MeFollow, TimelineEvent, TimelinePage};
 use crate::app::State;
 use crate::cashout;
@@ -37,6 +38,9 @@ pub enum Request {
     Predictions,
     Fantasy,
     League(String),
+    /// A Fantasy extra (race, days, other Matchups, Activity, What-if, History, Who Has?, Alert
+    /// levels): `api::fantasy_extras`.
+    Extra(ExtraRequest),
     /// An action, or a read that goes with one.
     Act(Act),
 }
@@ -84,6 +88,8 @@ pub enum Act {
     },
     /// Re-read `/me` (after a Follow whose answer was lost).
     Me,
+    /// A Fantasy extra's action (a Who Has? answer, Alert levels).
+    Extra(ExtraAct),
 }
 
 pub struct Boot {
@@ -101,6 +107,7 @@ pub enum Response {
     Predictions(Result<(Predictions, PredictionRecord)>),
     Fantasy(Result<Fantasy>),
     League(String, Result<FantasyLeaguePage>),
+    Extra(ExtraResponse),
     Live(Vec<TimelineEvent>),
     /// After a reconnect: the first page and the Games again, merged by id.
     GapFilled(TimelinePage, Vec<GameSummary>),
@@ -188,6 +195,7 @@ fn act(client: &Client, a: Act) -> Response {
             Response::MoveMade { league_id, move_id, result }
         }
         Act::Me => Response::Me(client.me()),
+        Act::Extra(a) => Response::Extra(client.extra_act(a)),
     }
 }
 
@@ -215,6 +223,7 @@ fn fetch(client: &Client, req: Request) -> Response {
             let r = client.fantasy_league(&id);
             Response::League(id, r)
         }
+        Request::Extra(r) => Response::Extra(client.extra(r)),
         Request::Act(a) => act(client, a),
     }
 }
