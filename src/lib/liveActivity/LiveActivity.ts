@@ -119,7 +119,7 @@ export class LiveActivity extends DurableObject<CloudflareEnv> {
         message: result.sent
           ? result.state.status
           : result.retryInSeconds !== null
-            ? `Starts are a minute apart: try again in ${result.retryInSeconds}s`
+            ? `Try again in ${result.retryInSeconds}s`
             : result.state.status,
       }
     })
