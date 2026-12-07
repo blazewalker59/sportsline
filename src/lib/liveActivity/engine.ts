@@ -10,11 +10,17 @@
 import { chooseFocus } from './focus'
 import {
   AFTER_END_HOLD_MS,
+  DROPPED_AFTER_MS,
+  DROPPED_WAIT_MS,
+  END_ATTEMPTS,
+  FIRST_UPDATE_DELAY_MS,
   IDLE_END_MS,
+  MAX_DROP_RESTARTS,
   MIN_START_GAP_MS,
   RENEW_BEFORE_EXPIRY_MS,
   failureBackoff,
   sendAfter,
+  undeliveredBackoff,
   windowRoom,
 } from './pacing'
 import { testCard } from './format'
@@ -74,6 +80,17 @@ export interface ActivityState {
   ops: number
   /** The owner asked for this (settings, test): a start may take the slot. */
   deliberate: boolean
+  /**
+   * Updates or ends Hark stored but delivered to no device (`accepted: 0`)
+   * in a row, and since when: the iPhone has no update token yet, or iOS
+   * dropped the start. The content stays pending and is retried.
+   */
+  undelivered: number
+  undeliveredSince: number | null
+  /** Restarts for a dropped start since an update last landed. */
+  drops: number
+  /** The next start replaces (our own dropped card holds the key). */
+  replaceNext: boolean
   /** Nothing to show since (ms). */
   idleSince: number | null
   /** Things already ended (a Final), by key, with when. */
@@ -97,6 +114,10 @@ export const INITIAL_STATE: ActivityState = {
   failures: 0,
   ops: 0,
   deliberate: false,
+  undelivered: 0,
+  undeliveredSince: null,
+  drops: 0,
+  replaceNext: false,
   idleSince: null,
   ended: {},
   status: 'Idle',
@@ -134,7 +155,9 @@ export function changedFields(
 }
 
 function idem(op: string, state: ActivityState, target: string, body: unknown) {
-  return `sl-${op}-${hash(target)}-${state.ops}-${hash(JSON.stringify(body))}`
+  // `undelivered` is in it: a retry after `accepted: 0` must be a new
+  // request, or Hark would replay the stored, undelivered answer.
+  return `sl-${op}-${hash(target)}-${state.ops}-${state.undelivered}-${hash(JSON.stringify(body))}`
 }
 
 interface Ctx {
@@ -176,7 +199,8 @@ function failed(
       // Ours, still live (we lost track of it): adopt and repaint it.
       s.activity = {
         id: r.activityId,
-        startedAt: now,
+        // Already on the phone a while: no first-update hold.
+        startedAt: now - FIRST_UPDATE_DELAY_MS,
         expiresAt: now + EXPIRES_IN_SECONDS * 1000,
         test: false,
       }
@@ -232,10 +256,11 @@ async function start(
   opts: { test: boolean; replace: boolean },
 ): Promise<number | null> {
   const { now, client, viewerId } = ctx
+  const replace = opts.replace || s.replaceNext
   const body = {
     ...card.content,
     key: activityKey(viewerId),
-    replace: opts.replace,
+    replace,
     expiresInSeconds: EXPIRES_IN_SECONDS,
     staleAfterSeconds: STALE_AFTER_SECONDS,
   }
@@ -258,6 +283,9 @@ async function start(
   s.ops += 1
   s.failures = 0
   s.deliberate = false
+  s.replaceNext = false
+  s.undelivered = 0
+  s.undeliveredSince = null
   s.sent = card.content
   s.sentMajor = card.major
   s.sentMinor = card.minor
@@ -272,7 +300,7 @@ async function start(
   ctx.log.push({
     event: 'started',
     activityId: s.activity.id,
-    replace: opts.replace,
+    replace,
     accepted: r.accepted,
     title: card.content.title,
   })
@@ -287,10 +315,27 @@ async function end(
 ): Promise<number | null> {
   const { now, client } = ctx
   const id = s.activity!.id
+  const holdUntil = s.activity!.startedAt + FIRST_UPDATE_DELAY_MS
+  if (now < holdUntil) return holdUntil
   s.window.push(now)
   const r = await client.end(id, body, idem('end', s, id, body))
   if (!r.ok) return failed(s, r, 'end', ctx)
   if (r.pending) return pending(s, now)
+  if (r.accepted === 0) {
+    const wait = notDelivered(s, 'end', ctx)
+    if (wait !== null) return wait
+    // Never delivered: forget the card here. On the phone it shows its
+    // last delivered state until Hark's expiry (at most eight hours).
+    ctx.log.push({ event: 'end-undelivered', activityId: id, why })
+    forgetEnded(s, now)
+    s.status = `Ended, but the iPhone never got it: the card stays until it expires`
+    s.lastError = {
+      at: now,
+      message: `end: not delivered after ${END_ATTEMPTS} tries (accepted 0); the card expires on its own`,
+    }
+    return null
+  }
+  delivered(s)
   ctx.log.push({ event: 'ended', activityId: id, why })
   if (s.focus) s.ended[s.focus.key] = now
   s.activity = null
@@ -304,6 +349,83 @@ async function end(
   s.lastError = null
   s.status = `Ended: ${body.status}`
   return null
+}
+
+/** An update or end reached a device: any undelivered run is over. */
+function delivered(s: ActivityState): void {
+  s.undelivered = 0
+  s.undeliveredSince = null
+  s.drops = 0
+}
+
+/** Forget an ended card (its focus isn't shown again). */
+function forgetEnded(s: ActivityState, now: number): void {
+  if (s.focus) s.ended[s.focus.key] = now
+  s.activity = null
+  s.sent = null
+  s.sentMajor = null
+  s.sentMinor = null
+  s.ops += 1
+  s.failures = 0
+  s.undelivered = 0
+  s.undeliveredSince = null
+  s.lastEndAt = now
+  s.lastSentAt = now
+}
+
+/**
+ * Hark stored an update or end but no device took it (`accepted: 0`):
+ * keep the content pending and retry, backing off. Updates undelivered
+ * for DROPPED_AFTER_MS mean iOS dropped the start: start again (replacing
+ * our own card, after the start gap), at most MAX_DROP_RESTARTS times
+ * before waiting longer. Returns when to step again, or null when an end
+ * has used its tries (the caller gives up on it).
+ */
+function notDelivered(
+  s: ActivityState,
+  op: 'update' | 'end',
+  ctx: Ctx,
+): number | null {
+  const { now } = ctx
+  s.undelivered += 1
+  s.undeliveredSince ??= now
+  ctx.log.push({ event: 'undelivered', op, attempts: s.undelivered })
+  if (op === 'end' && s.undelivered >= END_ATTEMPTS) return null
+  if (op === 'update' && now - s.undeliveredSince >= DROPPED_AFTER_MS) {
+    s.drops += 1
+    const since = Math.round((now - s.undeliveredSince) / 1000)
+    ctx.log.push({
+      event: 'dropped',
+      activityId: s.activity?.id ?? null,
+      drops: s.drops,
+    })
+    s.activity = null
+    s.sent = null
+    s.sentMajor = null
+    s.sentMinor = null
+    s.undelivered = 0
+    s.undeliveredSince = null
+    s.replaceNext = true
+    s.lastError = {
+      at: now,
+      message: `update: not delivered for ${since}s (accepted 0); iOS likely dropped the start (MissingUpdateToken)`,
+    }
+    if (s.drops > MAX_DROP_RESTARTS) {
+      s.backoffUntil = now + DROPPED_WAIT_MS
+      s.status =
+        'Updates keep not reaching the iPhone; trying again in 15 minutes'
+      return s.backoffUntil
+    }
+    s.status = 'Updates weren’t reaching the iPhone; starting the card again'
+    return Math.max(now, s.lastStartAt + MIN_START_GAP_MS)
+  }
+  s.backoffUntil = now + undeliveredBackoff(s.undelivered)
+  s.status = 'Waiting for the iPhone to take updates'
+  s.lastError = {
+    at: now,
+    message: `${op}: not delivered to any device (accepted 0); retrying`,
+  }
+  return s.backoffUntil
 }
 
 /** The card's end when we end without a Final (focus off, nothing on). */
@@ -418,20 +540,29 @@ export async function step(
   }
 
   // ── Update what changed, paced ───────────────────────────────────────
-  const body = changedFields(s.sent, card.content)
-  if (Object.keys(body).length === 0) {
+  const changed = changedFields(s.sent, card.content)
+  if (Object.keys(changed).length === 0) {
     s.sentMajor = card.major
     s.sentMinor = card.minor
     return done(null)
   }
   const kind = card.major !== s.sentMajor || s.activity.test ? 'major' : 'minor'
-  const at = sendAfter(s.lastSentAt, kind, card.league)
+  // The first update waits for the iPhone to register its update token.
+  const at = Math.max(
+    sendAfter(s.lastSentAt, kind, card.league),
+    s.activity.startedAt + FIRST_UPDATE_DELAY_MS,
+  )
   if (now < at) return done(at)
+  // Retrying an undelivered update: send the whole card, so the first
+  // push that lands repaints everything.
+  const body = s.undelivered > 0 ? { ...card.content } : changed
   const id = s.activity.id
   s.window.push(now)
   const r = await c.client.update(id, body, idem('update', s, id, body))
   if (!r.ok) return done(failed(s, r, 'update', c))
   if (r.pending) return done(pending(s, now))
+  if (r.accepted === 0) return done(notDelivered(s, 'update', c))
+  delivered(s)
   s.ops += 1
   s.failures = 0
   s.sent = card.content

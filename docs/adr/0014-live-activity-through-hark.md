@@ -34,6 +34,12 @@ The focus has hysteresis. A switch needs a rank 15 higher and 5 minutes held, un
 - A 429 waits `retryAfterSeconds`. A 5xx, network failure or 202 backs off from 15 seconds, doubling to 10 minutes. Another 4xx waits 10 minutes. An unknown webhook waits 30 minutes.
 - Three failures in a row, or an unknown webhook, go through `reportError` (ADR 0005).
 
+**Delivery, not just acceptance.** A smoke test against the real API found that right after a push-to-start the iPhone hasn't yet registered the card's update token. Hark stores an update sent then, and advances its sequence, but delivers it to no device: a 200 with `accepted: 0`. An update about 20 seconds later landed. So:
+- The first update or end waits 20 seconds after a start (`FIRST_UPDATE_DELAY_MS`). Changes meanwhile coalesce.
+- An update answered `accepted: 0` isn't counted as sent. Its content stays pending and is retried after 10, 20, 40, 80 seconds, then every 2 minutes. Each retry is a new request with a new Idempotency-Key (the key counts undelivered tries), because a replay of the same key would only return the stored answer. A retry carries the whole card, so the first push that lands repaints everything.
+- After 150 seconds without a delivery, the start is taken as dropped by iOS (Hark's `MissingUpdateToken`). The card is started again under the same key with `replace: true`, still at least a minute after the last start. After two such restarts it waits 15 minutes. Every restart is in the status and last error and is reported, and the admins are pushed once restarting hasn't helped.
+- An end answered `accepted: 0` is retried the same way, 4 tries in all. If it never lands, it's given up and noted. The card then shows its last delivered state until it expires, at most eight hours after its start.
+
 **Owner only, built to widen.** The webhook is the owner's Worker secret `HARK_WEBHOOK_URL`. `harkWebhookFor(env, viewer)` is the one place that resolves it, for an admin (`ADMIN_EMAILS`) only. The settings (`live_activity_settings`, migration 0040) and `/api/v1/live-activity` answer 403 to anyone else. A per-Viewer webhook would be a sealed column, encrypted like a Kalshi key (ADR 0003), read in `harkWebhookFor`. Nothing else changes. The URL is a credential: `redact` masks `whk_…` and `/hooks/…` in every error, status and log line.
 
 **Off until turned on.** With no settings row the mode is `off`, so deploying this sends nothing. The settings screen offers `auto` first.
@@ -49,6 +55,7 @@ The focus has hysteresis. A switch needs a rank 15 higher and 5 minutes held, un
 
 - Cost per Game shown: about 1 start, 1 end, a major update per score, period or Play (at most one per 10–30 seconds), and a clock refresh every 3 minutes. An NFL game is about 80–150 requests, and a busy NBA game at most about 2 a minute. That's far under Hark's 300 a minute, with one alert (the start) per card.
 - D1 reads: one Stakes read a minute while something's live, five-minutely otherwise (a single Games query when nothing is), and nothing when the mode is off.
-- If iOS drops a start (Hark reports `accepted`, but updates fail with `MissingUpdateToken`), the card won't show until Hark reports it terminal or it's renewed. Starts are a minute apart to make that rare. The settings screen shows the last error.
+- If iOS drops a start, updates come back `accepted: 0`. About two and a half minutes later the card restarts, which alerts the phone again. Starts stay a minute apart to make that rare, and the settings screen shows it in the status and last error.
+- An end that never lands leaves the last delivered card up until it expires (at most eight hours); its score may be stale.
 - The Scheduler's ten-minute sweep restarts any Live Activity left on whose alarm was lost.
 - Native: `GET`/`POST /api/v1/live-activity` and `POST /api/v1/live-activity/test` (`account`) carry the same settings. The Mac app has no screen for them yet.

@@ -5,12 +5,18 @@
  * then ends it on a Final. Run it yourself; nothing runs it automatically.
  *
  *   HARK_WEBHOOK_URL=https://hark.fyi/hooks/whk_… bun scripts/hark-smoke.ts
- *   bun scripts/hark-smoke.ts --step-seconds 15 --style ring
+ *   bun scripts/hark-smoke.ts --step-seconds 15 --hold-seconds 30 --style ring
+ *
+ * Right after a push-to-start the iPhone hasn't registered the card's
+ * update token, and Hark delivers updates sent then to no device
+ * (`accepted: 0`). So the first update waits `--hold-seconds` (25), the
+ * rest come `--step-seconds` (10) apart, each line shows `accepted`, and
+ * an undelivered one is retried (as a new request) up to 3 times.
  *
  * Without HARK_WEBHOOK_URL in the environment it reads .dev.vars. The
  * webhook is never printed. Uses the app's own client and card formatting
  * (src/lib/liveActivity), so what you see is what Sportsline sends. Six
- * requests in all, far under Hark's 300 a minute.
+ * requests in all (more with retries), far under Hark's 300 a minute.
  */
 
 import { readFileSync } from 'node:fs'
@@ -44,17 +50,43 @@ function webhook(): string {
 }
 
 const stepMs = Number(arg('step-seconds') ?? 10) * 1000
+const holdMs = Number(arg('hold-seconds') ?? 25) * 1000
+const RETRIES = 3
 const style = (arg('style') ?? 'hero') as HarkStyle
 const client = harkClient(webhook())
 const run = `smoke-${Date.now()}`
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 function show(what: string, r: HarkResult): void {
-  console.log(`${what}:`, redact(JSON.stringify(r)))
+  const accepted = r.ok ? r.accepted : null
+  const mark = !r.ok
+    ? 'REFUSED'
+    : accepted === 0
+      ? 'NOT DELIVERED'
+      : 'delivered'
+  console.log(
+    `${what}: ${mark} (accepted ${accepted ?? '?'})`,
+    redact(JSON.stringify(r)),
+  )
   if (!r.ok) {
     console.error('Hark refused it; stopping.')
     process.exit(1)
   }
+}
+
+/** Send, retrying `accepted: 0` with a fresh Idempotency-Key. */
+async function delivered(
+  what: string,
+  send: (idempotencyKey: string) => Promise<HarkResult>,
+): Promise<void> {
+  for (let attempt = 0; attempt <= RETRIES; attempt++) {
+    const label = attempt === 0 ? what : `${what} (retry ${attempt})`
+    const r = await send(`${run}-${what}-${attempt}`)
+    show(label, r)
+    if (!r.ok || r.accepted !== 0) return
+    if (attempt < RETRIES) await sleep(10_000)
+  }
+  console.warn(`${what}: never delivered; iOS may have dropped the start.`)
 }
 
 const base: GameFacts = {
@@ -96,6 +128,8 @@ const started = await client.start(
 )
 show('start', started)
 const id = (started.ok && started.activityId) || 'sportsline-smoke'
+console.log(`Waiting ${holdMs / 1000}s for the iPhone to register for updates…`)
+await sleep(holdMs)
 
 const updates: Array<
   [string, Partial<GameFacts>, Parameters<typeof gameCard>[2]]
@@ -123,15 +157,15 @@ const updates: Array<
   ],
 ]
 let previous = first.content
-for (const [name, facts, play] of updates) {
-  await sleep(stepMs)
+for (const [i, [name, facts, play]] of updates.entries()) {
+  if (i > 0) await sleep(stepMs)
   const next = card(facts, play).content
   const body = Object.fromEntries(
     Object.entries(next).filter(
       ([k, v]) => previous[k as keyof typeof next] !== v,
     ),
   )
-  show(name, await client.update(id, body, `${run}-${name}`))
+  await delivered(name, (key) => client.update(id, body, key))
   previous = next
 }
 
@@ -141,12 +175,9 @@ const final = card({
   score: { away: 27, home: 24 },
   segmentLabel: null,
 })
-show(
-  'end',
-  await client.end(
-    id,
-    { ...final.end!, dismissAfterSeconds: 60 },
-    `${run}-end`,
-  ),
+await delivered('end', (key) =>
+  client.end(id, { ...final.end!, dismissAfterSeconds: 60 }, key),
 )
-console.log('Done: the Final card dismisses itself in a minute.')
+console.log(
+  'Done: the Final card dismisses itself in a minute (if the end was delivered; otherwise it expires in 15).',
+)

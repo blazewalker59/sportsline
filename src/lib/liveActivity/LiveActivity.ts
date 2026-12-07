@@ -299,6 +299,17 @@ export class LiveActivity extends DurableObject<CloudflareEnv> {
     const webhookGone =
       after.lastError?.message.includes('Unknown webhook') &&
       before.lastError?.message !== after.lastError.message
+    // iOS dropping a start (updates never delivered) is reported each
+    // time; the admins are pushed only once restarting hasn't helped.
+    const dropped = after.drops > before.drops
+    if (dropped && after.lastError && !crossed && !webhookGone)
+      await reportError(
+        this.env,
+        'live-activity-undelivered',
+        new Error(redact(after.lastError.message)),
+        { viewerId, drops: after.drops },
+        { notify: after.drops > 2 },
+      )
     if ((crossed || webhookGone) && after.lastError)
       await reportError(
         this.env,

@@ -176,7 +176,7 @@ describe.skipIf(!isBun)('LiveActivity', () => {
     const a = activity()
     await a.ensure('owner')
     await a.alarm()
-    vi.setSystemTime(NOW + 15_000)
+    vi.setSystemTime(NOW + 25_000)
     await a.onGame({
       gameId: 'g1',
       status: 'live',
@@ -186,7 +186,7 @@ describe.skipIf(!isBun)('LiveActivity', () => {
         id: 'p9',
         headline: 'Touchdown',
         text: 'Mahomes to Kelce',
-        at: NOW + 15_000,
+        at: NOW + 25_000,
       },
     })
     expect(hark).toHaveLength(2)
@@ -197,6 +197,55 @@ describe.skipIf(!isBun)('LiveActivity', () => {
         status: 'KC 14 – 3 DEN · Q2 4:10',
         detail: 'Touchdown: Mahomes to Kelce',
       },
+    })
+  })
+
+  it('retries an update no iPhone took, and says so', async () => {
+    const a = activity()
+    await a.ensure('owner')
+    await a.alarm()
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      hark.push({
+        url,
+        method: init.method!,
+        body: JSON.parse(String(init.body)),
+      })
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            activityId: 'act_1',
+            sequence: 2,
+            accepted: 0,
+          }),
+        ),
+      )
+    })
+    vi.setSystemTime(NOW + 25_000)
+    // LiveGame records the change in D1 before it signals.
+    sqlite.run(
+      `UPDATE games SET away_score=14, situation='{"segmentLabel":"Q2 4:10","detail":{}}'`,
+    )
+    const signal = {
+      gameId: 'g1',
+      status: 'live',
+      score: { away: 14, home: 3 },
+      segmentLabel: 'Q2 4:10',
+      play: null,
+    }
+    await a.onGame(signal)
+    expect(hark).toHaveLength(2)
+    const status = await a.status()
+    expect(status.message).toMatch(/Waiting for the iPhone/)
+    expect(status.lastError?.message).toMatch(/accepted 0/)
+    // Retried at its backoff, as a new request with the whole card.
+    expect(ctx.alarmSets.at(-1)).toBe(NOW + 35_000)
+    vi.setSystemTime(NOW + 35_000)
+    await a.alarm()
+    expect(hark).toHaveLength(3)
+    expect(hark[2].body).toMatchObject({
+      title: 'KC @ DEN',
+      status: 'KC 14 – 3 DEN · Q2 4:10',
     })
   })
 

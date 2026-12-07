@@ -13,6 +13,9 @@ import { gameCard } from '@/lib/liveActivity/format'
 import {
   AFTER_END_HOLD_MS,
   BASKETBALL_MAJOR_GAP_MS,
+  DROPPED_AFTER_MS,
+  END_ATTEMPTS,
+  FIRST_UPDATE_DELAY_MS,
   IDLE_END_MS,
   MAJOR_GAP_MS,
   MAX_PER_MINUTE,
@@ -133,11 +136,15 @@ async function run(
   })
 }
 
-/** A state with an activity up, showing `card`. */
+/**
+ * A state with an activity up a while (past its first-update hold),
+ * showing `card`, last sent at `now`.
+ */
 async function showing(candidate: Candidate, now = T0) {
   const hark = fakeHark()
   const r = await run(hark, INITIAL_STATE, now, [candidate])
   expect(hark.calls.map((c) => c.op)).toEqual(['start'])
+  r.state.activity!.startedAt -= FIRST_UPDATE_DELAY_MS
   return r.state
 }
 
@@ -503,8 +510,8 @@ describe('the test card', () => {
     })
     const real = game({}, 60, T0 + 1_000)
     const paced = await run(hark, t.state, T0 + 1_000, [real])
-    expect(paced.wakeAt).toBe(T0 + MAJOR_GAP_MS)
-    await run(hark, paced.state, T0 + MAJOR_GAP_MS, [real])
+    expect(paced.wakeAt).toBe(T0 + FIRST_UPDATE_DELAY_MS)
+    await run(hark, paced.state, T0 + FIRST_UPDATE_DELAY_MS, [real])
     expect(hark.calls.map((c) => c.op)).toEqual(['start', 'update'])
     expect(hark.calls[1].body).toMatchObject({ title: 'KC @ DEN' })
   })
@@ -533,5 +540,151 @@ describe('the test card', () => {
     expect(t.sent).toBe(false)
     expect(t.retryInSeconds).toBe(50)
     expect(hark.calls).toEqual([])
+  })
+})
+
+describe('updates no iPhone took (accepted: 0)', () => {
+  const undelivered: HarkResult = { ...OK, accepted: 0 }
+  const scored = game({ score: { away: 14, home: 3 } })
+
+  it('holds the first update until the iPhone can take it, coalescing meanwhile', async () => {
+    const hark = fakeHark()
+    const started = await run(hark, INITIAL_STATE, T0, [game()])
+    let state = started.state
+    for (const t of [2_000, 12_000])
+      state = (
+        await run(hark, state, T0 + t, [
+          game({ score: { away: 7 + t / 1000, home: 3 } }),
+        ])
+      ).state
+    const held = await run(hark, state, T0 + 15_000, [scored])
+    expect(held.wakeAt).toBe(T0 + FIRST_UPDATE_DELAY_MS)
+    await run(hark, held.state, T0 + FIRST_UPDATE_DELAY_MS, [scored])
+    expect(hark.calls.map((c) => c.op)).toEqual(['start', 'update'])
+    expect(hark.calls[1].body).toEqual({ status: 'KC 14 – 3 DEN · Q2 8:00' })
+  })
+
+  it('holds an early end too', async () => {
+    const hark = fakeHark()
+    const started = await run(hark, INITIAL_STATE, T0, [game()])
+    const final = game({ status: 'final', score: { away: 7, home: 3 } })
+    const r = await run(hark, started.state, T0 + 5_000, [final])
+    expect(hark.calls.map((c) => c.op)).toEqual(['start'])
+    expect(r.wakeAt).toBe(T0 + FIRST_UPDATE_DELAY_MS)
+  })
+
+  it('keeps the update pending and retries it, backing off, with a new key', async () => {
+    const state = await showing(game())
+    const hark = fakeHark([undelivered, undelivered])
+    const at = T0 + MAJOR_GAP_MS
+    const a = await run(hark, state, at, [scored])
+    expect(a.state.sent?.status).toBe('KC 7 – 3 DEN · Q2 8:00')
+    expect(a.state.undelivered).toBe(1)
+    expect(a.wakeAt).toBe(at + 10_000)
+    expect(a.state.status).toMatch(/Waiting for the iPhone/)
+    expect(a.state.lastError?.message).toMatch(/accepted 0/)
+    const b = await run(hark, a.state, at + 10_000, [scored])
+    expect(b.wakeAt).toBe(at + 10_000 + 20_000)
+    const c = await run(hark, b.state, at + 30_000, [scored])
+    // Landed: pending content is now sent, the run is over.
+    expect(c.state.sent?.status).toBe('KC 14 – 3 DEN · Q2 8:00')
+    expect(c.state.undelivered).toBe(0)
+    expect(c.state.lastError).toBeNull()
+    const keys = hark.calls.map((x) => x.key)
+    expect(new Set(keys).size).toBe(3)
+    // A retry sends the whole card.
+    expect(hark.calls[1].body).toMatchObject({
+      title: 'KC @ DEN',
+      status: 'KC 14 – 3 DEN · Q2 8:00',
+    })
+  })
+
+  it('restarts with replace after a few minutes of undelivered updates', async () => {
+    let state = await showing(game())
+    const hark = fakeHark(Array.from({ length: 10 }, () => undelivered))
+    let now = T0 + MAJOR_GAP_MS
+    let r = await run(hark, state, now, [scored])
+    while (r.state.activity && hark.calls.length < 10) {
+      now = r.wakeAt!
+      r = await run(hark, r.state, now, [scored])
+    }
+    state = r.state
+    expect(state.activity).toBeNull()
+    expect(state.drops).toBe(1)
+    expect(state.replaceNext).toBe(true)
+    expect(state.lastError?.message).toMatch(/MissingUpdateToken/)
+    expect(now - (T0 + MAJOR_GAP_MS)).toBeGreaterThanOrEqual(DROPPED_AFTER_MS)
+    expect(hark.calls.every((c) => c.op === 'update')).toBe(true)
+    // Then a fresh start taking our own slot, a minute after the last.
+    const h2 = fakeHark()
+    await run(
+      h2,
+      state,
+      Math.max(r.wakeAt!, state.lastStartAt + MIN_START_GAP_MS),
+      [scored],
+    )
+    expect(h2.calls[0]).toMatchObject({
+      op: 'start',
+      body: { replace: true, key: activityKey('u1') },
+    })
+  })
+
+  it('waits longer once restarting hasn’t helped', async () => {
+    const state = await showing(game())
+    const hark = fakeHark([undelivered])
+    const now = T0 + MAJOR_GAP_MS
+    const r = await run(
+      hark,
+      {
+        ...state,
+        drops: 2,
+        undelivered: 4,
+        undeliveredSince: now - DROPPED_AFTER_MS,
+      },
+      now,
+      [scored],
+    )
+    expect(r.state.drops).toBe(3)
+    expect(r.wakeAt).toBe(now + 15 * 60_000)
+    expect(r.state.status).toMatch(/15 minutes/)
+  })
+
+  it('retries an undelivered end, then gives up and notes the card will expire', async () => {
+    const state = await showing(game())
+    const hark = fakeHark(
+      Array.from({ length: END_ATTEMPTS }, () => undelivered),
+    )
+    const final = game({
+      status: 'final',
+      score: { away: 27, home: 24 },
+      segmentLabel: null,
+    })
+    let now = T0 + 60_000
+    let r = await run(hark, state, now, [final])
+    for (let i = 1; i < END_ATTEMPTS; i++) {
+      expect(r.state.activity).not.toBeNull()
+      now = r.wakeAt!
+      r = await run(hark, r.state, now, [final])
+    }
+    expect(hark.calls.map((c) => c.op)).toEqual(Array(END_ATTEMPTS).fill('end'))
+    expect(new Set(hark.calls.map((c) => c.key)).size).toBe(END_ATTEMPTS)
+    expect(r.state.activity).toBeNull()
+    expect(r.state.ended['game:g1']).toBe(now)
+    expect(r.state.lastError?.message).toMatch(/expires on its own/)
+  })
+
+  it('an end that lands after a miss clears the run', async () => {
+    const state = await showing(game())
+    const hark = fakeHark([undelivered])
+    const final = game({
+      status: 'final',
+      score: { away: 27, home: 24 },
+      segmentLabel: null,
+    })
+    const a = await run(hark, state, T0 + 60_000, [final])
+    const b = await run(hark, a.state, a.wakeAt!, [final])
+    expect(b.state.activity).toBeNull()
+    expect(b.state.lastError).toBeNull()
+    expect(b.state.status).toMatch(/^Ended/)
   })
 })

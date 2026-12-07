@@ -61,3 +61,24 @@ export function windowRoom(
     recent.length < MAX_PER_MINUTE ? now : Math.min(...recent) + MINUTE
   return { recent, openAt }
 }
+
+/**
+ * Right after a push-to-start the iPhone hasn't registered the activity's
+ * update token yet: Hark stores an update sent then but delivers it to no
+ * device (`accepted: 0`). The first update or end waits this long.
+ */
+export const FIRST_UPDATE_DELAY_MS = 20 * SECOND
+/** An update Hark couldn't deliver is retried: 10s doubling to 2 min. */
+export function undeliveredBackoff(attempts: number): number {
+  return Math.min(2 * MINUTE, 10 * SECOND * 2 ** Math.max(0, attempts - 1))
+}
+/**
+ * Updates undelivered this long: iOS dropped the start (Hark's
+ * MissingUpdateToken), so start again.
+ */
+export const DROPPED_AFTER_MS = 150 * SECOND
+/** Restarts for a dropped start before waiting DROPPED_WAIT_MS. */
+export const MAX_DROP_RESTARTS = 2
+export const DROPPED_WAIT_MS = 15 * MINUTE
+/** An end Hark couldn't deliver is tried this many times in all. */
+export const END_ATTEMPTS = 4
