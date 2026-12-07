@@ -35,6 +35,7 @@ export { LiveGame } from '@/lib/live/LiveGame'
 export { LiveHub } from '@/lib/live/LiveHub'
 export { Scheduler } from '@/lib/live/Scheduler'
 export { ViewerSync } from '@/lib/live/ViewerSync'
+export { LiveActivity } from '@/lib/liveActivity/LiveActivity'
 
 /** Where Agents reach the MCP server; the same path as `endpoint.MCP_PATH`. */
 const MCP_PATH = '/mcp'

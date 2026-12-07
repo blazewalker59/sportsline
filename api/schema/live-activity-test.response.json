@@ -1,0 +1,29 @@
+{
+  "title": "live-activity-test.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LiveActivityTest",
+  "$defs": {
+    "LiveActivityTest": {
+      "type": "object",
+      "properties": {
+        "sent": {
+          "type": "boolean"
+        },
+        "retryInSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sent",
+        "retryInSeconds",
+        "message"
+      ]
+    }
+  }
+}

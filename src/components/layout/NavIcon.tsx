@@ -15,6 +15,7 @@ export type IconName =
   | 'alerts'
   | 'agents'
   | 'health'
+  | 'liveActivity'
   | 'signOut'
 
 /**
@@ -31,6 +32,7 @@ export const ICON_TONES: Record<IconName, string> = {
   alerts: ICON_SEAT,
   agents: ICON_SEAT,
   health: ICON_SEAT,
+  liveActivity: ICON_SEAT,
   signOut: ICON_SEAT,
 }
 
@@ -67,6 +69,13 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   health: <path d="M3 12h4l2-5 4 10 2-5h6" />,
+  // A phone with a card on its Lock Screen.
+  liveActivity: (
+    <>
+      <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+      <path d="M9 14.5h6M10.5 5.5h3" />
+    </>
+  ),
   signOut: <path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" />,
 }
 

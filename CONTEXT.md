@@ -267,6 +267,10 @@ _Avoid_: login, integration
 A push notification to a Viewer's device, its title naming its source (Following, Prediction or Fantasy) and why it matters. Following: a Scoring Play, an Overturn of a score, or a Final in a Game their Team or Player Follows cover; NBA lead changes interrupt only in the fourth quarter or overtime while the margin is five points or less. Prediction: its key moments, meaning the odds on their side swinging sharply, a Combo's Leg hitting or missing, and its result; the same NBA limit applies when its Alert level adds scores. Fantasy: a Starter's key events, meaning their scores and, for the Viewer's own Starters, big plays; NBA Starters Alert on 20, 30 and 40 points, 10 rebounds, 10 assists, 5 steals, 4 blocks, and their first double-double or triple-double rather than every go-ahead basket. Each source sends at the Viewer's Alert level for it. League Follows never Alert. Never sent for history a LiveGame backfills.
 _Avoid_: notification, push, ping
 
+**Live Activity**:
+The one card on the owner's iPhone Lock Screen and Dynamic Island, sent through their Hark account (docs/adr/0014): the most important live thing for them right now, a Game they have Stakes in (first in Clutch), then a followed Game, then their Matchup while its Starters play, or a Game or Matchup they pinned. It shows the score and clock, the latest Play or their stake, and ends on the Final. Only the owner has one; it's off until they turn it on.
+_Avoid_: widget, notification (an Alert is a push)
+
 **Alert level**:
 How much one Alert source sends a Viewer. Following: scores and finals, finals only, or off. Predictions: key moments, key moments plus every score in its Games, or off. Fantasy: key events for both sides' Starters, for the Viewer's own only, or off.
 _Avoid_: notification settings, preferences

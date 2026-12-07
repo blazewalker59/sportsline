@@ -15,6 +15,7 @@ import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as AlertsRouteImport } from './routes/alerts'
 import { Route as FantasyRouteImport } from './routes/fantasy'
 import { Route as FollowsRouteImport } from './routes/follows'
+import { Route as LiveActivityRouteImport } from './routes/live-activity'
 import { Route as PredictionsRouteImport } from './routes/predictions'
 import { Route as ReactionsRouteImport } from './routes/reactions'
 import { Route as FantasyLeagueIdRouteImport } from './routes/fantasy_.$leagueId'
@@ -51,6 +52,11 @@ const FantasyRoute = FantasyRouteImport.update({
 const FollowsRoute = FollowsRouteImport.update({
   id: '/follows',
   path: '/follows',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LiveActivityRoute = LiveActivityRouteImport.update({
+  id: '/live-activity',
+  path: '/live-activity',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PredictionsRoute = PredictionsRouteImport.update({
@@ -96,6 +102,7 @@ export interface FileRoutesByFullPath {
   '/alerts': typeof AlertsRoute
   '/fantasy': typeof FantasyRoute
   '/follows': typeof FollowsRoute
+  '/live-activity': typeof LiveActivityRoute
   '/predictions': typeof PredictionsRoute
   '/reactions': typeof ReactionsRoute
   '/fantasy/$leagueId': typeof FantasyLeagueIdRoute
@@ -111,6 +118,7 @@ export interface FileRoutesByTo {
   '/alerts': typeof AlertsRoute
   '/fantasy': typeof FantasyRoute
   '/follows': typeof FollowsRoute
+  '/live-activity': typeof LiveActivityRoute
   '/predictions': typeof PredictionsRoute
   '/reactions': typeof ReactionsRoute
   '/fantasy/$leagueId': typeof FantasyLeagueIdRoute
@@ -127,6 +135,7 @@ export interface FileRoutesById {
   '/alerts': typeof AlertsRoute
   '/fantasy': typeof FantasyRoute
   '/follows': typeof FollowsRoute
+  '/live-activity': typeof LiveActivityRoute
   '/predictions': typeof PredictionsRoute
   '/reactions': typeof ReactionsRoute
   '/fantasy_/$leagueId': typeof FantasyLeagueIdRoute
@@ -144,6 +153,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/fantasy'
     | '/follows'
+    | '/live-activity'
     | '/predictions'
     | '/reactions'
     | '/fantasy/$leagueId'
@@ -159,6 +169,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/fantasy'
     | '/follows'
+    | '/live-activity'
     | '/predictions'
     | '/reactions'
     | '/fantasy/$leagueId'
@@ -174,6 +185,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/fantasy'
     | '/follows'
+    | '/live-activity'
     | '/predictions'
     | '/reactions'
     | '/fantasy_/$leagueId'
@@ -190,6 +202,7 @@ export interface RootRouteChildren {
   AlertsRoute: typeof AlertsRoute
   FantasyRoute: typeof FantasyRoute
   FollowsRoute: typeof FollowsRoute
+  LiveActivityRoute: typeof LiveActivityRoute
   PredictionsRoute: typeof PredictionsRoute
   ReactionsRoute: typeof ReactionsRoute
   FantasyLeagueIdRoute: typeof FantasyLeagueIdRoute
@@ -241,6 +254,13 @@ declare module '@tanstack/react-router' {
       path: '/follows'
       fullPath: '/follows'
       preLoaderRoute: typeof FollowsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/live-activity': {
+      id: '/live-activity'
+      path: '/live-activity'
+      fullPath: '/live-activity'
+      preLoaderRoute: typeof LiveActivityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/predictions': {
@@ -302,6 +322,7 @@ const rootRouteChildren: RootRouteChildren = {
   AlertsRoute: AlertsRoute,
   FantasyRoute: FantasyRoute,
   FollowsRoute: FollowsRoute,
+  LiveActivityRoute: LiveActivityRoute,
   PredictionsRoute: PredictionsRoute,
   ReactionsRoute: ReactionsRoute,
   FantasyLeagueIdRoute: FantasyLeagueIdRoute,

@@ -13,6 +13,7 @@
  */
 
 import { DurableObject } from 'cloudflare:workers'
+import { ne } from 'drizzle-orm'
 import { nextMinute } from './pacing'
 import { pruneTimelineChanges, trimRoutinePlays } from './retention'
 import { syncRoster } from './roster'
@@ -24,6 +25,7 @@ import {
   espnAccounts,
   jobRuns,
   kalshiAccounts,
+  liveActivitySettings,
   sleeperAccounts,
 } from '@/lib/db/schema'
 import { pruneHistory } from '@/lib/kalshi/sync'
@@ -177,6 +179,15 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
       for (const r of await db.select({ id: table.viewerId }).from(table))
         ids.add(r.id)
     for (const id of ids) await startViewerSync(this.env, id)
+    // Live Activities left on (docs/adr/0014): keep their loops running.
+    const activities = await db
+      .select({ id: liveActivitySettings.viewerId })
+      .from(liveActivitySettings)
+      .where(ne(liveActivitySettings.mode, 'off'))
+    for (const { id } of activities)
+      await this.env.LIVE_ACTIVITY.get(
+        this.env.LIVE_ACTIVITY.idFromName(id),
+      ).ensure(id)
     return ids.size
   }
 

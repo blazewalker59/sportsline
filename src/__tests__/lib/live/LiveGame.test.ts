@@ -815,6 +815,70 @@ describe.skipIf(!isBun)('LiveGame', () => {
     expect(state.allowLog.length).toBeGreaterThan(6)
   })
 
+  it('signals watching Live Activities only when what they show moved', async () => {
+    const signals: Array<{ viewer: string; signal: Record<string, unknown> }> =
+      []
+    Object.assign(env, {
+      LIVE_ACTIVITY: {
+        idFromName: (name: string) => name,
+        get: (viewer: string) => ({
+          onGame: (signal: Record<string, unknown>) => {
+            signals.push({ viewer, signal })
+            return Promise.resolve()
+          },
+        }),
+      },
+    })
+    const game = instance()
+    await game.track(tracked)
+    await game.watchActivity('owner', NOW + 3 * 60_000)
+    // The first poll is history: never a signal.
+    state.snap = snap([play('a')])
+    await game.alarm()
+    await ctx.settle()
+    expect(signals).toEqual([])
+    // A fresh score: the new score, the clock and the Play's headline.
+    state.snap = snap(
+      [
+        play('a'),
+        play('b', {
+          sequence: 2,
+          occurredAt: new Date(NOW - 30_000).toISOString(),
+          significance: 'scoring',
+          playType: 'home_run',
+          score: { away: 2, home: 0 },
+        }),
+      ],
+      {
+        score: { away: 2, home: 0 },
+        situation: { segmentLabel: 'Top 2nd', detail: null },
+      },
+    )
+    await game.alarm()
+    await ctx.settle()
+    expect(signals).toHaveLength(1)
+    expect(signals[0]).toMatchObject({
+      viewer: 'owner',
+      signal: {
+        gameId: 'gm_1',
+        status: 'live',
+        score: { away: 2, home: 0 },
+        segmentLabel: 'Top 2nd',
+        play: { id: 'gm_1~b', headline: 'Home run' },
+      },
+    })
+    // Nothing moved: nothing said.
+    await game.alarm()
+    await ctx.settle()
+    expect(signals).toHaveLength(1)
+    // A watch that lapsed hears nothing more.
+    vi.setSystemTime(NOW + 4 * 60_000)
+    state.snap = snap([play('a')], { score: { away: 3, home: 0 } })
+    await game.alarm()
+    await ctx.settle()
+    expect(signals).toHaveLength(1)
+  })
+
   it('reads plays it already saw when the object wakes', async () => {
     const game = instance()
     await game.track(tracked)

@@ -736,12 +736,14 @@ async function errorResponse(
   }
   if (error instanceof UserError) {
     return apiError(
-      error.status === 401 || error.status === 404 ? error.status : 400,
+      [401, 403, 404].includes(error.status) ? error.status : 400,
       error.status === 401
         ? 'unauthorized'
-        : error.status === 404
-          ? 'not_found'
-          : 'bad_request',
+        : error.status === 403
+          ? 'forbidden'
+          : error.status === 404
+            ? 'not_found'
+            : 'bad_request',
       error.message,
     )
   }

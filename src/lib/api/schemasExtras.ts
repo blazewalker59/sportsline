@@ -29,6 +29,10 @@ import type { LeagueWhatIf } from '@/lib/fantasy/whatIfRead'
 import type { LeagueHistory } from '@/lib/fantasy/history'
 import type { WhoHasOption, WhoHasPlayer } from '@/lib/fantasy/whoHas'
 import type { Calibration, PredictionRecord } from '@/lib/kalshi/record'
+import {
+  liveActivityTestSchema,
+  liveActivityViewSchema,
+} from '@/lib/liveActivity/schema'
 import { RECORD_RANGES } from '@/lib/kalshi/recordRange'
 
 const int = () => z.number().int()
@@ -471,6 +475,8 @@ export const API_EXTRA_SCHEMAS = {
   'fantasy-history.response': leagueHistorySchema,
   'who-has.response': whoHasSchema,
   'who-has-answer.response': whoHasAnswerSchema,
+  'live-activity.response': liveActivityViewSchema,
+  'live-activity-test.response': liveActivityTestSchema,
 } as const
 
 // The shapes with another source, checked against it both ways: a pick is

@@ -390,6 +390,28 @@ export const alertSettings = sqliteTable('alert_settings', {
     .default('key'),
 })
 
+/**
+ * A Viewer's Live Activity (docs/adr/0014): what the one card on their
+ * iPhone follows, and how it looks. Owner-only for now: the Hark webhook
+ * is a Worker secret, not stored here.
+ */
+export const liveActivitySettings = sqliteTable('live_activity_settings', {
+  viewerId: text('viewer_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  mode: text('mode')
+    .$type<'auto' | 'game' | 'fantasy' | 'off'>()
+    .notNull()
+    .default('auto'),
+  pinnedGameId: text('pinned_game_id'),
+  pinnedLeagueRowId: text('pinned_league_row_id'),
+  style: text('style')
+    .$type<'standard' | 'ring' | 'hero' | 'terminal' | 'steps'>()
+    .notNull()
+    .default('hero'),
+  updatedAt: text('updated_at').notNull(),
+})
+
 /** Alerts already sent for one-time events (a Leg hitting), by key. */
 export const alertMarks = sqliteTable('alert_marks', {
   key: text('key').primaryKey(),
