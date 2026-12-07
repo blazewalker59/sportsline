@@ -494,6 +494,10 @@ The first-run picker's list: every Team in these Leagues (comma-separated, `leag
 
 The Viewer's Alert level for each source, defaults until changed: `{ following: "scores"|"finals"|"off", predictions: "key"|"scores"|"off", fantasy: "key"|"mine"|"off" }`. POST takes all three, saves them and answers them. It is an action like the other `account` ones: a device token holding `account`, an `Idempotency-Key`, the same answers to retries. The levels apply to every device the Viewer gets Alerts on. Schemas: `alerts.input.json`, `alerts.response.json`.
 
+### `GET /api/v1/live-activity`, `POST /api/v1/live-activity` and `POST /api/v1/live-activity/test` (`account`)
+
+The owner's iPhone Live Activity through Hark (docs/adr/0014); anyone else gets a 403 `forbidden`. GET answers `{settings, configured, status, games, matchups}`: `settings` is `{mode: "auto"|"game"|"fantasy"|"off", pinnedGameId, pinnedLeagueRowId, style: "standard"|"ring"|"hero"|"terminal"|"steps"}` (`off` until first saved), `configured` whether the Hark webhook is set up, `status` what's showing now and the last (redacted) error, and `games` and `matchups` what can be pinned. POST takes `settings` (a pinned mode needs its id; 404 if it isn't one of theirs), saves them, applies them at once and answers as GET does. `/test` sends a test card (`{sent, retryInSeconds, message}`): starts are at least a minute apart, so it may answer `sent: false` with the seconds to wait. Both POSTs are actions: a device token holding `account`, an `Idempotency-Key`. Schemas: `live-activity.input.json`, `live-activity.response.json`, `live-activity-test.response.json`.
+
 ```sh
 curl -H "$AUTH" localhost:3000/api/v1/plays/it_…
 curl -H "$AUTH" localhost:3000/api/v1/players/pl_…
