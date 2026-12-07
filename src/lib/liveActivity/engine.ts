@@ -1,0 +1,487 @@
+/**
+ * The Live Activity's state machine (docs/adr/0014): given what's on now
+ * (ranked candidates and their cards) and what was last sent, decide the
+ * one Hark request to make, make it, and fold its answer into the state.
+ * One request per step keeps pacing simple; `wakeAt` says when to step
+ * again. The Durable Object (./LiveActivity) only stores the state, reads
+ * the inputs and keeps the alarm. Pure but for the injected client.
+ */
+
+import { chooseFocus } from './focus'
+import {
+  AFTER_END_HOLD_MS,
+  IDLE_END_MS,
+  MIN_START_GAP_MS,
+  RENEW_BEFORE_EXPIRY_MS,
+  failureBackoff,
+  sendAfter,
+  windowRoom,
+} from './pacing'
+import { testCard } from './format'
+import type { Card } from './format'
+import type { Candidate, FocusKey, FocusSettings } from './focus'
+import type {
+  ActivityContent,
+  EndRequest,
+  HarkClient,
+  HarkResult,
+  HarkStyle,
+  UpdateRequest,
+} from './hark'
+import { hash } from '@/lib/live/diff'
+
+const MINUTE = 60_000
+/** Hark's longest life for an activity. */
+export const EXPIRES_IN_SECONDS = 8 * 60 * 60
+/** Past this without an update iOS dims the card as possibly out of date. */
+export const STALE_AFTER_SECONDS = 30 * 60
+/** A test card stays up this long when nothing real takes over. */
+export const TEST_SHOWS_MS = 2 * MINUTE
+/** An ended thing isn't shown again for this long. */
+const ENDED_FORGET_MS = 12 * 60 * MINUTE
+/** Another integration holds the phone's slot: look again this often. */
+export const BLOCKED_RETRY_MS = 5 * MINUTE
+/** Hark refused the payload or the webhook: don't hammer it. */
+const REFUSED_RETRY_MS = 10 * MINUTE
+const UNKNOWN_WEBHOOK_RETRY_MS = 30 * MINUTE
+
+export interface ActivitySettings extends FocusSettings {
+  style: HarkStyle
+}
+
+export interface ActivityState {
+  /** The card on the phone, as far as we know. */
+  activity: {
+    id: string
+    startedAt: number
+    expiresAt: number
+    /** Showing the settings screen's test card. */
+    test: boolean
+  } | null
+  focus: { key: FocusKey; since: number; rank: number } | null
+  /** What the card says now (null: unknown, send it all). */
+  sent: ActivityContent | null
+  sentMajor: string | null
+  sentMinor: string | null
+  lastSentAt: number
+  lastStartAt: number
+  lastEndAt: number
+  /** Our requests in the last minute. */
+  window: Array<number>
+  backoffUntil: number
+  failures: number
+  /** Successful writes so far: part of each Idempotency-Key. */
+  ops: number
+  /** The owner asked for this (settings, test): a start may take the slot. */
+  deliberate: boolean
+  /** Nothing to show since (ms). */
+  idleSince: number | null
+  /** Things already ended (a Final), by key, with when. */
+  ended: Record<FocusKey, number>
+  /** For the settings screen. */
+  status: string
+  lastError: { at: number; message: string } | null
+}
+
+export const INITIAL_STATE: ActivityState = {
+  activity: null,
+  focus: null,
+  sent: null,
+  sentMajor: null,
+  sentMinor: null,
+  lastSentAt: 0,
+  lastStartAt: 0,
+  lastEndAt: 0,
+  window: [],
+  backoffUntil: 0,
+  failures: 0,
+  ops: 0,
+  deliberate: false,
+  idleSince: null,
+  ended: {},
+  status: 'Idle',
+  lastError: null,
+}
+
+/** One line of the activity's log (nothing secret in it). */
+export interface LogEvent {
+  event: string
+  [field: string]: string | number | boolean | null
+}
+
+export interface StepResult {
+  state: ActivityState
+  /** When to step again; null: only when something changes. */
+  wakeAt: number | null
+  log: Array<LogEvent>
+}
+
+/** The activity's stable key: one per Viewer. */
+export function activityKey(viewerId: string): string {
+  return `sportsline-${viewerId}`.slice(0, 100)
+}
+
+/** Only the fields that changed (null clears `detail` and `progress`). */
+export function changedFields(
+  before: ActivityContent | null,
+  after: ActivityContent,
+): UpdateRequest {
+  if (!before) return { ...after }
+  const out: UpdateRequest = {}
+  for (const k of Object.keys(after) as Array<keyof ActivityContent>)
+    if (before[k] !== after[k]) (out as Record<string, unknown>)[k] = after[k]
+  return out
+}
+
+function idem(op: string, state: ActivityState, target: string, body: unknown) {
+  return `sl-${op}-${hash(target)}-${state.ops}-${hash(JSON.stringify(body))}`
+}
+
+interface Ctx {
+  viewerId: string
+  client: HarkClient
+  now: number
+  log: Array<LogEvent>
+}
+
+/**
+ * Fold a failed answer into the state. Returns when to try again.
+ * `op` decides what a 404/409 means.
+ */
+function failed(
+  s: ActivityState,
+  r: Extract<HarkResult, { ok: false }>,
+  op: 'start' | 'update' | 'end',
+  ctx: Ctx,
+): number {
+  const { now } = ctx
+  s.lastError = {
+    at: now,
+    message:
+      `${op}: ${r.status || 'network'} ${r.code ?? ''} ${r.error}`.trim(),
+  }
+  ctx.log.push({ event: 'hark-error', op, status: r.status, code: r.code })
+  if (r.status === 429) {
+    s.backoffUntil = now + (r.retryAfterMs ?? MINUTE)
+    s.status = 'Rate limited by Hark; waiting'
+    return s.backoffUntil
+  }
+  if (r.status === 404 && /unknown webhook/i.test(r.error)) {
+    s.backoffUntil = now + UNKNOWN_WEBHOOK_RETRY_MS
+    s.status = 'Hark doesn’t recognise the webhook (rotated?)'
+    return s.backoffUntil
+  }
+  if (op === 'start' && r.status === 409) {
+    if (r.code === 'ACTIVE_ACTIVITY_CONFLICT' && r.activityId) {
+      // Ours, still live (we lost track of it): adopt and repaint it.
+      s.activity = {
+        id: r.activityId,
+        startedAt: now,
+        expiresAt: now + EXPIRES_IN_SECONDS * 1000,
+        test: false,
+      }
+      s.sent = null
+      s.sentMajor = null
+      s.failures = 0
+      s.status = 'Picked up the activity already on the phone'
+      ctx.log.push({ event: 'adopted', activityId: r.activityId })
+      return now
+    }
+    // Another integration's card holds the slot; auto never displaces it.
+    s.backoffUntil = now + BLOCKED_RETRY_MS
+    s.status = 'Another Live Activity is on the phone; waiting for it'
+    return s.backoffUntil
+  }
+  if (
+    (op === 'update' || op === 'end') &&
+    (r.status === 409 || r.status === 404)
+  ) {
+    // Ended or expired on Hark's side: forget it; a fresh start follows.
+    ctx.log.push({ event: 'terminal', op })
+    s.activity = null
+    s.sent = null
+    s.sentMajor = null
+    s.sentMinor = null
+    s.failures = 0
+    s.status = op === 'end' ? 'Ended' : 'The activity had ended'
+    return Math.max(now, s.lastStartAt + MIN_START_GAP_MS)
+  }
+  if (r.status >= 400 && r.status < 500) {
+    s.backoffUntil = now + REFUSED_RETRY_MS
+    s.status = 'Hark refused a request; trying again later'
+    return s.backoffUntil
+  }
+  // 5xx, network, timeout: back off, doubling.
+  s.failures += 1
+  s.backoffUntil = now + failureBackoff(s.failures)
+  s.status = 'Hark unreachable; retrying'
+  return s.backoffUntil
+}
+
+/** A pending (202) answer: an identical request is in flight. Retry it. */
+function pending(s: ActivityState, now: number): number {
+  s.failures += 1
+  s.backoffUntil = now + failureBackoff(s.failures)
+  return s.backoffUntil
+}
+
+async function start(
+  s: ActivityState,
+  card: Card,
+  ctx: Ctx,
+  opts: { test: boolean; replace: boolean },
+): Promise<number | null> {
+  const { now, client, viewerId } = ctx
+  const body = {
+    ...card.content,
+    key: activityKey(viewerId),
+    replace: opts.replace,
+    expiresInSeconds: EXPIRES_IN_SECONDS,
+    staleAfterSeconds: STALE_AFTER_SECONDS,
+  }
+  s.window.push(now)
+  s.lastStartAt = now
+  const r = await client.start(
+    body,
+    idem('start', s, body.key, { ...body, now }),
+  )
+  if (!r.ok) return failed(s, r, 'start', ctx)
+  if (r.pending) return pending(s, now)
+  s.activity = {
+    id: r.activityId ?? activityKey(viewerId),
+    startedAt: now,
+    expiresAt: r.expiresAt
+      ? Date.parse(r.expiresAt)
+      : now + EXPIRES_IN_SECONDS * 1000,
+    test: opts.test,
+  }
+  s.ops += 1
+  s.failures = 0
+  s.deliberate = false
+  s.sent = card.content
+  s.sentMajor = card.major
+  s.sentMinor = card.minor
+  s.lastSentAt = now
+  s.lastError = null
+  s.status =
+    r.accepted === 0
+      ? 'Started, but no iPhone took it (is Hark installed and signed in?)'
+      : opts.test
+        ? 'Test activity sent'
+        : `Showing ${card.content.title}`
+  ctx.log.push({
+    event: 'started',
+    activityId: s.activity.id,
+    replace: opts.replace,
+    accepted: r.accepted,
+    title: card.content.title,
+  })
+  return null
+}
+
+async function end(
+  s: ActivityState,
+  body: EndRequest,
+  ctx: Ctx,
+  why: string,
+): Promise<number | null> {
+  const { now, client } = ctx
+  const id = s.activity!.id
+  s.window.push(now)
+  const r = await client.end(id, body, idem('end', s, id, body))
+  if (!r.ok) return failed(s, r, 'end', ctx)
+  if (r.pending) return pending(s, now)
+  ctx.log.push({ event: 'ended', activityId: id, why })
+  if (s.focus) s.ended[s.focus.key] = now
+  s.activity = null
+  s.sent = null
+  s.sentMajor = null
+  s.sentMinor = null
+  s.ops += 1
+  s.failures = 0
+  s.lastEndAt = now
+  s.lastSentAt = now
+  s.lastError = null
+  s.status = `Ended: ${body.status}`
+  return null
+}
+
+/** The card's end when we end without a Final (focus off, nothing on). */
+function quietEnd(s: ActivityState, why: string): EndRequest {
+  return {
+    status: s.sent?.status ?? 'Sportsline',
+    symbol: s.sent?.symbol ?? 'terminal',
+    detail: why,
+    dismissAfterSeconds: 0,
+  }
+}
+
+/**
+ * One step. `candidates` are what's on now with their cards (any order);
+ * the state is copied, never changed in place.
+ */
+export async function step(
+  prev: ActivityState,
+  settings: ActivitySettings,
+  candidates: ReadonlyArray<Candidate>,
+  ctx: Omit<Ctx, 'log'>,
+): Promise<StepResult> {
+  const s: ActivityState = structuredClone(prev)
+  const log: Array<LogEvent> = []
+  const c: Ctx = { ...ctx, log }
+  const { now } = ctx
+  const done = (wakeAt: number | null): StepResult => ({
+    state: s,
+    wakeAt,
+    log,
+  })
+
+  for (const [k, at] of Object.entries(s.ended))
+    if (now - at > ENDED_FORGET_MS) delete s.ended[k]
+  const room = windowRoom(s.window, now)
+  s.window = room.recent
+  if (now < s.backoffUntil) return done(s.backoffUntil)
+  if (room.openAt > now) return done(room.openAt)
+
+  const focus = chooseFocus(
+    s.focus,
+    candidates,
+    settings,
+    now,
+    new Set(Object.keys(s.ended)),
+  )
+  if (focus && focus.key !== s.focus?.key) {
+    log.push({
+      event: 'focus',
+      from: s.focus?.key ?? null,
+      to: focus.key,
+      rank: focus.rank,
+    })
+    s.focus = { key: focus.key, since: now, rank: focus.rank }
+  } else if (focus && s.focus) s.focus.rank = focus.rank
+
+  // ── Nothing to show ──────────────────────────────────────────────────
+  if (!focus) {
+    if (s.focus) log.push({ event: 'focus', from: s.focus.key, to: null })
+    s.focus = null
+    if (!s.activity) {
+      s.idleSince = null
+      // A settings change with nothing on doesn't license taking another
+      // integration's slot hours later.
+      s.deliberate = false
+      if (!s.lastError || now >= s.backoffUntil)
+        s.status = settings.mode === 'off' ? 'Off' : 'Nothing live to show'
+      return done(null)
+    }
+    if (settings.mode === 'off')
+      return done(
+        await end(s, quietEnd(s, 'Live Activity turned off'), c, 'off'),
+      )
+    s.idleSince ??= now
+    const until = s.activity.test
+      ? s.activity.startedAt + TEST_SHOWS_MS
+      : s.idleSince + IDLE_END_MS
+    if (now < until) return done(until)
+    return done(await end(s, quietEnd(s, 'Nothing live right now'), c, 'idle'))
+  }
+  s.idleSince = null
+  const card = focus.card
+
+  // ── Over: end with the Final ─────────────────────────────────────────
+  if (card.end) {
+    if (!s.activity) {
+      // Never start a card only to end it.
+      s.ended[focus.key] = now
+      s.focus = null
+      return done(now)
+    }
+    return done(await end(s, card.end, c, 'final'))
+  }
+
+  // ── No card on the phone: start one ──────────────────────────────────
+  if (!s.activity) {
+    const startAt = Math.max(
+      s.lastStartAt + MIN_START_GAP_MS,
+      s.deliberate ? 0 : s.lastEndAt + AFTER_END_HOLD_MS,
+    )
+    if (now < startAt) return done(startAt)
+    const wait = await start(s, card, c, { test: false, replace: s.deliberate })
+    return done(wait)
+  }
+
+  // ── Eight hours are nearly up: start afresh under the same key ───────
+  if (now >= s.activity.expiresAt - RENEW_BEFORE_EXPIRY_MS) {
+    const startAt = s.lastStartAt + MIN_START_GAP_MS
+    if (now < startAt) return done(startAt)
+    log.push({ event: 'renew', activityId: s.activity.id })
+    return done(await start(s, card, c, { test: false, replace: true }))
+  }
+
+  // ── Update what changed, paced ───────────────────────────────────────
+  const body = changedFields(s.sent, card.content)
+  if (Object.keys(body).length === 0) {
+    s.sentMajor = card.major
+    s.sentMinor = card.minor
+    return done(null)
+  }
+  const kind = card.major !== s.sentMajor || s.activity.test ? 'major' : 'minor'
+  const at = sendAfter(s.lastSentAt, kind, card.league)
+  if (now < at) return done(at)
+  const id = s.activity.id
+  s.window.push(now)
+  const r = await c.client.update(id, body, idem('update', s, id, body))
+  if (!r.ok) return done(failed(s, r, 'update', c))
+  if (r.pending) return done(pending(s, now))
+  s.ops += 1
+  s.failures = 0
+  s.sent = card.content
+  s.sentMajor = card.major
+  s.sentMinor = card.minor
+  s.lastSentAt = now
+  s.lastError = null
+  s.activity.test = false
+  s.status = `Showing ${card.content.title}`
+  log.push({ event: 'updated', kind, fields: Object.keys(body).join(',') })
+  return done(null)
+}
+
+/**
+ * The settings screen's test: start (taking the slot, since the owner
+ * asked) a test card, a minute after any other start at the soonest.
+ */
+export async function sendTest(
+  prev: ActivityState,
+  style: HarkStyle,
+  ctx: Omit<Ctx, 'log'>,
+): Promise<StepResult & { sent: boolean; retryInSeconds: number | null }> {
+  const s: ActivityState = structuredClone(prev)
+  const log: Array<LogEvent> = []
+  const { now } = ctx
+  const startAt = Math.max(s.lastStartAt + MIN_START_GAP_MS, s.backoffUntil)
+  if (now < startAt)
+    return {
+      state: s,
+      wakeAt: null,
+      log,
+      sent: false,
+      retryInSeconds: Math.ceil((startAt - now) / 1000),
+    }
+  const wait = await start(
+    s,
+    testCard(style),
+    { ...ctx, log },
+    { test: true, replace: true },
+  )
+  const sent = wait === null
+  if (sent) {
+    s.focus = null
+    s.idleSince = null
+  }
+  return {
+    state: s,
+    wakeAt: sent ? now + TEST_SHOWS_MS : wait,
+    log,
+    sent,
+    retryInSeconds: null,
+  }
+}

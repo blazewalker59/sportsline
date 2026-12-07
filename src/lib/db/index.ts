@@ -16,12 +16,14 @@ import type { LiveGame } from '@/lib/live/LiveGame'
 import type { LiveHub } from '@/lib/live/LiveHub'
 import type { Scheduler } from '@/lib/live/Scheduler'
 import type { ViewerSync } from '@/lib/live/ViewerSync'
+import type { LiveActivity } from '@/lib/liveActivity/LiveActivity'
 
 /**
  * Bindings, public vars, and secrets on the Worker.
  *
  * Bindings (wrangler.jsonc; repeated under env.production, because Wrangler
- * does not inherit them): DB, LIVE_GAME, LIVE_HUB, SCHEDULER, VIEWER_SYNC.
+ * does not inherit them): DB, LIVE_GAME, LIVE_HUB, SCHEDULER, VIEWER_SYNC,
+ * LIVE_ACTIVITY.
  *
  * Public vars (wrangler.jsonc env.production.vars, not secrets):
  * CANONICAL_HOST, VAPID_PUBLIC_KEY, VAPID_SUBJECT, ADMIN_EMAILS.
@@ -29,7 +31,8 @@ import type { ViewerSync } from '@/lib/live/ViewerSync'
  * Secrets (`wrangler secret put <NAME> --env production`; names and local
  * placeholders in .env.example, copied to .dev.vars): BETTER_AUTH_SECRET,
  * BETTER_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
- * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK.
+ * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK,
+ * HARK_WEBHOOK_URL.
  */
 export interface CloudflareEnv {
   DB: D1Database
@@ -37,6 +40,7 @@ export interface CloudflareEnv {
   LIVE_HUB: DurableObjectNamespace<LiveHub>
   SCHEDULER: DurableObjectNamespace<Scheduler>
   VIEWER_SYNC: DurableObjectNamespace<ViewerSync>
+  LIVE_ACTIVITY: DurableObjectNamespace<LiveActivity>
   BETTER_AUTH_SECRET?: string
   BETTER_AUTH_URL?: string
   GOOGLE_CLIENT_ID?: string
@@ -56,6 +60,11 @@ export interface CloudflareEnv {
   ODDS_API_KEY?: string
   /** Emails (comma-separated) who see the health page and get error pushes. */
   ADMIN_EMAILS?: string
+  /**
+   * The owner's Hark webhook (https://hark.fyi/hooks/whk_…) for their iPhone
+   * Live Activity (docs/adr/0014). A credential: never logged.
+   */
+  HARK_WEBHOOK_URL?: string
 }
 
 export type Database = DrizzleD1Database<typeof schema>

@@ -1,0 +1,63 @@
+{
+  "title": "live-activity.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LiveActivityInput",
+  "$defs": {
+    "LiveActivityInput": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/LiveActivityMode"
+        },
+        "pinnedGameId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pinnedLeagueRowId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "$ref": "#/$defs/LiveActivityStyle"
+        }
+      },
+      "required": [
+        "mode",
+        "style"
+      ]
+    },
+    "LiveActivityMode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "game",
+        "fantasy",
+        "off"
+      ]
+    },
+    "LiveActivityStyle": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "ring",
+        "hero",
+        "terminal",
+        "steps"
+      ]
+    }
+  }
+}

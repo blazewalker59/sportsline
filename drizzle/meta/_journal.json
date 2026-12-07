@@ -281,6 +281,13 @@
       "when": 1796522990502,
       "tag": "0039_timeline_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796613129518,
+      "tag": "0040_live_activity",
+      "breakpoints": true
     }
   ]
 }

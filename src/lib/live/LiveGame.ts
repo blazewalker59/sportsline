@@ -36,6 +36,7 @@ import type {
   SourceBox,
   SourceItem,
 } from '@/lib/model/types'
+import type { GameSignal } from '@/lib/liveActivity/candidates'
 import { sourceFor } from '@/lib/sources'
 import { isCollege } from '@/lib/model/types'
 import {
@@ -83,6 +84,12 @@ const ENDED_KEY = 'ended'
 /** When refresh() last polled; page views of a Game ask at most this often. */
 const REFRESHED_KEY = 'refreshedAt'
 export const REFRESH_EVERY_MS = 5 * 60_000
+/**
+ * Live Activities (docs/adr/0014) watching this Game: viewer id → until
+ * when (ms). Each is signalled after a poll that changed what its card
+ * shows; a watcher renews itself every few minutes, or lapses.
+ */
+const WATCHERS_KEY = 'activityWatchers'
 /** Consecutive polls the Source answered with its fallback. */
 const FALLBACKS_KEY = 'fallbacks'
 /**
@@ -118,6 +125,8 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
   private knownPlayers = new Map<string, string>()
   /** The poll in progress, so the next waits its turn (see exclusive). */
   private polling: Promise<unknown> = Promise.resolve()
+  /** What Live Activities were last told (status, score, clock). */
+  private signalled: string | null = null
 
   /**
    * Start (or keep) tracking this Game. Idempotent; the schedule sync calls
@@ -160,6 +169,22 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
 
   alarm(): Promise<void> {
     return this.exclusive(() => this.poll())
+  }
+
+  /**
+   * A Live Activity asks to be told about this Game until `until` (ms);
+   * 0 stops. Its next signal carries the latest state.
+   */
+  async watchActivity(viewerId: string, until: number): Promise<void> {
+    const watchers =
+      (await this.ctx.storage.get<Record<string, number>>(WATCHERS_KEY)) ?? {}
+    const now = Date.now()
+    for (const [id, t] of Object.entries(watchers))
+      if (t <= now) delete watchers[id]
+    if (until > now) watchers[viewerId] = until
+    else delete watchers[viewerId]
+    this.signalled = null
+    await this.ctx.storage.put(WATCHERS_KEY, watchers)
   }
 
   /**
@@ -676,11 +701,80 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
         )
       }
     }
+    if (!backfilling) {
+      await this.signalActivities(game, snapshot, situation, events, freshIds)
+    }
     // The cap only matters while a Game can still score.
     if (snapshot.status === 'final') {
       await this.ctx.storage.delete(ALERT_LOG_KEY)
     }
     return items
+  }
+
+  /**
+   * Tell watching Live Activities (docs/adr/0014) what changed: only when
+   * the status, score or clock moved, or a fresh Play is worth showing (an
+   * Alert candidate or a Notable Play), so a quiet poll costs nothing. The
+   * activity paces what it sends to Hark; a failure here never stops the
+   * Game being tracked.
+   */
+  private async signalActivities(
+    game: TrackRequest,
+    snapshot: GameSnapshot,
+    situation: GameSnapshot['situation'],
+    events: ReadonlyArray<TimelineEvent>,
+    freshIds: ReadonlySet<string>,
+  ): Promise<void> {
+    const watchers =
+      (await this.ctx.storage.get<Record<string, number>>(WATCHERS_KEY)) ?? {}
+    const now = Date.now()
+    const viewers = Object.keys(watchers).filter((id) => watchers[id] > now)
+    if (viewers.length === 0) return
+    const plays = events.flatMap((e) =>
+      e.type === 'upsert' &&
+      freshIds.has(e.item.id) &&
+      e.item.headline &&
+      (isAlertCandidate(e.item, now) ||
+        (e.item.kind === 'play' &&
+          e.item.significance === 'notable' &&
+          e.item.status === 'active'))
+        ? [e.item]
+        : [],
+    )
+    const latest = plays.reduce<TimelineItem | null>(
+      (a, p) => (!a || p.sequence > a.sequence ? p : a),
+      null,
+    )
+    const signal: GameSignal = {
+      gameId: game.gameId,
+      status: snapshot.status,
+      score: snapshot.score,
+      segmentLabel: situation?.segmentLabel ?? null,
+      play: latest
+        ? {
+            id: latest.id,
+            headline: latest.headline!,
+            text: latest.summary,
+            at: now,
+          }
+        : null,
+    }
+    const key = `${signal.status}|${signal.score.away}|${signal.score.home}|${signal.segmentLabel}`
+    if (key === this.signalled && !signal.play) return
+    this.signalled = key
+    this.ctx.waitUntil(
+      Promise.allSettled(
+        viewers.map((id) =>
+          this.env.LIVE_ACTIVITY.get(
+            this.env.LIVE_ACTIVITY.idFromName(id),
+          ).onGame(signal),
+        ),
+      ).then((results) => {
+        for (const r of results)
+          if (r.status === 'rejected')
+            console.warn('[live-activity] signal failed', String(r.reason))
+      }),
+    )
   }
 
   /**

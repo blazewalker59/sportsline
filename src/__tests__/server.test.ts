@@ -77,6 +77,7 @@ vi.mock('@/lib/live/LiveHub', () => ({
 vi.mock('@/lib/live/LiveGame', () => ({ LiveGame: class {} }))
 vi.mock('@/lib/live/Scheduler', () => ({ Scheduler: class {} }))
 vi.mock('@/lib/live/ViewerSync', () => ({ ViewerSync: class {} }))
+vi.mock('@/lib/liveActivity/LiveActivity', () => ({ LiveActivity: class {} }))
 
 type Worker = {
   fetch: (

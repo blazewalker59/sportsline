@@ -1,0 +1,168 @@
+{
+  "title": "live-activity.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LiveActivityView",
+  "$defs": {
+    "LiveActivityView": {
+      "type": "object",
+      "properties": {
+        "settings": {
+          "$ref": "#/$defs/LiveActivitySettings"
+        },
+        "configured": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "showing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "focus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lastError": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "message"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lastSentAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "message",
+            "showing",
+            "focus",
+            "lastError",
+            "lastSentAt"
+          ]
+        },
+        "games": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "status"
+            ]
+          }
+        },
+        "matchups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "settings",
+        "configured",
+        "status",
+        "games",
+        "matchups"
+      ]
+    },
+    "LiveActivitySettings": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/LiveActivityMode"
+        },
+        "pinnedGameId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pinnedLeagueRowId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "style": {
+          "$ref": "#/$defs/LiveActivityStyle"
+        }
+      },
+      "required": [
+        "mode",
+        "pinnedGameId",
+        "pinnedLeagueRowId",
+        "style"
+      ]
+    },
+    "LiveActivityMode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "game",
+        "fantasy",
+        "off"
+      ]
+    },
+    "LiveActivityStyle": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "ring",
+        "hero",
+        "terminal",
+        "steps"
+      ]
+    }
+  }
+}
