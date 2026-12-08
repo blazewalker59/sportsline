@@ -43,7 +43,7 @@ export function LeagueBar({
   return (
     <div
       ref={row}
-      className="-mx-4 overflow-x-auto px-4 py-0.5 [scrollbar-width:none]"
+      className="rail -mx-4 -my-0.5 px-4 py-1 [scrollbar-width:none]"
     >
       <ol className="flex w-max gap-1.5" aria-label="Leagues">
         {(['all', ...items] as const).map((item) => {

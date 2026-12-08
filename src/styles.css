@@ -5,6 +5,23 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
+  A rail: a row that scrolls sideways and only sideways. overflow-x: auto
+  alone computes overflow-y to auto too, so a card pressed 1px down
+  (active:translate-y-px) or anything a hair taller made the rail draggable
+  up and down on a phone. Hidden on y (clip would compute to hidden anyway)
+  so it never scrolls vertically; vertical swipes pan the page (touch-action
+  keeps both pans), and a sideways overscroll never becomes back-navigation.
+  Rails whose children draw focus rings give them room with padding, not
+  overflow (py-1 with -my-1).
+*/
+@utility rail {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: manipulation;
+}
+
+/*
   Signal's three faces, served from the app (OFL, see fonts/OFL.txt): Inter
   for words and every number, Space Mono for labels, Doto (dot matrix) for
   the wordmark only. Latin is preloaded from the head (__root.tsx); latin-ext loads

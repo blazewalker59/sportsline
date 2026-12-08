@@ -47,7 +47,7 @@ export function DayStrip({
   return (
     <nav
       aria-label="Sports Day"
-      className="-mx-4 overflow-x-auto px-4 pt-1 pb-2 [scrollbar-width:none]"
+      className="rail -mx-4 px-4 pt-1 pb-2 [scrollbar-width:none]"
     >
       <ol className="flex w-max gap-1">
         {days.map((day) => {

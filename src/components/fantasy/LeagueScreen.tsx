@@ -128,7 +128,7 @@ export function LeagueScreen({ leagueId }: { leagueId: string }) {
           <div
             role="tablist"
             aria-label="League"
-            className="well -mt-2 flex gap-1 overflow-x-auto rounded-[13px] p-[3px] [scrollbar-width:none]"
+            className="rail well -mt-2 flex gap-1 rounded-[13px] p-[3px] [scrollbar-width:none]"
           >
             {TABS.map((t) => (
               <button
@@ -564,7 +564,7 @@ export function StandingsTable({ standings }: { standings: Standings }) {
   const ties = standings.rows.some((r) => r.ties > 0)
   const cut = standings.playoffTeams
   return (
-    <div className="overflow-x-auto rounded-card border border-border bg-surface px-3 py-2">
+    <div className="rail rounded-card border border-border bg-surface px-3 py-2">
       <table className="w-full text-[13px] whitespace-nowrap tabular-nums">
         <thead>
           <tr className="border-b border-border text-3xs text-muted uppercase">

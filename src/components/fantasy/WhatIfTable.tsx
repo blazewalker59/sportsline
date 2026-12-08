@@ -27,7 +27,7 @@ export function WhatIfTable({
     )
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-x-auto rounded-card border border-border bg-surface px-3 py-2">
+      <div className="rail rounded-card border border-border bg-surface px-3 py-2">
         <table className="w-full text-[13px] whitespace-nowrap tabular-nums">
           <thead>
             <tr className="border-b border-border text-3xs text-muted uppercase">
