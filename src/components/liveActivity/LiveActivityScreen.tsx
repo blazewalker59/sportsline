@@ -1,8 +1,8 @@
 /**
  * Live Activity (docs/adr/0014): the one card on the owner's iPhone Lock
- * Screen, through Hark. What it follows (auto, a pinned Game or Matchup,
- * or off), its layout, what's showing now and the last error, and a test.
- * Owner-only: anyone else is told so.
+ * Screen, through Hark. What it shows (auto, a pinned Game or Matchup, or
+ * off), its layout, what's on the phone now, and a test. Owner-only:
+ * anyone else is told so.
  */
 
 import { useState } from 'react'
@@ -13,6 +13,7 @@ import type {
 import { AppHeader } from '@/components/layout/AppHeader'
 import { InlineError } from '@/components/layout/RouteStates'
 import { RowsSkeleton } from '@/components/layout/Skeleton'
+import { StylePicker } from '@/components/liveActivity/StylePicker'
 import { Segmented } from '@/components/signal/Segmented'
 import { SectionLabel } from '@/components/signal/Section'
 import { useLiveActivity } from '@/lib/liveActivity/useLiveActivity'
@@ -22,7 +23,6 @@ import { useViewer } from '@/lib/viewer/useViewer'
 import { cn } from '@/lib/utils'
 
 type Mode = LiveActivityInput['mode']
-type Style = LiveActivityInput['style']
 
 const MODES: ReadonlyArray<readonly [Mode, string, string]> = [
   ['auto', 'Auto', 'Automatic'],
@@ -31,20 +31,17 @@ const MODES: ReadonlyArray<readonly [Mode, string, string]> = [
   ['off', 'Off', 'Off'],
 ]
 
-const MODE_HINTS: Record<Mode, string> = {
-  auto: 'Shows what matters most right now: a game you have a Prediction or Fantasy starters in (first when it’s close and late), then a game you follow, then your Matchup while its starters play. It switches only when something clearly matters more.',
-  game: 'Follows one game from start to final.',
-  fantasy: 'Follows one Matchup while its starters play.',
-  off: 'Nothing is sent to your phone.',
+/** One line under the mode keys, for the mode chosen. */
+export const MODE_HINTS: Record<Mode, string> = {
+  auto: 'Shows the game that matters most to you right now.',
+  game: 'Shows one game you pick, start to final.',
+  fantasy: 'Shows one Matchup you pick while your starters play.',
+  off: 'Nothing goes to your phone.',
 }
 
-const STYLES: ReadonlyArray<readonly [Style, string]> = [
-  ['hero', 'Hero'],
-  ['standard', 'Standard'],
-  ['ring', 'Ring'],
-  ['steps', 'Steps'],
-  ['terminal', 'Terminal'],
-]
+/** The engine's routine states: the status card's headline already says them. */
+const ROUTINE =
+  /^(Idle|Off|Ended|Nothing live.*|Showing .*|Test activity sent)$/
 
 export function LiveActivityScreen() {
   const { data: viewerState, isPending } = useViewer()
@@ -57,7 +54,7 @@ export function LiveActivityScreen() {
         <p className="mt-16 text-center text-sm text-muted">Sign in first.</p>
       ) : !admin ? (
         <Notice title="Only for the owner">
-          Live Activities go to the owner’s iPhone through their Hark account.
+          Live Activities go to the owner’s iPhone.
         </Notice>
       ) : (
         <Settings />
@@ -96,18 +93,19 @@ function Settings() {
     <div className="flex flex-col gap-6">
       {!view.configured && (
         <Notice title="Hark isn’t set up">
-          Set the <code>HARK_WEBHOOK_URL</code> secret to your Hark service’s
-          webhook. Nothing is sent until it is.
+          Set <code>HARK_WEBHOOK_URL</code> to your Hark webhook to start.
         </Notice>
       )}
       <section>
-        <SectionLabel title="Follows" index="L1" />
-        <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
+        <SectionLabel title="Show" index="L1" />
+        <div className="@container flex flex-col gap-3 rounded-card bg-surface p-4">
           <Segmented
             fill
-            label="What the Live Activity follows"
+            label="What the Live Activity shows"
             value={mode}
             options={MODES}
+            // Two by two where four keys across would crowd their names.
+            className="@max-[18rem]:grid-flow-row @max-[18rem]:grid-cols-2"
             onChange={(m) =>
               submit({
                 mode: m,
@@ -145,11 +143,8 @@ function Settings() {
       <section>
         <SectionLabel title="Layout" index="L2" />
         <div className="rounded-card bg-surface p-4">
-          <Segmented
-            fill
-            label="Live Activity layout"
+          <StylePicker
             value={s.style}
-            options={STYLES}
             onChange={(style) => submit({ style })}
           />
         </div>
@@ -167,45 +162,60 @@ function Settings() {
           onClick={() => test.mutate()}
           className="key flex h-10 w-full items-center justify-center rounded-control text-3xs font-bold uppercase disabled:opacity-60"
         >
-          {test.isPending ? 'Sending…' : 'Send a test activity'}
+          {test.isPending ? 'Sending…' : 'Send a test'}
         </button>
-        {test.data && (
-          <p role="status" className="text-xs text-muted">
-            {test.data.message}
-          </p>
-        )}
-        <p className="text-xs leading-relaxed text-muted">
-          Starting an activity alerts your phone; updates are silent. Starts are
-          at least a minute apart.
+        <p role="status" className="text-xs text-muted">
+          {test.data?.message ??
+            'A new card alerts your phone; updates are silent.'}
         </p>
       </div>
     </div>
   )
 }
 
-function Status({ view }: { view: LiveActivityView }) {
-  const { status } = view
+/**
+ * What's on the phone: a lit light and the card's title while one is up
+ * (with when it last changed), an unlit one otherwise. The engine's own
+ * status shows only when it says more than that (waiting, retrying).
+ */
+export function Status({ view }: { view: LiveActivityView }) {
+  const { status, settings } = view
   const timeZone = useTimeZone()
   const time = (iso: string) => clockTime(iso, timeZone)
+  const live = status.showing !== null
+  const headline = live
+    ? status.showing
+    : settings.mode === 'off'
+      ? 'Off'
+      : 'Nothing live'
+  const note = ROUTINE.test(status.message) ? null : status.message
   return (
     <section>
       <SectionLabel title="Now" index="L3" />
-      <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-card bg-surface p-4 text-sm">
-        <dt className="text-muted">Status</dt>
-        <dd>{status.message}</dd>
-        <dt className="text-muted">Showing</dt>
-        <dd>{status.showing ?? '—'}</dd>
-        <dt className="text-muted">Last update</dt>
-        <dd>{status.lastSentAt ? time(status.lastSentAt) : '—'}</dd>
+      <div className="flex flex-col gap-1.5 rounded-card bg-surface p-4 text-sm">
+        <p className="flex items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={cn('led', live ? 'led-pulse' : 'led-off')}
+          />
+          <span
+            className={cn('min-w-0 flex-1 truncate', !live && 'text-muted')}
+          >
+            {headline}
+          </span>
+          {live && status.lastSentAt && (
+            <span className="shrink-0 text-3xs text-muted uppercase">
+              Updated {time(status.lastSentAt)}
+            </span>
+          )}
+        </p>
+        {note && <p className="text-xs text-muted">{note}</p>}
         {status.lastError && (
-          <>
-            <dt className="text-muted">Last error</dt>
-            <dd className="break-words text-negative">
-              {time(status.lastError.at)} · {status.lastError.message}
-            </dd>
-          </>
+          <p className="text-xs break-words text-negative">
+            {time(status.lastError.at)} · {status.lastError.message}
+          </p>
         )}
-      </dl>
+      </div>
     </section>
   )
 }
