@@ -146,7 +146,7 @@ function Managers({ history }: { history: LeagueHistory }) {
   return (
     <section>
       <SectionHead title="All-time" index="H2" />
-      <div className={cn(PANEL, 'overflow-x-auto px-3 py-2')}>
+      <div className={cn(PANEL, 'rail px-3 py-2')}>
         <table className="w-full text-[13px] whitespace-nowrap tabular-nums">
           <thead>
             <tr className="border-b border-border text-3xs text-muted uppercase">

@@ -61,7 +61,7 @@ export function AvailableTable({
     limit,
   )
   return (
-    <div className="overflow-x-auto rounded-card border border-border bg-surface">
+    <div className="rail rounded-card border border-border bg-surface">
       <table className="w-max min-w-full border-separate border-spacing-0 text-xs tabular-nums">
         <thead>
           <tr>

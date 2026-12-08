@@ -24,7 +24,7 @@ export function PredictionsSection({
   const open = mine.find((p) => p.id === selected)
   return (
     <Section title="Your predictions">
-      <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none]">
+      <div className="rail -mx-4 -my-1 px-4 py-1 [scrollbar-width:none]">
         <ul className="flex gap-2">
           {mine.map((p) => (
             <li key={p.id} className="flex shrink-0">

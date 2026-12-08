@@ -249,7 +249,7 @@ function Breakdowns({ record: r }: { record: PredictionRecord }) {
     <div className="rounded-card bg-surface p-3">
       <div
         role="tablist"
-        className="well mb-3 flex gap-1 overflow-x-auto rounded-control p-1"
+        className="rail well mb-3 flex gap-1 rounded-control p-1"
       >
         {tabs
           .filter(([, , shown]) => shown)

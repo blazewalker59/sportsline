@@ -219,7 +219,7 @@ export function LiveBoard({
   // collapsed to one row.
   const cards = kind !== 'game'
   const rowList =
-    '-mx-4 flex snap-x snap-proximity scroll-px-4 gap-2 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]'
+    'rail -mx-4 -my-1 flex snap-x snap-proximity scroll-px-4 gap-2 px-4 py-1 [scrollbar-width:none]'
   return (
     <section
       ref={boardRef}
@@ -308,7 +308,7 @@ export function LiveBoard({
         <ul
           ref={chipsRef}
           data-no-swipe=""
-          className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]"
+          className="rail -mx-4 -my-1 flex gap-1.5 px-4 py-1 [scrollbar-width:none]"
         >
           {chips.map((p) =>
             p.kind === 'game' ? (
@@ -846,7 +846,7 @@ export function LiveTicker({
     <ul
       aria-label="Scores"
       data-no-swipe=""
-      className="flex items-center gap-1 overflow-x-auto overscroll-x-contain px-4 py-1.5 [scrollbar-width:none]"
+      className="rail flex items-center gap-1 px-4 py-1.5 [scrollbar-width:none]"
     >
       {lead && <li className="shrink-0 pr-1">{lead}</li>}
       {shown.map((g) => (

@@ -90,7 +90,7 @@ export function MatchupDays({
         <div
           role="listbox"
           aria-label="Matchup days"
-          className="well flex gap-1.5 overflow-x-auto rounded-[14px] p-1.5 pb-2"
+          className="rail well flex gap-1.5 rounded-[14px] p-1.5 pb-2"
         >
           {matchupChoices(m, days, summary).map((c) => (
             <Pill

@@ -402,7 +402,7 @@ function LineTable({ line }: { line: PlayerLine }) {
   return (
     <div className="border-t border-border px-3 py-2">
       <p className="mb-1 text-3xs text-muted uppercase">{line.title}</p>
-      <div className="overflow-x-auto [scrollbar-width:none]">
+      <div className="rail [scrollbar-width:none]">
         <table className="w-full text-center text-[13px] whitespace-nowrap tabular-nums">
           <thead>
             <tr className="text-muted">

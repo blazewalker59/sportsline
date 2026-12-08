@@ -88,7 +88,7 @@ export function ScrollX({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="overflow-x-auto overscroll-x-contain rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
+        className="rail rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
       >
         {children}
       </div>

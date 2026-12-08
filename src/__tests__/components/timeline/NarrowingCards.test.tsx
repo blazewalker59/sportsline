@@ -302,7 +302,12 @@ describe('the board of cards', () => {
   it('wraps into a grid from md and is a rail on a phone', () => {
     board([page.prediction(single()), page.prediction(combo())])
     const list = document.querySelector('[data-cards]')!
-    expect(list.className).toContain('overflow-x-auto')
+    // The shared rail (styles.css): sideways only, never dragged vertically.
+    expect(list.className.split(' ')).toContain('rail')
+    expect(list.className).not.toContain('overflow-x-auto')
+    // Room for the cards' focus rings is padding, not overflow.
+    expect(list.className).toMatch(/(^| )py-1( |$)/)
+    expect(list.className).toMatch(/(^| )-my-1( |$)/)
     expect(list.className).toContain('md:grid')
     expect(list.className).toContain('auto-fill')
   })

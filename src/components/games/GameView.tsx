@@ -137,7 +137,7 @@ export function Linescore({ box, game }: { box: GameBox; game: GameSummary }) {
     </tr>
   )
   return (
-    <div className="overflow-x-auto rounded-card border border-border bg-surface pt-1 pb-0.5">
+    <div className="rail rounded-card border border-border bg-surface pt-1 pb-0.5">
       <table className="w-full border-separate border-spacing-0 text-[13px] tabular-nums">
         <thead>
           <tr className="text-3xs text-muted uppercase">
