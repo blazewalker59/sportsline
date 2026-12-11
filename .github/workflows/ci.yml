@@ -1,84 +1,44 @@
-name: CI/CD
+name: CI
 
-# One gate: `bun run ci` (format, lint, types, db:check, tests, build).
-# Local `bun run ci` and `bun run ship` call that same script. `ship` and the
-# deploy job then run `bun run deploy` (remote D1 migrations, then wrangler).
+# One gate for the web app: the shared reusable workflow in blazewalker59/ci
+# runs `bun run ci` (format, lint, types, db:check, vitest with tear
+# properties, tear model tests, build) with fixed seeds.
 #
 #   PR:            ci (gate only)
-#   push to main:  ci (+artifact) ─ deploy (reuses the build)
+#   push to main:  ci (+dist artifact) -> deploy: migrate:remote, deploy:dist
+#                  (the tested dist/, never rebuilt), smoke /health
+#   nightly:       fresh tear seeds, deeper model run, deploy-token check
 #
-# There is no staging: merges to main deploy straight to production.
+# There is no staging: merges to main deploy straight to production. The
+# macOS client (native/) has its own lane, native.yml.
 on:
+  pull_request:
+    paths-ignore:
+      ['**/*.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', 'native/**']
   push:
     branches: [main]
-  pull_request:
+    paths-ignore:
+      ['**/*.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', 'native/**']
+  schedule:
+    - cron: '41 7 * * *' # nightly deep tear run
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   # Never cancel a main-branch run mid-deploy; superseded PR runs are fair game.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-jobs:
-  checks:
-    name: CI
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
-      - name: Check, test, and build
-        run: bun run ci
-      - name: Upload build artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: dist/
-          retention-days: 1
+permissions:
+  contents: read
 
-  deploy:
-    name: Deploy to Cloudflare Workers
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [checks]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      # Installed for wrangler alone, pinned by bun.lock (same binary as
-      # `bun run ship` locally).
-      - run: bun install --frozen-lockfile
-      - name: Download build artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: dist
-          path: dist/
-      # Secrets (see README and .env.example) are set out-of-band with
-      # `wrangler secret put`. Migrations go first, so new code never queries
-      # columns that don't exist yet; a failure here stops the deploy.
-      # Same command as `bun run deploy` / `bun run ship`.
-      - name: Apply D1 migrations and deploy
-        run: bun run deploy
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      # Verifies the Worker + D1 and starts the Scheduler loop (docs/adr/0001,
-      # "Scheduling"), so schedules sync without waiting for a visitor.
-      - name: Smoke check /health
-        run: curl -fsS --retry 5 --retry-delay 3 --retry-all-errors https://sportsline.dev/health
+jobs:
+  app:
+    uses: blazewalker59/ci/.github/workflows/app.yml@485b7a32c3f509424cd4e4ba73ca724ff560b792 # main @ 2026-12-11
+    with:
+      mode: ${{ github.event_name == 'schedule' && 'nightly' || 'gate' }}
+      deploy: true
+      health-url: https://sportsline.dev/health
+      environment: production
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

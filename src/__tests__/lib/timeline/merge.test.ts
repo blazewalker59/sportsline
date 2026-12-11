@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
+import type { Gen } from '@anomaly/tear/pbt'
+import type {
+  GameSummary,
+  TimelineEvent,
+  TimelineItem,
+} from '@/lib/model/timeline'
+import type { TimelineState } from '@/lib/timeline/merge'
 import {
   applyEvents,
   applyEventsToPages,
@@ -7,7 +15,6 @@ import {
   orderedGames,
   orderedItems,
   readMarkerIndex,
-  withItems,
 } from '@/lib/timeline/merge'
 
 const DAY = '2026-10-01'
@@ -60,51 +67,112 @@ function game(id: string, status: string, startsAt: string): GameSummary {
   }
 }
 
+// Live events as a rule: upserts, removes and Games over five ids, with
+// times and sequences from tiny pools so ties are common, and the odd item
+// from another Sports Day.
+const IDS = ['a', 'b', 'c', 'd', 'e'] as const
+const genId = gen.constantFrom(...IDS)
+const genEvent: Gen<TimelineEvent> = gen.oneOf(
+  gen
+    .record({
+      id: genId,
+      minute: gen.int({ min: 0, max: 2 }),
+      sequence: gen.int({ min: 0, max: 2 }),
+      description: gen.constantFrom('Single', 'E6'),
+      otherDay: gen.int({ min: 0, max: 5 }),
+    })
+    .map(({ id, minute, sequence, description, otherDay }) => ({
+      type: 'upsert' as const,
+      item: item(id, `2026-10-01T23:0${minute}:00Z`, sequence, {
+        description,
+        ...(otherDay === 0 ? { sportsDay: '2026-09-30' } : {}),
+      }),
+    })),
+  genId.map((id) => ({ type: 'remove' as const, id, gameId: 'g1' })),
+  gen
+    .record({ id: genId, status: gen.constantFrom('live', 'final') })
+    .map(({ id, status }) => ({
+      type: 'game' as const,
+      game: game(id, status, '2026-10-01T23:00:00Z'),
+    })),
+)
+const genEvents = gen.array(genEvent, { maxLength: 8 })
+
+/** The state's contents by id (orderedItems' order is its own property). */
+const view = (s: TimelineState) => ({
+  sportsDay: s.sportsDay,
+  items: [...s.items].sort(([a], [b]) => a.localeCompare(b)),
+  games: [...s.games].sort(([a], [b]) => a.localeCompare(b)),
+})
+
 describe('Timeline merge', () => {
-  it('orders newest first, breaking ties by in-Game sequence', () => {
-    const s = withItems(emptyState(DAY), [
-      item('a', '2026-10-01T23:00:00Z', 1),
-      item('c', '2026-10-01T23:05:00Z', 3),
-      item('b', '2026-10-01T23:05:00Z', 2),
-    ])
-    expect(orderedItems(s).map((i) => i.id)).toEqual(['c', 'b', 'a'])
-  })
+  propTest(
+    'applying events twice is the same as once',
+    property(genEvents, (events, cx) => {
+      cx.collect(`${events.length} events`)
+      const once = applyEvents(emptyState(DAY), events)
+      expect(view(applyEvents(once, events)), 'idempotent').toEqual(view(once))
+    }),
+  )
 
-  it('replaces an item in place on a Revision', () => {
-    let s = withItems(emptyState(DAY), [item('a', '2026-10-01T23:00:00Z')])
-    s = applyEvents(s, [
-      {
-        type: 'upsert',
-        item: item('a', '2026-10-01T23:00:00Z', 0, {
-          description: 'E6',
-          revisedAt: 'now',
-        }),
-      },
-    ])
-    expect(orderedItems(s)).toHaveLength(1)
-    expect(orderedItems(s)[0].description).toBe('E6')
-  })
+  propTest(
+    'splitting the events anywhere gives the same state',
+    property(genEvents, gen.int({ min: 0, max: 8 }), (events, at, cx) => {
+      const cut = Math.min(at, events.length)
+      cx.collect(cut === 0 || cut === events.length ? 'edge' : 'middle')
+      const whole = applyEvents(emptyState(DAY), events)
+      const split = applyEvents(
+        applyEvents(emptyState(DAY), events.slice(0, cut)),
+        events.slice(cut),
+      )
+      expect(view(split), 'split').toEqual(view(whole))
+    }),
+  )
 
-  it('drops Removals and ignores unknown ids', () => {
-    let s = withItems(emptyState(DAY), [item('a', '2026-10-01T23:00:00Z')])
-    s = applyEvents(s, [
-      { type: 'remove', id: 'zzz', gameId: 'g1' },
-      { type: 'remove', id: 'a', gameId: 'g1' },
-    ])
-    expect(orderedItems(s)).toEqual([])
-  })
+  propTest(
+    'orderedItems is newest first, in-Game order on ties, one per id, the day only',
+    property(genEvents, (events, cx) => {
+      const items = orderedItems(applyEvents(emptyState(DAY), events))
+      cx.collect(`${items.length} items`)
+      const ids = items.map((i) => i.id)
+      expect(new Set(ids).size, 'unique ids').toBe(ids.length)
+      for (const i of items) expect(i.sportsDay, 'same Sports Day').toBe(DAY)
+      for (let k = 1; k < items.length; k++) {
+        const [a, b] = [items[k - 1], items[k]]
+        const ordered =
+          a.occurredAt > b.occurredAt ||
+          (a.occurredAt === b.occurredAt && a.sequence >= b.sequence)
+        expect(ordered, 'newest first, then in-Game order').toBe(true)
+      }
+      // Every id whose last event that day is an upsert is there, as sent.
+      const last = new Map<string, TimelineItem | null>()
+      for (const e of events) {
+        if (e.type === 'upsert' && e.item.sportsDay === DAY)
+          last.set(e.item.id, e.item)
+        if (e.type === 'remove') last.set(e.id, null)
+      }
+      const want = [...last.values()].filter((i): i is TimelineItem => !!i)
+      expect(
+        [...items].sort((x, y) => x.id.localeCompare(y.id)),
+        'latest upserts, nothing removed',
+      ).toEqual(want.sort((x, y) => x.id.localeCompare(y.id)))
+    }),
+  )
 
-  it('ignores items from another Sports Day', () => {
-    const s = applyEvents(emptyState(DAY), [
-      {
-        type: 'upsert',
-        item: item('old', '2026-09-30T23:00:00Z', 0, {
-          sportsDay: '2026-09-30',
-        }),
-      },
-    ])
-    expect(orderedItems(s)).toEqual([])
-  })
+  propTest(
+    'a remove for an id never upserted is a no-op',
+    property(genEvents, genId, (events, id, cx) => {
+      const kept = events.filter(
+        (e) =>
+          !(e.type === 'upsert' && e.item.id === id) &&
+          !(e.type === 'remove' && e.id === id),
+      )
+      cx.collect(kept.length === events.length ? 'untouched' : 'filtered')
+      const s = applyEvents(emptyState(DAY), kept)
+      const after = applyEvents(s, [{ type: 'remove', id, gameId: 'g1' }])
+      expect(after, 'same state object').toBe(s)
+    }),
+  )
 
   it('lists live Games first, then upcoming, then finished', () => {
     const s = applyEvents(emptyState(DAY), [

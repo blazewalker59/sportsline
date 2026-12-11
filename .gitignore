@@ -14,3 +14,9 @@ coverage/*
 
 # Agent worktrees (local only)
 .claude/worktrees/
+
+# tear
+.tear-failures/
+.tear-report.json
+.ci.log
+node_modules/.cache/
