@@ -51,7 +51,7 @@ describe('Landing', () => {
     prefersReducedMotion(true)
     render(<Landing />)
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
-      'Every play that matters to you, live.',
+      'Every play that matters, live.',
     )
   })
 

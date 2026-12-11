@@ -20,6 +20,17 @@ describe('stage layout', () => {
     }
   })
 
+  it('never lets two resting plays share a spot, and keeps ~5 in view', () => {
+    for (const layout of [COMPACT, WIDE]) {
+      expect(layout.slots).toBeLessThanOrEqual(5)
+      const points = [0, 1, 2, 3, 4]
+        .slice(0, layout.slots)
+        .map((k) => slotPoint(layout, k, laneOf(k)))
+      const keys = new Set(points.map((p) => `${p.x},${p.y}`))
+      expect(keys.size).toBe(points.length)
+    }
+  })
+
   it('alternates lanes, left and right of the rail', () => {
     expect([0, 1, 2, 3].map(laneOf)).toEqual([-1, 1, -1, 1])
     expect(slotPoint(WIDE, 2, -1).x).toBe(-slotPoint(WIDE, 2, 1).x)
@@ -28,7 +39,7 @@ describe('stage layout', () => {
   it('gives the still the engine’s numbers, from the floor’s corner', () => {
     const p = slotPoint(WIDE, 1, 1)
     expect(slotVars(1, 1)['--hs-x-w']).toBe(`${p.x + WIDE.floorW / 2}px`)
-    expect(slotVars(1, 1)['--hs-y-w']).toBe(`${p.y + WIDE.floorD / 2}px`)
+    expect(slotVars(1, 1)['--hs-y-w']).toBe(`${p.y + WIDE.floorBack}px`)
   })
 })
 

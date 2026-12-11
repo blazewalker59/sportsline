@@ -14,7 +14,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PlayFaces } from './PlayCard'
-import { COMPACT, WIDE, WIDE_QUERY, laneOf, slotPoint } from './stageLayout'
+import {
+  COMPACT,
+  WIDE,
+  WIDE_QUERY,
+  floorX,
+  floorY,
+  focusPoint,
+  laneOf,
+  slotFog,
+  slotPoint,
+  slotScale,
+} from './stageLayout'
 import { FloorSurface, Fog } from './stageParts'
 import type { DemoPlay, Tier } from './plays'
 import type { Lane, StageLayout } from './stageLayout'
@@ -36,6 +47,12 @@ interface Body {
   vx: number
   vy: number
   vz: number
+  /** Drawn size beyond perspective: smaller the farther back. */
+  scale: number
+  scaleV: number
+  /** The haze last written, so it's only written when it changes. */
+  fogShown: number
+  frontShown: boolean
   /** Squash (positive) and stretch (negative). */
   q: number
   qv: number
@@ -72,30 +89,30 @@ const DROP: Record<
   }
 > = {
   1: {
-    height: 560,
-    speed: 250,
-    gravity: 3600,
-    hang: 0,
-    rest: 1.05,
-    squash: 0.2,
-    trauma: 0.3,
-    rings: 1,
-    dust: 8,
-    bits: 0,
-    hop: 110,
-  },
-  2: {
-    height: 700,
-    speed: 350,
+    height: 680,
+    speed: 300,
     gravity: 4600,
     hang: 0,
-    rest: 1.2,
-    squash: 0.28,
-    trauma: 0.52,
+    rest: 1.05,
+    squash: 0.27,
+    trauma: 0.42,
     rings: 2,
-    dust: 12,
-    bits: 10,
-    hop: 190,
+    dust: 14,
+    bits: 0,
+    hop: 170,
+  },
+  2: {
+    height: 820,
+    speed: 380,
+    gravity: 5600,
+    hang: 0.06,
+    rest: 1.2,
+    squash: 0.33,
+    trauma: 0.64,
+    rings: 2,
+    dust: 18,
+    bits: 14,
+    hop: 240,
   },
   3: {
     height: 980,
@@ -271,6 +288,10 @@ class Sim {
       vx: 0,
       vy: 0,
       vz: dropping ? -tier.speed : 0,
+      scale: slotScale(this.layout, slot),
+      scaleV: 0,
+      fogShown: -1,
+      frontShown: false,
       q: 0,
       qv: 0,
       flip: 0,
@@ -307,8 +328,16 @@ class Sim {
     }
   }
 
+  /** Where a play rests: its slot, or in front of everything when turned over. */
   target(b: Body) {
-    return slotPoint(this.layout, b.slot, b.lane)
+    return b.flipped
+      ? focusPoint(this.layout)
+      : slotPoint(this.layout, b.slot, b.lane)
+  }
+
+  anyFlipped(): boolean {
+    for (const b of this.bodies.values()) if (b.flipped) return true
+    return false
   }
 
   /** Waiting on the visitor: nothing new drops. */
@@ -355,9 +384,13 @@ class Sim {
 
   toggle(key: string) {
     const b = this.bodies.get(key)
-    if (!b || b.mode === 'exit') return
-    this.setFlipped(b, !b.flipped)
-    if (b.flipped) b.rollV += rand(-60, 60)
+    if (!b || b.mode === 'exit' || b.mode === 'drop') return
+    const flip = !b.flipped
+    // One at a time: the play turned over comes forward on its own.
+    if (flip) this.unflipAll()
+    this.setFlipped(b, flip)
+    if (b.mode === 'free') b.mode = 'slot'
+    if (flip) b.rollV += rand(-60, 60)
   }
 
   unflipAll() {
@@ -501,7 +534,7 @@ class Sim {
     for (const o of this.bodies.values()) {
       if (o === b || o.mode === 'drop' || o.mode === 'exit') continue
       const d = Math.hypot(o.x - b.x, o.y - b.y)
-      const k = Math.max(0, 1 - d / (this.layout.floorD * 0.9))
+      const k = Math.max(0, 1 - d / (this.layout.gap * 4.5))
       o.vz += tier.hop * k
       o.rollV += rand(-1, 1) * 70 * k * b.play.tier
     }
@@ -600,6 +633,9 @@ class Sim {
       return
     }
 
+    const size = b.flipped ? 1.04 : slotScale(l, b.slot)
+    ;[b.scale, b.scaleV] = spring(b.scale, b.scaleV, size, 90, 16, dt)
+
     if (b.mode === 'slot') {
       const p = this.target(b)
       ;[b.x, b.vx] = spring(b.x, b.vx, p.x, 90, 15, dt)
@@ -615,8 +651,8 @@ class Sim {
         b.vy = 0
       }
       // The walls: as far as the rail runs back, a little in front of NOW.
-      const mx = l.spread * 2.1
-      const minY = l.front - 40 - l.slots * l.gap
+      const mx = l.lanes[l.lanes.length - 1] + l.cardW * 0.4
+      const minY = l.front - l.back - l.slots * l.gap
       const maxY = l.front + 110
       if (Math.abs(b.x) > mx) {
         b.x = Math.sign(b.x) * mx
@@ -664,6 +700,8 @@ class Sim {
         const movingA = a.mode !== 'slot'
         const movingB = b.mode !== 'slot'
         if (!movingA && !movingB) continue
+        // A play turned over floats clear of the rest.
+        if (a.flipped || b.flipped) continue
         const dx = b.x - a.x
         const dy = (b.y - a.y) * 1.6
         const d = Math.hypot(dx, dy)
@@ -758,10 +796,10 @@ class Sim {
 
   cardTransform(b: Body): string {
     const l = this.layout
-    const X = b.x + l.floorW / 2
-    const Y = b.y + l.floorD / 2
-    const sx = 1 + b.q * 0.55
-    const sy = 1 - b.q
+    const X = floorX(l, b.x)
+    const Y = floorY(l, b.y)
+    const sx = (1 + b.q * 0.55) * b.scale
+    const sy = (1 - b.q) * b.scale
     return (
       `translate3d(calc(${X.toFixed(1)}px - 50%), calc(${Y.toFixed(1)}px - 100%), ${b.z.toFixed(1)}px) ` +
       `rotateZ(${(-this.yaw).toFixed(2)}deg) rotateX(${(-this.tilt).toFixed(2)}deg) ` +
@@ -772,6 +810,7 @@ class Sim {
 
   write() {
     const l = this.layout
+    const flipped = this.anyFlipped()
     if (this.floor) {
       this.floor.style.transform = `rotateX(${this.tilt.toFixed(2)}deg) rotateZ(${this.yaw.toFixed(2)}deg)`
     }
@@ -792,19 +831,32 @@ class Sim {
           b.lastTransform = tr
         }
         if (b.fade < 1) b.el.style.opacity = Math.max(0, b.fade).toFixed(3)
+        // Haze with distance; everything else hazes behind a turned play.
+        const fog = b.flipped
+          ? 0
+          : Math.max(slotFog(l, b.slot), flipped ? 0.55 : 0)
+        if (fog !== b.fogShown) {
+          b.el.style.setProperty('--hs-fog', String(fog))
+          b.fogShown = fog
+        }
+        const front = b.slot === 0 && b.landed && b.mode !== 'exit'
+        if (front !== b.frontShown) {
+          b.el.toggleAttribute('data-front', front)
+          b.frontShown = front
+        }
       }
       if (b.shadow) {
         const h = Math.max(0, b.z)
-        const spread = 1 + h / 500
-        const o = Math.max(0.08, 1 - h / 900) * Math.max(0, b.fade)
-        b.shadow.style.transform = `translate3d(${(b.x + l.floorW / 2).toFixed(1)}px, ${(b.y + l.floorD / 2).toFixed(1)}px, 1px) translate(-50%, -50%) scale(${spread.toFixed(3)})`
+        const spread = (1 + h / 420) * b.scale
+        const o = Math.max(0.06, 1 - h / 650) * Math.max(0, b.fade)
+        b.shadow.style.transform = `translate3d(${floorX(l, b.x).toFixed(1)}px, ${floorY(l, b.y).toFixed(1)}px, 1px) translate(-50%, -50%) scale(${spread.toFixed(3)})`
         b.shadow.style.opacity = o.toFixed(3)
         b.shadow.toggleAttribute('data-falling', b.mode === 'drop')
       }
     }
 
     const at = (p: Particle) =>
-      `${(p.x + l.floorW / 2).toFixed(1)}px, ${(p.y + l.floorD / 2).toFixed(1)}px`
+      `${floorX(l, p.x).toFixed(1)}px, ${floorY(l, p.y).toFixed(1)}px`
     for (const p of this.rings) {
       if (!p.el) continue
       const k = Math.max(0, p.life - p.delay) / (p.dur - p.delay)

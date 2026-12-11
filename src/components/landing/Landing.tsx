@@ -116,29 +116,36 @@ export function Landing() {
       </header>
 
       <main className="flex flex-1 flex-col">
-        <section className="mx-auto grid w-full max-w-6xl gap-1 px-5 pt-6 md:pt-10 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:items-center lg:gap-4 lg:pt-4">
-          <div className="landing-rise relative z-10 flex flex-col items-start gap-4">
-            <span className="flex items-center gap-2 text-3xs text-muted uppercase">
-              <span aria-hidden="true" className="led led-pulse" />
-              Live sports · your stakes
-            </span>
-            <h1 className="text-[2.25rem] leading-[0.98] font-extrabold tracking-[-0.04em] md:text-5xl">
-              Every play that matters to you,{' '}
-              <span className="font-dots font-black tracking-[-0.02em] whitespace-nowrap">
-                live<span className="text-signal">.</span>
+        {/*
+          The stage is the hero, edge to edge. The headline is a slim
+          block: a row above it on smaller screens, and on a wide one an
+          overlay in the floor's empty front-left (styles.css .hs-overlay).
+        */}
+        <section className="relative">
+          <div className="hs-overlay landing-rise mx-auto flex w-full max-w-6xl flex-col gap-3 px-5 pt-4 pb-1 md:flex-row md:items-end md:justify-between xl:mx-0 xl:w-auto xl:flex-col xl:items-start xl:p-0">
+            <div className="flex flex-col gap-2">
+              <span className="hidden items-center gap-2 text-3xs text-muted uppercase sm:flex">
+                <span aria-hidden="true" className="led led-pulse" />
+                Live sports · your stakes
               </span>
-            </h1>
-            <p className="max-w-md text-[15px] leading-snug text-muted md:text-base md:leading-relaxed">
-              MLB, NBA, NFL, NHL and college, play by play, with your Kalshi
-              predictions and fantasy matchups riding on every one.
-            </p>
-            <div className="mt-1 flex flex-wrap items-center gap-2.5">
+              <h1 className="text-[1.75rem] leading-[1.02] font-extrabold tracking-[-0.035em] md:text-[2.125rem] xl:text-[2.5rem]">
+                Every play that matters,{' '}
+                <span className="font-dots font-black tracking-[-0.02em] whitespace-nowrap">
+                  live<span className="text-signal">.</span>
+                </span>
+              </h1>
+              <p className="max-w-sm text-sm leading-snug text-muted">
+                MLB, NBA, NFL, NHL and college, with your Kalshi predictions and
+                fantasy riding on every play.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 xl:mt-2">
               <CallToAction />
               {/* A phone has no use for it here; it's in B2 below. */}
               <MacKey className="hidden sm:inline-flex" />
             </div>
           </div>
-          <HeroStage className="landing-rise -mx-5 sm:mx-0 lg:-mr-12" />
+          <HeroStage />
         </section>
 
         <section

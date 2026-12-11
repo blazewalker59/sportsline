@@ -69,7 +69,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
       { property: 'og:site_name', content: 'Sportsline' },
       {
         property: 'og:title',
-        content: 'Sportsline · Every play that matters to you, live.',
+        content: 'Sportsline · Every play that matters, live.',
       },
       {
         property: 'og:description',
@@ -82,7 +82,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
       {
         property: 'og:image:alt',
         content:
-          'Sportsline: key plays from MLB, NBA and NHL games standing on a tilted floor, a walk-off front and center.',
+          'Sportsline: key plays from MLB, NBA and NHL games standing on a floor that runs back to the horizon, a walk-off front and center.',
       },
       { name: 'twitter:card', content: 'summary_large_image' },
     ],
