@@ -1017,6 +1017,368 @@ body:has(.subject-page) {
   }
 }
 
+/*
+  The hero stage (landing/HeroStage.tsx, StageEngine.tsx): a floor tilted
+  away from the viewer, the plays standing on it facing the camera. Its
+  geometry comes from stageLayout.ts as custom properties for both widths
+  (-c under 40rem, -w over); the live engine writes transforms itself,
+  the still places its cards from the same numbers here.
+*/
+.hs-stage {
+  --hs-stage-h: var(--hs-stage-h-c);
+  --hs-floor-w: var(--hs-floor-w-c);
+  --hs-floor-d: var(--hs-floor-d-c);
+  --hs-floor-top: var(--hs-floor-top-c);
+  --hs-tilt: var(--hs-tilt-c);
+  --hs-persp: var(--hs-persp-c);
+  --hs-card-w: var(--hs-card-w-c);
+  --hs-card-h: var(--hs-card-h-c);
+  position: relative;
+  height: var(--hs-stage-h);
+  overflow: clip;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (width >= 40rem) {
+  .hs-stage {
+    --hs-stage-h: var(--hs-stage-h-w);
+    --hs-floor-w: var(--hs-floor-w-w);
+    --hs-floor-d: var(--hs-floor-d-w);
+    --hs-floor-top: var(--hs-floor-top-w);
+    --hs-tilt: var(--hs-tilt-w);
+    --hs-persp: var(--hs-persp-w);
+    --hs-card-w: var(--hs-card-w-w);
+    --hs-card-h: var(--hs-card-h-w);
+  }
+}
+.hs-shake {
+  position: absolute;
+  inset: 0;
+  perspective: var(--hs-persp);
+  perspective-origin: 50% 0%;
+  /* Soft side and bottom edges, so the floor never ends in a hard line. */
+  -webkit-mask-image:
+    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent),
+    linear-gradient(to bottom, #000 93%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent, #000 7%, #000 93%, transparent),
+    linear-gradient(to bottom, #000 93%, transparent);
+  mask-composite: intersect;
+}
+.hs-floor {
+  position: absolute;
+  left: 50%;
+  top: var(--hs-floor-top);
+  width: var(--hs-floor-w);
+  height: var(--hs-floor-d);
+  margin-left: calc(var(--hs-floor-w) / -2);
+  transform-style: preserve-3d;
+  transform: rotateX(var(--hs-tilt));
+}
+/* The floor: an aluminum well, dotted, fading out at its edges. */
+.hs-surface {
+  position: absolute;
+  inset: 0;
+  border-radius: 64px;
+  background:
+    radial-gradient(
+        circle,
+        color-mix(in srgb, var(--foreground) 20%, transparent) 1.5px,
+        transparent 2px
+      )
+      0 0 / 30px 30px,
+    var(--notice);
+  box-shadow: inset 0 3px 8px var(--key-shade);
+  -webkit-mask-image: radial-gradient(
+    closest-side at 50% 62%,
+    #000 62%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    closest-side at 50% 62%,
+    #000 62%,
+    transparent 100%
+  );
+}
+/* The Timeline's rail, lit at NOW and going cold into the past. */
+.hs-rail {
+  position: absolute;
+  left: 50%;
+  top: 6%;
+  bottom: 10%;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to top,
+    var(--signal) 0,
+    color-mix(in srgb, var(--signal) 40%, transparent) 22%,
+    color-mix(in srgb, var(--foreground) 18%, transparent) 40%,
+    transparent 100%
+  );
+}
+.hs-mark {
+  --hs-mark: var(--hs-mark-c);
+  position: absolute;
+  top: var(--hs-mark);
+  left: 50%;
+  translate: 14px -50%;
+  font-family: var(--font-label);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--foreground) 30%, transparent);
+}
+.hs-mark[data-now] {
+  color: var(--live);
+}
+@media (width >= 40rem) {
+  .hs-mark {
+    --hs-mark: var(--hs-mark-w);
+  }
+}
+.hs-fog {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 18%;
+  pointer-events: none;
+  background: linear-gradient(var(--background) 10%, transparent);
+}
+
+/* A play: a bubble standing on the floor, two faces back to back. */
+.hs-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--hs-card-w);
+  height: var(--hs-card-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  transform-origin: 50% 100%;
+  transform-style: preserve-3d;
+  will-change: transform;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.hs-card:active {
+  cursor: grabbing;
+}
+.hs-card:focus-visible {
+  outline: none;
+}
+.hs-card:focus-visible .hs-face {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.hs-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  border-bottom-left-radius: var(--radius-control);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.hs-front.bg-foreground {
+  box-shadow:
+    0 2px 0 #000,
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.hs-front.team-tint {
+  box-shadow: inset 0 1px 0 var(--key-highlight);
+}
+.hs-front.hs-big {
+  box-shadow:
+    0 0 0 2px var(--signal),
+    0 0 28px -6px var(--signal),
+    0 2px 0 #000;
+}
+.hs-back {
+  transform: rotateY(180deg);
+  box-shadow: inset 0 1px 0 var(--key-highlight);
+}
+/* The score ticks over the moment the play lands. */
+.hs-card:not([data-landed]) .hs-score-new,
+.hs-card[data-landed] .hs-score-old {
+  display: none;
+}
+.hs-card[data-landed] .hs-tick {
+  display: inline-block;
+  animation: hs-tick 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+.hs-card.is-still[data-landed] .hs-tick {
+  animation: none;
+  color: var(--signal);
+}
+@keyframes hs-tick {
+  0% {
+    transform: translateY(-70%) scale(1.6);
+    color: var(--signal);
+  }
+  60% {
+    color: var(--signal);
+  }
+}
+
+/* The still: placed from the layout's numbers, turned by a transition. */
+.hs-card.is-still,
+.hs-shadow.is-still {
+  --hs-x: var(--hs-x-c);
+  --hs-y: var(--hs-y-c);
+}
+@media (width >= 40rem) {
+  .hs-card.is-still,
+  .hs-shadow.is-still {
+    --hs-x: var(--hs-x-w);
+    --hs-y: var(--hs-y-w);
+  }
+}
+.hs-card.is-still {
+  --hs-flip: 0deg;
+  --hs-lift: 0px;
+  transform: translate3d(
+      calc(var(--hs-x) - 50%),
+      calc(var(--hs-y) - 100%),
+      var(--hs-lift)
+    )
+    rotateX(calc(var(--hs-tilt) * -1)) rotateY(var(--hs-flip));
+  transition: transform 0.55s cubic-bezier(0.3, 1.3, 0.5, 1);
+  cursor: pointer;
+}
+.hs-card.is-still[aria-pressed='true'] {
+  --hs-flip: 180deg;
+  --hs-lift: 40px;
+}
+@media (hover: hover) {
+  .hs-card.is-still:hover {
+    --hs-lift: 24px;
+  }
+}
+.hs-shadow.is-still {
+  transform: translate3d(var(--hs-x), var(--hs-y), 1px) translate(-50%, -50%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hs-card.is-still {
+    transition: none;
+  }
+}
+
+/* Contact shadow, and the target a game-turner is about to hit. */
+.hs-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--hs-card-w) * 0.95);
+  height: 84px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.34), transparent);
+  will-change: transform, opacity;
+}
+.dark .hs-shadow {
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.8), transparent);
+}
+.hs-shadow[data-tier='3'][data-falling] {
+  box-shadow:
+    0 0 0 3px var(--signal),
+    0 0 24px var(--signal);
+}
+
+/* Impact: rings on the floor, dust, confetti, the label stamped down. */
+.hs-ring,
+.hs-dust,
+.hs-bit,
+.hs-stamp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.hs-ring {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--foreground) 55%, transparent);
+}
+.hs-ring[data-big] {
+  border-color: var(--signal);
+  border-width: 4px;
+}
+.hs-dust {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--muted) 55%, transparent),
+    transparent
+  );
+}
+.hs-bit {
+  width: 10px;
+  height: 6px;
+  margin: -3px 0 0 -5px;
+  border-radius: 1px;
+  backface-visibility: visible;
+}
+.hs-stamp {
+  white-space: nowrap;
+  font-size: 128px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+/* The stage's labels and keys, flat over the scene. */
+.hs-label {
+  position: absolute;
+  bottom: 1.4rem;
+  left: 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-label);
+  font-size: var(--text-3xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  pointer-events: none;
+}
+.hs-controls {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 0.75rem;
+  display: flex;
+  gap: 0.5rem;
+}
+@media (width >= 40rem) {
+  .hs-label {
+    left: 0;
+  }
+  .hs-controls {
+    right: 0;
+  }
+}
+@media (width >= 64rem) {
+  .hs-label {
+    left: 3rem;
+  }
+  .hs-controls {
+    right: 3rem;
+  }
+}
+
 /* TanStack Charts: tooltips (portaled anywhere) follow the app's theme. */
 :root {
   --ts-chart-tooltip-background: var(--surface);
