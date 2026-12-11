@@ -13,6 +13,9 @@ export default defineConfig(({ command }) => {
   const devtoolsPlugin = command === 'serve' && !isTest && devtools()
 
   return {
+    // Under Vitest: its results cache (each file's last duration, so the
+    // slowest start first) beside the module cache, which CI restores.
+    ...(isTest ? { cacheDir: 'node_modules/.cache/vite' } : {}),
     define: {
       // Surfaced by `GET /health` as `version`. CI builds carry the deploying
       // commit; local builds report nothing.
@@ -34,6 +37,9 @@ export default defineConfig(({ command }) => {
       globals: true,
       environment: 'node',
       include: ['src/__tests__/**/*.test.{ts,tsx}'],
+      // Every core and then some (the default leaves one idle): many tests
+      // spend part of their time waiting on real timers.
+      maxWorkers: '125%',
       // Bun reports `__esModule` on every ESM namespace, so Vitest's CJS
       // interop mistakes packages like zod for CJS and swaps in their
       // `default` (dropping `z`). Bun does its own CJS interop natively.
