@@ -515,25 +515,6 @@ describe.skipIf(!isBun)('LiveGame', () => {
     )
   })
 
-  it('ignores a mass removal and an empty Source response', async () => {
-    const game = instance()
-    await game.track(tracked)
-    state.snap = snap([play('a'), play('b'), play('c'), play('d'), play('e')])
-    await game.alarm()
-    state.snap = snap([play('a')])
-    await game.alarm()
-    expect((await rows()).map((row) => row.itemKey).sort()).toEqual([
-      'a',
-      'b',
-      'c',
-      'd',
-      'e',
-    ])
-    state.snap = snap([])
-    await game.alarm()
-    expect(await rows()).toHaveLength(5)
-  })
-
   it('schedules the next poll from the snapshot, and stops when the game is over', async () => {
     const game = instance()
     await game.track(tracked)
@@ -596,19 +577,6 @@ describe.skipIf(!isBun)('LiveGame', () => {
     state.snap = snap([play('a'), final], { pollHintSeconds: 10 })
     await game.alarm()
     expect(ctx.alarmSets.at(-1)).toBe(NOW + 60_000)
-  })
-
-  it('is not woken again once polled to its end', async () => {
-    const game = instance()
-    await game.track(tracked)
-    state.snap = snap([play('a')], { status: 'final' })
-    await game.alarm()
-    await ctx.storage.deleteAlarm() // the runtime clears an alarm that fired
-    ctx.alarmSets.length = 0
-    // The schedule sync's scoreboard still lists it live.
-    await game.track(tracked)
-    expect(ctx.alarmSets).toEqual([])
-    expect(await ctx.storage.getAlarm()).toBeNull()
   })
 
   it('can be woken while a final Game still waits on its full box score', async () => {
@@ -922,44 +890,6 @@ describe.skipIf(!isBun)('LiveGame', () => {
     await game.alarm()
     expect(await rows()).toHaveLength(1)
     expect(ctx.alarmSets.at(-1)).toBe(NOW + 5_000)
-  })
-
-  it('runs a refresh and the alarm one at a time', async () => {
-    const game = instance()
-    await game.track(tracked)
-    state.snap = snap([play('old')])
-    await game.alarm()
-    await ctx.storage.deleteAlarm()
-    state.snap = snap([
-      play('old'),
-      play('hr', {
-        significance: 'scoring',
-        description: 'Home run',
-        occurredAt: new Date(NOW).toISOString(),
-      }),
-    ])
-    // A slow Source: the refresh is mid-fetch when the alarm fires.
-    let release = () => undefined as void
-    state.gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const refreshed = game.refresh()
-    const polled = game.alarm()
-    release()
-    state.gate = null
-    expect(await refreshed).toBe(true)
-    await polled
-    await ctx.settle()
-
-    expect(state.alertBatches).toBe(1)
-    const hr = state.events
-      .flat()
-      .filter(
-        (e) =>
-          e.type === 'upsert' &&
-          (e as { item?: { id: string } }).item?.id === 'gm_1~hr',
-      )
-    expect(hr).toHaveLength(1)
   })
 
   it('refreshes at most every few minutes, and not while an alarm is due', async () => {

@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import type { TimelineItem } from '@/lib/model/timeline'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
+import type { Gen } from '@anomaly/tear/pbt'
+import type {
+  Follow,
+  GameSummary,
+  TimelineFilter,
+  TimelineItem,
+} from '@/lib/model/timeline'
 import {
   DEFAULT_FOLLOWS,
+  coversEvent,
   followsFromParam,
   followsToParam,
   matchesFilter,
@@ -92,12 +101,116 @@ describe('matchesFilter', () => {
   })
 })
 
+// Follows, filters and items from tiny pools: two Games, four Teams, two
+// Leagues, two Players, so a filter and an item meet often.
+const genPlayers = gen.uniqueArray(gen.constantFrom('pl_a', 'pl_b'), {
+  maxLength: 2,
+})
+const genFollow: Gen<Follow> = gen.oneOf([
+  gen
+    .constantFrom('mlb', 'nfl')
+    .map((league): Follow => ({ kind: 'league', league })),
+  gen
+    .constantFrom('tm_x', 'tm_y', 'tm_z', 'tm_w')
+    .map((teamId): Follow => ({ kind: 'team', teamId })),
+  gen
+    .constantFrom('pl_a', 'pl_b')
+    .map((playerId): Follow => ({ kind: 'player', playerId })),
+  gen
+    .constantFrom('gm_1', 'gm_2')
+    .map((gameId): Follow => ({ kind: 'game', gameId })),
+  genPlayers.map((playerIds): Follow => ({ kind: 'fantasy', playerIds })),
+])
+const genFilter = gen
+  .record({
+    follows: gen.array(genFollow, { maxLength: 2 }),
+    // One Game's filter is the rarer case: most sockets filter by Follows.
+    game: gen
+      .int({ min: 0, max: 4 })
+      .map((n) => (n === 0 ? 'gm_1' : n === 1 ? 'gm_2' : null)),
+    includeRoutine: gen.bool(),
+  })
+  .map(({ follows, game, includeRoutine }): TimelineFilter => ({
+    follows,
+    includeRoutine,
+    ...(game ? { gameId: game } : {}),
+  }))
+const genItem = gen
+  .record({
+    gameId: gen.constantFrom('gm_1', 'gm_2'),
+    league: gen.constantFrom('mlb' as const, 'nfl' as const),
+    away: gen.constantFrom('tm_x', 'tm_y'),
+    home: gen.constantFrom('tm_z', 'tm_w'),
+    kind: gen.constantFrom('play' as const, 'milestone' as const),
+    significance: gen.constantFrom('routine' as const, 'scoring' as const),
+    players: genPlayers,
+  })
+  .map((i) =>
+    item({
+      gameId: i.gameId,
+      league: i.league,
+      kind: i.kind,
+      significance: i.significance,
+      awayTeam: { id: i.away, abbreviation: 'A', logoUrl: null },
+      homeTeam: { id: i.home, abbreviation: 'H', logoUrl: null },
+      players: i.players.map((id) => ({ id, name: id, role: 'batter' })),
+    }),
+  )
+
+/** The scoreboard of the Game an item belongs to. */
+const gameOf = (i: TimelineItem): GameSummary => ({
+  id: i.gameId,
+  league: i.league,
+  sportsDay: i.sportsDay,
+  status: 'live',
+  startsAt: '2026-10-01T23:00:00Z',
+  awayTeam: { ...i.awayTeam, name: 'Away' },
+  homeTeam: { ...i.homeTeam, name: 'Home' },
+  score: i.score,
+  situation: null,
+})
+
+describe('a live socket', () => {
+  propTest(
+    "that gets a Game's Play also gets that Game's scoreboard",
+    property(genFilter, genItem, (filter, i, cx) => {
+      const play = coversEvent({ type: 'upsert', item: i }, filter)
+      cx.collect(play ? 'gets the play' : 'not its play')
+      if (!play) return
+      const via = filter.gameId
+        ? 'game filter'
+        : filter.follows
+            .filter((f) => matchesFilter(i, { ...filter, follows: [f] }))
+            .map((f) => f.kind)
+            .join('+')
+      cx.collect(`via ${via}`)
+      expect(
+        coversEvent({ type: 'game', game: gameOf(i) }, filter),
+        'scoreboard follows the play',
+      ).toBe(true)
+      expect(
+        coversEvent({ type: 'remove', id: i.id, gameId: i.gameId }, filter),
+        'removal follows the play',
+      ).toBe(true)
+    }),
+  )
+})
+
 describe('follows param', () => {
-  it('round-trips and drops anything malformed', () => {
-    const param = 'league:mlb,team:tm_abc,player:pl_def'
-    expect(followsToParam(followsFromParam(param))).toBe(param)
+  it('drops anything malformed', () => {
     expect(followsFromParam('league:xfl,team:nope,player:,junk')).toEqual([])
   })
+
+  propTest(
+    'round-trips any Follows',
+    property(gen.array(genFollow, { maxLength: 4 }), (follows, cx) => {
+      cx.collect(`${follows.length} follows`)
+      expect(
+        followsFromParam(followsToParam(follows)),
+        'param round trip',
+      ).toEqual(follows)
+    }),
+  )
 })
 
 describe('Game filter', () => {

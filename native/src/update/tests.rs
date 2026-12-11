@@ -99,6 +99,121 @@ fn versions_and_builds_compare() {
     assert_eq!(manifest::parse_version("1..3"), None);
 }
 
+/// Manifests as CI writes them, from small pools: every field the signature covers varies.
+fn manifests() -> tear_pbt::Gen<Manifest> {
+    use tear_pbt::prelude::*;
+    r#gen::tuple((
+        r#gen::constant_from(["beta", "stable"]),
+        r#gen::constant_from(["0.1.0", "1.2.3", "10.0"]),
+        r#gen::u64_range(1..=1_000),
+        r#gen::u64_range(1..=manifest::MAX_SIZE),
+        r#gen::bytes_len(0..=8),
+        r#gen::string_of(r#gen::constant_from(['a', ' ', '-', '\n', 'é']), 0..=12),
+        r#gen::constant_from(["13.0", "14.2.1", "26"]),
+    ))
+    .map(|(channel, version, build, size, zip, notes, min)| {
+        let mut m = Manifest {
+            schema: manifest::SCHEMA,
+            channel: channel.into(),
+            version: version.into(),
+            build,
+            url: format!("https://github.com/blazewalker59/sportsline/releases/download/mac-{channel}-{build}/Sportsline.zip"),
+            size,
+            sha256: sig::sha256_hex(&zip),
+            signature: String::new(),
+            notes,
+            minimum_system_version: min.into(),
+            published_at: "2026-12-05T12:00:00Z".into(),
+        };
+        m.signature = sig::encode_b64(&key(1).sign(m.signed_message().as_bytes()));
+        m
+    })
+}
+
+#[tear_pbt::test]
+fn any_signed_manifest_round_trips_and_verifies() {
+    use tear_pbt::prelude::*;
+    property(manifests(), |cx, m| {
+        cx.collect(if m.notes.is_empty() { "no notes" } else { "notes" });
+        let json = serde_json::to_vec(&m).unwrap();
+        prop_assert_eq!(Manifest::parse(&json), Ok(m.clone()), "parse(serialize(m)) == m");
+        prop_assert_eq!(Manifest::parse_verified(&json, &m.channel, &[key(1).public()]), Ok(m.clone()), "verifies");
+    })
+    .check();
+}
+
+#[tear_pbt::test]
+fn changing_any_signed_byte_breaks_the_signature() {
+    use tear_pbt::prelude::*;
+    property((manifests(), r#gen::usize_range(0..=400), r#gen::u8_range(1..=255)), |cx, (m, at, mask)| {
+        let signature = sig::decode_b64(&m.signature).unwrap();
+        let mut message = m.signed_message().into_bytes();
+        let i = at % message.len();
+        cx.collect(if i < 21 { "tag" } else { "fields" });
+        message[i] ^= mask;
+        prop_assert!(!sig::verify_any(&[key(1).public()], &message, &signature), "flipped byte {i} still verifies");
+        // The zip's hash, changed by one hex digit, as a tampered manifest would carry it.
+        let mut tampered = m.clone();
+        let j = at % 64;
+        let digit = tampered.sha256.as_bytes()[j];
+        let other = if digit == b'0' { "1" } else { "0" };
+        tampered.sha256.replace_range(j..=j, other);
+        prop_assert_eq!(tampered.verify_signature(&[key(1).public()]), Err(Invalid::Signature), "zip hash digit {j}");
+        // Any one signed field, changed to another valid value.
+        let mut changed = m.clone();
+        let field = match at % 7 {
+            0 => {
+                changed.channel = if m.channel == "beta" { "stable" } else { "beta" }.into();
+                "channel"
+            }
+            1 => {
+                changed.version.push_str(".1");
+                "version"
+            }
+            2 => {
+                changed.build += 1;
+                "build"
+            }
+            3 => {
+                changed.size = if m.size > 1 { m.size - 1 } else { 2 };
+                "size"
+            }
+            4 => {
+                changed.notes.push('!');
+                "notes"
+            }
+            5 => {
+                changed.minimum_system_version = if m.minimum_system_version == "26" { "13.0" } else { "26" }.into();
+                "minimumSystemVersion"
+            }
+            _ => {
+                changed.sha256 = sig::sha256_hex(changed.sha256.as_bytes());
+                "sha256"
+            }
+        };
+        cx.collect(field);
+        prop_assert_eq!(changed.verify_signature(&[key(1).public()]), Err(Invalid::Signature), "changed {field} still verifies");
+    })
+    .check();
+}
+
+#[tear_pbt::test]
+fn versions_order_totally_and_builds_by_number() {
+    use tear_pbt::prelude::*;
+    let version = r#gen::vec(r#gen::u8_range(0..=3), 1..=4).map(|parts| parts.iter().map(u8::to_string).collect::<Vec<_>>().join("."));
+    property((version.clone(), version.clone(), version, r#gen::u64_range(0..=5), r#gen::u64_range(0..=5)), |cx, (a, b, c, x, y)| {
+        let ge = manifest::version_at_least;
+        cx.collect(if ge(&a, &b) && ge(&b, &a) { "equal" } else { "ordered" });
+        prop_assert!(ge(&a, &a), "reflexive: {a}");
+        prop_assert!(ge(&a, &b) || ge(&b, &a), "total: {a} vs {b}");
+        if ge(&a, &b) && ge(&b, &c) {
+            prop_assert!(ge(&a, &c), "transitive: {a} >= {b} >= {c}");
+        }
+        prop_assert_eq!(manifest::is_newer(x, y), x > y, "is_newer({x}, {y})");
+    })
+    .check();
+}
+
 // ------------------------------------------------------------------ Signatures
 
 #[test]

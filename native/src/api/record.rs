@@ -837,8 +837,13 @@ mod tests {
     fn types_match_the_summary_and_detail_schemas() {
         let s = schema("prediction-record-summary.response");
         let d = &s["$defs"];
-        // Sorted: serde_json's maps are.
-        let props = |v: &serde_json::Value| -> Vec<String> { v["properties"].as_object().unwrap().keys().cloned().collect() };
+        // Sorted here: serde_json's maps keep insertion order when a dependency (tear-pbt, in
+        // tests) turns on its preserve_order feature.
+        let props = |v: &serde_json::Value| -> Vec<String> {
+            let mut keys: Vec<String> = v["properties"].as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
         fn sorted(mut v: Vec<&'static str>) -> Vec<&'static str> {
             v.sort();
             v
