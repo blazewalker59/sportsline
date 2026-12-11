@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
 import finalFeed from '../../../fixtures/mlb/final-849848.json'
 import liveFeed from '../../../fixtures/mlb/live-849844.json'
 import playersFixture from '../../../fixtures/mlb/players-2026.json'
@@ -126,15 +128,20 @@ describe('MLB parseFeed — live game (PHI @ ATL, in progress)', () => {
 })
 
 describe('ordinal', () => {
-  it.each([
-    [1, '1st'],
-    [2, '2nd'],
-    [3, '3rd'],
-    [4, '4th'],
-    [11, '11th'],
-    [12, '12th'],
-    [21, '21st'],
-  ])('%i → %s', (n, s) => expect(ordinal(n)).toBe(s))
+  propTest(
+    'is the number and its suffix: st, nd, rd by the last digit, th for teens',
+    property(gen.int({ min: 1, max: 250 }), (n, cx) => {
+      const out = ordinal(n)
+      const suffix = out.slice(String(n).length)
+      cx.collect(suffix)
+      expect(out.startsWith(String(n)), 'the number first').toBe(true)
+      expect(['st', 'nd', 'rd', 'th'], 'a suffix').toContain(suffix)
+      expect(ordinal(n + 100).endsWith(suffix), 'hundreds repeat').toBe(true)
+      const teen = n % 100 >= 11 && n % 100 <= 13
+      const want = teen ? 'th' : (['st', 'nd', 'rd'][(n % 10) - 1] ?? 'th')
+      expect(suffix, 'the suffix rule').toBe(want)
+    }),
+  )
 })
 
 describe('MLB parseRoster', () => {

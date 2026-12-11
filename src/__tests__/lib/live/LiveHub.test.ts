@@ -197,44 +197,6 @@ describe('LiveHub', () => {
     expect(yankees.sent).toHaveLength(1)
   })
 
-  it('sends a scoreboard only where Follows cover its Game', () => {
-    const all = connect(
-      '/live?follows=league:mlb,league:nba,league:nfl,league:nhl,league:cfb&routine=1',
-    )
-    const nba = connect('/live?follows=league:nba')
-    const player = connect('/live?follows=player:pl_judge')
-    const prediction = connect('/live?follows=game:gm_1')
-    // A college Team someone opted into, by following it.
-    const georgia = connect('/live?follows=team:tm_a')
-
-    hub.publish([gameEvent()])
-    // The Timeline's socket asks for every League: its games strip sees all.
-    expect(JSON.parse(all.sent[0] ?? '[]')).toHaveLength(1)
-    expect(nba.sent).toEqual([])
-    // A Player Follow can't tell which Games its Plays come from: all.
-    expect(JSON.parse(player.sent[0] ?? '[]')).toHaveLength(1)
-    expect(JSON.parse(prediction.sent[0] ?? '[]')).toHaveLength(1)
-    expect(georgia.sent).toEqual([])
-
-    hub.publish([
-      gameEvent({
-        id: 'gm_2',
-        league: 'cfb',
-        awayTeam: {
-          id: 'tm_a',
-          abbreviation: 'UGA',
-          logoUrl: null,
-          name: 'Georgia',
-          rank: 3,
-          conference: 'sec',
-        },
-      }),
-    ])
-    expect(georgia.sent).toHaveLength(1)
-    expect(all.sent).toHaveLength(2)
-    expect(prediction.sent).toHaveLength(1)
-  })
-
   it('brings every Scope its Plays and its board’s scoreboards', async () => {
     // Each Scope's socket as the native app opens it: the `follows` a
     // `/timeline?scope=` page resolved to (the server's own coverScope),

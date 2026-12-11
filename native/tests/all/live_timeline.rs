@@ -3,7 +3,7 @@
 //! and catch-up from a page's cursor (`/timeline/changes`). Skipped unless SPORTSLINE_IT_URL and
 //! SPORTSLINE_IT_TOKEN are set:
 //!
-//!   SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test live_timeline
+//!   SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test all live_timeline::
 
 use sportsline::api::{Client, TimelineQuery};
 

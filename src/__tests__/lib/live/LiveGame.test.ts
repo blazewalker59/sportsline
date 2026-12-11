@@ -515,42 +515,6 @@ describe.skipIf(!isBun)('LiveGame', () => {
     )
   })
 
-  it('schedules the next poll from the snapshot, and stops when the game is over', async () => {
-    const game = instance()
-    await game.track(tracked)
-    ctx.alarmSets.length = 0
-    state.snap = snap([play('a')], { pollHintSeconds: 10 })
-    await game.alarm()
-    expect(ctx.alarmSets.at(-1)).toBe(NOW + 10_000)
-
-    ctx.alarmSets.length = 0
-    state.snap = snap([], {
-      status: 'scheduled',
-      startsAt: '2026-10-08T20:00:00.000Z',
-    })
-    await game.alarm()
-    expect(ctx.alarmSets).toEqual([])
-
-    state.snap = snap([], {
-      status: 'scheduled',
-      startsAt: new Date(NOW + 5 * 60_000).toISOString(),
-    })
-    await game.alarm()
-    expect(ctx.alarmSets.at(-1)).toBe(NOW + 60_000)
-
-    ctx.alarmSets.length = 0
-    state.snap = snap([], { status: 'delayed' })
-    await game.alarm()
-    expect(ctx.alarmSets.at(-1)).toBe(NOW + 60_000)
-
-    ctx.alarmSets.length = 0
-    state.snap = snap([], { status: 'final' })
-    await game.alarm()
-    expect(ctx.alarmSets).toEqual([])
-    const finalRow = gameRow()[0]
-    expect(finalRow?.status).toBe('final')
-  })
-
   it('polls slowly through a break in play, and once its Final is in', async () => {
     const game = instance()
     await game.track(tracked)

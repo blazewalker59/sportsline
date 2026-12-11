@@ -48,6 +48,9 @@ jobs:
     timeout-minutes: 20
     env:
       PBT_SEED: '1' # the gate is reproducible; native-nightly.yml explores
+      # Test builds keep line tables (backtraces) but no full debug info: a smaller cache to
+      # restore and faster links. Release builds are unaffected.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     defaults:
       run:
         working-directory: native

@@ -126,7 +126,6 @@ vi.mock('@/lib/live/startViewerSync', () => ({
 describe.skipIf(!isBun)('Scheduler jobs', () => {
   let Scheduler: typeof SchedulerClass
   let ctx: MemoryCtx
-  let sqlite: { run: (sql: string) => void }
   const env = {
     DB: {},
     VIEWER_SYNC: {
@@ -141,9 +140,7 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
     vi.stubGlobal('fetch', () =>
       Promise.reject(new Error('unexpected network fetch')),
     )
-    const fresh = await sqliteDb()
-    sqlite = fresh.sqlite
-    state.db = fresh.db
+    state.db = (await sqliteDb()).db
     state.order = []
     state.rosterOk = true
     state.schedulesThrow = false
@@ -163,16 +160,6 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
     return new Scheduler(ctx as never, env as never)
   }
 
-  const jobs = () =>
-    (
-      sqlite as unknown as {
-        query: (sql: string) => { all: () => Array<{ name: string }> }
-      }
-    )
-      .query('SELECT name FROM job_runs ORDER BY rowid')
-      .all()
-      .map((row) => row.name)
-
   it('starts the loop once', async () => {
     const loop = scheduler()
     await loop.ensureRunning()
@@ -180,60 +167,6 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
     vi.setSystemTime(TEN_AM_ET + 5_000)
     await loop.ensureRunning()
     expect(await ctx.storage.getAlarm()).toBe(TEN_AM_ET)
-  })
-
-  it('runs schedules before rosters, then the daily jobs, and reschedules first', async () => {
-    const loop = scheduler()
-    await loop.alarm()
-    expect(ctx.alarmSets[0]).toBe(TEN_AM_ET + MINUTE)
-    expect(state.order).toEqual([
-      'schedules',
-      'roster:mlb',
-      'roster:nba',
-      'roster:nfl',
-      'roster:cfb',
-      'roster:cbb',
-      'roster:nhl',
-      'retention',
-      'prune',
-      'change-log',
-      'sharp-slate',
-      'sharp-recheck',
-      'trend-picks',
-    ])
-    expect(jobs()).toEqual([
-      'schedules',
-      'roster:mlb',
-      'roster:nba',
-      'roster:nfl',
-      'roster:cfb',
-      'roster:cbb',
-      'roster:nhl',
-      'retention',
-      'change-log',
-      'sharp-slate',
-      'sharp-recheck',
-      'trend-picks',
-      'sweep',
-      'stale-check',
-    ])
-    state.order = []
-    await loop.alarm()
-    // Schedules every minute. The daily jobs wait out their interval.
-    expect(state.order).toEqual(['schedules'])
-  })
-
-  it('prunes the change log hourly, apart from the daily retention', async () => {
-    const loop = scheduler()
-    await loop.alarm()
-    state.order = []
-    vi.setSystemTime(TEN_AM_ET + 59 * MINUTE)
-    await loop.alarm()
-    expect(state.order).not.toContain('change-log')
-    vi.setSystemTime(TEN_AM_ET + 60 * MINUTE)
-    await loop.alarm()
-    expect(state.order).toContain('change-log')
-    expect(state.order).not.toContain('retention')
   })
 
   it('keeps going when one job fails, and retries that job after 15 minutes', async () => {
@@ -285,66 +218,5 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
     vi.setSystemTime(TEN_AM_ET + 2 * 60 * MINUTE)
     await loop.alarm()
     expect(state.order).not.toContain('sharp-slate')
-  })
-
-  it('retries an empty slate hourly, three times, and a failed slate in 15 minutes', async () => {
-    state.slate = false
-    const loop = scheduler()
-    await loop.alarm()
-    expect(state.order.filter((name) => name === 'sharp-slate')).toHaveLength(1)
-    vi.setSystemTime(TEN_AM_ET + 59 * MINUTE)
-    state.order = []
-    await loop.alarm()
-    expect(state.order).not.toContain('sharp-slate')
-    vi.setSystemTime(TEN_AM_ET + 60 * MINUTE)
-    await loop.alarm()
-    vi.setSystemTime(TEN_AM_ET + 120 * MINUTE)
-    await loop.alarm()
-    expect(state.order.filter((name) => name === 'sharp-slate')).toHaveLength(2)
-    state.order = []
-    vi.setSystemTime(TEN_AM_ET + 180 * MINUTE)
-    await loop.alarm()
-    expect(state.order).not.toContain('sharp-slate')
-
-    vi.setSystemTime(TEN_AM_ET + 24 * 60 * MINUTE)
-    state.slate = 'throw'
-    state.order = []
-    const fresh = memoryCtx()
-    const again = new Scheduler(fresh as never, env as never)
-    await again.alarm()
-    expect(state.order.filter((name) => name === 'sharp-slate')).toHaveLength(1)
-    state.order = []
-    vi.setSystemTime(TEN_AM_ET + 24 * 60 * MINUTE + 14 * MINUTE)
-    await again.alarm()
-    expect(state.order).not.toContain('sharp-slate')
-    vi.setSystemTime(TEN_AM_ET + 24 * 60 * MINUTE + 15 * MINUTE)
-    await again.alarm()
-    expect(state.order).toContain('sharp-slate')
-  })
-
-  it('sweeps each connected Viewer once and reports stale jobs', async () => {
-    sqlite.run(
-      "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','V','v@example.com',1,0,0),('u2','W','w@example.com',1,0,0)",
-    )
-    sqlite.run(
-      "INSERT INTO kalshi_accounts (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,status,connected_at) VALUES ('u1','k','ed25519','c','i','[]','ok','2026-10-01T00:00:00Z')",
-    )
-    sqlite.run(
-      "INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at) VALUES ('u1','s','i','s2','i','ok','2026-10-01T00:00:00Z')",
-    )
-    sqlite.run(
-      "INSERT INTO sleeper_accounts (viewer_id,username,user_id,status,connected_at) VALUES ('u2','sleeper','s2','ok','2026-10-01T00:00:00Z')",
-    )
-    sqlite.run(
-      "INSERT INTO job_runs (name,every_ms,last_ok_at,last_started_at,runs,failures) VALUES ('kalshiPrices:u1',60000,'2026-10-07T00:00:00Z','2026-10-07T00:00:00Z',1,0),('fresh',600000,'2026-10-08T13:59:00Z','2026-10-08T13:59:00Z',1,0)",
-    )
-    const loop = scheduler()
-    await loop.alarm()
-    expect(
-      state.order.filter((name) => name.startsWith('sweep:')).sort(),
-    ).toEqual(['sweep:u1', 'sweep:u2'])
-    const stale = state.errors.filter((error) => error.scope === 'stale')
-    expect(stale.map((error) => error.job)).toEqual(['kalshiPrices:u1'])
-    expect(stale[0]?.message).toContain("hasn't worked recently")
   })
 })

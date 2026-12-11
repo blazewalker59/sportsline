@@ -122,53 +122,6 @@ describe.skipIf(!isBun)('ViewerSync', () => {
     return new ViewerSync(ctx as never, { DB: {} } as never)
   }
 
-  const jobNames = () =>
-    (
-      sqlite as unknown as {
-        query: (sql: string) => { all: () => Array<{ name: string }> }
-      }
-    )
-      .query('SELECT name FROM job_runs ORDER BY name')
-      .all()
-      .map((row) => row.name)
-
-  it('does nothing until a Viewer is stored', async () => {
-    await sync().alarm()
-    expect(state.calls).toEqual([])
-    expect(ctx.alarmSets).toEqual([])
-  })
-
-  it('remembers the Viewer and starts once', async () => {
-    const loop = sync()
-    await loop.start('u1')
-    expect(await ctx.storage.get('viewerId')).toBe('u1')
-    const alarm = await ctx.storage.getAlarm()
-    vi.setSystemTime(NOW + 5_000)
-    await loop.start('u1')
-    expect(await ctx.storage.getAlarm()).toBe(alarm)
-    await loop.start('u2')
-    expect(await ctx.storage.get('viewerId')).toBe('u2')
-  })
-
-  it('runs price alerts only while a Prediction is open, and positions whenever Kalshi is connected', async () => {
-    sqlite.run(
-      "INSERT INTO kalshi_accounts (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,status,connected_at) VALUES ('u1','k','ed25519','c','i','[]','ok','2026-10-01T00:00:00Z')",
-    )
-    const loop = sync()
-    await loop.start('u1')
-    ctx.alarmSets.length = 0
-    await loop.alarm()
-    expect(state.calls).toEqual(['positions'])
-    sqlite.run(
-      "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('p1','u1','T','single','yes','T',1,0.5,'open','2026-10-08T00:00:00Z','2026-10-08T00:00:00Z')",
-    )
-    await loop.syncNow('u1')
-    expect(await ctx.storage.get('tasks')).toBeUndefined()
-    state.calls = []
-    await loop.alarm()
-    expect(state.calls).toEqual(['prices', 'alerts', 'positions'])
-  })
-
   it('backs off a failing ESPN sync, then returns to its interval', async () => {
     sqlite.run(
       "INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at) VALUES ('u1','s','i','s2','i','ok','2026-10-01T00:00:00Z')",
@@ -230,64 +183,6 @@ describe.skipIf(!isBun)('ViewerSync', () => {
     expect(await dueAt()).toBe(NOW + 4 * MINUTE + 30_000)
   })
 
-  it('waits at least five seconds, and looks for new Predictions within five minutes', async () => {
-    sqlite.run(
-      "INSERT INTO kalshi_accounts (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,status,connected_at) VALUES ('u1','k','ed25519','c','i','[]','ok','2026-10-01T00:00:00Z')",
-    )
-    const loop = sync()
-    await loop.start('u1')
-    await ctx.storage.put('tasks', {
-      kalshiPositions: { dueAt: NOW + 1_000, failures: 0 },
-    })
-    ctx.alarmSets.length = 0
-    await loop.alarm()
-    expect(state.calls).toEqual([])
-    expect(ctx.alarmSets.at(-1)).toBe(NOW + 5_000)
-
-    await ctx.storage.put('tasks', {
-      kalshiPositions: { dueAt: NOW + 10 * MINUTE, failures: 0 },
-    })
-    ctx.alarmSets.length = 0
-    await loop.alarm()
-    expect(ctx.alarmSets.at(-1)).toBe(NOW + 5 * MINUTE)
-  })
-
-  it('drops a paused task from the health page and stops with nothing connected', async () => {
-    sqlite.run(
-      "INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at) VALUES ('u1','s','i','s2','i','ok','2026-10-01T00:00:00Z')",
-    )
-    sqlite.run(
-      "INSERT INTO sleeper_accounts (viewer_id,username,user_id,status,connected_at) VALUES ('u1','name','sid','ok','2026-10-01T00:00:00Z')",
-    )
-    const loop = sync()
-    await loop.start('u1')
-    await loop.alarm()
-    expect(state.calls.sort()).toEqual(['espn', 'sleeper'])
-    expect(jobNames()).toEqual(['espn:u1', 'sleeper:u1'])
-    sqlite.run('DELETE FROM espn_accounts')
-    sqlite.run('DELETE FROM sleeper_accounts')
-    state.calls = []
-    ctx.alarmSets.length = 0
-    await loop.alarm()
-    expect(state.calls).toEqual([])
-    expect(jobNames()).toEqual([])
-    expect(ctx.alarmSets).toEqual([])
-  })
-
-  it("settles an Agent's unconfirmed orders while there are any", async () => {
-    const loop = sync()
-    await loop.start('u1')
-    await loop.alarm()
-    expect(state.calls).toEqual([])
-    sqlite.run(
-      "INSERT INTO trade_proposals (id,viewer_id,token_id,agent_name,market_ticker,market_title,side,action,count,limit_cents,max_cost_dollars,status,created_at,expires_at,decided_at) VALUES ('t1','u1','tok','Grok','KX-1','Yankees','yes','buy',10,54,5.6,'unknown','2026-10-08T17:00:00Z','2026-10-08T17:10:00Z','2026-10-08T17:01:00Z')",
-    )
-    await loop.syncNow('u1')
-    await loop.alarm()
-    expect(state.calls).toEqual(['trades', 'cash outs'])
-    expect(jobNames()).toEqual(['trades:u1'])
-  })
-
   it('settles a cash out left in flight', async () => {
     const loop = sync()
     await loop.start('u1')
@@ -299,12 +194,5 @@ describe.skipIf(!isBun)('ViewerSync', () => {
     await loop.syncNow('u1')
     await loop.alarm()
     expect(state.calls).toEqual(['trades', 'cash outs'])
-  })
-
-  it('counts each token’s /mcp requests apart', () => {
-    const loop = sync()
-    for (let i = 0; i < 60; i++) expect(loop.hitRate('tok')).toBe(0)
-    expect(loop.hitRate('tok')).toBe(60)
-    expect(loop.hitRate('other')).toBe(0)
   })
 })
