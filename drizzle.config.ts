@@ -7,7 +7,7 @@ import { defineConfig } from 'drizzle-kit'
  * applied to D1 with wrangler:
  *   bun run db:generate
  *   bun run db:migrate:local
- *   bun run db:migrate:remote
+ *   bun run migrate:remote
  */
 export default defineConfig({
   dialect: 'sqlite',

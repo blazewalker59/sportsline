@@ -1,0 +1,66 @@
+name: Native nightly
+
+# The macOS client's tear properties with fresh seeds and 1,000 cases each
+# (PBT_PROFILE=nightly). Its own workflow because path filters don't apply
+# to schedules, and native.yml runs only when native/ changes. A signal, not
+# a gate: a failure prints its PBT_REPLAY line and uploads .tear-failures/.
+on:
+  schedule:
+    - cron: '53 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    name: Native nightly (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      PBT_PROFILE: nightly
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native
+          save-if: false # the gate's cache; nightly only reads it
+      - name: cargo test (nightly profile)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test 2>&1 | tee ../native-nightly.log
+      - name: tear replay tokens
+        if: failure()
+        shell: bash
+        working-directory: .
+        run: |
+          {
+            echo "## Native nightly tear failures (fresh seeds)"
+            echo '```sh'
+            grep -Eo 'PBT_REPLAY=tpbt1_[A-Za-z0-9_-]+ cargo test .*' native-nightly.log | sort -u || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: tear-failures-native-nightly
+          path: |
+            native/.tear-failures/
+            native-nightly.log
+          if-no-files-found: ignore
+          retention-days: 30

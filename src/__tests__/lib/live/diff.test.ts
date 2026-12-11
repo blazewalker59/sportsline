@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
 import type { SourcePlay } from '@/lib/model/types'
-import type { SeenItem } from '@/lib/live/diff'
+import type { ItemChange, SeenItem } from '@/lib/live/diff'
 import {
   MAX_REMOVALS_PER_POLL,
   diffItems,
@@ -34,70 +36,92 @@ function seenFrom(...items: Array<SourcePlay>): Map<string, SeenItem> {
   )
 }
 
-describe('diffItems', () => {
-  it('reports unseen items as added', () => {
-    const changes = diffItems(new Map(), [play('a')])
-    expect(changes).toEqual([{ type: 'added', item: play('a') }])
-  })
+// diffItems as a rule over every seen set and Source reply: five keys (one
+// more than a glitch needs: MAX_REMOVALS_PER_POLL + 1 gone, one kept), tiny
+// pools of descriptions, scores and significance, so Revisions, Overturns
+// and Removals collide often.
+const KEYS = ['a', 'b', 'c', 'd', 'e'] as const
 
-  it('ignores items whose facts are unchanged', () => {
-    expect(diffItems(seenFrom(play('a')), [play('a')])).toEqual([])
-  })
-
-  it('reports changed facts as a Revision', () => {
-    const before = play('a', { description: 'Single', playType: 'single' })
-    const after = play('a', {
-      description: 'Fielding error',
-      playType: 'field_error',
+const genPlay = (key: string) =>
+  gen
+    .record({
+      description: gen.constantFrom('Groundout', 'Single', 'Reversed'),
+      away: gen.int({ min: 0, max: 1 }),
+      significance: gen.constantFrom<SourcePlay['significance']>(
+        'routine',
+        'scoring',
+      ),
     })
-    const [change] = diffItems(seenFrom(before), [after])
-    expect(change.type).toBe('revised')
-  })
-
-  it('reports a scoring Play that stops scoring as an Overturn', () => {
-    const before = play('td', {
-      significance: 'scoring',
-      score: { away: 7, home: 0 },
-    })
-    const after = play('td', {
-      significance: 'routine',
-      description: 'Reversed',
-    })
-    const [change] = diffItems(seenFrom(before), [after])
-    expect(change.type).toBe('overturned')
-  })
-
-  it('treats a non-scoring Play becoming scoring as a Revision, not an Overturn', () => {
-    const before = play('a')
-    const after = play('a', {
-      significance: 'scoring',
-      score: { away: 1, home: 0 },
-    })
-    expect(diffItems(seenFrom(before), [after])[0].type).toBe('revised')
-  })
-
-  it('reports items the Source dropped as Removals', () => {
-    const changes = diffItems(seenFrom(play('a'), play('b')), [play('a')])
-    expect(changes).toEqual([
-      {
-        type: 'removed',
-        key: 'b',
-        seen: expect.objectContaining({ id: 'id-b' }),
-      },
-    ])
-  })
-
-  it('ignores mass Removals as a Source glitch', () => {
-    const many = Array.from({ length: MAX_REMOVALS_PER_POLL + 1 }, (_, i) =>
-      play(`x${i}`),
+    .map(({ description, away, significance }) =>
+      play(key, { description, significance, score: { away, home: 0 } }),
     )
-    const changes = diffItems(seenFrom(play('a'), ...many), [play('a')])
-    expect(changes).toEqual([])
-  })
 
-  it('never removes anything on an empty response', () => {
-    expect(diffItems(seenFrom(play('a')), [])).toEqual([])
-  })
+/** One optional play per key: a Source never repeats a key in one reply. */
+const genPlays = gen
+  .tuple(...KEYS.map((k) => gen.option(genPlay(k))))
+  .map((ps) => ps.filter((p): p is SourcePlay => p != null))
+
+/** Applies a poll's changes to what was seen, as LiveGame does. */
+function apply(
+  seen: ReadonlyMap<string, SeenItem>,
+  changes: ReadonlyArray<ItemChange>,
+): Map<string, SeenItem> {
+  const next = new Map(seen)
+  for (const c of changes) {
+    if (c.type === 'removed') next.delete(c.key)
+    else
+      next.set(c.item.key, { id: `id-${c.item.key}`, ...fingerprint(c.item) })
+  }
+  return next
+}
+
+const hashes = (m: ReadonlyMap<string, SeenItem>) =>
+  Object.fromEntries([...m].map(([k, v]) => [k, v.hash]))
+
+describe('diffItems', () => {
+  propTest(
+    'applying the changes yields the current items, except glitch Removals',
+    property(genPlays, genPlays, (before, current, cx) => {
+      const seen = seenFrom(...before)
+      const changes = diffItems(seen, current)
+      const due = [...seen.keys()].filter(
+        (k) => !current.some((i) => i.key === k),
+      )
+      const glitch = current.length === 0 || due.length > MAX_REMOVALS_PER_POLL
+      cx.collect(
+        glitch ? 'glitch' : due.length > 0 ? 'removals' : 'no-removals',
+      )
+      for (const c of changes) cx.collect(c.type)
+
+      const keys = changes.map((c) =>
+        c.type === 'removed' ? c.key : c.item.key,
+      )
+      expect(new Set(keys).size, 'no key in two changes').toBe(keys.length)
+
+      const after = apply(seen, changes)
+      const want = new Map(seen)
+      for (const i of current)
+        want.set(i.key, { id: `id-${i.key}`, ...fingerprint(i) })
+      if (!glitch) for (const k of due) want.delete(k)
+      else
+        expect(
+          changes.filter((c) => c.type === 'removed'),
+          'glitch poll removes nothing',
+        ).toEqual([])
+      expect(hashes(after), 'seen matches the Source').toEqual(hashes(want))
+
+      // A glitch poll's skipped Removals stay a glitch the second time.
+      expect(diffItems(after, current), 'idempotent').toEqual([])
+
+      for (const c of changes) {
+        if (c.type !== 'overturned' && c.type !== 'revised') continue
+        const undoesScore = c.seen.scoring && !fingerprint(c.item).scoring
+        expect(c.type === 'overturned', 'Overturn iff a score is undone').toBe(
+          undoesScore,
+        )
+      }
+    }),
+  )
 })
 
 describe('keepInvolved', () => {

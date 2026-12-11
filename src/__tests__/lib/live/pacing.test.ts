@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
+import type { GameStatus, Pause } from '@/lib/model/types'
 import {
   isRateLimited,
   isTransient,
@@ -41,7 +44,81 @@ describe('nextPollDelay', () => {
   })
 })
 
+describe('nextPollDelay, for any Game', () => {
+  propTest(
+    'stops only when nothing is coming, and otherwise waits 5s to a minute',
+    property(
+      gen.constantFrom<GameStatus>(
+        'scheduled',
+        'live',
+        'delayed',
+        'final',
+        'postponed',
+      ),
+      gen.int({ min: -30, max: 30 }),
+      gen.option(gen.int({ min: -5, max: 120 })),
+      gen.option(gen.constantFrom<Pause>('long', 'short')),
+      (status, startsInMinutes, hint, pause, cx) => {
+        const startsAt = new Date(
+          now.getTime() + startsInMinutes * 60_000,
+        ).toISOString()
+        const delay = nextPollDelay(
+          status,
+          startsAt,
+          now,
+          hint ?? undefined,
+          pause ?? undefined,
+        )
+        cx.collect(delay === null ? `${status}: stop` : `${status}: poll`)
+        const stops =
+          status === 'final' ||
+          status === 'postponed' ||
+          (status === 'scheduled' && startsInMinutes > 15)
+        expect(delay === null, 'stops only when nothing is coming').toBe(stops)
+        if (delay !== null) {
+          expect(delay, 'at least 5s').toBeGreaterThanOrEqual(5_000)
+          expect(delay, 'at most a minute').toBeLessThanOrEqual(60_000)
+        }
+        if (status === 'live' && !pause)
+          expect(delay, 'live play polls within 5–15s').toBeLessThanOrEqual(
+            15_000,
+          )
+      },
+    ),
+  )
+})
+
 describe('retryAfterFailure', () => {
+  propTest(
+    'retries within a minute, and once a rate limit is reported it stays reported',
+    property(
+      gen.option(gen.int({ min: 0, max: 30 })),
+      gen.int({ min: 0, max: 30 }),
+      gen.int({ min: 0, max: 10 }),
+      (since, at, later, cx) => {
+        const t0 = Date.parse('2026-10-06T23:00:00Z')
+        const sinceMs = since === null ? null : t0 + since * 60_000
+        const t = Math.max(sinceMs ?? t0, t0 + at * 60_000)
+        const first = retryAfterFailure(sinceMs, t)
+        const next = retryAfterFailure(sinceMs, t + later * 60_000)
+        cx.collect(
+          sinceMs === null ? 'other' : first.report ? 'reported' : 'grace',
+        )
+        expect(
+          first.delayMs,
+          'retries in 30s to a minute',
+        ).toBeGreaterThanOrEqual(30_000)
+        expect(first.delayMs, 'retries in 30s to a minute').toBeLessThanOrEqual(
+          60_000,
+        )
+        expect(next.delayMs, 'same delay while the cause is the same').toBe(
+          first.delayMs,
+        )
+        if (first.report) expect(next.report, 'stays reported').toBe(true)
+      },
+    ),
+  )
+
   const t = Date.parse('2026-10-06T23:00:00Z')
 
   it('retries other failures in 30s and reports them', () => {

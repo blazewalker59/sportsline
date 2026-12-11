@@ -25,7 +25,8 @@ Any request starts the Scheduler, which syncs schedules every minute and
 wakes a LiveGame per live Game.
 
 `bun run ci` is the one quality gate: format, lint (`--max-warnings 0`),
-typecheck, `db:check`, tests, and the build. Tests run under `bun --bun` so
+typecheck, `db:check`, tests (vitest, with tear properties), the tear model
+tests (`bun run test:model`), and the build. Tests run under `bun --bun` so
 the SQLite-backed trading and agent suites are not skipped. GitHub Actions
 runs that same script. `bun run fixtures:mlb <gamePk>` records a real StatsAPI
 feed as a test fixture.
@@ -35,12 +36,15 @@ feed as a test fixture.
 Production is **https://sportsline.dev** (a Cloudflare Custom Domain declared in
 `wrangler.jsonc`; `sportsline.blazewalker59.workers.dev` also serves it). Merges
 to `main` deploy to production via GitHub Actions (no staging). The workflow
-runs `bun run ci`, then `bun run deploy`.
+calls the shared reusable workflow (`blazewalker59/ci`, pinned by commit):
+`bun run ci`, then `bun run migrate:remote`, `bun run deploy:dist` (the tested
+`dist/`, never rebuilt) and a `/health` smoke check. A nightly run explores
+fresh tear seeds. Deploy secrets live in the `production` environment.
 
-By hand: `bun run ship`. That is `bun run ci` followed by `bun run deploy`:
-apply remote D1 migrations
+By hand: `bun run ship`. That is `bun run ci`, then `bun run migrate:remote`
 (`wrangler d1 migrations apply sportsline-db --remote --env production`),
-then `wrangler deploy`. Migrations are not a separate manual step.
+`bun run deploy:dist` and `bun run smoke`. Migrations are not a separate
+manual step.
 
 Worker secrets (`wrangler secret put <NAME> --env production`). Every name
 `CloudflareEnv` treats as a secret is listed in

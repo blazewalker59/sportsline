@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
 import { formatPrice, maxCentsFor, payoutMultiplier } from '@/lib/model/price'
 
 describe('payout multipliers', () => {
@@ -20,10 +22,33 @@ describe('payout multipliers', () => {
   it('turn back into the most a contract may cost', () => {
     // A price shown as 1.79x is one "at least 1.79x" takes.
     expect(maxCentsFor(1.79)).toBe(54)
-    expect(maxCentsFor(payoutMultiplier(0.37))).toBe(37)
-    // Cheaper is a bigger payout: the limit is the highest price that pays it.
-    expect(payoutMultiplier(maxCentsFor(2)! / 100)).toBeGreaterThanOrEqual(2)
-    expect(payoutMultiplier((maxCentsFor(2)! + 1) / 100)).toBeLessThan(2)
     expect(maxCentsFor(500)).toBeNull()
   })
+
+  propTest(
+    'a price shown as a multiplier turns back into the highest price showing it',
+    property(gen.int({ min: 1, max: 99 }), (cents, cx) => {
+      const shown = payoutMultiplier(cents / 100)
+      const max = maxCentsFor(shown)
+      cx.collect(max === cents ? 'exact' : 'shared multiplier')
+      expect(max, 'some price pays it').not.toBeNull()
+      expect(max!, 'at least the price itself').toBeGreaterThanOrEqual(cents)
+      expect(payoutMultiplier(max! / 100), 'same multiplier').toBe(shown)
+      if (max! < 99)
+        expect(
+          payoutMultiplier((max! + 1) / 100),
+          'one cent more pays less',
+        ).toBeLessThan(shown)
+      if (cents < 99)
+        expect(
+          payoutMultiplier((cents + 1) / 100),
+          'cheaper never pays less',
+        ).toBeLessThanOrEqual(shown)
+      for (const display of ['cents', 'multiplier'] as const)
+        expect(
+          formatPrice(cents / 100, display),
+          `formats as ${display}`,
+        ).toMatch(display === 'cents' ? /^\d{1,2}¢$/ : /^\d+\.\d\dx$/)
+    }),
+  )
 })

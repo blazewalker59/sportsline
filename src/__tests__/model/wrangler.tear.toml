@@ -1,0 +1,23 @@
+# The LiveGame model test's Worker (live-game.tear.ts), for tear's Cloudflare
+# host, which reads wrangler.toml. Mirrors wrangler.jsonc's LiveGame and
+# LiveHub bindings and D1 database; the Worker is the thin worker.ts.
+name = "sportsline-model"
+main = "worker.ts"
+compatibility_date = "2026-10-01"
+
+[[durable_objects.bindings]]
+name = "LIVE_GAME"
+class_name = "LiveGame"
+
+[[durable_objects.bindings]]
+name = "LIVE_HUB"
+class_name = "LiveHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveGame", "LiveHub"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sportsline-db"
+database_id = "sportsline-model"
