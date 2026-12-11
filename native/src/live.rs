@@ -231,9 +231,52 @@ pub fn nudge() {
 
 /// How often the network's fingerprint is read.
 const NET_EVERY: Duration = Duration::from_secs(2);
-/// No word from the server this long after a ping: the socket is dead (a half-open TCP
-/// connection after a network change never errors by itself).
-const SILENT_FOR: Duration = Duration::from_secs(40);
+/// How long a ping may go unanswered.
+const ANSWER_WITHIN: Duration = Duration::from_secs(15);
+/// No frame and no `pong` this long: the socket is dead (a half-open TCP connection after a
+/// network change never errors by itself), and the header stops saying Live.
+pub const SILENT_FOR: Duration = Duration::from_secs(PING_EVERY.as_secs() + ANSWER_WITHIN.as_secs());
+
+/// What a held socket owes the server, or what its silence means.
+#[derive(Debug, PartialEq)]
+pub enum Due {
+    Nothing,
+    Ping,
+    /// Nothing heard for `SILENT_FOR`: it's dead, whatever the socket says.
+    Dead,
+}
+
+/// The keepalive: a `ping` every `PING_EVERY`, and anything heard (a frame, a `pong`) proves
+/// the socket. The only way a socket stays Live is by being heard.
+#[derive(Debug)]
+pub struct Keepalive {
+    pinged: Instant,
+    heard: Instant,
+}
+
+impl Keepalive {
+    pub fn new(now: Instant) -> Self {
+        Keepalive { pinged: now, heard: now }
+    }
+
+    pub fn heard(&mut self, now: Instant) {
+        self.heard = now;
+    }
+
+    pub fn pinged(&mut self, now: Instant) {
+        self.pinged = now;
+    }
+
+    pub fn due(&self, now: Instant) -> Due {
+        if now.saturating_duration_since(self.heard) >= SILENT_FOR {
+            Due::Dead
+        } else if now.saturating_duration_since(self.pinged) >= PING_EVERY {
+            Due::Ping
+        } else {
+            Due::Nothing
+        }
+    }
+}
 
 /// Did the Mac sleep between two looks? `Instant` stops while asleep and the wall clock doesn't,
 /// so a gap between them that `step` can't explain is time spent asleep.
@@ -319,8 +362,7 @@ enum End {
 /// Hold `ws` open: keepalive pings that must be answered, frames to `on_frame`, until something
 /// ends it.
 fn hold(ws: &mut Ws, session: u64, watch: &mut Watch, retarget: impl Fn() -> bool, on_frame: impl Fn(Vec<Change>)) -> End {
-    let mut pinged = Instant::now();
-    let mut heard = Instant::now();
+    let mut keepalive = Keepalive::new(Instant::now());
     let end = loop {
         if !backend::is_current(session) {
             break End::Session;
@@ -331,23 +373,24 @@ fn hold(ws: &mut Ws, session: u64, watch: &mut Watch, retarget: impl Fn() -> boo
         if let Some(why) = watch.changed() {
             break End::Stale(why);
         }
-        if heard.elapsed() >= SILENT_FOR {
-            break End::Lost("no answer to the keepalive".into());
-        }
-        if pinged.elapsed() >= PING_EVERY {
-            if let Err(e) = ws.send(Message::text("ping")) {
-                break End::Lost(log::redact(&e.to_string()));
+        match keepalive.due(Instant::now()) {
+            Due::Dead => break End::Lost(format!("nothing heard for {}s", SILENT_FOR.as_secs())),
+            Due::Ping => {
+                if let Err(e) = ws.send(Message::text("ping")) {
+                    break End::Lost(log::redact(&e.to_string()));
+                }
+                keepalive.pinged(Instant::now());
             }
-            pinged = Instant::now();
+            Due::Nothing => {}
         }
         match read(ws) {
             Read::Frame(events) => {
-                heard = Instant::now();
+                keepalive.heard(Instant::now());
                 if !events.is_empty() {
                     on_frame(events);
                 }
             }
-            Read::Heard => heard = Instant::now(),
+            Read::Heard => keepalive.heard(Instant::now()),
             Read::Idle => {}
             Read::Closed(why) => break End::Lost(why),
         }
@@ -556,6 +599,27 @@ mod tests {
         assert!(!slept(Duration::from_millis(500), Duration::from_millis(520)), "a normal step");
         assert!(!slept(Duration::from_secs(25), Duration::from_secs(26)), "a slow step");
         assert!(slept(Duration::from_millis(500), Duration::from_secs(600)), "ten minutes asleep");
+    }
+
+    #[test]
+    fn a_socket_is_live_only_while_it_is_heard() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut k = Keepalive::new(t0);
+        assert_eq!(k.due(at(1)), Due::Nothing);
+        assert_eq!(k.due(at(PING_EVERY.as_secs())), Due::Ping);
+        k.pinged(at(25));
+        assert_eq!(k.due(at(30)), Due::Nothing, "waiting on the pong");
+        k.heard(at(26));
+        assert_eq!(k.due(at(50)), Due::Ping, "answered: ping again on time");
+        k.pinged(at(50));
+        // No pong and no frame: dead within the ping interval and its margin.
+        assert_eq!(k.due(at(26 + SILENT_FOR.as_secs() - 1)), Due::Nothing, "pinged at 50: still waiting");
+        assert_eq!(k.due(at(26 + SILENT_FOR.as_secs())), Due::Dead);
+        assert!(SILENT_FOR <= PING_EVERY + Duration::from_secs(15));
+        // A frame proves the socket as a pong does.
+        k.heard(at(70));
+        assert_eq!(k.due(at(71)), Due::Nothing);
     }
 
     #[test]
