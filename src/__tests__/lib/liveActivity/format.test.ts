@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
 import type { FantasyFacts, GameFacts } from '@/lib/liveActivity/format'
 import {
   DEFAULT_ACCENT,
@@ -13,6 +15,7 @@ import {
   teamAccent,
 } from '@/lib/liveActivity/format'
 import { LIMITS } from '@/lib/liveActivity/hark'
+import { ordinal } from '@/lib/sources/mlb/parse'
 
 const NOW = Date.parse('2026-12-06T20:00:00Z')
 
@@ -55,18 +58,66 @@ describe('clip', () => {
 })
 
 describe('parseSegment', () => {
+  // Every League's clock labels, as a rule: a period token and a clock
+  // (or an inning), from small ranges so overtimes and 0:00 come up.
+  const nth = (n: number) => ordinal(n)
+  propTest(
+    'reads any period and clock, overtimes past regulation',
+    property(
+      gen.constantFrom(
+        'nfl' as const,
+        'nba' as const,
+        'cbb' as const,
+        'nhl' as const,
+      ),
+      gen.int({ min: 1, max: 6 }),
+      gen.int({ min: 0, max: 15 }),
+      gen.int({ min: 0, max: 59 }),
+      (league, p, m, sec, cx) => {
+        const periods = { nfl: 4, nba: 4, cbb: 2, nhl: 3 }[league]
+        const ot = p > periods ? p - periods : 0
+        const token = ot
+          ? `${ot > 1 ? ot : ''}OT`
+          : league === 'cbb'
+            ? `H${p}`
+            : league === 'nhl'
+              ? nth(p)
+              : `Q${p}`
+        const label = `${token} ${m}:${String(sec).padStart(2, '0')}`
+        cx.collect(ot ? 'overtime' : 'regulation')
+        expect(parseSegment(league, label), label).toMatchObject({
+          period: p,
+          clockSec: m * 60 + sec,
+          between: false,
+        })
+      },
+    ),
+  )
+
+  propTest(
+    'reads any half-inning',
+    property(
+      gen.constantFrom('Top', 'Bot', 'Mid', 'End'),
+      gen.int({ min: 1, max: 12 }),
+      (half, inning, cx) => {
+        cx.collect(half)
+        expect(
+          parseSegment('mlb', `${half} ${nth(inning)}`),
+          half,
+        ).toMatchObject({
+          period: inning,
+          bottom: half === 'Bot' || half === 'End',
+          between: half === 'Mid' || half === 'End',
+        })
+      },
+    ),
+  )
+
   it.each([
-    ['nfl', 'Q4 1:42', { period: 4, clockSec: 102, between: false }],
     ['nfl', 'Halftime', { period: 2, clockSec: 0, between: true }],
-    ['nfl', 'OT 8:00', { period: 5, clockSec: 480 }],
     ['nba', 'Q3 0:45.3', { period: 3, clockSec: 45 }],
     ['nba', 'Q4 12.4', { period: 4, clockSec: 12 }],
-    ['nba', '2OT 3:00', { period: 6, clockSec: 180 }],
-    ['cbb', 'H2 4:59', { period: 2, clockSec: 299 }],
-    ['nhl', '3rd 12:10', { period: 3, clockSec: 730 }],
     ['nhl', 'End of 2nd', { period: 2, clockSec: 0, between: true }],
-    ['mlb', 'Bot 9th', { period: 9, bottom: true }],
-    ['mlb', 'Mid 7th', { period: 7, between: true }],
   ] as const)('%s "%s"', (league, label, expected) => {
     expect(parseSegment(league, label)).toMatchObject(expected)
   })

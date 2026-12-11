@@ -310,7 +310,7 @@ the same box, so nothing moves when an image lands or fails. Behind that:
   larger, since the circle crops its sides).
 
 Headless tooling shows images only from `SPORTSLINE_IMAGE_CACHE` (offline, on the view's thread,
-so screenshots are deterministic). `cargo test --test image_fixtures -- --ignored` fetches the
+so screenshots are deterministic). `cargo test --test all image_fixtures:: -- --ignored` fetches the
 demo's real images once into `tests/fixtures/images/real/` (gitignored: they're the leagues',
 teams' and Sources' artwork, so the repo doesn't carry them; the tests use generated images):
 
@@ -449,7 +449,7 @@ Actions against a real server (local only; it puts back what it changes), with a
 holding `read` and `account`:
 
 ```sh
-SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test live_actions
+SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test all live_actions::
 ```
 
 ```sh
@@ -484,7 +484,7 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
 - `src/keys/`: the keymap (`REGISTRY`, contexts, dispatch from the capture hook and `on_key`),
   the menu bar it generates, ⌘K (`palette.rs`), the ⌘/ help's groups (`help.rs`), the pane's
   history for ⌘[ ⌘] (`history.rs`); `src/ui/keys.rs` draws the keycap, hints, Quick Jump and
-  the help. `tests/keymap.rs`: key sequences across the app.
+  the help. `tests/all/keymap.rs`: key sequences across the app.
 - `src/ui/`: the views: theme (Signal tokens and primitives), the title bar and split pane
   (`ui/mod.rs`), Timeline, Predictions, Fantasy, sign-in.
 - The entity pane (Play → Player → Team → Game, with back and forward in the split pane):
@@ -494,10 +494,10 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   to), `src/ui/{entity,game,play,player,team,boxscore,charts,field}.rs` (the views: the Game's
   Situation, linescore, flow chart, box score and Plays by segment; Play detail with the strike
   zone, bases and rink; Player and Team pages), `src/demo/entities.rs` (their demo data) and
-  `tests/entities.rs` (keyboard, focus and layout).
+  `tests/all/entities.rs` (keyboard, focus and layout).
 - `src/demo.rs`: demo data, as API types.
-- `tests/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc);
-  `tests/keyboard.rs`: key sequences on the Predictions screens, the cash-out sheet and Settings.
+- `tests/all/ui.rs`: headless UI tests on the whole app (layout at five window sizes, panes, Esc);
+  `tests/all/keyboard.rs`: key sequences on the Predictions screens, the cash-out sheet and Settings.
 - `src/api/{sharp,record,alerts}.rs`, `src/app/{extras,commands}.rs`, `src/ui/{sharp,record,
   settings,alerts}.rs`: Sharp picks, the Record, odds, Alerts, college opt-ins and display
   settings. `tests/fixtures/schema/` holds copies of the schemas they're typed against (from the
@@ -509,7 +509,7 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   unzip, checks, staging), `swap.rs` (lock, exchange, rollback), `helper.rs` (`--apply-update`),
   `scenes.rs`; `src/ui/updates.rs` (the sheet, Settings › Updates); `src/bin/sportsline-update.rs`
   (key pair, sign, verify); `scripts/make-update-key.sh`, `scripts/make-signing-cert.sh`;
-  `tests/updates.rs` (the sheet's keys, the menu item, Settings).
+  `tests/all/updates.rs` (the sheet's keys, the menu item, Settings).
 
 Rune is pinned to `dev` rev `804d4a0910a3ed623ff244e72fc20490cdb98ce3`. When bumping it, update
 every line in `[patch.crates-io]` in `Cargo.toml` to the same rev.

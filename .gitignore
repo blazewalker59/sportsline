@@ -20,3 +20,4 @@ coverage/*
 .tear-report.json
 .ci.log
 node_modules/.cache/
+.model-*.log

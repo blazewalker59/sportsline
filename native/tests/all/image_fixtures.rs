@@ -3,7 +3,7 @@
 //! Sources' photos, so the repo doesn't redistribute them). Headless screenshots read that cache:
 //!
 //! ```sh
-//! cargo test --test image_fixtures -- --ignored --nocapture
+//! cargo test --test all image_fixtures:: -- --ignored --nocapture
 //! SPORTSLINE_IMAGE_CACHE=tests/fixtures/images/real cargo run -- --snap out.png --scene detail
 //! ```
 

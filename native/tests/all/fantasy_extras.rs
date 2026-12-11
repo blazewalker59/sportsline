@@ -67,7 +67,7 @@ fn hoops(s: &mut State) {
 }
 
 fn assert_fits(rt: &Runtime<State>, width: f32, what: &str) {
-    // Strips meant to scroll sideways (the Timeline's tiles, as tests/ui.rs).
+    // Strips meant to scroll sideways (the Timeline's tiles, as tests/all/ui.rs).
     // The box score's stats and the day picker scroll sideways too, as the web's do.
     const SIDEWAYS: [&str; 5] = ["tiles", "league-row", "linescore", "box-stats", "day-pills"];
     for e in rt.elements() {

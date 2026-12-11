@@ -9,16 +9,21 @@ description = "Sportsline for Mac, on Rune"
 [lib]
 name = "sportsline"
 path = "src/lib.rs"
+# No doc tests: skips a rustdoc pass per `cargo test`.
+doctest = false
 
 [[bin]]
 name = "sportsline"
 path = "src/main.rs"
+# No unit tests of its own (the lib and tests/all hold them): one less test build.
+test = false
 
 # The release tool: makes the update key pair, signs a release's zip into its manifest and
 # checks one, with the same code the app verifies with (README "Updates").
 [[bin]]
 name = "sportsline-update"
 path = "src/bin/sportsline-update.rs"
+test = false
 
 [features]
 # Developer switches in release builds (an opener command, another connect page, self-tests).

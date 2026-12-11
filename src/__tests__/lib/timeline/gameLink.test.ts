@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { gen, property } from '@anomaly/tear/pbt'
+import { propTest } from '@anomaly/tear/pbt/vitest'
+import type { PaneDetail } from '@/lib/timeline/gameLink'
 import { detailParam, gameSearch, parseDetail } from '@/lib/timeline/gameLink'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 
@@ -15,20 +18,33 @@ describe('gameSearch', () => {
 })
 
 describe('the detail param', () => {
-  it.each([
-    [
-      { kind: 'prediction', id: 'KXNFL-26NOV-KC:yes' },
-      'prediction:KXNFL-26NOV-KC:yes',
-    ],
-    [{ kind: 'matchup', leagueId: 'espn-123' }, 'matchup:espn-123'],
-    [
-      { kind: 'matchup', leagueId: 'sleeper-9', teamId: 4 },
-      'matchup:sleeper-9@4',
-    ],
-  ] as const)('round-trips %o as %s', (detail, param) => {
-    expect(detailParam(detail)).toBe(param)
-    expect(parseDetail(param)).toEqual(detail)
-  })
+  propTest(
+    'round-trips any open detail',
+    property(
+      gen.oneOf<PaneDetail>([
+        gen
+          .stringOf(gen.constantFrom('A', 'K', '9', ':', '-'), {
+            minLength: 1,
+            maxLength: 10,
+          })
+          .map((id): PaneDetail => ({ kind: 'prediction', id })),
+        gen
+          .record({
+            leagueId: gen.constantFrom('espn-123', 'sleeper-9', 'espn-7'),
+            teamId: gen.option(gen.int({ min: 0, max: 20 })),
+          })
+          .map(({ leagueId, teamId }): PaneDetail =>
+            teamId === null
+              ? { kind: 'matchup', leagueId }
+              : { kind: 'matchup', leagueId, teamId },
+          ),
+      ]),
+      (detail, cx) => {
+        cx.collect(detail.kind)
+        expect(parseDetail(detailParam(detail)), 'round trip').toEqual(detail)
+      },
+    ),
+  )
 
   it.each([undefined, '', 'prediction:', 'matchup:', 'game:g1', 'nonsense'])(
     'reads %o as nothing open',

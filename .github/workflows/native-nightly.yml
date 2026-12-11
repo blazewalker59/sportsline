@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 30
     env:
       PBT_PROFILE: nightly
+      # Test builds keep line tables (backtraces) but no full debug info: a smaller cache to
+      # restore and faster links. Release builds are unaffected.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     defaults:
       run:
         working-directory: native

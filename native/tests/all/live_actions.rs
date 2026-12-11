@@ -2,7 +2,7 @@
 //! token holding `read` and `account` only. Skipped unless SPORTSLINE_IT_URL and
 //! SPORTSLINE_IT_TOKEN are set:
 //!
-//!   SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test live_actions
+//!   SPORTSLINE_IT_URL=http://localhost:3000 SPORTSLINE_IT_TOKEN=sl_… cargo test --test all live_actions::
 //!
 //! It changes the token's Viewer's Follows, Reactions, Read Marker and League order, and puts
 //! each back. Never point it at production.
