@@ -211,7 +211,8 @@ describe('LiveHub', () => {
     // The Timeline's socket asks for every League: its games strip sees all.
     expect(JSON.parse(all.sent[0] ?? '[]')).toHaveLength(1)
     expect(nba.sent).toEqual([])
-    expect(player.sent).toEqual([])
+    // A Player Follow can't tell which Games its Plays come from: all.
+    expect(JSON.parse(player.sent[0] ?? '[]')).toHaveLength(1)
     expect(JSON.parse(prediction.sent[0] ?? '[]')).toHaveLength(1)
     expect(georgia.sent).toEqual([])
 
@@ -232,6 +233,73 @@ describe('LiveHub', () => {
     expect(georgia.sent).toHaveLength(1)
     expect(all.sent).toHaveLength(2)
     expect(prediction.sent).toHaveLength(1)
+  })
+
+  it('brings every Scope its Plays and its board’s scoreboards', async () => {
+    // Each Scope's socket as the native app opens it: the `follows` a
+    // `/timeline?scope=` page resolved to (the server's own coverScope),
+    // unencoded, with Routine Plays.
+    const { coverScope } = await import('@/lib/model/scope')
+    const { followsToParam } = await import('@/lib/model/timeline')
+    const { DEFAULT_LEAGUE_SETTINGS } = await import('@/lib/model/leagues')
+    const lineup = {
+      enabled: true,
+      matchup: {
+        mine: { lineup: [{ starter: true, playerId: 'pl_judge' }] },
+        opponent: { lineup: [{ starter: true, playerId: 'pl_devers' }] },
+      },
+    }
+    const basis = {
+      followed: [
+        { follow: { kind: 'team' as const, teamId: 'tm_away' }, league: 'mlb' },
+        {
+          follow: { kind: 'player' as const, playerId: 'pl_judge' },
+          league: 'mlb',
+        },
+      ],
+      leagues: DEFAULT_LEAGUE_SETTINGS,
+      openPredictions: [{ legs: [{ game: { id: 'gm_1', league: 'mlb' } }] }],
+      fantasyLeagues: [lineup],
+      kalshiLinked: true,
+      fantasyLinked: true,
+      prediction: { legs: [{ playerId: 'pl_judge', game: { id: 'gm_1' } }] },
+      matchup: lineup,
+    } as const
+    const byPlayerOnly = { ...basis, followed: [basis.followed[1]] }
+    const scopes = [
+      ['all', basis],
+      ['following', basis],
+      ['following', byPlayerOnly],
+      ['predictions', basis],
+      ['fantasy', basis],
+      ['mlb', basis],
+      ['game:gm_1', basis],
+      ['prediction:pr_1', basis],
+      ['matchup:lg_1', basis],
+    ] as const
+    const sockets = scopes.map(([scope, b]) => {
+      const { follows, setup } = coverScope(scope, b as never)
+      expect(setup, scope).toBeNull()
+      return [
+        scope,
+        connect(`/live?follows=${followsToParam(follows)}&routine=1`),
+      ] as const
+    })
+
+    const homer = item({
+      id: 'gm_1~hr',
+      significance: 'scoring',
+      players: [{ id: 'pl_judge', name: 'Aaron Judge', role: 'batter' }],
+    } as Partial<TimelineItem>)
+    hub.publish([gameEvent(), { type: 'upsert', item: homer }])
+
+    for (const [scope, socket] of sockets) {
+      const sent = JSON.parse(socket.sent[0] ?? '[]') as Array<{ type: string }>
+      expect(
+        sent.map((e) => e.type),
+        `${scope}: its Play and its Game's scoreboard`,
+      ).toEqual(['game', 'upsert'])
+    }
   })
 
   it('serializes one payload per distinct filter', () => {
