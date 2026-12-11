@@ -4,7 +4,10 @@ import {
   kalshiTeamKey,
   leagueOf,
   normalizePlayerName,
+  pickPlayer,
   teamMatches,
+  teamOfCode,
+  tickerTeamCode,
 } from '@/lib/kalshi/match'
 
 describe('matching Kalshi to our data', () => {
@@ -117,6 +120,82 @@ describe('payoutOf', () => {
     ).toBe(102)
     expect(payoutOf({ revenue: 0, yes_count_fp: '10.00' }, 'yes', 'lost')).toBe(
       0,
+    )
+  })
+})
+
+describe('telling apart Players who share a name', () => {
+  // The NFL has two Justin Jeffersons: the Vikings' WR and the Browns' LB.
+  const wr = { id: 'pl_wr', name: 'Justin Jefferson', teamId: 'tm_min' }
+  const lb = { id: 'pl_lb', name: 'Justin Jefferson', teamId: 'tm_cle' }
+  const name = 'Justin Jefferson'
+
+  it("reads the team code from a player market's ticker", () => {
+    const event = 'KXNFLRECYDS-26DEC10MINNE'
+    expect(tickerTeamCode(event, `${event}-MINJJEFFERSON18-80`)).toBe('MIN')
+    expect(tickerTeamCode(event, `${event}-NEDMAYE10-200`)).toBe('NE')
+    const la = 'KXNFLRECYDS-26DEC10LACLA'
+    expect(tickerTeamCode(la, `${la}-LACJHERBERT10-200`)).toBe('LAC')
+    expect(tickerTeamCode(la, `${la}-LAMSTAFFORD9-200`)).toBe('LA')
+    // No subject, or one of neither team.
+    expect(tickerTeamCode(event, 'KXNFLTOTAL-26DEC10MINNE')).toBeNull()
+    expect(tickerTeamCode(event, `${event}-KCPMAHOMES15-225`)).toBeNull()
+  })
+
+  it("maps the code to the Game's team, also when abbreviations differ", () => {
+    const game = [
+      { id: 'tm_min', abbreviation: 'MIN' },
+      { id: 'tm_ne', abbreviation: 'NE' },
+    ]
+    const event = 'KXNFLRECYDS-26DEC10MINNE'
+    expect(teamOfCode('MIN', event, game)).toBe('tm_min')
+    expect(teamOfCode('NE', event, game)).toBe('tm_ne')
+    // Kalshi's WAS is ESPN's WSH: the other code settles it.
+    const was = [
+      { id: 'tm_was', abbreviation: 'WSH' },
+      { id: 'tm_ind', abbreviation: 'IND' },
+    ]
+    expect(teamOfCode('WAS', 'KXNFLPASSYDS-26OCT04INDWAS', was)).toBe('tm_was')
+    expect(teamOfCode('XYZ', event, game)).toBeNull()
+  })
+
+  it("picks the namesake on the Leg's team", () => {
+    expect(pickPlayer([lb, wr], name, { team: 'tm_min', game: [] })).toBe(
+      'pl_wr',
+    )
+    expect(pickPlayer([wr, lb], name, { team: 'tm_cle', game: [] })).toBe(
+      'pl_lb',
+    )
+  })
+
+  it("falls back to the Game's two teams", () => {
+    expect(
+      pickPlayer([lb, wr], name, { team: null, game: ['tm_ne', 'tm_min'] }),
+    ).toBe('pl_wr')
+    // The Leg's team has neither: the Game still tells.
+    expect(
+      pickPlayer([lb, wr], name, { team: 'tm_other', game: ['tm_min'] }),
+    ).toBe('pl_wr')
+  })
+
+  it('gives no Player rather than guess', () => {
+    expect(pickPlayer([lb, wr], name, { team: null, game: [] })).toBeNull()
+    expect(
+      pickPlayer([lb, wr], name, { team: null, game: ['tm_min', 'tm_cle'] }),
+    ).toBeNull()
+    const twin = { ...wr, id: 'pl_twin' }
+    expect(
+      pickPlayer([wr, twin], name, { team: 'tm_min', game: [] }),
+    ).toBeNull()
+  })
+
+  it('takes a name only one Player has, and ignores other names', () => {
+    const jr = { id: 'pl_jr', name: 'Kenneth Walker III', teamId: null }
+    expect(
+      pickPlayer([jr], 'Kenneth Walker', { team: 'tm_kc', game: [] }),
+    ).toBe('pl_jr')
+    expect(pickPlayer([wr], 'Van Jefferson', { team: null, game: [] })).toBe(
+      null,
     )
   })
 })

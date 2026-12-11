@@ -86,6 +86,91 @@ export function findGame(
   ).id
 }
 
+/**
+ * The team code a player market's ticker leads with: "MIN" from
+ * KXNFLRECYDS-26DEC10MINNE-MINJJEFFERSON18-80. The event's codes
+ * ("MINNE", away then home) are split every way that leaves two codes of
+ * two or more letters; the player's part starts with one of them, and
+ * the longest that fits is the code ("MIN", not "MI"; "LAC", not "LA").
+ * Null when none fits (or it isn't a player market).
+ */
+export function tickerTeamCode(
+  eventTicker: string,
+  marketTicker: string,
+): string | null {
+  const codes = eventTicker.split('-')[1]?.replace(/^\d{2}[A-Z]{3}\d{2}/, '')
+  const subject = marketTicker.split('-')[2]
+  if (!codes || !subject) return null
+  let best: string | null = null
+  for (let i = 2; i <= codes.length - 2; i++) {
+    for (const c of [codes.slice(0, i), codes.slice(i)]) {
+      if (subject.startsWith(c) && c.length > (best?.length ?? 0)) best = c
+    }
+  }
+  return best
+}
+
+/**
+ * Which of a Game's teams a ticker's code is: by abbreviation ("MIN"), or
+ * failing that (Kalshi's WAS is ESPN's WSH) by the other team's. Null when
+ * neither settles it.
+ */
+export function teamOfCode(
+  code: string | null,
+  eventTicker: string,
+  game: ReadonlyArray<{ id: string; abbreviation: string }>,
+): string | null {
+  if (!code || game.length !== 2) return null
+  const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase()
+  const exact = game.filter((t) => same(t.abbreviation, code))
+  if (exact.length === 1) return exact[0].id
+  if (exact.length > 1) return null
+  // The event's other code is the other team's.
+  const codes = eventTicker.split('-')[1]?.replace(/^\d{2}[A-Z]{3}\d{2}/, '')
+  const other = codes?.startsWith(code)
+    ? codes.slice(code.length)
+    : codes?.endsWith(code)
+      ? codes.slice(0, -code.length)
+      : null
+  if (!other) return null
+  const others = game.filter((t) => same(t.abbreviation, other))
+  return others.length === 1
+    ? (game.find((t) => t.id !== others[0].id)?.id ?? null)
+    : null
+}
+
+export interface PlayerCandidate {
+  id: string
+  name: string
+  teamId: string | null
+}
+
+/**
+ * The one Player a name means: the only one with it, else the only one
+ * with it on the Leg's team, else the only one on either of its Game's
+ * teams. Null when the name stays shared: a wrong Player is worse than
+ * none.
+ */
+export function pickPlayer(
+  candidates: ReadonlyArray<PlayerCandidate>,
+  name: string,
+  teams: { team: string | null; game: ReadonlyArray<string> },
+): string | null {
+  const want = normalizePlayerName(name)
+  const named = candidates.filter((p) => normalizePlayerName(p.name) === want)
+  if (named.length <= 1) return named[0]?.id ?? null
+  const only = (keep: (p: PlayerCandidate) => boolean) => {
+    const hits = named.filter(keep)
+    return hits.length === 1 ? hits[0].id : null
+  }
+  return (
+    (teams.team ? only((p) => p.teamId === teams.team) : null) ??
+    (teams.game.length > 0
+      ? only((p) => p.teamId !== null && teams.game.includes(p.teamId))
+      : null)
+  )
+}
+
 /** A person's name for comparison: no accents, punctuation or suffixes. */
 export function normalizePlayerName(name: string): string {
   return normalizeTeamName(name)

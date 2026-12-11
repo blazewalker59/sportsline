@@ -82,7 +82,7 @@ import {
   whoHas,
 } from '@/lib/db/schema'
 import { isLegacy, seal, unseal } from '@/lib/kalshi/vault'
-import { normalizePlayerName } from '@/lib/kalshi/match'
+import { pickPlayer } from '@/lib/kalshi/match'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
 
@@ -201,6 +201,8 @@ async function ourPlayers(
   sport: FantasySport,
   lineup: ReadonlyArray<Attachable>,
   rowId: string,
+  /** Our Team for each pro team id, to tell apart Players who share a name. */
+  teamOf: (proTeamId: number | null) => string | null = () => null,
 ): Promise<Map<number, { id: string; headshotUrl: string | null }>> {
   const out = new Map<number, { id: string; headshotUrl: string | null }>()
   const source = SPORTS[sport].playerSource
@@ -245,12 +247,19 @@ async function ourPlayers(
   byName = byName.filter((p) => !out.has(p.espnId))
   const league = SPORTS[sport].league
   const names = [...new Set(byName.map((p) => p.name))]
-  const exact = new Map<string, { id: string; headshotUrl: string | null }>()
+  type Row = {
+    id: string
+    name: string
+    teamId: string | null
+    headshotUrl: string | null
+  }
+  const exact = new Map<string, Array<Row>>()
   for (let i = 0; i < names.length; i += 80) {
     const rows = await db
       .select({
         id: players.id,
         name: players.name,
+        teamId: players.teamId,
         headshotUrl: players.headshotUrl,
       })
       .from(players)
@@ -260,12 +269,22 @@ async function ourPlayers(
           inArray(players.name, names.slice(i, i + 80)),
         ),
       )
-    for (const r of rows) exact.set(r.name, r)
+    for (const r of rows) exact.set(r.name, [...(exact.get(r.name) ?? []), r])
+  }
+  // A name two Players share is told apart by the Player's team; still
+  // shared, no match (a wrong Player is worse than none).
+  const pick = (rows: ReadonlyArray<Row>, p: Attachable) => {
+    const id = pickPlayer(rows, p.name, {
+      team: teamOf(p.proTeamId),
+      game: [],
+    })
+    return rows.find((r) => r.id === id)
   }
   for (const p of byName) {
-    const hit = exact.get(p.name)
-    if (hit) {
-      out.set(p.espnId, hit)
+    const same = exact.get(p.name)
+    if (same) {
+      const hit = pick(same, p)
+      if (hit) out.set(p.espnId, hit)
       continue
     }
     // Suffixes and punctuation differ between providers ("Jr.", "D.J.").
@@ -274,6 +293,7 @@ async function ourPlayers(
       .select({
         id: players.id,
         name: players.name,
+        teamId: players.teamId,
         headshotUrl: players.headshotUrl,
       })
       .from(players)
@@ -283,8 +303,7 @@ async function ourPlayers(
           sql`${players.name} like ${`%${last}%`}`,
         ),
       )
-    const want = normalizePlayerName(p.name)
-    const found = rows.find((r) => normalizePlayerName(r.name) === want)
+    const found = pick(rows, p)
     if (found) out.set(p.espnId, found)
   }
   return out
@@ -381,8 +400,10 @@ export async function attachOurs(
   row: Pick<typeof fantasyLeagues.$inferSelect, 'id' | 'sport'>,
   everyone: ReadonlyArray<Attachable>,
 ): Promise<void> {
-  const ids = await ourPlayers(db, row.sport, everyone, row.id)
   const teamsBy = await ourTeams(db, row.sport, everyone)
+  const ids = await ourPlayers(db, row.sport, everyone, row.id, (pro) =>
+    pro === null ? null : (teamsBy.get(pro)?.id ?? null),
+  )
   for (const p of everyone) {
     const ours = ids.get(p.espnId)
     p.playerId = ours?.id ?? null
