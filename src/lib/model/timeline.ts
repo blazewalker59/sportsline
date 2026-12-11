@@ -190,9 +190,12 @@ export function coversEvent(
 
 /**
  * Does a socket's filter cover this Game's scoreboard? The Games its Team,
- * League and Game Follows cover (the Timeline's socket
- * asks for every League, so its games strip sees every Game). Player and
- * Fantasy Follows name no Game: they get the Plays, not the scoreboards.
+ * League and Game Follows cover (the Timeline's socket asks for every
+ * League, so its games strip sees every Game). Player and Fantasy Follows
+ * name no Game, yet their Timeline shows the Games their Plays come from
+ * (the Fantasy Scope's board, a Matchup's, Following by Player): which
+ * those are can't be told from the Game, so they get every scoreboard.
+ * Without them those boards froze while the socket stayed live.
  */
 function gameCovered(game: GameSummary, filter: TimelineFilter): boolean {
   if (filter.gameId) return game.id === filter.gameId
@@ -209,7 +212,7 @@ function gameCovered(game: GameSummary, filter: TimelineFilter): boolean {
         return game.id === follow.gameId
       case 'player':
       case 'fantasy':
-        return false
+        return true
     }
   })
 }

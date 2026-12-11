@@ -758,3 +758,29 @@ fn a_reset_ends_as_a_fresh_load() {
     assert_eq!(stale.tl.items, fresh.tl.items, "nothing held from before the reset");
     assert_eq!(stale.tl.games, fresh.tl.games);
 }
+
+#[test]
+fn a_live_frame_moves_the_scores_on_a_board_of_plays() {
+    // The Fantasy board (and a Matchup's, and Following by Player) is the Games its plays came
+    // from: their scoreboards arrive on `/live` like any other Game, and must move the board.
+    let mut s = demo();
+    s.scope = "fantasy".into();
+    let game = s.board_games().first().map(|g| (*g).clone()).expect("a Game with plays on the board");
+    let mut moved = serde_json::to_value(&game).expect("a Game as JSON");
+    moved["score"] = serde_json::json!({ "away": 99, "home": 98 });
+    // Fields this build doesn't know ride along; a broken event and an unknown type beside the
+    // Game in the same frame never cost it.
+    moved["someNewField"] = serde_json::json!({ "x": [1, 2] });
+    let frame = serde_json::json!([
+        { "type": "upsert", "seq": 7, "item": { "id": 1 } },
+        { "type": "game", "seq": 8, "game": moved, "anotherNewField": true },
+        { "type": "reaction", "seq": 9, "id": "x" },
+    ])
+    .to_string();
+    let (events, top) = crate::live::fresh(crate::live::parse_changes(&frame), Some(5));
+    assert_eq!((events.len(), top), (1, Some(8)), "the Game kept, the rest skipped");
+    assert!(s.apply(Response::Live(events)));
+    let shown = s.board_games().into_iter().find(|g| g.id == game.id).expect("still on the board");
+    assert_eq!((shown.score.away, shown.score.home), (99.0, 98.0));
+    assert_eq!(shown.stakes, game.stakes, "a frame carries no Stakes: the ones read are kept");
+}
