@@ -104,6 +104,35 @@ describe('stat props', () => {
     ).toBeNull()
   })
 
+  it('show nothing, not 0, for a Player the box score lacks', () => {
+    // The wrong namesake (a linebacker on another team) has no row at all.
+    const prop = {
+      league: 'cfb' as const,
+      eventTicker: 'KXNCAAFRECYDS-26OCT03MIACLEM',
+      title: 'Cooper Barkate: 100+ receiving yards',
+      floorStrike: 99.5,
+      game,
+      teamId: 'tm_mia',
+    }
+    expect(progressOf({ ...prop, box, playerId: 'pl_elsewhere' })).toBeNull()
+    // One in the box with no row in this stat's table has 0 of it.
+    const rushing: GameBox = {
+      ...box,
+      tables: [
+        ...box.tables,
+        {
+          side: 'away',
+          title: 'MIA Rushing',
+          columns: ['CAR', 'YDS', 'AVG', 'TD', 'LONG'],
+          rows: [row('pl_runner', ['3', '12', '4.0', '0', '6'])],
+        },
+      ],
+    }
+    expect(
+      progressOf({ ...prop, box: rushing, playerId: 'pl_runner' })?.current,
+    ).toBe(0)
+  })
+
   it('use the score for totals', () => {
     expect(
       progressOf({

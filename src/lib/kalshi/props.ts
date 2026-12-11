@@ -198,6 +198,14 @@ export function progressOf(input: {
   if (!stat.team && !input.playerId) return null
   if (!input.box) return { current: 0, target, label: stat.label }
   const box = input.box
+  // A Player the box score doesn't have at all (not in the Game, or the
+  // wrong one matched): unknown, not 0. One in it with no row in this
+  // stat's table (no catches yet) has 0.
+  if (
+    !stat.team &&
+    !box.tables.some((t) => t.rows.some((r) => r.player.id === input.playerId))
+  )
+    return null
   const count = (
     table: string,
     names: ReadonlyArray<string>,

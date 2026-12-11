@@ -9,8 +9,10 @@ import {
   findGame,
   kalshiTeamKey,
   leagueOf,
-  normalizePlayerName,
+  pickPlayer,
   teamMatches,
+  teamOfCode,
+  tickerTeamCode,
 } from './match'
 import type { KalshiAccount, KalshiMarket } from './client'
 import type { CloudflareEnv, Database } from '@/lib/db'
@@ -175,7 +177,12 @@ export async function gameFor(
   return { gameId, league }
 }
 
-/** Our Team or Player a leg's market is about, from its custom strike. */
+/**
+ * Our Team or Player a leg's market is about, from its custom strike. A
+ * Player is matched by name, and a name two Players share (two NFL Justin
+ * Jeffersons) by the Leg's team: the strike's, else the ticker's code
+ * (MINJJEFFERSON18), else its Game's two. Still shared: no Player.
+ */
 export async function subjectFor(
   account: KalshiAccount,
   db: Database,
@@ -192,15 +199,37 @@ export async function subjectFor(
   )?.[1]
   let playerId: string | null = null
   let teamId: string | null = null
+  const game =
+    gameId && (teamTarget || playerTarget)
+      ? await db
+          .select({ home: games.homeTeamId, away: games.awayTeamId })
+          .from(games)
+          .where(eq(games.id, gameId))
+          .get()
+      : undefined
+  const gameTeams = game
+    ? await db
+        .select({
+          id: teams.id,
+          name: teams.name,
+          abbreviation: teams.abbreviation,
+        })
+        .from(teams)
+        .where(inArray(teams.id, [game.home, game.away]))
+    : []
+  if (teamTarget && game) {
+    const t = await targetName(account, db, teamTarget)
+    if (t)
+      teamId = gameTeams.find((x) => teamMatches(t.name, x.name))?.id ?? null
+  }
   if (playerTarget && league) {
     const t = await targetName(account, db, playerTarget)
     if (t) {
-      const want = normalizePlayerName(t.name)
       const last = t.name.trim().split(/\s+/).at(-1) ?? ''
       // Kalshi's "Jokić" is ESPN's "Jokic": look for the name both ways.
       const plain = last.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       const rows = await db
-        .select({ id: players.id, name: players.name })
+        .select({ id: players.id, name: players.name, teamId: players.teamId })
         .from(players)
         .where(
           and(
@@ -208,23 +237,19 @@ export async function subjectFor(
             or(endsWithWord(last), endsWithWord(plain)),
           ),
         )
-      playerId =
-        rows.find((p) => normalizePlayerName(p.name) === want)?.id ?? null
-    }
-  }
-  if (teamTarget && gameId) {
-    const t = await targetName(account, db, teamTarget)
-    const game = await db
-      .select({ home: games.homeTeamId, away: games.awayTeamId })
-      .from(games)
-      .where(eq(games.id, gameId))
-      .get()
-    if (t && game) {
-      const named = await db
-        .select({ id: teams.id, name: teams.name })
-        .from(teams)
-        .where(inArray(teams.id, [game.home, game.away]))
-      teamId = named.find((x) => teamMatches(t.name, x.name))?.id ?? null
+      const team =
+        teamId ??
+        (m
+          ? teamOfCode(
+              tickerTeamCode(m.event_ticker, m.ticker),
+              m.event_ticker,
+              gameTeams,
+            )
+          : null)
+      playerId = pickPlayer(rows, t.name, {
+        team,
+        game: gameTeams.map((x) => x.id),
+      })
     }
   }
   return { teamId, playerId }
