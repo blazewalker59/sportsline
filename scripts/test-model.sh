@@ -4,6 +4,13 @@
 # side (a model run keeps about one core busy). Each seed's output is
 # buffered and printed in order; fails if either seed fails.
 set -u
+# Each trial writes its Durable Object and D1 SQLite files under the temp
+# dir; on Linux (CI) keep them in memory.
+if [ -d /dev/shm ] && [ -w /dev/shm ]; then
+  TMPDIR=$(mktemp -d /dev/shm/tear-XXXXXX)
+  export TMPDIR
+  trap 'rm -rf "$TMPDIR"' EXIT
+fi
 models=(src/__tests__/model/*.system.ts)
 pids=()
 for seed in 1 2; do

@@ -216,7 +216,10 @@ describe('the shortcuts help', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), {
       timeout: 1000,
     })
-    expect(document.activeElement).toBe(opener)
+    // Focus comes back once the sheet's exit lets go of the page (inert).
+    await waitFor(() => expect(document.activeElement).toBe(opener), {
+      timeout: 1000,
+    })
   })
 
   it('opens on ⌘/ too', async () => {
