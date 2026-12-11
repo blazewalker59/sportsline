@@ -1172,6 +1172,13 @@ body:has(.subject-page) {
 }
 .hs-mark[data-now] {
   color: var(--live);
+  /* On a phone, left of the rail, clear of the keys at the bottom right. */
+  translate: calc(-100% - 18px) -50%;
+}
+@media (width >= 64rem) {
+  .hs-mark[data-now] {
+    translate: 18px -50%;
+  }
 }
 @media (width >= 64rem) {
   .hs-mark {
