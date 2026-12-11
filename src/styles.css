@@ -1017,6 +1017,520 @@ body:has(.subject-page) {
   }
 }
 
+/*
+  The hero stage (landing/HeroStage.tsx, StageEngine.tsx): a floor tilted
+  steeply away from the viewer toward a horizon, the plays standing on it
+  facing the camera. Its geometry comes from stageLayout.ts as custom
+  properties for both widths (-c under 64rem, -w over); the live engine
+  writes transforms itself, the still places its cards from the same
+  numbers here.
+*/
+.hs-stage {
+  --hs-stage-h: var(--hs-stage-h-c);
+  --hs-floor-w: var(--hs-floor-w-c);
+  --hs-floor-d: var(--hs-floor-d-c);
+  --hs-floor-back: var(--hs-floor-back-c);
+  --hs-floor-top: var(--hs-floor-top-c);
+  --hs-origin: var(--hs-origin-c);
+  --hs-horizon: var(--hs-horizon-c);
+  --hs-tilt: var(--hs-tilt-c);
+  --hs-persp: var(--hs-persp-c);
+  --hs-card-w: var(--hs-card-w-c);
+  --hs-card-h: var(--hs-card-h-c);
+  --hs-fx: var(--hs-fx-c);
+  --hs-fy: var(--hs-fy-c);
+  --hs-spot-x: var(--hs-spot-x-c);
+  --hs-spot-y: var(--hs-spot-y-c);
+  --hs-mark-far: none;
+  /* The rail's horizontal place: centered, or right of the headline. */
+  --hs-cx: 50%;
+  /* Haze: the page's own color, so far reads lighter on aluminum, darker on graphite. */
+  --hs-haze: var(--background);
+  position: relative;
+  height: var(--hs-stage-h);
+  overflow: clip;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (width >= 64rem) {
+  .hs-stage {
+    --hs-stage-h: var(--hs-stage-h-w);
+    --hs-floor-w: var(--hs-floor-w-w);
+    --hs-floor-d: var(--hs-floor-d-w);
+    --hs-floor-back: var(--hs-floor-back-w);
+    --hs-floor-top: var(--hs-floor-top-w);
+    --hs-origin: var(--hs-origin-w);
+    --hs-horizon: var(--hs-horizon-w);
+    --hs-tilt: var(--hs-tilt-w);
+    --hs-persp: var(--hs-persp-w);
+    --hs-card-w: var(--hs-card-w-w);
+    --hs-card-h: var(--hs-card-h-w);
+    --hs-fx: var(--hs-fx-w);
+    --hs-fy: var(--hs-fy-w);
+    --hs-spot-x: var(--hs-spot-x-w);
+    --hs-spot-y: var(--hs-spot-y-w);
+    --hs-mark-far: block;
+  }
+}
+@media (width >= 80rem) {
+  .hs-stage {
+    --hs-cx: 55%;
+  }
+}
+.hs-shake {
+  position: absolute;
+  inset: 0;
+  perspective: var(--hs-persp);
+  perspective-origin: var(--hs-cx) var(--hs-origin);
+  /* Soft sides, so the floor never ends in a hard line. */
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 6%,
+    #000 94%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 6%,
+    #000 94%,
+    transparent
+  );
+}
+.hs-floor {
+  position: absolute;
+  left: var(--hs-cx);
+  top: var(--hs-floor-top);
+  width: var(--hs-floor-w);
+  height: var(--hs-floor-d);
+  margin-left: calc(var(--hs-floor-w) / -2);
+  transform-style: preserve-3d;
+  transform-origin: 50% var(--hs-floor-back);
+  transform: rotateX(var(--hs-tilt));
+}
+/*
+  The deck: aluminum ruled in a grid, so its lines converge on the
+  horizon; it fades into the haze at the far end and at the sides.
+*/
+.hs-surface {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+        to right,
+        color-mix(in srgb, var(--foreground) 13%, transparent) 2px,
+        transparent 2px
+      )
+      calc(50% - 1px) 0 / 96px 96px,
+    linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--foreground) 13%, transparent) 2px,
+        transparent 2px
+      )
+      0 var(--hs-floor-back) / 96px 96px,
+    var(--notice);
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent, #000 22%),
+    linear-gradient(to right, transparent, #000 18%, #000 82%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to bottom, transparent, #000 22%),
+    linear-gradient(to right, transparent, #000 18%, #000 82%, transparent);
+  mask-composite: intersect;
+}
+/* The Timeline's rail: lit at NOW, running cold into the distance. */
+.hs-rail {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: calc(var(--hs-floor-back) + 120px);
+  width: 6px;
+  margin-left: -3px;
+  border-radius: 3px;
+  background: linear-gradient(
+    to top,
+    var(--signal) 0,
+    color-mix(in srgb, var(--signal) 45%, transparent) 14%,
+    color-mix(in srgb, var(--foreground) 22%, transparent) 34%,
+    color-mix(in srgb, var(--foreground) 10%, transparent) 100%
+  );
+}
+.hs-mark {
+  --hs-mark: var(--hs-mark-c);
+  position: absolute;
+  top: var(--hs-mark);
+  left: 50%;
+  translate: 18px -50%;
+  font-family: var(--font-label);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--foreground) 34%, transparent);
+}
+.hs-mark[data-now] {
+  color: var(--live);
+  /* On a phone, left of the rail, clear of the keys at the bottom right. */
+  translate: calc(-100% - 18px) -50%;
+}
+@media (width >= 64rem) {
+  .hs-mark[data-now] {
+    translate: 18px -50%;
+  }
+}
+@media (width >= 64rem) {
+  .hs-mark {
+    --hs-mark: var(--hs-mark-w);
+    font-size: 32px;
+  }
+}
+/* The spot on NOW: the newest play stands in light. */
+.hs-spot {
+  position: absolute;
+  left: var(--hs-spot-x);
+  top: var(--hs-spot-y);
+  width: calc(var(--hs-card-w) * 2.4);
+  height: calc(var(--hs-card-w) * 1.5);
+  translate: -50% -55%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 255 255 / 0.75),
+    rgb(255 255 255 / 0.25) 55%,
+    transparent
+  );
+}
+.dark .hs-spot {
+  background: radial-gradient(
+    closest-side,
+    rgb(255 255 255 / 0.11),
+    rgb(255 255 255 / 0.04) 55%,
+    transparent
+  );
+}
+/* The sky over the horizon and the haze the far floor runs into. */
+.hs-fog {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(max(var(--hs-horizon), 0px) + 17%);
+  pointer-events: none;
+  background: linear-gradient(
+    var(--hs-haze) 0,
+    var(--hs-haze) max(var(--hs-horizon), 0px),
+    color-mix(in srgb, var(--hs-haze) 70%, transparent)
+      calc(max(var(--hs-horizon), 0px) + 4%),
+    transparent
+  );
+}
+
+/* A play: a bubble standing on the floor, two faces back to back. */
+.hs-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--hs-card-w);
+  height: var(--hs-card-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  transform-origin: 50% 100%;
+  transform-style: preserve-3d;
+  will-change: transform;
+  cursor: grab;
+  touch-action: pan-y;
+  /* Distance haze, 0 to 1 (the engine sets it; the still from its slot). */
+  --hs-fog: 0;
+}
+.hs-card:active {
+  cursor: grabbing;
+}
+.hs-card:focus-visible {
+  outline: none;
+}
+.hs-card:focus-visible .hs-face {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.hs-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  border-bottom-left-radius: var(--radius-control);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+/* Haze over a face, thicker the farther back it stands. */
+.hs-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--hs-haze);
+  opacity: var(--hs-fog);
+  transition: opacity 0.35s ease;
+}
+.hs-front.bg-foreground {
+  box-shadow:
+    0 2px 0 #000,
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.hs-front.team-tint {
+  box-shadow: inset 0 1px 0 var(--key-highlight);
+}
+.hs-front.hs-big {
+  box-shadow:
+    0 0 0 2px var(--signal),
+    0 0 28px -6px var(--signal),
+    0 2px 0 #000;
+}
+/* The newest play, in the spot: a lit rim along its top edge. */
+.hs-card[data-front] .hs-front {
+  background-image: linear-gradient(
+    to bottom,
+    rgb(255 255 255 / 0.14),
+    transparent 38%
+  );
+}
+.hs-card[data-front] .hs-front.bg-foreground:not(.hs-big) {
+  box-shadow:
+    0 2px 0 #000,
+    inset 0 1.5px 0 rgb(255 255 255 / 0.45),
+    0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.hs-card[data-front] .hs-front.hs-big {
+  box-shadow:
+    0 0 0 2px var(--signal),
+    0 0 36px -4px var(--signal),
+    inset 0 1.5px 0 rgb(255 255 255 / 0.5),
+    0 2px 0 #000;
+}
+.hs-back {
+  transform: rotateY(180deg);
+  box-shadow: inset 0 1px 0 var(--key-highlight);
+}
+/* The score ticks over the moment the play lands. */
+.hs-card:not([data-landed]) .hs-score-new,
+.hs-card[data-landed] .hs-score-old {
+  display: none;
+}
+.hs-card[data-landed] .hs-tick {
+  display: inline-block;
+  animation: hs-tick 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+.hs-card.is-still[data-landed] .hs-tick {
+  animation: none;
+  color: var(--signal);
+}
+@keyframes hs-tick {
+  0% {
+    transform: translateY(-70%) scale(1.6);
+    color: var(--signal);
+  }
+  60% {
+    color: var(--signal);
+  }
+}
+
+/* The still: placed from the layout's numbers, turned by a transition. */
+.hs-card.is-still,
+.hs-shadow.is-still {
+  --hs-x: var(--hs-x-c);
+  --hs-y: var(--hs-y-c);
+  --hs-s: var(--hs-s-c);
+  --hs-fog: var(--hs-fog-c);
+}
+@media (width >= 64rem) {
+  .hs-card.is-still,
+  .hs-shadow.is-still {
+    --hs-x: var(--hs-x-w);
+    --hs-y: var(--hs-y-w);
+    --hs-s: var(--hs-s-w);
+    --hs-fog: var(--hs-fog-w);
+  }
+}
+.hs-card.is-still {
+  --hs-flip: 0deg;
+  --hs-lift: 0px;
+  transform: translate3d(
+      calc(var(--hs-x) - 50%),
+      calc(var(--hs-y) - 100%),
+      var(--hs-lift)
+    )
+    rotateX(calc(var(--hs-tilt) * -1)) rotateY(var(--hs-flip))
+    scale(var(--hs-s));
+  transition: transform 0.55s cubic-bezier(0.3, 1.3, 0.5, 1);
+  cursor: pointer;
+}
+/* Turned over: brought forward, in front of everything, the rest hazed. */
+.hs-card.is-still[aria-pressed='true'] {
+  --hs-flip: 180deg;
+  --hs-lift: 46px;
+  --hs-x: var(--hs-fx);
+  --hs-y: var(--hs-fy);
+  --hs-s: 1;
+  --hs-fog: 0;
+}
+.hs-floor:has(.hs-card[aria-pressed='true'])
+  .hs-card.is-still:not([aria-pressed='true']) {
+  --hs-fog: 0.55;
+}
+@media (hover: hover) {
+  .hs-card.is-still:hover {
+    --hs-lift: 24px;
+  }
+}
+.hs-shadow.is-still {
+  transform: translate3d(var(--hs-x), var(--hs-y), 1px) translate(-50%, -50%)
+    scale(var(--hs-s));
+}
+@media (prefers-reduced-motion: reduce) {
+  .hs-card.is-still,
+  .hs-face::after {
+    transition: none;
+  }
+}
+
+/* Contact shadow: soft and wide in the air, tight and dark on landing. */
+.hs-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--hs-card-w) * 0.98);
+  height: calc(var(--hs-card-w) * 0.34);
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    rgb(0 0 0 / 0.42),
+    rgb(0 0 0 / 0.16) 60%,
+    transparent
+  );
+  will-change: transform, opacity;
+}
+.dark .hs-shadow {
+  background: radial-gradient(
+    closest-side,
+    rgb(0 0 0 / 0.9),
+    rgb(0 0 0 / 0.4) 60%,
+    transparent
+  );
+}
+.hs-shadow[data-tier='3'][data-falling] {
+  box-shadow:
+    0 0 0 3px var(--signal),
+    0 0 24px var(--signal);
+}
+
+/* Impact: rings on the floor, dust, confetti, the label stamped down. */
+.hs-ring,
+.hs-dust,
+.hs-bit,
+.hs-stamp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.hs-ring {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--foreground) 55%, transparent);
+}
+.hs-ring[data-big] {
+  border-color: var(--signal);
+  border-width: 4px;
+}
+.hs-dust {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--muted) 55%, transparent),
+    transparent
+  );
+}
+.hs-bit {
+  width: 10px;
+  height: 6px;
+  margin: -3px 0 0 -5px;
+  border-radius: 1px;
+  backface-visibility: visible;
+}
+.hs-stamp {
+  white-space: nowrap;
+  font-size: 128px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+/* The stage's label and keys, flat over the scene, in the page's column. */
+.hs-label,
+.hs-controls {
+  position: absolute;
+  z-index: 1;
+}
+.hs-label {
+  top: 0.9rem;
+  left: max(1.25rem, calc(50% - 36rem + 1.25rem));
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-label);
+  font-size: var(--text-3xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  pointer-events: none;
+}
+.hs-controls {
+  right: max(1.25rem, calc(50% - 36rem + 1.25rem));
+  bottom: 1rem;
+  display: flex;
+  gap: 0.5rem;
+}
+
+/*
+  The headline over the stage on a wide screen: a slim block in the
+  floor's empty front-left, on a pool of the page's color.
+*/
+@media (width >= 80rem) {
+  .hs-overlay {
+    position: absolute;
+    z-index: 1;
+    bottom: 3.5rem;
+    left: max(1.25rem, calc(50% - 36rem + 1.25rem));
+    max-width: 22rem;
+  }
+  .hs-overlay::before {
+    content: '';
+    position: absolute;
+    inset: -3rem -4rem -2.5rem -4rem;
+    z-index: -1;
+    background: radial-gradient(
+      closest-side,
+      var(--background) 55%,
+      color-mix(in srgb, var(--background) 60%, transparent) 78%,
+      transparent
+    );
+    pointer-events: none;
+  }
+}
+
 /* TanStack Charts: tooltips (portaled anywhere) follow the app's theme. */
 :root {
   --ts-chart-tooltip-background: var(--surface);

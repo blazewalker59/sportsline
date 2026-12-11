@@ -63,6 +63,28 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
         content:
           'Live play-by-play across MLB, NBA, NFL, NHL, and college football, with Predictions, Fantasy, and Agents.',
       },
+      // The share card: the Landing's hero, key plays landing on the floor
+      // (public/og.png, a still of HeroStage at 1200×630).
+      { property: 'og:type', content: 'website' },
+      { property: 'og:site_name', content: 'Sportsline' },
+      {
+        property: 'og:title',
+        content: 'Sportsline · Every play that matters, live.',
+      },
+      {
+        property: 'og:description',
+        content:
+          'Live play-by-play across MLB, NBA, NFL, NHL and college, with your Kalshi predictions and fantasy matchups riding on every one.',
+      },
+      { property: 'og:image', content: 'https://sportsline.dev/og.png' },
+      { property: 'og:image:width', content: '1200' },
+      { property: 'og:image:height', content: '630' },
+      {
+        property: 'og:image:alt',
+        content:
+          'Sportsline: key plays from MLB, NBA and NHL games standing on a floor that runs back to the horizon, a walk-off front and center.',
+      },
+      { name: 'twitter:card', content: 'summary_large_image' },
     ],
     links: [
       // Signal's three faces: words, labels and the dot numerals.
