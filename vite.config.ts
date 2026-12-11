@@ -38,6 +38,12 @@ export default defineConfig(({ command }) => {
       // interop mistakes packages like zod for CJS and swaps in their
       // `default` (dropping `z`). Bun does its own CJS interop natively.
       deps: { interopDefault: !process.versions.bun },
+      // Transformed modules persist between runs, under node_modules/.cache,
+      // which CI restores with the other tool caches.
+      experimental: {
+        fsModuleCache: true,
+        fsModuleCachePath: 'node_modules/.cache/vitest-modules',
+      },
     },
     plugins: [
       tsconfigPaths(),
