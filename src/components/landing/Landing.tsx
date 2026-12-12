@@ -1,7 +1,7 @@
 /**
  * The front door: Sportsline is for signed-in Viewers, so a visitor sees
  * this and nothing else. Signal's product page, in the visitor's own
- * theme: a compact headline and one key in (Continue with Google), beside
+ * theme: a compact headline and one key in (Continue with Google), below
  * the show itself, a tilted floor where key plays land with weight
  * (HeroStage). Then what's covered, the four tabs in the navigation's
  * order, the Mac app, and three steps. Motion stops for reduced-motion
@@ -116,36 +116,26 @@ export function Landing() {
       </header>
 
       <main className="flex flex-1 flex-col">
-        {/*
-          The stage is the hero, edge to edge. The headline is a slim
-          block: a row above it on smaller screens, and on a wide one an
-          overlay in the floor's empty front-left (styles.css .hs-overlay).
-        */}
-        <section className="relative">
-          <div className="hs-overlay landing-rise mx-auto flex w-full max-w-6xl flex-col gap-3 px-5 pt-4 pb-1 md:flex-row md:items-end md:justify-between xl:mx-0 xl:w-auto xl:flex-col xl:items-start xl:p-0">
-            <div className="flex flex-col gap-2">
-              <span className="hidden items-center gap-2 text-3xs text-muted uppercase sm:flex">
-                <span aria-hidden="true" className="led led-pulse" />
-                Live sports · your stakes
-              </span>
-              <h1 className="text-[1.75rem] leading-[1.02] font-extrabold tracking-[-0.035em] md:text-[2.125rem] xl:text-[2.5rem]">
+        <section>
+          <HeroStage />
+          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-4 text-center lg:flex-row lg:text-left">
+            <div>
+              <h1 className="text-[clamp(1.2rem,5.7vw,2rem)] leading-tight font-extrabold tracking-tight">
                 Every play that matters,{' '}
-                <span className="font-dots font-black tracking-[-0.02em] whitespace-nowrap">
+                <span className="font-dots font-black">
                   live<span className="text-signal">.</span>
                 </span>
               </h1>
-              <p className="max-w-sm text-sm leading-snug text-muted">
-                MLB, NBA, NFL, NHL and college, with your Kalshi predictions and
-                fantasy riding on every play.
+              <p className="mt-1 text-sm text-muted">
+                Live play-by-play for your teams, fantasy rosters and Kalshi
+                positions.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5 xl:mt-2">
+            <div className="flex items-center gap-3">
               <CallToAction />
-              {/* A phone has no use for it here; it's in B2 below. */}
               <MacKey className="hidden sm:inline-flex" />
             </div>
           </div>
-          <HeroStage />
         </section>
 
         <section

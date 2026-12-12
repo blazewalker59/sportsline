@@ -1,6 +1,6 @@
 /**
  * The Landing's hero: a tilted floor where key plays land, the Timeline
- * running back from NOW. The server renders a still of it (four plays at
+ * running back from NOW. The server renders a still of it (three plays at
  * rest, each one a toggle that turns it over), so it paints with the
  * page; after first paint the live engine (StageEngine, its own chunk)
  * takes over the same scene and the plays start dropping. With reduced
@@ -11,7 +11,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { PlayFaces } from './PlayCard'
 import { PLAYS } from './plays'
 import { laneOf, slotVars, stageVars } from './stageLayout'
-import { FloorSurface, Fog } from './stageParts'
+import { FloorSurface, Scoreboard } from './stageParts'
 import type { ComponentType } from 'react'
 import type { StageEngineProps } from './StageEngine'
 import type { DemoPlay } from './plays'
@@ -35,7 +35,7 @@ export function useReducedMotion(): boolean {
 }
 
 /** The still's plays, newest first: a game-turner front and center. */
-const STILL: ReadonlyArray<DemoPlay> = [PLAYS[2], PLAYS[1], PLAYS[0], PLAYS[11]]
+const STILL: ReadonlyArray<DemoPlay> = [PLAYS[2], PLAYS[1], PLAYS[0]]
 /** Where the live drops pick up. */
 const NEXT = 3
 
@@ -118,7 +118,7 @@ function StillStage() {
           ))}
         </div>
       </div>
-      <Fog />
+      <Scoreboard play={STILL[0]} />
     </div>
   )
 }
@@ -146,6 +146,7 @@ function StillCard({
         type="button"
         aria-pressed={open}
         data-landed=""
+        data-front={slot === 0 ? '' : undefined}
         className="hs-card is-still"
         style={vars}
         onClick={onToggle}
