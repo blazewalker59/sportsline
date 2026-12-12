@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { impactAudio } from './impactAudio'
 import { PlayFaces } from './PlayCard'
 import {
   COMPACT,
@@ -22,11 +23,12 @@ import {
   floorY,
   focusPoint,
   laneOf,
+  slotAngle,
   slotFog,
   slotPoint,
   slotScale,
 } from './stageLayout'
-import { FloorSurface, Fog } from './stageParts'
+import { FloorSurface, Scoreboard } from './stageParts'
 import type { DemoPlay, Tier } from './plays'
 import type { Lane, StageLayout } from './stageLayout'
 import { cn } from '@/lib/utils'
@@ -93,7 +95,7 @@ const DROP: Record<
     speed: 300,
     gravity: 4600,
     hang: 0,
-    rest: 1.05,
+    rest: 1.47,
     squash: 0.27,
     trauma: 0.42,
     rings: 2,
@@ -106,7 +108,7 @@ const DROP: Record<
     speed: 380,
     gravity: 5600,
     hang: 0.06,
-    rest: 1.2,
+    rest: 1.57,
     squash: 0.33,
     trauma: 0.64,
     rings: 2,
@@ -119,12 +121,12 @@ const DROP: Record<
     speed: 120,
     gravity: 7200,
     hang: 0.22,
-    rest: 2.7,
+    rest: 3.35,
     squash: 0.4,
     trauma: 0.95,
     rings: 3,
     dust: 18,
-    bits: 30,
+    bits: 46,
     hop: 360,
   },
 }
@@ -200,11 +202,12 @@ class Sim {
   shake: HTMLElement | null = null
 
   clock = 0
-  nextDrop = 0.9
+  nextDrop = 1.65
   index: number
-  bigIndex = 0
+  bigIndex = 1
   count = 0
   lastForced = -1
+  audio: AudioContext | null = null
 
   tilt: number
   tiltV = 0
@@ -228,6 +231,7 @@ class Sim {
     start: number,
     readonly spawn: (key: string, play: DemoPlay) => void,
     readonly remove: (key: string) => void,
+    readonly score: (play: DemoPlay) => void,
   ) {
     this.layout = layout
     this.index = start
@@ -410,7 +414,7 @@ class Sim {
 
   point(nx: number, ny: number) {
     this.pointerAt = performance.now() / 1000
-    this.yawTarget = (nx - 0.5) * -14
+    this.yawTarget = (nx - 0.5) * (this.layout === WIDE ? -10 : -4)
     this.tiltTarget = this.layout.tilt + (ny - 0.5) * -8
   }
 
@@ -470,6 +474,10 @@ class Sim {
 
     b.landed = true
     b.el?.setAttribute('data-landed', '')
+    if (b.slot === 0) {
+      this.score(b.play)
+      if (this.audio?.state === 'running') impactAudio(this.audio, b.play.tier)
+    }
     const big = b.play.tier === 3
 
     for (let i = 0; i < tier.rings; i++) {
@@ -499,7 +507,12 @@ class Sim {
         size: rand(0.8, 1.6) * (big ? 1.3 : 1),
       })
     }
-    const colors = [b.play.away.color, b.play.home.color, 'var(--signal)']
+    const colors = [
+      b.play.away.color,
+      b.play.home.color,
+      'var(--signal)',
+      'var(--foreground)',
+    ]
     for (let i = 0; i < tier.bits; i++) {
       const c = this.claim(this.bits)
       Object.assign(c, {
@@ -554,7 +567,7 @@ class Sim {
     // visitor reads or holds a play, and stops when they pause.
     const t = performance.now() / 1000
     if (t - this.pointerAt > 2.5 && !(waiting && !this.userPaused)) {
-      const sway = this.layout === WIDE ? 5 : 2.5
+      const sway = this.layout === WIDE ? 3.5 : 1.5
       this.yawTarget = this.userPaused ? 0 : Math.sin(t * 0.35) * sway
       this.tiltTarget =
         this.layout.tilt + (this.userPaused ? 0 : Math.sin(t * 0.27) * 1.5)
@@ -802,7 +815,7 @@ class Sim {
     const sy = (1 - b.q) * b.scale
     return (
       `translate3d(calc(${X.toFixed(1)}px - 50%), calc(${Y.toFixed(1)}px - 100%), ${b.z.toFixed(1)}px) ` +
-      `rotateZ(${(-this.yaw).toFixed(2)}deg) rotateX(${(-this.tilt).toFixed(2)}deg) ` +
+      `rotateZ(${(slotAngle(l, b.x) - this.yaw).toFixed(2)}deg) rotateX(${(-this.tilt).toFixed(2)}deg) ` +
       `rotateZ(${b.roll.toFixed(2)}deg) rotateY(${b.flip.toFixed(1)}deg) ` +
       `scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`
     )
@@ -919,6 +932,8 @@ export function StageEngine({ plays, still, next }: StageEngineProps) {
   const [cards, setCards] = useState<Array<Card>>(() =>
     still.map((play, i) => ({ key: `${play.id}-still${i}`, play })),
   )
+  const [latest, setLatest] = useState(still[0])
+  const [audible, setAudible] = useState(false)
   const [paused, setPaused] = useState(false)
   const simRef = useRef<Sim | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -932,6 +947,7 @@ export function StageEngine({ plays, still, next }: StageEngineProps) {
       next,
       (key, play) => setCards((c) => [...c, { key, play }]),
       (key) => setCards((c) => c.filter((x) => x.key !== key)),
+      setLatest,
     )
     // As the still placed them (HeroStage); the drops carry on the turns.
     still.forEach((play, i) =>
@@ -971,6 +987,27 @@ export function StageEngine({ plays, still, next }: StageEngineProps) {
       sim.stop()
     }
   }, [sim])
+
+  useEffect(
+    () => () => {
+      if (sim.audio) void sim.audio.close()
+      sim.audio = null
+    },
+    [sim],
+  )
+
+  const toggleAudio = () => {
+    if (sim.audio) {
+      void sim.audio.close()
+      sim.audio = null
+      setAudible(false)
+    } else if (typeof AudioContext !== 'undefined') {
+      sim.audio = new AudioContext()
+      void sim.audio.resume()
+      setAudible(true)
+      impactAudio(sim.audio, 1)
+    }
+  }
 
   // Turned-over plays turn back a while after the pointer leaves.
   const unflipTimer = useRef(0)
@@ -1057,7 +1094,7 @@ export function StageEngine({ plays, still, next }: StageEngineProps) {
           ))}
         </div>
       </div>
-      <Fog />
+      <Scoreboard play={latest} />
       <div className="hs-controls">
         <button
           type="button"
@@ -1069,6 +1106,30 @@ export function StageEngine({ plays, still, next }: StageEngineProps) {
           <span>
             <span className="hidden sm:inline">Drop a </span>big play
           </span>
+        </button>
+        <button
+          type="button"
+          aria-label="Impact sound"
+          aria-pressed={audible}
+          title={audible ? 'Mute impact sound' : 'Enable impact sound'}
+          className="key inline-flex size-9 items-center justify-center rounded-control"
+          onClick={toggleAudio}
+        >
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            fill="none"
+          >
+            <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor" />
+            <path
+              d={audible ? 'M16 8q4 4 0 8M19 5q7 7 0 14' : 'M16 9l6 6m0-6-6 6'}
+            />
+          </svg>
         </button>
         <button
           type="button"

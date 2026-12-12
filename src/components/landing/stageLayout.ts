@@ -43,44 +43,44 @@ export interface StageLayout {
 
 /** A phone or a tablet, under 64rem: the plays stack up the floor. */
 export const COMPACT: StageLayout = {
-  stageH: 480,
-  floorCenter: 0.7475,
+  stageH: 465,
+  floorCenter: 0.685,
   origin: 1.027,
   tilt: 52,
   perspective: 900,
   floorW: 760,
   floorBack: 1300,
   floorFront: 520,
-  cardW: 214,
-  cardH: 148,
-  slots: 4,
+  cardW: 232,
+  cardH: 158,
+  slots: 3,
   front: 80,
   back: 40,
-  gap: 210,
-  lanes: [0, 100, 100, 100],
-  shrink: 0.06,
-  fog: 0.14,
+  gap: 268,
+  lanes: [0, 107, 118],
+  shrink: 0.1,
+  fog: 0.08,
 }
 
 /** A desktop: the plays fan out across the floor, the horizon in view. */
 export const WIDE: StageLayout = {
-  stageH: 620,
-  floorCenter: 0.532,
+  stageH: 554,
+  floorCenter: 0.594,
   origin: 0.9155,
   tilt: 62,
   perspective: 1000,
   floorW: 1700,
   floorBack: 2500,
   floorFront: 560,
-  cardW: 300,
-  cardH: 188,
-  slots: 5,
+  cardW: 320,
+  cardH: 196,
+  slots: 3,
   front: 170,
   back: 40,
-  gap: 250,
-  lanes: [0, 350, 420, 860, 860],
-  shrink: 0.05,
-  fog: 0.12,
+  gap: 175,
+  lanes: [0, 364, 411],
+  shrink: 0.065,
+  fog: 0.07,
 }
 
 /** The media query that picks WIDE (matches the CSS in styles.css). */
@@ -102,14 +102,18 @@ export function slotPoint(layout: StageLayout, k: number, lane: Lane): Point {
   if (k === 0) return { x: 0, y: layout.front }
   return {
     x: lane * layout.lanes[Math.min(k, layout.lanes.length - 1)],
-    y: layout.front - layout.back - k * layout.gap,
+    y: layout.front - layout.back - (k === 2 ? 1.32 : k) * layout.gap,
   }
 }
 
 /** Where a play turned over comes to: in front of everything, centered. */
 export function focusPoint(layout: StageLayout): Point {
-  return { x: 0, y: layout.front + 90 }
+  return { x: 0, y: layout.front + 40 }
 }
+
+/** Fan older plays inward; flatten as a play comes forward for reading. */
+export const slotAngle = (l: StageLayout, x: number) =>
+  -Math.max(-1, Math.min(1, x / l.lanes[1])) * (l === WIDE ? 21 : 10)
 
 /** How a slot is drawn: its extra shrink and its fog. */
 export const slotScale = (layout: StageLayout, k: number) =>
@@ -164,6 +168,7 @@ export function slotVars(k: number, lane: Lane): Record<string, string> {
     ['w', WIDE],
   ] as const) {
     const p = slotPoint(l, k, lane)
+    vars[`--hs-turn-${suffix}`] = `${slotAngle(l, p.x)}deg`
     vars[`--hs-x-${suffix}`] = `${floorX(l, p.x)}px`
     vars[`--hs-y-${suffix}`] = `${floorY(l, p.y)}px`
     vars[`--hs-s-${suffix}`] = String(slotScale(l, k))

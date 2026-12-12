@@ -57,7 +57,7 @@ function Front({ play }: { play: DemoPlay }) {
   return (
     <span
       className={cn(
-        'hs-face hs-front flex flex-col gap-1.5 px-4 pt-3 pb-3',
+        'hs-face hs-front flex flex-col gap-1.5 px-4 pt-3 pb-3 lg:gap-2.5 lg:px-5 lg:py-4',
         scoring
           ? 'bg-foreground text-background'
           : 'team-tint border border-bubble-border text-foreground',
@@ -86,16 +86,16 @@ function Front({ play }: { play: DemoPlay }) {
       <span
         className={cn(
           'leading-none font-extrabold tracking-tight',
-          big ? 'text-[20px] sm:text-[24px]' : 'text-[18px] sm:text-[20px]',
+          big ? 'text-[20px] lg:text-[30px]' : 'text-[18px] lg:text-[26px]',
           !scoring && 'text-notable',
         )}
       >
         {play.label}
       </span>
-      <span className="line-clamp-2 text-[13.5px] leading-snug font-medium">
+      <span className="line-clamp-2 text-[13.5px] leading-snug font-medium lg:text-[15px]">
         {play.text}
       </span>
-      <span className="mt-auto flex items-center border-t border-current/15 pt-1.5 font-label text-xs font-bold tabular-nums">
+      <span className="mt-auto flex items-center border-t border-current/15 pt-1.5 font-label text-xs font-bold tabular-nums lg:text-sm">
         <span className="sr-only">Score after the play: </span>
         <Score play={play} score={play.before} className="hs-score-old" />
         <Score play={play} score={play.after} className="hs-score-new" />

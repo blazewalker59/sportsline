@@ -992,16 +992,6 @@ body:has(.subject-page) {
 
 /* ─── Landing (components/landing/Landing.tsx) ─────────────────────────── */
 
-.landing-rise {
-  animation: landing-rise 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes landing-rise {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-}
-
 .landing-ticker {
   animation: landing-ticker 40s linear infinite;
 }
@@ -1041,8 +1031,7 @@ body:has(.subject-page) {
   --hs-fy: var(--hs-fy-c);
   --hs-spot-x: var(--hs-spot-x-c);
   --hs-spot-y: var(--hs-spot-y-c);
-  --hs-mark-far: none;
-  /* The rail's horizontal place: centered, or right of the headline. */
+
   --hs-cx: 50%;
   /* Haze: the page's own color, so far reads lighter on aluminum, darker on graphite. */
   --hs-haze: var(--background);
@@ -1070,12 +1059,6 @@ body:has(.subject-page) {
     --hs-fy: var(--hs-fy-w);
     --hs-spot-x: var(--hs-spot-x-w);
     --hs-spot-y: var(--hs-spot-y-w);
-    --hs-mark-far: block;
-  }
-}
-@media (width >= 80rem) {
-  .hs-stage {
-    --hs-cx: 55%;
   }
 }
 .hs-shake {
@@ -1110,120 +1093,138 @@ body:has(.subject-page) {
   transform-origin: 50% var(--hs-floor-back);
   transform: rotateX(var(--hs-tilt));
 }
-/*
-  The deck: aluminum ruled in a grid, so its lines converge on the
-  horizon; it fades into the haze at the far end and at the sides.
-*/
+/* The dial and its graduations sit in the same plane as the impact rings. */
 .hs-surface {
+  transform: translateZ(-4px);
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(
-        to right,
-        color-mix(in srgb, var(--foreground) 13%, transparent) 2px,
-        transparent 2px
-      )
-      calc(50% - 1px) 0 / 96px 96px,
-    linear-gradient(
-        to bottom,
-        color-mix(in srgb, var(--foreground) 13%, transparent) 2px,
-        transparent 2px
-      )
-      0 var(--hs-floor-back) / 96px 96px,
-    var(--notice);
-  -webkit-mask-image:
-    linear-gradient(to bottom, transparent, #000 22%),
-    linear-gradient(to right, transparent, #000 18%, #000 82%, transparent);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(to bottom, transparent, #000 22%),
-    linear-gradient(to right, transparent, #000 18%, #000 82%, transparent);
-  mask-composite: intersect;
-}
-/* The Timeline's rail: lit at NOW, running cold into the distance. */
-.hs-rail {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  height: calc(var(--hs-floor-back) + 120px);
-  width: 6px;
-  margin-left: -3px;
-  border-radius: 3px;
-  background: linear-gradient(
-    to top,
-    var(--signal) 0,
-    color-mix(in srgb, var(--signal) 45%, transparent) 14%,
-    color-mix(in srgb, var(--foreground) 22%, transparent) 34%,
-    color-mix(in srgb, var(--foreground) 10%, transparent) 100%
+  pointer-events: none;
+  background: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--foreground) 24%, transparent) 1.6px,
+      transparent 2px
+    )
+    center var(--hs-floor-back) / 20px 20px;
+  mask-image: radial-gradient(
+    ellipse 55% 25% at 50% var(--hs-spot-y),
+    black 25%,
+    transparent 94%
   );
 }
-.hs-mark {
-  --hs-mark: var(--hs-mark-c);
-  position: absolute;
-  top: var(--hs-mark);
-  left: 50%;
-  translate: 18px -50%;
-  font-family: var(--font-label);
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--foreground) 34%, transparent);
-}
-.hs-mark[data-now] {
-  color: var(--live);
-  /* On a phone, left of the rail, clear of the keys at the bottom right. */
-  translate: calc(-100% - 18px) -50%;
-}
-@media (width >= 64rem) {
-  .hs-mark[data-now] {
-    translate: 18px -50%;
-  }
-}
-@media (width >= 64rem) {
-  .hs-mark {
-    --hs-mark: var(--hs-mark-w);
-    font-size: 32px;
-  }
-}
-/* The spot on NOW: the newest play stands in light. */
 .hs-spot {
   position: absolute;
   left: var(--hs-spot-x);
   top: var(--hs-spot-y);
-  width: calc(var(--hs-card-w) * 2.4);
-  height: calc(var(--hs-card-w) * 1.5);
-  translate: -50% -55%;
+  width: calc(var(--hs-card-w) * 1.31);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border: 2px solid var(--border);
+  background: var(--notice);
   border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(
-    closest-side,
-    rgb(255 255 255 / 0.75),
-    rgb(255 255 255 / 0.25) 55%,
-    transparent
-  );
+  box-shadow:
+    inset 0 3px 9px #0002,
+    0 2px var(--key-highlight);
 }
-.dark .hs-spot {
-  background: radial-gradient(
-    closest-side,
-    rgb(255 255 255 / 0.11),
-    rgb(255 255 255 / 0.04) 55%,
-    transparent
-  );
-}
-/* The sky over the horizon and the haze the far floor runs into. */
-.hs-fog {
+.hs-spot span,
+.hs-spot i,
+.hs-spot b {
   position: absolute;
-  inset: 0 0 auto;
-  height: calc(max(var(--hs-horizon), 0px) + 17%);
-  pointer-events: none;
-  background: linear-gradient(
-    var(--hs-haze) 0,
-    var(--hs-haze) max(var(--hs-horizon), 0px),
-    color-mix(in srgb, var(--hs-haze) 70%, transparent)
-      calc(max(var(--hs-horizon), 0px) + 4%),
-    transparent
+  inset: 5%;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+}
+.hs-spot i {
+  inset: -8%;
+  border: none;
+  background: repeating-conic-gradient(
+    var(--muted) 0 0.48deg,
+    transparent 0.48deg 3deg
   );
+  mask-image: radial-gradient(closest-side, transparent 95%, black 95%);
+}
+.hs-spot b {
+  inset: 13%;
+  border: 3px solid var(--signal);
+}
+.hs-readout {
+  overflow: hidden;
+  position: absolute;
+  top: 25px;
+  left: 50%;
+  translate: -50% 0;
+  pointer-events: none;
+  padding: 10px 18px;
+}
+.hs-scores {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 60px 72px 84px 72px 60px;
+  text-align: center;
+  font: 700 16px var(--font-label);
+}
+.hs-scores span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.hs-scores i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.hs-scores b {
+  font: 900 36px/1 var(--font-dots);
+  letter-spacing: -0.055em;
+}
+.hs-scores small {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hs-scores strong {
+  display: block;
+  color: var(--live);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hs-stage[data-live] .hs-scores b {
+    animation: hs-tick 0.42s ease-out both;
+  }
+}
+@media (width<64rem) {
+  .hs-readout {
+    top: 18px;
+    scale: 0.74;
+    transform-origin: 50% 0;
+  }
+  .hs-back {
+    padding: 11px;
+    gap: 5px;
+  }
+  .hs-back > span:last-child {
+    font-size: 11px;
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .hs-back > span:last-child .truncate {
+    flex-basis: 100%;
+  }
+  .hs-back .font-sans {
+    font-size: 17px;
+  }
+}
+@media (width<380px) {
+  .hs-shake {
+    scale: 0.86;
+    transform-origin: 50% 46%;
+  }
+}
+@media (64rem <= width < 72rem) {
+  .hs-shake {
+    scale: 0.91;
+    transform-origin: 50% 56%;
+  }
 }
 
 /* A play: a bubble standing on the floor, two faces back to back. */
@@ -1350,6 +1351,7 @@ body:has(.subject-page) {
 @media (width >= 64rem) {
   .hs-card.is-still,
   .hs-shadow.is-still {
+    --hs-turn: var(--hs-turn-w);
     --hs-x: var(--hs-x-w);
     --hs-y: var(--hs-y-w);
     --hs-s: var(--hs-s-w);
@@ -1364,13 +1366,14 @@ body:has(.subject-page) {
       calc(var(--hs-y) - 100%),
       var(--hs-lift)
     )
-    rotateX(calc(var(--hs-tilt) * -1)) rotateY(var(--hs-flip))
-    scale(var(--hs-s));
+    rotateZ(var(--hs-turn, var(--hs-turn-c))) rotateX(calc(var(--hs-tilt) * -1))
+    rotateY(var(--hs-flip)) scale(var(--hs-s));
   transition: transform 0.55s cubic-bezier(0.3, 1.3, 0.5, 1);
   cursor: pointer;
 }
 /* Turned over: brought forward, in front of everything, the rest hazed. */
 .hs-card.is-still[aria-pressed='true'] {
+  --hs-turn: 0deg;
   --hs-flip: 180deg;
   --hs-lift: 46px;
   --hs-x: var(--hs-fx);
@@ -1485,7 +1488,7 @@ body:has(.subject-page) {
   z-index: 1;
 }
 .hs-label {
-  top: 0.9rem;
+  bottom: 1.65rem;
   left: max(1.25rem, calc(50% - 36rem + 1.25rem));
   display: flex;
   align-items: center;
@@ -1504,30 +1507,31 @@ body:has(.subject-page) {
   gap: 0.5rem;
 }
 
-/*
-  The headline over the stage on a wide screen: a slim block in the
-  floor's empty front-left, on a pool of the page's color.
-*/
-@media (width >= 80rem) {
-  .hs-overlay {
-    position: absolute;
-    z-index: 1;
-    bottom: 3.5rem;
-    left: max(1.25rem, calc(50% - 36rem + 1.25rem));
-    max-width: 22rem;
+.hs-controls .key[aria-label='Impact sound'][aria-pressed='true'] {
+  color: var(--live);
+}
+@media (width < 64rem) {
+  .hs-spot {
+    width: var(--hs-card-w);
+    top: calc(var(--hs-spot-y) - 54px);
   }
-  .hs-overlay::before {
-    content: '';
-    position: absolute;
-    inset: -3rem -4rem -2.5rem -4rem;
-    z-index: -1;
-    background: radial-gradient(
-      closest-side,
-      var(--background) 55%,
-      color-mix(in srgb, var(--background) 60%, transparent) 78%,
-      transparent
-    );
-    pointer-events: none;
+}
+@media (width<40rem) {
+  .hs-controls {
+    right: 12px;
+    gap: 6px;
+  }
+  .hs-label {
+    left: 12px;
+    font-size: 9px;
+  }
+}
+@media (width<360px) {
+  .hs-label {
+    top: 4.25rem;
+    bottom: auto;
+    left: 50%;
+    translate: -50% 0;
   }
 }
 
