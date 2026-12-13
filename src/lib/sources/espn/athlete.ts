@@ -139,7 +139,9 @@ export async function espnAthleteOverview(
   // A log in a category the Player doesn't play (a kicker's empty
   // receiving line) says nothing: no chart.
   const form =
-    headline && values.some((v) => v !== 0)
+    headline &&
+    (values.some((v) => v !== 0) ||
+      (headline[1] === 'PTS' && values.length > 0))
       ? {
           label: headline[1],
           average:
