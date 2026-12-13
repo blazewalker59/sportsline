@@ -16,6 +16,7 @@ import { CHART_COLORS, ChartCard } from '@/components/charts/ChartCard'
 import { shortDate } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
 import { pluralize } from '@/lib/plural'
+import { formValue, gameStats } from '@/lib/players/stats'
 
 type Game = PlayerOverview['recent'][number]
 
@@ -42,12 +43,7 @@ export function PlayerForm({
 }) {
   const timeZone = useTimeZone()
   // Save percentage reads as .912; everything else is a count.
-  const show = (v: number) =>
-    form.label.includes('%')
-      ? v.toFixed(3).replace(/^0/, '')
-      : Number.isInteger(v)
-        ? String(v)
-        : v.toFixed(1)
+  const show = (v: number) => formValue(form.label, v)
 
   const bars = useMemo(
     () =>
@@ -120,7 +116,7 @@ export function PlayerForm({
               `${g.date ? shortDate(g.date, timeZone) : ''} · ${g.home ? 'vs' : '@'} ${g.opponent}`,
               [g.result, g.score].filter(Boolean).join(' '),
               `${show(b.value)} ${form.label}`,
-              g.line,
+              gameStats(g, form).join(' · '),
             ]
               .filter(Boolean)
               .join('\n')
@@ -129,7 +125,7 @@ export function PlayerForm({
       }),
     // `show` only depends on form.label.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bars, form.average, form.label, timeZone],
+    [bars, form, timeZone],
   )
 
   if (bars.length < 2) return null

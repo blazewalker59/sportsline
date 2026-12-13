@@ -6,14 +6,14 @@
  */
 
 import { Link } from '@tanstack/react-router'
-import { Fragment, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { PredictionsSection } from './PredictionsSection'
 import { Section } from './Section'
+import { RecentSection, SeasonSection } from './PlayerStats'
 import type { PlayerLine } from '@/lib/players/detail'
 import type { PlayerProfile } from '@/lib/players/server'
 import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
 import type { PlayerOverview } from '@/lib/model/types'
-import { PlayerForm } from '@/components/charts/lazy'
 import { LeagueLogo, leagueLabel } from '@/components/brand/LeagueLogo'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { TeamLogo } from '@/components/brand/TeamMark'
@@ -37,9 +37,10 @@ import { SPORTS } from '@/lib/fantasy/sports'
 import { useFantasy } from '@/lib/fantasy/useFantasy'
 import { fantasyEntries } from '@/lib/model/entityStakes'
 import { usePlayerDetail, usePlayerFirstPage } from '@/lib/players/usePlayer'
+import { nbaGroup } from '@/lib/players/stats'
 import { cn } from '@/lib/utils'
 import { useViewer } from '@/lib/viewer/useViewer'
-import { clockTime, dateLabel, formatDate } from '@/lib/time/format'
+import { clockTime, dateLabel } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
 
 // ─── The sheet, from anywhere (opened by PlayerSheetProvider) ───────────────
@@ -257,7 +258,12 @@ export function PlayerDetailSections({
               </div>
             </Section>
           )}
-          {overview?.season && <SeasonSection season={overview.season} />}
+          {overview?.season && (
+            <SeasonSection
+              season={overview.season}
+              group={player.league === 'nba' ? nbaGroup(player.position) : null}
+            />
+          )}
           {overview && overview.recent.length > 0 && (
             <RecentSection recent={overview.recent} form={overview.form} />
           )}
@@ -432,122 +438,6 @@ function LineTable({ line }: { line: PlayerLine }) {
 }
 
 // ─── The season, recent games, news ─────────────────────────────────────────
-
-function SeasonSection({
-  season,
-}: {
-  season: NonNullable<PlayerOverview['season']>
-}) {
-  // Consecutive stats of a group (Passing, then Rushing) share a grid.
-  const groups: Array<{ name: string | null; stats: typeof season.stats }> = []
-  for (const stat of season.stats) {
-    const last = groups.at(-1)
-    if (last && last.name === (stat.group ?? null)) last.stats.push(stat)
-    else groups.push({ name: stat.group ?? null, stats: [stat] })
-  }
-  return (
-    <Section title={season.title}>
-      <div className="flex flex-col gap-2">
-        {groups.map((g, gi) => (
-          <div key={gi}>
-            {g.name && (
-              <p className="mb-1 text-3xs text-muted uppercase">{g.name}</p>
-            )}
-            <ul className="grid grid-cols-4 gap-px overflow-hidden rounded-card border border-border bg-border">
-              {g.stats.map((s, i) => (
-                <li
-                  key={i}
-                  className="flex flex-col items-center gap-0.5 bg-surface px-1 py-2"
-                >
-                  <span className="text-base font-semibold tabular-nums">
-                    {s.value}
-                  </span>
-                  <span className="text-3xs text-muted uppercase">
-                    {s.label}
-                  </span>
-                </li>
-              ))}
-              {/* Fill the last row so the grid's lines stay even. */}
-              {Array.from(
-                { length: (4 - (g.stats.length % 4)) % 4 },
-                (_, i) => (
-                  <li
-                    key={`pad${i}`}
-                    className="bg-surface"
-                    aria-hidden="true"
-                  />
-                ),
-              )}
-            </ul>
-          </div>
-        ))}
-      </div>
-    </Section>
-  )
-}
-
-function RecentSection({
-  recent,
-  form,
-}: {
-  recent: PlayerOverview['recent']
-  form: PlayerOverview['form']
-}) {
-  const timeZone = useTimeZone()
-  return (
-    <Section title="Recent games">
-      {form && <PlayerForm form={form} recent={recent} />}
-      <ul className="divide-y divide-border rounded-card border border-border bg-surface">
-        {recent.map((g, i) => (
-          <li key={i} className="flex items-center gap-3 px-3 py-2 text-sm">
-            <span className="w-14 shrink-0 text-3xs text-muted uppercase tabular-nums">
-              {g.date ? numericDate(g.date, timeZone) : ''}
-            </span>
-            <span className="w-16 shrink-0 font-medium">
-              {g.home ? 'vs' : '@'} {g.opponent}
-            </span>
-            <span className="flex w-14 shrink-0 gap-1 text-xs tabular-nums">
-              {g.result && (
-                <span
-                  className={cn(
-                    'font-bold',
-                    g.result === 'W' ? 'text-foreground' : 'text-muted',
-                  )}
-                >
-                  {g.result}
-                </span>
-              )}
-              {g.score && <span className="text-muted">{g.score}</span>}
-            </span>
-            <span className="min-w-0 flex-1 text-right text-xs leading-snug tabular-nums">
-              <StatLine line={g.line} />
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  )
-}
-
-/**
- * "5-13 FG · 2-2 FT · …", wrapping only between stats: left alone, a
- * browser breaks after the hyphen in "5-13".
- */
-function StatLine({ line }: { line: string }) {
-  const stats = line.split(' · ')
-  return stats.map((stat, i) => (
-    <Fragment key={i}>
-      <span className="whitespace-nowrap">
-        {stat}
-        {i < stats.length - 1 && ' ·'}
-      </span>{' '}
-    </Fragment>
-  ))
-}
-
-/** "9/28": plain dates are calendar days, the rest instants. */
-const numericDate = (date: string, timeZone: string | null) =>
-  formatDate(date, timeZone, { month: 'numeric', day: 'numeric' })
 
 function NewsSection({ news }: { news: PlayerOverview['news'] }) {
   const timeZone = useTimeZone()
