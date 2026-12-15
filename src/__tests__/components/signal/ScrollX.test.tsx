@@ -112,8 +112,10 @@ describe('the Fantasy category box score', () => {
     const headers = [...scroller.querySelectorAll('thead th')].map(
       (th) => th.textContent,
     )
-    // Every category has its column (shooting as makes/attempts: FG, not FG%).
-    expect(headers.slice(1)).toEqual(
+    // Minutes precede the scoring categories (shooting as makes/attempts).
+    expect(headers[1]).toBe('MIN')
+    expect(m.categories).toHaveLength(9)
+    expect(headers.slice(2)).toEqual(
       m.categories!.map((c) => c.label.replace(/%$/, '')),
     )
     // About 548px of columns in a phone's 328.
