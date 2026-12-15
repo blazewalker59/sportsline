@@ -226,8 +226,6 @@ export function PlayerDetailSections({
   const overview = detail.data?.overview ?? null
   return (
     <div className="flex flex-col gap-5">
-      <FantasySection playerId={player.id} />
-      <PredictionsSection playerId={player.id} />
       {detail.isPending ? (
         <CardSkeleton label="Loading their season" />
       ) : detail.isError && detail.data === undefined ? (
@@ -238,6 +236,9 @@ export function PlayerDetailSections({
         />
       ) : (
         <>
+          {overview && overview.recent.length > 0 && (
+            <RecentSection recent={overview.recent} form={overview.form} />
+          )}
           <GameSection
             game={detail.data?.game ?? null}
             line={detail.data?.line ?? []}
@@ -264,9 +265,6 @@ export function PlayerDetailSections({
               group={player.league === 'nba' ? nbaGroup(player.position) : null}
             />
           )}
-          {overview && overview.recent.length > 0 && (
-            <RecentSection recent={overview.recent} form={overview.form} />
-          )}
           {overview && overview.news.length > 0 && (
             <NewsSection news={overview.news} />
           )}
@@ -277,6 +275,8 @@ export function PlayerDetailSections({
           )}
         </>
       )}
+      <FantasySection playerId={player.id} />
+      <PredictionsSection playerId={player.id} />
     </div>
   )
 }

@@ -25,10 +25,23 @@ it('keeps PTS beside the right opponent even when ESPN lists it after the five s
             'steals',
             'points',
           ],
-          labels: ['MIN', 'REB', 'AST', 'BLK', 'STL', 'PTS'],
+          labels: [
+            'MIN',
+            'REB',
+            'AST',
+            'BLK',
+            'STL',
+            'PTS',
+            'FG',
+            'FTM',
+            'FTA',
+          ],
           events: [
-            { eventId: 'a', stats: ['34', '1', '5', '0', '0', '29'] },
-            { eventId: 'b', stats: ['24', '3', '1', '0', '1', '0'] },
+            {
+              eventId: 'a',
+              stats: ['34', '1', '5', '0', '0', '29', '10-19', '9', '10'],
+            },
+            { eventId: 'b', stats: ['24', '3', '1', '0', '1', '0', '0-3'] },
           ],
         },
       ],
@@ -38,13 +51,19 @@ it('keeps PTS beside the right opponent even when ESPN lists it after the five s
     Promise.resolve(log as T),
   )
   render(<RecentSection recent={data!.recent} form={data!.form} />)
-  expect(screen.getAllByRole('columnheader')[1].textContent).toBe('PTS')
-  for (const [team, points] of [
-    ['NO', '29'],
-    ['CHI', '0'],
+  expect(
+    screen.getAllByRole('columnheader').map((th) => th.textContent),
+  ).toEqual(['Game', 'MIN', 'PTS', 'REB', 'AST', 'BLK', 'STL', 'FG', 'FT'])
+  for (const [team, ...stats] of [
+    ['NO', '34', '29', '1', '5', '0', '0', '10/19', '9/10'],
+    ['CHI', '24', '0', '3', '1', '0', '1', '0/3', '—'],
   ]) {
     const row = screen.getByRole('row', { name: new RegExp(team) })
-    expect(within(row).getAllByRole('cell')[0].textContent).toBe(points)
+    expect(
+      within(row)
+        .getAllByRole('cell')
+        .map((td) => td.textContent),
+    ).toEqual(stats)
   }
 })
 

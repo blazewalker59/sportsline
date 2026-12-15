@@ -39,6 +39,34 @@ describe('availablePositions', () => {
 })
 
 describe('availableTables', () => {
+  it('puts minutes first without changing the scored categories or displacing shooting rates', () => {
+    const categories = [
+      { statId: 19, label: 'FG%', reverse: false },
+      { statId: 20, label: 'FT%', reverse: false },
+    ]
+    const p = player()
+    const [table] = availableTables(
+      'basketball',
+      { order: 'owned', perGame: true, categories, players: [p] },
+      [p],
+    )
+    const span = {
+      stats: { 40: 31.2, 13: 7, 14: 14, 15: 0, 16: 0 },
+      points: null,
+      average: null,
+    }
+    expect(
+      table.columns.slice(0, 5).map((c) => [c.label, c.cell(p, span)]),
+    ).toEqual([
+      ['MIN', '31.2'],
+      ['FG%', '.500'],
+      ['FT%', '–'],
+      ['FG', '7.0/14.0'],
+      ['FT', '0.0/0.0'],
+    ])
+    expect(categories.map((c) => c.statId)).toEqual([19, 20])
+  })
+
   it('splits baseball into batters and pitchers, each with its columns', () => {
     const tables = availableTables(
       'baseball',
