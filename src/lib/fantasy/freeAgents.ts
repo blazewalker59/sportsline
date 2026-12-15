@@ -92,7 +92,7 @@ export const isPitching = (statId: number) => statId >= FIRST_PITCHING_STAT
  */
 const PARTS: Record<FantasySport, ReadonlyArray<number>> = {
   football: [],
-  basketball: [3, 11, 13, 14, 15, 16, 17, 18],
+  basketball: [3, 11, 13, 14, 15, 16, 17, 18, 40],
   baseball: [0, 1, 8, 10, 12, 13, 23, 24, 34, 37, 39, 45, 48, 57, 60],
 }
 

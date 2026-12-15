@@ -2,6 +2,7 @@ import { Section } from './Section'
 import type { PlayerOverview } from '@/lib/model/types'
 import type { nbaGroup } from '@/lib/players/stats'
 import { PlayerForm } from '@/components/charts/lazy'
+import { ScrollX } from '@/components/signal/ScrollX'
 import { formatDate } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
 import { cn } from '@/lib/utils'
@@ -148,50 +149,53 @@ export function RecentSection({
 }) {
   const timeZone = useTimeZone()
   const lines = recent.map((g) => gameStats(g, form))
-  // Basketball's five secondary counts fit as aligned columns. Other sports
-  // can include mixed lines like "2-4 · 1 HR"; keep those intact.
-  const columns = ['REB', 'AST', 'MIN', 'BLK', 'STL']
-  const basketball =
-    form?.label === 'PTS' &&
-    lines.every(
-      (stats) =>
-        stats.length === columns.length &&
-        columns.every((label) =>
-          stats.some((stat) => stat.endsWith(` ${label}`)),
-        ),
-    )
+  // Use the union across games so a missing shooting line leaves a gap
+  // instead of shifting the remaining cells. Other sports keep mixed lines.
+  const basketball = form?.label === 'PTS'
+  const columns = basketball
+    ? ['MIN', 'PTS', 'REB', 'AST', 'BLK', 'STL', 'FG', 'FT'].filter(
+        (label) =>
+          label === 'PTS' ||
+          lines.some((stats) =>
+            stats.some((stat) => stat.endsWith(` ${label}`)),
+          ),
+      )
+    : [...(form ? [form.label] : []), 'Stats']
   return (
     <Section title="Recent games">
       {form && <PlayerForm form={form} recent={recent} />}
-      <div className="rail rounded-card border border-border bg-surface">
+      <ScrollX
+        label="Recent games"
+        className="rounded-card border border-border bg-surface"
+      >
         <table
           aria-label="Recent game stats"
           className="w-full text-center text-[13px] tabular-nums"
         >
           <thead className="border-b border-border text-3xs text-muted uppercase">
             <tr>
-              <th scope="col" className="py-2 pl-2 text-left font-normal">
+              <th
+                scope="col"
+                data-sticky-col=""
+                className="sticky left-0 bg-surface py-2 pl-2 text-left font-normal"
+              >
                 Game
               </th>
-              {form && (
+              {columns.map((label) => (
                 <th
+                  key={label}
                   scope="col"
-                  className="bg-foreground/5 px-1 text-foreground"
+                  className={cn(
+                    'px-1 font-normal',
+                    basketball && 'min-w-10',
+                    label === form?.label &&
+                      'bg-foreground/5 font-bold text-foreground',
+                    label === 'Stats' && 'pr-2 text-right',
+                  )}
                 >
-                  {form.label}
+                  {label}
                 </th>
-              )}
-              {basketball ? (
-                columns.map((label) => (
-                  <th key={label} scope="col" className="px-1 font-normal">
-                    {label}
-                  </th>
-                ))
-              ) : (
-                <th scope="col" className="pr-2 text-right font-normal">
-                  Stats
-                </th>
-              )}
+              ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -199,7 +203,7 @@ export function RecentSection({
               <tr key={i}>
                 <th
                   scope="row"
-                  className="py-2 pr-1 pl-2 text-left font-medium"
+                  className="sticky left-0 bg-surface py-2 pr-1 pl-2 text-left font-medium"
                 >
                   <span className="text-3xs text-muted">
                     {g.date ? numericDate(g.date, timeZone) : ''}
@@ -211,36 +215,48 @@ export function RecentSection({
                     <b className="text-foreground">{g.result}</b> {g.score}
                   </span>
                 </th>
-                {form && (
-                  <td className="bg-foreground/5 px-1 text-base font-bold">
-                    {g.value === null ? '—' : formValue(form.label, g.value)}
-                  </td>
-                )}
-                {basketball ? (
-                  columns.map((label) => (
-                    <td key={label} className="px-1">
-                      {
-                        lines[i]
+                {columns.map((label) => {
+                  if (form && label === form.label)
+                    return (
+                      <td
+                        key={label}
+                        className="bg-foreground/5 px-1 text-base font-bold"
+                      >
+                        {g.value === null
+                          ? '—'
+                          : formValue(form.label, g.value)}
+                      </td>
+                    )
+                  if (basketball)
+                    return (
+                      <td key={label} className="px-1 whitespace-nowrap">
+                        {lines[i]
                           .find((stat) => stat.endsWith(` ${label}`))
-                          ?.split(' ')[0]
-                      }
+                          ?.split(' ')[0] ?? '—'}
+                      </td>
+                    )
+                  return (
+                    <td
+                      key={label}
+                      className="px-2 text-right text-xs leading-snug"
+                    >
+                      {lines[i].map((stat, j) => (
+                        <span
+                          key={j}
+                          className="inline-block whitespace-nowrap"
+                        >
+                          {stat}
+                          {j < lines[i].length - 1 ? ' ·\u00a0' : ''}
+                        </span>
+                      ))}
                     </td>
-                  ))
-                ) : (
-                  <td className="px-2 text-right text-xs leading-snug">
-                    {lines[i].map((stat, j) => (
-                      <span key={j} className="inline-block whitespace-nowrap">
-                        {stat}
-                        {j < lines[i].length - 1 ? ' ·\u00a0' : ''}
-                      </span>
-                    ))}
-                  </td>
-                )}
+                  )
+                })}
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
     </Section>
   )
 }

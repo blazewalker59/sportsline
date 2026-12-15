@@ -15,9 +15,9 @@ import {
   headshotOf,
   injuryLabel,
   injuryTone,
-  shortName,
 } from './format'
 import { gameState, stateTeam } from './gameState'
+import type { GameState } from './gameState'
 import type { LeagueCategory } from '@/lib/fantasy/categories'
 import type { LineupPlayer, MatchupSide } from '@/lib/fantasy/matchup'
 import type { FantasySport } from '@/lib/fantasy/sports'
@@ -32,6 +32,7 @@ import {
   boxLeaders,
   boxTotals,
   played,
+  playerColumns,
 } from '@/lib/fantasy/boxScore'
 import { teamNameStyle } from '@/lib/brand/subject'
 import { ScrollX } from '@/components/signal/ScrollX'
@@ -69,18 +70,22 @@ export function CategoryLineup({
   const timeZone = useTimeZone()
   const shown = side === 'mine' || !opponent ? lineups.mine : lineups.theirs
   const color = side === 'mine' ? CHART_COLORS.mine : CHART_COLORS.opponent
-  const columns = boxColumns(sport, categories)
+  const columns = boxColumns(sport, playerColumns(sport, categories))
   const starters = shown.filter((p) => p.starter)
   const bench = shown.filter((p) => !p.starter)
   const leaders = new Map(
-    columns.map((c) => [
-      c.statId,
-      boxLeaders(
-        sport,
-        c,
-        starters.map((p) => ({ key: p.espnId, stats: p.dayStats })),
-      ),
-    ]),
+    columns
+      .filter((c) =>
+        categories.some((category) => category.statId === c.statId),
+      )
+      .map((c) => [
+        c.statId,
+        boxLeaders(
+          sport,
+          c,
+          starters.map((p) => ({ key: p.espnId, stats: p.dayStats })),
+        ),
+      ]),
   )
   const totals = boxTotals(starters.map((p) => p.dayStats))
   const tab = (value: Side, label: string, tone: string) => (
@@ -120,7 +125,7 @@ export function CategoryLineup({
           <PlayerLabel
             sport={sport}
             player={p}
-            games={games}
+            state={state}
             slot={!summary}
             inPlay={!summary && p.starter && state?.live === true}
           />
@@ -187,7 +192,7 @@ export function CategoryLineup({
                 data-sticky-col=""
                 className="sticky left-0 z-20 min-w-[6.5rem] border-r border-b border-border bg-surface px-2 py-1.5 text-left text-3xs font-normal text-muted uppercase sm:min-w-[9.5rem]"
               >
-                <span className="block max-w-[7rem] truncate sm:max-w-[11rem]">
+                <span className="block max-w-[9rem] wrap-anywhere sm:max-w-[12rem]">
                   {side === 'mine' || !opponent ? mine.name : opponent.name}
                 </span>
               </th>
@@ -235,19 +240,18 @@ export function CategoryLineup({
 function PlayerLabel({
   sport,
   player,
-  games,
+  state,
   slot,
   inPlay = false,
 }: {
   sport: FantasySport
   player: LineupPlayer
-  games: ReadonlyArray<GameSummary>
+  state: GameState | null
   /** Mark a Player who isn't starting with their slot (BN, IR). */
   slot: boolean
   /** A Starter whose Game is on now: lit. */
   inPlay?: boolean
 }) {
-  const state = gameState(player, games, useTimeZone())
   const position = player.positionId
     ? POSITIONS[sport][player.positionId]
     : undefined
@@ -260,11 +264,11 @@ function PlayerLabel({
     <span
       style={ink}
       className={cn(
-        'block truncate text-[12px] leading-tight font-semibold',
+        'block text-[12px] leading-tight font-semibold wrap-anywhere',
         ink && 'team-name',
       )}
     >
-      {shortName(player)}
+      {player.name}
     </span>
   )
   let game: React.ReactNode = null
@@ -274,15 +278,16 @@ function PlayerLabel({
     const ours = state.home ? g.score.home : g.score.away
     const theirs = state.home ? g.score.away : g.score.home
     game = (
-      <span className="text-foreground/80">
-        {state.home ? 'vs' : '@'}
-        {them.abbreviation}{' '}
+      <span className="mt-0.5 flex flex-wrap gap-x-1 text-[11px] leading-tight text-foreground/80">
+        <span>
+          {state.home ? 'vs' : '@'}
+          {them.abbreviation}
+        </span>
         <span className={cn(state.live ? 'text-in-play' : 'text-muted')}>
           {state.status}
         </span>
         {!state.upcoming && (
-          <span className="font-semibold text-foreground">
-            {' '}
+          <span className="font-semibold whitespace-nowrap text-foreground">
             {ours}-{theirs}
           </span>
         )}
@@ -290,7 +295,7 @@ function PlayerLabel({
     )
   }
   return (
-    <span className="flex max-w-[7rem] items-center gap-1.5 sm:max-w-[11rem]">
+    <span className="flex w-[9rem] items-center gap-1.5 sm:w-[12rem]">
       <PlayerAvatar
         name={player.name}
         headshotUrl={headshotOf(sport, player)}
@@ -326,10 +331,10 @@ function PlayerLabel({
             </span>
           )}
         </span>
-        <span className="block truncate text-3xs leading-tight text-muted">
+        <span className="block text-3xs leading-tight text-muted">
           {[position, player.teamAbbrev].filter(Boolean).join(' · ')}
-          {game && <> · {game}</>}
         </span>
+        {game}
       </span>
     </span>
   )

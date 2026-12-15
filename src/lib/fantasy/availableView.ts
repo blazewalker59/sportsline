@@ -8,7 +8,7 @@
  */
 
 import { z } from 'zod'
-import { boxCell, boxColumns, boxValue } from './boxScore'
+import { boxCell, boxColumns, boxValue, playerColumns } from './boxScore'
 import { categoryValue, formatCategory, isRate } from './categories'
 import { isPitcher, isPitching, searchAvailable } from './freeAgents'
 import { POSITIONS } from './positions'
@@ -153,10 +153,31 @@ export function availableTables(
     ]
   }
   const perGame = available.perGame === true
-  const columnsOf = (cats: ReadonlyArray<LeagueCategory>) => {
+  const columnsOf = (categoriesToShow: ReadonlyArray<LeagueCategory>) => {
+    const cats = playerColumns(sport, categoriesToShow)
     const boxes = boxColumns(sport, cats)
+    // Keep the sortable shooting percentages alongside per-game volume.
+    const shooting: Array<StatColumn> = []
+    if (sport === 'basketball' && perGame) {
+      for (const { made, attempts, label } of boxes) {
+        if (made === undefined || attempts === undefined) continue
+        shooting.push({
+          key: `${made}/${attempts}`,
+          label,
+          cell: (_p, s) => {
+            const shots = s?.stats?.[attempts]
+            return shots === undefined
+              ? DASH
+              : `${(s?.stats?.[made] ?? 0).toFixed(1)}/${shots.toFixed(1)}`
+          },
+          value: (_p, s) =>
+            s?.stats?.[attempts] === undefined ? null : (s.stats[made] ?? 0),
+        })
+      }
+    }
     return [
       ...cats.map((c, i) => categoryColumn(sport, c, boxes[i], perGame)),
+      ...shooting,
       ...standing,
     ]
   }

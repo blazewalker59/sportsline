@@ -75,15 +75,14 @@ function PlayerCell({
   // Their own team's colors, from their Game: the name in its ink.
   const team = state ? stateTeam(state) : null
   const ink = teamNameStyle(team?.colors)
-  // One line, never split inside a word: longer names step down a size
-  // to fit, and only then trail off.
-  const short = shortName(player)
+  const short = sport === 'basketball' ? player.name : shortName(player)
   const name = (
     <span
       title={player.name}
       style={ink}
       className={cn(
-        'block truncate leading-tight font-semibold whitespace-nowrap',
+        'block leading-tight font-semibold',
+        sport === 'basketball' ? 'wrap-anywhere' : 'truncate',
         ink && 'team-name',
         short.length > 14
           ? 'text-3xs tracking-tight'
@@ -241,16 +240,14 @@ function GameStrip({
   return (
     <span
       className={cn(
-        'well block rounded-control px-1.5 py-1 tabular-nums',
+        'well @container block rounded-control px-1.5 py-1 tabular-nums',
         state.upcoming && 'opacity-80',
       )}
     >
       <span className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 text-3xs leading-none font-semibold">
         <span className="flex min-w-0 items-center gap-1">
-          <TeamLogo team={ours} size={13} />
-          <span className="truncate">
-            {player.teamAbbrev ?? ours.abbreviation}
-          </span>
+          <TeamLogo team={ours} size={13} className="@max-[10rem]:hidden" />
+          <span>{player.teamAbbrev ?? ours.abbreviation}</span>
           {started && <span>{ourScore}</span>}
         </span>
         <span className="text-muted" aria-hidden="true">
@@ -258,8 +255,8 @@ function GameStrip({
         </span>
         <span className="flex min-w-0 items-center justify-end gap-1">
           {started && <span>{theirScore}</span>}
-          <span className="truncate">{theirs.abbreviation}</span>
-          <TeamLogo team={theirs} size={13} />
+          <span>{theirs.abbreviation}</span>
+          <TeamLogo team={theirs} size={13} className="@max-[10rem]:hidden" />
         </span>
       </span>
       <span

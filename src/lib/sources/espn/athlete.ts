@@ -57,6 +57,26 @@ interface Overview {
 const RECENT = 5
 const NEWS = 5
 
+/** The game log may provide shooting as a pair or as two counts. */
+function basketballLine(labels: Array<string>, stats: Array<string>) {
+  const read = (label: string) => stats[labels.indexOf(label)]
+  const line = ['MIN', 'REB', 'AST', 'BLK', 'STL'].flatMap((label) =>
+    labels.includes(label) ? [`${read(label) || '—'} ${label}`] : [],
+  )
+  for (const shot of ['FG', 'FT']) {
+    const made = `${shot}M`
+    const attempts = `${shot}A`
+    const pair =
+      read(shot) ?? read(`${made}-${attempts}`) ?? read(`${made}/${attempts}`)
+    if (pair && /^\d+\s*[-/]\s*\d+$/.test(pair)) {
+      line.push(`${pair.replace(/\s*[-/]\s*/, '/')} ${shot}`)
+    } else if (read(made) && read(attempts)) {
+      line.push(`${read(made)}/${read(attempts)} ${shot}`)
+    }
+  }
+  return line.join(' · ')
+}
+
 /** The headline stat for a game log's main category, by its stat key. */
 const HEADLINE: ReadonlyArray<[string, string]> = [
   ['passingYards', 'Pass yds'],
@@ -118,14 +138,17 @@ export async function espnAthleteOverview(
       result: g?.gameResult ?? null,
       score: g?.score ?? null,
       // Counts only: rates and longs crowd a one-line summary.
-      line: (lines?.labels ?? [])
-        .flatMap((label, i) =>
-          /%|AVG|LNG|LONG|RTG|QBR/.test(label)
-            ? []
-            : [`${e.stats?.[i] ?? '—'} ${label}`],
-        )
-        .slice(0, 5)
-        .join(' · '),
+      line:
+        headline?.[1] === 'PTS'
+          ? basketballLine(lines?.labels ?? [], e.stats ?? [])
+          : (lines?.labels ?? [])
+              .flatMap((label, i) =>
+                /%|AVG|LNG|LONG|RTG|QBR/.test(label)
+                  ? []
+                  : [`${e.stats?.[i] ?? '—'} ${label}`],
+              )
+              .slice(0, 5)
+              .join(' · '),
       value: headlineAt >= 0 ? toNumber(e.stats?.[headlineAt]) : null,
     }
   })

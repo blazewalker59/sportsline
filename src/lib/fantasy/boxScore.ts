@@ -33,7 +33,23 @@ const MADE_ATTEMPTED: Partial<
   baseball: { 2: { label: 'H/AB', made: 1, attempts: 0 } },
 }
 
-/** The box score's columns: the league's categories, in their order. */
+/** Minutes are context for a Player's line, not another scoring category. */
+export function playerColumns(
+  sport: FantasySport,
+  categories: ReadonlyArray<LeagueCategory>,
+): ReadonlyArray<LeagueCategory> {
+  if (sport !== 'basketball') return categories
+  return [
+    categories.find((c) => c.statId === 40) ?? {
+      statId: 40,
+      label: 'MIN',
+      reverse: false,
+    },
+    ...categories.filter((c) => c.statId !== 40),
+  ]
+}
+
+/** The box score's columns: shooting as makes/attempts. */
 export function boxColumns(
   sport: FantasySport,
   categories: ReadonlyArray<LeagueCategory>,
@@ -73,6 +89,8 @@ export function boxCell(
   stats: Stats | null | undefined,
 ): string {
   if (!played(stats)) return '–'
+  if (sport === 'basketball' && col.statId === 40 && stats[40] === undefined)
+    return '–'
   if (col.made !== undefined && col.attempts !== undefined)
     return `${stats[col.made] ?? 0}/${stats[col.attempts] ?? 0}`
   const value = boxValue(sport, col, stats)

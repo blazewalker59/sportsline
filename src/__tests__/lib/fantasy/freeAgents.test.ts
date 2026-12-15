@@ -82,7 +82,7 @@ describe('Available players’ stats', () => {
     { statId: 0, label: 'PTS', reverse: false },
   ]
 
-  it('keeps basketball’s per-game line, only what the Categories need', () => {
+  it('keeps basketball’s per-game minutes and category stats', () => {
     const read = readEspnAvailable(
       [
         {
@@ -114,7 +114,7 @@ describe('Available players’ stats', () => {
     })
     expect(read.players[0].stats).toEqual({
       season: {
-        stats: { 0: 18.24, 13: 7, 14: 15 },
+        stats: { 0: 18.24, 13: 7, 14: 15, 40: 31.2 },
         points: null,
         average: null,
       },

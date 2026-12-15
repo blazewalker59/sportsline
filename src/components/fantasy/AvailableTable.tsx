@@ -16,7 +16,6 @@ import {
   injuryLabel,
   injuryTone,
   nextGameLabel,
-  shortName,
 } from './format'
 import type { NextGame } from '@/lib/fantasy/proSchedule'
 import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
@@ -26,6 +25,7 @@ import { useTimeZone } from '@/lib/time/useTimeZone'
 import { sortedBy } from '@/lib/fantasy/availableView'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { PlayerButton } from '@/components/players/playerSheet'
+import { ScrollX } from '@/components/signal/ScrollX'
 import { cn } from '@/lib/utils'
 
 // The tables' columns and their sorting are shared with /api/v1.
@@ -61,11 +61,17 @@ export function AvailableTable({
     limit,
   )
   return (
-    <div className="rail rounded-card border border-border bg-surface">
+    <ScrollX
+      label={title ?? 'Available players'}
+      className="rounded-card border border-border bg-surface"
+    >
       <table className="w-max min-w-full border-separate border-spacing-0 text-xs tabular-nums">
         <thead>
           <tr>
-            <th className="sticky left-0 z-20 min-w-[9rem] border-r border-b border-border bg-surface px-2 py-1.5 text-left text-3xs font-normal text-muted uppercase sm:min-w-[12rem]">
+            <th
+              data-sticky-col=""
+              className="sticky left-0 z-20 border-r border-b border-border bg-surface px-2 py-1.5 text-left text-3xs font-normal text-muted uppercase"
+            >
               {title ?? 'Player'}
             </th>
             {columns.map((c) => {
@@ -149,7 +155,7 @@ export function AvailableTable({
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollX>
   )
 }
 
@@ -163,7 +169,7 @@ function NextGamePill({ game }: { game: NextGame }) {
   return (
     <span
       className={cn(
-        'inline-flex max-w-full items-center gap-1 self-start truncate rounded-[6px] px-1.5 py-px text-3xs leading-tight font-semibold whitespace-nowrap',
+        'inline-flex flex-wrap items-center gap-x-1 justify-self-start rounded-[6px] px-1 py-1 text-3xs leading-tight font-semibold whitespace-nowrap',
         label.soon === 'now'
           ? 'bg-notice text-live'
           : label.soon === 'today'
@@ -178,9 +184,7 @@ function NextGamePill({ game }: { game: NextGame }) {
       <span className="sm:hidden">{label.short}</span>
       <span className="hidden sm:inline">{label.when}</span>
       {label.versus && (
-        <span className="min-w-0 truncate font-normal opacity-80">
-          {label.versus}
-        </span>
+        <span className="font-normal opacity-80">{label.versus}</span>
       )}
     </span>
   )
@@ -206,10 +210,10 @@ function PlayerCell({
     ? (INJURY_ABBREV[p.injury] ?? p.injury.slice(0, 4))
     : null
   return (
-    <span className="flex max-w-[10rem] items-center gap-1.5 sm:max-w-[14rem] sm:gap-2">
+    <span className="grid w-[11.25rem] grid-cols-[minmax(0,1fr)_auto] items-center gap-1 sm:w-[14rem]">
       <PlayerButton
         playerId={p.playerId}
-        className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5"
+        className="col-span-2 flex w-full items-center gap-2 sm:gap-2.5"
       >
         <PlayerAvatar
           name={p.name}
@@ -226,8 +230,8 @@ function PlayerCell({
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-center gap-1">
-            <span className="truncate text-[12px] leading-tight font-semibold sm:text-[13px]">
-              {shortName(p)}
+            <span className="text-[12px] leading-tight font-semibold wrap-anywhere sm:text-[13px]">
+              {p.name}
             </span>
             {injury && (
               <span
@@ -243,22 +247,22 @@ function PlayerCell({
               </span>
             )}
           </span>
-          <span className="block truncate text-3xs leading-tight text-muted">
+          <span className="block text-3xs leading-tight text-muted">
             {/* With moves on, the Claim button says it. */}
             {[position, p.teamAbbrev, p.waivers && !onMove ? 'Waivers' : null]
               .filter(Boolean)
               .join(' · ')}
           </span>
-          {p.nextGame && <NextGamePill game={p.nextGame} />}
         </span>
       </PlayerButton>
+      {p.nextGame && <NextGamePill game={p.nextGame} />}
       {onMove && (
         <button
           type="button"
           onClick={() => onMove(p)}
           aria-label={`${p.waivers ? 'Claim' : 'Add'} ${p.name}`}
           className={cn(
-            'inline-flex h-7 shrink-0 items-center rounded-[8px] px-2 text-3xs font-bold uppercase',
+            'col-start-2 inline-flex h-8 items-center rounded-[8px] px-2 text-3xs font-bold uppercase',
             // A claim a shade deeper than an add: recessed, not raised.
             p.waivers ? 'well' : 'key',
           )}
