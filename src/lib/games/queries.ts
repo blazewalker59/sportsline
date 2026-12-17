@@ -44,6 +44,13 @@ export function applyGameEvents(
   detail: GameDetail,
   events: ReadonlyArray<TimelineEvent>,
 ): GameDetail {
+  // Game updates alone (scores): the Plays stand as they are, already in
+  // order (the server reads them by sequence, and every change below keeps
+  // them so), and the latest update wins.
+  if (events.every((e) => e.type === 'game')) {
+    const latest = events.at(-1)
+    return { ...detail, game: latest ? latest.game : detail.game }
+  }
   const items = new Map(detail.items.map((i) => [i.id, i]))
   let game = detail.game
   for (const e of events) {
@@ -76,7 +83,9 @@ export function applyEventsToGames(
   const byGame = new Map<string, Array<TimelineEvent>>()
   for (const e of events) {
     const id = eventGameId(e)
-    byGame.set(id, [...(byGame.get(id) ?? []), e])
+    const mine = byGame.get(id)
+    if (mine) mine.push(e)
+    else byGame.set(id, [e])
   }
   for (const [gameId, mine] of byGame) {
     queryClient.setQueryData<GameDetail | null>(gameKey(gameId), (old) =>
