@@ -3,6 +3,7 @@ import { gen, property } from '@anomaly/tear/pbt'
 import { propTest } from '@anomaly/tear/pbt/vitest'
 import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
 import type { StatColumn } from '@/lib/fantasy/availableView'
+import { isPitcher } from '@/lib/fantasy/freeAgents'
 import {
   availablePositions,
   availableTables,
@@ -93,6 +94,42 @@ describe('availableTables', () => {
       ['Pitchers', [2], ['ERA', 'Rost%', '+/−']],
     ])
   })
+})
+
+describe('availableTables, baseball', () => {
+  // Pools as a rule: up to 12 Players over batting and pitching positions.
+  propTest(
+    'splits the pool in one pass, each side in pool order, as filtering it did',
+    property(
+      gen.array(gen.int({ min: 0, max: 16 }), { maxLength: 12 }),
+      (positions, cx) => {
+        const pool = positions.map((positionId, i) =>
+          player({ espnId: i + 1, positionId }),
+        )
+        const tables = availableTables(
+          'baseball',
+          { order: 'owned', perGame: false, categories: [], players: pool },
+          pool,
+        )
+        cx.collect(`${tables.length} tables`)
+        // As it was: each table a filter of the pool, empty ones dropped.
+        const battersWere = pool.filter(
+          (p) => !isPitcher('baseball', p.positionId),
+        )
+        const pitchersWere = pool.filter((p) =>
+          isPitcher('baseball', p.positionId),
+        )
+        const want = [
+          { title: 'Batters', players: battersWere },
+          { title: 'Pitchers', players: pitchersWere },
+        ].filter((t) => t.players.length > 0)
+        expect(
+          tables.map((t) => ({ title: t.title, players: t.players })),
+        ).toEqual(want)
+        expect(tables.flatMap((t) => t.players).length).toBe(pool.length)
+      },
+    ),
+  )
 })
 
 // Sorting as a rule: up to 8 Players with values from a tiny pool (ties and

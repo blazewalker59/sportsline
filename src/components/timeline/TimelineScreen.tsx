@@ -342,9 +342,11 @@ function Timeline({
       (game.data?.game ?? timeline.games.find((g) => g.id === gameId))) ||
     null
 
+  // A phone with a Game open doesn't render the Scope's feed: nothing to
+  // build for it (the Read Marker's divider only reads it when it shows).
   const scopeEntries = useMemo(
-    () => buildChat(scopeItems, { fold: true }),
-    [scopeItems],
+    () => (showScope ? buildChat(scopeItems, { fold: true }) : []),
+    [scopeItems, showScope],
   )
   const gameEntries = useMemo(
     () => buildChat(gameItems, { fold: true }),
