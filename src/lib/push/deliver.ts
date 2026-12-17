@@ -174,7 +174,7 @@ async function recipients(
 async function fantasyRecipients(
   db: Database,
   item: TimelineItem,
-  levels: (viewerId: string) => Promise<AlertLevels>,
+  { levels, prime }: AlertLevelCache,
   now: number,
 ): Promise<Array<Recipient & { reason: AlertReason }>> {
   const ids = item.players.map((p) => p.id)
@@ -208,6 +208,8 @@ async function fantasyRecipients(
         inArray(fantasyPlayers.playerId, ids),
       ),
     )
+  // Every Viewer whose levels the loop below asks for, read together.
+  await prime(rows.flatMap((r) => (r.playerId ? [r.viewerId] : [])))
   const byEndpoint = new Map<string, Recipient & { reason: AlertReason }>()
   // The Viewer's own Starter wins over their opponent's in one play.
   for (const r of [...rows].sort((a, b) =>
@@ -245,6 +247,32 @@ async function fantasyRecipients(
 }
 
 /**
+ * Viewers' Alert levels for one delivery, each Viewer read once: `prime`
+ * reads every one not yet read together (80 a statement), `levels` answers
+ * one (reading it first if it wasn't primed).
+ */
+interface AlertLevelCache {
+  levels: (viewerId: string) => Promise<AlertLevels>
+  prime: (viewerIds: ReadonlyArray<string>) => Promise<void>
+}
+
+function alertLevelCache(db: Database): AlertLevelCache {
+  const cache = new Map<string, AlertLevels>()
+  const prime = async (viewerIds: ReadonlyArray<string>) => {
+    const missing = [...new Set(viewerIds)].filter((id) => !cache.has(id))
+    if (missing.length === 0) return
+    for (const [id, l] of await alertLevels(db, missing)) cache.set(id, l)
+  }
+  return {
+    prime,
+    levels: async (viewerId) => {
+      if (!cache.has(viewerId)) await prime([viewerId])
+      return cache.get(viewerId)!
+    },
+  }
+}
+
+/**
  * Push each item to its recipients. `allow` lets the caller cap how often
  * a Viewer hears about one Game (Finals should always be allowed).
  */
@@ -257,12 +285,8 @@ export async function deliverAlerts(
   let sent = 0
   const gone = new Set<string>()
   const now = Date.now()
-  const cache = new Map<string, AlertLevels>()
-  const levels = async (viewerId: string) => {
-    if (!cache.has(viewerId))
-      for (const [id, l] of await alertLevels(db, [viewerId])) cache.set(id, l)
-    return cache.get(viewerId)!
-  }
+  const levelCache = alertLevelCache(db)
+  const { levels, prime } = levelCache
   for (const item of items) {
     // One Alert a device, the most personal source first: a Starter, then
     // a Prediction, then a Follow.
@@ -271,9 +295,11 @@ export async function deliverAlerts(
       if (!targets.has(r.endpoint)) targets.set(r.endpoint, r)
     }
     if (item.kind === 'play' && item.players.length > 0)
-      for (const r of await fantasyRecipients(db, item, levels, now)) add(r)
-    if (item.kind === 'play' && item.significance === 'scoring')
-      for (const r of await predictionRecipients(db, item))
+      for (const r of await fantasyRecipients(db, item, levelCache, now)) add(r)
+    if (item.kind === 'play' && item.significance === 'scoring') {
+      const predicting = await predictionRecipients(db, item)
+      await prime(predicting.map((r) => r.viewerId))
+      for (const r of predicting)
         if (
           isPredictionPlayAlertable(
             item,
@@ -282,7 +308,10 @@ export async function deliverAlerts(
           )
         )
           add(r)
-    for (const r of await recipients(db, item))
+    }
+    const following = await recipients(db, item)
+    await prime(following.map((r) => r.viewerId))
+    for (const r of following)
       if (isFollowingAlertable(item, (await levels(r.viewerId)).following, now))
         add({ ...r, reason: { source: 'following' } })
     const allowed: Array<Recipient & { reason: AlertReason }> = []
