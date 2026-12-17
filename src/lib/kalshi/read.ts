@@ -297,7 +297,13 @@ export async function readKalshiConnection({
   viewer,
 }: Pick<ViewerContext, 'db' | 'viewer'>): Promise<KalshiConnection | null> {
   const row = await db
-    .select()
+    .select({
+      keyId: kalshiAccounts.keyId,
+      status: kalshiAccounts.status,
+      lastError: kalshiAccounts.lastError,
+      syncedAt: kalshiAccounts.syncedAt,
+      changeDisplay: kalshiAccounts.changeDisplay,
+    })
     .from(kalshiAccounts)
     .where(eq(kalshiAccounts.viewerId, viewer.id))
     .get()

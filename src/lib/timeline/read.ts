@@ -26,6 +26,7 @@ import { sportsDayOf } from '@/lib/model/sportsDay'
 import { followsToParam } from '@/lib/model/timeline'
 import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
+import { GAME_SUMMARY_COLUMNS } from '@/lib/live/summaryColumns'
 import { inChunks } from '@/lib/kalshi/inChunks'
 import { withItemsReactions } from '@/lib/reactions/read'
 import { compareStarts } from '@/lib/time/instant'
@@ -176,7 +177,7 @@ export async function readGameSummaries(
   const home = aliasedTable(teams, 'home')
   const rows = await inChunks([...ids], (part) =>
     db
-      .select({ game: games, away, home })
+      .select({ game: GAME_SUMMARY_COLUMNS, away, home })
       .from(games)
       .innerJoin(away, eq(away.id, games.awayTeamId))
       .innerJoin(home, eq(home.id, games.homeTeamId))
@@ -205,7 +206,7 @@ export async function readDayGames(
   const away = aliasedTable(teams, 'away')
   const home = aliasedTable(teams, 'home')
   const rows = await db
-    .select({ game: games, away, home })
+    .select({ game: GAME_SUMMARY_COLUMNS, away, home })
     .from(games)
     .innerJoin(away, eq(away.id, games.awayTeamId))
     .innerJoin(home, eq(home.id, games.homeTeamId))

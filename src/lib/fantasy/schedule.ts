@@ -19,6 +19,7 @@ import { getDb } from '@/lib/db'
 import { games, sourceIds, teams } from '@/lib/db/schema'
 import { chunk } from '@/lib/live/identity'
 import { toGameSummary } from '@/lib/live/rows'
+import { GAME_SUMMARY_COLUMNS } from '@/lib/live/summaryColumns'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { LEAGUES } from '@/lib/model/types'
 import { sourceFor } from '@/lib/sources'
@@ -108,7 +109,7 @@ export async function storedMatchupGames(
   )
   const load = (teamWhere: ReturnType<typeof or>) =>
     db
-      .select({ game: games, away, home })
+      .select({ game: GAME_SUMMARY_COLUMNS, away, home })
       .from(games)
       .innerJoin(away, eq(away.id, games.awayTeamId))
       .innerJoin(home, eq(home.id, games.homeTeamId))

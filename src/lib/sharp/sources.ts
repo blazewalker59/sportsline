@@ -42,7 +42,16 @@ export async function loadGames(
   const home = aliasedTable(teams, 'home')
   const away = aliasedTable(teams, 'away')
   const rows = await db
-    .select({ game: games, home, away })
+    .select({
+      game: {
+        id: games.id,
+        league: games.league,
+        startsAt: games.startsAt,
+        status: games.status,
+      },
+      home,
+      away,
+    })
     .from(games)
     .innerJoin(home, eq(home.id, games.homeTeamId))
     .innerJoin(away, eq(away.id, games.awayTeamId))

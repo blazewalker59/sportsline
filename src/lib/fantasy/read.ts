@@ -38,7 +38,12 @@ export async function readEspnConnection({
   viewer,
 }: Reader): Promise<EspnConnection | null> {
   const row = await db
-    .select()
+    .select({
+      status: espnAccounts.status,
+      lastError: espnAccounts.lastError,
+      syncedAt: espnAccounts.syncedAt,
+      movesEnabled: espnAccounts.movesEnabled,
+    })
     .from(espnAccounts)
     .where(eq(espnAccounts.viewerId, viewer.id))
     .get()
@@ -57,7 +62,12 @@ export async function readSleeperConnection({
   viewer,
 }: Reader): Promise<SleeperConnection | null> {
   const row = await db
-    .select()
+    .select({
+      username: sleeperAccounts.username,
+      status: sleeperAccounts.status,
+      lastError: sleeperAccounts.lastError,
+      syncedAt: sleeperAccounts.syncedAt,
+    })
     .from(sleeperAccounts)
     .where(eq(sleeperAccounts.viewerId, viewer.id))
     .get()
