@@ -221,13 +221,16 @@ impl State {
                 .unwrap_or_default(),
             _ => vec![],
         };
+        // Which Games have plays here, read once, and only if the Scope asks.
+        let played = std::cell::OnceCell::new();
+        let has_items = |id: &str| played.get_or_init(|| timeline::games_with_items(&self.tl.items)).contains(id);
         let mut games: Vec<&GameSummary> = self
             .tl
             .games
             .values()
             .filter(|g| match &self.view.narrow {
-                Some(_) => legs.contains(&g.id.as_str()) || self.tl.items.values().any(|i| i.game_id == g.id),
-                None => timeline::in_scope(g, &self.scope, &row, &self.account.follows, &self.tl.items),
+                Some(_) => legs.contains(&g.id.as_str()) || has_items(&g.id),
+                None => timeline::in_scope_by(g, &self.scope, &row, &self.account.follows, has_items),
             })
             .collect();
         games.sort_by(|a, b| a.starts_at.cmp(&b.starts_at));
