@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { coverageWhere } from './coverage'
 import { resolveScope } from './scopes'
 import { currentCursor } from './cursor'
+import { viewerReads } from './viewerReads'
 import { hasStakes } from './stakes'
 import {
   readStakeIndex,
@@ -68,11 +69,13 @@ export async function readTimeline(
 ): Promise<TimelinePage> {
   const sportsDay = data.sportsDay ?? sportsDayOf(new Date())
   const scope = parseTimelineScope(data.scope)!
+  // The Scope and the Stakes read some of the same rows: once each here.
+  const reads = viewerReads({ db, viewer })
   // The cursor first: every change up to it is committed, so in the page.
   const [cursor, { follows, setup }, stakes] = await Promise.all([
     currentCursor(db),
-    resolveScope({ db, viewer }, scope),
-    readStakeIndex({ db, viewer }),
+    resolveScope({ db, viewer }, scope, reads),
+    readStakeIndex({ db, viewer }, reads),
   ])
   const read = {
     sportsDay,

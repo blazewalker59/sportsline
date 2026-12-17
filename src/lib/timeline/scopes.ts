@@ -9,6 +9,7 @@
  */
 
 import { and, desc, eq } from 'drizzle-orm'
+import { viewerReads } from './viewerReads'
 import type { z } from 'zod'
 import type { scopesSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
@@ -16,6 +17,7 @@ import type { ScopeBasis, ScopeSetup, TimelineScope } from '@/lib/model/scope'
 import type { Follow } from '@/lib/model/timeline'
 import type { League } from '@/lib/model/types'
 import type { FantasyLeagueView } from '@/lib/fantasy/read'
+import type { ViewerReads } from './viewerReads'
 import { games, predictionLegs, predictions } from '@/lib/db/schema'
 import {
   SCOPE_TABS,
@@ -30,11 +32,7 @@ import { LEAGUE_LABELS, visibleRowItems } from '@/lib/model/leagues'
 import { isCollege } from '@/lib/model/types'
 import { followEntries, readLeagueSettings } from '@/lib/viewer/read'
 import { readKalshiConnection } from '@/lib/kalshi/read'
-import {
-  readEspnConnection,
-  readFantasyLeagues,
-  readSleeperConnection,
-} from '@/lib/fantasy/read'
+import { readFantasyLeagues } from '@/lib/fantasy/read'
 
 type Reader = Pick<ViewerContext, 'db' | 'viewer'>
 
@@ -105,11 +103,8 @@ export async function readPredictionLegs(
 }
 
 /** Is any Fantasy provider linked (ESPN or Sleeper)? */
-async function fantasyLinked(reader: Reader): Promise<boolean> {
-  const [espn, sleeper] = await Promise.all([
-    readEspnConnection(reader),
-    readSleeperConnection(reader),
-  ])
+async function fantasyLinked(reads: ViewerReads): Promise<boolean> {
+  const [espn, sleeper] = await Promise.all([reads.espn(), reads.sleeper()])
   return espn !== null || sleeper !== null
 }
 
@@ -118,11 +113,14 @@ const none = <T>(): Promise<ReadonlyArray<T>> => Promise.resolve([])
 /**
  * What coverScope needs for this Scope, read from D1, and only that: a
  * League's Scope reads nothing, a college one its opt-ins, Fantasy its
- * Matchups. Whatever a Scope doesn't read is left empty.
+ * Matchups. Whatever a Scope doesn't read is left empty. `reads` shares
+ * the Viewer's connection and league reads with the rest of one read
+ * (./viewerReads); by default this reads its own.
  */
 export async function readScopeBasis(
   reader: Reader,
   scope: TimelineScope,
+  reads: ViewerReads = viewerReads(reader),
 ): Promise<ScopeBasis> {
   const { db, viewer } = reader
   const college = isCollege(scope as League)
@@ -146,9 +144,9 @@ export async function readScopeBasis(
     needs.followed ? followEntries(db, viewer.id) : none<never>(),
     needs.leagues ? readLeagueSettings(db, viewer.id) : null,
     needs.predictions ? readOpenPredictionGames(reader) : none<never>(),
-    needs.kalshi ? readKalshiConnection(reader) : null,
-    needs.fantasy ? readFantasyLeagues(reader) : none<never>(),
-    needs.fantasy ? fantasyLinked(reader) : false,
+    needs.kalshi ? reads.kalshi() : null,
+    needs.fantasy ? reads.fantasyLeagues() : none<never>(),
+    needs.fantasy ? fantasyLinked(reads) : false,
     narrowed?.kind === 'prediction'
       ? readPredictionLegs(reader, narrowed.id)
       : null,
@@ -178,8 +176,9 @@ export async function readScopeBasis(
 export async function resolveScope(
   reader: Reader,
   scope: TimelineScope,
+  reads?: ViewerReads,
 ): Promise<{ follows: ReadonlyArray<Follow>; setup: ScopeSetup | null }> {
-  return coverScope(scope, await readScopeBasis(reader, scope))
+  return coverScope(scope, await readScopeBasis(reader, scope, reads))
 }
 
 export type ScopeTabs = z.output<typeof scopesSchema>
@@ -193,7 +192,7 @@ export async function readScopeTabs(reader: Reader): Promise<ScopeTabs> {
       readLeagueSettings(db, viewer.id),
       readKalshiConnection(reader),
       readFantasyLeagues(reader),
-      fantasyLinked(reader),
+      fantasyLinked(viewerReads(reader)),
     ])
   const basis = {
     followed,
