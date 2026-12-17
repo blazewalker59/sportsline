@@ -113,12 +113,16 @@ async function weekData(state: SleeperState): Promise<WeekData> {
 
 /**
  * A league this week, as its Matchups are read: the league, its rosters
- * and managers, the week's Matchups, and who its players are.
+ * and managers, the week's Matchups, and who its players are. `found`
+ * holds the players one sync has already looked up: a league picks its
+ * lookups as it would alone, then takes any found before instead of
+ * asking again (only what was found: a failed lookup is tried again).
  */
 async function readWeek(
   leagueId: string,
   state: SleeperState,
   data: WeekData,
+  found: Map<string, SleeperPlayerInfo> = new Map(),
 ): Promise<Omit<Parameters<typeof readSleeperMatchup>[0], 'mine'>> {
   const [league, rosterList, users, weekMatchups] = await Promise.all([
     fetchLeague(leagueId),
@@ -134,8 +138,11 @@ async function readWeek(
   ].filter((id) => id !== '0' && !/^[A-Z]{2,3}$/.test(id) && !data.info.has(id))
   const info = new Map(data.info)
   for (const id of ids.slice(0, LOOKUPS_PER_SYNC)) {
-    const p = await sleeperPlayer(id).catch(() => null)
-    if (p) info.set(id, p)
+    const p = found.get(id) ?? (await sleeperPlayer(id).catch(() => null))
+    if (p) {
+      info.set(id, p)
+      found.set(id, p)
+    }
   }
   return {
     league,
@@ -154,8 +161,9 @@ async function syncLeague(
   userId: string,
   state: SleeperState,
   data: WeekData,
+  found: Map<string, SleeperPlayerInfo>,
 ): Promise<void> {
-  const week = await readWeek(row.leagueId, state, data)
+  const week = await readWeek(row.leagueId, state, data, found)
   const mine = myRoster(week.rosters, userId)
   const standings = readSleeperStandings({
     ...week,
@@ -306,10 +314,12 @@ export async function syncAccount(
         ),
       )
     const data = leagues.length > 0 ? await weekData(state) : null
+    // Players looked up for one league, for the next to reuse.
+    const found = new Map<string, SleeperPlayerInfo>()
     let synced = 0
     for (const row of leagues) {
       try {
-        await syncLeague(db, row, account.userId, state, data!)
+        await syncLeague(db, row, account.userId, state, data!, found)
         synced++
       } catch (error) {
         await db
