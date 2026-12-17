@@ -12,6 +12,7 @@ import {
   applyEvents,
   applyEventsToPages,
   emptyState,
+  keepStakes,
   orderedGames,
   orderedItems,
   readMarkerIndex,
@@ -238,5 +239,104 @@ describe('applyEventsToPages', () => {
     expect(next[0].items.map((i) => i.id)).toEqual(['c'])
     expect(next[1].items[0].description).toBe('E6')
     expect(pages[1].items[0].description).toBe('a') // inputs untouched
+  })
+})
+
+// applyEventsToPages as it was, copying every page up front and on each
+// event (verbatim), to hold the copy-on-write version to the same answer.
+function oldApplyEventsToPages<TPage extends { items: Array<TimelineItem> }>(
+  pages: ReadonlyArray<TPage>,
+  events: ReadonlyArray<TimelineEvent>,
+): Array<TPage> {
+  let next = pages.map((p) => ({ ...p, items: [...p.items] }))
+  for (const event of events) {
+    if (event.type === 'upsert') {
+      let replaced = false
+      next = next.map((p) => ({
+        ...p,
+        items: p.items.map((i) => {
+          if (i.id !== event.item.id) return i
+          replaced = true
+          return keepStakes(i, event.item)
+        }),
+      }))
+      if (!replaced && next.length > 0) next[0].items.unshift(event.item)
+    } else if (event.type === 'remove') {
+      next = next.map((p) => ({
+        ...p,
+        items: p.items.filter((i) => i.id !== event.id),
+      }))
+    }
+  }
+  return next
+}
+
+/** Deep-frozen, so any write to an input throws. */
+function frozen<T>(value: T): T {
+  if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) frozen(v)
+    Object.freeze(value)
+  }
+  return value
+}
+
+// Cached pages as a rule: up to three pages over the same five ids (an id
+// can sit on two pages), some items carrying the Viewer's Stakes.
+const genPages = gen.array(
+  gen
+    .array(
+      gen.record({ id: genId, staked: gen.bool() }).map(({ id, staked }) =>
+        item(id, '2026-10-01T23:00:00Z', 0, {
+          description: `held ${id}`,
+          ...(staked && {
+            stakes: { affectsMe: true, fantasy: null, legs: [] },
+          }),
+        }),
+      ),
+      { maxLength: 5 },
+    )
+    .map((items) => ({ items, nextBefore: null as string | null })),
+  { maxLength: 3 },
+)
+
+describe('applyEventsToPages, copying only what changes', () => {
+  propTest(
+    'answers exactly as copying every page did, never writing its inputs',
+    property(genPages, genEvents, (pages, events, cx) => {
+      cx.collect(
+        events.every((e) => e.type === 'game') ? 'Games only' : 'Plays',
+      )
+      const input = frozen(structuredClone(pages))
+      expect(applyEventsToPages(input, events)).toEqual(
+        oldApplyEventsToPages(structuredClone(pages), events),
+      )
+    }),
+  )
+
+  propTest(
+    'passes every page no event touches through as it was',
+    property(genPages, genEvents, (pages, events) => {
+      const next = applyEventsToPages(pages, events)
+      const touched = new Set(
+        events.flatMap((e) =>
+          e.type === 'upsert' ? [e.item.id] : e.type === 'remove' ? [e.id] : [],
+        ),
+      )
+      // The newest page also takes any upsert new to every page.
+      const upserts = events.some((e) => e.type === 'upsert')
+      next.forEach((page, k) => {
+        const hit = pages[k].items.some((i) => touched.has(i.id))
+        if (!hit && !(k === 0 && upserts)) expect(page).toBe(pages[k])
+      })
+    }),
+  )
+
+  it('copies nothing for a frame of scores', () => {
+    const pages = [{ items: [item('a', '2026-10-01T23:00:00Z')] }]
+    const next = applyEventsToPages(pages, [
+      { type: 'game', game: game('a', 'live', '2026-10-01T23:00:00Z') },
+    ])
+    expect(next).not.toBe(pages)
+    expect(next[0]).toBe(pages[0])
   })
 })

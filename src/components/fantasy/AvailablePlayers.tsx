@@ -43,8 +43,9 @@ export function AvailablePlayers({
   const chosen = groups.find((g) => g.label === position)
   const found = searchAvailable(available.players, query, chosen?.ids ?? null)
   const source = provider === 'sleeper' ? 'Sleeper' : 'ESPN'
+  const tables = availableTables(sport, available, found)
   // Each table shows its first `shown`; what's left across them all.
-  const more = availableTables(sport, available, found).reduce(
+  const more = tables.reduce(
     (n, t) => n + Math.max(0, t.players.length - shown),
     0,
   )
@@ -100,7 +101,7 @@ export function AvailablePlayers({
             : 'No available player matches that.'}
         </p>
       ) : (
-        availableTables(sport, available, found).map((t) => (
+        tables.map((t) => (
           <section key={t.title ?? 'players'} className="flex flex-col gap-1">
             <AvailableTable
               sport={sport}

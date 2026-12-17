@@ -28,7 +28,11 @@ import {
   timelineStakesSchema,
   viewerSchema,
 } from '@/lib/api/schemas'
-import { coverScope, matchupLeagues } from '@/lib/model/scope'
+import {
+  coverScope,
+  matchupLeagues,
+  timelineScopeParam,
+} from '@/lib/model/scope'
 import {
   followsFromParam,
   followsGame,
@@ -310,6 +314,7 @@ const sorted = (follows: ReadonlyArray<Follow>) =>
 
 describe.skipIf(!isBun)('Scopes on the server', () => {
   let serveApiV1: typeof ServeApiV1
+  let rawSqlite: { prepare: (sql: string) => unknown }
   const api = async (path: string, t = token) => {
     const res = await serveApiV1(
       new Request(`${BASE}${path}`, { headers: bearer(t) }),
@@ -321,6 +326,7 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
   beforeAll(async () => {
     const { sqlite, db } = await sqliteDb()
     state.db = db
+    rawSqlite = sqlite as never
     const run = (sql: string) => sqlite.run(sql)
     run(
       "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','Viewer','v@example.com',1,0,0),('u2','Other','o@example.com',1,0,0)",
@@ -990,5 +996,133 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
         query,
       ).toBe(400)
     }
+  })
+
+  // ─── One Timeline read, its Scope and Stakes sharing the Viewer's
+  // connection and league reads (src/lib/timeline/viewerReads.ts).
+  const SHARED_TABLES = [
+    'kalshi_accounts',
+    'espn_accounts',
+    'sleeper_accounts',
+    'fantasy_leagues',
+  ] as const
+  /** Statements from each shared table while `read` runs. */
+  async function sharedReads(
+    read: () => Promise<unknown>,
+    fail?: (sql: string) => boolean,
+  ) {
+    const counts = Object.fromEntries(SHARED_TABLES.map((t) => [t, 0]))
+    const prepare = rawSqlite.prepare.bind(rawSqlite)
+    const spy = vi.spyOn(rawSqlite, 'prepare').mockImplementation(((
+      sql: string,
+    ) => {
+      for (const t of SHARED_TABLES)
+        if (new RegExp(`from "${t}"`, 'i').test(sql)) counts[t]++
+      if (fail?.(sql)) throw new Error('D1 is down')
+      return prepare(sql)
+    }) as never)
+    try {
+      await read()
+    } finally {
+      spy.mockRestore()
+    }
+    return counts
+  }
+  const ctxOf = (id: string) => ({
+    db: state.db as never,
+    viewer: { id, name: 'V', email: 'v@example.com', image: null },
+  })
+  const readPage = async (id: string, scope: string) => {
+    const { readTimeline } = await import('@/lib/timeline/read')
+    return readTimeline(ctxOf(id), {
+      sportsDay: DAY,
+      scope,
+      includeRoutine: true,
+    })
+  }
+
+  it.each([
+    // Linked Fantasy (ESPN) and Kalshi: each connection and the leagues
+    // once, not twice (6 → 3 for the Fantasy helpers, Kalshi 1).
+    ['u1', 'fantasy', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    ['u1', 'matchup:fl_1', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    // Nothing linked: both connections once (5 → 3); the Scope still
+    // reads the leagues, the Stakes don't.
+    ['u2', 'fantasy', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    ['u2', 'matchup:fl_1', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    // Predictions: Kalshi once (2 → 1).
+    ['u1', 'predictions', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    [
+      'u1',
+      'prediction:pr_open',
+      { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 },
+    ],
+    ['u2', 'predictions', { kalshi: 1, espn: 1, sleeper: 1, leagues: 0 }],
+    // Scopes that read none of these themselves: only the Stakes' reads.
+    ['u1', 'following', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    ['u1', 'all', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    ['u1', 'league:nfl', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    ['u2', 'all', { kalshi: 1, espn: 1, sleeper: 1, leagues: 0 }],
+  ] as const)(
+    'reads %s’s connections and leagues once for a %s page',
+    async (id, scope, want) => {
+      expect(await sharedReads(() => readPage(id, scope))).toEqual({
+        kalshi_accounts: want.kalshi,
+        espn_accounts: want.espn,
+        sleeper_accounts: want.sleeper,
+        fantasy_leagues: want.leagues,
+      })
+    },
+  )
+
+  it.each(['u1', 'u2'])(
+    'pages every Scope as its own Scope and Stakes reads say (%s)',
+    async (id) => {
+      const { resolveScope } = await import('@/lib/timeline/scopes')
+      const { readStakeIndex, withItemStakes } =
+        await import('@/lib/timeline/stakesRead')
+      const { hasStakes } = await import('@/lib/timeline/stakes')
+      const ctx = ctxOf(id)
+      for (const scope of SCOPES) {
+        const page = await readPage(id, timelineScopeParam(scope))
+        // Each read on its own, nothing shared.
+        const own = await resolveScope(ctx, scope)
+        const index = await readStakeIndex(ctx)
+        expect(page.setup, scope).toBe(own.setup)
+        expect(page.follows, scope).toBe(followsToParam(own.follows))
+        expect(page.hasStakes, scope).toBe(hasStakes(index))
+        expect(page.items, scope).toEqual(
+          withItemStakes(
+            page.items.map(({ stakes: _stakes, ...item }) => item),
+            index,
+          ),
+        )
+      }
+    },
+  )
+
+  it('keeps simultaneous Viewers’ reads apart', async () => {
+    const scopes = ['fantasy', 'predictions', 'matchup:fl_1', 'all']
+    const alone = []
+    for (const scope of scopes)
+      for (const id of ['u1', 'u2']) alone.push(await readPage(id, scope))
+    const together = await Promise.all(
+      scopes.flatMap((scope) => ['u1', 'u2'].map((id) => readPage(id, scope))),
+    )
+    expect(together).toEqual(alone)
+  })
+
+  it('fails a read whose connection read fails, and reads afresh after', async () => {
+    const before = await readPage('u1', 'fantasy')
+    let failures = 0
+    await expect(
+      sharedReads(
+        () => readPage('u1', 'fantasy'),
+        (sql) => /from "espn_accounts"/i.test(sql) && failures++ === 0,
+      ),
+    ).rejects.toThrow('D1 is down')
+    // Both sides shared the one failed read: it was asked for once.
+    expect(failures).toBe(1)
+    expect(await readPage('u1', 'fantasy')).toEqual(before)
   })
 })

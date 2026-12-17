@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { coverageWhere } from './coverage'
 import { resolveScope } from './scopes'
 import { currentCursor } from './cursor'
+import { viewerReads } from './viewerReads'
 import { hasStakes } from './stakes'
 import {
   readStakeIndex,
@@ -26,6 +27,7 @@ import { sportsDayOf } from '@/lib/model/sportsDay'
 import { followsToParam } from '@/lib/model/timeline'
 import { parseTimelineScope, timelineScopeParam } from '@/lib/model/scope'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
+import { GAME_SUMMARY_COLUMNS } from '@/lib/live/summaryColumns'
 import { inChunks } from '@/lib/kalshi/inChunks'
 import { withItemsReactions } from '@/lib/reactions/read'
 import { compareStarts } from '@/lib/time/instant'
@@ -67,11 +69,13 @@ export async function readTimeline(
 ): Promise<TimelinePage> {
   const sportsDay = data.sportsDay ?? sportsDayOf(new Date())
   const scope = parseTimelineScope(data.scope)!
+  // The Scope and the Stakes read some of the same rows: once each here.
+  const reads = viewerReads({ db, viewer })
   // The cursor first: every change up to it is committed, so in the page.
   const [cursor, { follows, setup }, stakes] = await Promise.all([
     currentCursor(db),
-    resolveScope({ db, viewer }, scope),
-    readStakeIndex({ db, viewer }),
+    resolveScope({ db, viewer }, scope, reads),
+    readStakeIndex({ db, viewer }, reads),
   ])
   const read = {
     sportsDay,
@@ -176,7 +180,7 @@ export async function readGameSummaries(
   const home = aliasedTable(teams, 'home')
   const rows = await inChunks([...ids], (part) =>
     db
-      .select({ game: games, away, home })
+      .select({ game: GAME_SUMMARY_COLUMNS, away, home })
       .from(games)
       .innerJoin(away, eq(away.id, games.awayTeamId))
       .innerJoin(home, eq(home.id, games.homeTeamId))
@@ -205,7 +209,7 @@ export async function readDayGames(
   const away = aliasedTable(teams, 'away')
   const home = aliasedTable(teams, 'home')
   const rows = await db
-    .select({ game: games, away, home })
+    .select({ game: GAME_SUMMARY_COLUMNS, away, home })
     .from(games)
     .innerJoin(away, eq(away.id, games.awayTeamId))
     .innerJoin(home, eq(home.id, games.homeTeamId))

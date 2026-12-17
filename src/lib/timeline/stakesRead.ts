@@ -9,34 +9,35 @@
 import { z } from 'zod'
 import { gameStakes, hasStakes, itemStakes, stakeIndex } from './stakes'
 import { readItems } from './read'
+import { viewerReads } from './viewerReads'
 import type { StakeIndex } from './stakes'
 import type { timelineStakesSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
 import type { Follow, GameSummary, TimelineItem } from '@/lib/model/timeline'
+import type { ViewerReads } from './viewerReads'
 import { followsGame } from '@/lib/model/timeline'
 import { followEntries } from '@/lib/viewer/read'
-import { readKalshiConnection, readPredictions } from '@/lib/kalshi/read'
-import {
-  readEspnConnection,
-  readFantasyLeagues,
-  readSleeperConnection,
-} from '@/lib/fantasy/read'
+import { readPredictions } from '@/lib/kalshi/read'
 
 type Reader = Pick<ViewerContext, 'db' | 'viewer'>
 
 /**
  * The Viewer's Stakes as the web read them from its own lists: Matchups
  * only once a Fantasy provider is linked, open Predictions only once
- * Kalshi is.
+ * Kalshi is. `reads` shares the Viewer's connection and league reads with
+ * the rest of one read (./viewerReads); by default this reads its own.
  */
-export async function readStakeIndex(reader: Reader): Promise<StakeIndex> {
+export async function readStakeIndex(
+  reader: Reader,
+  reads: ViewerReads = viewerReads(reader),
+): Promise<StakeIndex> {
   const [kalshi, espn, sleeper] = await Promise.all([
-    readKalshiConnection(reader),
-    readEspnConnection(reader),
-    readSleeperConnection(reader),
+    reads.kalshi(),
+    reads.espn(),
+    reads.sleeper(),
   ])
   const [leagues, predictions] = await Promise.all([
-    espn || sleeper ? readFantasyLeagues(reader) : [],
+    espn || sleeper ? reads.fantasyLeagues() : [],
     kalshi ? readPredictions(reader, { openOnly: true }) : [],
   ])
   return stakeIndex(leagues, predictions)

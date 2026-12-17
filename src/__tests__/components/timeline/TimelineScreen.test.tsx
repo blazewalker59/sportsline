@@ -34,6 +34,7 @@ import {
 import type * as ViewerModule from '@/lib/viewer/useViewer'
 import type * as ChartsModule from '@/components/charts/lazy'
 import type * as FantasyQueries from '@/lib/fantasy/queries'
+import type * as ChatModule from '@/lib/timeline/chat'
 import { TimelineScreen } from '@/components/timeline/TimelineScreen'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import { VIEWER_KEY } from '@/lib/viewer/queries'
@@ -76,6 +77,21 @@ vi.mock('@/lib/games/useLiveGame', () => ({
     connection: 'live',
   }),
 }))
+
+// The feeds' chat, as it is, but noting what each build was of.
+const chatBuilds = vi.hoisted(() => ({
+  current: [] as Array<ReadonlyArray<{ gameId: string }>>,
+}))
+vi.mock('@/lib/timeline/chat', async (importOriginal) => {
+  const actual = await importOriginal<typeof ChatModule>()
+  return {
+    ...actual,
+    buildChat: (...args: Parameters<typeof actual.buildChat>) => {
+      chatBuilds.current.push(args[0])
+      return actual.buildChat(...args)
+    },
+  }
+})
 
 vi.mock('@/components/timeline/usePastDay', () => ({
   usePastDay: () => 'done',
@@ -459,6 +475,26 @@ describe('TimelineScreen, narrow (one feed)', () => {
     expect(gamePane()).toBeNull()
     expect(screen.queryByText(/to follow it here/)).toBeNull()
     expect(scopeFeed()!.textContent).toContain('Jalen Brunson')
+  })
+
+  it('builds no chat for the Scope’s feed while a Game takes its place', async () => {
+    chatBuilds.current = []
+    const { router } = renderTimeline('/?game=g_mlb')
+    await waitFor(() => expect(gamePane()).toBeTruthy())
+    // Only the Game's own thread was built: none of another Game's plays.
+    expect(chatBuilds.current.length).toBeGreaterThan(0)
+    for (const items of chatBuilds.current)
+      for (const item of items) expect(item.gameId).toBe('g_mlb')
+    // Back to the whole Scope: its feed builds and shows as before.
+    chatBuilds.current = []
+    act(() => router.history.push('/'))
+    await waitFor(() => expect(scopeFeed()).toBeTruthy())
+    expect(scopeFeed()!.textContent).toContain('Jalen Brunson')
+    expect(
+      chatBuilds.current.some((items) =>
+        items.some((i) => i.gameId !== 'g_mlb'),
+      ),
+    ).toBe(true)
   })
 
   it('Escape does nothing to a phone’s Game', async () => {

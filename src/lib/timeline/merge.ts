@@ -117,31 +117,40 @@ export function keepStakes(
     : incoming
 }
 
-/** Apply live events to cached Timeline pages (newest page first). */
+/**
+ * Apply live events to cached Timeline pages (newest page first). A page
+ * no event touches comes back as it was, so a frame of Game updates alone
+ * (scores) copies nothing.
+ */
 export function applyEventsToPages<
   TPage extends { items: Array<TimelineItem> },
 >(
   pages: ReadonlyArray<TPage>,
   events: ReadonlyArray<TimelineEvent>,
 ): Array<TPage> {
-  let next = pages.map((p) => ({ ...p, items: [...p.items] }))
+  let next = [...pages]
   for (const event of events) {
     if (event.type === 'upsert') {
+      const { id } = event.item
       let replaced = false
-      next = next.map((p) => ({
-        ...p,
-        items: p.items.map((i) => {
-          if (i.id !== event.item.id) return i
-          replaced = true
-          return keepStakes(i, event.item)
-        }),
-      }))
-      if (!replaced && next.length > 0) next[0].items.unshift(event.item)
+      next = next.map((p) => {
+        if (!p.items.some((i) => i.id === id)) return p
+        replaced = true
+        return {
+          ...p,
+          items: p.items.map((i) =>
+            i.id === id ? keepStakes(i, event.item) : i,
+          ),
+        }
+      })
+      if (!replaced && next.length > 0)
+        next[0] = { ...next[0], items: [event.item, ...next[0].items] }
     } else if (event.type === 'remove') {
-      next = next.map((p) => ({
-        ...p,
-        items: p.items.filter((i) => i.id !== event.id),
-      }))
+      next = next.map((p) =>
+        p.items.some((i) => i.id === event.id)
+          ? { ...p, items: p.items.filter((i) => i.id !== event.id) }
+          : p,
+      )
     }
   }
   return next

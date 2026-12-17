@@ -140,20 +140,22 @@ export async function readPredictions(
   }
   const forSide = (chance: number | null, side: 'yes' | 'no') =>
     chance === null ? null : side === 'yes' ? chance : 1 - chance
+  // Each Prediction's Legs and each market's history, in their order.
+  const legsOf = groupBy(legs, (l) => l.leg.predictionId)
+  const historyOf = groupBy(history, (h) => h.ticker)
 
   return all.map((p): PredictionView => {
     const m = marketBy.get(p.marketTicker)
+    const own = legsOf.get(p.id) ?? []
     // A Combo has no book: its chance (and cash-out) come from its Legs.
     const yes = predictionYesChance(
       p.kind,
       m,
-      legs
-        .filter((l) => l.leg.predictionId === p.id)
-        .map(({ leg }) => ({
-          side: leg.side,
-          yesChance: yesChance(leg.marketTicker),
-          result: marketBy.get(leg.marketTicker)?.result,
-        })),
+      own.map(({ leg }) => ({
+        side: leg.side,
+        yesChance: yesChance(leg.marketTicker),
+        result: marketBy.get(leg.marketTicker)?.result,
+      })),
     )
     return {
       id: p.id,
@@ -174,49 +176,57 @@ export async function readPredictions(
         p.status === 'open'
           ? positionValue(p.kind, p.side, p.contracts, m, yes)
           : null,
-      history: history
-        .filter((h) => h.ticker === p.marketTicker)
-        .map((h) => ({
-          at: h.at,
-          chance: p.side === 'yes' ? h.chance : 1 - h.chance,
-        })),
-      legs: legs
-        .filter((l) => l.leg.predictionId === p.id)
-        .map(({ leg, playerName }) => {
-          const lm = marketBy.get(leg.marketTicker)
-          const result = lm?.result
-          const game = leg.gameId ? (gameBy.get(leg.gameId) ?? null) : null
-          return {
-            title: leg.title,
-            side: leg.side,
-            eventTicker: leg.eventTicker,
-            chance: forSide(yesChance(leg.marketTicker), leg.side),
-            status:
-              result === 'yes' || result === 'no'
-                ? result === leg.side
-                  ? 'won'
-                  : 'lost'
-                : 'pending',
-            game,
-            playerId: leg.playerId,
-            playerName,
-            teamId: leg.teamId,
-            progress: game
-              ? progressOf({
-                  league: game.league,
-                  eventTicker: leg.eventTicker,
-                  title: leg.title,
-                  floorStrike: lm?.floorStrike ?? null,
-                  game,
-                  box: boxBy.get(game.id) ?? null,
-                  teamId: leg.teamId,
-                  playerId: leg.playerId,
-                })
-              : null,
-          }
-        }),
+      history: (historyOf.get(p.marketTicker) ?? []).map((h) => ({
+        at: h.at,
+        chance: p.side === 'yes' ? h.chance : 1 - h.chance,
+      })),
+      legs: own.map(({ leg, playerName }) => {
+        const lm = marketBy.get(leg.marketTicker)
+        const result = lm?.result
+        const game = leg.gameId ? (gameBy.get(leg.gameId) ?? null) : null
+        return {
+          title: leg.title,
+          side: leg.side,
+          eventTicker: leg.eventTicker,
+          chance: forSide(yesChance(leg.marketTicker), leg.side),
+          status:
+            result === 'yes' || result === 'no'
+              ? result === leg.side
+                ? 'won'
+                : 'lost'
+              : 'pending',
+          game,
+          playerId: leg.playerId,
+          playerName,
+          teamId: leg.teamId,
+          progress: game
+            ? progressOf({
+                league: game.league,
+                eventTicker: leg.eventTicker,
+                title: leg.title,
+                floorStrike: lm?.floorStrike ?? null,
+                game,
+                box: boxBy.get(game.id) ?? null,
+                teamId: leg.teamId,
+                playerId: leg.playerId,
+              })
+            : null,
+        }
+      }),
     }
   })
+}
+
+/** Rows by key, each group in the rows' order. */
+function groupBy<T>(rows: ReadonlyArray<T>, key: (row: T) => string) {
+  const out = new Map<string, Array<T>>()
+  for (const row of rows) {
+    const k = key(row)
+    const group = out.get(k)
+    if (group) group.push(row)
+    else out.set(k, [row])
+  }
+  return out
 }
 
 /**
@@ -297,7 +307,13 @@ export async function readKalshiConnection({
   viewer,
 }: Pick<ViewerContext, 'db' | 'viewer'>): Promise<KalshiConnection | null> {
   const row = await db
-    .select()
+    .select({
+      keyId: kalshiAccounts.keyId,
+      status: kalshiAccounts.status,
+      lastError: kalshiAccounts.lastError,
+      syncedAt: kalshiAccounts.syncedAt,
+      changeDisplay: kalshiAccounts.changeDisplay,
+    })
     .from(kalshiAccounts)
     .where(eq(kalshiAccounts.viewerId, viewer.id))
     .get()

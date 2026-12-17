@@ -27,6 +27,22 @@ import { canonicalStart } from '@/lib/time/instant'
 export type ItemRow = typeof timelineItems.$inferSelect
 type GameRow = typeof games.$inferSelect
 type TeamRow = typeof teams.$inferSelect
+/** What a Game summary reads of a Game row (./summaryColumns selects it). */
+export type GameSummaryRow = Pick<
+  GameRow,
+  | 'id'
+  | 'league'
+  | 'sportsDay'
+  | 'startsAt'
+  | 'status'
+  | 'awayScore'
+  | 'homeScore'
+  | 'awayRank'
+  | 'homeRank'
+  | 'awayConference'
+  | 'homeConference'
+  | 'situation'
+>
 
 /** The Game a LiveGame tracks, in Sportsline ids. */
 export interface TrackedGame {
@@ -165,7 +181,7 @@ function itemFacts(row: ItemRow, away: TeamRef, home: TeamRef): ItemFacts {
 }
 
 export function toGameSummary(
-  row: GameRow,
+  row: GameSummaryRow,
   away: TeamRow,
   home: TeamRow,
 ): GameSummary {

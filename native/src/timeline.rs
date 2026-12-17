@@ -278,19 +278,36 @@ pub fn in_scope(
     follows: &[MeFollow],
     items: &HashMap<String, TimelineItem>,
 ) -> bool {
-    let has_items = || items.values().any(|i| i.game_id == g.id);
+    in_scope_by(g, scope, row, follows, |id| items.values().any(|i| i.game_id == id))
+}
+
+/// `in_scope`, asking `has_items` whether a Game has plays here (only for the Scopes that need
+/// it), so a board of many Games can answer from one set of ids (`games_with_items`) rather than
+/// scanning every item for each Game.
+pub fn in_scope_by(
+    g: &GameSummary,
+    scope: &str,
+    row: &[crate::api::League],
+    follows: &[MeFollow],
+    has_items: impl Fn(&str) -> bool,
+) -> bool {
     match scope {
         "all" => row.contains(&g.league),
         "predictions" => game_stakes(g).contains(&GameStake::Prediction),
-        "fantasy" => has_items(),
+        "fantasy" => has_items(&g.id),
         // Player Follows can't be judged from the Game alone: any Game with plays here.
-        "following" => follows_game(g, follows) || has_items(),
+        "following" => follows_game(g, follows) || has_items(&g.id),
         _ => match scope.split_once(':') {
             Some(("league", l)) => g.league.slug() == l,
             Some(("game", id)) => g.id == id,
-            _ => has_items(),
+            _ => has_items(&g.id),
         },
     }
+}
+
+/// The Games with plays here, by id.
+pub fn games_with_items(items: &HashMap<String, TimelineItem>) -> HashSet<&str> {
+    items.values().map(|i| i.game_id.as_str()).collect()
 }
 
 /// Catch-up: what happened while the Viewer was away, from the items past their Read Marker.
@@ -429,6 +446,101 @@ mod tests {
             })
             .collect();
         assert_eq!(unmarked.iter().filter(|g| in_scope(g, "predictions", &[], &[], &items)).count(), 0, "none read yet");
+    }
+
+    /// A synthetic day: `games` Games, `plays` items spread over the first `with_plays` of them.
+    fn synthetic(games: usize, plays: usize, with_plays: usize) -> (Vec<GameSummary>, HashMap<String, TimelineItem>) {
+        let base_game = demo::games().remove(0);
+        let base_item = demo::items().remove(0);
+        let gs: Vec<GameSummary> = (0..games)
+            .map(|k| {
+                let mut g = base_game.clone();
+                g.id = format!("g{k}");
+                g
+            })
+            .collect();
+        let items = (0..plays)
+            .map(|k| {
+                let mut i = base_item.clone();
+                i.id = format!("i{k}");
+                i.game_id = format!("g{}", k % with_plays.max(1));
+                (i.id.clone(), i)
+            })
+            .collect();
+        (gs, items)
+    }
+
+    #[test]
+    fn the_board_answers_from_the_set_of_games_with_plays_as_from_the_plays() {
+        let scopes = ["all", "predictions", "fantasy", "following", "league:nfl", "game:g3", "game:gm_kc_buf", "prediction:x", "matchup:y"];
+        // A Team Follow (judged from the Game) and a Player Follow (any Game with plays).
+        let home = demo::games().remove(0).home_team.id;
+        let follow = |follow| MeFollow {
+            follow,
+            label: String::new(),
+            detail: None,
+            league: crate::api::League::Nfl,
+            logo_url: None,
+            headshot_url: None,
+        };
+        let follows = vec![follow(ViewerFollow::Team { team_id: home }), follow(ViewerFollow::Player { player_id: "p".into() })];
+        let mut days = vec![(demo::games(), demo::items().into_iter().map(|i| (i.id.clone(), i)).collect())];
+        days.extend([synthetic(10, 100, 3), synthetic(100, 1_000, 100), synthetic(12, 0, 1)]);
+        for (games, items) in &days {
+            let played = games_with_items(items);
+            for scope in scopes {
+                for g in games {
+                    assert_eq!(
+                        in_scope_by(g, scope, &[crate::api::League::Nfl], &follows, |id| played.contains(id)),
+                        in_scope(g, scope, &[crate::api::League::Nfl], &follows, items),
+                        "{scope} {}",
+                        g.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "benchmark: cargo test --release -- --ignored --nocapture board_membership"]
+    fn board_membership_benchmark() {
+        use std::time::Instant;
+        let follows: Vec<MeFollow> = vec![];
+        for (games, plays, with_plays) in
+            [(10, 100, 2), (10, 1_000, 2), (100, 100, 100), (100, 1_000, 100), (10, 100, 10), (100, 1_000, 10)]
+        {
+            let (gs, items) = synthetic(games, plays, with_plays);
+            let reps = 2_000;
+            let time = |f: &dyn Fn() -> usize| {
+                let mut runs: Vec<f64> = (0..7)
+                    .map(|_| {
+                        let t = Instant::now();
+                        let mut n = 0;
+                        for _ in 0..reps {
+                            n += std::hint::black_box(f());
+                        }
+                        std::hint::black_box(n);
+                        t.elapsed().as_secs_f64() * 1e6 / reps as f64
+                    })
+                    .collect();
+                runs.sort_by(|a, b| a.total_cmp(b));
+                runs[3]
+            };
+            for scope in ["fantasy", "following"] {
+                let scan = || gs.iter().filter(|g| in_scope(g, scope, &[], &follows, &items)).count();
+                let set = || {
+                    let played = std::cell::OnceCell::new();
+                    let has = |id: &str| played.get_or_init(|| games_with_items(&items)).contains(id);
+                    gs.iter().filter(|g| in_scope_by(g, scope, &[], &follows, has)).count()
+                };
+                assert_eq!(scan(), set());
+                println!(
+                    "{games} Games x {plays} Plays (plays on {with_plays} Games), {scope}: scan {:.2} us, set {:.2} us",
+                    time(&scan),
+                    time(&set)
+                );
+            }
+        }
     }
 
     #[test]

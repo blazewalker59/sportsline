@@ -185,15 +185,20 @@ export function availableTables(
     return [
       { title: null, players: [...players], columns: columnsOf(categories) },
     ]
+  // One pass over the pool, each side in its order.
+  const batters: Array<AvailablePlayer> = []
+  const pitchers: Array<AvailablePlayer> = []
+  for (const p of players)
+    (isPitcher(sport, p.positionId) ? pitchers : batters).push(p)
   const tables = [
     {
       title: 'Batters',
-      players: players.filter((p) => !isPitcher(sport, p.positionId)),
+      players: batters,
       columns: columnsOf(categories.filter((c) => !isPitching(c.statId))),
     },
     {
       title: 'Pitchers',
-      players: players.filter((p) => isPitcher(sport, p.positionId)),
+      players: pitchers,
       columns: columnsOf(categories.filter((c) => isPitching(c.statId))),
     },
   ]
