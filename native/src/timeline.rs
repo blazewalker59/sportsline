@@ -177,8 +177,10 @@ pub enum Narrow {
 /// page or Scope never resets how the Viewer chose to look.
 #[derive(Clone, Debug, Default)]
 pub struct View {
-    /// Today's Sports Day, as the server said at boot.
+    /// Today's Sports Day, as the server said at boot (moved on as later days begin).
     pub today: String,
+    /// The clock's later Sports Day today's page was asked for (`check_clock`), so it's asked once.
+    pub clock_asked: Option<String>,
     /// A past Sports Day picked (None: today, and live).
     pub day: Option<String>,
     pub day_picker: bool,
@@ -373,6 +375,26 @@ pub fn shift_day(day: &str, by: i64) -> Option<String> {
     Some((d + chrono::Duration::days(by)).format("%Y-%m-%d").to_string())
 }
 
+/// The Sports Day an instant falls on (src/lib/model/sportsDay.ts `sportsDayOf`): the Eastern
+/// calendar day, rolling over at 6am, so a West Coast Game past midnight counts toward the evening
+/// it started. Eastern is UTC−5, or UTC−4 from the second Sunday in March to the first Sunday in
+/// November (2am local both ways), as the US has kept it since 2007.
+pub fn sports_day_of(t: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDate {
+    use chrono::{Datelike, NaiveDate, TimeZone, Utc};
+    let year = t.year();
+    // The `n`th Sunday of `month`, at `hour` UTC.
+    let sunday = |month: u32, n: u32, hour: u32| {
+        let first = NaiveDate::from_ymd_opt(year, month, 1).unwrap_or_default();
+        let to_sunday = (7 - first.weekday().num_days_from_sunday()) % 7;
+        let day = first + chrono::Duration::days(i64::from(to_sunday + 7 * (n - 1)));
+        Utc.from_utc_datetime(&day.and_hms_opt(hour, 0, 0).unwrap_or_default())
+    };
+    // 2am EST is 7:00 UTC; 2am EDT is 6:00 UTC.
+    let summer = t >= sunday(3, 2, 7) && t < sunday(11, 1, 6);
+    let offset = if summer { 4 } else { 5 };
+    (t - chrono::Duration::hours(offset + 6)).date_naive()
+}
+
 /// The picker's days, oldest first, ending at today.
 pub fn picker_days(today: &str) -> Vec<String> {
     (-BACKFILL_DAYS..=0).filter_map(|by| shift_day(today, by)).collect()
@@ -395,6 +417,36 @@ pub fn day_title(day: &str, today: &str) -> String {
         return "Today".into();
     }
     chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map(|d| d.format("%a, %b %-d").to_string()).unwrap_or_else(|_| day.to_string())
+}
+
+#[cfg(test)]
+mod sports_day_tests {
+    use super::sports_day_of;
+
+    fn at(t: &str) -> String {
+        sports_day_of(chrono::DateTime::parse_from_rfc3339(t).unwrap().to_utc()).to_string()
+    }
+
+    #[test]
+    fn the_sports_day_turns_at_6am_eastern() {
+        // Winter (EST, UTC−5): 6am is 11:00 UTC.
+        assert_eq!(at("2026-12-17T10:59:00Z"), "2026-12-16");
+        assert_eq!(at("2026-12-17T11:00:00Z"), "2026-12-17");
+        // Thursday night football, 8:30pm Eastern, is Thursday's.
+        assert_eq!(at("2026-12-18T01:30:00Z"), "2026-12-17");
+        // Summer (EDT, UTC−4): 6am is 10:00 UTC.
+        assert_eq!(at("2026-07-01T09:59:00Z"), "2026-06-30");
+        assert_eq!(at("2026-07-01T10:00:00Z"), "2026-07-01");
+    }
+
+    #[test]
+    fn daylight_time_starts_and_ends_on_its_sundays() {
+        // 2026: from Sunday 8 March, 2am EST (07:00 UTC), to Sunday 1 November, 2am EDT (06:00 UTC).
+        assert_eq!(at("2026-03-09T10:30:00Z"), "2026-03-09", "6:30am EDT");
+        assert_eq!(at("2026-03-07T10:30:00Z"), "2026-03-06", "5:30am EST");
+        assert_eq!(at("2026-11-02T10:30:00Z"), "2026-11-01", "5:30am EST");
+        assert_eq!(at("2026-10-31T10:30:00Z"), "2026-10-31", "6:30am EDT");
+    }
 }
 
 #[cfg(test)]

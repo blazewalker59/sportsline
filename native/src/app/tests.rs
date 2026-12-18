@@ -539,6 +539,58 @@ fn after_a_night_asleep_today_moves_on() {
 }
 
 #[test]
+fn after_days_asleep_today_moves_on_to_the_latest() {
+    // A week asleep: the first change after waking is from a week on (today, on the clock), not
+    // tomorrow.
+    let mut s = demo();
+    let later = crate::timeline::sports_day_of(chrono::Utc::now()).format("%Y-%m-%d").to_string();
+    s.view.today = crate::timeline::shift_day(&later, -7).expect("a day");
+    s.tl = crate::timeline::Timeline::new(&s.view.today);
+    let mut it = demo::items()[0].clone();
+    it.sports_day = later.clone();
+    let q = s.query.clone().expect("a Scope");
+    s.apply(Response::Changes(q, vec![upsert(it.clone())]));
+    assert_eq!(s.view.today, later, "a change from a week on");
+    assert_eq!(s.tl.sports_day, later);
+    assert!(s.tl.games.values().all(|g| g.sports_day == later), "none of the old day's Games stay");
+}
+
+#[test]
+fn the_clock_past_today_asks_for_todays_page_once_and_it_moves_today_on() {
+    // Signed in (the demo keeps its own day), with nothing behind the backend to answer.
+    let mut s = demo();
+    s.auth = Auth::SignedIn { from_env: true };
+    s.backend = Backend::None;
+    s.view.today = "2026-12-10".into();
+    let q = s.query.clone().expect("a Scope");
+    // Thursday 17 December 2026, 8:30pm Eastern.
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-18T01:30:00Z").unwrap().to_utc();
+    s.check_clock(now);
+    assert_eq!(s.view.clock_asked.as_deref(), Some("2026-12-17"), "today's page asked for");
+    // The server's page says which day today is.
+    assert!(s.apply(Response::Page(q.clone(), Ok(page_for(&s, "2026-12-17", vec![])))));
+    assert_eq!(s.view.today, "2026-12-17");
+    assert_eq!(s.tl.sports_day, "2026-12-17");
+    assert!(s.tl.games.is_empty(), "last week's Games are gone; today's are read");
+    assert_eq!(s.view.clock_asked, None);
+    // Nothing more to ask on the same day; a past day picked isn't moved.
+    s.check_clock(now);
+    assert_eq!(s.view.clock_asked, None);
+    s.view.day = Some("2026-12-12".into());
+    s.view.today = "2026-12-16".into();
+    s.check_clock(now);
+    assert_eq!(s.view.clock_asked, None, "a past day shows: today waits for it to come back");
+}
+
+#[test]
+fn the_demo_keeps_its_own_day_whatever_the_clock() {
+    let mut s = demo();
+    let today = s.view.today.clone();
+    s.check_clock(chrono::Utc::now() + chrono::Duration::days(400));
+    assert_eq!((s.view.today.clone(), s.view.clock_asked.clone()), (today, None));
+}
+
+#[test]
 fn highlights_affects_me_and_narrowing_filter_what_shows() {
     let mut s = demo();
     s.view.highlights = false;

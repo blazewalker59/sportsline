@@ -10,6 +10,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { aliasedTable, and, eq, gte, inArray, lte, or } from 'drizzle-orm'
 import { z } from 'zod'
+import { countsInMatchupWindow, matchupWindow } from './matchupWindow'
 import type { GameSummary, TeamRef } from '@/lib/model/timeline'
 import type { League, ScheduledGame, SourceTeam } from '@/lib/model/types'
 import type { Database } from '@/lib/db'
@@ -25,34 +26,7 @@ import { LEAGUES } from '@/lib/model/types'
 import { sourceFor } from '@/lib/sources'
 import { compareStarts } from '@/lib/time/instant'
 
-/** Days of the window: football's NFL week, else today and a few ahead. */
-export function matchupWindow(
-  league: League,
-  today: string,
-): { from: string; to: string } {
-  if (league === 'nfl') {
-    // Sports Days are calendar days; the week turns over on Tuesday.
-    const weekday = new Date(`${today}T12:00:00Z`).getUTCDay()
-    const sinceTuesday = (weekday + 5) % 7
-    const from = shiftSportsDay(today, -sinceTuesday)
-    return { from, to: shiftSportsDay(from, 6) }
-  }
-  return { from: today, to: shiftSportsDay(today, 4) }
-}
-
-/**
- * A Game belongs to this window when its Sports Day does, or when the
- * kickoff's Sports Day does. Monday night is 00:15 UTC Tuesday; a row
- * stored on that UTC date still counts. A Tuesday afternoon game does not.
- */
-export function countsInMatchupWindow(
-  game: { sportsDay: string; startsAt: string },
-  window: { from: string; to: string },
-): boolean {
-  if (game.sportsDay >= window.from && game.sportsDay <= window.to) return true
-  const day = sportsDayOf(new Date(game.startsAt))
-  return day >= window.from && day <= window.to
-}
+export { countsInMatchupWindow, matchupWindow } from './matchupWindow'
 
 /**
  * Sports Days to read from the Source for a football week: the whole

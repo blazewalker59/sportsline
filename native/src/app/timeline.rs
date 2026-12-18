@@ -21,9 +21,11 @@ pub(super) fn fresh_view() -> View {
 
 /// The Mac woke (or the Viewer came back to their session): the sockets reconnect now and read
 /// what they missed, rather than waiting to notice they're dead.
-pub(super) fn on_power(_: &mut State, ev: PowerEvent, _: &mut Tx) {
+pub(super) fn on_power(s: &mut State, ev: PowerEvent, _: &mut Tx) {
     if matches!(ev, PowerEvent::DidWake { .. } | PowerEvent::ScreenUnlocked | PowerEvent::SessionActive) {
         crate::live::nudge();
+        // Asleep across days: today's page, so the Timeline (and the Matchup's Games) move on.
+        s.check_clock(chrono::Utc::now());
     }
 }
 
@@ -116,24 +118,56 @@ impl State {
         self.request(Request::Day { query, day: shown });
     }
 
-    /// A Play from the next Sports Day (the Mac slept through the turn of the day, or it passed
-    /// while live): today moves on, and the new day's page and Games are read. Only Plays: a
-    /// Game of tomorrow's can change (a postponement) before its day begins.
+    /// A Play from a later Sports Day (the Mac slept through the turn of the day, or several, or
+    /// it passed while live): today moves on to the latest, and its page and Games are read. Only
+    /// Plays: a Game of tomorrow's can change (a postponement) before its day begins. Only a day
+    /// that has begun: tomorrow, or any up to the clock's (a far-off day is bad data, not today).
     pub(super) fn roll_on_events(&mut self, events: &[TimelineEvent]) {
-        if !self.view.is_today() || self.view.today.is_empty() {
-            return;
-        }
         let Some(next) = timeline::shift_day(&self.view.today, 1) else { return };
-        let begun = events.iter().any(|e| matches!(e, TimelineEvent::Upsert { item } if item.sports_day == next));
-        if !begun {
+        let clock = timeline::sports_day_of(chrono::Utc::now()).format("%Y-%m-%d").to_string();
+        let latest = events
+            .iter()
+            .filter_map(|e| match e {
+                TimelineEvent::Upsert { item } => Some(item.sports_day.as_str()),
+                _ => None,
+            })
+            .filter(|d| *d == next || *d <= clock.as_str())
+            .max();
+        if let Some(day) = latest {
+            self.roll_to(day.to_string());
+        }
+    }
+
+    /// Today moves on to `day`, a later Sports Day than today's, while today shows: its page and
+    /// Games are read. Whether it moved.
+    pub(super) fn roll_to(&mut self, day: String) -> bool {
+        if !self.view.is_today() || self.view.today.is_empty() || day <= self.view.today {
+            return false;
+        }
+        self.view.today = day.clone();
+        self.view.clock_asked = None;
+        self.tl = Timeline::new(&day);
+        if let Some(query) = self.query.clone() {
+            self.page_loading = true;
+            self.request(Request::Day { query, day });
+        }
+        true
+    }
+
+    /// The clock has passed into a later Sports Day than the Timeline's today (the Mac woke after
+    /// days asleep, before any Play says so): ask the server for today's page, once a day; its
+    /// answer moves today on (`Response::Page`). The server's day decides, not the Mac's clock.
+    pub(super) fn check_clock(&mut self, now: chrono::DateTime<chrono::Utc>) {
+        if self.is_demo() || !self.view.is_today() || self.view.today.is_empty() {
             return;
         }
-        let day = next;
-        self.view.today = day.clone();
-        self.tl = Timeline::new(&day);
+        let clock = timeline::sports_day_of(now).format("%Y-%m-%d").to_string();
+        if clock <= self.view.today || self.view.clock_asked.as_deref() == Some(clock.as_str()) {
+            return;
+        }
         let Some(query) = self.query.clone() else { return };
-        self.page_loading = true;
-        self.request(Request::Day { query, day });
+        self.view.clock_asked = Some(clock);
+        self.request(Request::Timeline(query));
     }
 
     /// A reset's page from a day after today's: today moves on.

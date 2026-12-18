@@ -207,13 +207,38 @@ impl GameState<'_> {
     }
 }
 
-/// The Player's Game among today's, by their Team (or its abbreviation) in the Matchup's sport.
-pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer) -> Option<GameState<'a>> {
+/// The Sports Days a Lineup's Games on `day` can be on (src/lib/fantasy/matchupWindow.ts): in
+/// football the NFL week around it, Tuesday to Monday, as ESPN's matchup is; elsewhere scoring
+/// is daily, so `day` alone.
+pub fn matchup_window(league: League, day: chrono::NaiveDate) -> (chrono::NaiveDate, chrono::NaiveDate) {
+    use chrono::Datelike;
+    if league != League::Nfl {
+        return (day, day);
+    }
+    let since_tuesday = (day.weekday().num_days_from_sunday() + 5) % 7;
+    let from = day - chrono::Duration::days(i64::from(since_tuesday));
+    (from, from + chrono::Duration::days(6))
+}
+
+/// A Game in the window (`countsInMatchupWindow`): by its Sports Day, or its kickoff's (a Monday
+/// night kickoff stored on its UTC date, Tuesday, is still Monday's).
+pub fn in_window(g: &GameSummary, (from, to): (chrono::NaiveDate, chrono::NaiveDate)) -> bool {
+    let within = |d: chrono::NaiveDate| d >= from && d <= to;
+    chrono::NaiveDate::parse_from_str(&g.sports_day, "%Y-%m-%d").is_ok_and(within)
+        || parse_instant(&g.starts_at).map(crate::timeline::sports_day_of).is_some_and(within)
+}
+
+/// The Player's Game on `day` (a Sports Day; None, the summary: none), by their Team (or its
+/// abbreviation) in the Matchup's sport, among the Games held. Those are the Sports Day the
+/// Timeline shows, which can be a past one: only a Game in the Matchup's window around `day` is
+/// theirs, so a Team's Final from last week never reads as this week's Game, or as in play.
+pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer, day: Option<chrono::NaiveDate>) -> Option<GameState<'a>> {
     let league = sport_league(sport)?;
+    let window = matchup_window(league, day?);
     let by_id = |g: &&GameSummary| p.team_id.as_deref().is_some_and(|t| g.home_team.id == t || g.away_team.id == t);
     let by_abbr =
         |g: &&GameSummary| p.team_abbrev.as_deref().is_some_and(|a| g.home_team.abbreviation == a || g.away_team.abbreviation == a);
-    let games = s.tl.games.values().filter(|g| g.league == league);
+    let games = s.tl.games.values().filter(|g| g.league == league && in_window(g, window));
     let g = games.clone().find(by_id).or_else(|| games.clone().find(by_abbr))?;
     let home =
         p.team_id.as_deref().map(|t| g.home_team.id == t).unwrap_or_else(|| p.team_abbrev.as_deref() == Some(&g.home_team.abbreviation));
@@ -245,8 +270,9 @@ pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer) -> Option<Gam
 pub fn starters_in_play(s: &State, m: &Matchup) -> (usize, usize) {
     let mut live = 0;
     let mut to_go = 0;
+    let today = Some(sports_today(s));
     for p in m.mine.lineup.iter().filter(|p| p.starter) {
-        match game_state(s, &m.sport, p) {
+        match game_state(s, &m.sport, p, today) {
             Some(g) if g.live => live += 1,
             Some(g) if g.upcoming => to_go += 1,
             _ => {}
@@ -284,9 +310,16 @@ pub fn category_lean(c: &CategoryResult) -> f64 {
     sign * size.sqrt().clamp(0.12, 1.0)
 }
 
-/// Today's Sports Day (the server's, rolling over at 6am Eastern), else the Mac's date.
+/// Today's Sports Day (rolling over at 6am Eastern): the server's, or the clock's once that's
+/// later (the Mac slept through days, and nothing has told the Timeline yet). The demo keeps its
+/// own day.
 pub fn sports_today(s: &State) -> chrono::NaiveDate {
-    chrono::NaiveDate::parse_from_str(&s.view.today, "%Y-%m-%d").unwrap_or_else(|_| chrono::Local::now().date_naive())
+    let told = chrono::NaiveDate::parse_from_str(&s.view.today, "%Y-%m-%d").ok();
+    if s.is_demo() {
+        return told.unwrap_or_else(|| chrono::Local::now().date_naive());
+    }
+    let clock = crate::timeline::sports_day_of(chrono::Utc::now());
+    told.map_or(clock, |t| t.max(clock))
 }
 
 /// A Matchup day's Sports Day: today's, shifted by how far the day is from the Matchup's
@@ -675,6 +708,8 @@ struct Rows<'a> {
     /// The league, when the left side is the Viewer's own (⌫ on it asks to drop the Player).
     owner: Option<&'a str>,
     open: Option<&'a str>,
+    /// The Sports Day the Lineups are for, whose Games they show (None: the summary's, none).
+    day: Option<chrono::NaiveDate>,
     /// How wide the pane's content sets (`content_width`).
     width: f32,
     k: Sig,
@@ -723,7 +758,7 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     let k = r.k;
     let mut cell = col().key(cell_key).w(0.0).grow(1.0).min_w(0.0).gap(4.0).px(4.0).py(6.0).radius(10.0);
     let Some(p) = p else { return cell.min_h(56.0) };
-    let state = game_state(r.s, r.sport, p);
+    let state = game_state(r.s, r.sport, p, r.day);
     let in_play = p.starter && state.as_ref().is_some_and(|g| g.live);
     let unplayed = if p.day_line.is_none() {
         state.as_ref().is_some_and(|g| g.upcoming) || (state.is_none() && p.points.unwrap_or(0.0) == 0.0)
@@ -1242,7 +1277,7 @@ fn box_score(
     }
     stats = stats.child(header);
     let player_row = |p: &LineupPlayer, idx: Option<usize>| -> (El, El) {
-        let state = game_state(r.s, r.sport, p);
+        let state = game_state(r.s, r.sport, p, r.day);
         let idle = !p.starter || (state.is_none() && !played(p.day_stats.as_ref()));
         let in_play = !summary && p.starter && state.as_ref().is_some_and(|g| g.live);
         let mut name_line =
@@ -1586,12 +1621,14 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     } else if own && let Some(race) = fx::race_card(s, id, m, colors, k) {
         body = body.child(race);
     }
+    let today = sports_today(s);
     let rows = Rows {
         s,
         id,
         sport: &m.sport,
         owner: own.then_some(id.as_str()),
         open: e.and_then(|e| e.open_cell.as_deref()),
+        day: (!summary).then(|| day.map_or(today, |d| day_date(m, d, today))),
         width: content_width(ui),
         k,
     };
@@ -1731,6 +1768,105 @@ mod tests {
         // Too many for the width: tight, and the stats scroll.
         let l = box_layout(BOX_NAME_MIN + 60.0, &cols);
         assert_eq!((l.name_w, l.col_w.clone(), l.fits), (BOX_NAME_MIN, vec![40.0, 20.0, 20.0], false));
+    }
+
+    fn date(d: &str) -> chrono::NaiveDate {
+        chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap()
+    }
+
+    /// A Game as `/games` sends it.
+    fn game(id: &str, league: &str, away: &str, home: &str, day: &str, starts: &str, status: &str) -> GameSummary {
+        let team = |a: &str| serde_json::json!({ "id": format!("tm_{}", a.to_lowercase()), "abbreviation": a, "logoUrl": null });
+        serde_json::from_value(serde_json::json!({
+            "id": id, "league": league, "sportsDay": day, "status": status, "startsAt": starts,
+            "awayTeam": team(away), "homeTeam": team(home), "score": { "away": 10, "home": 9 }, "situation": null,
+        }))
+        .unwrap()
+    }
+
+    fn on(name: &str, abbrev: &str) -> LineupPlayer {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "slot": "Bench", "starter": true, "points": 0.0, "projected": 7.8, "injury": null, "espnId": 7,
+            "teamId": format!("tm_{}", abbrev.to_lowercase()), "teamAbbrev": abbrev,
+        }))
+        .unwrap()
+    }
+
+    /// The demo's state holding just these Games (the Timeline's Sports Day's, whichever it is).
+    fn holding(games: Vec<GameSummary>) -> State {
+        let mut s = State::demo(crate::config::Config { base: "http://localhost:3000".into(), token: None, dev: Default::default() });
+        s.tl.games = games.into_iter().map(|g| (g.id.clone(), g)).collect();
+        s
+    }
+
+    #[test]
+    fn the_nfl_week_runs_tuesday_to_monday() {
+        // Thursday 17 December 2026, Week 15.
+        assert_eq!(matchup_window(League::Nfl, date("2026-12-17")), (date("2026-12-15"), date("2026-12-21")));
+        assert_eq!(matchup_window(League::Nfl, date("2026-12-21")).0, date("2026-12-15"), "Monday is the week's last day");
+        assert_eq!(matchup_window(League::Nfl, date("2026-12-22")).0, date("2026-12-22"), "Tuesday starts the next");
+        assert_eq!(matchup_window(League::Nba, date("2026-12-17")), (date("2026-12-17"), date("2026-12-17")), "daily elsewhere");
+    }
+
+    #[test]
+    fn a_monday_night_kickoff_stored_on_its_utc_date_is_still_this_week() {
+        let week = matchup_window(League::Nfl, date("2026-12-17"));
+        assert!(in_window(&game("kc_ne", "nfl", "KC", "NE", "2026-12-22", "2026-12-22T01:15:00Z", "scheduled"), week));
+        assert!(!in_window(&game("min_ne", "nfl", "MIN", "NE", "2026-12-10", "2026-12-11T01:15:00Z", "final"), week));
+        assert!(!in_window(&game("next", "nfl", "NYJ", "NE", "2026-12-27", "2026-12-27T18:00:00Z", "scheduled"), week));
+    }
+
+    /// Week 15 of 2026, Thursday night. New England played Minnesota last Thursday (Week 14) and
+    /// host Kansas City on Monday night. The Timeline showing last Thursday (picked, or a today
+    /// that never moved on) holds that Final: it isn't Romeo Doubs's Game this week.
+    #[test]
+    fn last_weeks_final_is_not_this_weeks_game() {
+        let doubs = on("Romeo Doubs", "NE");
+        let today = Some(date("2026-12-17"));
+        let s = holding(vec![game("min_ne", "nfl", "MIN", "NE", "2026-12-10", "2026-12-11T01:15:00Z", "final")]);
+        assert!(game_state(&s, "football", &doubs, today).is_none(), "no Game, and nothing to light");
+        // Read on last week's own day, it was his Game.
+        assert!(game_state(&s, "football", &doubs, Some(date("2026-12-10"))).is_some());
+    }
+
+    #[test]
+    fn this_weeks_game_shows_upcoming_live_or_final() {
+        let doubs = on("Romeo Doubs", "NE");
+        let today = Some(date("2026-12-17"));
+        let s = holding(vec![
+            game("min_ne", "nfl", "MIN", "NE", "2026-12-10", "2026-12-11T01:15:00Z", "final"),
+            game("kc_ne", "nfl", "KC", "NE", "2026-12-21", "2026-12-22T01:15:00Z", "scheduled"),
+        ]);
+        let g = game_state(&s, "football", &doubs, today).expect("Monday night");
+        assert_eq!((g.game.id.as_str(), g.upcoming, g.live, g.home), ("kc_ne", true, false, true));
+        let mut live = game("sf_lac", "nfl", "SF", "LAC", "2026-12-17", "2026-12-18T01:15:00Z", "live");
+        live.score = crate::api::Score { away: 7.0, home: 3.0 };
+        let s = holding(vec![live]);
+        assert!(game_state(&s, "football", &on("Brock Purdy", "SF"), today).is_some_and(|g| g.live));
+        // Sunday's Final, from Monday: still this week's.
+        let s = holding(vec![game("pit_jax", "nfl", "PIT", "JAX", "2026-12-20", "2026-12-20T18:00:00Z", "final")]);
+        let g = game_state(&s, "football", &on("Travis Etienne", "JAX"), Some(date("2026-12-21"))).expect("Sunday's");
+        assert!(!g.live && !g.upcoming);
+    }
+
+    #[test]
+    fn a_bye_week_has_no_game() {
+        let s = holding(vec![game("kc_ne", "nfl", "KC", "NE", "2026-12-21", "2026-12-22T01:15:00Z", "scheduled")]);
+        assert!(game_state(&s, "football", &on("Garrett Wilson", "NYJ"), Some(date("2026-12-17"))).is_none());
+    }
+
+    #[test]
+    fn a_daily_lineup_shows_only_that_days_game() {
+        let jokic = on("Nikola Jokic", "DEN");
+        let s = holding(vec![
+            game("y", "nba", "DEN", "LAL", "2026-12-16", "2026-12-17T03:00:00Z", "final"),
+            game("t", "nba", "DEN", "PHX", "2026-12-17", "2026-12-18T02:00:00Z", "scheduled"),
+        ]);
+        assert_eq!(game_state(&s, "basketball", &jokic, Some(date("2026-12-17"))).map(|g| g.game.id.as_str()), Some("t"));
+        assert_eq!(game_state(&s, "basketball", &jokic, Some(date("2026-12-16"))).map(|g| g.game.id.as_str()), Some("y"));
+        let s = holding(vec![game("y", "nba", "DEN", "LAL", "2026-12-16", "2026-12-17T03:00:00Z", "final")]);
+        assert!(game_state(&s, "basketball", &jokic, Some(date("2026-12-17"))).is_none(), "yesterday's Final isn't today's");
+        assert!(game_state(&s, "basketball", &jokic, None).is_none(), "the summary shows none");
     }
 
     #[test]

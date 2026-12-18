@@ -6,7 +6,7 @@
  */
 
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   fantasyLeagueFixture,
   gameSummary,
@@ -251,6 +251,9 @@ describe('Matchup cards', () => {
   })
 
   it('counts the Viewer’s Starters in play and to go, and lights up', () => {
+    // The Games' own Sunday: only this week's Games are the Matchup's.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T20:00:00Z`) })
+    onTestFinished(() => void vi.useRealTimers())
     const l = fantasyLeagueFixture()
     const starter = (name: string, teamAbbrev: string) => ({
       espnId: name.length,

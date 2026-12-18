@@ -376,6 +376,9 @@ impl State {
                 }
                 self.page_loading = false;
                 match r {
+                    // A later day's page (asked after the clock passed into it): today moves on,
+                    // and its page and Games are read together.
+                    Ok(page) if self.roll_to(page.sports_day.clone()) => {}
                     Ok(page) => {
                         self.follows = crate::backend::live_follows(&query, &page);
                         self.tl = self.tl.rescoped(&page.sports_day);
@@ -602,6 +605,8 @@ impl State {
 /// The app's clock: the Read Marker's save, the cash-out sheet, the demo's ticker.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let clock = std::time::Instant::now();
+    // A later Sports Day on the clock than the Timeline's today: today's page is asked for.
+    s.check_clock(chrono::Utc::now());
     let mut changed = s.flush_read_marker(clock);
     changed |= s.tick_cash_out(clock, tx);
     changed |= s.tick_player_detail(clock, tx);
