@@ -15,6 +15,7 @@ import type { GameSummary } from '@/lib/model/timeline'
 import { Meter } from '@/components/signal/Meter'
 import { Num } from '@/components/signal/Num'
 import { SPORTS } from '@/lib/fantasy/sports'
+import { currentMatchupGames } from '@/lib/fantasy/matchupWindow'
 import { useTimeZone } from '@/lib/time/useTimeZone'
 import { cn } from '@/lib/utils'
 
@@ -25,18 +26,21 @@ export function periodLabel(m: Pick<MatchupView, 'sport' | 'matchupPeriod'>) {
 
 /**
  * The Viewer's Starters whose Game is live now, and those whose Game is
- * still to come, from the Games we have.
+ * still to come, from the Games we have that are the Matchup's now (not
+ * a past Sports Day's a Timeline shows).
  */
 export function startersInPlay(
   m: MatchupView,
   games: ReadonlyArray<GameSummary>,
   timeZone: string | null,
+  now: Date = new Date(),
 ): { live: number; toGo: number } {
+  const current = currentMatchupGames(SPORTS[m.sport].league, games, now)
   let live = 0
   let toGo = 0
   for (const p of m.mine.lineup) {
     if (!p.starter) continue
-    const state = gameState(p, games, timeZone)
+    const state = gameState(p, current, timeZone)
     if (state?.live) live += 1
     else if (state?.upcoming) toGo += 1
   }

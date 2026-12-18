@@ -17,7 +17,8 @@ import { CategoryBars } from './CategoryBars'
 import { CategoryLineup } from './CategoryLineup'
 import { LineupRows } from './Lineup'
 import { MatchupDays } from './MatchupDays'
-import { dayLabel, daySportsDay, scoreText } from './format'
+import { dayLabel, scoreText } from './format'
+import { lineupGames } from './gameState'
 import { MatchupScoreboard, periodLabel, startersInPlay } from './MatchupHero'
 import type { MatchupPart } from './MatchupDays'
 import type { CategoryDay } from './CategoryBars'
@@ -173,14 +174,9 @@ export function MatchupDetail({
   const starters = (l: Array<LineupPlayer>) => l.filter((p) => p.starter)
   const bench = (l: Array<LineupPlayer>) => l.filter((p) => !p.starter)
   // Each Player's Game that day: today's and the days ahead are loaded.
-  // Football's is the week's; elsewhere only that day's, so a Player off
-  // today shows no Game rather than their next one.
-  const sportsDay = daySportsDay(m, day)
-  const dayGames = summary
-    ? []
-    : m.sport === 'football' && today
-      ? allGames
-      : allGames.filter((g) => g.sportsDay === sportsDay)
+  // Football's is this week's, never a past Sports Day's the Timeline
+  // shows; elsewhere only that day's (lineupGames).
+  const dayGames = lineupGames(m, summary ? null : day, allGames)
   // The Viewer's side in the accent, every other manager in their hue:
   // the crown, the names, the bars and the race all agree.
   const colors = matchupColors(

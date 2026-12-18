@@ -4,9 +4,34 @@
  * on the court). Pure.
  */
 
-import type { LineupPlayer } from '@/lib/fantasy/matchup'
+import { daySportsDay } from './format'
+import type { LineupPlayer, MatchupView } from '@/lib/fantasy/matchup'
 import type { GameSummary } from '@/lib/model/timeline'
+import { currentMatchupGames } from '@/lib/fantasy/matchupWindow'
+import { SPORTS } from '@/lib/fantasy/sports'
 import { weekdayTime } from '@/lib/time/format'
+
+/**
+ * The Games a Matchup's Lineups show for one of its days (`scoringPeriod`;
+ * null: the summary, which shows none). Football's current week: each
+ * Team's Game this NFL week, whichever Sports Day the Games were read
+ * for, so a Final from last week (a Timeline on a past day hands those
+ * over) never stands in for this week's. Elsewhere only that day's, so a
+ * Player off that day shows no Game rather than their next one.
+ */
+export function lineupGames(
+  m: Pick<MatchupView, 'sport' | 'scoringPeriod'>,
+  scoringPeriod: number | null,
+  games: ReadonlyArray<GameSummary>,
+  now: Date = new Date(),
+): Array<GameSummary> {
+  if (scoringPeriod === null) return []
+  const league = SPORTS[m.sport].league
+  if (m.sport === 'football' && scoringPeriod === m.scoringPeriod)
+    return currentMatchupGames(league, games, now)
+  const sportsDay = daySportsDay(m, scoringPeriod, now)
+  return games.filter((g) => g.league === league && g.sportsDay === sportsDay)
+}
 
 export interface GameState {
   game: GameSummary
