@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   b64urlDecode,
   b64urlEncode,
   deriveKeys,
   encryptPayload,
+  sendPush,
   vapidAuthorization,
 } from '@/lib/push/webpush'
 
@@ -127,5 +128,57 @@ describe('VAPID', () => {
       new TextEncoder().encode(`${h}.${c}`),
     )
     expect(ok).toBe(true)
+  })
+})
+
+describe('sendPush answers', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  async function vapid() {
+    const pair = (await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      true,
+      ['sign', 'verify'],
+    )) as CryptoKeyPair
+    return {
+      publicKey: b64urlEncode(
+        new Uint8Array(
+          (await crypto.subtle.exportKey('raw', pair.publicKey)) as ArrayBuffer,
+        ),
+      ),
+      privateJwk: JSON.stringify(
+        await crypto.subtle.exportKey('jwk', pair.privateKey),
+      ),
+      subject: 'https://sportsline.dev',
+    }
+  }
+
+  it.each([
+    [201, 'sent', 0],
+    [410, 'gone', 0],
+    [404, 'gone', 0],
+    [403, 'failed', 1],
+    [429, 'failed', 1],
+    [503, 'failed', 1],
+  ] as const)('reads %i as %s', async (status, result, failures) => {
+    const { sub } = await browser()
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(new Response(null, { status })),
+    )
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onFailed = vi.fn()
+    expect(await sendPush(sub, '{}', await vapid(), { onFailed })).toBe(result)
+    expect(onFailed).toHaveBeenCalledTimes(failures)
+    if (failures) {
+      // The push service and status, never the device's endpoint.
+      expect(onFailed).toHaveBeenCalledWith({
+        status,
+        service: 'web.push.apple.com',
+      })
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('/abc')
+    }
   })
 })

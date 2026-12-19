@@ -50,6 +50,7 @@ import { teamColors } from '@/lib/brand/teamColors'
 import { dbFromD1 } from '@/lib/db'
 import { isAlertCandidate } from '@/lib/push/alerts'
 import { deliverAlerts, vapidKeys } from '@/lib/push/deliver'
+import { PushFailures } from '@/lib/push/failures'
 import { reportError } from '@/lib/ops/errors'
 import { canonicalStart } from '@/lib/time/instant'
 
@@ -819,9 +820,11 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
       log[viewerId] = [...recent, now]
       return Promise.resolve(true)
     }
-    const result = await deliverAlerts(db, keys, items, allow)
+    const failures = new PushFailures()
+    const result = await deliverAlerts(db, keys, items, allow, failures)
     await this.ctx.storage.put(ALERT_LOG_KEY, log)
     if (result.sent > 0 || result.pruned > 0) console.log('Alerts sent', result)
+    await failures.report(this.env, 'alerts', { gameId: items[0]?.gameId })
   }
 }
 

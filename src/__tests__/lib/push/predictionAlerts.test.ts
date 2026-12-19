@@ -11,16 +11,26 @@ import type { CloudflareEnv } from '@/lib/db'
 const state = vi.hoisted(() => ({
   db: null as unknown,
   sent: [] as Array<string>,
+  /** What every push answers. */
+  result: 'gone' as 'sent' | 'gone' | 'failed',
 }))
 vi.mock('@/lib/db', async (original) => ({
   ...(await original<typeof Db>()),
   dbFromD1: () => state.db,
 }))
 vi.mock('@/lib/push/webpush', () => ({
-  // Every device has gone away since it subscribed.
-  sendPush: (device: { endpoint: string }) => {
+  // Unless a test says otherwise, every device has gone away since it
+  // subscribed.
+  sendPush: (
+    device: { endpoint: string },
+    _payload: string,
+    _keys: unknown,
+    options?: { onFailed?: (f: { status: number; service: string }) => void },
+  ) => {
     state.sent.push(device.endpoint)
-    return Promise.resolve('gone')
+    if (state.result === 'failed')
+      options?.onFailed?.({ status: 503, service: 'push' })
+    return Promise.resolve(state.result)
   },
 }))
 
@@ -42,6 +52,7 @@ describe.skipIf(!isBun)('Prediction Alerts for many Viewers', () => {
     sqlite = fresh.sqlite
     state.db = fresh.db
     state.sent = []
+    state.result = 'gone'
     const settledAt = new Date(Date.now() - 60_000).toISOString()
     for (let i = 0; i < VIEWERS; i++) {
       sqlite.run(
@@ -63,5 +74,40 @@ describe.skipIf(!isBun)('Prediction Alerts for many Viewers', () => {
     expect(
       sqlite.query('SELECT count(*) AS n FROM push_subscriptions').get(),
     ).toEqual({ n: 0 })
+  })
+
+  const marked = () =>
+    (
+      sqlite
+        .query(
+          "SELECT count(*) AS n FROM alert_marks WHERE key LIKE 'settled:%'",
+        )
+        .get() as { n: number }
+    ).n
+
+  it('keeps a result no device took, and tells it again next pass', async () => {
+    const { sendPredictionAlerts } = await import('@/lib/push/predictionAlerts')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.result = 'failed'
+    await sendPredictionAlerts(env)
+    expect(state.sent).toHaveLength(VIEWERS)
+    expect(marked()).toBe(0)
+    // The push service refusing was reported, not dropped.
+    expect(
+      sqlite
+        .query("SELECT scope, count FROM error_events WHERE scope = 'push'")
+        .get(),
+    ).toEqual({ scope: 'push', count: 1 })
+
+    state.result = 'sent'
+    state.sent = []
+    await sendPredictionAlerts(env)
+    expect(state.sent).toHaveLength(VIEWERS)
+    expect(marked()).toBe(VIEWERS)
+
+    // Taken: done, never told twice.
+    state.sent = []
+    await sendPredictionAlerts(env)
+    expect(state.sent).toEqual([])
   })
 })

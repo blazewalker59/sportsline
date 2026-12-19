@@ -64,8 +64,14 @@ export async function reportError(
   scope: string,
   error: unknown,
   context: Record<string, unknown> = {},
-  /** Push the admins about it (at most every few hours); else only log. */
-  { notify = true }: { notify?: boolean } = {},
+  /**
+   * Push the admins about it (at most every few hours); else only log.
+   * `notifyAfter`: push only once this kind has been seen that many times.
+   */
+  {
+    notify = true,
+    notifyAfter = 1,
+  }: { notify?: boolean; notifyAfter?: number } = {},
 ): Promise<void> {
   const message = messageOf(error).slice(0, 500)
   const stack = error instanceof Error ? error.stack?.slice(0, 2000) : undefined
@@ -98,6 +104,7 @@ export async function reportError(
       .get()
     const quiet =
       !notify ||
+      row.count < notifyAfter ||
       (row.notifiedAt !== null &&
         Date.now() - Date.parse(row.notifiedAt) < NOTIFY_EVERY_MS)
     if (!quiet) {
