@@ -8,17 +8,34 @@ import type { NflCorePlays, NflRoster, NflSummary } from './feed'
 import type { EspnScoreboard } from '../espn/common'
 import type { GameSnapshot, SourceAdapter } from '@/lib/model/types'
 import type { FootballLeague } from './parse'
+import { isRefused } from '@/lib/live/pacing'
 
 const SITE = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl'
 const CORE = 'https://sports.core.api.espn.com/v2/sports/football/leagues/nfl'
 const getJson = jsonFrom('ESPN')
 const pollJson = jsonFrom('ESPN', LIVE_POLL)
 
+/** Once ESPN's core API refuses (403), it isn't asked again for this long. */
+export const CORE_REFUSED_MS = 30 * 60_000
+
+/**
+ * ESPN's core API refusing Workers, by its base URL: until when it's left
+ * alone, and the refusal it gave. Kept per isolate (each LiveGame's), so a
+ * refused core API costs one call per half hour instead of one a poll.
+ */
+const coreRefused = new Map<string, { until: number; message: string }>()
+
+/** Forget every refusal (tests). */
+export function forgetCoreRefusals(): void {
+  coreRefused.clear()
+}
+
 /**
  * An NFL or college game: the summary, and the core API's plays for who
  * was involved. ESPN's core API refuses Workers at times: then the
  * summary's own plays stand in, without anyone involved, rather than the
- * game going dark, and the snapshot says it fell back.
+ * game going dark, and the snapshot says it fell back. A 403 isn't asked
+ * again for CORE_REFUSED_MS; other failures are retried the next poll.
  */
 export async function footballSnapshot(
   site: string,
@@ -28,15 +45,33 @@ export async function footballSnapshot(
 ): Promise<GameSnapshot> {
   const id = encodeURIComponent(sourceGameId)
   let fallback: string | undefined
+  const refused = coreRefused.get(core)
+  const skipCore = refused !== undefined && Date.now() < refused.until
+  if (skipCore) fallback = `ESPN core plays unavailable: ${refused.message}`
   const [summary, plays] = await Promise.all([
     pollJson<NflSummary>(`${site}/summary?event=${id}`),
-    pollJson<NflCorePlays>(
-      `${core}/events/${id}/competitions/${id}/plays?limit=500`,
-    ).catch((error: unknown) => {
-      fallback = `ESPN core plays unavailable: ${error instanceof Error ? error.message : String(error)}`
-      console.warn(`[source] ${fallback}`)
-      return null
-    }),
+    skipCore
+      ? Promise.resolve(null)
+      : pollJson<NflCorePlays>(
+          `${core}/events/${id}/competitions/${id}/plays?limit=500`,
+        ).then(
+          (result) => {
+            coreRefused.delete(core)
+            return result
+          },
+          (error: unknown) => {
+            const message =
+              error instanceof Error ? error.message : String(error)
+            if (isRefused(error))
+              coreRefused.set(core, {
+                until: Date.now() + CORE_REFUSED_MS,
+                message,
+              })
+            fallback = `ESPN core plays unavailable: ${message}`
+            console.warn(`[source] ${fallback}`)
+            return null
+          },
+        ),
   ])
   const game = parseGame(summary, plays ?? drivePlays(summary), league)
   return fallback ? { ...game, fallback } : game

@@ -607,6 +607,8 @@ describe.skipIf(!isBun)('LiveGame', () => {
     // Still on it: reported again each as many polls more.
     await poll(FALLBACK_REPORT_EVERY, 'core plays unavailable')
     expect(state.reports).toHaveLength(3)
+    // The admins were pushed the first time only: once a Game.
+    expect(state.notified).toEqual([true, false, false])
   })
 
   it('only logs a fallback that still names who was Involved', async () => {

@@ -14,6 +14,7 @@ import {
   RATE_LIMIT_GRACE_MS,
   WARMUP_MINUTES,
   isRateLimited,
+  isRefused,
   isTransient,
 } from './pacing'
 import type { BatchItem } from 'drizzle-orm/batch'
@@ -83,9 +84,14 @@ export async function syncDay(
       failingSince.delete(league)
       continue
     }
-    // A rate limit or a blip (a timeout, a 5xx) clears itself (the next
-    // minute tries again): only one that lasts is worth reporting.
-    if (isRateLimited(r.reason) || isTransient(r.reason)) {
+    // A rate limit, a refusal (ESPN's 403 bursts) or a blip (a timeout, a
+    // 5xx) clears itself (the next minute tries again): only one that lasts
+    // is worth reporting.
+    if (
+      isRateLimited(r.reason) ||
+      isRefused(r.reason) ||
+      isTransient(r.reason)
+    ) {
       const since = failingSince.get(league) ?? now.getTime()
       failingSince.set(league, since)
       if (now.getTime() - since < RATE_LIMIT_GRACE_MS) continue

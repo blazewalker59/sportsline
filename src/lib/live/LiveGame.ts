@@ -92,6 +92,8 @@ export const REFRESH_EVERY_MS = 5 * 60_000
 const WATCHERS_KEY = 'activityWatchers'
 /** Consecutive polls the Source answered with its fallback. */
 const FALLBACKS_KEY = 'fallbacks'
+/** Set once this Game's lossy fallback has pushed the admins. */
+const LOSSY_PUSHED_KEY = 'lossyPushed'
 /**
  * A fallback is only warned about until it lasts this many polls in a
  * row (minutes, live): then it's reported, and again each as many more.
@@ -265,7 +267,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
 
   /**
    * Count polls in a row on the Source's fallback; log one that lasts, and
-   * push the admins only when it's losing who was Involved.
+   * push the admins only when it's losing who was Involved, once a Game.
    */
   private async noteFallback(
     game: TrackRequest,
@@ -282,6 +284,11 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
     if (fallbacks % FALLBACK_REPORT_EVERY === 0) {
       const share = involvedShare(items)
       const lossy = share !== null && share < FALLBACK_LOSSY_BELOW
+      // Pushed once a Game; later reports are only recorded.
+      const pushed = Boolean(
+        await this.ctx.storage.get<boolean>(LOSSY_PUSHED_KEY),
+      )
+      if (lossy && !pushed) await this.ctx.storage.put(LOSSY_PUSHED_KEY, true)
       await reportError(
         this.env,
         lossy ? 'source-fallback-lossy' : 'source-fallback',
@@ -291,7 +298,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
           fallbacks,
           involvedShare: share === null ? null : Math.round(share * 100) / 100,
         },
-        { notify: lossy },
+        { notify: lossy && !pushed },
       )
     }
   }
