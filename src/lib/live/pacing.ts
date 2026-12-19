@@ -60,6 +60,14 @@ export function isRateLimited(error: unknown): boolean {
 }
 
 /**
+ * Did a Source refuse us (403)? ESPN turns Workers away in bursts of a few
+ * minutes and then answers again, so a refusal is a blip until it lasts.
+ */
+export function isRefused(error: unknown): boolean {
+  return /\b403 for /.test(String(error))
+}
+
+/**
  * A failure the next try usually gets past: a timeout, a Source's 5xx, or
  * Cloudflare resetting a Durable Object or dropping its connection (their
  * errors say `retryable`).

@@ -34,9 +34,13 @@ export function messageOf(error: unknown): string {
 /**
  * What kind of error this is: its scope and message with the parts that
  * vary (ids, numbers, quoted values) taken out, so repeats group together.
+ * A URL counts only by its host: one Source refusing (ESPN's scoreboards
+ * for three Leagues, NHL.com's skater and goalie lists) is one kind, and
+ * one push, not one per path.
  */
 export function fingerprintOf(scope: string, message: string): string {
   const shape = message
+    .replace(/https?:\/\/[^\s"'<>()]+/g, (url) => `${originOf(url)}/…`)
     .replace(/"[^"]*"|'[^']*'/g, '"…"')
     // Ids: long runs of letters and digits with a digit in them.
     .replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/g, (t) => (t.length >= 8 ? '#' : t))
@@ -47,13 +51,27 @@ export function fingerprintOf(scope: string, message: string): string {
   return `${scope}:${shape}`
 }
 
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin
+  } catch {
+    return url.split(/[/?#]/, 3).join('/')
+  }
+}
+
 export async function reportError(
   env: OpsEnv,
   scope: string,
   error: unknown,
   context: Record<string, unknown> = {},
-  /** Push the admins about it (at most every few hours); else only log. */
-  { notify = true }: { notify?: boolean } = {},
+  /**
+   * Push the admins about it (at most every few hours); else only log.
+   * `notifyAfter`: push only once this kind has been seen that many times.
+   */
+  {
+    notify = true,
+    notifyAfter = 1,
+  }: { notify?: boolean; notifyAfter?: number } = {},
 ): Promise<void> {
   const message = messageOf(error).slice(0, 500)
   const stack = error instanceof Error ? error.stack?.slice(0, 2000) : undefined
@@ -86,6 +104,7 @@ export async function reportError(
       .get()
     const quiet =
       !notify ||
+      row.count < notifyAfter ||
       (row.notifiedAt !== null &&
         Date.now() - Date.parse(row.notifiedAt) < NOTIFY_EVERY_MS)
     if (!quiet) {

@@ -228,7 +228,12 @@ export async function sendPush(
   sub: PushSubscriptionRecord,
   payload: string,
   keys: VapidKeys,
-  options: { ttlSeconds?: number; topic?: string } = {},
+  options: {
+    ttlSeconds?: number
+    topic?: string
+    /** Told of a push service refusing (any status but 404/410). */
+    onFailed?: (failure: PushFailure) => void
+  } = {},
 ): Promise<PushResult> {
   if (!isPushEndpoint(sub.endpoint)) return 'gone'
   const body = await encryptPayload(sub, payload)
@@ -246,5 +251,16 @@ export async function sendPush(
     body,
   })
   if (res.status === 404 || res.status === 410) return 'gone'
-  return res.ok ? 'sent' : 'failed'
+  if (res.ok) return 'sent'
+  // Never the endpoint itself: it's the device's capability URL.
+  const failure = { status: res.status, service: new URL(sub.endpoint).host }
+  console.warn('[push] not sent', failure)
+  options.onFailed?.(failure)
+  return 'failed'
+}
+
+/** A push service refusing a message: its status and host. */
+export interface PushFailure {
+  status: number
+  service: string
 }

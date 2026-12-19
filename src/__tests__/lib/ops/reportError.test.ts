@@ -86,4 +86,30 @@ describe.skipIf(!isBun)('reportError', () => {
     expect(logged()).toMatchObject({ scope: 'kalshi', count: 2 })
     expect(state.pushes).toBe(1)
   })
+
+  it('holds the push for a kind until it has been seen often enough', async () => {
+    for (let i = 0; i < 4; i++)
+      await reportError(
+        env,
+        'push',
+        new Error('Web Push 429'),
+        {},
+        {
+          notifyAfter: 5,
+        },
+      )
+    expect(state.pushes).toBe(0)
+    expect(logged().notified_at).toBeNull()
+    await reportError(
+      env,
+      'push',
+      new Error('Web Push 429'),
+      {},
+      {
+        notifyAfter: 5,
+      },
+    )
+    expect(state.pushes).toBe(1)
+    expect(logged()).toMatchObject({ count: 5 })
+  })
 })

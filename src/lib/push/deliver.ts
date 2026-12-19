@@ -14,11 +14,13 @@ import {
   isFollowingAlertable,
   isPredictionPlayAlertable,
 } from './alerts'
+import { pushService } from './failures'
 import { sendPush } from './webpush'
 import type { AlertLevels, AlertReason } from './alerts'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { TimelineItem } from '@/lib/model/timeline'
 import type { VapidKeys } from './webpush'
+import type { PushFailures } from './failures'
 import { chunk } from '@/lib/live/identity'
 import {
   alertSettings,
@@ -281,6 +283,8 @@ export async function deliverAlerts(
   keys: VapidKeys,
   items: ReadonlyArray<TimelineItem>,
   allow: (viewerId: string, final: boolean) => Promise<boolean>,
+  /** Gathers pushes a push service refused, for the caller to report. */
+  failures?: PushFailures,
 ): Promise<{ sent: number; pruned: number }> {
   let sent = 0
   const gone = new Set<string>()
@@ -321,6 +325,7 @@ export async function deliverAlerts(
       allowed.map((r) =>
         sendPush(r, JSON.stringify(alertMessage(item, r.reason)), keys, {
           topic: item.gameId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
+          onFailed: failures?.note,
         }),
       ),
     )
@@ -328,8 +333,10 @@ export async function deliverAlerts(
       if (res.status === 'fulfilled' && res.value === 'sent') sent++
       if (res.status === 'fulfilled' && res.value === 'gone')
         gone.add(allowed[i].endpoint)
-      if (res.status === 'rejected')
+      if (res.status === 'rejected') {
         console.error('Alert push failed', String(res.reason))
+        failures?.noteThrown(pushService(allowed[i].endpoint))
+      }
     })
   }
   // Dead subscriptions, and any saved before endpoints were checked that

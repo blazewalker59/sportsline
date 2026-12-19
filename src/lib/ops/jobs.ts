@@ -76,3 +76,15 @@ export function isStale(
   const since = Date.parse(run.lastOkAt ?? run.lastStartedAt ?? '')
   return Number.isNaN(since) || now - since > run.everyMs * 2
 }
+
+/**
+ * Is a job failing: its last run failed (so runJob reported it), rather
+ * than stalling without a word?
+ */
+export function isFailing(run: {
+  lastOkAt: string | null
+  lastErrorAt: string | null
+}): boolean {
+  if (!run.lastErrorAt) return false
+  return !run.lastOkAt || Date.parse(run.lastErrorAt) > Date.parse(run.lastOkAt)
+}

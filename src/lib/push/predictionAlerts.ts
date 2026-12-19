@@ -11,9 +11,11 @@
 
 import { and, desc, eq, gte, inArray, or } from 'drizzle-orm'
 import { alertLevels, vapidKeys } from './deliver'
+import { PushFailures, pushService } from './failures'
 import { sendPush } from './webpush'
 import type { AlertMessage } from './alerts'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import type { OpsEnv } from '@/lib/ops/errors'
 import { bookChance, predictionYesChance } from '@/lib/kalshi/pricing'
 import { dbFromD1 } from '@/lib/db'
 import { chunk } from '@/lib/live/identity'
@@ -56,10 +58,7 @@ interface Pending {
 }
 
 export async function sendPredictionAlerts(
-  env: Pick<
-    CloudflareEnv,
-    'DB' | 'VAPID_PUBLIC_KEY' | 'VAPID_PRIVATE_JWK' | 'VAPID_SUBJECT'
-  >,
+  env: OpsEnv,
   /** Only this Viewer's (their ViewerSync); every Viewer's when unset. */
   viewerId?: string,
 ): Promise<number> {
@@ -281,29 +280,52 @@ export async function sendPredictionAlerts(
         target: alertMarks.key,
         set: { at: now },
       })
-  const marks = [...silent, ...pending.flatMap((x) => x.mark ?? [])]
-  for (let i = 0; i < marks.length; i += 40)
-    await db
-      .insert(alertMarks)
-      .values(marks.slice(i, i + 40).map((key) => ({ key, at: now })))
-      .onConflictDoNothing()
+  await markAll(db, silent, now)
 
   let sent = 0
   const gone = new Set<string>()
+  const failures = new PushFailures()
+  /** One-time marks of Alerts a device took: only those are done. */
+  const delivered: Array<string> = []
   for (const x of pending) {
+    let took = false
     for (const d of devices.filter((dv) => dv.viewerId === x.viewerId)) {
       const result = await sendPush(d, JSON.stringify(x.message), keys, {
         topic: x.message.tag.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
-      }).catch(() => 'failed' as const)
-      if (result === 'sent') sent++
+        onFailed: failures.note,
+      }).catch(() => {
+        failures.noteThrown(pushService(d.endpoint))
+        return 'failed' as const
+      })
+      if (result === 'sent') {
+        sent++
+        took = true
+      }
       if (result === 'gone') gone.add(d.endpoint)
     }
+    // A result or Leg no device took is tried again next pass, not lost.
+    if (took) delivered.push(...(x.mark ?? []))
   }
+  await markAll(db, delivered, new Date().toISOString())
+  await failures.report(env, 'prediction-alerts', { viewerId })
   for (const part of chunk([...gone], CHUNK))
     await db
       .delete(pushSubscriptions)
       .where(inArray(pushSubscriptions.endpoint, part))
   return sent
+}
+
+/** Mark one-time Alerts as done (a key already marked stays as it was). */
+async function markAll(
+  db: Database,
+  keys: ReadonlyArray<string>,
+  at: string,
+): Promise<void> {
+  for (let i = 0; i < keys.length; i += 40)
+    await db
+      .insert(alertMarks)
+      .values(keys.slice(i, i + 40).map((key) => ({ key, at })))
+      .onConflictDoNothing()
 }
 
 /** The latest Scoring Play in these Games, if recent: what moved the odds. */

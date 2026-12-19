@@ -7,6 +7,7 @@ import type { ScheduledGame } from '@/lib/model/types'
 import {
   BACKFILL_SPACING_MS,
   needsTracking,
+  syncDay,
   syncLeague,
 } from '@/lib/live/schedule'
 import { games, teams } from '@/lib/db/schema'
@@ -19,6 +20,8 @@ const state = vi.hoisted(() => ({
   /** Statements in each batch syncLeague sends. */
   batches: [] as Array<number>,
   reported: [] as Array<{ scope: string; context: unknown }>,
+  /** The Source's schedule fails with this, when set. */
+  scheduleError: null as Error | null,
 }))
 
 vi.mock('@/lib/ops/errors', () => ({
@@ -44,6 +47,7 @@ vi.mock('@/lib/sources', () => ({
     source: 'espn',
     schedule: () => {
       state.reads++
+      if (state.scheduleError) return Promise.reject(state.scheduleError)
       return Promise.resolve(state.scheduled)
     },
   }),
@@ -349,5 +353,47 @@ describe.skipIf(!isBun)('syncLeague', () => {
       2 * BACKFILL_SPACING_MS,
       3 * BACKFILL_SPACING_MS,
     ])
+  })
+})
+
+describe.skipIf(!isBun)('syncDay failures', () => {
+  const env = { DB: {}, LIVE_GAME: {} } as unknown as CloudflareEnv
+  const at = (minutes: number) =>
+    new Date(Date.parse('2026-12-19T16:45:00Z') + minutes * 60_000)
+
+  beforeEach(async () => {
+    state.db = (await sqliteDb()).db
+    state.scheduled = []
+    state.scheduleError = null
+    state.reported = []
+    // A success clears any failing run left by an earlier test.
+    await syncDay(env, '2026-12-19', at(-1))
+  })
+
+  it("rides out ESPN's 403 bursts, reporting only one that lasts", async () => {
+    state.scheduleError = new Error(
+      'ESPN 403 for https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=20261219',
+    )
+    await syncDay(env, '2026-12-19', at(0))
+    await syncDay(env, '2026-12-19', at(9))
+    expect(state.reported).toEqual([])
+    await syncDay(env, '2026-12-19', at(15))
+    expect(state.reported.map((r) => r.scope)).toEqual(['schedule'])
+  })
+
+  it('starts the grace afresh once the Source answers again', async () => {
+    state.scheduleError = new Error('ESPN 403 for https://x/scoreboard')
+    await syncDay(env, '2026-12-19', at(0))
+    state.scheduleError = null
+    await syncDay(env, '2026-12-19', at(10))
+    state.scheduleError = new Error('ESPN 403 for https://x/scoreboard')
+    await syncDay(env, '2026-12-19', at(16))
+    expect(state.reported).toEqual([])
+  })
+
+  it('still reports anything else straight away', async () => {
+    state.scheduleError = new Error('ESPN 404 for https://x/scoreboard')
+    await syncDay(env, '2026-12-19', at(0))
+    expect(state.reported.map((r) => r.scope)).toEqual(['schedule'])
   })
 })

@@ -4,6 +4,7 @@ import { propTest } from '@anomaly/tear/pbt/vitest'
 import type { GameStatus, Pause } from '@/lib/model/types'
 import {
   isRateLimited,
+  isRefused,
   isTransient,
   nextPollDelay,
   retryAfterFailure,
@@ -132,6 +133,13 @@ describe('retryAfterFailure', () => {
     expect(retryAfterFailure(t, t)).toEqual({ delayMs: 60_000, report: false })
     expect(retryAfterFailure(t, t + 14 * 60_000).report).toBe(false)
     expect(retryAfterFailure(t, t + 15 * 60_000).report).toBe(true)
+  })
+})
+
+describe('isRefused', () => {
+  it("spots a Source's 403, not a 403 elsewhere in a URL", () => {
+    expect(isRefused(new Error('ESPN 403 for https://x/1'))).toBe(true)
+    expect(isRefused(new Error('ESPN 500 for https://x/403'))).toBe(false)
   })
 })
 

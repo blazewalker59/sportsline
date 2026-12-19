@@ -1,0 +1,104 @@
+{
+  "forwards": [
+    {
+      "id": 8485594,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8485594.png",
+      "firstName": {
+        "default": "Yegor"
+      },
+      "lastName": {
+        "default": "Borikov"
+      },
+      "sweaterNumber": 65,
+      "positionCode": "R"
+    },
+    {
+      "id": 8479619,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8479619.png",
+      "firstName": {
+        "default": "Michael"
+      },
+      "lastName": {
+        "default": "Carcone"
+      },
+      "sweaterNumber": 53,
+      "positionCode": "L"
+    },
+    {
+      "id": 8483431,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8483431.png",
+      "firstName": {
+        "default": "Logan"
+      },
+      "lastName": {
+        "default": "Cooley"
+      },
+      "sweaterNumber": 92,
+      "positionCode": "C"
+    }
+  ],
+  "defensemen": [
+    {
+      "id": 8480084,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8480084.png",
+      "firstName": {
+        "default": "Nick"
+      },
+      "lastName": {
+        "default": "DeSimone"
+      },
+      "sweaterNumber": 57,
+      "positionCode": "D"
+    },
+    {
+      "id": 8481708,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8481708.png",
+      "firstName": {
+        "default": "Zac"
+      },
+      "lastName": {
+        "default": "Jones"
+      },
+      "sweaterNumber": 15,
+      "positionCode": "D"
+    },
+    {
+      "id": 8483472,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8483472.png",
+      "firstName": {
+        "default": "Maveric"
+      },
+      "lastName": {
+        "default": "Lamoureux"
+      },
+      "sweaterNumber": 10,
+      "positionCode": "D"
+    }
+  ],
+  "goalies": [
+    {
+      "id": 8482657,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8482657.png",
+      "firstName": {
+        "default": "Sebastian"
+      },
+      "lastName": {
+        "default": "Cossa"
+      },
+      "sweaterNumber": 33,
+      "positionCode": "G"
+    },
+    {
+      "id": 8478872,
+      "headshot": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8478872.png",
+      "firstName": {
+        "default": "Karel"
+      },
+      "lastName": {
+        "default": "Vejmelka"
+      },
+      "sweaterNumber": 70,
+      "positionCode": "G"
+    }
+  ]
+}

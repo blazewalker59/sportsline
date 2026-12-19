@@ -50,6 +50,7 @@ import { teamColors } from '@/lib/brand/teamColors'
 import { dbFromD1 } from '@/lib/db'
 import { isAlertCandidate } from '@/lib/push/alerts'
 import { deliverAlerts, vapidKeys } from '@/lib/push/deliver'
+import { PushFailures } from '@/lib/push/failures'
 import { reportError } from '@/lib/ops/errors'
 import { canonicalStart } from '@/lib/time/instant'
 
@@ -92,6 +93,8 @@ export const REFRESH_EVERY_MS = 5 * 60_000
 const WATCHERS_KEY = 'activityWatchers'
 /** Consecutive polls the Source answered with its fallback. */
 const FALLBACKS_KEY = 'fallbacks'
+/** Set once this Game's lossy fallback has pushed the admins. */
+const LOSSY_PUSHED_KEY = 'lossyPushed'
 /**
  * A fallback is only warned about until it lasts this many polls in a
  * row (minutes, live): then it's reported, and again each as many more.
@@ -201,6 +204,13 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
   private async poll(): Promise<void> {
     const game = await this.ctx.storage.get<TrackRequest>(GAME_KEY)
     if (!game) return
+    // Polled to its end already: a second alarm run, queued by a track()
+    // during an earlier poll (getAlarm() is null while one runs), or a
+    // retry alarm set before the end, must not poll it again (#103).
+    if (await this.ctx.storage.get<boolean>(ENDED_KEY)) {
+      await this.ctx.storage.deleteAlarm()
+      return
+    }
     let delay: number | null
     try {
       const snapshot = await sourceFor(game.league).snapshot(game.sourceGameId)
@@ -218,6 +228,9 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
         ) ?? (await this.boxRetryDelay(snapshot))
       if (delay === null && snapshot.status === 'final') {
         await this.ctx.storage.put(ENDED_KEY, true)
+        // Any alarm set meanwhile (a retry, a track() during this poll)
+        // would only poll the ended Game again.
+        await this.ctx.storage.deleteAlarm()
       }
     } catch (error) {
       const errors = ((await this.ctx.storage.get<number>(ERRORS_KEY)) ?? 0) + 1
@@ -265,7 +278,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
 
   /**
    * Count polls in a row on the Source's fallback; log one that lasts, and
-   * push the admins only when it's losing who was Involved.
+   * push the admins only when it's losing who was Involved, once a Game.
    */
   private async noteFallback(
     game: TrackRequest,
@@ -282,6 +295,11 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
     if (fallbacks % FALLBACK_REPORT_EVERY === 0) {
       const share = involvedShare(items)
       const lossy = share !== null && share < FALLBACK_LOSSY_BELOW
+      // Pushed once a Game; later reports are only recorded.
+      const pushed = Boolean(
+        await this.ctx.storage.get<boolean>(LOSSY_PUSHED_KEY),
+      )
+      if (lossy && !pushed) await this.ctx.storage.put(LOSSY_PUSHED_KEY, true)
       await reportError(
         this.env,
         lossy ? 'source-fallback-lossy' : 'source-fallback',
@@ -291,7 +309,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
           fallbacks,
           involvedShare: share === null ? null : Math.round(share * 100) / 100,
         },
-        { notify: lossy },
+        { notify: lossy && !pushed },
       )
     }
   }
@@ -802,9 +820,11 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
       log[viewerId] = [...recent, now]
       return Promise.resolve(true)
     }
-    const result = await deliverAlerts(db, keys, items, allow)
+    const failures = new PushFailures()
+    const result = await deliverAlerts(db, keys, items, allow, failures)
     await this.ctx.storage.put(ALERT_LOG_KEY, log)
     if (result.sent > 0 || result.pruned > 0) console.log('Alerts sent', result)
+    await failures.report(this.env, 'alerts', { gameId: items[0]?.gameId })
   }
 }
 
