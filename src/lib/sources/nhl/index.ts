@@ -1,8 +1,9 @@
 /** NHL Source adapter: NHL.com (api-web.nhle.com) plus its stats API. */
 
-import { LIVE_POLL, getJson as jsonFrom } from '../pool'
+import { LIVE_POLL, getJson as jsonFrom, mapPool } from '../pool'
 import { seasonYear } from '../common'
 import {
+  currentClubs,
   parseClubSchedule,
   parseGame,
   parsePlayerLanding,
@@ -10,8 +11,8 @@ import {
   parseSchedule,
 } from './parse'
 import type {
-  NhlBios,
   NhlBoxscore,
+  NhlClubRoster,
   NhlClubSchedule,
   NhlPlayByPlay,
   NhlPlayerLanding,
@@ -23,6 +24,10 @@ import type { SourceAdapter } from '@/lib/model/types'
 
 const WEB = 'https://api-web.nhle.com/v1'
 const STATS = 'https://api.nhle.com/stats/rest/en'
+/** Club rosters in flight at once: 32 clubs, gently. */
+const NHL_ROSTER_CONCURRENCY = 3
+/** More clubs than this share failing fails the sync (the rest keep theirs). */
+const MAX_FAILED_SHARE = 0.25
 /**
  * Each poll is two calls (Plays and box score), and NHL.com answers 429 to
  * Workers polling a full slate every 5s; 10s halves that and stays within
@@ -64,21 +69,39 @@ export const nhlAdapter: SourceAdapter = {
     return fallback ? { ...game, fallback, boxPartial: true } : game
   },
   async roster() {
-    // Season bios list every player with their current team in a few calls;
-    // the per-team roster endpoint is rate-limited from Workers.
-    const seasons = nhlSeasons(new Date())
-    const [teams, standings, ...bios] = await Promise.all([
+    // Each club's current roster (the stats API's season bios refuse every
+    // query since December 2026). A few at a time, since NHL.com answers
+    // bursts from Workers with 429 (getJson retries those). A club that
+    // still fails keeps its Players' rows as they are; only when many fail
+    // is the sync a failure.
+    const [teams, standings] = await Promise.all([
       getJson<NhlStatsTeams>(`${STATS}/team`),
       getJson<NhlStandings>(`${WEB}/standings/now`),
-      ...seasons.flatMap((season) =>
-        (['skater', 'goalie'] as const).map((kind) =>
-          getJson<NhlBios>(
-            `${STATS}/${kind}/bios?limit=-1&cayenneExp=seasonId=${season}`,
-          ),
-        ),
-      ),
     ])
-    return parseRoster(teams, standings, bios, seasons[0])
+    const clubs = currentClubs(teams, standings)
+    const failed: Array<string> = []
+    const rosters = new Map<string, NhlClubRoster>()
+    await mapPool(clubs, NHL_ROSTER_CONCURRENCY, async ({ triCode }) => {
+      try {
+        rosters.set(
+          triCode,
+          await getJson<NhlClubRoster>(
+            `${WEB}/roster/${encodeURIComponent(triCode)}/current`,
+          ),
+        )
+      } catch (error) {
+        failed.push(triCode)
+        console.warn('[roster] NHL club roster unavailable', {
+          club: triCode,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    })
+    if (clubs.length === 0 || failed.length > clubs.length * MAX_FAILED_SHARE)
+      throw new Error(
+        `NHL club rosters unavailable for ${failed.length} of ${clubs.length} clubs`,
+      )
+    return parseRoster(teams, standings, rosters)
   },
   async teamSchedule(team) {
     return parseClubSchedule(

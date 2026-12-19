@@ -10,8 +10,8 @@
 
 import { gameMilestones, scoreLine } from '../common'
 import type {
-  NhlBios,
   NhlBoxscore,
+  NhlClubRoster,
   NhlClubSchedule,
   NhlPlay,
   NhlPlayByPlay,
@@ -652,64 +652,73 @@ export function parseClubSchedule(
 }
 
 /**
- * Teams from the stats API and standings; Players from season bios (this
- * season's and last, so a player yet to appear this season is still
- * listed). A player without a current team is left out.
+ * The current clubs, from the stats API and standings: the stats API keeps
+ * retired franchises and can list a code twice (Utah's 2024 club and the
+ * Mammoth); the current one has the highest id.
  */
-export function parseRoster(
+export function currentClubs(
   teams: NhlStatsTeams,
   standings: NhlStandings,
-  bios: ReadonlyArray<NhlBios>,
-  /** The current season ("20262027"), for headshot paths. */
-  season?: string,
-): SourceRoster {
+): Array<{ id: number; fullName?: string; triCode: string }> {
   const current = new Set(
     (standings.standings ?? []).flatMap((s) =>
       s.teamAbbrev?.default ? [s.teamAbbrev.default] : [],
     ),
   )
-  // The stats API keeps retired franchises and can list a code twice (Utah's
-  // 2024 club and the Mammoth); the current one has the highest id.
   const byCode = new Map<
     string,
-    { id: number; fullName?: string; triCode?: string }
+    { id: number; fullName?: string; triCode: string }
   >()
   for (const t of teams.data ?? []) {
     if (!t.triCode || !current.has(t.triCode)) continue
     const seen = byCode.get(t.triCode)
-    if (!seen || t.id > seen.id) byCode.set(t.triCode, t)
+    if (!seen || t.id > seen.id)
+      byCode.set(t.triCode, { ...t, triCode: t.triCode })
   }
-  const list = [...byCode.values()]
-  const idByAbbrev = new Map(list.map((t) => [t.triCode!, String(t.id)]))
+  return [...byCode.values()]
+}
+
+/**
+ * Teams from the stats API and standings; Players from each club's current
+ * roster (`rosters`, by tri-code). A club whose roster couldn't be read is
+ * simply absent from `rosters`: its Players keep the rows they have.
+ */
+export function parseRoster(
+  teams: NhlStatsTeams,
+  standings: NhlStandings,
+  rosters: ReadonlyMap<string, NhlClubRoster>,
+): SourceRoster {
+  const list = currentClubs(teams, standings)
+  const players = new Map<string, SourceRoster['players'][number]>()
+  for (const t of list) {
+    const club = rosters.get(t.triCode)
+    if (!club) continue
+    for (const [group, isGoalie] of [
+      [club.forwards, false],
+      [club.defensemen, false],
+      [club.goalies, true],
+    ] as const)
+      for (const p of group ?? []) {
+        const name = [p.firstName?.default, p.lastName?.default]
+          .filter(Boolean)
+          .join(' ')
+        players.set(String(p.id), {
+          sourceId: String(p.id),
+          name: name || `#${p.id}`,
+          teamSourceId: String(t.id),
+          position: p.positionCode ?? (isGoalie ? 'G' : null),
+          headshotUrl: p.headshot ?? null,
+        })
+      }
+  }
   return {
     teams: list.map((t) => ({
       sourceId: String(t.id),
-      name: t.fullName ?? t.triCode!,
-      abbreviation: t.triCode!,
-      logoUrl: nhlLogo(t.triCode!),
+      name: t.fullName ?? t.triCode,
+      abbreviation: t.triCode,
+      logoUrl: nhlLogo(t.triCode),
     })),
-    players: [
-      ...new Map(
-        bios
-          .flatMap((b) => b.data ?? [])
-          .flatMap((p) => {
-            const teamSourceId = p.currentTeamAbbrev
-              ? idByAbbrev.get(p.currentTeamAbbrev)
-              : undefined
-            if (!teamSourceId) return []
-            const player = {
-              sourceId: String(p.playerId),
-              name: p.skaterFullName ?? p.goalieFullName ?? `#${p.playerId}`,
-              teamSourceId,
-              position: p.positionCode ?? (p.goalieFullName ? 'G' : null),
-              headshotUrl: season
-                ? `https://assets.nhle.com/mugs/nhl/${season}/${p.currentTeamAbbrev}/${p.playerId}.png`
-                : null,
-            }
-            return [[player.sourceId, player] as const]
-          }),
-      ).values(),
-    ],
+    players: [...players.values()],
   }
 }
 

@@ -162,18 +162,25 @@ export interface NhlStandings {
   standings?: Array<{ teamAbbrev?: Localized }>
 }
 
+/** One player on a club's roster (`/v1/roster/{team}/current`). */
+export interface NhlRosterPlayer {
+  id: number
+  headshot?: string
+  firstName?: Localized
+  lastName?: Localized
+  positionCode?: string
+}
+
 /**
- * The stats API's player bios for a season (`/stats/rest/en/skater/bios`,
- * `/goalie/bios`): every player who appeared, with their current team.
+ * A club's current roster (`/v1/roster/{team}/current`, which redirects to
+ * the season's): its forwards, defensemen and goalies. The stats API's
+ * season bios, which listed every player at once, began refusing every
+ * query in December 2026 ("Unsupported request (SEASON)").
  */
-export interface NhlBios {
-  data?: Array<{
-    playerId: number
-    skaterFullName?: string
-    goalieFullName?: string
-    positionCode?: string
-    currentTeamAbbrev?: string | null
-  }>
+export interface NhlClubRoster {
+  forwards?: Array<NhlRosterPlayer>
+  defensemen?: Array<NhlRosterPlayer>
+  goalies?: Array<NhlRosterPlayer>
 }
 
 /** A player's page (`/player/{id}/landing`): season and last five games. */
