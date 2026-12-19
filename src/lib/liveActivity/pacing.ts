@@ -82,3 +82,34 @@ export const MAX_DROP_RESTARTS = 2
 export const DROPPED_WAIT_MS = 15 * MINUTE
 /** An end Hark couldn't deliver is tried this many times in all. */
 export const END_ATTEMPTS = 4
+
+/**
+ * A start no iPhone took (`accepted: 0`): Hark had no device with a
+ * push-to-start token just then, and ends the device-less activity at
+ * once. That clears up on its own (on 2026-12-19 it did within the hour),
+ * and a start no device takes alerts nobody, so the next start waits only
+ * a little: 1, 2, 4, then every 5 minutes. A working device is never kept
+ * waiting long, and the loop costs at most 12 requests an hour, not 60.
+ */
+export function noDeviceBackoff(starts: number): number {
+  return Math.min(5 * MINUTE, MINUTE * 2 ** Math.max(0, starts - 1))
+}
+/** Starts no iPhone took in a row before the admins hear of it. */
+export const NO_DEVICE_REPORT_AFTER = 5
+
+/**
+ * A card that ended (409 terminal) before any update reached it, within
+ * this long of its start, ended quickly: its start may have alerted the
+ * phone for nothing.
+ */
+export const QUICK_END_MS = 5 * MINUTE
+/**
+ * Each start alerts the phone, so after cards that ended quickly the next
+ * waits longer: the start gap once, then 5, 10, 20, at most 30 minutes.
+ */
+export function quickEndBackoff(quickEnds: number): number {
+  if (quickEnds <= 1) return MIN_START_GAP_MS
+  return Math.min(30 * MINUTE, 5 * MINUTE * 2 ** (quickEnds - 2))
+}
+/** Quick ends in a row before the admins hear of it. */
+export const QUICK_END_REPORT_AFTER = 3

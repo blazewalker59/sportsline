@@ -17,8 +17,11 @@ import {
   IDLE_END_MS,
   MAX_DROP_RESTARTS,
   MIN_START_GAP_MS,
+  QUICK_END_MS,
   RENEW_BEFORE_EXPIRY_MS,
   failureBackoff,
+  noDeviceBackoff,
+  quickEndBackoff,
   sendAfter,
   undeliveredBackoff,
   windowRoom,
@@ -63,6 +66,10 @@ export interface ActivityState {
     expiresAt: number
     /** Showing the settings screen's test card. */
     test: boolean
+    /** A device took its start (false: `accepted: 0`; unset: unknown). */
+    accepted?: boolean
+    /** An update has reached a device since it started. */
+    proven?: boolean
   } | null
   focus: { key: FocusKey; since: number; rank: number } | null
   /** What the card says now (null: unknown, send it all). */
@@ -91,6 +98,12 @@ export interface ActivityState {
   drops: number
   /** The next start replaces (our own dropped card holds the key). */
   replaceNext: boolean
+  /** Starts in a row no iPhone took (`accepted: 0`). */
+  noDevice: number
+  /** Cards in a row that ended before an update reached them. */
+  quickEnds: number
+  /** No start (but a deliberate one) before this (ms). */
+  startNotBefore: number
   /** Nothing to show since (ms). */
   idleSince: number | null
   /** Things already ended (a Final), by key, with when. */
@@ -118,6 +131,9 @@ export const INITIAL_STATE: ActivityState = {
   undeliveredSince: null,
   drops: 0,
   replaceNext: false,
+  noDevice: 0,
+  quickEnds: 0,
+  startNotBefore: 0,
   idleSince: null,
   ended: {},
   status: 'Idle',
@@ -203,6 +219,8 @@ function failed(
         startedAt: now - FIRST_UPDATE_DELAY_MS,
         expiresAt: now + EXPIRES_IN_SECONDS * 1000,
         test: false,
+        accepted: true,
+        proven: true,
       }
       s.sent = null
       s.sentMajor = null
@@ -220,15 +238,28 @@ function failed(
     (op === 'update' || op === 'end') &&
     (r.status === 409 || r.status === 404)
   ) {
-    // Ended or expired on Hark's side: forget it; a fresh start follows.
-    ctx.log.push({ event: 'terminal', op })
-    s.activity = null
-    s.sent = null
-    s.sentMajor = null
-    s.sentMinor = null
-    s.failures = 0
-    s.status = op === 'end' ? 'Ended' : 'The activity had ended'
-    return Math.max(now, s.lastStartAt + MIN_START_GAP_MS)
+    if (r.status === 409 && /sequence/i.test(r.error)) {
+      // Not ended: Hark's state moved on (we send no ifSequence, so this
+      // shouldn't happen). Repaint the whole card after a short wait.
+      ctx.log.push({ event: 'sequence-conflict', op })
+      s.sent = null
+      s.sentMajor = null
+      s.sentMinor = null
+      s.failures += 1
+      s.backoffUntil = now + failureBackoff(s.failures)
+      s.status = 'Repainting the card after Hark’s conflict'
+      return s.backoffUntil
+    }
+    if (r.status === 409 && /idempotency/i.test(r.error)) {
+      // Our key named another body: move to a fresh key and try again.
+      ctx.log.push({ event: 'idempotency-conflict', op })
+      s.ops += 1
+      s.failures += 1
+      s.backoffUntil = now + failureBackoff(s.failures)
+      s.status = 'Retrying after Hark’s conflict'
+      return s.backoffUntil
+    }
+    return terminal(s, op, ctx)
   }
   if (r.status >= 400 && r.status < 500) {
     s.backoffUntil = now + REFUSED_RETRY_MS
@@ -240,6 +271,57 @@ function failed(
   s.backoffUntil = now + failureBackoff(s.failures)
   s.status = 'Hark unreachable; retrying'
   return s.backoffUntil
+}
+
+/**
+ * Ended or expired on Hark's side (409 terminal, or 404): forget it; a
+ * fresh start follows. How soon depends on how the card ended, since every
+ * start alerts the phone. One no iPhone ever took (Hark ends those at once)
+ * waits noDeviceBackoff. One that ended before an update reached it, soon
+ * after its start, counts as a quick end and waits quickEndBackoff. Any
+ * other (it lived; the owner swiped it away, it expired) waits the start
+ * gap, as before. `failures` is left alone: this isn't a success.
+ */
+function terminal(s: ActivityState, op: 'update' | 'end', ctx: Ctx): number {
+  const { now } = ctx
+  const card = s.activity
+  ctx.log.push({ event: 'terminal', op })
+  s.activity = null
+  s.sent = null
+  s.sentMajor = null
+  s.sentMinor = null
+  if (op === 'end') {
+    s.status = 'Ended'
+    return Math.max(now, s.lastStartAt + MIN_START_GAP_MS)
+  }
+  let wait = MIN_START_GAP_MS
+  if (card?.accepted === false) {
+    wait = noDeviceBackoff(s.noDevice)
+    s.status = `No iPhone took the Live Activity; starting again in ${minutes(wait)}`
+    ctx.log.push({ event: 'no-device', starts: s.noDevice })
+  } else if (
+    card &&
+    card.proven !== true &&
+    now - card.startedAt < QUICK_END_MS
+  ) {
+    s.quickEnds += 1
+    wait = quickEndBackoff(s.quickEnds)
+    s.status =
+      s.quickEnds > 1
+        ? `The card keeps ending right after it starts; starting again in ${minutes(wait)}`
+        : 'The activity had ended'
+    ctx.log.push({ event: 'quick-end', quickEnds: s.quickEnds })
+  } else {
+    s.quickEnds = 0
+    s.status = 'The activity had ended'
+  }
+  s.startNotBefore = Math.max(now, s.lastStartAt + wait)
+  return s.startNotBefore
+}
+
+const minutes = (ms: number) => {
+  const m = Math.round(ms / MINUTE)
+  return m === 1 ? '1 minute' : `${m} minutes`
 }
 
 /** A pending (202) answer: an identical request is in flight. Retry it. */
@@ -279,6 +361,14 @@ async function start(
       ? Date.parse(r.expiresAt)
       : now + EXPIRES_IN_SECONDS * 1000,
     test: opts.test,
+    accepted: r.accepted !== 0,
+    proven: false,
+  }
+  // No device took it: counted, so the restart that follows backs off.
+  if (r.accepted === 0) s.noDevice += 1
+  else {
+    s.noDevice = 0
+    s.startNotBefore = 0
   }
   s.ops += 1
   s.failures = 0
@@ -351,11 +441,16 @@ async function end(
   return null
 }
 
-/** An update or end reached a device: any undelivered run is over. */
+/**
+ * An update or end reached a device: any undelivered run is over, and the
+ * card is proven live (its later end is no quick end).
+ */
 function delivered(s: ActivityState): void {
   s.undelivered = 0
   s.undeliveredSince = null
   s.drops = 0
+  s.quickEnds = 0
+  if (s.activity) s.activity.proven = true
 }
 
 /** Forget an ended card (its focus isn't shown again). */
@@ -525,6 +620,8 @@ export async function step(
     const startAt = Math.max(
       s.lastStartAt + MIN_START_GAP_MS,
       s.deliberate ? 0 : s.lastEndAt + AFTER_END_HOLD_MS,
+      // A no-device or quick-end backoff; the owner asking overrides it.
+      s.deliberate ? 0 : s.startNotBefore,
     )
     if (now < startAt) return done(startAt)
     const wait = await start(s, card, c, { test: false, replace: s.deliberate })

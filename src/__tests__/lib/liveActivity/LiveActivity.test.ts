@@ -249,6 +249,81 @@ describe.skipIf(!isBun)('LiveActivity', () => {
     })
   })
 
+  it('rides out starts no iPhone takes without a start every minute (2026-12-19)', async () => {
+    // Production that afternoon: every start answered accepted 0, and the
+    // device-less card was terminal by its first update, so the engine
+    // started again each minute, silently, for as long as the Game ran.
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      hark.push({
+        url,
+        method: init.method!,
+        body: JSON.parse(String(init.body)),
+      })
+      const start = init.method === 'POST' && url.endsWith('/live-activities')
+      return Promise.resolve(
+        start
+          ? new Response(
+              JSON.stringify({
+                ok: true,
+                activityId: `act_${hark.length}`,
+                accepted: 0,
+              }),
+              { status: 201 },
+            )
+          : new Response(
+              JSON.stringify({
+                ok: false,
+                error: 'Live Activity is already terminal',
+              }),
+              { status: 409 },
+            ),
+      )
+    })
+    const a = activity()
+    await a.ensure('owner')
+    // Half an hour of a live Game: a scoring signal every 10 seconds, and
+    // the object's own alarm whenever it's due.
+    for (let t = 0; t <= 30 * 60_000; t += 10_000) {
+      vi.setSystemTime(NOW + t)
+      const due = await ctx.storage.getAlarm()
+      if (due !== null && due <= NOW + t) await a.alarm()
+      await a.onGame({
+        gameId: 'g1',
+        status: 'live',
+        score: { away: 7 + t / 10_000, home: 3 },
+        segmentLabel: 'Q2 8:00',
+        play: null,
+      })
+    }
+    const starts = hark.filter(
+      (c) => c.method === 'POST' && c.url.endsWith('/live-activities'),
+    )
+    // Backing off 1, 2, 4, then every 5 minutes: 9 starts, not 30.
+    expect(starts.length).toBeLessThanOrEqual(9)
+    expect(starts.length).toBeGreaterThanOrEqual(6)
+    // Reported once, when the run crossed its threshold.
+    expect(state.reported.filter((m) => /no iPhone took/.test(m))).toHaveLength(
+      1,
+    )
+    expect((await a.status()).message).toMatch(/No iPhone took/)
+  })
+
+  it('starts at once when the owner changes a setting, despite a no-device backoff', async () => {
+    const a = activity()
+    await a.ensure('owner')
+    await ctx.storage.put('state', {
+      ...((await ctx.storage.get('state')) as object | undefined),
+      noDevice: 4,
+      startNotBefore: NOW + 5 * 60_000,
+      lastStartAt: NOW - 2 * 60_000,
+    })
+    await a.configure('owner')
+    await a.alarm()
+    expect(hark.filter((c) => c.url.endsWith('/live-activities'))).toHaveLength(
+      1,
+    )
+  })
+
   it('keeps a pinned Matchup up between its Starters’ Games', async () => {
     // KC's Game is over; BUF's is still to come. Nothing is live.
     sqlite.run("UPDATE games SET status='final', away_score=27, home_score=24")

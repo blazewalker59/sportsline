@@ -24,6 +24,7 @@ import { harkClient, redact } from './hark'
 import { readFacts, readRecentPlays } from './inputs'
 import { harkWebhookFor, readSettings } from './settings'
 import { PLAY_FRESH_MS } from './format'
+import { NO_DEVICE_REPORT_AFTER, QUICK_END_REPORT_AFTER } from './pacing'
 import type { Facts, GameSignal } from './candidates'
 import type { ActivityState, LogEvent } from './engine'
 import type { HarkClient } from './hark'
@@ -309,6 +310,33 @@ export class LiveActivity extends DurableObject<CloudflareEnv> {
         new Error(redact(after.lastError.message)),
         { viewerId, drops: after.drops },
         { notify: after.drops > 2 },
+      )
+    // Starts no iPhone takes, or cards ending right after their start, are
+    // retried with backoff (engine.ts, terminal); reported once a run, as
+    // they cross their threshold.
+    if (
+      before.noDevice < NO_DEVICE_REPORT_AFTER &&
+      after.noDevice >= NO_DEVICE_REPORT_AFTER
+    )
+      await reportError(
+        this.env,
+        'live-activity',
+        new Error(
+          `start: no iPhone took the last ${after.noDevice} starts (accepted 0); retrying every few minutes`,
+        ),
+        { viewerId, noDevice: after.noDevice },
+      )
+    if (
+      before.quickEnds < QUICK_END_REPORT_AFTER &&
+      after.quickEnds >= QUICK_END_REPORT_AFTER
+    )
+      await reportError(
+        this.env,
+        'live-activity',
+        new Error(
+          `update: the last ${after.quickEnds} cards ended (409) before an update reached them; backing off between starts`,
+        ),
+        { viewerId, quickEnds: after.quickEnds },
       )
     if ((crossed || webhookGone) && after.lastError)
       await reportError(

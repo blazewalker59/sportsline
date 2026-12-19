@@ -21,6 +21,8 @@ import {
   MAX_PER_MINUTE,
   MINOR_GAP_MS,
   MIN_START_GAP_MS,
+  noDeviceBackoff,
+  quickEndBackoff,
 } from '@/lib/liveActivity/pacing'
 import {
   BLOCKED_RETRY_MS,
@@ -686,5 +688,158 @@ describe('updates no iPhone took (accepted: 0)', () => {
     expect(b.state.activity).toBeNull()
     expect(b.state.lastError).toBeNull()
     expect(b.state.status).toMatch(/^Ended/)
+  })
+})
+
+describe('cards that end before they’re seen (409 terminal)', () => {
+  const terminal = fail(409, { error: 'Live Activity is already terminal' })
+  const noDevice: HarkResult = { ...OK, accepted: 0 }
+  const score = (n: number, now: number) =>
+    game({ score: { away: n, home: 3 } }, 60, now)
+
+  /**
+   * Start, then the first update (after the hold) finds the card terminal.
+   * Returns the state after the terminal, and when the next start may go.
+   */
+  async function cycle(
+    state: ActivityState,
+    now: number,
+    startAnswer: HarkResult,
+    n: number,
+  ) {
+    const hark = fakeHark([startAnswer, terminal])
+    const started = await run(hark, state, now, [score(n, now)])
+    expect(hark.calls.map((c) => c.op)).toEqual(['start'])
+    const at = now + FIRST_UPDATE_DELAY_MS
+    const ended = await run(hark, started.state, at, [score(n + 1, at)])
+    expect(hark.calls.map((c) => c.op)).toEqual(['start', 'update'])
+    return { state: ended.state, at, nextStart: ended.wakeAt! }
+  }
+
+  it('backs off between starts no iPhone takes, and never waits long', async () => {
+    let state = INITIAL_STATE
+    let now = T0
+    const gaps: Array<number> = []
+    for (let i = 1; i <= 5; i++) {
+      const c = await cycle(state, now, noDevice, i * 10)
+      expect(c.state.noDevice).toBe(i)
+      expect(c.state.activity).toBeNull()
+      // Nothing starts before the backoff, even on a fresh signal.
+      const early = fakeHark()
+      await run(early, c.state, c.nextStart - 1, [score(99, c.nextStart - 1)])
+      expect(early.calls).toEqual([])
+      gaps.push(c.nextStart - now)
+      state = c.state
+      now = c.nextStart
+    }
+    expect(gaps).toEqual([1, 2, 4, 5, 5].map((m) => m * 60_000))
+    expect(noDeviceBackoff(50)).toBe(5 * 60_000)
+    expect(state.status).toMatch(/No iPhone took/)
+
+    // A device takes the next start: the run is over at once.
+    const hark = fakeHark()
+    const back = await run(hark, state, now, [score(70, now)])
+    expect(hark.calls.map((c) => c.op)).toEqual(['start'])
+    expect(back.state.noDevice).toBe(0)
+    expect(back.state.startNotBefore).toBe(0)
+  })
+
+  it('spaces out cards that keep ending right after a start the phone took', async () => {
+    // Each of these starts alerted the phone: at most a few, not one a minute.
+    let state = INITIAL_STATE
+    let now = T0
+    const gaps: Array<number> = []
+    for (let i = 1; i <= 4; i++) {
+      const c = await cycle(state, now, OK, i * 10)
+      expect(c.state.quickEnds).toBe(i)
+      gaps.push(c.nextStart - now)
+      state = c.state
+      now = c.nextStart
+    }
+    expect(gaps).toEqual([1, 5, 10, 20].map((m) => m * 60_000))
+    expect(quickEndBackoff(9)).toBe(30 * 60_000)
+    expect(state.status).toMatch(/keeps ending/)
+  })
+
+  it('restarts after the gap, as before, once a card had lived', async () => {
+    const state = await showing(game())
+    const scored = game({ score: { away: 14, home: 3 } })
+    const hark = fakeHark([OK, terminal])
+    const live = await run(
+      hark,
+      { ...state, quickEnds: 2 },
+      T0 + MAJOR_GAP_MS,
+      [scored],
+    )
+    // An update reached the phone: the card is proven, the run forgotten.
+    expect(live.state.activity?.proven).toBe(true)
+    expect(live.state.quickEnds).toBe(0)
+    const later = T0 + 10 * 60_000
+    const ended = await run(hark, live.state, later, [
+      game({ score: { away: 21, home: 3 } }, 60, later),
+    ])
+    expect(ended.state.activity).toBeNull()
+    expect(ended.state.quickEnds).toBe(0)
+    expect(ended.wakeAt).toBe(later)
+  })
+
+  it('leaves failures as they were: a terminal card is no success', async () => {
+    const state = await showing(game())
+    const hark = fakeHark([terminal])
+    const r = await run(hark, { ...state, failures: 2 }, T0 + MAJOR_GAP_MS, [
+      game({ score: { away: 14, home: 3 } }),
+    ])
+    expect(r.state.failures).toBe(2)
+  })
+
+  it('repaints, rather than restarts, on a sequence conflict', async () => {
+    const state = await showing(game())
+    const hark = fakeHark([fail(409, { error: 'Sequence conflict' })])
+    const scored = game({ score: { away: 14, home: 3 } })
+    const r = await run(hark, state, T0 + MAJOR_GAP_MS, [scored])
+    expect(r.state.activity?.id).toBe('act_1')
+    expect(r.state.sent).toBeNull()
+    const again = await run(hark, r.state, r.wakeAt!, [scored])
+    expect(hark.calls.map((c) => c.op)).toEqual(['update', 'update'])
+    // The whole card, onto the same activity.
+    expect(hark.calls[1]).toMatchObject({
+      id: 'act_1',
+      body: { title: 'KC @ DEN', status: 'KC 14 – 3 DEN · Q2 8:00' },
+    })
+    expect(again.state.failures).toBe(0)
+  })
+
+  it('moves to a fresh key, rather than restarts, on an idempotency conflict', async () => {
+    const state = await showing(game())
+    const hark = fakeHark([
+      fail(409, { error: 'Idempotency key reused with a new payload' }),
+    ])
+    const scored = game({ score: { away: 14, home: 3 } })
+    const r = await run(hark, state, T0 + MAJOR_GAP_MS, [scored])
+    expect(r.state.activity?.id).toBe('act_1')
+    await run(hark, r.state, r.wakeAt!, [scored])
+    expect(hark.calls.map((c) => c.op)).toEqual(['update', 'update'])
+    expect(hark.calls[1].key).not.toBe(hark.calls[0].key)
+  })
+
+  it('lets the owner’s own start through a backoff', async () => {
+    const c = await cycle(INITIAL_STATE, T0, noDevice, 10)
+    const backedOff = { ...c.state, startNotBefore: T0 + 10 * 60_000 }
+    const now = T0 + 2 * MIN_START_GAP_MS
+    // On its own the engine waits…
+    const idle = fakeHark()
+    await run(idle, backedOff, now, [score(20, now)])
+    expect(idle.calls).toEqual([])
+    // …but a settings change (deliberate) starts at once.
+    const hark = fakeHark()
+    await run(hark, { ...backedOff, deliberate: true }, now, [score(20, now)])
+    expect(hark.calls.map((call) => call.op)).toEqual(['start'])
+    // So does the settings screen's test.
+    const t = await sendTest(backedOff, 'hero', {
+      viewerId: 'u1',
+      client: fakeHark().client,
+      now,
+    })
+    expect(t.sent).toBe(true)
   })
 })

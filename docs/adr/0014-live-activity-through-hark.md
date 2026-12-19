@@ -30,7 +30,13 @@ The focus has hysteresis. A switch needs a rank 15 higher and 5 minutes held, un
 **Hark's answers:**
 - On a start, a 409 naming our own activity (we lost track of it) is adopted and repainted.
 - A 409 without one is another integration's card. `auto` never displaces it and looks again in 5 minutes. Only a deliberate start replaces: a settings change, the test, or the eight-hour renewal.
-- On an update or end, a 409 or 404 means the card is terminal, so it's forgotten and a fresh start follows after the start gap.
+- On an update or end, a 409 or 404 means the card is terminal, so it's forgotten and a fresh start follows. How soon depends on how it ended, since every start alerts the phone:
+  - A card no iPhone took (its start answered `accepted: 0`; Hark ends a device-less activity at once) waits 1, 2, 4, then every 5 minutes. No device means no alert, and Hark's device token comes back on its own, so the wait stays short. On 2026-12-19 this case restarted every minute, silently, for a whole game.
+  - A card the phone took that ended before any update reached it, within 5 minutes of its start, is a quick end: the start gap once, then 5, 10, 20, at most 30 minutes.
+  - A card that lived (an update reached it) restarts after the start gap, as it always did.
+  - A settings change or the test starts at once, whatever the wait.
+  - Five starts no iPhone took in a row, or three quick ends, go through `reportError` once.
+- A 409 naming a sequence conflict isn't terminal: the whole card is repainted onto the same activity. One naming the Idempotency-Key moves to a fresh key and tries again.
 - A 429 waits `retryAfterSeconds`. A 5xx, network failure or 202 backs off from 15 seconds, doubling to 10 minutes. Another 4xx waits 10 minutes. An unknown webhook waits 30 minutes.
 - Three failures in a row, or an unknown webhook, go through `reportError` (ADR 0005).
 
