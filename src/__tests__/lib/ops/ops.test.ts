@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fingerprintOf, isAdmin, messageOf } from '@/lib/ops/errors'
-import { isStale } from '@/lib/ops/jobs'
+import { isFailing, isStale } from '@/lib/ops/jobs'
 
 describe('grouping errors', () => {
   it('groups the same failure across ids, numbers and quoted values', () => {
@@ -13,6 +13,31 @@ describe('grouping errors', () => {
     expect(
       fingerprintOf('job', 'gm_497d7defc3f64cf68ff8 failed after 3 tries'),
     ).toBe('job:gm_# failed after # tries')
+  })
+
+  it('groups one Source refusing across its paths and queries', () => {
+    const espn = (league: string) =>
+      fingerprintOf(
+        'schedule',
+        `ESPN 403 for https://site.api.espn.com/apis/site/v2/sports/${league}/scoreboard?dates=20261219`,
+      )
+    expect(espn('football/nfl')).toBe(espn('basketball/nba'))
+    expect(espn('football/nfl')).toBe(
+      'schedule:ESPN # for https://site.api.espn.com/…',
+    )
+    const nhl = (kind: string, season: string) =>
+      fingerprintOf(
+        'job:roster',
+        `NHL 400 for https://api.nhle.com/stats/rest/en/${kind}/bios?limit=-1&cayenneExp=seasonId=${season}`,
+      )
+    expect(nhl('skater', '20252026')).toBe(nhl('goalie', '20262027'))
+    // Different hosts stay different kinds.
+    expect(espn('football/nfl')).not.toBe(
+      fingerprintOf(
+        'schedule',
+        'ESPN 403 for https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/events/1/plays',
+      ),
+    )
   })
 
   it('reads a message from anything thrown', () => {
@@ -33,6 +58,27 @@ describe('job heartbeats', () => {
       true,
     )
     expect(isStale({ ...job, lastOkAt: null }, now)).toBe(true)
+  })
+})
+
+describe('failing jobs', () => {
+  it('are those whose last run failed after their last success', () => {
+    expect(isFailing({ lastOkAt: null, lastErrorAt: null })).toBe(false)
+    expect(
+      isFailing({ lastOkAt: null, lastErrorAt: '2026-12-19T19:21:00Z' }),
+    ).toBe(true)
+    expect(
+      isFailing({
+        lastOkAt: '2026-12-17T08:43:00Z',
+        lastErrorAt: '2026-12-19T19:21:00Z',
+      }),
+    ).toBe(true)
+    expect(
+      isFailing({
+        lastOkAt: '2026-12-19T19:30:00Z',
+        lastErrorAt: '2026-12-19T19:21:00Z',
+      }),
+    ).toBe(false)
   })
 })
 

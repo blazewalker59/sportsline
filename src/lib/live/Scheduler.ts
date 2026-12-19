@@ -30,7 +30,7 @@ import {
 } from '@/lib/db/schema'
 import { pruneHistory } from '@/lib/kalshi/sync'
 import { reportError } from '@/lib/ops/errors'
-import { isStale, runJob } from '@/lib/ops/jobs'
+import { isFailing, isStale, runJob } from '@/lib/ops/jobs'
 import { ACTIVE_LEAGUES } from '@/lib/sources'
 import { publishDue, publishSlate, recheckSlate } from '@/lib/sharp/slate'
 import { trackTrendPicks } from '@/lib/sharp/trendRecord'
@@ -80,10 +80,9 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
     )
     for (const league of ACTIVE_LEAGUES) {
       await this.daily(`${ROSTER_DUE_KEY}:${league}`, ROSTER_EVERY_MS, () =>
-        runJob(env, `roster:${league}`, ROSTER_EVERY_MS, async () => {
-          if (!(await syncRoster(env, league, new Date(now))))
-            throw new Error(`Roster sync failed for ${league}`)
-        }),
+        runJob(env, `roster:${league}`, ROSTER_EVERY_MS, () =>
+          syncRoster(env, league, new Date(now)),
+        ),
       )
     }
     // Retention, daily: trim Routine Plays past RETENTION_DAYS.
@@ -191,7 +190,12 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
     return ids.size
   }
 
-  /** Report each job that hasn't worked in twice its interval. */
+  /**
+   * Report each job that hasn't worked in twice its interval. One that's
+   * failing has already pushed the admins through runJob, so its staleness
+   * is only recorded; a job that stopped running without failing (a lost
+   * alarm, a hang) is what this check pushes about.
+   */
   private async staleCheck(): Promise<void> {
     const runs = await dbFromD1(this.env.DB).select().from(jobRuns)
     for (const run of runs.filter((r) => isStale(r)))
@@ -200,6 +204,7 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
         'stale',
         new Error(`${run.name.split(':')[0]} hasn't worked recently`),
         { job: run.name, lastOkAt: run.lastOkAt, lastError: run.lastError },
+        { notify: !isFailing(run) },
       )
   }
 }

@@ -12,21 +12,18 @@ import type { League } from '@/lib/model/types'
 import { sourceFor } from '@/lib/sources'
 import { players, teams } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
-import { reportError } from '@/lib/ops/errors'
 
-/** Sync one League's roster; false (and logged) if the Source failed. */
+/**
+ * Sync one League's roster. A failure throws with the Source's own error:
+ * the job runner (runJob, scope `job:roster`) reports it once, rather than
+ * a `roster` report here and a second, vaguer one from the runner.
+ */
 export async function syncRoster(
   env: CloudflareEnv,
   league: League,
   now: Date,
-): Promise<boolean> {
-  try {
-    await syncLeagueRoster(env, league, now.getUTCFullYear())
-    return true
-  } catch (error) {
-    await reportError(env, 'roster', error, { league })
-    return false
-  }
+): Promise<void> {
+  await syncLeagueRoster(env, league, now.getUTCFullYear())
 }
 
 async function syncLeagueRoster(

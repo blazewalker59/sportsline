@@ -34,9 +34,13 @@ export function messageOf(error: unknown): string {
 /**
  * What kind of error this is: its scope and message with the parts that
  * vary (ids, numbers, quoted values) taken out, so repeats group together.
+ * A URL counts only by its host: one Source refusing (ESPN's scoreboards
+ * for three Leagues, NHL.com's skater and goalie lists) is one kind, and
+ * one push, not one per path.
  */
 export function fingerprintOf(scope: string, message: string): string {
   const shape = message
+    .replace(/https?:\/\/[^\s"'<>()]+/g, (url) => `${originOf(url)}/…`)
     .replace(/"[^"]*"|'[^']*'/g, '"…"')
     // Ids: long runs of letters and digits with a digit in them.
     .replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/g, (t) => (t.length >= 8 ? '#' : t))
@@ -45,6 +49,14 @@ export function fingerprintOf(scope: string, message: string): string {
     .trim()
     .slice(0, 160)
   return `${scope}:${shape}`
+}
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin
+  } catch {
+    return url.split(/[/?#]/, 3).join('/')
+  }
 }
 
 export async function reportError(

@@ -11,6 +11,8 @@ import type * as Db from '@/lib/db'
 import type { MemoryCtx } from '../../helpers/durable'
 import type { Scheduler as SchedulerClass } from '@/lib/live/Scheduler'
 import type * as Slate from '@/lib/sharp/slate'
+import type { Database } from '@/lib/db'
+import { jobRuns } from '@/lib/db/schema'
 
 const TEN_AM_ET = Date.parse('2026-10-08T14:00:00.000Z')
 const NINE_AM_ET = Date.parse('2026-10-08T13:00:00.000Z')
@@ -23,7 +25,12 @@ const state = vi.hoisted(() => ({
   schedulesThrow: false,
   trimThrow: false,
   slate: true as boolean | 'throw',
-  errors: [] as Array<{ scope: string; message: string; job?: unknown }>,
+  errors: [] as Array<{
+    scope: string
+    message: string
+    job?: unknown
+    notify?: boolean
+  }>,
 }))
 
 vi.mock('cloudflare:workers', () => ({
@@ -48,11 +55,13 @@ vi.mock('@/lib/ops/errors', () => ({
     scope: string,
     error: unknown,
     context?: { job?: unknown },
+    options?: { notify?: boolean },
   ) => {
     state.errors.push({
       scope,
       message: error instanceof Error ? error.message : String(error),
       job: context?.job,
+      notify: options?.notify ?? true,
     })
     return Promise.resolve()
   },
@@ -69,7 +78,9 @@ vi.mock('@/lib/live/schedule', () => ({
 vi.mock('@/lib/live/roster', () => ({
   syncRoster: (_env: unknown, league: string) => {
     state.order.push(`roster:${league}`)
-    return Promise.resolve(state.rosterOk)
+    return state.rosterOk
+      ? Promise.resolve()
+      : Promise.reject(new Error(`NHL 400 for ${league}`))
   },
 }))
 
@@ -218,5 +229,43 @@ describe.skipIf(!isBun)('Scheduler jobs', () => {
     vi.setSystemTime(TEN_AM_ET + 2 * 60 * MINUTE)
     await loop.alarm()
     expect(state.order).not.toContain('sharp-slate')
+  })
+
+  it("reports a failing roster once, with the Source's own error", async () => {
+    state.rosterOk = false
+    await scheduler().alarm()
+    const roster = state.errors.filter((e) => e.scope.includes('roster'))
+    expect(roster.map((e) => e.scope)).toEqual(roster.map(() => 'job:roster'))
+    expect(roster[0].message).toMatch(/^NHL 400 for /)
+  })
+
+  it('pushes about a stalled job, but only records a failing one going stale', async () => {
+    const db = state.db as Database
+    await db.insert(jobRuns).values([
+      {
+        name: 'roster:nhl',
+        everyMs: 60_000,
+        lastStartedAt: '2026-10-08T13:50:00.000Z',
+        lastOkAt: '2026-10-08T10:00:00.000Z',
+        lastErrorAt: '2026-10-08T13:50:00.000Z',
+        runs: 9,
+        failures: 8,
+      },
+      {
+        name: 'sweep-stalled',
+        everyMs: 60_000,
+        lastStartedAt: '2026-10-08T10:00:00.000Z',
+        lastOkAt: '2026-10-08T10:00:00.000Z',
+        runs: 1,
+      },
+    ])
+    // Only the stale check's view of these rows matters here.
+    const loop = scheduler()
+    await (loop as unknown as { staleCheck: () => Promise<void> }).staleCheck()
+    const stale = state.errors.filter((e) => e.scope === 'stale')
+    expect(stale.map((e) => [e.job, e.notify])).toEqual([
+      ['roster:nhl', false],
+      ['sweep-stalled', true],
+    ])
   })
 })
