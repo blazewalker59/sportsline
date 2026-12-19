@@ -23,7 +23,7 @@
 
 import { readFileSync, readdirSync } from 'node:fs'
 import { cloudflare } from '@anomaly/tear-cloudflare'
-import { assert, choice, knownBug, reply, test } from '@anomaly/tear/mbt'
+import { assert, choice, reply, test } from '@anomaly/tear/mbt'
 import { GAME_PK, feedOf } from './feed'
 import type { Choice, ReplyPart, World } from '@anomaly/tear/mbt'
 import type { FakeGame, FakePlay } from './feed'
@@ -107,10 +107,6 @@ interface State {
   /** A track was sent while a poll's Source call was open. */
   trackedDuringPoll: boolean
 }
-
-/** Filed: an ended Game can keep an alarm and poll the Source again. */
-const STALE_ALARM_ISSUE =
-  'https://github.com/blazewalker59/sportsline/issues/103'
 
 /** The Source after a reply, or null when that reply doesn't apply now. */
 function next(game: FakeGame, kind: SourceReply): FakeGame | null {
@@ -276,11 +272,9 @@ export default test<Act, State>({
 
     const g = gameSnap(w)
     if (g?.ended && (g.alarm !== null || g.alarmRunning)) {
-      // Known: a track() while a poll waits on the Source queues a second
-      // alarm run. Either run's retry alarm can outlive the Game's end,
-      // and the queued run polls the ended Game.
-      if (w.state.trackedDuringPoll)
-        knownBug('ended-game-polled-again', { issue: STALE_ALARM_ISSUE })
+      // A track() while a poll waits on the Source queues a second alarm
+      // run; the end now deletes any alarm and a queued run returns
+      // without polling (#103), so this holds even then.
       assert(
         false,
         'ended-stays-ended',

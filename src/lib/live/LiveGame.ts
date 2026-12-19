@@ -203,6 +203,13 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
   private async poll(): Promise<void> {
     const game = await this.ctx.storage.get<TrackRequest>(GAME_KEY)
     if (!game) return
+    // Polled to its end already: a second alarm run, queued by a track()
+    // during an earlier poll (getAlarm() is null while one runs), or a
+    // retry alarm set before the end, must not poll it again (#103).
+    if (await this.ctx.storage.get<boolean>(ENDED_KEY)) {
+      await this.ctx.storage.deleteAlarm()
+      return
+    }
     let delay: number | null
     try {
       const snapshot = await sourceFor(game.league).snapshot(game.sourceGameId)
@@ -220,6 +227,9 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
         ) ?? (await this.boxRetryDelay(snapshot))
       if (delay === null && snapshot.status === 'final') {
         await this.ctx.storage.put(ENDED_KEY, true)
+        // Any alarm set meanwhile (a retry, a track() during this poll)
+        // would only poll the ended Game again.
+        await this.ctx.storage.deleteAlarm()
       }
     } catch (error) {
       const errors = ((await this.ctx.storage.get<number>(ERRORS_KEY)) ?? 0) + 1

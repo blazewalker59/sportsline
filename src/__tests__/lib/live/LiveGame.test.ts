@@ -558,6 +558,33 @@ describe.skipIf(!isBun)('LiveGame', () => {
     expect(ctx.alarmSets).toEqual([NOW])
   })
 
+  it('never polls an ended Game again, even from a queued alarm run (#103)', async () => {
+    const game = instance()
+    await game.track(tracked)
+    // A track() during the first poll queues a second alarm run, and the
+    // first poll fails, leaving a retry alarm.
+    let open!: () => void
+    state.gate = new Promise((r) => (open = r))
+    state.snapError = new Error('MLB timed out after 8000ms for https://x/1')
+    const first = game.alarm()
+    await ctx.storage.deleteAlarm()
+    await game.track(tracked)
+    const second = game.alarm()
+    open()
+    state.gate = null
+    await first
+    // The queued run finds the Game final.
+    state.snapError = null
+    state.snap = snap([play('a')], { status: 'final' })
+    await second
+    expect(await ctx.storage.getAlarm()).toBeNull()
+    expect(state.snapCalls).toBe(2)
+    // A stray alarm run after the end returns without asking the Source.
+    await game.alarm()
+    expect(state.snapCalls).toBe(2)
+    expect(await ctx.storage.getAlarm()).toBeNull()
+  })
+
   it("keeps a play's players on a fallback that no longer names them", async () => {
     const game = instance()
     await game.track(tracked)
@@ -957,8 +984,14 @@ describe.skipIf(!isBun)('LiveGame', () => {
       tables: [{ title: 'Skaters' }],
     })
 
-    // Never arriving, it gives up after MAX_BOX_RETRIES.
+    // An ended Game stays ended (#103), even if its alarm runs again.
     ctx.alarmSets.length = 0
+    await game.alarm()
+    expect(ctx.alarmSets).toEqual([])
+
+    // Never arriving (a Game not yet ended), it gives up after
+    // MAX_BOX_RETRIES.
+    await ctx.storage.delete('ended')
     state.snap = partialFinal
     for (let i = 0; i <= MAX_BOX_RETRIES; i++) await game.alarm()
     expect(ctx.alarmSets).toHaveLength(MAX_BOX_RETRIES)
