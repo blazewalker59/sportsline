@@ -622,6 +622,15 @@ export const priceDisplaySchema = z
   .meta({ id: 'PriceDisplaySetting' })
 
 /**
+ * What a token may do. `read` always. An Agent's `trade` lets it propose
+ * Kalshi orders over /mcp (docs/adr/0008). A device's scopes are what its
+ * Mac app may do over /api/v1 (docs/adr/0013, "Actions from native"):
+ * `account` (Follows, Reactions, Read Marker, League order), `trade`
+ * (cash out, approving Agents' trades) and `roster` (ESPN roster moves).
+ */
+export const tokenScopeSchema = z.enum(['read', 'account', 'trade', 'roster'])
+
+/**
  * `GET /api/v1/viewer`: who the Viewer is and what every client shows the
  * same way: their Follows, Read Marker, League row, how prices read, and
  * their Timeline tabs. (`/me` is the web's ViewerState, with its own
@@ -639,6 +648,14 @@ export const viewerSchema = z
     priceDisplay: z.enum(['cents', 'multiplier']),
     /** Their Timeline tabs, as `GET /api/v1/timeline/scopes` answers. */
     scopes: scopesSchema,
+    /**
+     * The device this token signed in, and what it may do now: `trade` and
+     * `roster` come and go as the Viewer switches them on the Agents page.
+     * Null for an Agent's token or the session cookie.
+     */
+    device: z
+      .object({ name: z.string(), scopes: z.array(tokenScopeSchema) })
+      .nullable(),
   })
   .meta({ id: 'Viewer' })
 
@@ -1159,15 +1176,6 @@ export const fantasyLeaguePageSchema = z
   .meta({ id: 'FantasyLeaguePage' })
 
 // ─── Actions (docs/adr/0013, "Actions from native") ─────────────────────────
-
-/**
- * What a token may do. `read` always. An Agent's `trade` lets it propose
- * Kalshi orders over /mcp (docs/adr/0008). A device's scopes are what its
- * Mac app may do over /api/v1 (docs/adr/0013, "Actions from native"):
- * `account` (Follows, Reactions, Read Marker, League order), `trade`
- * (cash out, approving Agents' trades) and `roster` (ESPN roster moves).
- */
-export const tokenScopeSchema = z.enum(['read', 'account', 'trade', 'roster'])
 
 /** `POST /api/v1/follows`: every Follow, after the change. */
 export const followsSchema = z.array(followEntrySchema).meta({ id: 'Follows' })

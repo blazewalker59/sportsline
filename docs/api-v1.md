@@ -8,14 +8,14 @@ Base URL: `https://sportsline.dev` (locally `http://localhost:3000`). Domain wor
 
 Every endpoint needs a signed-in Viewer, one of:
 
-- **API token** (native clients): `Authorization: Bearer sl_…`. A native app gets a **device token** from [Sign in with browser](#sign-in-with-browser-nativeconnect); an Agent's token from the Agents page (docs/adr/0007) works too, for reads. Device tokens work on `/api/v1` and `/live` only (`/mcp` refuses them) and are listed under "Mac apps" on the Agents page, where the Viewer switches their [scopes](#scopes) and can revoke them.
+- **API token** (native clients): `Authorization: Bearer sl_…`. A native app gets a **device token** from [Sign in with browser](#sign-in-with-browser-nativeconnect); an Agent's token from the Agents page (docs/adr/0007) works too, for reads. Device tokens work on `/api/v1` and `/live` only (`/mcp` refuses them) and are listed under "Mac and iPhone apps" on the Agents page, where the Viewer switches their [scopes](#scopes) and can revoke them.
 - **Session cookie** (the web app): Better Auth's cookie, as the browser already sends it. Reads only: a POST with the cookie is a 403 `forbidden`.
 
 If an `Authorization` header is sent, it alone decides: a bad or revoked token is a 401 even with a valid cookie. An Agent's token may make 60 requests a minute across `/api/v1` and `/mcp`. A native app's may make 180, at most 60 of them actions (POSTs). Past that, a 429 with `Retry-After` (seconds).
 
 ## Sign in with browser: `/native/connect`
 
-A loopback flow in the shape of RFC 8252. It looks like the web app's own Google sign-in: there's no Sportsline consent page.
+How a native app signs in, in the shape of RFC 8252: over loopback for the Mac app, and with a [one-use code](#from-an-iphone) for the iPhone app. It looks like the web app's own Google sign-in: there's no Sportsline consent page.
 
 1. The app listens on `127.0.0.1` (or `localhost`) on a port of its choosing, makes a random `state`, and opens the system browser at
 
@@ -36,7 +36,39 @@ A loopback flow in the shape of RFC 8252. It looks like the web app's own Google
 
    Keep the token in the Keychain and send it as `Authorization: Bearer`. The app's listener should answer the browser with a small "You're signed in, return to the app" page.
 
-The request is kept in a signed, HttpOnly cookie for **5 minutes**, completes **once**, and only with a session made after it started; past those, the browser shows a short "start again from the app" page (no redirect). A Viewer has at most 10 Mac apps signed in: an eleventh signs out the least recently used. Signing out is revoking the token on the Agents page; a revoked token is a 401 at once.
+The request is kept in a signed, HttpOnly cookie for **5 minutes**, completes **once**, and only with a session made after it started; past those, the browser shows a short "start again from the app" page (no redirect). A Viewer has at most 10 devices signed in, Macs and iPhones together: an eleventh signs out the least recently used. An app signs itself out with [`POST /sign-out`](#account-account); the Viewer can also revoke it on the Agents page. A revoked token is a 401 at once.
+
+### From an iPhone
+
+An iPhone app can't keep a listener while Google is on screen. It opens the system's sign-in sheet (`ASWebAuthenticationSession`, iOS 17.4 or later) and gets back a code only it can use (PKCE, RFC 7636).
+
+1. The app makes a random `state` and `code_verifier` (32 random bytes each, base64url), keeps both in memory, and opens:
+
+   ```
+   GET /native/connect?redirect=<redirect>&state=<state>
+       &code_challenge=<base64url(SHA-256(code_verifier))>&code_challenge_method=S256[&name=<device name>]
+   ```
+
+   `redirect` is exactly one of these. Anything else, a missing or malformed challenge, or a challenge with a loopback `redirect` is a 400 page.
+
+   - `https://sportsline.dev/native/connect/done`: iOS hands it only to the app that `/.well-known/apple-app-site-association` names. That file is served once `IOS_APP_IDS` is set (wrangler.jsonc), and is a 404 until then.
+   - `sportsline://native/callback`: for when iOS can't confirm the first.
+
+2. Google as above, then a 302 to `<redirect>?code=<code>&state=<state>`, or `?error=access_denied&state=<state>`.
+3. The app checks `state`, then redeems the code from its own network stack within **60 seconds**:
+
+   ```
+   POST /native/connect/token
+   content-type: application/json
+   {"code": "…", "code_verifier": "…", "state": "…"}
+
+   200 {"token": "sl_…"}
+   400 {"error": {"code": "invalid_code", "message": "This sign-in has expired. Start again."}}
+   ```
+
+   The first attempt spends the code, right or wrong. Every code that doesn't work gets that same 400; so does a retry after a lost answer, so start the sign-in again rather than retrying. Also 405, 413 (over 2 KB), 415, and 429 `rate_limited` with `Retry-After` (30 a minute per address; the code isn't spent).
+
+`state` is in the address that opens the sheet, so treat it as a check, not a secret. The verifier is the secret: it's sent only in step 3.
 
 ## Responses
 
@@ -77,10 +109,11 @@ Who the Viewer is and what every client shows the same way. Schema: `viewer.resp
   "readAt": "2026-12-05T22:34:32.900Z",
   "leagues": { "order": ["nfl", "nba", …], "hidden": ["cbb"] },
   "priceDisplay": "cents",
-  "scopes": { "default": "following", "tabs": […], "leagues": […] } }
+  "scopes": { "default": "following", "tabs": […], "leagues": […] },
+  "device": { "name": "Studio Mac", "scopes": ["read", "account"] } }
 ```
 
-`leagues.order` is the League row's order and `leagues.hidden` the Leagues left out of All. `follows[].follow` is a `ViewerFollow`: `{kind:"league",league}`, `{kind:"team",teamId}` or `{kind:"player",playerId}`. `priceDisplay` is how the Viewer reads Kalshi prices: `cents` (61¢) or `multiplier` (1.6×). `scopes` is [`/timeline/scopes`](#get-apiv1timelinescopes)' answer.
+`leagues.order` is the League row's order and `leagues.hidden` the Leagues left out of All. `follows[].follow` is a `ViewerFollow`: `{kind:"league",league}`, `{kind:"team",teamId}` or `{kind:"player",playerId}`. `priceDisplay` is how the Viewer reads Kalshi prices: `cents` (61¢) or `multiplier` (1.6×). `scopes` is [`/timeline/scopes`](#get-apiv1timelinescopes)' answer. `device` is the app asking: its name on the Agents page and what its token [may do](#scopes) now, so an app can show cash out or roster moves as off before they're tried. It's null for an Agent's token or the session cookie.
 
 ### `GET /api/v1/me` (deprecated; Sunset 2027-02-01)
 
@@ -279,14 +312,14 @@ The same actions as the web app, through the same functions with the same valida
 
 ### Scopes
 
-| Scope | What | A new Mac app |
+| Scope | What | A new device |
 | --- | --- | --- |
 | `read` | every `GET` above | on |
 | `account` | Follows, Reactions, Read Marker, League order, price display, Who Has? answers, Alert levels | on |
 | `trade` | cash out; Agents' trades (list, approve, reject) | **off** |
 | `roster` | ESPN roster moves | **off** |
 
-The Viewer switches `trade` ("Can cash out") and `roster` ("Can make roster moves") on or off per Mac on the Agents page, in the web app. Nothing on `/api/v1` changes a token's scopes. Without one: 403 `{"error":{"code":"missing_scope","scope":"trade","message":"…"}}`; show the message (it says where to switch it on).
+The Viewer switches `trade` ("Can cash out") and `roster` ("Can make roster moves") on or off per device on the Agents page, in the web app. Nothing on `/api/v1` changes a token's scopes. Without one: 403 `{"error":{"code":"missing_scope","scope":"trade","message":"…"}}`; show the message (it says where to switch it on).
 
 ### Idempotency
 
@@ -303,6 +336,7 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 
 | Endpoint | Body | Answer |
 | --- | --- | --- |
+| `POST /api/v1/sign-out` (needs only `read`) | none | 204; this device's token stops working at once. A retry after a lost answer gets a 401, which means the same: signed out. Close the `/live` socket too: one already open isn't cut off |
 | `POST /api/v1/follows` | `{kind:"league"\|"team"\|"player", target, following:boolean}` | every Follow, as in `/viewer` (`follows.response.json`) |
 | `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204; with `Prefer: return=representation`, 200 and the item's `ItemReactions` after the change (`reaction.response.json`) |
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |

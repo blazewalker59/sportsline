@@ -166,6 +166,7 @@ export type ViewerView = z.output<typeof viewerSchema>
 export function viewerView(
   state: ViewerState & { viewer: ViewerProfile },
   scopes: ViewerView['scopes'],
+  device: ViewerView['device'],
 ): ViewerView {
   return {
     viewer: state.viewer,
@@ -174,6 +175,7 @@ export function viewerView(
     leagues: state.leagues,
     priceDisplay: state.priceDisplay ?? 'cents',
     scopes,
+    device,
   }
 }
 
