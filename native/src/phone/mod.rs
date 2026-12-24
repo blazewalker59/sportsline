@@ -24,6 +24,12 @@ const DOCK_MARGIN: f32 = 12.0;
 /// The smallest thing a finger is asked to hit.
 pub const TOUCH: f32 = 44.0;
 
+/// The server's tabs this build has finished (docs/design/iphone.md, "Builds"). The rest aren't
+/// shown at all, rather than leading to a stub.
+const TABS: [&str; 2] = ["following", "all"];
+/// The widest a key on the dock gets, so two of them don't stretch across the screen.
+const KEY_MAX: f32 = 112.0;
+
 /// What only the phone's front end knows.
 #[derive(Default)]
 pub struct Phone {
@@ -88,18 +94,18 @@ fn tab_of<'a>(s: &'a State, tabs: &[&'a str]) -> usize {
     tabs.iter().position(|t| *t == s.scope).or_else(|| tabs.iter().position(|t| *t == "all")).unwrap_or(0)
 }
 
-/// The four Scopes (layout/AppNav.tsx): an aluminium tray, the current key a raised cap that
+/// The Scopes (layout/AppNav.tsx) this build has: an aluminium tray, the current key a raised cap that
 /// slides between them and carries an orange light.
 fn dock(s: &State, f: Frame) -> El {
     let k = f.k;
     let all: Vec<(&str, &str)> = match &s.scopes {
-        Some(sc) => sc.tabs.iter().map(|t| (t.scope.as_str(), t.label.as_str())).collect(),
+        Some(sc) => sc.tabs.iter().filter(|t| TABS.contains(&t.scope.as_str())).map(|t| (t.scope.as_str(), t.label.as_str())).collect(),
         None => vec![],
     };
     if all.is_empty() {
         return el();
     }
-    let width = (f.width - 32.0).min(448.0);
+    let width = (f.width - 32.0).min(448.0).min(KEY_MAX * all.len() as f32 + 12.0);
     let inner = width - 12.0;
     let cell = inner / all.len() as f32;
     let scopes: Vec<&str> = all.iter().map(|t| t.0).collect();

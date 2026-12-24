@@ -315,8 +315,9 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 - **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**
 - **What isn't finished isn't shown.** No tab, menu row or tap leads to a stub. In build 1 the dock has Following and
   All; Predictions and Fantasy join with their builds. A name or a logo isn't tappable until its page exists.
-- **Money and rosters:** cash outs and ESPN roster moves aren't compiled into a build until their slice is done, with
-  the web's safeguards: hold to confirm, one id for each action, and the server's scopes and limits.
+- **Money and rosters:** no screen reaches cash outs or ESPN roster moves until their slice is done, with the web's
+  safeguards: hold to confirm, one id for each action, and the server's scopes and limits. (The code is in the shared
+  library, for the Mac app. A phone's token also can't do either until switched on for it on the web.)
 - **Build 1 needs from the API** the sign-in above, live on sportsline.dev. Sign out that ends the token, and past
   Sports Days, should come with it.
 

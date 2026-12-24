@@ -26,7 +26,12 @@ pub fn mark(height: f32, k: Sig) -> El {
 }
 
 /// Open the sheet on the server's connect page; the app's own listener waits for its answer.
+/// Development only: a release build has no listener, and waits for the server's one-use codes.
 fn start(s: &mut State, tx: &mut Tx) {
+    if !cfg!(any(debug_assertions, feature = "loopback")) {
+        s.signed_out(Some("Signing in isn't ready in this build.".into()));
+        return;
+    }
     #[cfg(target_os = "ios")]
     {
         let _ = tx;

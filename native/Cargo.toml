@@ -35,6 +35,8 @@ required-features = ["phone"]
 [features]
 # The iPhone front end (src/phone); never in the Mac app.
 phone = []
+# Phone sign-in through the app's own listener, in a release build (ios/device.sh only).
+loopback = []
 # Developer switches in release builds (an opener command, another connect page, self-tests).
 dev = []
 
