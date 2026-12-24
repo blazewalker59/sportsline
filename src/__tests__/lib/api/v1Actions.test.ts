@@ -55,6 +55,8 @@ const state = vi.hoisted(() => ({
   espnPosts: [] as Array<unknown>,
   available: [] as Array<Record<string, unknown>>,
   syncs: 0,
+  /** The kinds of error reported. */
+  reported: [] as Array<string>,
 }))
 
 vi.mock('@/lib/db', async (original) => ({
@@ -64,7 +66,10 @@ vi.mock('@/lib/db', async (original) => ({
   getCloudflareEnv: () => state.env,
 }))
 vi.mock('@/lib/ops/errors', () => ({
-  reportError: () => Promise.resolve(),
+  reportError: (_env: unknown, kind: string) => {
+    state.reported.push(kind)
+    return Promise.resolve()
+  },
   isAdmin: () => false,
 }))
 vi.mock('@/lib/auth/server', () => ({
@@ -371,6 +376,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       espnPosts: [],
       available: structuredClone(AVAILABLE),
       syncs: 0,
+      reported: [],
     })
     sqlite.run(
       "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','Viewer','v@example.com',1,0,0),('u2','Other','o@example.com',1,0,0)",
@@ -851,6 +857,50 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(res.status).toBe(200)
       return cashOutQuoteSchema.parse(await res.json())
     }
+
+    it('refuses input it can’t read as the client’s mistake, not Kalshi’s', async () => {
+      const q = await quoteSingle()
+      const sell = {
+        cashOutId: q.cashOutId,
+        quoteId: q.quote!.quoteId,
+        minProceeds: q.quote!.minProceeds,
+      }
+      const quotePath = '/predictions/p1/cash-out/quote'
+      const sellPath = '/predictions/p1/cash-out'
+      const longId = 'p'.repeat(401)
+      for (const [method, path, body, names] of [
+        ['POST', quotePath, { count: 0 }, 'count'],
+        ['POST', quotePath, { count: -5 }, 'count'],
+        ['POST', quotePath, { count: 'all' }, 'count'],
+        ['POST', quotePath, { count: 1_000_001 }, 'count'],
+        ['POST', `/predictions/${longId}/cash-out/quote`, {}, ''],
+        ['POST', sellPath, { ...sell, cashOutId: 'nope' }, 'cashOutId'],
+        ['POST', sellPath, { ...sell, quoteId: '' }, 'quoteId'],
+        ['POST', sellPath, { ...sell, minProceeds: 0 }, 'minProceeds'],
+        ['POST', sellPath, {}, 'cashOutId'],
+        ['POST', `/predictions/${longId}/cash-out`, sell, ''],
+        ['GET', '/cash-outs/nope', undefined, ''],
+        ['POST', '/cash-outs/nope/cancel', {}, ''],
+      ] as const) {
+        const res = await serve(call(method, path, { body }))
+        const label = `${method} ${path.slice(0, 40)} ${JSON.stringify(body)}`
+        expect(res.status, label).toBe(400)
+        const error = await errorOf(res)
+        expect(error.code, label).toBe('bad_request')
+        expect(error.message, label).toContain(names)
+        expect(error.message, label).not.toContain('Kalshi')
+      }
+      expect(state.reported).toEqual([])
+      expect(state.placed).toHaveLength(0)
+      expect(state.quotes).toHaveLength(0)
+
+      // Kalshi's own trouble still says so, and is reported.
+      state.marketDown = true
+      const down = await serve(call('POST', quotePath, { body: {} }))
+      expect((await errorOf(down)).message).toContain('Kalshi didn’t answer')
+      expect(state.reported).toEqual(['cash-out'])
+      expect(state.placed).toHaveLength(0)
+    })
 
     it('quotes a single at its best bid, with the order’s worst price 2¢ under', async () => {
       const q = await quoteSingle()
