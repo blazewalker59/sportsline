@@ -96,7 +96,7 @@ One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope.
 | `follows` | **Removed** (was: Follows built on the client). Answered 400 `bad_request` ("follows= is no longer taken: send scope="). |
 | `includeRoutine` | `true`/`1` to include Routine Plays for League and Game Follows (the web app always does; Highlights is a client filter). Team and Player Follows always include them. |
 | `sportsDay` | `YYYY-MM-DD`; default today's. |
-| `before` | Cursor: the previous page's `nextBefore`. |
+| `before` | Cursor: the previous page's `nextBefore`, exactly as it came: it isn't a time, and its form may change. |
 
 `nextBefore` is null on the last page. Each item carries its [Reactions](#reactions-on-items). Each page also says how it was read:
 

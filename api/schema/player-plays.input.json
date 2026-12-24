@@ -10,7 +10,7 @@
     },
     "before": {
       "type": "string",
-      "maxLength": 40
+      "maxLength": 400
     }
   },
   "required": [

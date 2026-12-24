@@ -15,7 +15,8 @@
       "type": "boolean"
     },
     "before": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 400
     }
   },
   "required": [
