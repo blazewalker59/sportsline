@@ -5,7 +5,7 @@
  * and the Viewer's own Reactions. Server only.
  */
 
-import { aliasedTable, and, desc, eq, inArray, lt } from 'drizzle-orm'
+import { aliasedTable, and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { tally } from './model'
 import type { SQL } from 'drizzle-orm'
@@ -14,6 +14,13 @@ import type { myReactionsSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { teamColors } from '@/lib/brand/teamColors'
+import {
+  MAX_CURSOR,
+  REACTION_ORDER,
+  afterCursor,
+  cursorAfter,
+  newestFirst,
+} from '@/lib/db/pageCursor'
 import { games, reactions, teams, timelineItems } from '@/lib/db/schema'
 import { inChunks } from '@/lib/kalshi/inChunks'
 import { toTimelineItem } from '@/lib/live/rows'
@@ -100,7 +107,7 @@ const PAGE_SIZE = 50
 
 export const myReactionsInput = z.object({
   /** Cursor: the previous page's `nextBefore`. */
-  before: z.string().max(40).optional(),
+  before: z.string().max(MAX_CURSOR).optional(),
 })
 
 export type MyReactionsPage = z.output<typeof myReactionsSchema>
@@ -130,12 +137,13 @@ export async function readMyReactions(
     .where(
       and(
         eq(reactions.viewerId, viewer.id),
-        data.before ? lt(reactions.createdAt, data.before) : undefined,
+        afterCursor(REACTION_ORDER, data.before),
       ),
     )
-    .orderBy(desc(reactions.createdAt))
+    .orderBy(...newestFirst(REACTION_ORDER))
     .limit(PAGE_SIZE + 1)
   const page = rows.slice(0, PAGE_SIZE)
+  const last = page.at(-1)
   const ref = (t: typeof teams.$inferSelect, rank: number | null) => ({
     id: t.id,
     abbreviation: t.abbreviation,
@@ -154,6 +162,8 @@ export async function readMyReactions(
       reactedAt: r.reactedAt,
     })),
     nextBefore:
-      rows.length > PAGE_SIZE ? (page.at(-1)?.reactedAt ?? null) : null,
+      last && rows.length > PAGE_SIZE
+        ? cursorAfter(last.reactedAt, last.item.id)
+        : null,
   }
 }
