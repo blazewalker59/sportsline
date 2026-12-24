@@ -17,7 +17,7 @@ permissions:
 jobs:
   backend:
     # Blood 0.0.19's macOS arm64 release, and Homebrew's lld for the wasm32 link.
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       BLOOD_VERSION: 0.0.19
