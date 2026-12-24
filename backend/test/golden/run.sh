@@ -11,6 +11,7 @@
 # 2026-12-21/22). token.txt is that world's test API token (valid nowhere else).
 #
 # Usage: backend/test/golden/run.sh   (Blood 0.0.19 on PATH or BLOOD_HOME; sqlite3; python3)
+# world.sql.gz is Python's sqlite3 iterdump (plain SQL: no newer sqlite3 CLI functions), loaded by Python.
 set -e
 cd "$(dirname "$0")"
 G=$PWD
@@ -27,7 +28,7 @@ gzip -dc world.sql.gz > "$W/world.sql"
 fail=0
 for f in requests requests-entities requests-follows requests-post; do
   rm -f "$W/w.db" "$W/w.db-wal" "$W/w.db-shm"
-  sqlite3 "$W/w.db" < "$W/world.sql"
+  python3 -I -c "import sqlite3, sys; sqlite3.connect(sys.argv[1]).executescript(open(sys.argv[2]).read())" "$W/w.db" "$W/world.sql"
   (cd "$W" && ./slserver api w.db "$G/$f.jsonl" "" > "$W/$f.got.jsonl" 2> "$W/$f.err") || echo "$f: slserver exited $?"
   [ -s "$W/$f.got.jsonl" ] || { echo "$f: no answers; slserver said:"; tail -15 "$W/$f.err"; }
   python3 -I - "$f" "$G/$f.expected.jsonl" "$W/$f.got.jsonl" <<'PY' || fail=1
