@@ -47,9 +47,51 @@ export interface FetchOptions {
 export const LIVE_POLL: FetchOptions = { attempts: 1 }
 
 /**
+ * Run a fetch and whatever reads its body, aborting both once `ms` pass. The
+ * timer ends with the work: `AbortSignal.timeout` can't be cancelled, and a
+ * Durable Object stays active, and billed, until its last timer has fired
+ * (docs/adr/0001, "Duration").
+ */
+export async function withDeadline<T>(
+  ms: number,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(
+    () =>
+      controller.abort(
+        new DOMException(`Timed out after ${ms}ms`, 'TimeoutError'),
+      ),
+    ms,
+  )
+  try {
+    return await run(controller.signal)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * A response whose body has already arrived, so nothing is left to time out.
+ * An error whose body fails is still that error, without its body.
+ */
+async function arrived(res: Response): Promise<Response> {
+  if (!res.body) return res
+  const body = await res.arrayBuffer().catch((error: unknown) => {
+    if (res.ok) throw error
+    return null
+  })
+  return new Response(body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  })
+}
+
+/**
  * fetch, retrying 429s and 5xxs with backoff (honoring Retry-After), each
- * attempt abandoned after `timeoutMs`. Any other response, or the last
- * attempt's, is returned as is.
+ * attempt abandoned after `timeoutMs`, body included. Any other response, or
+ * the last attempt's, is returned as is, its body already read into memory.
  */
 export async function fetchWithRetry(
   url: string,
@@ -59,11 +101,16 @@ export async function fetchWithRetry(
   { attempts = MAX_ATTEMPTS, timeoutMs = FETCH_TIMEOUT_MS }: FetchOptions = {},
 ): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
-    const timeout = AbortSignal.timeout(timeoutMs)
-    const res = await fetch(url, {
-      ...init,
-      signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
-    })
+    const res = await withDeadline(timeoutMs, async (deadline) =>
+      arrived(
+        await fetch(url, {
+          ...init,
+          signal: init?.signal
+            ? AbortSignal.any([init.signal, deadline])
+            : deadline,
+        }),
+      ),
+    )
     const retryable = res.status === 429 || res.status >= 500
     if (!retryable || attempt >= attempts) return res
     const retryAfter = Number(res.headers.get('retry-after'))

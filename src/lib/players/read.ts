@@ -10,18 +10,7 @@
  * Server-only.
  */
 
-import {
-  aliasedTable,
-  and,
-  asc,
-  desc,
-  eq,
-  gte,
-  inArray,
-  lt,
-  lte,
-  or,
-} from 'drizzle-orm'
+import { aliasedTable, and, asc, eq, gte, inArray, lte, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { teamRef } from './cards'
 import type {
@@ -37,6 +26,13 @@ import {
   teams,
   timelineItems,
 } from '@/lib/db/schema'
+import {
+  ITEM_ORDER,
+  MAX_CURSOR,
+  afterCursor,
+  cursorAfter,
+  newestFirst,
+} from '@/lib/db/pageCursor'
 import { toGameSummary, toTimelineItem } from '@/lib/live/rows'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { sourceFor } from '@/lib/sources'
@@ -53,7 +49,8 @@ const PLAYER_ID = z.string().min(1).max(200)
 
 export const playerPageInput = z.object({
   playerId: PLAYER_ID,
-  before: z.string().max(40).optional(),
+  /** Cursor: the previous page's `nextBefore`. */
+  before: z.string().max(MAX_CURSOR).optional(),
 })
 
 export const playerIdInput = z.object({ playerId: PLAYER_ID })
@@ -94,12 +91,13 @@ export async function readPlayerPage(
             .from(itemPlayers)
             .where(eq(itemPlayers.playerId, data.playerId)),
         ),
-        data.before ? lt(t.occurredAt, data.before) : undefined,
+        afterCursor(ITEM_ORDER, data.before),
       ),
     )
-    .orderBy(desc(t.occurredAt), desc(t.sequence))
+    .orderBy(...newestFirst(ITEM_ORDER))
     .limit(PAGE_SIZE + 1)
   const page = rows.slice(0, PAGE_SIZE)
+  const last = page.at(-1)?.item
 
   return {
     player: {
@@ -118,7 +116,9 @@ export async function readPlayerPage(
       ),
     ),
     nextBefore:
-      rows.length > PAGE_SIZE ? (page.at(-1)?.item.occurredAt ?? null) : null,
+      last && rows.length > PAGE_SIZE
+        ? cursorAfter(last.occurredAt, last.sequence, last.id)
+        : null,
   }
 }
 
