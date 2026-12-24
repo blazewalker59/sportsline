@@ -651,11 +651,13 @@ export const viewerSchema = z
     /**
      * The device this token signed in, and what it may do now: `trade` and
      * `roster` come and go as the Viewer switches them on the Agents page.
-     * Null for an Agent's token or the session cookie.
+     * Null for an Agent's token or the session cookie. Always sent; optional
+     * here because clients built before it don't read it.
      */
     device: z
       .object({ name: z.string(), scopes: z.array(tokenScopeSchema) })
-      .nullable(),
+      .nullable()
+      .optional(),
   })
   .meta({ id: 'Viewer' })
 

@@ -72,8 +72,7 @@
         "readAt",
         "leagues",
         "priceDisplay",
-        "scopes",
-        "device"
+        "scopes"
       ]
     },
     "ViewerProfile": {
