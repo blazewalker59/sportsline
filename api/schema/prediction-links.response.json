@@ -1,0 +1,35 @@
+{
+  "title": "prediction-links.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/KalshiLinks",
+  "$defs": {
+    "KalshiLinks": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "portfolio": {
+          "type": "string"
+        },
+        "legs": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "market",
+        "portfolio",
+        "legs"
+      ]
+    }
+  }
+}
