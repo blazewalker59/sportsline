@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use rune::tok::TextStyle;
-use rune::{El, Live, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, Live, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
 use super::{Frame, TOUCH, header, icons};
 use crate::api::{GameStake, GameSummary, ItemKind, Side, TeamRef, TimelineItem};
@@ -84,7 +84,7 @@ pub fn view(s: &State, f: Frame) -> El {
         .gap(8.0)
         .child(led_lit(8.0))
         .child(label(if s.phone.refreshing { "Reading again" } else { "Let go to refresh" }, f.k))
-        .live_opacity(PULLED.with(Live::clone));
+        .live_opacity(&PULLED.with(Live::clone));
     let body = col().key("body").w_full().h(0.0).grow(1.0).min_h(0.0).child(el().absolute(0.0, 14.0).w_full().child(light)).child(feed);
     col().key("timeline-screen").w_full().h_full().min_h(0.0).child(header(s, f)).child(body)
 }
@@ -105,7 +105,7 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     if let Some(setup) = &s.setup {
         return page.child(shared::setup_card(s, setup, k));
     }
-    page = page.child(board(s, &games, f).on_visible(|s: &mut State, on, _: &mut Tx| s.phone.board_gone = !on));
+    page = page.child(board(s, &games, f).on_visible(|s: &mut State, on, _: &mut rune::Tx| s.phone.board_gone = !on));
     if let Some(n) = shared::narrowed_strip(s, k) {
         page = page.child(n);
     }
@@ -524,7 +524,7 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
                 plays = plays.child(read_divider(k));
             }
         }
-        plays = plays.child(cluster(s, &c, today, f));
+        plays = plays.child(cluster(&c, today, f));
     }
     page = page.child(plays);
     if s.selected.is_none() { page.child(row().w_full().center().child(shared::older(s, k))) } else { page }
@@ -545,7 +545,7 @@ fn read_divider(k: Sig) -> El {
 }
 
 /// One Team's Plays in a row: its avatar at the foot, one label line, then a bubble each.
-fn cluster(s: &State, items: &[&TimelineItem], today: bool, f: Frame) -> El {
+fn cluster(items: &[&TimelineItem], today: bool, f: Frame) -> El {
     let k = f.k;
     let lead = items[0];
     // Seen: the Read Marker moves up to it. Only today's Timeline moves it.

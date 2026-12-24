@@ -2,7 +2,7 @@
 //! (docs/design/iphone.md, "Sign-in"), and the screen it starts from.
 
 use rune::tok::TextStyle;
-use rune::{El, Span, Tx, col, el, row, text};
+use rune::{El, Span, col, el, row, text};
 
 use super::{Frame, wide_key};
 use crate::app::{self, Auth, State};
@@ -27,7 +27,7 @@ pub fn mark(height: f32, k: Sig) -> El {
 
 /// Open the sheet on the server's connect page; the app's own listener waits for its answer.
 /// Development only: a release build has no listener, and waits for the server's one-use codes.
-fn start(s: &mut State, tx: &mut Tx) {
+fn start(s: &mut State, tx: &mut rune::Tx) {
     if !cfg!(any(debug_assertions, feature = "loopback")) {
         s.signed_out(Some("Signing in isn't ready in this build.".into()));
         return;
@@ -84,7 +84,7 @@ pub fn view(s: &State, f: Frame) -> El {
                 );
             }
             foot = foot
-                .child(wide_key("sign-in-google", "Continue with Google", true, k).on_press_tx(start))
+                .child(wide_key("sign-in-google", "Continue with Google", true, k).on_press(start))
                 .child(wide_key("try-demo", "Look around with sample data", false, k).on_press(|s: &mut State| s.start_demo()));
         }
         Auth::Demo | Auth::SignedIn { .. } => {}

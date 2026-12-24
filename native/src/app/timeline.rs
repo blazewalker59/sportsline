@@ -157,7 +157,7 @@ impl State {
     /// The clock has passed into a later Sports Day than the Timeline's today (the Mac woke after
     /// days asleep, before any Play says so): ask the server for today's page, once a day; its
     /// answer moves today on (`Response::Page`). The server's day decides, not the Mac's clock.
-    pub(super) fn check_clock(&mut self, now: chrono::DateTime<chrono::Utc>) {
+    pub(crate) fn check_clock(&mut self, now: chrono::DateTime<chrono::Utc>) {
         if self.is_demo() || !self.view.is_today() || self.view.today.is_empty() {
             return;
         }

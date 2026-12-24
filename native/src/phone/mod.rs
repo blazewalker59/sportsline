@@ -10,7 +10,7 @@ mod sign_in;
 mod timeline;
 
 use rune::tok::TextStyle;
-use rune::{App, AppSpec, Cx, El, Shadow, Spring, Transition, Tx, col, el, icon, row, text};
+use rune::{App, AppSpec, Cx, El, Shadow, Spring, Transition, col, el, icon, row, text};
 
 use crate::app::{self, Auth, State};
 use crate::config::Config;
@@ -149,7 +149,7 @@ fn dock(s: &State, f: Frame) -> El {
                 .gap(3.0)
                 .child(glyph)
                 .child(text(name.to_uppercase()).font(label).color(if on { ink } else { quiet }))
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| pick_tab(s, &scope, tx)),
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| pick_tab(s, &scope, tx)),
         );
     }
     el().key("dock")
@@ -174,7 +174,7 @@ fn dock(s: &State, f: Frame) -> El {
 
 /// A key on the dock: its Scope (All goes back to the League last chosen under it). The current
 /// one again lets go of any narrowing, then goes to the top.
-fn pick_tab(s: &mut State, scope: &str, tx: &mut Tx) {
+fn pick_tab(s: &mut State, scope: &str, tx: &mut rune::Tx) {
     let on_all = s.scope == "all" || s.scope.starts_with("league:");
     if scope == s.scope || (scope == "all" && on_all) {
         if !s.clear_narrowing() {
@@ -227,7 +227,7 @@ fn header(s: &State, f: Frame) -> El {
             let ink = if on { k.bg } else { k.muted };
             r.child(icon(&icons::SPARK, 14.0).color(ink)).child(text("HIGHLIGHTS").font(LABEL_3XS_BOLD).color(ink))
         })
-        .on_press_tx(|s: &mut State, tx: &mut Tx| {
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
             s.view.highlights = !s.view.highlights;
             tx.haptic(rune::Haptic::Selection);
         });
@@ -329,14 +329,14 @@ fn wide_key(key: &'static str, name: &str, primary: bool, k: Sig) -> El {
 
 /// In front again: the sockets reconnect and read what they missed, and a new Sports Day is
 /// noticed. Nothing already here is read again.
-fn on_visibility(s: &mut State, visible: bool, _: &mut Tx) {
+fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     if visible {
         crate::live::nudge();
         s.check_clock(chrono::Utc::now());
     }
 }
 
-fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = app::poll(s, now, tx);
     if s.phone.refreshing && !s.page_loading {
         s.phone.refreshing = false;
