@@ -13,6 +13,7 @@
 
 import type { Route } from './v1'
 import { UserError } from '@/lib/userError'
+import { ensureDay, ensureDayInput } from '@/lib/timeline/ensureDay'
 import { pickHistory, slateOn } from '@/lib/sharp/queries'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import {
@@ -65,6 +66,15 @@ function num(value: string | undefined): number | undefined {
 }
 
 export const EXTRA_ROUTES: ReadonlyArray<Route> = [
+  // ─── A past Sports Day no one has opened yet ────────────────────────────
+  {
+    method: 'POST',
+    pattern: /^\/sports-days\/([^/]+)\/ensure$/,
+    scope: 'account',
+    handle: ({ ctx, params: [sportsDay] }) =>
+      ensureDay(ctx, ensureDayInput.parse({ sportsDay })),
+  },
+
   // ─── Sharp picks (docs/adr/0006) ────────────────────────────────────────
   get(/^\/sharp$/, ({ ctx }) => slateOn(ctx.db, sportsDayOf(new Date()))),
   get(/^\/sharp\/history$/, ({ ctx }) => pickHistory(ctx.db)),
