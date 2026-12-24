@@ -253,8 +253,12 @@ const ROUTES: Array<Route> = [
   get(
     /^\/predictions\/record$/,
     async ({ ctx }): Promise<z.output<typeof predictionRecordSchema>> => {
-      const linked = (await readKalshiConnection(ctx)) !== null
-      return { linked, record: linked ? await readPredictionRecord(ctx) : [] }
+      const [connection, record] = await Promise.all([
+        readKalshiConnection(ctx),
+        readPredictionRecord(ctx),
+      ])
+      const linked = connection !== null
+      return { linked, record: linked ? record : [] }
     },
   ),
   get(/^\/fantasy$/, ({ ctx }) => readFantasyView(ctx)),
@@ -441,11 +445,14 @@ function viewerLeague({ db, viewer }: ViewerContext, id: string) {
 async function readPredictionsView(
   ctx: ViewerContext,
 ): Promise<z.output<typeof predictionsSchema>> {
-  const connection = await readKalshiConnection(ctx)
+  const [connection, made] = await Promise.all([
+    readKalshiConnection(ctx),
+    readPredictions(ctx),
+  ])
   return {
     linked: connection !== null,
     connection,
-    predictions: connection ? await readPredictions(ctx) : [],
+    predictions: connection ? made : [],
   }
 }
 
