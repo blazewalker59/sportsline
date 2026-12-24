@@ -84,9 +84,17 @@ describe('failing jobs', () => {
 
 describe('admins', () => {
   it('match by email, ignoring case', () => {
-    const env = { ADMIN_EMAILS: 'blazewalker59@gmail.com' }
-    expect(isAdmin(env, 'BlazeWalker59@gmail.com')).toBe(true)
+    const env = { ADMIN_ADDRESSES: 'admin@example.com' }
+    expect(isAdmin(env, 'Admin@Example.com')).toBe(true)
     expect(isAdmin(env, 'someone@else.com')).toBe(false)
-    expect(isAdmin({}, 'blazewalker59@gmail.com')).toBe(false)
+    expect(isAdmin({}, 'admin@example.com')).toBe(false)
+  })
+
+  it('are nobody when the secret is missing or empty', () => {
+    for (const ADMIN_ADDRESSES of [undefined, '', ' ', ',', ' , ']) {
+      expect(isAdmin({ ADMIN_ADDRESSES }, 'admin@example.com')).toBe(false)
+      expect(isAdmin({ ADMIN_ADDRESSES }, '')).toBe(false)
+      expect(isAdmin({ ADMIN_ADDRESSES }, null)).toBe(false)
+    }
   })
 })

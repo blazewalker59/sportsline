@@ -24,12 +24,13 @@ import type { ViewerSync } from '@/lib/live/ViewerSync'
  * does not inherit them): DB, LIVE_GAME, LIVE_HUB, SCHEDULER, VIEWER_SYNC.
  *
  * Public vars (wrangler.jsonc env.production.vars, not secrets):
- * CANONICAL_HOST, VAPID_PUBLIC_KEY, VAPID_SUBJECT, ADMIN_EMAILS.
+ * CANONICAL_HOST, VAPID_PUBLIC_KEY, VAPID_SUBJECT.
  *
  * Secrets (`wrangler secret put <NAME> --env production`; names and local
  * placeholders in .env.example, copied to .dev.vars): BETTER_AUTH_SECRET,
  * BETTER_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
- * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK.
+ * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK,
+ * ADMIN_ADDRESSES.
  */
 export interface CloudflareEnv {
   DB: D1Database
@@ -54,8 +55,9 @@ export interface CloudflareEnv {
   ESPN_ENCRYPTION_KEY?: string
   /** The Odds API key: sharp books' prices for Sharp picks (docs/adr/0006). */
   ODDS_API_KEY?: string
-  /** Emails (comma-separated) who see the health page and get error pushes. */
-  ADMIN_EMAILS?: string
+  /** Emails (comma-separated) who see the health page and get error pushes.
+   *  A secret, so no address is in this public repo. Missing means nobody. */
+  ADMIN_ADDRESSES?: string
 }
 
 export type Database = DrizzleD1Database<typeof schema>

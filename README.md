@@ -58,6 +58,8 @@ Worker secrets (`wrangler secret put <NAME> --env production`). Every name
 - `ESPN_ENCRYPTION_KEY` (32 bytes, base64; seals ESPN session cookies)
 - `ODDS_API_KEY` (sharp-book prices)
 - `VAPID_PRIVATE_JWK` (Web Push private key)
+- `ADMIN_ADDRESSES` (emails, comma-separated, who see `/admin` and get error
+  pushes; missing or empty means nobody)
 
 Public vars live in `wrangler.jsonc` under `env.production.vars`, not as
-secrets: `CANONICAL_HOST`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `ADMIN_EMAILS`.
+secrets: `CANONICAL_HOST`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`.

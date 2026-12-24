@@ -26,7 +26,7 @@ vi.mock('@/lib/push/webpush', () => ({
 
 const env = {
   DB: {},
-  ADMIN_EMAILS: 'admin@example.com',
+  ADMIN_ADDRESSES: 'admin@example.com',
   VAPID_PUBLIC_KEY: 'pub',
   VAPID_PRIVATE_JWK: '{}',
 } as unknown as CloudflareEnv

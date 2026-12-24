@@ -37,10 +37,10 @@ describe.skipIf(!isBun)('serviceAccount', () => {
 
   it("finds an admin's key whatever case their email is stored in", async () => {
     const { serviceAccount } = await import('@/lib/sharp/kalshi')
-    const env = { ADMIN_EMAILS: 'admin@example.com' } as CloudflareEnv
+    const env = { ADMIN_ADDRESSES: 'admin@example.com' } as CloudflareEnv
     expect(await serviceAccount(env, db)).toMatchObject({ keyId: 'key-a1' })
     expect(
-      await serviceAccount({ ADMIN_EMAILS: '' } as CloudflareEnv, db),
+      await serviceAccount({ ADMIN_ADDRESSES: '' } as CloudflareEnv, db),
     ).toBeNull()
   })
 })

@@ -84,7 +84,7 @@ describe.skipIf(!isBun)('ops server functions', () => {
     state.opened = await sqliteDb()
     state.env = {
       DB: {},
-      ADMIN_EMAILS: 'admin@example.com',
+      ADMIN_ADDRESSES: 'admin@example.com',
     } as unknown as CloudflareEnv
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)

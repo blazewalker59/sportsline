@@ -20,7 +20,7 @@ const NOTIFY_EVERY_MS = 6 * 3_600_000
 export type OpsEnv = Pick<
   CloudflareEnv,
   | 'DB'
-  | 'ADMIN_EMAILS'
+  | 'ADMIN_ADDRESSES'
   | 'VAPID_PUBLIC_KEY'
   | 'VAPID_PRIVATE_JWK'
   | 'VAPID_SUBJECT'
@@ -157,15 +157,15 @@ async function notifyAdmins(
 }
 
 /** The admins' emails, lower-cased. */
-export function adminEmails(env: Pick<CloudflareEnv, 'ADMIN_EMAILS'>) {
-  return (env.ADMIN_EMAILS ?? '')
+export function adminEmails(env: Pick<CloudflareEnv, 'ADMIN_ADDRESSES'>) {
+  return (env.ADMIN_ADDRESSES ?? '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean)
 }
 
 export function isAdmin(
-  env: Pick<CloudflareEnv, 'ADMIN_EMAILS'>,
+  env: Pick<CloudflareEnv, 'ADMIN_ADDRESSES'>,
   email: string | null | undefined,
 ): boolean {
   return Boolean(email) && adminEmails(env).includes(email!.toLowerCase())
