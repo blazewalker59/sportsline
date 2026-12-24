@@ -72,29 +72,144 @@ an app soon after it leaves the screen, and can take its listener away.
 **On the iPhone, Google's page opens in the system's sign-in sheet** (`ASWebAuthenticationSession`), over our app.
 The Viewer never leaves Sportsline, sees the real address, and has their saved passwords. The sheet can return in two ways:
 
-| | A. Loopback, no API change | B. App address and a code, small API change |
+| | A. Loopback, today's API | B. The app's address and a one-use code |
 |---|---|---|
-| How it returns | `http://127.0.0.1:<port>/callback`, as on the Mac; our app is in front, so its listener runs | `sportsline://callback`, which iOS hands to the sheet |
-| Viewer switches to a passcode app | iOS may suspend us. On return the app must reopen the same port before the page redirects: a race it can lose, and then they start again | Works: nothing is listening |
-| iOS closes the app meanwhile | Starts again | Starts again |
-| What the redirect carries | The token itself | A one-use code, useless without a secret the app holds |
+| How it returns | `http://127.0.0.1:<port>/callback`, as on the Mac; our app is in front, so its listener runs | `sportsline://native/callback`, which iOS hands to the sheet |
+| Viewer switches to a passcode app | iOS may suspend us, and the listener can miss the answer; they start again | Works: nothing is listening |
+| What the address carries | The token itself | A code that is useless without a secret only the app holds |
 
-**Plan: build on A now, ship on B.** A lets the app be built against today's API. B should be in before anyone
-relies on the app, because two-factor sign-in is exactly the case A can lose. The app keeps one `signin.rs`, and only
-the return step differs. Neither has been run yet. The token is kept in the iPhone's Keychain either way.
+**A is for development only. The released app uses B, and has no fallback to A.** B goes into the Blood backend
+only, made by the integrator once the cutover is verified; the JS server never gets it. If the cutover were rolled
+back, phones already signed in would keep working and new phone sign-ins would get the 400 page until Blood
+returned. Neither route has been run on iOS yet. The token is kept in the iPhone's Keychain either way.
 
-**The API change for B** (proposal only; the backend is mid-cutover, so where it lands is the owner's call):
+## Handover: phone sign-in in the Blood backend
 
-1. `GET /native/connect` also accepts exactly `redirect=sportsline://callback`, and only with a
-   `code_challenge` (PKCE, S256). Loopback stays as it is for the Mac.
-2. For that redirect, `/native/connect/complete` returns `?code=…&state=…` in place of the token. The code is the
-   pending request signed as its cookie already is, plus the Viewer and the challenge, good for 60 seconds.
-3. New `POST /native/connect/token` takes `code` and `code_verifier`, checks both, and mints the device token. The
-   request's id is the token's primary key, as now, so a code works once. No new table or migration.
-4. Wording: "Mac app" and the default name "Mac" become device-neutral.
+Status: **proposed, ready to build after the cutover is verified.** It touches `slserver/native.blood`, one route in
+`slserver/serve.blood`, and `docs/api-v1.md`. **It needs storage** (an earlier draft said it didn't): a code that is
+stored hashed and works once can't live only in a signed cookie. The existing `verification` table is enough, so
+there is **no migration**.
 
-A custom scheme needs no Apple account. Another app could claim the same scheme, which is why the token must
-never travel in it.
+### The flow
+
+1. **The app** makes a `state` and a `code_verifier` (32 random bytes each, base64url, so 43 characters), keeps both in
+   memory only, and opens the sheet at
+
+   ```
+   GET /native/connect?redirect=sportsline://native/callback&state=<state>
+       &code_challenge=<base64url(SHA-256(code_verifier))>&code_challenge_method=S256[&name=<device name>]
+   ```
+
+2. **`connect_start`** checks it (table below), adds `challenge` to the sealed cookie, and goes to Google as today.
+3. **`connect_complete`** makes the same checks as today (cookie, 5 minutes, a session made by this sign-in). Then, in
+   place of a token, it makes a **code** (32 random bytes, base64url), stores only its hash, and answers
+
+   ```
+   302 sportsline://native/callback?code=<code>&state=<state>
+   302 sportsline://native/callback?error=access_denied&state=<state>     cancelled or failed
+   ```
+
+4. **The app** checks `state`, then redeems the code from its own network stack, not the browser:
+
+   ```
+   POST /native/connect/token
+   content-type: application/json
+   {"code": "…", "code_verifier": "…", "state": "…"}
+
+   200 {"token": "sl_…"}            cache-control: no-store
+   400 {"error": {"code": "invalid_code", "message": "This sign-in has expired. Start again."}}
+   ```
+
+   The device token is minted here, never earlier, and appears only in this response body: never in a URL, a
+   redirect, a log or the database (`api_tokens` keeps its hash, as now).
+
+### What is stored
+
+One `verification` row for each code, beside the `auth-state:` rows already there:
+
+| Column | Value |
+|---|---|
+| `id` | the pending request's id, which becomes the device token's id |
+| `identifier` | `native-code:` and the hex SHA-256 of the code |
+| `value` | JSON: `viewerId`, `challenge`, `stateHash` (hex SHA-256 of `state`), `name` |
+| `expires_at` | 60 seconds after issue |
+
+The code, `state` and verifier are never stored or logged in the clear. Issuing a code also deletes
+`native-code:` rows that have expired, so abandoned sign-ins don't pile up.
+
+### Rules
+
+- **Accepted requests.** Everything else is today's 400 page, with no redirect:
+
+  | `redirect` | `code_challenge` | Result |
+  |---|---|---|
+  | loopback, as today | absent | Today's Mac flow, unchanged |
+  | loopback | present | 400: the two flows don't mix |
+  | exactly `sportsline://native/callback` | 43 base64url characters, method `S256` | The phone flow |
+  | exactly `sportsline://native/callback` | missing, malformed, or method missing or `plain` | 400: no downgrade |
+
+- **Single redemption, atomically.** Redeeming starts with one statement,
+  `DELETE FROM verification WHERE identifier = ? RETURNING id, value, expires_at`. Only the request that gets the row
+  goes on. A read followed by a delete would let two requests both win.
+- **Any attempt spends the code.** After the delete, check expiry, `state` and
+  `base64url(SHA-256(code_verifier)) == challenge`, comparing in constant time. A failure doesn't put the row back: a
+  stolen code can then at worst spoil one sign-in, and the Viewer starts again.
+- **One answer for every failure.** Unknown, spent, expired, wrong verifier and wrong `state` get the same 400 body.
+- **The pending request completes once.** `connect_complete` shows "already used" if its id is in `verification` or
+  `api_tokens`.
+- **The endpoint** takes `POST` with a JSON body of at most 2 KB (else 405, 415 or 413). It ignores cookies, sets none
+  and sends no CORS headers. The verifier must be 43 to 128 of `A–Z a–z 0–9 - . _ ~`.
+- **Lost answer.** If the reply never arrives, the app doesn't retry; the Viewer signs in again. The unused token
+  stays listed on the Agents page and counts toward the 10-device cap until retired or revoked.
+
+### Beside the Mac's flow
+
+- Same `/native/connect`, cookie, Google step, device-token kind, default scopes (`read`, `account`) and cap of 10,
+  which Macs and phones share. `retire_old_devices` runs at redemption for a phone, at completion for a Mac.
+- Mac requests and answers stay byte for byte as they are, except the wording below. `parity/api/flow-native.jsonl`
+  keeps guarding that. The phone's cases go in Blood's own tests, since the JS server has nothing to compare.
+- A cookie sealed before the deploy has no `challenge`, so it must still read as a Mac request.
+- Wording becomes device-neutral: "Sportsline for Mac", "only opens from the Mac app", and "Mac apps" on the Agents
+  page. The Mac's default name stays "Mac"; the phone's is "iPhone".
+
+**Watch for:** `url_with_params` adds a `/` to an address with no path, which is why the redirect has one.
+`serve_native_connect` refuses everything but `GET`, so `serve.blood` needs a separate route for the new `POST`.
+
+### What this does and doesn't protect
+
+It covers a code that leaks from the address, a log or another app claiming the scheme, and replays of one. It
+doesn't stop a hostile app from running its own sign-in from the start under our name, if the Viewer completes
+Google in it; the Mac's flow has the same limit. Universal links would close that, and need a paid Apple account.
+
+### Tests
+
+Server (a fake clock, no network):
+
+1. The whole flow gives a token that reads `/api/v1/viewer` as the right Viewer, with `read` and `account`, kind `device`.
+2. No `Location` header, log line or database row in the flow contains the token, the code or the verifier in the clear.
+3. Every row of the accepted-requests table; also near misses of the redirect: another host, a trailing `/`, a query, a
+   fragment, a port, user info, capitals, `sportsline:native/callback`.
+4. Redeeming twice: the second is refused and the first token still works.
+5. Twenty simultaneous redemptions of one code: exactly one 200, and one `api_tokens` row.
+6. Good at 59 seconds, refused at 61.
+7. A wrong verifier is refused, and the right one afterwards is refused too. The same for a wrong `state`.
+8. Unknown, spent, expired, wrong-verifier and wrong-`state` answers are byte-identical.
+9. A code from one sign-in with another's verifier and `state` is refused.
+10. A second `/complete` for one request issues no second code, both before and after redemption.
+11. A `native-code:` value used as Google's OAuth `state` is refused, and an `auth-state:` value used as a code is refused.
+12. Cancelling at Google returns `error=access_denied` with `state`, and stores no code.
+13. A Viewer deleted between completion and redemption gets the same 400 and no token.
+14. An eleventh device retires the least recently used at redemption, whichever kind it is; an unredeemed code retires none.
+15. Wrong method, content type or size; cookies sent with the `POST` change nothing and none are set.
+16. Expired `native-code:` rows are deleted on the next issue; live ones and `auth-state:` rows stay.
+17. The Mac's `flow-native.jsonl` passes, and a cookie sealed without `challenge` completes as a Mac's.
+
+App:
+
+18. A callback with the wrong or no `state`, or no code, is refused without any request being sent.
+19. A new `state` and verifier for each attempt; both are dropped on success, cancel or failure, and never logged.
+20. Closing the sheet cancels; leaving for another app and returning still signs in; a lost reply says to start again.
+21. The release build has no loopback listener on iOS.
 
 ## Push notifications: what the API would need (not being built)
 
