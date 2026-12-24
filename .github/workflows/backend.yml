@@ -41,6 +41,9 @@ jobs:
           eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew install lld
           echo "BLOOD_WASM_LD=$(brew --prefix lld)/bin/wasm-ld" >> "$GITHUB_ENV"
+          # Blood lowers to LLVM IR and compiles it with cc: Ubuntu's clang is too old for that IR,
+          # so the Worker build uses Homebrew's LLVM (lld's dependency) first on PATH.
+          echo "LLVM_BIN=$(brew --prefix llvm)/bin" >> "$GITHUB_ENV"
       - name: Tools for the golden suite
         run: sqlite3 --version && python3 --version
       - name: Fetch locked packages (Blood's own, package.lock)
@@ -50,6 +53,6 @@ jobs:
       - name: Unit and property tests
         run: blood test sl slnet slserver
       - name: Build the Worker
-        run: ./worker/build.sh
+        run: PATH="$LLVM_BIN:$PATH" CC="$LLVM_BIN/clang" ./worker/build.sh
       - name: Golden /api/v1 regression
         run: ./test/golden/run.sh
