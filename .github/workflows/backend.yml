@@ -16,12 +16,13 @@ permissions:
   contents: read
 jobs:
   backend:
-    # Blood 0.0.19's macOS arm64 release, and Homebrew's lld for the wasm32 link.
-    runs-on: macos-15
+    # Blood 0.0.19's official Linux x86_64 release, and Homebrew's lld (the image ships Homebrew)
+    # for the wasm32 link: the LLVM 23 linker that takes Blood's bitcode.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       BLOOD_VERSION: 0.0.19
-      BLOOD_SHA256: 7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128
+      BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
     defaults:
       run:
         working-directory: backend
@@ -30,15 +31,18 @@ jobs:
       - name: Install Blood (official release, checksum pinned)
         run: |
           d="$RUNNER_TEMP/blood"; mkdir -p "$d"
-          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-macos-arm64.tar.gz"
-          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$d"
           echo "$d" >> "$GITHUB_PATH"
           echo "BLOOD_HOME=$d" >> "$GITHUB_ENV"
       - name: Install lld (wasm-ld)
         run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew install lld
           echo "BLOOD_WASM_LD=$(brew --prefix lld)/bin/wasm-ld" >> "$GITHUB_ENV"
+      - name: Tools for the golden suite
+        run: sqlite3 --version && python3 --version
       - name: Fetch locked packages (Blood's own, package.lock)
         run: blood pkg fetch
       - name: Check
