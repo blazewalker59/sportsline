@@ -39,6 +39,8 @@ jobs:
         run: |
           brew install lld
           echo "BLOOD_WASM_LD=$(brew --prefix lld)/bin/wasm-ld" >> "$GITHUB_ENV"
+      - name: Fetch locked packages (Blood's own, package.lock)
+        run: blood pkg fetch
       - name: Check
         run: blood check
       - name: Unit and property tests
