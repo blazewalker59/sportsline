@@ -14,7 +14,11 @@ import type { WireLeague } from './matchup'
 import type { WireAvailable } from './freeAgents'
 import type { WireMove } from './moves'
 import type { WireProSchedule } from './proSchedule'
-import { BROWSER_USER_AGENT, fetchWithRetry } from '@/lib/sources/pool'
+import {
+  BROWSER_USER_AGENT,
+  fetchWithRetry,
+  withDeadline,
+} from '@/lib/sources/pool'
 
 export interface EspnSession {
   swid: string
@@ -340,24 +344,25 @@ export async function postMove(
   move: WireMove,
 ): Promise<{ status: number | null; body: unknown }> {
   const url = `https://lm-api-writes.fantasy.espn.com/apis/v3/games/${SPORTS[sport].code}/seasons/${season}/segments/0/leagues/${encodeURIComponent(leagueId)}/transactions/`
-  let res: Response
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        accept: 'application/json',
-        'content-type': 'application/json',
-        'user-agent': BROWSER_USER_AGENT,
-        origin: 'https://fantasy.espn.com',
-        referer: 'https://fantasy.espn.com/',
-        cookie: `espn_s2=${session.espnS2}; SWID=${bracedSwid(session.swid)}`,
-      },
-      body: JSON.stringify(move),
-      signal: AbortSignal.timeout(MOVE_TIMEOUT_MS),
+    return await withDeadline(MOVE_TIMEOUT_MS, async (signal) => {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'user-agent': BROWSER_USER_AGENT,
+          origin: 'https://fantasy.espn.com',
+          referer: 'https://fantasy.espn.com/',
+          cookie: `espn_s2=${session.espnS2}; SWID=${bracedSwid(session.swid)}`,
+        },
+        body: JSON.stringify(move),
+        signal,
+      })
+      const body: unknown = await res.json().catch(() => null)
+      return { status: res.status, body }
     })
   } catch {
     return { status: null, body: null }
   }
-  const body: unknown = await res.json().catch(() => null)
-  return { status: res.status, body }
 }
