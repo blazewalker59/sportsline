@@ -8,12 +8,7 @@
  * Players are named from its opted-in Games' plays and box scores.
  */
 
-import {
-  HALVES,
-  fetchTeamSchedule,
-  parseScoreboard,
-  teamLogo,
-} from '../espn/common'
+import { fetchTeamSchedule, parseScoreboard, teamLogo } from '../espn/common'
 import { LIVE_POLL, getJson as jsonFrom } from '../pool'
 import { espnAthleteOverview } from '../espn/athlete'
 import { parseGame } from '../nba/parse'
@@ -45,7 +40,7 @@ export const cbbAdapter: SourceAdapter = {
       await pollJson<NbaSummary>(
         `${SITE}/summary?event=${encodeURIComponent(sourceGameId)}`,
       ),
-      HALVES,
+      'cbb',
     )
   },
   async roster() {

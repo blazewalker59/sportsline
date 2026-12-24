@@ -6,7 +6,7 @@ import { parseGame } from '@/lib/sources/nba/parse'
 
 // A finished men's college basketball Game from ESPN's summary:
 // Milwaukee 67, Florida 76.
-const snapshot = parseGame(fixture as unknown as NbaSummary, HALVES)
+const snapshot = parseGame(fixture as unknown as NbaSummary, 'cbb')
 
 describe('men’s college basketball (ESPN, the NBA’s shapes in halves)', () => {
   it('reads the final score', () => {
@@ -14,6 +14,17 @@ describe('men’s college basketball (ESPN, the NBA’s shapes in halves)', () =
     expect(snapshot.score).toEqual({ away: 67, home: 76 })
     expect(snapshot.away.abbreviation).toBe('MILW')
     expect(snapshot.home.abbreviation).toBe('FLA')
+  })
+
+  it('is a college Game: its League, the schools’ logos, their ranks', () => {
+    expect(snapshot.league).toBe('cbb')
+    expect(snapshot.away).toMatchObject({ sourceId: '270', rank: null })
+    expect(snapshot.home).toMatchObject({ sourceId: '57', rank: 3 })
+    for (const team of [snapshot.away, snapshot.home]) {
+      expect(team.logoUrl).toContain(`/ncaa/500-dark/${team.sourceId}.png`)
+      // Its conference ids aren't football's, so it says none.
+      expect(team).not.toHaveProperty('conference')
+    }
   })
 
   it('labels plays by half, never by quarter', () => {
