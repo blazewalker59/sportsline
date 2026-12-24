@@ -34,7 +34,6 @@ import { parseFeed } from '@/lib/sources/mlb/parse'
 import { parseGame as parseBasketball } from '@/lib/sources/nba/parse'
 import { parseGame as parseFootball } from '@/lib/sources/nfl/parse'
 import { parseGame as parseHockey } from '@/lib/sources/nhl/parse'
-import { HALVES } from '@/lib/sources/espn/common'
 import {
   apiSituation,
   itemRow,
@@ -52,7 +51,7 @@ const GAMES: Array<[string, League, GameSnapshot]> = [
   [
     'CBB final',
     'cbb',
-    parseBasketball(cbbFinal as unknown as NbaSummary, HALVES),
+    parseBasketball(cbbFinal as unknown as NbaSummary, 'cbb'),
   ],
   [
     'NFL live',

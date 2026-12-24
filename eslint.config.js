@@ -44,6 +44,23 @@ export default [
     },
   },
 
+  // AbortSignal.timeout can't be cancelled, and its timer keeps a Durable
+  // Object active, and billed, until it fires (docs/adr/0001, "Duration").
+  {
+    name: 'sportsline/deadlines',
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "MemberExpression[object.name='AbortSignal'][property.name='timeout']",
+          message: 'Use withDeadline from "@/lib/sources/pool".',
+        },
+      ],
+    },
+  },
+
   // The server renders in UTC with its own locale, the browser in the
   // Viewer's: dates, times and numbers formatted with the runtime's defaults
   // differ between the two and break hydration. Format them through

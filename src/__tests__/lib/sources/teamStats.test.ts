@@ -17,7 +17,6 @@ import type { NbaSummary } from '@/lib/sources/nba/feed'
 import type { MlbFeed } from '@/lib/sources/mlb/feed'
 import type { NhlBoxscore, NhlPlayByPlay } from '@/lib/sources/nhl/feed'
 import type { TeamStat } from '@/lib/model/types'
-import { HALVES } from '@/lib/sources/espn/common'
 import { parseGame as parseFootball } from '@/lib/sources/nfl/parse'
 import { parseGame as parseBasketball } from '@/lib/sources/nba/parse'
 import { parseFeed } from '@/lib/sources/mlb/parse'
@@ -71,7 +70,7 @@ describe('team totals by Source', () => {
       'Rebounds',
     ])
     expect(find(nba?.teamStats, 'Field goals')?.away).toMatch(/^\d+-\d+$/)
-    const cbb = parseBasketball(cbbSummary as unknown as NbaSummary, HALVES).box
+    const cbb = parseBasketball(cbbSummary as unknown as NbaSummary, 'cbb').box
     expect(labels(cbb?.teamStats)).toContain('Turnovers')
   })
 
