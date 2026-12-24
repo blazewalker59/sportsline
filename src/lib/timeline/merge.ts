@@ -65,11 +65,16 @@ export function applyEvents(
   return next
 }
 
-/** Newest first; ties broken by in-Game order. */
+/**
+ * Newest first; ties broken by in-Game order, then id, as the server pages
+ * them (src/lib/db/pageCursor.ts).
+ */
 export function orderedItems(state: TimelineState): Array<TimelineItem> {
   return [...state.items.values()].sort(
     (a, b) =>
-      b.occurredAt.localeCompare(a.occurredAt) || b.sequence - a.sequence,
+      b.occurredAt.localeCompare(a.occurredAt) ||
+      b.sequence - a.sequence ||
+      (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
   )
 }
 
