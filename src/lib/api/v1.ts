@@ -296,33 +296,29 @@ const ROUTES: Array<Route> = [
   ),
 
   // ─── trade: cash out (docs/adr/0012), Agents' proposals (0008) ──────────
+  // Input is parsed before kalshiGuarded, which calls whatever fails inside
+  // it Kalshi's trouble.
   post(
     /^\/predictions\/([^/]+)\/cash-out\/quote$/,
     'trade',
-    ({ ctx, params: [id], body, device }) =>
-      kalshiGuarded(ctx.env, 'quote', ctx.viewer.id, () =>
-        quoteCashOut(
-          ctx.env,
-          ctx.viewer.id,
-          predictionIdInput.parse(id),
-          cashOutQuoteInput.parse(body),
-          device,
-        ),
-      ),
+    ({ ctx, params: [id], body, device }) => {
+      const predictionId = predictionIdInput.parse(id)
+      const input = cashOutQuoteInput.parse(body)
+      return kalshiGuarded(ctx.env, 'quote', ctx.viewer.id, () =>
+        quoteCashOut(ctx.env, ctx.viewer.id, predictionId, input, device),
+      )
+    },
   ),
   post(
     /^\/predictions\/([^/]+)\/cash-out$/,
     'trade',
-    ({ ctx, params: [id], body, device }) =>
-      kalshiGuarded(ctx.env, 'sell', ctx.viewer.id, () =>
-        cashOut(
-          ctx.env,
-          ctx.viewer.id,
-          predictionIdInput.parse(id),
-          cashOutInput.parse(body),
-          device,
-        ),
-      ),
+    ({ ctx, params: [id], body, device }) => {
+      const predictionId = predictionIdInput.parse(id)
+      const input = cashOutInput.parse(body)
+      return kalshiGuarded(ctx.env, 'sell', ctx.viewer.id, () =>
+        cashOut(ctx.env, ctx.viewer.id, predictionId, input, device),
+      )
+    },
     async ({ ctx, body }) => {
       const input = cashOutInput.safeParse(body)
       return input.success
@@ -332,17 +328,20 @@ const ROUTES: Array<Route> = [
   ),
   get(
     /^\/cash-outs\/([^/]+)$/,
-    ({ ctx, params: [id] }) =>
-      kalshiGuarded(ctx.env, 'read', ctx.viewer.id, () =>
-        readCashOut(ctx.env, ctx.viewer.id, cashOutIdInput.parse(id)),
-      ),
+    ({ ctx, params: [id] }) => {
+      const cashOutId = cashOutIdInput.parse(id)
+      return kalshiGuarded(ctx.env, 'read', ctx.viewer.id, () =>
+        readCashOut(ctx.env, ctx.viewer.id, cashOutId),
+      )
+    },
     'trade',
   ),
-  post(/^\/cash-outs\/([^/]+)\/cancel$/, 'trade', ({ ctx, params: [id] }) =>
-    kalshiGuarded(ctx.env, 'drop', ctx.viewer.id, () =>
-      dropQuote(ctx.env, ctx.viewer.id, cashOutIdInput.parse(id)),
-    ),
-  ),
+  post(/^\/cash-outs\/([^/]+)\/cancel$/, 'trade', ({ ctx, params: [id] }) => {
+    const cashOutId = cashOutIdInput.parse(id)
+    return kalshiGuarded(ctx.env, 'drop', ctx.viewer.id, () =>
+      dropQuote(ctx.env, ctx.viewer.id, cashOutId),
+    )
+  }),
   get(/^\/trades$/, ({ ctx }) => readTrading(ctx.db, ctx.viewer.id), 'trade'),
   post(
     /^\/trades\/([^/]+)\/approve$/,
