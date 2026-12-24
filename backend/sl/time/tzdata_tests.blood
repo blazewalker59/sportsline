@@ -1,21 +1,16 @@
 namespace sl.time
 
-/// The host's IANA tz release, from its zoneinfo (`+VERSION` on macOS; `tzdata.zi`'s `# version` line
-/// on Linux), if it says.
+/// The host's IANA tz release when its zoneinfo is the upstream default build (macOS ships one, with
+/// `+VERSION`). Debian and Ubuntu build theirs with `backzone` (other pre-1970 histories), so even
+/// the same release differs there: no comparison then.
 priv fn host_tzdata_version() -> Option<str> needs { std.sys.Fs } {
     let v: str = std.sys.Fs.read_text("/usr/share/zoneinfo/+VERSION") ?? ""
-    if v.trim() != "" { return .Some(v.trim().clone()) }
-    let zi: str = std.sys.Fs.read_text("/usr/share/zoneinfo/tzdata.zi") ?? ""
-    for line in zi.split("\n") {
-        if line.starts_with("# version ") { return .Some(line[10..].trim().clone()) }
-        if !line.starts_with("#") { break }
-    }
-    .None
+    if v.trim() != "" { .Some(v.trim().clone()) } else { .None }
 }
 
 test "embedded IANA zones (H-TZ) equal the system's zoneinfo, aliases included" {
-    // Compared with the host's files only when the host ships the same tz release (a different
-    // release legitimately differs); every zone must load from the embedded table regardless.
+    // Compared with the host's files only when they're the same release, upstream-built (anything
+    // else legitimately differs); every zone must load from the embedded table regardless.
     let same_release: bool = provide { std.sys.Host } { host_tzdata_version() == .Some(TZDATA_VERSION) }
     for name in ["America/New_York", "Europe/London", "Australia/Lord_Howe", "Asia/Kolkata", "US/Eastern", "America/Argentina/Buenos_Aires", "Pacific/Chatham"] {
         // No filesystem at all: the rules must come from the embedded table.
