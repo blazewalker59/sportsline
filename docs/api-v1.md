@@ -336,7 +336,7 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 
 | Endpoint | Body | Answer |
 | --- | --- | --- |
-| `POST /api/v1/sign-out` (needs only `read`) | none | 204; this device's token stops working at once. A retry after a lost answer gets a 401, which means the same: signed out. Close the `/live` socket too: one already open isn't cut off |
+| `POST /api/v1/sign-out` (needs only `read`) | none | 204; this device's token stops working at once. Never a 429. A retry after a lost answer gets a 401, which means the same: signed out. Close the `/live` socket too: one already open isn't cut off |
 | `POST /api/v1/follows` | `{kind:"league"\|"team"\|"player", target, following:boolean}` | every Follow, as in `/viewer` (`follows.response.json`) |
 | `POST /api/v1/reactions` | `{itemId, emoji}`: one of 🔥 😱 😭 💀 🐐 👏, or `null` to clear | 204; with `Prefer: return=representation`, 200 and the item's `ItemReactions` after the change (`reaction.response.json`) |
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |

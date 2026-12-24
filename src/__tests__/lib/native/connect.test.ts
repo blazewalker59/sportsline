@@ -814,6 +814,38 @@ describe.skipIf(!isBun)('/native/connect', () => {
       expect(auth.reported).toHaveLength(1)
     })
 
+    it('gives a phone its own 180 requests a minute, and always lets it sign out', async () => {
+      const { token } = (await (await redeem(await newCode())).json()) as {
+        token: string
+      }
+      const call = async (method: string, path: string, key?: string) =>
+        (
+          await serveApiV1(
+            new Request(`${BASE}/api/v1${path}`, {
+              method,
+              headers: {
+                authorization: `Bearer ${token}`,
+                ...(key ? { 'idempotency-key': key } : {}),
+              },
+            }),
+            env,
+          )
+        ).status
+      // Actions without a key are counted, then refused.
+      for (let i = 0; i < 60; i++)
+        expect(await call('POST', '/read-marker')).toBe(400)
+      expect(await call('POST', '/read-marker')).toBe(429)
+      for (let i = 0; i < 119; i++) expect(await call('GET', '/games')).toBe(200)
+      expect(await call('GET', '/games')).toBe(429)
+
+      // Out of requests, another phone can still sign in with its own...
+      const other = await redeem(await newCode())
+      expect(other.status).toBe(200)
+      // ...and this one can still sign itself out, for good.
+      expect(await call('POST', '/sign-out', 'sign-out-1')).toBe(204)
+      expect(await call('GET', '/games')).toBe(401)
+    })
+
     it('has a /done page that repeats nothing from its address', async () => {
       const plain = await serve(new Request(LINK))
       const full = await serve(

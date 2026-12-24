@@ -148,6 +148,8 @@ export interface Route {
    * that never answered gets this rather than running again.
    */
   record?: (call: Call) => Promise<unknown>
+  /** Not counted against the token's requests a minute. */
+  unlimited?: true
   /** Headers on its answer (a deprecated route's `Deprecation` and `Sunset`). */
   headers?: Record<string, string>
 }
@@ -303,14 +305,18 @@ const ROUTES: Array<Route> = [
   ),
 
   // Signing out needs no more than being signed in. A retry whose first try
-  // worked gets a 401: the token is gone, which is what it asked for.
-  post(/^\/sign-out$/, 'read', async ({ ctx, device }) => {
-    if (device)
-      await revokeDevice(ctx.db, {
-        tokenId: device.tokenId,
-        viewerId: ctx.viewer.id,
-      })
-  }),
+  // worked gets a 401: the token is gone, which is what it asked for. It's
+  // never too many requests: the token can do it once.
+  {
+    ...post(/^\/sign-out$/, 'read', async ({ ctx, device }) => {
+      if (device)
+        await revokeDevice(ctx.db, {
+          tokenId: device.tokenId,
+          viewerId: ctx.viewer.id,
+        })
+    }),
+    unlimited: true,
+  },
 
   // ─── trade: cash out (docs/adr/0012), Agents' proposals (0008) ──────────
   // Input is parsed before kalshiGuarded, which calls whatever fails inside
@@ -506,7 +512,7 @@ export async function serveApiV1(
   // native app's has a larger one with a cap on actions; the web app's
   // session isn't limited, as its server functions aren't. A counter that
   // can't be reached lets the request through.
-  if (auth.via === 'token') {
+  if (auth.via === 'token' && !route.unlimited) {
     const allowance =
       auth.caller.kind !== 'device'
         ? 'agent'
