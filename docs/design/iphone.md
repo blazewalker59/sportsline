@@ -84,11 +84,10 @@ yet. The device token is kept in the iPhone's Keychain.
 **Minimum iOS version: 17.4**, the first with https callbacks (`ASWebAuthenticationSession.Callback`, from Apple's SDK
 headers). The app needs nothing newer.
 
-**Needed from the owner** (none of it before the server work can start):
-
-- The **Team ID** (10 characters; public by nature, since it's published in the file below).
-- An explicit **App ID**, suggested `dev.sportsline.phone`, with the **Associated Domains** capability. Turn on Push
-  Notifications at the same time, for later. Optionally `dev.sportsline.phone.dev` too, so test builds can use 1.
+**Needed from the owner:** the Team ID and an App ID, `dev.sportsline.phone`, once their Apple enrollment clears
+(docs/ios-release.md has the list). Nothing waits on it: the server work, local builds and the fallback don't use it.
+It's one value, `SPORTSLINE_TEAM_ID` in `native/ios/App.xcconfig`, repeated only in the association file below. Until
+it's known, leave that file out rather than publish a placeholder, which Apple would cache.
 
 ## Handover: phone sign-in in the TypeScript API
 
@@ -271,7 +270,6 @@ not listed here is already there.
 | Sign out that ends the token | The app only forgets it; the token works until revoked on the web | `POST /api/v1/sign-out`: revokes the calling device token. The Mac should use it too |
 | Past Sports Days | The web calls `ensureSportsDay` to fetch a day no one has opened; the API returns it empty | `POST /api/v1/sports-days/{day}/ensure` → `{games, loading}` |
 | What this device may do | Only learned from a 403 | `device: {name, scopes}` on `/viewer`, so cash out and roster moves show as off before they're tried |
-| Delete the account | Nowhere, web included | `POST /api/v1/account/delete`. App Store review asks for it in apps that create accounts |
 
 **For the same features as the web**
 
@@ -290,8 +288,8 @@ and its limits. The app says so and opens the web page.
 **Rate limit:** 60 requests a minute for each token. The phone stays inside it, but opening the app and moving quickly
 through several screens comes close. Worth raising for device tokens, or counting only actions.
 
-**App Store rule to settle:** an app whose only sign-in is Google must usually offer an equivalent private option, such
-as Sign in with Apple. That would be new work in Better Auth. TestFlight for the owner's own devices doesn't need it.
+**Before the App Store, not now:** deleting the account (`POST /api/v1/account/delete`; the web has no way either) and Sign
+in with Apple. See "Before the App Store".
 
 ## Push notifications: what the API would need (not being built)
 
@@ -302,7 +300,31 @@ as Sign in with Apple. That would be new work in Better Auth. TestFlight for the
 - In the app: Rune's dev branch, for APNs registration (above).
 - From the owner: Push Notifications on the App ID, and an APNs key.
 
-## Order
+## Builds
 
-1. Shell, sign-in, live Timeline with logos and photos: **screenshots to the owner before going on.**
-2. Game, Play, Player, Team. 3. Predictions. 4. Fantasy. 5. Follows, Alerts, Settings.
+TestFlight first, in small builds. The App Store comes later (docs/ios-release.md).
+
+| Build | What's in it |
+|---|---|
+| 1 | Sign-in, the live Timeline, and Game and Play detail opened from a tap. Solid enough to use daily |
+| 2 | Player and Team |
+| 3 | Predictions, then cash out |
+| 4 | Fantasy, then ESPN roster moves |
+| 5 | Follows, Alerts, Settings |
+
+- **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**
+- **What isn't finished isn't shown.** No tab, menu row or tap leads to a stub. In build 1 the dock has Following and
+  All; Predictions and Fantasy join with their builds. A name or a logo isn't tappable until its page exists.
+- **Money and rosters:** cash outs and ESPN roster moves aren't compiled into a build until their slice is done, with
+  the web's safeguards: hold to confirm, one id for each action, and the server's scopes and limits.
+- **Build 1 needs from the API** the sign-in above, live on sportsline.dev. Sign out that ends the token, and past
+  Sports Days, should come with it.
+
+### Before the App Store
+
+Not needed for TestFlight with internal testers, and not being built now:
+
+- **Sign in with Apple**, or another private option beside Google.
+- **Deleting the account** from inside the app.
+- App privacy answers, a privacy policy address, an age rating, screenshots, a review account.
+- App Review's view of showing Kalshi positions and selling them.

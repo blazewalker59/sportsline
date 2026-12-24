@@ -1,0 +1,16 @@
+#!/bin/sh
+# Puts the app on your own iPhone from this Mac, with a free Apple account (docs/ios-release.md).
+#   TEAM=<personal team id> PHONE=<device id> ios/device.sh     ids: Xcode's Accounts; xcrun devicectl list devices
+# It lasts 7 days, then run it again. No universal link and no push: a free account can't sign those.
+set -e
+cd "$(dirname "$0")/.."
+: "${TEAM:?}" "${PHONE:?}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+# Its own id: an id a free team has used can't be registered by the paid one later.
+ID="${ID:-dev.sportsline.phone.personal}"
+[ "$ID" != dev.sportsline.phone ] || { echo "never the released app's id" >&2; exit 2; }
+# `loopback`: sign-in the way the Mac app does it, which the server already offers.
+xcodebuild -quiet -project ios/Sportsline.xcodeproj -scheme Sportsline -configuration Release \
+  -destination "id=$PHONE" -derivedDataPath target/xcode-device -allowProvisioningUpdates -allowProvisioningDeviceRegistration build \
+  PRODUCT_BUNDLE_IDENTIFIER="$ID" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_ENTITLEMENTS= SPORTSLINE_FEATURES=loopback
+xcrun devicectl device install app --device "$PHONE" target/xcode-device/Build/Products/Release-iphoneos/Sportsline.app

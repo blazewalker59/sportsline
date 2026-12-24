@@ -1,0 +1,29 @@
+// The iPhone app's settings, for every way of building it. The one place to change them.
+
+// The Apple Developer Team ID (10 characters, not a secret). Empty until enrollment clears.
+// public/.well-known/apple-app-site-association needs the same value.
+SPORTSLINE_TEAM_ID =
+
+PRODUCT_BUNDLE_IDENTIFIER = dev.sportsline.phone
+// What people see. Raise it when a build is worth a new number; TestFlight groups builds by it.
+MARKETING_VERSION = 0.1.0
+// ios/testflight.sh sets the build number: the UTC time, so it only ever grows.
+CURRENT_PROJECT_VERSION = 1
+// The first iOS with https callbacks for sign-in (docs/design/iphone.md).
+IPHONEOS_DEPLOYMENT_TARGET = 17.4
+
+DEVELOPMENT_TEAM = $(SPORTSLINE_TEAM_ID)
+PRODUCT_NAME = Sportsline
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+ARCHS = arm64
+TARGETED_DEVICE_FAMILY = 1
+INFOPLIST_FILE = Info.plist
+GENERATE_INFOPLIST_FILE = NO
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+CODE_SIGN_ENTITLEMENTS = Sportsline.entitlements
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+SKIP_INSTALL = NO
+VERSIONING_SYSTEM = apple-generic
+// build-rust.sh runs cargo, which reads and writes outside the project.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
