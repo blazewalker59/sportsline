@@ -24,10 +24,10 @@ pub mod theme;
 pub(crate) mod timeline;
 mod updates;
 // The entity pane (Play, Player, Team, Game visuals).
-mod boxscore;
-mod charts;
-mod entity;
-mod field;
+pub(crate) mod boxscore;
+pub(crate) mod charts;
+pub(crate) mod entity;
+pub(crate) mod field;
 mod game;
 mod play;
 mod player;

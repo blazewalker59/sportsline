@@ -441,6 +441,15 @@ impl Backend {
         }
     }
 
+    /// The session's own client, to start it over with.
+    pub fn session_client(&self) -> Option<Client> {
+        match self {
+            Backend::Threaded(s) => Some(s.client.clone()),
+            Backend::Inline(c) => Some(c.clone()),
+            Backend::None | Backend::Demo => None,
+        }
+    }
+
     pub fn client(&self) -> Option<&Client> {
         match self {
             Backend::Inline(c) => Some(c),

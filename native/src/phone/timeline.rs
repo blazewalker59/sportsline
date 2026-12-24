@@ -7,7 +7,8 @@ use std::cell::Cell;
 use rune::tok::TextStyle;
 use rune::{Cycle, El, Live, LoopSpec, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
-use super::{Frame, TOUCH, header, icons, play_text};
+use super::nav::{self, Page};
+use super::{Frame, TOUCH, header, icons, play_text, react, srgb_mix};
 use crate::api::detail::SituationDetail;
 use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
@@ -96,17 +97,27 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
         page = page
             .child(row().key("refreshing").role("status").w_full().center().gap(8.0).child(led_lit(8.0)).child(label("Reading again", k)));
     }
+    if s.query.is_none() {
+        // Launching: nothing has been read yet.
+        return page.child(match &s.error {
+            Some(why) => trouble("Can’t load your Timeline.", why, s.conn == crate::live::Conn::Connecting, k),
+            None => nav::waiting("your Timeline", &[132.0, 100.0, 100.0, 56.0, 56.0, 84.0], k),
+        });
+    }
     if let Some(e) = &s.error {
-        page = page.child(
-            well(wrapping(e.clone()).key("error").role("alert").font(TEXT_SM).color(k.fg), k).w_full().px(14.0).py(10.0).radius(12.0),
-        );
+        page = page.child(trouble("Can’t read this right now.", e, s.page_loading, k));
     }
     let games = s.board_games();
     page = page.child(hero(s, &games, f));
     if let Some(setup) = &s.setup {
         return page.child(shared::setup_card(s, setup, k));
     }
-    page = page.child(board(s, &games, f).on_visible(|s: &mut State, on, _: &mut rune::Tx| s.phone.board_gone = !on));
+    page = page.child(board(s, &games, f).on_visible(|s: &mut State, on, _: &mut rune::Tx| {
+        // Under another screen nothing is visible; the header stays as it was.
+        if !s.phone.nav.can_pop() {
+            s.phone.board_gone = !on;
+        }
+    }));
     if let Some(n) = shared::narrowed_strip(s, k) {
         page = page.child(n);
     }
@@ -114,6 +125,22 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
         page = page.child(feed_filter(s, k));
     }
     feed(s, f, page)
+}
+
+/// What went wrong and why, with a key that tries again (it also tries by itself).
+fn trouble(what: &str, why: &str, trying: bool, k: Sig) -> El {
+    let words = col()
+        .w(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(3.0)
+        .child(wrapping(what.to_string()).font(TEXT_SM_SEMI).color(k.fg))
+        .child(wrapping(why.to_string()).font(TEXT_XS).color(k.muted));
+    let r = well(row(), k).key("error").role("alert").w_full().min_w(0.0).gap(12.0).center_y().px(14.0).py(12.0).radius(18.0).child(words);
+    if trying {
+        return r.child(label("Trying…", k));
+    }
+    r.child(nav::small_key("error-retry", "Try again", k).on_press(super::try_again))
 }
 
 /// Over the feed: every Play, or only those that move the Viewer's Stakes (LiveBoard's `FeedFilter`).
@@ -343,7 +370,7 @@ fn board(s: &State, games: &[&GameSummary], f: Frame) -> El {
     for pair in tiles.chunks(across) {
         let mut r = row().w_full().gap(8.0);
         for g in pair {
-            r = r.child(tile(s, g, w, k));
+            r = r.child(tile(g, w, k));
         }
         page = page.child(r);
     }
@@ -351,7 +378,7 @@ fn board(s: &State, games: &[&GameSummary], f: Frame) -> El {
     if !rest.is_empty() {
         let mut chips = row().key("chips").px(16.0).gap(6.0);
         for g in rest {
-            chips = chips.child(game_chip(s, g, k));
+            chips = chips.child(game_chip(g, k));
         }
         page = page.child(row().mx(-16.0).my(-4.0).child(chips.scroll_x().w(0.0).grow(1.0)));
     }
@@ -367,7 +394,7 @@ fn tile_grid(width: f32) -> (usize, f32) {
 
 /// The Viewer's Stakes in a Game, in `room` points: their names when all of them fit, else each
 /// by its tab's icon, as the web's narrow tiles do. Never cut short.
-fn stake_line(st: &[GameStake], room: f32, k: Sig) -> Option<El> {
+pub fn stake_line(st: &[GameStake], room: f32, k: Sig) -> Option<El> {
     let names = stake_names(st).to_uppercase();
     if names.is_empty() {
         return None;
@@ -405,8 +432,7 @@ fn stake_names(st: &[GameStake]) -> String {
 }
 
 /// A Game, two across: League and segment, each Team with its logo and score, the Viewer's Stakes.
-fn tile(s: &State, g: &GameSummary, w: f32, k: Sig) -> El {
-    let here = s.selected.as_deref() == Some(&g.id);
+fn tile(g: &GameSummary, w: f32, k: Sig) -> El {
     let started = is_live(g) || g.status == "final";
     let status = game_status(g);
     let mut head = row().w_full().gap(6.0).center_y();
@@ -440,7 +466,6 @@ fn tile(s: &State, g: &GameSummary, w: f32, k: Sig) -> El {
         .key(format!("tile-{}", g.id))
         .role("button")
         .label(said)
-        .checked(here)
         .focusable(true)
         .w(w)
         .padding(12.0)
@@ -449,20 +474,15 @@ fn tile(s: &State, g: &GameSummary, w: f32, k: Sig) -> El {
         .child(head)
         .child(side(&g.away_team, g.score.away, g.score.home))
         .child(side(&g.home_team, g.score.home, g.score.away));
-    if here {
-        t = t.border(2.0, k.fg);
-    }
     if let Some(l) = line {
         t = t.child(l);
     }
     let id = g.id.clone();
-    t.on_press(move |s: &mut State| s.select(Some(id.clone())))
+    t.on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Game(id.clone()), tx))
 }
 
 /// A Game not on now, small: "LAL @ DEN 9:30 PM", or its final score.
-fn game_chip(s: &State, g: &GameSummary, k: Sig) -> El {
-    let here = s.selected.as_deref() == Some(&g.id);
-    let (ink, quiet) = if here { (k.bg, k.bg.alpha(0.75)) } else { (k.fg, k.muted) };
+fn game_chip(g: &GameSummary, k: Sig) -> El {
     let (a, h) = (&g.away_team, &g.home_team);
     let teams = if g.status == "final" || is_live(g) {
         format!("{} {} · {} {}", a.abbreviation, num(g.score.away), h.abbreviation, num(g.score.home))
@@ -475,7 +495,6 @@ fn game_chip(s: &State, g: &GameSummary, k: Sig) -> El {
         .key(format!("chip-{}", g.id))
         .role("button")
         .label(format!("{teams}, {status}"))
-        .checked(here)
         .focusable(true)
         .h(TOUCH)
         .center_y()
@@ -486,14 +505,14 @@ fn game_chip(s: &State, g: &GameSummary, k: Sig) -> El {
                 .gap(6.0)
                 .center_y()
                 .radius(10.0)
-                .fill(if here { k.fg } else { k.surface })
-                .border(1.0, if here { k.fg } else { k.border })
+                .fill(k.surface)
+                .border(1.0, k.border)
                 .child(images::team_logo(a, 16.0))
-                .child(text(teams).font(TEXT_XS_SEMI.features("\"tnum\"")).color(ink))
+                .child(text(teams).font(TEXT_XS_SEMI.features("\"tnum\"")).color(k.fg))
                 .child(images::team_logo(h, 16.0))
-                .child(text(status).font(LABEL_3XS).color(quiet)),
+                .child(text(status).font(LABEL_3XS).color(k.muted)),
         )
-        .on_press(move |s: &mut State| s.select(Some(id.clone())))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Game(id.clone()), tx))
 }
 
 /// The board's scores, pinned under the header once it has scrolled away.
@@ -502,7 +521,7 @@ pub fn ticker(s: &State, f: Frame) -> El {
     let live: Vec<&GameSummary> = games.iter().copied().filter(|g| is_live(g)).collect();
     let mut r = row().key("ticker").px(16.0).gap(6.0).role("list").label("Scores");
     for g in if live.is_empty() { games } else { live } {
-        r = r.child(game_chip(s, g, f.k));
+        r = r.child(game_chip(g, f.k));
     }
     row().w_full().child(r.scroll_x().w(0.0).grow(1.0))
 }
@@ -578,7 +597,7 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
                 plays = plays.child(read_divider(k));
             }
         }
-        plays = plays.child(cluster(s, &c, today, f));
+        plays = plays.child(cluster(s, &c, today, false, f));
     }
     page = page.child(plays);
     if s.selected.is_none() { page.child(row().w_full().center().child(shared::older(s, k))) } else { page }
@@ -587,7 +606,7 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
 // ---------------------------------------------------------------- What's live
 
 /// Who is "typing" in a live Game, and what's said of it (chat.ts `typingFor`); None without a Situation.
-fn typing(g: &GameSummary) -> Option<(Option<Side>, String)> {
+pub fn typing(g: &GameSummary) -> Option<(Option<Side>, String)> {
     let sit = g.situation.as_ref().filter(|_| g.status == "live")?;
     let label = sit.segment_label.clone();
     let side_of = |abbr: &str| match abbr {
@@ -664,39 +683,37 @@ fn dots(k: Sig) -> El {
 }
 
 /// One line and the dots, beside an avatar 32 points across.
-fn typing_bubble(avatar: El, who: String, said: String, k: Sig) -> El {
-    row().w_full().min_w(0.0).gap(8.0).items_end().child(avatar).child(
-        col()
-            .w(0.0)
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(4.0)
-            .items_start()
-            .child(
-                row()
-                    .w_full()
-                    .px(4.0)
-                    .child(text(who).font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
-                    .child(text(format!(" · {said}")).font(LABEL_3XS).color(k.muted).truncate().shrink().min_w(0.0)),
-            )
-            .child(dots(k)),
-    )
+fn typing_bubble(avatar: El, who: String, said: String, right: bool, k: Sig) -> El {
+    let line = row()
+        .w_full()
+        .px(4.0)
+        .child(text(who).font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
+        .child(text(format!(" · {said}")).font(LABEL_3XS).color(k.muted).truncate().shrink().min_w(0.0));
+    let words = col().w(0.0).grow(1.0).min_w(0.0).gap(4.0);
+    let r = row().w_full().min_w(0.0).gap(8.0).items_end();
+    if right {
+        r.child(words.items_end().child(line.justify_end()).child(dots(k))).child(avatar)
+    } else {
+        r.child(avatar).child(words.items_start().child(line).child(dots(k)))
+    }
 }
 
-fn typing_row(g: &GameSummary, side: Option<Side>, said: String, k: Sig) -> El {
+/// A Play in progress; `focused` in its own Game's screen, where the home Team is on the right.
+pub fn typing_row(g: &GameSummary, side: Option<Side>, said: String, focused: bool, k: Sig) -> El {
     let team = team_of(g, side);
     let who = team.map_or_else(|| format!("{} @ {}", g.away_team.abbreviation, g.home_team.abbreviation), |t| t.abbreviation.clone());
-    let id = g.id.clone();
-    typing_bubble(images::team_avatar(team, g.league, 32.0, k), who.clone(), said.clone(), k)
+    let right = focused && side == Some(Side::Home);
+    let r = typing_bubble(images::team_avatar(team, g.league, 32.0, k), who, said.clone(), right, k)
         .key(format!("typing-{}", g.id))
-        .role("button")
-        .label(format!("{} @ {}, {said}", g.away_team.abbreviation, g.home_team.abbreviation))
+        .label(format!("{} @ {}, {said}", g.away_team.abbreviation, g.home_team.abbreviation));
+    if focused {
+        return r;
+    }
+    let id = g.id.clone();
+    r.role("button")
         .focusable(true)
         .press_scale(0.98)
-        .on_press(move |s: &mut State| {
-            s.phone.live_list = false;
-            s.select(Some(id.clone()));
-        })
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Game(id.clone()), tx))
 }
 
 /// Over the Plays: the one live Game as a bubble being typed, or several as one that lists them
@@ -704,7 +721,7 @@ fn typing_row(g: &GameSummary, side: Option<Side>, said: String, k: Sig) -> El {
 fn in_progress(s: &State, k: Sig) -> Option<El> {
     let mut live = typing_games(s);
     if live.len() < 2 {
-        return live.pop().map(|(g, side, said)| typing_row(g, side, said, k));
+        return live.pop().map(|(g, side, said)| typing_row(g, side, said, false, k));
     }
     // Up to three avatars, stepped so the stack is one avatar's size.
     let shown = live.len().min(3);
@@ -716,7 +733,7 @@ fn in_progress(s: &State, k: Sig) -> Option<El> {
         stack = stack.child(ring.child(images::team_avatar(team_of(g, *side), g.league, 24.0, k)));
     }
     Some(
-        typing_bubble(stack, format!("{} games live", live.len()), "tap to see all".into(), k)
+        typing_bubble(stack, format!("{} games live", live.len()), "tap to see all".into(), false, k)
             .key("typing-all")
             .role("button")
             .label(format!("{} games in progress. Show them", live.len()))
@@ -726,13 +743,13 @@ fn in_progress(s: &State, k: Sig) -> Option<El> {
     )
 }
 
-/// The sheet of what's live: a tap shows only that Game, as its tile does.
+/// The sheet of what's live: a tap opens that Game, as its tile does.
 pub fn live_list(s: &State, f: Frame) -> El {
     let live = typing_games(s);
     let title = text(format!("Live now · {}", live.len())).font(TITLE).color(f.k.fg);
     let mut list = col().key("live-rows").w_full().gap(12.0).pb(4.0);
     for (g, side, said) in live {
-        list = list.child(typing_row(g, side, said, f.k));
+        list = list.child(typing_row(g, side, said, false, f.k));
     }
     col().w_full().gap(12.0).child(title).child(col().w_full().max_h(f.height * 0.6).child(list).scroll(ScrollSpec::default()))
 }
@@ -768,15 +785,6 @@ fn acting(it: &TimelineItem) -> &TeamRef {
     if it.side == Some(Side::Home) { &it.home_team } else { &it.away_team }
 }
 
-/// CSS's `color-mix(in srgb, over amount, base)`. Rune's `Color::mix` is in linear light, where a
-/// little of a bright Team's color takes over a dark bubble.
-fn srgb_mix(base: rune::Color, over: rune::Color, amount: f32) -> rune::Color {
-    let enc = |c: f32| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
-    let dec = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-    let ch = |a: f32, b: f32| dec(enc(a) + (enc(b) - enc(a)) * amount);
-    rune::Color { r: ch(base.r, over.r), g: ch(base.g, over.g), b: ch(base.b, over.b), a: 1.0 }
-}
-
 /// `.team-tint` over ChatParts.tsx's `tintStyle`: a bubble's fill and edge in its Team's color.
 fn tint(it: &TimelineItem, k: Sig) -> (rune::Color, rune::Color) {
     let (bubble, edge) = if k.dark { (rgb(0x1d1d1d), rgb(0x2a2a2a)) } else { (rgb(0xf5f4ef), rgb(0xd6d5ce)) };
@@ -788,7 +796,7 @@ fn tint(it: &TimelineItem, k: Sig) -> (rune::Color, rune::Color) {
 }
 
 /// "+3 plays", and the first of them: a tap opens the run in place.
-fn fold(run: &[&TimelineItem], k: Sig) -> El {
+fn fold(run: &[&TimelineItem], w: f32, k: Sig) -> El {
     let first = run[0];
     let (fill, edge) = tint(first, k);
     let id = first.id.clone();
@@ -799,7 +807,7 @@ fn fold(run: &[&TimelineItem], k: Sig) -> El {
         .role("button")
         .label(format!("{n}. {line}"))
         .focusable(true)
-        .max_w(300.0)
+        .max_w(w)
         .min_w(0.0)
         .h(TOUCH)
         .px(16.0)
@@ -819,7 +827,7 @@ fn fold(run: &[&TimelineItem], k: Sig) -> El {
 
 /// One Play: a Scoring Play or Overturn as the Mac's card, anything else in the web's words and
 /// colors (ChatParts.tsx `PlayBubble`).
-fn bubble(it: &TimelineItem, k: Sig) -> El {
+fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
     if it.significance == Some(Significance::Scoring) || it.kind == ItemKind::Overturn {
         // The headline already says what the typed detail would.
         let plain = TimelineItem { detail: None, description: play_text::clean(&it.description, it.league), ..it.clone() };
@@ -847,15 +855,18 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
         words = words.strike(0, end, None);
     }
     let (fill, edge) = tint(it, k);
-    let b =
-        el().max_w(300.0).min_w(0.0).px(14.0).py(10.0).radius(18.0).fill(fill).border(1.0, edge).shadow(1.0, 0.0, k.highlight).child(words);
+    let b = el().max_w(w).min_w(0.0).px(14.0).py(10.0).radius(18.0).fill(fill).border(1.0, edge).shadow(1.0, 0.0, k.highlight).child(words);
     if struck { b.opacity(0.6) } else { b }
 }
 
 /// One Team's Plays in a row: its avatar at the foot, one label line, then a bubble each.
-fn cluster(s: &State, items: &[&TimelineItem], today: bool, f: Frame) -> El {
+/// `focused` in its own Game's screen, where the home Team answers from the right.
+pub fn cluster(s: &State, items: &[&TimelineItem], today: bool, focused: bool, f: Frame) -> El {
     let k = f.k;
     let lead = items[0];
+    let right = focused && lead.side == Some(Side::Home);
+    // A bubble's widest: what the avatar and the margins leave, up to the web's 300.
+    let w = (f.width - 72.0).min(300.0);
     // Seen: the Read Marker moves up to it. Only today's Timeline moves it.
     let seen = |e: El, it: &TimelineItem| {
         let at = it.occurred_at.clone();
@@ -878,43 +889,54 @@ fn cluster(s: &State, items: &[&TimelineItem], today: bool, f: Frame) -> El {
         None => None,
     };
     let name = team.map_or_else(|| lead.league.label().to_string(), |t| t.abbreviation.clone());
-    let mut stack = col().gap(4.0).w(0.0).grow(1.0).min_w(0.0).items_start().child(
-        row()
-            .px(4.0)
-            .child(text(name).font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
-            .child(text(format!(" · {} · {}", lead.segment_label, ago(&lead.occurred_at))).font(LABEL_3XS).color(k.muted)),
-    );
+    let mut line = row()
+        .px(4.0)
+        .child(text(name).font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
+        .child(text(format!(" · {} · {}", lead.segment_label, ago(&lead.occurred_at))).font(LABEL_3XS).color(k.muted));
+    if !focused {
+        // The label line opens its Game, as the web's does.
+        let id = lead.game_id.clone();
+        line = line
+            .key(format!("game-of-{}", lead.id))
+            .role("button")
+            .label(format!("Open the {} at {} game", lead.away_team.abbreviation, lead.home_team.abbreviation))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Game(id.clone()), tx));
+    }
+    let mut stack = col().gap(4.0).w(0.0).grow(1.0).min_w(0.0);
+    stack = if right { stack.items_end() } else { stack.items_start() };
+    stack = stack.child(line);
     for run in folds(items) {
         let first = run[0];
         if run.len() > 1 && !s.phone.unfolded.contains(&first.id) {
-            stack = stack.child(seen(fold(&run, k), first));
+            stack = stack.child(seen(fold(&run, w, k), first));
             continue;
         }
         for it in run {
-            let mut b = col()
-                .key(item_key(&it.id))
-                .role("listitem")
-                .label(shared::item_label(it))
-                .focusable(true)
-                .max_w(300.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .child(bubble(it, k));
-            if let Some(tags) = shared::stake_tags(it, k) {
+            let id = it.id.clone();
+            let mut b = col().key(item_key(&it.id)).max_w(w).min_w(0.0).gap(4.0);
+            b = if right { b.items_end() } else { b.items_start() };
+            b = b.child(
+                react::holds(bubble(it, w, k), it)
+                    .key(format!("play-{}", it.id))
+                    .role("button")
+                    .label(shared::item_label(it))
+                    .focusable(true)
+                    .press_scale(0.98)
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Play(id.clone()), tx)),
+            );
+            b = b.children(react::pills(s, it, k));
+            // A Game's own copy may not have been read for the Viewer; the Timeline's was.
+            let staked = if it.stakes.is_none() { s.tl.items.get(&it.id).unwrap_or(it) } else { it };
+            if let Some(tags) = shared::stake_tags(staked, k) {
                 b = b.child(tags);
             }
             stack = stack.child(seen(b, it));
         }
     }
-    row()
-        .key(format!("cluster-{}", lead.id))
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_end()
-        .transition(rune::Transition::offset(0.0, -28.0))
-        .child(images::team_avatar(team, lead.league, 32.0, k))
-        .child(stack)
+    let r =
+        row().key(format!("cluster-{}", lead.id)).w_full().min_w(0.0).gap(8.0).items_end().transition(rune::Transition::offset(0.0, -28.0));
+    let avatar = images::team_avatar(team, lead.league, 32.0, k);
+    if right { r.child(stack).child(avatar) } else { r.child(avatar).child(stack) }
 }
 
 #[cfg(test)]

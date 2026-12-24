@@ -28,24 +28,16 @@ native/ios/                new: Info.plist, icon, bundle, run and screenshot scr
   The phone never calls what can't work on iOS: updates (`codesign`, `ditto`, `ps`), the menu bar, `scutil`.
 - **A part is shared when both want it the same.** A phone screen that needs another layout is written in
   `phone/` from the shared parts; the Mac's version isn't given switches for it.
-- **Checked:** the library compiles for `aarch64-apple-ios-sim` with no edits (2026-12-24, Rune `804d4a0`).
-  It hasn't run there yet.
+- **Checked:** it runs in the iOS simulator (iPhone 17) against a local server, and its unsigned release archive
+  passes `ios/testflight.sh --check`. It hasn't run on a real iPhone yet.
 - **Checks on each commit:** the Mac's `cargo fmt`, `clippy` and tests; the phone's headless tests at 375 and
   390 points, in light and dark. Simulator screenshots at each milestone.
 
 ## Rune's revision
 
-The phone starts on the Mac app's pin, `804d4a0`. From its source, that has the soft keyboard, clipboard, haptics,
-momentum, safe areas, text size and the edge swipe. Three things exist only in Rune's dev branch:
-
-| Missing at the pin | Until the pin moves |
-|---|---|
-| Local notifications, APNs registration | Alerts can be read and set, but the phone delivers none |
-| Status bar style | The app follows the phone's light or dark; no appearance setting of its own |
-| Context menus, photo picker | Not needed so far (Reactions use a sheet) |
-
-Both apps are moving to one newer revision together, on the `rune-upgrade` branch. When it lands, this branch is
-rebased onto it and these limits go. Nothing here works around them meanwhile.
+Both apps use one revision, `d8d0236` (`native/Cargo.toml`). It has what the first pin lacked: the status bar's style, and
+local notifications and APNs registration, which wait for the Alerts build. The phone also takes `rune-kit-core`, for
+its navigation stack; the Mac app doesn't build it.
 
 ## Shell
 
@@ -54,8 +46,15 @@ rebased onto it and these limits go. Nothing here works around them meanwhile.
   root, then to the top. The tab bar is Signal's dock: a solid aluminium tray, the current key raised.
 - **Header:** the mark, the connection light, and the account button. Its menu holds what the web's does:
   Follows, Predictions, Fantasy, Alerts, Settings, Sign Out.
-- **Navigation** is a stack per tab. A Game, Play, Player, Team, Prediction or Matchup pushes; the edge swipe
-  follows the finger and goes back. Short choices (the Sports Day, a Reaction, cash out) are bottom sheets.
+- **Navigation** is one stack over the Timeline (Rune's `NavigationStack`, `phone/nav.rs`). A Game or Play pushes; the
+  edge swipe follows the finger and goes back; a tap on the dock goes all the way back. Going to the screen just
+  underneath goes back to it instead of stacking a second copy. What the screens show is the shared entity history
+  (`app/entity.rs`), so `/live` updates them as it does the Mac's pane.
+- **A Game** keeps its score pinned, then its Plays newest first (the home Team from the right) or its box score. A live
+  Game has its own `/live?game=` socket, and its box score is read again every 20 seconds, as the web does.
+- **Reactions:** a long press on a Play's bubble, in the Timeline or a Game. Not on the Play's own screen, as on the web.
+- **No connection:** the first load is tried again every 10 seconds and on coming back; screens keep what they have,
+  and one that failed is read again when `/live` returns.
 - **Touch:** targets are 44 points or more. Lists scroll with the system's momentum, a status-bar tap goes
   to the top, and pulling down reads again. Content passes under the dock and stops clear of the home indicator.
 - **Text size** follows the system setting. Score rows and the dock stop growing before they break.
@@ -78,8 +77,8 @@ The Viewer never leaves Sportsline, sees the real address, and has their saved p
 | 2. The app's scheme | `sportsline://native/callback` | The fallback when iOS can't confirm that link, and local builds, which have no Team ID |
 | 3. Loopback | `http://127.0.0.1:<port>/callback` | Development only, until 1 and 2 exist. Not in the released app |
 
-1 and 2 carry the same one-use code, which is useless without a secret only the app holds. None has been run on iOS
-yet. The device token is kept in the iPhone's Keychain.
+1 and 2 carry the same one-use code, which is useless without a secret only the app holds. 2, and falling back to it
+from 1, work in the simulator against PR 116; 1 itself needs the Team ID and a real iPhone. The device token is kept in the iPhone's Keychain.
 
 **Minimum iOS version: 17.4**, the first with https callbacks (`ASWebAuthenticationSession.Callback`, from Apple's SDK
 headers). The app needs nothing newer.
@@ -91,7 +90,7 @@ it's known, leave that file out rather than publish a placeholder, which Apple w
 
 ## Handover: phone sign-in in the TypeScript API
 
-Status: **proposed, ready to build now.** For the API agent. **It needs storage**, but no migration: the codes go in
+Status: **built in PR 116, not merged yet.** **It needs storage**, but no migration: the codes go in
 Better Auth's existing `verification` table.
 
 | File | Change |
@@ -297,7 +296,6 @@ in with Apple. See "Before the App Store".
   when that is revoked.
 - An APNs sender beside today's web push, using the same Alert rules and levels; APNs signing keys as Worker secrets.
 - Payloads carrying the Game and Play ids, so a tap opens them, and a collapse id per Game.
-- In the app: Rune's dev branch, for APNs registration (above).
 - From the owner: Push Notifications on the App ID, and an APNs key.
 
 ## Builds

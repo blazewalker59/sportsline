@@ -601,6 +601,7 @@ impl State {
                 self.view.day_loading = false;
                 match result {
                     Ok((page, games)) => {
+                        self.error = None;
                         self.follows = backend::live_follows(&query, &page);
                         self.tl = Timeline::new(&day);
                         self.tl.next_before = page.next_before;
@@ -633,7 +634,7 @@ impl State {
                 }
             }
             Response::GameLive(id, events) => {
-                if self.detail.as_ref().is_none_or(|d| d.id != id) {
+                if self.detail.as_ref().is_none_or(|d| d.id != id) && !self.pane.has_game(&id) {
                     return false;
                 }
                 // Its plays may alert (each item once, so one also on `/live` alerts once).

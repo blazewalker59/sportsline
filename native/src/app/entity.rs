@@ -177,6 +177,11 @@ impl Pane {
         self.stack.iter_mut().chain(self.forward.iter_mut()).map(|e| &mut e.entity)
     }
 
+    /// Whether the Game is open somewhere in the history.
+    pub fn has_game(&self, id: &str) -> bool {
+        self.stack.iter().any(|e| matches!(&e.entity, Entity::Game { id: open, .. } if open == id))
+    }
+
     /// Forget the history (a different Game opened, or signing out); view state stays per Game.
     pub fn reset(&mut self) {
         self.stack.clear();
@@ -515,18 +520,7 @@ impl State {
                 }
                 hit
             }
-            EntityAnswer::Game(id, r) => {
-                let mut hit = false;
-                for e in self.pane.all_mut() {
-                    if let Entity::Game { id: open, load } = e
-                        && *open == id
-                    {
-                        *load = Load::from(clone_result(&r).map(Box::new));
-                        hit = true;
-                    }
-                }
-                hit
-            }
+            EntityAnswer::Game(id, r) => self.game_reread(&id, &r),
             EntityAnswer::OpenedTeamGame { source_game_id, result } => {
                 // Only the Team that asked, and only while it's still the one shown, opens it.
                 let team_id = match self.entity() {
@@ -564,6 +558,24 @@ impl State {
                 true
             }
         }
+    }
+
+    /// A Game read (again), into every view of it in the history. A failed re-read keeps what's
+    /// shown; the next one tries again.
+    pub(super) fn game_reread(&mut self, id: &str, r: &crate::backend::Result<GameDetail>) -> bool {
+        let mut hit = false;
+        for e in self.pane.all_mut() {
+            if let Entity::Game { id: open, load } = e
+                && open == id
+            {
+                match r {
+                    Err(e) if load.ready().is_some() => crate::log::warn("game", format!("re-read failed: {e}")),
+                    _ => *load = Load::from(clone_result(r).map(Box::new)),
+                }
+                hit = true;
+            }
+        }
+        hit
     }
 
     /// `/live` events into Games opened inside the pane (the base is kept by `apply_events`).
@@ -791,6 +803,18 @@ mod tests {
         assert!(shown(&s));
         s.apply_entity(EntityAnswer::PlayerDetail("pl_devers".into(), Err(crate::api::Error::Transport("offline".into()))));
         assert!(shown(&s));
+    }
+
+    #[test]
+    fn a_failed_reread_keeps_the_game() {
+        let mut s = demo();
+        s.open_entity(Open::Game("gm_nyy_bos".into()), None);
+        let items = |s: &State| s.shown_game().map(|g| g.items.len());
+        let before = items(&s);
+        assert!(before.is_some_and(|n| n > 0) && s.pane.has_game("gm_nyy_bos"));
+        assert!(s.game_reread("gm_nyy_bos", &Err(crate::api::Error::Transport("offline".into()))));
+        assert_eq!(items(&s), before);
+        assert!(!s.game_reread("gm_other", &Err(crate::api::Error::Transport("offline".into()))));
     }
 
     #[test]

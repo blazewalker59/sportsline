@@ -588,7 +588,7 @@ impl Error {
         match self {
             Error::Api { status: 401, .. } => "Your sign-in has expired or was revoked.".into(),
             Error::Api { status: 403, code, .. } if code == "missing_scope" => {
-                "This Mac isn't allowed to do that yet: switch it on on the web's Agents page.".into()
+                format!("This {DEVICE} isn't allowed to do that yet: switch it on on the web's Agents page.")
             }
             Error::Api { status: 404, .. } => "That's no longer there.".into(),
             Error::Api { status: 429, .. } => "Too many requests just now. Try again in a minute.".into(),
@@ -598,6 +598,9 @@ impl Error {
         }
     }
 }
+
+/// What this runs on, as messages to the Viewer call it.
+pub const DEVICE: &str = if cfg!(target_os = "ios") { "iPhone" } else { "Mac" };
 
 /// Who's asking, in the server's logs.
 pub const USER_AGENT: &str = if cfg!(target_os = "ios") {

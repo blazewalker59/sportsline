@@ -26,6 +26,12 @@ pub static FANTASY: Icon =
     line!("phone-fantasy", r#"<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/>"#);
 pub static CHEVRON_DOWN: Icon = line!("phone-chevron-down", r#"<path stroke-width="2.5" d="M6 9l6 6 6-6"/>"#);
 pub static CHEVRON_UP: Icon = line!("phone-chevron-up", r#"<path stroke-width="2.5" d="M6 15l6-6 6 6"/>"#);
+pub static PERSON: Icon = line!(
+    "phone-person",
+    r#"<circle cx="12" cy="8" r="4" stroke-width="2.2"/><path stroke-width="2.2" d="M5 20c0-3.9 3.1-6 7-6s7 2.1 7 6"/>"#
+);
+pub static CHEVRON_LEFT: Icon = line!("phone-chevron-left", r#"<path stroke-width="2.5" d="M15 6l-6 6 6 6"/>"#);
+pub static CHEVRON_RIGHT: Icon = line!("phone-chevron-right", r#"<path stroke-width="2.5" d="M9 6l6 6-6 6"/>"#);
 pub static SPARK: Icon = Icon {
     name: "phone-spark",
     view: 24.0,

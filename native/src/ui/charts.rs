@@ -45,8 +45,9 @@ fn ticks(max: f64) -> usize {
     [4usize, 5, 3, 2].into_iter().find(|n| (max / *n as f64).fract() == 0.0).unwrap_or(1)
 }
 
-fn x_of(v: f64, max: f64) -> f32 {
-    LEFT + (v / if max > 0.0 { max } else { 1.0 }) as f32 * (W - LEFT - RIGHT)
+/// Where `v` of `max` falls across a plot `w` wide.
+fn x_in(v: f64, max: f64, w: f32) -> f32 {
+    LEFT + (v / if max > 0.0 { max } else { 1.0 }) as f32 * (w - LEFT - RIGHT)
 }
 
 fn y_of(v: f64, min: f64, max: f64, h: f32, bottom: f32) -> f32 {
@@ -212,29 +213,44 @@ pub fn build_flow(items: &[TimelineItem], league: League) -> Flow {
     Flow { away, home, scores, segments, end }
 }
 
-/// The Game flow chart (the web's GameFlow): each team's score as a stepped line (home ink,
-/// away muted and dashed), a dot on each Scoring Play (not in basketball), segments along the
-/// bottom, the lines' ends lit while live, and a key-play panel stepping through the scoring.
-pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>, k: Sig) -> Option<El> {
-    let flow = build_flow(items, game.league);
-    if flow.end < 2.0 {
-        return None;
-    }
+/// Basketball scores too often for a dot each.
+pub fn flow_dots(league: League) -> bool {
+    !matches!(league, League::Nba | League::Cbb)
+}
+
+/// The scoring play nearest a tap `x` points into a plot `w` wide.
+#[cfg(feature = "phone")]
+pub fn flow_nearest(flow: &Flow, x: f32, w: f32) -> Option<&FlowScore> {
+    let off = |s: &&FlowScore| (x_in(s.x, flow.end, w) - x).abs();
+    flow.scores.iter().min_by(|a, b| off(a).total_cmp(&off(b)))
+}
+
+/// The flow's plot, `w` wide: each team's score as a stepped line (home ink, away muted and
+/// dashed), a dot on each Scoring Play (not in basketball), segments along the bottom, and the
+/// lines' ends lit while live.
+pub fn flow_plot(game: &GameSummary, flow: &Flow, pick: Option<&str>, w: f32, k: Sig) -> El {
     let live = game.status == "live" || game.status == "delayed";
-    let dots = !matches!(game.league, League::Nba | League::Cbb);
-    let (away, home) = (game.away_team.abbreviation.clone(), game.home_team.abbreviation.clone());
+    let dots = flow_dots(game.league);
     let (h, bottom) = (170.0f32, 22.0f32);
     let ymax = nice_max(flow.away.iter().chain(&flow.home).map(|s| s.score).fold(0.0, f64::max));
-    let pt = |x: f64, score: f64| [x_of(x, flow.end), y_of(score, 0.0, ymax, h, bottom)];
+    let x_of = |v: f64| x_in(v, flow.end, w);
+    let pt = |x: f64, score: f64| [x_of(x), y_of(score, 0.0, ymax, h, bottom)];
 
     let n = ticks(ymax);
-    let mut shape = Shape::new().view_box(W, h);
+    let mut shape = Shape::new().view_box(w, h);
     for t in 0..=n {
         let y = y_of(ymax * t as f64 / n as f64, 0.0, ymax, h, bottom);
-        shape = shape.line([LEFT, y], [W - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
+        shape = shape.line([LEFT, y], [w - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
     }
+    // A Play the feed put right late can drop back a segment: each starts once.
+    let mut starts: Vec<&FlowSegment> = vec![];
     for s in &flow.segments {
-        let x = x_of(s.x, flow.end);
+        if !starts.iter().any(|had| had.label == s.label) {
+            starts.push(s);
+        }
+    }
+    for s in &starts {
+        let x = x_of(s.x);
         shape = shape.line([x, TOP], [x, h - bottom], 1.0, LineCap::Butt, k.border.alpha(0.45));
     }
     let line = |steps: &[FlowStep]| steps.iter().map(|s| pt(s.x, s.score)).collect::<Vec<_>>();
@@ -276,21 +292,28 @@ pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>
             }
         }
     }
-    let mut overlay = el().absolute(0.0, 0.0).size(W, h);
+    let mut overlay = el().absolute(0.0, 0.0).size(w, h);
     for t in 0..=n {
         let v = ymax * t as f64 / n as f64;
         let y = y_of(v, 0.0, ymax, h, bottom);
         overlay = overlay.child(text(num(v)).font(LABEL_LIGHT).color(k.muted).absolute(0.0, y - 7.0).w(LEFT - 6.0).align(Align::End));
     }
-    for s in &flow.segments {
-        let x = x_of(s.x, flow.end);
+    // A label that would run into the one before it is left out (a segment two Plays long).
+    let mut last = f32::MIN;
+    for s in &starts {
+        let x = x_of(s.x);
+        if x - last < 20.0 {
+            continue;
+        }
+        last = x;
         overlay = overlay.child(
             text(s.label.clone()).font(LABEL_LIGHT).color(k.muted).absolute(x - 18.0, h - bottom + 5.0).w(36.0).align(Align::Center),
         );
     }
+    let (away, home) = (&game.away_team.abbreviation, &game.home_team.abbreviation);
     let leader = match game.score.away.total_cmp(&game.score.home) {
-        std::cmp::Ordering::Greater => Some(away.as_str()),
-        std::cmp::Ordering::Less => Some(home.as_str()),
+        std::cmp::Ordering::Greater => Some(away),
+        std::cmp::Ordering::Less => Some(home),
         std::cmp::Ordering::Equal => None,
     };
     let aria = format!(
@@ -299,7 +322,20 @@ pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>
         num(game.score.home),
         leader.map(|l| format!(", {l} leading")).unwrap_or_default()
     );
-    let chart = el().key("flow-plot").size(W, h).role("img").label(aria).child(canvas(shape).size(W, h)).child(overlay);
+    el().key("flow-plot").size(w, h).role("img").label(aria).child(canvas(shape).size(w, h)).child(overlay)
+}
+
+/// The Game flow chart (the web's GameFlow): the plot, and a key-play panel stepping through
+/// the scoring.
+pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>, k: Sig) -> Option<El> {
+    let flow = build_flow(items, game.league);
+    if flow.end < 2.0 {
+        return None;
+    }
+    let live = game.status == "live" || game.status == "delayed";
+    let dots = flow_dots(game.league);
+    let (away, home) = (game.away_team.abbreviation.clone(), game.home_team.abbreviation.clone());
+    let chart = flow_plot(game, &flow, pick, W, k);
     let status = if live {
         " · LIVE"
     } else if game.status == "final" {
@@ -314,7 +350,7 @@ pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>
     headline = headline.child(value(format!("{away} {} – {} {home}{status}", num(game.score.away), num(game.score.home)), k));
     let mut card =
         chart_card("flow-chart", vec![(away.clone(), k.muted, Swatch::Dash), (home.clone(), k.fg, Swatch::Line)], Some(headline), chart, k);
-    if leader.is_none() && game.status == "final" {
+    if game.score.away == game.score.home && game.status == "final" {
         card = card.child(text("Tied at the end").font(LABEL_LIGHT).color(k.muted));
     }
     if dots && !flow.scores.is_empty() {

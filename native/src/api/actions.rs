@@ -390,7 +390,7 @@ impl ActionError {
     pub fn user_message(&self) -> String {
         match self {
             ActionError::MissingScope { scope, .. } => {
-                format!("Turn on “{}” for this Mac on the web’s Agents page.", scope.switch_name())
+                format!("Turn on “{}” for this {} on the web’s Agents page.", scope.switch_name(), super::DEVICE)
             }
             ActionError::Conflict { message, .. } | ActionError::Refused { message, .. } => message.clone(),
             ActionError::Unauthorized => "Your sign-in has expired or was revoked.".into(),

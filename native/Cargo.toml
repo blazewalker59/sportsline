@@ -34,7 +34,7 @@ required-features = ["phone"]
 
 [features]
 # The iPhone front end (src/phone); never in the Mac app.
-phone = ["dep:regex-lite"]
+phone = ["dep:regex-lite", "dep:rune-kit-core"]
 # Phone sign-in through the app's own listener, in a release build (ios/device.sh only).
 loopback = []
 # Developer switches in release builds (an opener command, another connect page, self-tests).
@@ -43,6 +43,8 @@ dev = []
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "d8d023646447a5d64c9ee0eac125885314c74e19" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "d8d023646447a5d64c9ee0eac125885314c74e19" }
+# The iPhone's navigation stack: push, and the swipe back.
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "d8d023646447a5d64c9ee0eac125885314c74e19", default-features = false, optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.2"

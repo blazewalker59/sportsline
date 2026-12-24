@@ -1,0 +1,375 @@
+//! The phone's screens over the Timeline: a Game and a Play, pushed from a tap and left by Back,
+//! a swipe from the left edge, or the dock. Rune's `NavigationStack` moves them; what they show
+//! is the shared entity pane's history (`app::entity`), kept in step with it here.
+
+use std::ops::{Deref, DerefMut};
+use std::time::{Duration, Instant};
+
+use rune::{El, ScrollSpec, Spring, Tx, col, el, icon, row, text};
+use rune_kit_core::shell::{NavigationEffect, NavigationPage, NavigationStack, NavigationStackState};
+
+use super::{Frame, TOUCH, icons};
+use crate::api::entity::EntityRead;
+use crate::api::plays::PlayView;
+use crate::api::{Colors, GameDetail, GameSummary, TeamRef};
+use crate::app::entity::{Entity, Open};
+use crate::app::{Load, State};
+use crate::backend::Request;
+use crate::live::Conn;
+use crate::timeline::is_live;
+use crate::ui::signal::*;
+use crate::ui::theme::*;
+
+/// How often an open live Game's box score is read again (the web's `BOX_REFRESH_MS`).
+const BOX_REFRESH: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    Home,
+    Game(String),
+    Play(String),
+}
+
+impl Page {
+    fn open(&self) -> Option<Open> {
+        match self {
+            Page::Home => None,
+            Page::Game(id) => Some(Open::Game(id.clone())),
+            Page::Play(id) => Some(Open::Play(id.clone())),
+        }
+    }
+}
+
+/// The screens, Home at the bottom.
+pub struct Nav {
+    stack: NavigationStackState<Page>,
+    /// When the Game on top was last asked for, and which.
+    asked: Option<(String, Instant)>,
+    /// `/live` was up at the last look: a screen that failed is read again when it comes back.
+    was_live: bool,
+}
+
+impl Default for Nav {
+    fn default() -> Self {
+        Nav { stack: NavigationStackState::new(Page::Home), asked: None, was_live: false }
+    }
+}
+
+impl Deref for Nav {
+    type Target = NavigationStackState<Page>;
+    fn deref(&self) -> &Self::Target {
+        &self.stack
+    }
+}
+
+impl DerefMut for Nav {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.stack
+    }
+}
+
+// ---------------------------------------------------------------- Moving
+
+/// Push a Game or a Play. The one this screen came from is gone back to instead.
+pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
+    let Some(what) = page.open() else { return };
+    s.phone.live_list = false;
+    s.phone.reacting = None;
+    if *s.phone.nav.top() == page {
+        return;
+    }
+    if s.phone.nav.previous() == Some(&page) {
+        return back(s, tx);
+    }
+    s.open_entity(what, None);
+    NavigationStack::<Page>::push(&mut s.phone.nav, page, tx);
+    follow_top(s);
+}
+
+pub fn back(s: &mut State, tx: &mut Tx) {
+    if NavigationStack::<Page>::pop(&mut s.phone.nav, tx).is_some() {
+        popped(s);
+    }
+}
+
+/// All the way back to the Timeline; whether there was anything over it.
+pub fn home(s: &mut State, tx: &mut Tx) -> bool {
+    if !s.phone.nav.can_pop() {
+        return false;
+    }
+    for e in s.phone.nav.pop_to_root_at(tx.clock()) {
+        if let NavigationEffect::WakeAt { due, .. } = e {
+            tx.wake_at(due);
+        }
+    }
+    while s.pane_back(None) {}
+    s.phone.reacting = None;
+    follow_top(s);
+    true
+}
+
+fn popped(s: &mut State) {
+    s.pane_back(None);
+    s.phone.reacting = None;
+    follow_top(s);
+}
+
+/// The Game on top gets its own `/live?game=` socket.
+fn follow_top(s: &mut State) {
+    let game = match s.phone.nav.top() {
+        Page::Game(id) => Some(id.clone()),
+        _ => None,
+    };
+    s.phone.nav.asked = game.clone().map(|id| (id, Instant::now()));
+    s.backend.watch_game(game);
+}
+
+/// The clock's part: a finished slide, a live Game's box score, a screen that failed while
+/// offline, and signing out from under a screen. Whether anything on screen changed.
+pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let clock = tx.clock();
+    let mut changed = s.phone.nav.poll(clock);
+    if !matches!(s.auth, crate::app::Auth::SignedIn { .. } | crate::app::Auth::Demo) {
+        if s.phone.nav.can_pop() {
+            s.phone.nav = Nav::default();
+            s.backend.watch_game(None);
+            changed = true;
+        }
+        return changed;
+    }
+    // Something else emptied the history (a new Sports Day began): read the screens again.
+    if s.pane.stack.len() + 1 != s.phone.nav.depth() {
+        s.pane.reset();
+        for what in s.phone.nav.entries().iter().filter_map(Page::open).collect::<Vec<_>>() {
+            s.open_entity(what, None);
+        }
+        changed = true;
+    }
+    let live = matches!(s.conn, Conn::Live | Conn::Demo);
+    if live && !std::mem::replace(&mut s.phone.nav.was_live, live) {
+        changed |= retry_failed(s);
+        if s.error.is_some() {
+            super::timeline::refresh(s);
+            changed = true;
+        }
+    }
+    s.phone.nav.was_live = live;
+    let Page::Game(id) = s.phone.nav.top().clone() else { return changed };
+    if s.conn != Conn::Live || !game(s, &id).and_then(Load::ready).is_some_and(|d| is_live(&d.game)) {
+        return changed;
+    }
+    let since = s.phone.nav.asked.as_ref().filter(|(g, _)| *g == id).map_or(BOX_REFRESH, |(_, at)| at.elapsed());
+    if since >= BOX_REFRESH {
+        s.phone.nav.asked = Some((id.clone(), Instant::now()));
+        s.request(Request::Entity(EntityRead::Game(id)));
+        tx.wake_after(BOX_REFRESH);
+    } else {
+        tx.wake_after(BOX_REFRESH - since);
+    }
+    changed
+}
+
+fn failed(s: &State, page: &Page) -> bool {
+    match page {
+        Page::Home => false,
+        Page::Game(id) => matches!(game(s, id), Some(Load::Failed(_))),
+        Page::Play(id) => matches!(play(s, id), Some(Load::Failed(_))),
+    }
+}
+
+/// Read again every screen that couldn't be. Whether there was one.
+pub fn retry_failed(s: &mut State) -> bool {
+    let pages: Vec<Page> = s.phone.nav.entries().iter().filter(|p| failed(s, p)).cloned().collect();
+    for p in &pages {
+        for e in s.pane.stack.iter_mut() {
+            match (&mut e.entity, p) {
+                (Entity::Game { id, load }, Page::Game(g)) if id == g => *load = Load::Loading,
+                (Entity::Play { id, load }, Page::Play(g)) if id == g => *load = Load::Loading,
+                _ => {}
+            }
+        }
+        match p {
+            Page::Game(id) => s.request(Request::Entity(EntityRead::Game(id.clone()))),
+            Page::Play(id) => s.request(Request::Entity(EntityRead::Play(id.clone()))),
+            Page::Home => {}
+        }
+    }
+    !pages.is_empty()
+}
+
+// ---------------------------------------------------------------- What they show
+
+/// The history, and what Back just stepped off (it's still sliding away).
+fn entities(s: &State) -> impl Iterator<Item = &Entity> {
+    s.pane.stack.iter().chain(&s.pane.forward).map(|e| &e.entity)
+}
+
+pub fn game<'a>(s: &'a State, id: &str) -> Option<&'a Load<Box<GameDetail>>> {
+    entities(s).find_map(|e| match e {
+        Entity::Game { id: open, load } if open == id => Some(load),
+        _ => None,
+    })
+}
+
+pub fn play<'a>(s: &'a State, id: &str) -> Option<&'a Load<Box<PlayView>>> {
+    entities(s).find_map(|e| match e {
+        Entity::Play { id: open, load } if open == id => Some(load),
+        _ => None,
+    })
+}
+
+pub fn view(s: &State, f: Frame) -> El {
+    let kit = rune_kit_core::Kit::neutral(f.k.dark);
+    NavigationStack::new("nav", &*s.phone.nav)
+        .bind(|s: &mut State| &mut *s.phone.nav)
+        .on_pop(|s: &mut State, _, _| popped(s))
+        .label("Sportsline")
+        .pad_bottom_safe_area(false)
+        .reduced_motion(f.still)
+        .motion(Spring::new(0.38, 0.0))
+        .page(move |p| {
+            let (key, content) = match p {
+                Page::Home => ("home".to_string(), super::timeline::view(s, f)),
+                Page::Game(id) => (format!("page-{id}"), super::game::view(s, id, f)),
+                Page::Play(id) => (format!("page-{id}"), super::play::view(s, id, f)),
+            };
+            NavigationPage::new(key, "", content).hide_bar(true).background(f.k.bg)
+        })
+        .build(&kit)
+}
+
+// ---------------------------------------------------------------- A pushed screen
+
+/// A pushed screen: Back and its title, what stays put under them, and a body that scrolls out
+/// of sight beneath, on the Teams' color. `feed_with` finishes the scroller.
+pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body: El, f: Frame, feed_with: impl FnOnce(El) -> El) -> El {
+    let back_key = el()
+        .key("back")
+        .role("button")
+        .label("Back")
+        .focusable(true)
+        .size(TOUCH, TOUCH)
+        .center()
+        .child(key_cap(el().size(36.0, 36.0).radius(18.0).center(), false, f.k).child(icon(&icons::CHEVRON_LEFT, 18.0).color(f.k.fg)))
+        .on_press(back);
+    let bar = row()
+        .w_full()
+        .h(52.0)
+        .px(12.0)
+        .center_y()
+        .child(back_key)
+        .child(row().w(0.0).grow(1.0).min_w(0.0).center().child(title))
+        .child(el().size(TOUCH, 1.0));
+    let mut head = col().key("screen-header").w_full().pt(f.top).child(bar);
+    if let Some(p) = pinned {
+        head = head.child(p);
+    }
+    let feed = col()
+        .key(format!("{key}-scroll"))
+        .role("main")
+        .w_full()
+        .h(0.0)
+        .grow(1.0)
+        .min_h(0.0)
+        .child(body.w_full().min_w(0.0).px(16.0).pt(12.0).pb(f.end()))
+        .scroll(ScrollSpec::default())
+        .always_bounce_y(true)
+        .scroll_edge_fade(24.0);
+    let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
+    if let Some(c) = crown {
+        page = page.child(c);
+    }
+    page.child(head).child(feed_with(feed))
+}
+
+fn hex(c: &str) -> Option<rune::Color> {
+    let c = c.strip_prefix('#').filter(|c| c.len() == 6)?;
+    u32::from_str_radix(c, 16).ok().map(rgb)
+}
+
+/// A Team's color where it washes a surface: its primary, else its secondary where the primary
+/// would vanish into the page (lib/brand/subject.ts `washColor`).
+pub fn wash(colors: Option<&Colors>, k: Sig) -> Option<rune::Color> {
+    let c = colors?;
+    let primary = hex(&c.primary)?;
+    let lum = |c: rune::Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let (a, b) = (lum(primary), lum(k.bg));
+    let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    Some(if contrast < if k.dark { 1.6 } else { 1.3 } { hex(&c.secondary).unwrap_or(primary) } else { primary })
+}
+
+/// The top of the screen in its Team's color, or its two Teams', fading into the page
+/// (styles.css `.subject-crown`).
+pub fn crown(away: Option<rune::Color>, home: Option<rune::Color>, f: Frame) -> Option<El> {
+    let (a, b) = (away.or(home)?, home.or(away)?);
+    let amount = if f.k.dark { 0.26 } else { 0.16 };
+    let (a, b) = (super::srgb_mix(f.k.bg, a, amount), super::srgb_mix(f.k.bg, b, amount));
+    let h = f.top + 260.0;
+    let across = std::f32::consts::FRAC_PI_2;
+    Some(
+        el().key("crown").absolute(0.0, 0.0).w_full().h(h).linear_gradient(across, [(0.0, a), (0.38, a), (0.62, b), (1.0, b)]).child(
+            el().absolute(0.0, 0.0)
+                .w_full()
+                .h(h)
+                .linear_gradient(across * 2.0, [(0.0, f.k.bg.alpha(0.0)), ((f.top + 64.0) / h, f.k.bg.alpha(0.0)), (1.0, f.k.bg)]),
+        ),
+    )
+}
+
+/// Cards in a Team's color, as the web's `.subject-cards` tints them.
+pub fn tinted(team: Option<&TeamRef>, k: Sig) -> Sig {
+    let Some(c) = team.and_then(|t| wash(t.colors.as_ref(), k)) else { return k };
+    let (tint, edge) = if k.dark { (0.05, 0.22) } else { (0.02, 0.14) };
+    Sig { surface: super::srgb_mix(k.surface, c, tint), border: super::srgb_mix(k.border, c, edge), ..k }
+}
+
+/// The freshest copy of a Game: the Timeline's (which `/live` updates), else the one read.
+pub fn fresh<'a>(s: &'a State, id: &str, read: Option<&'a GameSummary>) -> Option<&'a GameSummary> {
+    s.tl.games.get(id).or(read)
+}
+
+/// What couldn't be read, why, and a key that asks again (RouteStates.tsx `InlineError`).
+pub fn problem(what: &str, why: &str, k: Sig) -> El {
+    let gone = why == "That's no longer there.";
+    let words = col()
+        .w(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(3.0)
+        .child(row().gap(6.0).center_y().child(led_ink(k)).child(label(if gone { "Not found" } else { "Error" }, k)))
+        .child(
+            wrapping(if gone { format!("This {what} isn’t there any more.") } else { format!("Couldn’t load this {what}.") })
+                .font(TEXT_SM_SEMI)
+                .color(k.fg),
+        );
+    let mut r = well(row(), k).key("problem").role("alert").w_full().min_w(0.0).gap(12.0).center_y().px(14.0).py(12.0).radius(18.0);
+    if gone {
+        return r.child(words);
+    }
+    r = r.child(words.child(wrapping(why.to_string()).font(TEXT_XS).color(k.muted)));
+    r.child(small_key("retry", "Try again", k).on_press(|s: &mut State| {
+        retry_failed(s);
+    }))
+}
+
+/// A key 36 points tall in a finger's 44.
+pub fn small_key(key: &'static str, name: &str, k: Sig) -> El {
+    row().key(key).role("button").label(name.to_string()).focusable(true).h(TOUCH).center_y().child(
+        key_cap(row().h(36.0).px(12.0).center().radius(10.0), false, k).child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(k.fg)),
+    )
+}
+
+/// Blocks where the content will be, breathing while it's read.
+pub fn waiting(name: &str, heights: &[f32], k: Sig) -> El {
+    let mut c = col().key("waiting").role("status").label(format!("Loading {name}")).w_full().gap(12.0);
+    for (i, h) in heights.iter().enumerate() {
+        c = c.child(el().w_full().h(*h).radius(18.0).fill(k.well).looping(rune::LoopSpec::cycle(rune::Cycle {
+            period: 1.6,
+            phase: i as f32 / 10.0,
+            stops: &[(0.0, 0.9), (0.5, 0.45), (1.0, 0.9)],
+            still: 0.7,
+            fps: 20.0,
+        })));
+    }
+    c
+}

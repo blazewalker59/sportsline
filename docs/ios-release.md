@@ -56,7 +56,7 @@ Connect's questions once, and if they ask for documents, change the key before t
 
 ## Rune's `scripts/ios-app` and App Store Connect
 
-Its output (Rune `804d4a0`) is fine for the simulator, but would not pass. From reading the script:
+Its output (read at Rune `804d4a0`) is fine for the simulator, but would not pass. From reading the script:
 
 | | What it does | What's needed |
 |---|---|---|

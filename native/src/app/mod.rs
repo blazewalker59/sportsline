@@ -242,7 +242,7 @@ impl State {
     }
 
     /// Ask the backend; apply whatever is ready now.
-    fn request(&mut self, req: Request) {
+    pub(crate) fn request(&mut self, req: Request) {
         for r in self.backend.request(req) {
             self.apply(r);
         }
@@ -308,6 +308,18 @@ impl State {
         self.signin_url = None;
         self.auth = Auth::SignedIn { from_env };
         self.backend = Backend::for_client(client, booted);
+        if !matches!(self.backend, Backend::Threaded(_)) {
+            self.request(Request::Boot);
+        }
+    }
+
+    /// The first load failed (no connection at launch): start the session over. `/live` only
+    /// begins once that load is in.
+    #[cfg(feature = "phone")]
+    pub fn boot_again(&mut self) {
+        let Some(client) = self.backend.session_client() else { return };
+        self.conn = Conn::Connecting;
+        self.backend = Backend::for_client(client, None);
         if !matches!(self.backend, Backend::Threaded(_)) {
             self.request(Request::Boot);
         }
@@ -385,6 +397,7 @@ impl State {
                     // and its page and Games are read together.
                     Ok(page) if self.roll_to(page.sports_day.clone()) => {}
                     Ok(page) => {
+                        self.error = None;
                         self.follows = crate::backend::live_follows(&query, &page);
                         self.tl = self.tl.rescoped(&page.sports_day);
                         self.tl.next_before = page.next_before;
@@ -410,7 +423,8 @@ impl State {
                 return self.apply_timeline(r);
             }
             Response::Game(id, r) => {
-                let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return false };
+                let shown = self.game_reread(&id, &r); // opened inside the pane
+                let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return shown };
                 d.load = Load::from(r);
             }
             Response::Predictions(r) => self.preds = Load::from(r),

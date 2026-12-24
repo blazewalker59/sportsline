@@ -8,11 +8,17 @@ mod auth_sheet;
 // Only a phone's sheet answers; a Mac just draws and tests this.
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod connect;
+mod game;
 mod icons;
+pub mod nav;
+mod play;
 mod play_text;
+mod react;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
 mod timeline;
+
+use std::time::{Duration, Instant};
 
 use rune::tok::TextStyle;
 use rune::{App, AppSpec, Cx, El, Shadow, Spring, Transition, col, el, icon, row, text};
@@ -48,6 +54,20 @@ pub struct Phone {
     pub unfolded: std::collections::HashSet<String>,
     /// The list of what's live is up.
     pub live_list: bool,
+    /// The screens over the Timeline.
+    pub nav: nav::Nav,
+    /// Each opened Game's screen, as it was left.
+    pub games: std::collections::HashMap<String, game::Look>,
+    /// When the first load was last tried, while it keeps failing.
+    tried: Option<Instant>,
+    /// When what's said over the dock came up.
+    told: Option<Instant>,
+    /// The light or dark the status bar was last told of.
+    bar_dark: Option<bool>,
+    /// A development build's `SPORTSLINE_OPEN`, until it's opened.
+    open_first: Option<String>,
+    /// The Play a long press is reacting to.
+    pub reacting: Option<react::Reacting>,
     /// The sign-in the sheet is up for: its secrets, and nothing else's.
     attempt: Option<connect::Attempt>,
 }
@@ -61,6 +81,10 @@ pub struct Frame {
     pub height: f32,
     pub top: f32,
     pub bottom: f32,
+    /// The text size, as the layout's scale.
+    pub zoom: f32,
+    /// Reduce Motion is on.
+    pub still: bool,
 }
 
 impl Frame {
@@ -81,25 +105,57 @@ pub fn text_zoom(system: f32) -> f32 {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // The phone's own light or dark: Rune's pinned revision can't restyle the status bar.
+    // The phone's own light or dark, unless the app was given one; `match_status_bar` follows.
     let dark = s.dark.unwrap_or_else(|| cx.system_dark());
     let zoom = text_zoom(cx.system_text_scale());
     cx.zoom(zoom);
     let [top, _, bottom, _] = cx.safe_area().map(|v| v / zoom);
-    let f = Frame { k: sig(dark), width: cx.window_size().0, height: cx.window_size().1, top, bottom };
+    let f = Frame { k: sig(dark), width: cx.window_size().0, height: cx.window_size().1, top, bottom, zoom, still: cx.is_reduced_motion() };
     crate::media::begin_frame(cx.env().scale, dark);
     let root = col().key("root").w_full().h_full().fill(f.k.bg);
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
         return root.child(sign_in::view(s, f));
     }
-    let mut root = root.child(timeline::view(s, f)).child(dock(s, f));
+    let mut root = root.child(nav::view(s, f)).child(dock(s, f));
     if s.phone.account {
         root = root.child(account_sheet(s, f));
     }
     if s.phone.live_list {
         root = root.child(sheet("live-list", "Live now", f, timeline::live_list(s, f), |s| s.phone.live_list = false));
     }
-    root
+    root.children(notice(s, f)).children(react::bar(s, f))
+}
+
+/// CSS's `color-mix(in srgb, over amount, base)`. Rune's `Color::mix` is in linear light, where a
+/// little of a bright Team's color takes over a dark bubble.
+fn srgb_mix(base: rune::Color, over: rune::Color, amount: f32) -> rune::Color {
+    let enc = |c: f32| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    let dec = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let ch = |a: f32, b: f32| dec(enc(a) + (enc(b) - enc(a)) * amount);
+    rune::Color { r: ch(base.r, over.r), g: ch(base.g, over.g), b: ch(base.b, over.b), a: 1.0 }
+}
+
+/// What the last action said, over the dock for a few seconds; a tap puts it away.
+fn notice(s: &State, f: Frame) -> Option<El> {
+    let n = s.notice.as_ref()?;
+    let k = f.k;
+    let words = row()
+        .key("notice")
+        .role("alert")
+        .label(n.text.clone())
+        .w_full()
+        .min_w(0.0)
+        .min_h(TOUCH)
+        .center_y()
+        .px(16.0)
+        .py(10.0)
+        .radius(14.0)
+        .fill(k.fg)
+        .shadow(8.0, 24.0, rune::Color::BLACK.alpha(0.3))
+        .child(wrapping(n.text.clone()).font(TEXT_SM).color(k.bg).w(0.0).grow(1.0))
+        .transition(Transition::offset(0.0, 24.0))
+        .on_press(|s: &mut State| s.notice = None);
+    Some(row().pin(Some(16.0), None, Some(16.0), Some(dock_bottom(f.bottom) + DOCK_H + 12.0)).raise().child(words))
 }
 
 // ---------------------------------------------------------------- The dock
@@ -187,12 +243,13 @@ fn dock(s: &State, f: Frame) -> El {
         .child(keys)
 }
 
-/// A key on the dock: its Scope (All goes back to the League last chosen under it). The current
-/// one again lets go of any narrowing, then goes to the top.
+/// A key on the dock: its Scope (All goes back to the League last chosen under it), from under any
+/// Game or Play. The current one again goes back to the Timeline, then to its top.
 fn pick_tab(s: &mut State, scope: &str, tx: &mut rune::Tx) {
+    let over = nav::home(s, tx);
     let on_all = s.scope == "all" || s.scope.starts_with("league:");
     if scope == s.scope || (scope == "all" && on_all) {
-        if !s.clear_narrowing() {
+        if !over && !s.clear_narrowing() {
             tx.scroll_to_y(timeline::SCROLL, 0.0);
         }
         return;
@@ -229,8 +286,14 @@ fn header(s: &State, f: Frame) -> El {
         .child(text(day).font(TextStyle::new(20.0, 800.0).tracking(-0.4)).color(k.fg).truncate().shrink().min_w(0.0))
         .child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 16.0).color(k.muted))
         .on_press(|s: &mut State| s.view.day_picker = !s.view.day_picker);
-    // Large text on a small phone: the spark alone.
-    let wide = f.width >= 300.0;
+    // Said only when it's missing: orange means a live Game, not this.
+    let lost = match &s.conn {
+        Conn::Reconnecting(_) => Some("RECONNECTING"),
+        Conn::Offline(_) => Some("OFFLINE"),
+        _ => None,
+    };
+    // Large text on a small phone, or a lost connection to say: the spark alone.
+    let wide = f.width >= 300.0 && lost.is_none();
     let on = s.view.highlights;
     let highlights = row()
         .key("highlights")
@@ -264,16 +327,15 @@ fn header(s: &State, f: Frame) -> El {
         .center()
         .child(
             key_cap(el().size(36.0, 36.0).radius(18.0).center(), false, k)
-                .child(text(initials(&who)).font(TextStyle::new(12.0, 800.0)).color(k.fg)),
+                // Before the first load there's no name to take them from.
+                .child(if who.is_empty() {
+                    icon(&icons::PERSON, 18.0).color(k.fg)
+                } else {
+                    text(initials(&who)).font(TextStyle::new(12.0, 800.0)).color(k.fg)
+                }),
         )
         .on_press(|s: &mut State| s.phone.account = true);
     let mut bar = row().w_full().h(52.0).pl(16.0).pr(12.0).gap(8.0).center_y().child(title);
-    // Said only when it's missing: orange means a live Game, not this.
-    let lost = match &s.conn {
-        Conn::Reconnecting(_) => Some("RECONNECTING"),
-        Conn::Offline(_) => Some("OFFLINE"),
-        _ => None,
-    };
     if let Some(t) = lost {
         bar = bar.child(row().key("conn").role("status").gap(6.0).center_y().child(led_off(k)).child(label(t, k)));
     }
@@ -364,12 +426,93 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     if visible {
         crate::live::nudge();
+        s.phone.tried = None; // a first load that failed is tried again now
         s.check_clock(chrono::Utc::now());
     }
 }
 
+/// How often a first load that failed is tried again.
+const BOOT_RETRY: Duration = Duration::from_secs(10);
+/// How long a notice stays.
+const NOTICE: Duration = Duration::from_secs(6);
+
+/// "Try again": the first load, or the day shown.
+fn try_again(s: &mut State) {
+    if s.query.is_none() {
+        s.phone.tried = Some(Instant::now());
+        s.boot_again();
+    } else {
+        timeline::refresh(s);
+    }
+}
+
+/// The first load failed: try again now and then, until it's in.
+fn keep_booting(s: &mut State, tx: &mut rune::Tx) -> bool {
+    let failed = matches!(s.auth, Auth::SignedIn { .. }) && s.query.is_none() && s.error.is_some();
+    if !failed || s.conn == Conn::Connecting {
+        return false;
+    }
+    let since = s.phone.tried.map_or(BOOT_RETRY, |at| at.elapsed());
+    if since < BOOT_RETRY {
+        tx.wake_after(BOOT_RETRY - since);
+        return false;
+    }
+    try_again(s);
+    true
+}
+
+/// Put a notice away once it's been up long enough.
+fn settle_notice(s: &mut State, tx: &mut rune::Tx) -> bool {
+    if s.notice.is_none() {
+        s.phone.told = None;
+        return false;
+    }
+    let up = s.phone.told.get_or_insert_with(Instant::now).elapsed();
+    if up < NOTICE {
+        tx.wake_after(NOTICE - up);
+        return false;
+    }
+    s.notice = None;
+    true
+}
+
+/// The status bar's ink against the app's own light or dark, when it isn't the phone's.
+fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
+    if s.phone.bar_dark == s.dark {
+        return;
+    }
+    s.phone.bar_dark = s.dark;
+    let style = match s.dark {
+        Some(true) => rune::StatusBarStyle::Light,
+        Some(false) => rune::StatusBarStyle::Dark,
+        None => rune::StatusBarStyle::Auto,
+    };
+    tx.set_system_chrome(rune::SystemChrome::new().status_bar_style(style));
+}
+
+/// `SPORTSLINE_OPEN=game:ID`, `box:ID` or `play:ID`, for screenshots.
+fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
+    if s.query.is_none() {
+        return false;
+    }
+    let Some(what) = s.phone.open_first.take() else { return false };
+    let Some((kind, id)) = what.split_once(':') else { return false };
+    let id = id.to_string();
+    match kind {
+        "play" => nav::open(s, nav::Page::Play(id), tx),
+        _ => {
+            s.phone.games.entry(id.clone()).or_default().box_score = kind == "box";
+            nav::open(s, nav::Page::Game(id), tx);
+        }
+    }
+    true
+}
+
 fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = app::poll_data(s, now, tx);
+    match_status_bar(s, tx);
+    changed |= keep_booting(s, tx) | settle_notice(s, tx) | open_first(s, tx);
+    changed |= nav::poll(s, tx);
     if s.phone.refreshing && !s.page_loading {
         s.phone.refreshing = false;
         changed = true;
@@ -384,6 +527,12 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn setup(s: &mut State, _: rune::Waker) {
+    if cfg!(debug_assertions) {
+        s.phone.open_first = std::env::var("SPORTSLINE_OPEN").ok();
+        if std::env::var_os("SPORTSLINE_DEMO").is_some() {
+            return s.start_demo();
+        }
+    }
     app::resume(s);
 }
 
