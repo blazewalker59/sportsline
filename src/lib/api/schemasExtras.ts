@@ -177,6 +177,18 @@ const lineSchema = z.object({
   lost: int(),
 })
 
+/** `GET /api/v1/predictions/:id/links`: a Prediction's pages on Kalshi. */
+export const kalshiLinksSchema = z
+  .object({
+    /** The single's event page (null for a Combo, or when it can't be read). */
+    market: z.string().nullable(),
+    /** The Viewer's portfolio: where a Combo lives. */
+    portfolio: z.string(),
+    /** Each Leg's event page, by event ticker. */
+    legs: z.record(z.string(), z.string()),
+  })
+  .meta({ id: 'KalshiLinks' })
+
 /** What the Record shows for a range (src/lib/kalshi/record.ts builds it). */
 export const recordSchema = z
   .object({
@@ -456,18 +468,6 @@ export const whoHasSchema = z
 export const whoHasAnswerSchema = z
   .object({ ownerTeamId: int(), record: whoHasRecordSchema })
   .meta({ id: 'WhoHasAnswer' })
-
-/** `GET /api/v1/predictions/:id/links`: a Prediction's pages on Kalshi. */
-export const kalshiLinksSchema = z
-  .object({
-    /** The single's event page (null for a Combo, or when it can't be read). */
-    market: z.string().nullable(),
-    /** The Viewer's portfolio: where a Combo lives. */
-    portfolio: z.string(),
-    /** Each Leg's event page, by event ticker. */
-    legs: z.record(z.string(), z.string()),
-  })
-  .meta({ id: 'KalshiLinks' })
 
 /** Everything these add to api/schema/, by file name. */
 export const API_EXTRA_SCHEMAS = {
