@@ -47,10 +47,12 @@ export async function serveMcp(
 
   // Per token, so one busy Agent can't crowd out the Viewer's others. A
   // counter that can't be reached lets the request through.
-  const wait = await rateLimit(env, caller).catch(async (error: unknown) => {
-    await reportError(env, 'mcp', error, { step: 'rate-limit' })
-    return 0
-  })
+  const wait = await rateLimit(env, caller, 'agent').catch(
+    async (error: unknown) => {
+      await reportError(env, 'mcp', error, { step: 'rate-limit' })
+      return 0
+    },
+  )
   if (wait > 0) {
     return Response.json(
       {

@@ -37,7 +37,12 @@ import type {
 import type { z } from 'zod'
 import type { CloudflareEnv } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
-import { MCP_REQUESTS_PER_MINUTE, rateLimit } from '@/lib/agents/rateLimit'
+import {
+  DEVICE_ACTIONS_PER_MINUTE,
+  DEVICE_REQUESTS_PER_MINUTE,
+  MCP_REQUESTS_PER_MINUTE,
+  rateLimit,
+} from '@/lib/agents/rateLimit'
 import { dbFromD1 } from '@/lib/db'
 import { gameDetailInput, readGameDetail } from '@/lib/games/read'
 import { reportError } from '@/lib/ops/errors'
@@ -478,11 +483,18 @@ export async function serveApiV1(
   const refused = permission(auth, route)
   if (refused) return refused
 
-  // A token shares its allowance with /mcp (docs/adr/0007); the web app's
+  // An Agent's token shares its allowance with /mcp (docs/adr/0007), and a
+  // native app's has a larger one with a cap on actions; the web app's
   // session isn't limited, as its server functions aren't. A counter that
   // can't be reached lets the request through.
   if (auth.via === 'token') {
-    const wait = await rateLimit(env, auth.caller).catch(
+    const allowance =
+      auth.caller.kind !== 'device'
+        ? 'agent'
+        : route.method === 'POST'
+          ? 'device-action'
+          : 'device'
+    const wait = await rateLimit(env, auth.caller, allowance).catch(
       async (error: unknown) => {
         await reportError(env, 'api', error, { step: 'rate-limit' })
         return 0
@@ -492,7 +504,7 @@ export async function serveApiV1(
       return apiError(
         429,
         'rate_limited',
-        `Too many requests: at most ${MCP_REQUESTS_PER_MINUTE} a minute per token. Try again in ${wait} seconds.`,
+        `Too many requests: at most ${allowance === 'agent' ? MCP_REQUESTS_PER_MINUTE : DEVICE_REQUESTS_PER_MINUTE} a minute per token${allowance === 'device-action' ? `, ${DEVICE_ACTIONS_PER_MINUTE} of them actions` : ''}. Try again in ${wait} seconds.`,
         { 'retry-after': String(wait) },
       )
     }

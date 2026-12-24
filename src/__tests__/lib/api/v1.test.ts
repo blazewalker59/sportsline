@@ -13,9 +13,9 @@ import type { CloudflareEnv } from '@/lib/db'
 import type * as Db from '@/lib/db'
 import type { serveApiV1 as ServeApiV1 } from '@/lib/api/v1'
 import type { connectLive as ConnectLive } from '@/lib/api/live'
-import type { RateWindow } from '@/lib/agents/rateLimit'
+import type { Allowance, RateWindow } from '@/lib/agents/rateLimit'
 import type { MatchupView } from '@/lib/fantasy/matchup'
-import { hit } from '@/lib/agents/rateLimit'
+import { hitAllowance } from '@/lib/agents/rateLimit'
 import {
   apiErrorSchema,
   fantasyLeaguePageSchema,
@@ -73,9 +73,11 @@ const env = {
     idFromName: (viewerId: string) => viewerId,
     get: (viewerId: string) => ({
       start: () => Promise.resolve(),
-      hitRate: (tokenId: string) => {
+      hitRate: (tokenId: string, allowance: Allowance) => {
         if (!rates.has(viewerId)) rates.set(viewerId, new Map())
-        return Promise.resolve(hit(rates.get(viewerId)!, tokenId, Date.now()))
+        return Promise.resolve(
+          hitAllowance(rates.get(viewerId)!, tokenId, allowance, Date.now()),
+        )
       },
     }),
   },
@@ -762,7 +764,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       )
     })
 
-    it('limits each token to 60 requests a minute, shared with /mcp', async () => {
+    it('limits an Agent’s token to 60 requests a minute, shared with /mcp', async () => {
       const { createToken } = await import('@/lib/agents/tokens')
       const busy = (await createToken(state.db as never, 'u1', 'Busy')).token
       for (let i = 0; i < 60; i++)
@@ -776,6 +778,56 @@ describe.skipIf(!isBun)('/api/v1', () => {
       expect((await serveApiV1(get('/api/v1/games', cookie), env)).status).toBe(
         200,
       )
+    })
+
+    it('limits a device to 180 requests a minute, 60 of them actions', async () => {
+      const { createToken } = await import('@/lib/agents/tokens')
+      const device = async () =>
+        (
+          await createToken(
+            state.db as never,
+            'u1',
+            'Phone',
+            [],
+            new Date(),
+            'device',
+          )
+        ).token
+      const read = (t: string) =>
+        serveApiV1(get('/api/v1/games', bearer(t)), env)
+      // Without an Idempotency-Key: counted, then refused, so nothing runs.
+      const act = (t: string) =>
+        serveApiV1(
+          new Request(`${BASE}/api/v1/read-marker`, {
+            method: 'POST',
+            headers: bearer(t),
+          }),
+          env,
+        )
+      const refused = async (res: Response, message: RegExp) => {
+        expect(res.status).toBe(429)
+        const wait = Number(res.headers.get('retry-after'))
+        expect(wait).toBeGreaterThan(0)
+        expect(wait).toBeLessThanOrEqual(60)
+        expect(await res.json()).toMatchObject({
+          error: {
+            code: 'rate_limited',
+            message: expect.stringMatching(message),
+          },
+        })
+      }
+
+      const reader = await device()
+      for (let i = 0; i < 180; i++)
+        expect((await read(reader)).status).toBe(200)
+      await refused(await read(reader), /at most 180 a minute per token\. Try/)
+
+      const actor = await device()
+      for (let i = 0; i < 60; i++) expect((await act(actor)).status).toBe(400)
+      await refused(await act(actor), /at most 180 .*, 60 of them actions\./)
+      // Out of actions, it still reads: 61 of its 180 are used.
+      for (let i = 0; i < 119; i++) expect((await read(actor)).status).toBe(200)
+      await refused(await read(actor), /at most 180/)
     })
   })
 })

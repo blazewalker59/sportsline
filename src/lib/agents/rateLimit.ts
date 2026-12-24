@@ -1,6 +1,7 @@
 /**
- * A limit on how often each API token may call /mcp (docs/adr/0007): a
- * fixed window of requests a minute. Counted in the token's Viewer's
+ * A limit on how often each API token may call /mcp and /api/v1
+ * (docs/adr/0007): a fixed window of requests a minute, longer for a
+ * native app's than an Agent's. Counted in the token's Viewer's
  * ViewerSync Durable Object (one per Viewer, so every Worker sees the
  * same count) in memory: an object idle long enough to be evicted has no
  * window left worth keeping.
@@ -9,7 +10,12 @@
 import type { Caller } from './tokens'
 import type { CloudflareEnv } from '@/lib/db'
 
+/** An Agent's token, across /mcp and /api/v1. */
 export const MCP_REQUESTS_PER_MINUTE = 60
+/** A native app's: opening it reads many routes at once. */
+export const DEVICE_REQUESTS_PER_MINUTE = 180
+/** How many of a native app's may be actions (POSTs). */
+export const DEVICE_ACTIONS_PER_MINUTE = 60
 const WINDOW_MS = 60_000
 
 export interface RateWindow {
@@ -39,12 +45,35 @@ export function hit(
     : 0
 }
 
+/** What a request counts against. */
+export type Allowance = 'agent' | 'device' | 'device-action'
+
+/**
+ * Count one request by a token: 0, or the seconds to wait. An action counts
+ * against the device's requests and its actions.
+ */
+export function hitAllowance(
+  windows: Map<string, RateWindow>,
+  tokenId: string,
+  allowance: Allowance,
+  now: number,
+): number {
+  if (allowance === 'agent') return hit(windows, tokenId, now)
+  const all = hit(windows, tokenId, now, DEVICE_REQUESTS_PER_MINUTE)
+  if (allowance === 'device') return all
+  return Math.max(
+    all,
+    hit(windows, `${tokenId}:actions`, now, DEVICE_ACTIONS_PER_MINUTE),
+  )
+}
+
 /** Count a request by this caller's token: 0, or the seconds to wait. */
 export async function rateLimit(
   env: Pick<CloudflareEnv, 'VIEWER_SYNC'>,
   caller: Pick<Caller, 'viewerId' | 'tokenId'>,
+  allowance: Allowance,
 ): Promise<number> {
   return env.VIEWER_SYNC.get(
     env.VIEWER_SYNC.idFromName(caller.viewerId),
-  ).hitRate(caller.tokenId)
+  ).hitRate(caller.tokenId, allowance)
 }

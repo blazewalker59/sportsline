@@ -8,8 +8,8 @@ import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { CloudflareEnv } from '@/lib/db'
 import type * as Db from '@/lib/db'
 import type { serveMcp as ServeMcp } from '@/lib/agents/endpoint'
-import type { RateWindow } from '@/lib/agents/rateLimit'
-import { hit } from '@/lib/agents/rateLimit'
+import type { Allowance, RateWindow } from '@/lib/agents/rateLimit'
+import { hitAllowance } from '@/lib/agents/rateLimit'
 
 const state = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock('@/lib/db', async (original) => ({
@@ -26,9 +26,11 @@ const env = {
   VIEWER_SYNC: {
     idFromName: (viewerId: string) => viewerId,
     get: (viewerId: string) => ({
-      hitRate: (tokenId: string) => {
+      hitRate: (tokenId: string, allowance: Allowance) => {
         if (!rates.has(viewerId)) rates.set(viewerId, new Map())
-        return Promise.resolve(hit(rates.get(viewerId)!, tokenId, Date.now()))
+        return Promise.resolve(
+          hitAllowance(rates.get(viewerId)!, tokenId, allowance, Date.now()),
+        )
       },
     }),
   },
