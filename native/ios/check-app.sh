@@ -39,6 +39,13 @@ grep -q 'platform IOS$' "$tmp/build" && grep -q 'minos 17.4' "$tmp/build" && ok 
 if otool -L "$exe" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/Frameworks/)' > "$tmp/libs"; then no "links to $(cat "$tmp/libs")"; else ok "links only public system libraries"; fi
 [ -f "$app/Assets.car" ] && xcrun assetutil --info "$app/Assets.car" | grep -q '"PixelWidth" : 1024' && ok "1024px icon in Assets.car" || no "no 1024px icon in Assets.car"
 
+# The Mac's sign-in listener has no place in a released iPhone app (docs/design/iphone.md).
+if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback sign-in listener is in it"; else ok "no loopback sign-in listener"; fi
+strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"
+codesign -d --entitlements - --xml "$app" 2>/dev/null > "$tmp/ent"
+ent() { plutil -extract "$1" raw -o - "$tmp/ent" 2>/dev/null || true; }
+[ "$(ent 'com\.apple\.developer\.associated-domains.0')" = webcredentials:sportsline.dev ] && ok "associated domain" || no "associated domain missing: sign-in would use the fallback"
+
 # Every "required reason" API the binary calls must be declared.
 privacy="$app/PrivacyInfo.xcprivacy"
 if [ -f "$privacy" ]; then
@@ -61,11 +68,8 @@ if [ "$signed" = 1 ]; then
   team="$(sed -n 's/^SPORTSLINE_TEAM_ID *= *//p' "$here/App.xcconfig")"
   codesign --verify --strict "$app" && ok "signature is whole" || no "signature"
   codesign -dvv "$app" 2>&1 | grep -q '^Authority=\(Apple Distribution\|iPhone Distribution\)' && ok "Apple Distribution" || no "not signed for distribution"
-  codesign -d --entitlements - --xml "$app" 2>/dev/null > "$tmp/ent"
-  ent() { plutil -extract "$1" raw -o - "$tmp/ent" 2>/dev/null || true; }
   [ "$(ent application-identifier)" = "$team.dev.sportsline.phone" ] && ok "application-identifier" || no "application-identifier is '$(ent application-identifier)'"
   [ "$(ent get-task-allow)" != true ] && ok "not debuggable" || no "get-task-allow is on"
-  [ "$(ent 'com\.apple\.developer\.associated-domains.0')" = webcredentials:sportsline.dev ] && ok "associated domain" || no "associated domain missing: sign-in would use the fallback"
   [ -f "$app/embedded.mobileprovision" ] && ok "provisioning profile" || no "no provisioning profile"
 fi
 [ "$bad" = 0 ] || { echo "Not ready for App Store Connect." >&2; exit 1; }

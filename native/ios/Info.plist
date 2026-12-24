@@ -13,6 +13,7 @@
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.sports</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>UIApplicationSupportsIndirectInputEvents</key><true/>
   <!-- Rune's window comes from its scene delegate; without this the app opens black. -->
   <key>UIApplicationSceneManifest</key>

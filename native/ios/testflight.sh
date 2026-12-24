@@ -30,10 +30,14 @@ out="target/testflight/$build"
 mkdir -p "$out"
 echo "Sportsline build $build ($commit)"
 
-# Signed ad hoc here only so the archive carries its entitlements; the export signs it properly.
+# Xcode won't sign with entitlements without a provisioning profile, which --check must not need, and a
+# development profile would need a registered iPhone. So: archive unsigned, then sign ad hoc by hand, only so
+# the archive carries its entitlements. The export signs it properly.
 xcodebuild -quiet -project ios/Sportsline.xcodeproj -scheme Sportsline -configuration Release \
   -destination generic/platform=iOS -derivedDataPath target/xcode -archivePath "$out/Sportsline.xcarchive" archive \
-  CURRENT_PROJECT_VERSION="$build" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES
+  CURRENT_PROJECT_VERSION="$build" CODE_SIGNING_ALLOWED=NO
+codesign --force --sign - --generate-entitlement-der --entitlements ios/Sportsline.entitlements \
+  "$out/Sportsline.xcarchive/Products/Applications/Sportsline.app"
 ios/check-app.sh "$out/Sportsline.xcarchive/Products/Applications/Sportsline.app"
 [ "$mode" = --check ] && { echo "Archived and checked, not signed or sent: $out/Sportsline.xcarchive"; exit 0; }
 

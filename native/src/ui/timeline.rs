@@ -555,11 +555,11 @@ pub(crate) fn stake_tags(it: &TimelineItem, k: Sig) -> Option<El> {
             FantasySide::Mine => ("★ YOUR STARTER", k.live),
             FantasySide::Opponent => ("OPPONENT", k.notable),
         };
-        r = r.child(text(format!("{lead} · {}", f.names.join(", ").to_uppercase())).font(LABEL).color(color));
+        r = r.child(wrapping(format!("{lead} · {}", f.names.join(", ").to_uppercase())).font(LABEL).color(color));
     }
     for l in &st.legs {
         let progress = l.leg.progress.as_ref().map(|p| format!(" {}/{}", num(p.current), num(p.target))).unwrap_or_default();
-        r = r.child(text(format!("◆ {}{progress}", l.leg.title.to_uppercase())).font(LABEL).color(k.live));
+        r = r.child(wrapping(format!("◆ {}{progress}", l.leg.title.to_uppercase())).font(LABEL).color(k.live));
     }
     Some(r)
 }
@@ -866,6 +866,7 @@ pub(crate) fn play_card(it: &TimelineItem, k: Sig, capitals: bool) -> El {
                 .pt(8.0)
                 .gap(8.0)
                 .center_y()
+                .flex_wrap()
                 .border_sides([1.0, 0.0, 0.0, 0.0], ink.alpha(0.15))
                 .child(super::images::team_logo_on(&it.away_team, 14.0, crate::media::dark() == overturn))
                 .child(

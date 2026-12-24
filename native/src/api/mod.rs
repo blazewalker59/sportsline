@@ -599,9 +599,16 @@ impl Error {
     }
 }
 
+/// Who's asking, in the server's logs.
+pub const USER_AGENT: &str = if cfg!(target_os = "ios") {
+    concat!("sportsline-ios/", env!("CARGO_PKG_VERSION"))
+} else {
+    concat!("sportsline-mac/", env!("CARGO_PKG_VERSION"))
+};
+
 /// The app's HTTP agent (rustls, its User-Agent), for the API and for images (`media`).
 pub fn agent(timeout: std::time::Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(timeout).user_agent(concat!("sportsline-mac/", env!("CARGO_PKG_VERSION"))).build()
+    ureq::AgentBuilder::new().timeout(timeout).user_agent(USER_AGENT).build()
 }
 
 impl Client {

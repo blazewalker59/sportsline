@@ -11,6 +11,8 @@ mod live_actions;
 mod live_timeline;
 mod matchup;
 mod narrowing;
+#[cfg(feature = "phone")]
+mod phone;
 mod timeline_keys;
 mod ui;
 mod updates;

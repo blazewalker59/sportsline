@@ -5,9 +5,10 @@
 use std::cell::Cell;
 
 use rune::tok::TextStyle;
-use rune::{El, Live, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
+use rune::{Cycle, El, Live, LoopSpec, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
 use super::{Frame, TOUCH, header, icons, play_text};
+use crate::api::detail::SituationDetail;
 use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
 use crate::app::timeline::item_key;
@@ -338,8 +339,8 @@ fn board(s: &State, games: &[&GameSummary], f: Frame) -> El {
         if live.is_empty() { games.iter().copied().filter(|g| g.status != "final").take(UPCOMING).collect() } else { live.clone() };
     let title = if live.is_empty() { format!("Games · {}", games.len()) } else { format!("Live now · {}", live.len()) };
     let mut page = page.child(section_label(title, None, None, k));
-    let w = (f.width - 32.0 - 8.0) / 2.0;
-    for pair in tiles.chunks(2) {
+    let (across, w) = tile_grid(f.width);
+    for pair in tiles.chunks(across) {
         let mut r = row().w_full().gap(8.0);
         for g in pair {
             r = r.child(tile(s, g, w, k));
@@ -355,6 +356,39 @@ fn board(s: &State, games: &[&GameSummary], f: Frame) -> El {
         page = page.child(row().mx(-16.0).my(-4.0).child(chips.scroll_x().w(0.0).grow(1.0)));
     }
     page
+}
+
+/// Tiles across, and each one's width: two, unless large text leaves one too narrow for its
+/// League and clock on a line.
+fn tile_grid(width: f32) -> (usize, f32) {
+    let two = (width - 32.0 - 8.0) / 2.0;
+    if two >= 140.0 { (2, two) } else { (1, width - 32.0) }
+}
+
+/// The Viewer's Stakes in a Game, in `room` points: their names when all of them fit, else each
+/// by its tab's icon, as the web's narrow tiles do. Never cut short.
+fn stake_line(st: &[GameStake], room: f32, k: Sig) -> Option<El> {
+    let names = stake_names(st).to_uppercase();
+    if names.is_empty() {
+        return None;
+    }
+    let mut r = row().w_full().h(14.0).center_y();
+    // The label face is monospaced: 7.5 points a letter, spacing included.
+    if 12.0 + names.chars().count() as f32 * 7.5 <= room {
+        r = r.gap(6.0).child(el().size(6.0, 6.0).radius(3.0).fill(signal())).child(text(names).font(LABEL_3XS).color(k.live));
+    } else {
+        r = r.gap(6.0);
+        for s in st {
+            let scope = match s {
+                GameStake::Following => "following",
+                GameStake::Prediction => "predictions",
+                GameStake::Fantasy => "fantasy",
+                GameStake::Other => continue,
+            };
+            r = r.child(icon(icons::scope(scope), 14.0).color(k.live));
+        }
+    }
+    Some(r)
 }
 
 fn stake_names(st: &[GameStake]) -> String {
@@ -396,6 +430,7 @@ fn tile(s: &State, g: &GameSummary, w: f32, k: Sig) -> El {
         r
     };
     let stakes = stake_names(game_stakes(g));
+    let line = stake_line(game_stakes(g), w - 24.0, k);
     let mut said =
         format!("{} {}, {} {}, {status}", g.away_team.abbreviation, num(g.score.away), g.home_team.abbreviation, num(g.score.home));
     if !stakes.is_empty() {
@@ -417,15 +452,8 @@ fn tile(s: &State, g: &GameSummary, w: f32, k: Sig) -> El {
     if here {
         t = t.border(2.0, k.fg);
     }
-    if !stakes.is_empty() {
-        t = t.child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(signal()))
-                .child(text(stakes.to_uppercase()).font(LABEL_3XS).color(k.live).truncate().shrink().min_w(0.0)),
-        );
+    if let Some(l) = line {
+        t = t.child(l);
     }
     let id = g.id.clone();
     t.on_press(move |s: &mut State| s.select(Some(id.clone())))
@@ -520,6 +548,9 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
     {
         page = page.child(c);
     }
+    if let Some(t) = in_progress(s, k) {
+        page = page.child(t);
+    }
     let shown = s.shown();
     if shown.is_empty() {
         let loading = s.page_loading || s.view.day_loading || (s.conn == crate::live::Conn::Connecting && s.view.is_today());
@@ -551,6 +582,159 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
     }
     page = page.child(plays);
     if s.selected.is_none() { page.child(row().w_full().center().child(shared::older(s, k))) } else { page }
+}
+
+// ---------------------------------------------------------------- What's live
+
+/// Who is "typing" in a live Game, and what's said of it (chat.ts `typingFor`); None without a Situation.
+fn typing(g: &GameSummary) -> Option<(Option<Side>, String)> {
+    let sit = g.situation.as_ref().filter(|_| g.status == "live")?;
+    let label = sit.segment_label.clone();
+    let side_of = |abbr: &str| match abbr {
+        a if a == g.home_team.abbreviation => Some(Side::Home),
+        a if a == g.away_team.abbreviation => Some(Side::Away),
+        _ => None,
+    };
+    Some(match sit.detail.as_deref() {
+        Some(SituationDetail::Mlb(m)) => {
+            let side = if label.starts_with("Top") {
+                Some(Side::Away)
+            } else if label.starts_with("Bot") {
+                Some(Side::Home)
+            } else {
+                None
+            };
+            let on: Vec<&str> =
+                [(m.on_first, "1st"), (m.on_second, "2nd"), (m.on_third, "3rd")].iter().filter(|b| b.0).map(|b| b.1).collect();
+            let mut said = vec![label, format!("{} out", num(m.outs.unwrap_or(0.0)))];
+            if !on.is_empty() {
+                said.push(format!("on {}", on.join(" & ")));
+            }
+            said.extend(m.batter.as_ref().map(|b| format!("{b} up")));
+            (side, said.join(" · "))
+        }
+        Some(SituationDetail::Nfl(d) | SituationDetail::Cfb(d)) => {
+            let said: Vec<String> = d.down_distance.clone().into_iter().chain([label]).collect();
+            (d.possession.as_deref().and_then(side_of), said.join(" · "))
+        }
+        Some(SituationDetail::Nhl(h)) => (None, [Some(label), h.strength.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+        _ => (None, label),
+    })
+}
+
+/// Today's Games with a Play in progress, in the board's order.
+fn typing_games(s: &State) -> Vec<(&GameSummary, Option<Side>, String)> {
+    if !s.view.is_today() {
+        return vec![];
+    }
+    s.board_games()
+        .into_iter()
+        .filter(|g| s.selected.as_ref().is_none_or(|id| *id == g.id))
+        .filter_map(|g| typing(g).map(|(side, said)| (g, side, said)))
+        .collect()
+}
+
+fn team_of(g: &GameSummary, side: Option<Side>) -> Option<&TeamRef> {
+    side.map(|x| if x == Side::Home { &g.home_team } else { &g.away_team })
+}
+
+/// Three dots taking turns: a Play in progress (ChatParts.tsx `TypingDots`).
+fn dots(k: Sig) -> El {
+    let mut r = row()
+        .role("img")
+        .label("Play in progress")
+        .size(56.0, 33.0)
+        .center()
+        .gap(4.0)
+        .corners([18.0, 18.0, 18.0, 12.0])
+        .fill(if k.dark { rgb(0x1d1d1d) } else { rgb(0xf5f4ef) })
+        .border(1.0, if k.dark { rgb(0x2a2a2a) } else { rgb(0xd6d5ce) })
+        .shadow(1.0, 0.0, k.highlight);
+    for i in 0..3 {
+        // The web's keyframes: dim, bright at 40%, dim from 80%, each dot a fifth of a second later.
+        r = r.child(el().size(7.0, 7.0).radius(3.5).fill(k.fg).looping(LoopSpec::cycle(Cycle {
+            period: 1.4,
+            phase: i as f32 / 7.0,
+            stops: &[(0.0, 0.25), (0.4, 1.0), (0.8, 0.25), (1.0, 0.25)],
+            still: 0.6,
+            fps: 20.0,
+        })));
+    }
+    r
+}
+
+/// One line and the dots, beside an avatar 32 points across.
+fn typing_bubble(avatar: El, who: String, said: String, k: Sig) -> El {
+    row().w_full().min_w(0.0).gap(8.0).items_end().child(avatar).child(
+        col()
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(4.0)
+            .items_start()
+            .child(
+                row()
+                    .w_full()
+                    .px(4.0)
+                    .child(text(who).font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
+                    .child(text(format!(" · {said}")).font(LABEL_3XS).color(k.muted).truncate().shrink().min_w(0.0)),
+            )
+            .child(dots(k)),
+    )
+}
+
+fn typing_row(g: &GameSummary, side: Option<Side>, said: String, k: Sig) -> El {
+    let team = team_of(g, side);
+    let who = team.map_or_else(|| format!("{} @ {}", g.away_team.abbreviation, g.home_team.abbreviation), |t| t.abbreviation.clone());
+    let id = g.id.clone();
+    typing_bubble(images::team_avatar(team, g.league, 32.0, k), who.clone(), said.clone(), k)
+        .key(format!("typing-{}", g.id))
+        .role("button")
+        .label(format!("{} @ {}, {said}", g.away_team.abbreviation, g.home_team.abbreviation))
+        .focusable(true)
+        .press_scale(0.98)
+        .on_press(move |s: &mut State| {
+            s.phone.live_list = false;
+            s.select(Some(id.clone()));
+        })
+}
+
+/// Over the Plays: the one live Game as a bubble being typed, or several as one that lists them
+/// (FeedRows.tsx `TypingRow`, `TypingSummary`).
+fn in_progress(s: &State, k: Sig) -> Option<El> {
+    let mut live = typing_games(s);
+    if live.len() < 2 {
+        return live.pop().map(|(g, side, said)| typing_row(g, side, said, k));
+    }
+    // Up to three avatars, stepped so the stack is one avatar's size.
+    let shown = live.len().min(3);
+    let mut stack = el().size(32.0, 32.0);
+    for i in (0..shown).rev() {
+        let (g, side, _) = &live[i];
+        let at = (shown - 1 - i) as f32 * 4.0;
+        let ring = el().absolute(at - 2.0, at - 2.0).size(28.0, 28.0).radius(14.0).center().fill(k.bg);
+        stack = stack.child(ring.child(images::team_avatar(team_of(g, *side), g.league, 24.0, k)));
+    }
+    Some(
+        typing_bubble(stack, format!("{} games live", live.len()), "tap to see all".into(), k)
+            .key("typing-all")
+            .role("button")
+            .label(format!("{} games in progress. Show them", live.len()))
+            .focusable(true)
+            .press_scale(0.98)
+            .on_press(|s: &mut State| s.phone.live_list = true),
+    )
+}
+
+/// The sheet of what's live: a tap shows only that Game, as its tile does.
+pub fn live_list(s: &State, f: Frame) -> El {
+    let live = typing_games(s);
+    let title = text(format!("Live now · {}", live.len())).font(TITLE).color(f.k.fg);
+    let mut list = col().key("live-rows").w_full().gap(12.0).pb(4.0);
+    for (g, side, said) in live {
+        list = list.child(typing_row(g, side, said, f.k));
+    }
+    col().w_full().gap(12.0).child(title).child(col().w_full().max_h(f.height * 0.6).child(list).scroll(ScrollSpec::default()))
 }
 
 fn read_divider(k: Sig) -> El {
@@ -624,6 +808,7 @@ fn fold(run: &[&TimelineItem], k: Sig) -> El {
         .radius(12.0)
         .fill(fill)
         .border(1.0, edge)
+        .border_dash(3.0, 3.0)
         .press_scale(0.98)
         .child(text(n.to_uppercase()).font(LABEL_3XS_BOLD).color(k.fg))
         .child(text(line).font(TEXT_SM).color(k.muted).truncate().shrink().min_w(0.0))

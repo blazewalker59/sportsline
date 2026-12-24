@@ -5,8 +5,12 @@
 
 #[cfg(target_os = "ios")]
 mod auth_sheet;
+// Only a phone's sheet answers; a Mac just draws and tests this.
+#[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
+mod connect;
 mod icons;
 mod play_text;
+#[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
 mod timeline;
 
@@ -42,6 +46,10 @@ pub struct Phone {
     pub refreshing: bool,
     /// Folded runs of quiet Plays the Viewer opened, by their first Play.
     pub unfolded: std::collections::HashSet<String>,
+    /// The list of what's live is up.
+    pub live_list: bool,
+    /// The sign-in the sheet is up for: its secrets, and nothing else's.
+    attempt: Option<connect::Attempt>,
 }
 
 /// What every phone screen needs about this frame. Lengths are in the view's points: the
@@ -50,6 +58,7 @@ pub struct Phone {
 pub struct Frame {
     pub k: Sig,
     pub width: f32,
+    pub height: f32,
     pub top: f32,
     pub bottom: f32,
 }
@@ -77,7 +86,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let zoom = text_zoom(cx.system_text_scale());
     cx.zoom(zoom);
     let [top, _, bottom, _] = cx.safe_area().map(|v| v / zoom);
-    let f = Frame { k: sig(dark), width: cx.window_size().0, top, bottom };
+    let f = Frame { k: sig(dark), width: cx.window_size().0, height: cx.window_size().1, top, bottom };
     crate::media::begin_frame(cx.env().scale, dark);
     let root = col().key("root").w_full().h_full().fill(f.k.bg);
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
@@ -86,6 +95,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut root = root.child(timeline::view(s, f)).child(dock(s, f));
     if s.phone.account {
         root = root.child(account_sheet(s, f));
+    }
+    if s.phone.live_list {
+        root = root.child(sheet("live-list", "Live now", f, timeline::live_list(s, f), |s| s.phone.live_list = false));
     }
     root
 }
@@ -212,9 +224,13 @@ fn header(s: &State, f: Frame) -> El {
         .h(TOUCH)
         .gap(4.0)
         .center_y()
-        .child(text(day).font(TextStyle::new(20.0, 800.0).tracking(-0.4)).color(k.fg))
+        .min_w(0.0)
+        .shrink()
+        .child(text(day).font(TextStyle::new(20.0, 800.0).tracking(-0.4)).color(k.fg).truncate().shrink().min_w(0.0))
         .child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 16.0).color(k.muted))
         .on_press(|s: &mut State| s.view.day_picker = !s.view.day_picker);
+    // Large text on a small phone: the spark alone.
+    let wide = f.width >= 300.0;
     let on = s.view.highlights;
     let highlights = row()
         .key("highlights")
@@ -228,7 +244,11 @@ fn header(s: &State, f: Frame) -> El {
             let r = row().h(36.0).px(12.0).gap(6.0).center_y().radius(10.0);
             let r = if on { r.fill(k.fg) } else { key_cap(r, false, k) };
             let ink = if on { k.bg } else { k.muted };
-            r.child(icon(&icons::SPARK, 14.0).color(ink)).child(text("HIGHLIGHTS").font(LABEL_3XS_BOLD).color(ink))
+            r.child(icon(&icons::SPARK, 14.0).color(ink)).child(if wide {
+                text("HIGHLIGHTS").font(LABEL_3XS_BOLD).color(ink)
+            } else {
+                el()
+            })
         })
         .on_press(|s: &mut State, tx: &mut rune::Tx| {
             s.view.highlights = !s.view.highlights;
@@ -316,15 +336,24 @@ fn account_sheet(s: &State, f: Frame) -> El {
         )
         .child(wide_key("sign-out", out, false, k).on_press(|s: &mut State| {
             s.phone.account = false;
-            app::sign_in::sign_out(s);
+            sign_in::sign_out(s);
         }));
     sheet("account-sheet", "Account", f, body, |s| s.phone.account = false)
 }
 
 /// A key as wide as its column.
 fn wide_key(key: &'static str, name: &str, primary: bool, k: Sig) -> El {
+    wide_key_with(key, name, primary, None, k)
+}
+
+/// `wide_key` with a mark before its name.
+fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>, k: Sig) -> El {
     let e = row().key(key).role("button").label(name.to_string()).focusable(true).w_full().h(50.0).center().radius(12.0).press_scale(0.98);
     let e = if primary { e.fill(k.fg) } else { key_cap(e, false, k) };
+    let e = match mark {
+        Some(m) => e.gap(10.0).child(m),
+        None => e,
+    };
     e.child(text(name.to_string()).font(TextStyle::new(16.0, 700.0)).color(if primary { k.bg } else { k.fg }))
 }
 
@@ -348,6 +377,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     // Signed in, refused or cancelled: the system's sheet has nothing left to show.
     #[cfg(target_os = "ios")]
     if s.auth != Auth::Waiting {
+        s.phone.attempt = None;
         auth_sheet::close();
     }
     changed

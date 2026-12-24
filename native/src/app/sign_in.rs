@@ -17,6 +17,10 @@ pub fn start(s: &mut State, tx: Option<&mut Tx>) {
 
 /// `start`, with the sign-in page opened by `open` (the iPhone's is a sheet over the app).
 pub fn start_with(s: &mut State, open: impl FnOnce(&str) -> Result<(), String>) {
+    // No listener in a released iPhone app: it signs in with a one-use code (phone/sign_in.rs).
+    if cfg!(all(target_os = "ios", not(feature = "loopback"))) {
+        return;
+    }
     let pending = match auth::begin() {
         Ok(p) => p,
         Err(e) => {
@@ -57,25 +61,29 @@ pub fn start_with(s: &mut State, open: impl FnOnce(&str) -> Result<(), String>) 
             }
         };
         backend::activate();
-        let client = Client::new(&base, &token);
-        // Check the token before keeping it.
-        match backend::boot(&client) {
-            Ok(b) => {
-                if let Err(e) = auth::save(&base, &token) {
-                    log::warn("auth", format!("couldn't keep the sign-in: {e}"));
-                }
-                log::info("auth", "signed in");
-                backend::on_ui(move |s, _| s.signed_in(client, false, Some(b)));
-            }
-            Err(e) => {
-                log::warn("auth", format!("new token refused: {e}"));
-                let why = e.user_message();
-                backend::on_ui(move |s, _| s.signed_out(Some(why)));
-            }
-        }
+        keep(&base, &token);
     });
     if let Err(e) = spawned {
         s.signed_out(Some(format!("Couldn't start signing in: {e}")));
+    }
+}
+
+/// A new token: check it, keep it in the Keychain and open the app. Blocks, off the UI thread.
+pub(crate) fn keep(base: &str, token: &str) {
+    let client = Client::new(base, token);
+    match backend::boot(&client) {
+        Ok(b) => {
+            if let Err(e) = auth::save(base, token) {
+                log::warn("auth", format!("couldn't keep the sign-in: {e}"));
+            }
+            log::info("auth", "signed in");
+            backend::on_ui(move |s, _| s.signed_in(client, false, Some(b)));
+        }
+        Err(e) => {
+            log::warn("auth", format!("new token refused: {e}"));
+            let why = e.user_message();
+            backend::on_ui(move |s, _| s.signed_out(Some(why)));
+        }
     }
 }
 

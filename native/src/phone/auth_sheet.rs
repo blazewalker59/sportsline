@@ -1,6 +1,6 @@
-//! `ASWebAuthenticationSession`: the system's sign-in sheet, over the app, so the app stays in
-//! front and its loopback listener keeps running. The sheet is closed by the app when the
-//! listener has its answer; closed by the Viewer, the sign-in is cancelled.
+//! `ASWebAuthenticationSession`: the system's sign-in sheet, over the app. It closes itself on the
+//! address it's told to wait for, and hands that to the app; closed by the Viewer, the sign-in is
+//! cancelled.
 
 #![allow(unsafe_code)]
 
@@ -12,14 +12,10 @@ use objc2::runtime::{AnyObject, Bool, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send};
 use objc2_foundation::{NSError, NSString, NSURL};
 
-use crate::app::Auth;
+use super::connect::{Closed, LINK_HOST, LINK_PATH, SCHEME, Way, closed};
 
 #[link(name = "AuthenticationServices", kind = "framework")]
 unsafe extern "C" {}
-
-/// The scheme the sheet would hand back. Today's server only answers on loopback, so nothing
-/// arrives on it yet (docs/design/iphone.md, option B).
-const SCHEME: &str = "sportsline";
 
 define_class!(
     /// Says which window the sheet goes over.
@@ -58,24 +54,32 @@ thread_local! {
     static OPEN: RefCell<Option<(Retained<AnyObject>, Retained<Anchor>)>> = const { RefCell::new(None) };
 }
 
-/// Show the sheet on `url`.
-pub fn open(url: &str) -> Result<(), String> {
+/// Show the sheet on `url`, back by `way`. `done` is told how it closed, unless `close` did it first.
+pub fn open(url: &str, way: Way, done: impl Fn(Closed) + 'static) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     close();
-    let done = RcBlock::new(|_url: *mut NSURL, _error: *mut NSError| {
-        // Closed by the Viewer. (Closed by `close`, the app is no longer waiting.)
-        crate::backend::on_ui(|s, _| {
-            if s.auth == Auth::Waiting {
-                s.signed_out(None);
-            }
+    let done = RcBlock::new(move |url: *mut NSURL, error: *mut NSError| {
+        // Both are null or good for this call.
+        let (url, error) = unsafe { (url.as_ref(), error.as_ref()) };
+        done(match (url.and_then(|u| u.absoluteString()), error) {
+            (Some(u), _) => Closed::Url(u.to_string()),
+            (None, Some(e)) => closed(e.code(), e.localizedFailureReason().map(|r| r.to_string())),
+            (None, None) => Closed::Failed("no answer".into()),
         });
     });
     let anchor = Anchor::new(mtm);
     let session: Option<Retained<AnyObject>> = unsafe {
         let url: Option<Retained<NSURL>> = msg_send![class!(NSURL), URLWithString: &*NSString::from_str(url)];
         let url = url.ok_or("the sign-in address isn't a URL")?;
+        let callback = class!(ASWebAuthenticationSessionCallback);
+        let callback: Retained<AnyObject> = match way {
+            Way::Link => {
+                msg_send![callback, callbackWithHTTPSHost: &*NSString::from_str(LINK_HOST), path: &*NSString::from_str(LINK_PATH)]
+            }
+            Way::Scheme => msg_send![callback, callbackWithCustomScheme: &*NSString::from_str(SCHEME)],
+        };
         let raw: Allocated<AnyObject> = msg_send![class!(ASWebAuthenticationSession), alloc];
-        msg_send![raw, initWithURL: &*url, callbackURLScheme: &*NSString::from_str(SCHEME), completionHandler: &*done]
+        msg_send![raw, initWithURL: &*url, callback: &*callback, completionHandler: &*done]
     };
     let session = session.ok_or("no sign-in sheet")?;
     let started: Bool = unsafe {
