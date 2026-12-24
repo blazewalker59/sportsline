@@ -18,6 +18,7 @@ import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
 import { kalshiAccounts, predictions } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { refreshPredictions } from '@/lib/live/refreshNow'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
@@ -146,10 +147,6 @@ export const disconnectKalshi = createServerFn({ method: 'POST' })
 
 export const syncKalshiNow = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .handler(async ({ context: { viewerId } }) => {
-    const env = getCloudflareEnv()
-    const counts = await syncAccount(env, viewerId)
-    // Only this Viewer's markets: never read with every Viewer's key.
-    await refreshPrices(env, viewerId)
-    return counts
-  })
+  .handler(({ context: { viewerId } }) =>
+    refreshPredictions(getCloudflareEnv(), viewerId),
+  )

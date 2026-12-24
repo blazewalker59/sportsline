@@ -120,6 +120,10 @@ describe.skipIf(!isBun)('Kalshi server functions', () => {
     atomicBatch(state.opened.sqlite, state.opened.db)
     state.env = {
       DB: {},
+      VIEWER_SYNC: {
+        idFromName: (id: string) => id,
+        get: () => ({ hitRefresh: () => Promise.resolve(0) }),
+      },
       KALSHI_ENCRYPTION_KEY: SECRET,
     } as unknown as CloudflareEnv
     state.refreshed = []
