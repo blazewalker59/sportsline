@@ -13,9 +13,9 @@
 
 import type { Route } from './v1'
 import { UserError } from '@/lib/userError'
-import { ensureDay, ensureDayInput } from '@/lib/timeline/ensureDay'
 import { pickHistory, slateOn } from '@/lib/sharp/queries'
 import { sportsDayOf } from '@/lib/model/sportsDay'
+import { ensureDay, ensureDayInput } from '@/lib/timeline/ensureDay'
 import {
   predictionDetailInput,
   readPredictionDetail,
