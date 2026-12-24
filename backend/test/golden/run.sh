@@ -28,7 +28,8 @@ fail=0
 for f in requests requests-entities requests-follows requests-post; do
   rm -f "$W/w.db" "$W/w.db-wal" "$W/w.db-shm"
   sqlite3 "$W/w.db" < "$W/world.sql"
-  (cd "$W" && ./slserver api w.db "$G/$f.jsonl" "" > "$W/$f.got.jsonl" 2> "$W/$f.err") || true
+  (cd "$W" && ./slserver api w.db "$G/$f.jsonl" "" > "$W/$f.got.jsonl" 2> "$W/$f.err") || echo "$f: slserver exited $?"
+  [ -s "$W/$f.got.jsonl" ] || { echo "$f: no answers; slserver said:"; tail -15 "$W/$f.err"; }
   python3 -I - "$f" "$G/$f.expected.jsonl" "$W/$f.got.jsonl" <<'PY' || fail=1
 import sys
 name, want, got = sys.argv[1], open(sys.argv[2]).read().splitlines(), open(sys.argv[3]).read().splitlines()
