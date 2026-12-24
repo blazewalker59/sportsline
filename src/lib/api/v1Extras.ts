@@ -8,9 +8,7 @@
  * v1.ts's routes; answers are in ./schemasExtras.
  *
  * Reads take `read`. Answering Who Has? is the Viewer's own, as a Reaction
- * is: `account`, with an `Idempotency-Key`. So are the owner's Live
- * Activity settings and test (docs/adr/0014), which answer 403 to anyone
- * else.
+ * is: `account`, with an `Idempotency-Key`.
  */
 
 import type { Route } from './v1'
@@ -40,12 +38,6 @@ import {
   whoHasAnswerInput,
   whoHasIdInput,
 } from '@/lib/fantasy/extrasRead'
-import {
-  liveActivityInput,
-  readLiveActivity,
-  saveLiveActivity,
-  testLiveActivity,
-} from '@/lib/liveActivity/read'
 
 const NO_LEAGUE = 'No such Fantasy league'
 
@@ -159,21 +151,5 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
       if (!answer) throw new UserError('No such Who Has? encounter', 404)
       return answer
     },
-  },
-
-  // ─── Live Activity (the owner's iPhone, through Hark; docs/adr/0014) ────
-  get(/^\/live-activity$/, ({ ctx }) => readLiveActivity(ctx)),
-  {
-    method: 'POST',
-    pattern: /^\/live-activity$/,
-    scope: 'account',
-    handle: ({ ctx, body }) =>
-      saveLiveActivity(ctx, liveActivityInput.parse(body)),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/live-activity\/test$/,
-    scope: 'account',
-    handle: ({ ctx }) => testLiveActivity(ctx),
   },
 ]

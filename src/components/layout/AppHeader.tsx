@@ -193,15 +193,6 @@ function AccountButton() {
               <KeyboardSetting />
               {data.isAdmin && (
                 <MenuItem
-                  to="/live-activity"
-                  icon="liveActivity"
-                  label="Live Activity"
-                  hint="Your iPhone’s Lock Screen, through Hark"
-                  onPick={() => setOpen(false)}
-                />
-              )}
-              {data.isAdmin && (
-                <MenuItem
                   to="/admin"
                   icon="health"
                   label="Health"
@@ -346,7 +337,6 @@ function MenuItem({
     | '/reactions'
     | '/alerts'
     | '/agents'
-    | '/live-activity'
     | '/admin'
   icon: IconName
   label: string

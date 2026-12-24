@@ -1,5 +1,7 @@
 # The owner's iPhone Live Activity, through Hark, from one Durable Object
 
+_Superseded by ADR 0015: Live Activities are retired. The `LiveActivity` class, its endpoints and settings screen are gone; this record stays as the history of how they worked._
+
 The owner wants the most important live thing on their iPhone's Lock Screen and Dynamic Island, without an iOS app of our own. Hark (hark.fyi) drives a Live Activity from a webhook: start, partial update, end. Its rules shape everything here. There is one Hark card per phone (a second start is a 409 `ACTIVE_ACTIVITY_CONFLICT` unless it `replace`s). Starts alert the phone, while updates and ends are silent. The budget is 300 requests a minute per service, shared with every other notification that service sends. iOS silently drops rapid push-to-starts, after which every update fails, and an activity lives at most eight hours.
 
 ## Decision

@@ -391,9 +391,9 @@ export const alertSettings = sqliteTable('alert_settings', {
 })
 
 /**
- * A Viewer's Live Activity (docs/adr/0014): what the one card on their
- * iPhone follows, and how it looks. Owner-only for now: the Hark webhook
- * is a Worker secret, not stored here.
+ * Retired with Live Activities (docs/adr/0015): nothing reads or writes it.
+ * Kept, with its rows, until a later migration drops it: D1 migrations run
+ * before the Worker deploys, and the Worker before that one still read it.
  */
 export const liveActivitySettings = sqliteTable('live_activity_settings', {
   viewerId: text('viewer_id')
