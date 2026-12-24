@@ -11,6 +11,7 @@
  */
 
 import {
+  HALVES,
   QUARTERS,
   competitorTeam,
   espnHeadshot,
@@ -21,7 +22,7 @@ import {
 } from '../espn/common'
 import { gameMilestones, takesLead } from '../common'
 import type { NbaRoster, NbaSummary } from './feed'
-import type { EspnTeams, PeriodFormat } from '../espn/common'
+import type { EspnLeague, EspnTeams, PeriodFormat } from '../espn/common'
 import type { BasketballStats } from '@/lib/fantasy/basketballMilestones'
 import type {
   GameSnapshot,
@@ -42,6 +43,8 @@ import {
   emptyBasketballStats,
 } from '@/lib/fantasy/basketballMilestones'
 import { sportsDayOf } from '@/lib/model/sportsDay'
+
+type BasketballLeague = Extract<EspnLeague, 'nba' | 'cbb'>
 
 /** Momentum and officiating moments worth surfacing even when nothing scores. */
 const NOTABLE =
@@ -86,19 +89,20 @@ export function roleOf(
 }
 
 /**
- * A Game's snapshot from ESPN's summary. College basketball reads the same
- * shapes with halves for quarters (`format`).
+ * A Game's snapshot from ESPN's summary. College basketball (`league`) reads
+ * the same shapes, with halves for quarters and its own logos and ranks.
  */
 export function parseGame(
   summary: NbaSummary,
-  format: PeriodFormat = QUARTERS,
+  league: BasketballLeague = 'nba',
 ): GameSnapshot {
+  const format = league === 'cbb' ? HALVES : QUARTERS
   const competition = summary.header.competitions[0]
   const status = mapStatus(competition.status)
   const awayC = competition.competitors.find((c) => c.homeAway === 'away')!
   const homeC = competition.competitors.find((c) => c.homeAway === 'home')!
-  const away = competitorTeam('nba', awayC)
-  const home = competitorTeam('nba', homeC)
+  const away = competitorTeam(league, awayC)
+  const home = competitorTeam(league, homeC)
   const sideOf = (teamId: string | undefined): Side | null =>
     teamId === home.sourceId ? 'home' : teamId === away.sourceId ? 'away' : null
 
@@ -236,7 +240,7 @@ export function parseGame(
   const period = competition.status.period ?? 1
   const halftime = competition.status.type?.name === 'STATUS_HALFTIME'
   return {
-    league: 'nba',
+    league,
     sourceGameId: summary.header.id,
     status,
     startsAt: competition.date,
