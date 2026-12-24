@@ -15,7 +15,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { CloudflareEnv } from '@/lib/db'
-import type { RateWindow } from '@/lib/agents/rateLimit'
+import type { Allowance, RateWindow } from '@/lib/agents/rateLimit'
 import { dbFromD1 } from '@/lib/db'
 import {
   cashOuts,
@@ -30,7 +30,7 @@ import {
 } from '@/lib/db/schema'
 import { UNSETTLED } from '@/lib/agents/proposal'
 import { reconcileTrades } from '@/lib/agents/reconcile'
-import { hit } from '@/lib/agents/rateLimit'
+import { hitAllowance } from '@/lib/agents/rateLimit'
 import { syncAccount as syncSleeper } from '@/lib/fantasy/sleeper/sync'
 import { syncAccount as syncEspn } from '@/lib/fantasy/sync'
 import { SPORTS } from '@/lib/fantasy/sports'
@@ -76,12 +76,12 @@ interface Connected {
 }
 
 export class ViewerSync extends DurableObject<CloudflareEnv> {
-  /** This Viewer's API tokens' /mcp request counts (rateLimit.ts). */
+  /** This Viewer's API tokens' request counts (rateLimit.ts). */
   private rates = new Map<string, RateWindow>()
 
-  /** Count an /mcp request by a token: 0, or the seconds to wait. */
-  hitRate(tokenId: string): number {
-    return hit(this.rates, tokenId, Date.now())
+  /** Count a request by a token: 0, or the seconds to wait. */
+  hitRate(tokenId: string, allowance: Allowance = 'agent'): number {
+    return hitAllowance(this.rates, tokenId, allowance, Date.now())
   }
 
   /** Start (or keep) this Viewer's loop. Idempotent and cheap. */

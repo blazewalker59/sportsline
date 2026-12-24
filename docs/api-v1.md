@@ -11,7 +11,7 @@ Every endpoint needs a signed-in Viewer, one of:
 - **API token** (native clients): `Authorization: Bearer sl_…`. A native app gets a **device token** from [Sign in with browser](#sign-in-with-browser-nativeconnect); an Agent's token from the Agents page (docs/adr/0007) works too, for reads. Device tokens work on `/api/v1` and `/live` only (`/mcp` refuses them) and are listed under "Mac apps" on the Agents page, where the Viewer switches their [scopes](#scopes) and can revoke them.
 - **Session cookie** (the web app): Better Auth's cookie, as the browser already sends it. Reads only: a POST with the cookie is a 403 `forbidden`.
 
-If an `Authorization` header is sent, it alone decides: a bad or revoked token is a 401 even with a valid cookie. Each token may make 60 requests a minute across `/api/v1` and `/mcp`; past that, a 429 with `Retry-After` (seconds).
+If an `Authorization` header is sent, it alone decides: a bad or revoked token is a 401 even with a valid cookie. An Agent's token may make 60 requests a minute across `/api/v1` and `/mcp`. A native app's may make 180, at most 60 of them actions (POSTs). Past that, a 429 with `Retry-After` (seconds).
 
 ## Sign in with browser: `/native/connect`
 
