@@ -13,6 +13,14 @@
 
 import type { Route } from './v1'
 import { UserError } from '@/lib/userError'
+import {
+  changeDisplayInput,
+  setChangeDisplayAs,
+} from '@/lib/kalshi/changeDisplay'
+import {
+  fantasyLeagueSettingsInput,
+  saveFantasyLeagueSettings,
+} from '@/lib/fantasy/leagueSettings'
 import { pickHistory, slateOn } from '@/lib/sharp/queries'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import {
@@ -135,6 +143,22 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
   get(/^\/fantasy\/([^/]+)\/history$/, async ({ ctx, params: [id] }) =>
     found(await readLeagueHistory(ctx, leagueIdInput.parse(id))),
   ),
+
+  // ─── The Viewer's own settings, as the web saves them ───────────────────
+  {
+    method: 'POST',
+    pattern: /^\/predictions\/change-display$/,
+    scope: 'account',
+    handle: ({ ctx, body }) =>
+      setChangeDisplayAs(ctx, changeDisplayInput.parse(body)),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/fantasy\/leagues$/,
+    scope: 'account',
+    handle: ({ ctx, body }) =>
+      saveFantasyLeagueSettings(ctx, fantasyLeagueSettingsInput.parse(body)),
+  },
 
   // ─── Who Has? (across the Viewer's leagues) ─────────────────────────────
   get(/^\/who-has$/, ({ ctx }) => readWhoHas(ctx)),

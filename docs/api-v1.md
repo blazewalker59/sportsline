@@ -308,6 +308,8 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
 | `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
 | `POST /api/v1/price-display` | `{priceDisplay}`: `cents` or `multiplier` | the saved `{priceDisplay}` (`price-display.response.json`); every client shows Kalshi prices this way (`/viewer`'s `priceDisplay`) |
+| `POST /api/v1/predictions/change-display` | `{changeDisplay}`: `dollars` or `percent` | the saved `{changeDisplay}` (`change-display.response.json`): how Predictions show profit and loss on every client (`/predictions`' `connection.changeDisplay`). 400 until Kalshi is linked |
+| `POST /api/v1/fantasy/leagues` | `{leagues?: [{id, enabled?, whoHasEnabled?}], order?: [id]}` (one or both): turn leagues on or off, offer Who Has? from them, and order them. What's left out stays; leagues missing from `order` follow it | every league's `{id, enabled, whoHasEnabled}` in order (`fantasy-leagues.response.json`). 404 if any isn't theirs, and nothing is saved |
 | `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
 
 `target` is a League (`nfl`…; college Leagues are followed by Team), a Team id or a Player id.
