@@ -21,8 +21,8 @@ use crate::app::{Load, State};
 
 fn header(k: Sig) -> El {
     row().w_full().justify_between().center_y().child(text("PREDICTIONS · KALSHI").font(LABEL).color(k.fg)).child(ring(
-        super::keys::hinted_pill("refresh-predictions", "REFRESH", "view.refresh", super::keys::At::Corner, k).on_press_tx(
-            |s: &mut State, tx| {
+        super::keys::hinted_pill("refresh-predictions", "REFRESH", "view.refresh", super::keys::At::Corner, k).on_press(
+            |s: &mut State, tx: &mut rune::Tx| {
                 crate::keys::run(s, "view.refresh", tx);
             },
         ),
@@ -37,7 +37,7 @@ pub fn link_card(s: &State, key: &'static str, title: &str, body: &str, path: &'
         .key(key)
         .child(wrapping(title.to_string()).font(HEADLINE).color(k.fg))
         .child(wrapping(body.to_string()).font(SMALL).color(k.muted))
-        .child(row().child(button("open-web", &label, true, k).on_press_tx(move |_: &mut State, tx| {
+        .child(row().child(button("open-web", &label, true, k).on_press(move |_: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
             }

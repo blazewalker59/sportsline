@@ -31,7 +31,7 @@ pub fn scope_card(s: &State, scope: Scope, what: &str, k: Sig) -> El {
         })
         .child(text("TURNED OFF FOR THIS MAC").font(LABEL).color(k.muted))
         .child(wrapping(format!("{what} Turn on “{}” for this Mac on the web’s Agents page.", scope.switch_name())).font(SMALL).color(k.fg))
-        .child(row().child(button("open-agents", "Open the Agents page", false, k).on_press_tx(move |_: &mut State, tx| {
+        .child(row().child(button("open-agents", "Open the Agents page", false, k).on_press(move |_: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
             }
@@ -55,7 +55,7 @@ pub fn notice_bar(s: &State, k: Sig) -> Option<El> {
         .child(wrapping(n.text.clone()).font(SMALL).color(k.fg).w(0.0).grow(1.0));
     if n.scope.is_some() {
         let url = format!("{}/agents", s.config.base);
-        r = r.child(pill("notice-agents", "AGENTS PAGE ↗", k).on_press_tx(move |_: &mut State, tx| {
+        r = r.child(pill("notice-agents", "AGENTS PAGE ↗", k).on_press(move |_: &mut State, tx: &mut rune::Tx| {
             let _ = tx.open_url(&url);
         }));
     }
@@ -139,7 +139,7 @@ pub fn kalshi_actions(p: &Prediction, open: bool, k: Sig) -> El {
         .fill(k.surface)
         .border(1.0, k.border)
         .press_scale(0.98)
-        .on_press_tx(move |_: &mut State, tx| {
+        .on_press(move |_: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
             }
@@ -171,7 +171,7 @@ pub fn cash_out_key(p: &Prediction, k: Sig) -> El {
         .radius(12.0)
         .fill(k.fg)
         .press_scale(0.98)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if s.pred_sel.as_deref() != Some(&id) {
                 s.open_prediction(id.clone());
             }

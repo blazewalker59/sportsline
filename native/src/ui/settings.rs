@@ -313,14 +313,13 @@ fn keyboard(s: &State, k: Sig) -> El {
         .child(
             card(k)
                 .key("shortcuts")
-                .child(
-                    row().w_full().center_y().child(text("KEYBOARD SHORTCUTS").font(LABEL).color(k.muted).w(0.0).grow(1.0)).child(
-                        super::keys::hinted_pill("shortcuts-open", "SEARCH SHORTCUTS", "help.shortcuts", super::keys::At::Corner, k)
-                            .on_press_tx(|s: &mut State, tx| {
-                                s.open_help(tx);
-                            }),
+                .child(row().w_full().center_y().child(text("KEYBOARD SHORTCUTS").font(LABEL).color(k.muted).w(0.0).grow(1.0)).child(
+                    super::keys::hinted_pill("shortcuts-open", "SEARCH SHORTCUTS", "help.shortcuts", super::keys::At::Corner, k).on_press(
+                        |s: &mut State, tx: &mut rune::Tx| {
+                            s.open_help(tx);
+                        },
                     ),
-                )
+                ))
                 .child(list),
         )
 }
