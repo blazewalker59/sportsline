@@ -13,9 +13,11 @@ mod icons;
 pub mod nav;
 mod play;
 mod play_text;
+mod player;
 mod react;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
+mod team;
 mod timeline;
 
 use std::time::{Duration, Instant};
@@ -54,6 +56,8 @@ pub struct Phone {
     pub unfolded: std::collections::HashSet<String>,
     /// The list of what's live is up.
     pub live_list: bool,
+    /// How a season's stats compare is explained.
+    pub about_stats: bool,
     /// The screens over the Timeline.
     pub nav: nav::Nav,
     /// Each opened Game's screen, as it was left.
@@ -490,7 +494,8 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
     tx.set_system_chrome(rune::SystemChrome::new().status_bar_style(style));
 }
 
-/// `SPORTSLINE_OPEN=game:ID`, `box:ID` or `play:ID`, for screenshots.
+/// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID` or `roster:ID`, for
+/// screenshots.
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
         return false;
@@ -500,6 +505,13 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     let id = id.to_string();
     match kind {
         "play" => nav::open(s, nav::Page::Play(id), tx),
+        "player" => nav::open(s, nav::Page::Player(id), tx),
+        "team" | "roster" => {
+            nav::open(s, nav::Page::Team(id), tx);
+            if kind == "roster" {
+                s.set_team_tab(app::entity::TeamTab::Roster);
+            }
+        }
         _ => {
             s.phone.games.entry(id.clone()).or_default().box_score = kind == "box";
             nav::open(s, nav::Page::Game(id), tx);

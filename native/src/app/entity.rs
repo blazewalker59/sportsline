@@ -48,6 +48,8 @@ pub struct PlayerPane {
     pub detail_pending: bool,
     /// A page of older Plays is on its way.
     pub older_pending: bool,
+    /// The whole screen is being read again.
+    pub rereading: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +70,8 @@ pub struct TeamPane {
     /// that asked (focus returns there from the Game).
     pub opening: Option<String>,
     pub opening_from: Option<String>,
+    /// The page is being read again.
+    pub rereading: bool,
 }
 
 #[derive(Debug)]
@@ -97,6 +101,7 @@ impl Entity {
                 detail_asked: None,
                 detail_pending: true,
                 older_pending: false,
+                rereading: false,
             })),
             Open::Team(id) => Entity::Team(Box::new(TeamPane {
                 id,
@@ -106,6 +111,7 @@ impl Entity {
                 all_upcoming: false,
                 opening: None,
                 opening_from: None,
+                rereading: false,
             })),
             Open::Game(id) => Entity::Game { id, load: Load::Loading },
         }
@@ -373,6 +379,25 @@ impl State {
         self.request(Request::Entity(read));
     }
 
+    /// Read the shown Player or Team again, keeping what's there until the answer. Whether it's one.
+    pub fn reread_pane(&mut self) -> bool {
+        let what = match self.pane.stack.last_mut().map(|e| &mut e.entity) {
+            Some(Entity::Player(p)) if !p.rereading => {
+                (p.rereading, p.detail_pending) = (true, true);
+                Open::Player(p.id.clone())
+            }
+            Some(Entity::Team(t)) if !t.rereading => {
+                t.rereading = true;
+                Open::Team(t.id.clone())
+            }
+            _ => return false,
+        };
+        for r in Entity::reads(&what) {
+            self.request(Request::Entity(r));
+        }
+        true
+    }
+
     fn team_mut(&mut self, id: &str) -> Option<&mut TeamPane> {
         self.pane.all_mut().find_map(|e| match e {
             Entity::Team(t) if t.id == id => Some(&mut **t),
@@ -452,14 +477,23 @@ impl State {
                 hit
             }
             EntityAnswer::Player(id, r) => {
-                let mut hit = false;
+                let (mut hit, mut failed) = (false, false);
                 for e in self.pane.all_mut() {
                     if let Entity::Player(p) = e
                         && p.id == id
                     {
-                        p.screen = Load::from(clone_result(&r));
+                        let kept = p.rereading && r.is_err() && p.screen.ready().is_some();
+                        p.rereading = false;
+                        // A failed re-read keeps what's shown.
+                        if !kept {
+                            p.screen = Load::from(clone_result(&r));
+                        }
+                        failed |= kept;
                         hit = true;
                     }
+                }
+                if failed && let Err(e) = &r {
+                    self.pane_error(e.user_message());
                 }
                 hit
             }
@@ -503,20 +537,28 @@ impl State {
                         }
                     }
                 }
-                if error.is_some() {
-                    self.error = error;
+                if let Some(e) = error {
+                    self.pane_error(e);
                 }
                 hit
             }
             EntityAnswer::Team(id, r) => {
-                let mut hit = false;
+                let (mut hit, mut failed) = (false, false);
                 for e in self.pane.all_mut() {
                     if let Entity::Team(t) = e
                         && t.id == id
                     {
-                        t.load = Load::from(clone_result(&r));
+                        let kept = t.rereading && r.is_err() && t.load.ready().is_some();
+                        t.rereading = false;
+                        if !kept {
+                            t.load = Load::from(clone_result(&r));
+                        }
+                        failed |= kept;
                         hit = true;
                     }
+                }
+                if failed && let Err(e) = &r {
+                    self.pane_error(e.user_message());
                 }
                 hit
             }
@@ -552,12 +594,23 @@ impl State {
                             self.pane.focus_to = Some((BACK_KEY.to_string(), true));
                         }
                     }
-                    Ok(None) => self.error = Some("That game can't be opened yet.".into()),
-                    Err(e) => self.error = Some(e.user_message()),
+                    Ok(None) => self.pane_error("That game can't be opened yet.".into()),
+                    Err(e) => self.pane_error(e.user_message()),
                 }
                 true
             }
         }
+    }
+
+    /// Something asked for from a pane that couldn't be had. The Mac's error line is on every
+    /// screen; the phone's is the Timeline's, so there it's a notice.
+    fn pane_error(&mut self, why: String) {
+        #[cfg(feature = "phone")]
+        if self.phone.nav.can_pop() {
+            self.notice = Some(super::act::Notice { text: why, scope: None });
+            return;
+        }
+        self.error = Some(why);
     }
 
     /// A Game read (again), into every view of it in the history. A failed re-read keeps what's

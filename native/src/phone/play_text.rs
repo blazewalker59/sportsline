@@ -1,13 +1,15 @@
 //! A Play's description as the web's chat writes it (src/lib/timeline/format.ts and
 //! PlayText.tsx): each Player's name in their Team's color, the result bold, the filler faded.
-//! Names come from the Play's Involved Players, never guessed.
+//! Names come from the Play's Involved Players, never guessed, and a tap on one opens that Player.
 
 use std::sync::OnceLock;
 
 use regex_lite::Regex;
-use rune::{Color, Span};
+use rune::{Color, El, Link, LinkPaint, Span, Tx};
 
+use super::nav::{self, Page};
 use crate::api::{League, Side, TimelineItem};
+use crate::app::State;
 use crate::ui::signal::team_ink;
 use crate::ui::theme::Sig;
 
@@ -29,6 +31,8 @@ pub struct Segment {
     pub kind: Kind,
     pub muted: bool,
     pub side: Option<Side>,
+    /// Which of the Players it names.
+    pub who: Option<usize>,
 }
 
 const FLAGS: &[&str] = &[
@@ -169,24 +173,28 @@ fn name_forms(name: &str) -> Vec<String> {
 /// `text` (already `clean`ed) in styled pieces, end to end.
 pub fn segments(text: &str, league: League, players: &[(&str, Option<Side>)]) -> Vec<Segment> {
     let mut kind: Vec<Option<Kind>> = vec![None; text.len()];
-    let mut side: Vec<Option<Side>> = vec![None; text.len()];
+    let mut who: Vec<Option<usize>> = vec![None; text.len()];
     let mut muted = vec![false; text.len()];
     static ASIDE: OnceLock<Regex> = OnceLock::new();
     for m in ASIDE.get_or_init(|| re(r"\([^()]*\)")).find_iter(text) {
         muted[m.range()].fill(true);
     }
     // Longest first across everyone, so a full name wins over a shorter one inside it.
-    let mut forms: Vec<(String, Option<Side>)> =
-        players.iter().flat_map(|(n, side)| name_forms(n).into_iter().map(|f| (f, *side))).filter(|f| !f.0.is_empty()).collect();
+    let mut forms: Vec<(String, usize)> = players
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (n, _))| name_forms(n).into_iter().map(move |f| (f, i)))
+        .filter(|f| !f.0.is_empty())
+        .collect();
     forms.sort_by_key(|f| std::cmp::Reverse(f.0.chars().count()));
-    for (form, team) in &forms {
+    for (form, player) in &forms {
         for (at, _) in text.match_indices(form.as_str()) {
             let end = at + form.len();
             let inside = text[..at].chars().next_back().is_some_and(|c| c.is_alphabetic() || c == '.')
                 || text[end..].chars().next().is_some_and(char::is_alphabetic);
             if !inside && kind[at].is_none() {
                 kind[at..end].fill(Some(Kind::Player));
-                side[at..end].fill(*team);
+                who[at..end].fill(Some(*player));
             }
         }
     }
@@ -200,8 +208,11 @@ pub fn segments(text: &str, league: League, players: &[(&str, Option<Side>)]) ->
         let end = i + c.len_utf8();
         let k = kind[i].unwrap_or(if muted[i] { Kind::Aside } else { Kind::Plain });
         match out.last_mut() {
-            Some(l) if (l.kind, l.muted, l.side) == (k, muted[i], side[i]) => l.end = end,
-            _ => out.push(Segment { start: i, end, kind: k, muted: muted[i], side: side[i] }),
+            Some(l) if (l.kind, l.muted, l.who) == (k, muted[i], who[i]) => l.end = end,
+            _ => {
+                let side = who[i].and_then(|p| players[p].1);
+                out.push(Segment { start: i, end, kind: k, muted: muted[i], side, who: who[i] })
+            }
         }
     }
     out
@@ -238,16 +249,43 @@ fn player_side(it: &TimelineItem, role: &str) -> Option<Side> {
     }
 }
 
-/// The Play's text and its styling, starting `lead` bytes into the line it goes in.
-pub fn styled(it: &TimelineItem, lead: usize, k: Sig) -> (String, Vec<Span>) {
+/// The Play's text in pieces.
+fn parse(it: &TimelineItem) -> (String, Vec<Segment>) {
     let line = clean(&it.description, it.league);
     let players: Vec<(&str, Option<Side>)> = it.players.iter().map(|p| (p.name.as_str(), player_side(it, &p.role))).collect();
+    let segs = segments(&line, it.league, &players);
+    (line, segs)
+}
+
+/// A tap on a Player's name opens them; anywhere else on the text is its container's. `words`
+/// has the Play's text `lead` bytes in.
+fn linked(mut words: El, it: &TimelineItem, segs: &[Segment], lead: usize, ink: Color) -> El {
+    for s in segs {
+        let Some(p) = s.who.and_then(|i| it.players.get(i)).filter(|p| !p.id.is_empty()) else { continue };
+        let link = Link::new(lead + s.start..lead + s.end, p.id.clone()).label(p.name.clone());
+        words = words.link(link.pressed(LinkPaint::new().bg(ink.alpha(0.12)).underline(ink)));
+    }
+    words.on_link(|s: &mut State, id: &str, tx: &mut Tx| nav::open(s, Page::Player(id.to_string()), tx))
+}
+
+/// Names on a card of one ink: bold, and each opens its Player.
+pub fn on_card(words: El, it: &TimelineItem, ink: Color) -> El {
+    let (_, segs) = parse(it);
+    let names = segs.iter().filter(|s| s.who.is_some());
+    let bold = names.map(|s| Span { color: Some(ink), ..Span::new(s.start, s.end).weight(700.0) }).collect::<Vec<_>>();
+    linked(words.spans(bold), it, &segs, 0, ink)
+}
+
+/// The Play's text and its styling, starting `lead` bytes into the line it goes in, and what makes
+/// its names open their Players.
+pub fn styled(it: &TimelineItem, lead: usize, k: Sig) -> (String, Vec<Span>, impl FnOnce(El) -> El + '_) {
+    let (line, segs) = parse(it);
     let ink = |side: Option<Side>| {
         let team = if side? == Side::Home { &it.home_team } else { &it.away_team };
         team_ink(team.colors.as_ref(), k)
     };
-    let spans = segments(&line, it.league, &players)
-        .into_iter()
+    let spans = segs
+        .iter()
         .map(|s| {
             let (color, weight): (Color, f32) = match s.kind {
                 Kind::Player => (ink(s.side).unwrap_or(k.fg).alpha(if s.muted { 0.8 } else { 1.0 }), 700.0),
@@ -260,7 +298,7 @@ pub fn styled(it: &TimelineItem, lead: usize, k: Sig) -> (String, Vec<Span>) {
             Span { color: Some(color), ..Span::new(lead + s.start, lead + s.end).weight(weight) }
         })
         .collect();
-    (line, spans)
+    (line, spans, move |words| linked(words, it, &segs, lead, k.fg))
 }
 
 #[cfg(test)]

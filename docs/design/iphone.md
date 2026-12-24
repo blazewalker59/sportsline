@@ -46,12 +46,19 @@ its navigation stack; the Mac app doesn't build it.
   root, then to the top. The tab bar is Signal's dock: a solid aluminium tray, the current key raised.
 - **Header:** the mark, the connection light, and the account button. Its menu holds what the web's does:
   Follows, Predictions, Fantasy, Alerts, Settings, Sign Out.
-- **Navigation** is one stack over the Timeline (Rune's `NavigationStack`, `phone/nav.rs`). A Game or Play pushes; the
-  edge swipe follows the finger and goes back; a tap on the dock goes all the way back. Going to the screen just
+- **Navigation** is one stack over the Timeline (Rune's `NavigationStack`, `phone/nav.rs`). A Game, Play, Player
+  or Team pushes; the edge swipe follows the finger and goes back; a tap on the dock goes all the way back. Going to the screen just
   underneath goes back to it instead of stacking a second copy. What the screens show is the shared entity history
   (`app/entity.rs`), so `/live` updates them as it does the Mac's pane.
 - **A Game** keeps its score pinned, then its Plays newest first (the home Team from the right) or its box score. A live
   Game has its own `/live?game=` socket, and its box score is read again every 20 seconds, as the web does.
+- **A Player** has their recent games as a chart and a table, their Team's Game with their line in it, the season (NBA
+  stats against their position, as the web has them), news, the Viewer's Fantasy teams and Predictions, then their Plays
+  by Sports Day. **A Team** has its record, recent form, results chart, schedule and roster. A pull reads either again;
+  a failed read keeps what's shown and says so. The Predictions there are read-only until build 3.
+- **Names** in a Play's text open the Player; the rest of the bubble opens the Play. Avatars and the scoreboard's sides
+  open the Team, and box-score names open the Player.
+- **Follow** is on a Player's and a Team's screen from build 2. The list of Follows waits for build 5.
 - **Reactions:** a long press on a Play's bubble, in the Timeline or a Game. Not on the Play's own screen, as on the web.
 - **No connection:** the first load is tried again every 10 seconds and on coming back; screens keep what they have,
   and one that failed is read again when `/live` returns.
@@ -305,14 +312,14 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 | Build | What's in it |
 |---|---|
 | 1 | Sign-in, the live Timeline, and Game and Play detail opened from a tap. Solid enough to use daily |
-| 2 | Player and Team |
+| 2 | Player and Team, with Follow, and names that open them |
 | 3 | Predictions, then cash out |
 | 4 | Fantasy, then ESPN roster moves |
 | 5 | Follows, Alerts, Settings |
 
 - **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**
 - **What isn't finished isn't shown.** No tab, menu row or tap leads to a stub. In build 1 the dock has Following and
-  All; Predictions and Fantasy join with their builds. A name or a logo isn't tappable until its page exists.
+  All; Predictions and Fantasy join with their builds.
 - **Money and rosters:** no screen reaches cash outs or ESPN roster moves until their slice is done, with the web's
   safeguards: hold to confirm, one id for each action, and the server's scopes and limits. (The code is in the shared
   library, for the Mac app. A phone's token also can't do either until switched on for it on the web.)

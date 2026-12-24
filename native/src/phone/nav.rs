@@ -1,4 +1,4 @@
-//! The phone's screens over the Timeline: a Game and a Play, pushed from a tap and left by Back,
+//! The phone's screens over the Timeline: a Game, a Play, a Player and a Team, pushed from a tap and left by Back,
 //! a swipe from the left edge, or the dock. Rune's `NavigationStack` moves them; what they show
 //! is the shared entity pane's history (`app::entity`), kept in step with it here.
 
@@ -12,7 +12,7 @@ use super::{Frame, TOUCH, icons};
 use crate::api::entity::EntityRead;
 use crate::api::plays::PlayView;
 use crate::api::{Colors, GameDetail, GameSummary, TeamRef};
-use crate::app::entity::{Entity, Open};
+use crate::app::entity::{Entity, Open, PlayerPane, TeamPane};
 use crate::app::{Load, State};
 use crate::backend::Request;
 use crate::live::Conn;
@@ -28,6 +28,8 @@ pub enum Page {
     Home,
     Game(String),
     Play(String),
+    Player(String),
+    Team(String),
 }
 
 impl Page {
@@ -36,6 +38,17 @@ impl Page {
             Page::Home => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
             Page::Play(id) => Some(Open::Play(id.clone())),
+            Page::Player(id) => Some(Open::Player(id.clone())),
+            Page::Team(id) => Some(Open::Team(id.clone())),
+        }
+    }
+
+    fn of(open: Open) -> Page {
+        match open {
+            Open::Game(id) => Page::Game(id),
+            Open::Play(id) => Page::Play(id),
+            Open::Player(id) => Page::Player(id),
+            Open::Team(id) => Page::Team(id),
         }
     }
 }
@@ -45,13 +58,15 @@ pub struct Nav {
     stack: NavigationStackState<Page>,
     /// When the Game on top was last asked for, and which.
     asked: Option<(String, Instant)>,
+    /// What of a Player's screen to ask for again (their Plays and their season are read apart).
+    again: Vec<EntityRead>,
     /// `/live` was up at the last look: a screen that failed is read again when it comes back.
     was_live: bool,
 }
 
 impl Default for Nav {
     fn default() -> Self {
-        Nav { stack: NavigationStackState::new(Page::Home), asked: None, was_live: false }
+        Nav { stack: NavigationStackState::new(Page::Home), asked: None, again: vec![], was_live: false }
     }
 }
 
@@ -70,7 +85,7 @@ impl DerefMut for Nav {
 
 // ---------------------------------------------------------------- Moving
 
-/// Push a Game or a Play. The one this screen came from is gone back to instead.
+/// Push a screen. The one this screen came from is gone back to instead.
 pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
     let Some(what) = page.open() else { return };
     s.phone.live_list = false;
@@ -137,6 +152,14 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         return changed;
     }
+    // An answer opened something: a Team's Game, once it was stored.
+    if s.pane.stack.len() == s.phone.nav.depth()
+        && let Some(top) = s.pane.top().map(|e| Page::of(e.open()))
+    {
+        NavigationStack::<Page>::push(&mut s.phone.nav, top, tx);
+        follow_top(s);
+        changed = true;
+    }
     // Something else emptied the history (a new Sports Day began): read the screens again.
     if s.pane.stack.len() + 1 != s.phone.nav.depth() {
         s.pane.reset();
@@ -174,6 +197,8 @@ fn failed(s: &State, page: &Page) -> bool {
         Page::Home => false,
         Page::Game(id) => matches!(game(s, id), Some(Load::Failed(_))),
         Page::Play(id) => matches!(play(s, id), Some(Load::Failed(_))),
+        Page::Player(id) => player(s, id).is_some_and(|p| matches!(p.screen, Load::Failed(_)) || matches!(p.detail, Load::Failed(_))),
+        Page::Team(id) => team(s, id).is_some_and(|t| matches!(t.load, Load::Failed(_))),
     }
 }
 
@@ -185,16 +210,48 @@ pub fn retry_failed(s: &mut State) -> bool {
             match (&mut e.entity, p) {
                 (Entity::Game { id, load }, Page::Game(g)) if id == g => *load = Load::Loading,
                 (Entity::Play { id, load }, Page::Play(g)) if id == g => *load = Load::Loading,
+                (Entity::Player(p), Page::Player(g)) if p.id == *g => {
+                    if matches!(p.screen, Load::Failed(_)) {
+                        p.screen = Load::Loading;
+                        s.phone.nav.again.push(EntityRead::Player(g.clone()));
+                    }
+                    if matches!(p.detail, Load::Failed(_)) {
+                        (p.detail, p.detail_pending) = (Load::Loading, true);
+                        s.phone.nav.again.push(EntityRead::PlayerDetail(g.clone()));
+                    }
+                }
+                (Entity::Team(t), Page::Team(g)) if t.id == *g => t.load = Load::Loading,
                 _ => {}
             }
         }
         match p {
             Page::Game(id) => s.request(Request::Entity(EntityRead::Game(id.clone()))),
             Page::Play(id) => s.request(Request::Entity(EntityRead::Play(id.clone()))),
+            Page::Team(id) => s.request(Request::Entity(EntityRead::Team(id.clone()))),
+            Page::Player(_) => {
+                for r in std::mem::take(&mut s.phone.nav.again) {
+                    s.request(Request::Entity(r));
+                }
+            }
             Page::Home => {}
         }
     }
     !pages.is_empty()
+}
+
+/// A pull let go: read what's on top again, keeping it on screen meanwhile.
+pub fn refresh(s: &mut State) {
+    if retry_failed(s) {
+        return;
+    }
+    match s.phone.nav.top().clone() {
+        Page::Home => super::timeline::refresh(s),
+        Page::Player(_) | Page::Team(_) => {
+            s.reread_pane();
+        }
+        // `/live` keeps these.
+        Page::Game(_) | Page::Play(_) => {}
+    }
 }
 
 // ---------------------------------------------------------------- What they show
@@ -218,6 +275,20 @@ pub fn play<'a>(s: &'a State, id: &str) -> Option<&'a Load<Box<PlayView>>> {
     })
 }
 
+pub fn player<'a>(s: &'a State, id: &str) -> Option<&'a PlayerPane> {
+    entities(s).find_map(|e| match e {
+        Entity::Player(p) if p.id == id => Some(&**p),
+        _ => None,
+    })
+}
+
+pub fn team<'a>(s: &'a State, id: &str) -> Option<&'a TeamPane> {
+    entities(s).find_map(|e| match e {
+        Entity::Team(t) if t.id == id => Some(&**t),
+        _ => None,
+    })
+}
+
 pub fn view(s: &State, f: Frame) -> El {
     let kit = rune_kit_core::Kit::neutral(f.k.dark);
     NavigationStack::new("nav", &*s.phone.nav)
@@ -232,6 +303,8 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Home => ("home".to_string(), super::timeline::view(s, f)),
                 Page::Game(id) => (format!("page-{id}"), super::game::view(s, id, f)),
                 Page::Play(id) => (format!("page-{id}"), super::play::view(s, id, f)),
+                Page::Player(id) => (format!("page-{id}"), super::player::view(s, id, f)),
+                Page::Team(id) => (format!("page-{id}"), super::team::view(s, id, f)),
             };
             NavigationPage::new(key, "", content).hide_bar(true).background(f.k.bg)
         })
@@ -264,22 +337,26 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
     if let Some(p) = pinned {
         head = head.child(p);
     }
-    let feed = col()
-        .key(format!("{key}-scroll"))
-        .role("main")
-        .w_full()
-        .h(0.0)
-        .grow(1.0)
-        .min_h(0.0)
-        .child(body.w_full().min_w(0.0).px(16.0).pt(12.0).pb(f.end()))
-        .scroll(ScrollSpec::default())
-        .always_bounce_y(true)
-        .scroll_edge_fade(24.0);
+    let feed = feed_with(
+        col()
+            .key(format!("{key}-scroll"))
+            .role("main")
+            .w_full()
+            .h(0.0)
+            .grow(1.0)
+            .min_h(0.0)
+            .child(body.w_full().min_w(0.0).px(16.0).pt(12.0).pb(f.end()))
+            .scroll(ScrollSpec::default())
+            .always_bounce_y(true)
+            .scroll_edge_fade(24.0),
+    );
+    // A Player or a Team is read again by a pull; `/live` keeps the others.
+    let feed = if matches!(key, "player" | "team") { super::timeline::under_pull(feed, f.k) } else { feed };
     let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     if let Some(c) = crown {
         page = page.child(c);
     }
-    page.child(head).child(feed_with(feed))
+    page.child(head).child(feed)
 }
 
 fn hex(c: &str) -> Option<rune::Color> {

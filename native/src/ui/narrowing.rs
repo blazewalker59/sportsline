@@ -93,6 +93,13 @@ pub(crate) fn cards(s: &State, width: f32, k: Sig) -> Option<Vec<El>> {
     Some(options.iter().filter_map(|n| card(s, n, k)).map(|c| c.w(width)).collect())
 }
 
+/// An open Prediction as its card reads, `width` across, on a Player's or Team's screen.
+#[cfg(feature = "phone")]
+pub(crate) fn prediction_card(p: &Prediction, width: f32, k: Sig) -> El {
+    let c = col().key(format!("prediction-{}", p.id)).role("listitem").label(prediction_label(p));
+    panel_look(c, k).w(width).min_w(0.0).padding(14.0).gap(10.0).radius(16.0).border(1.0, k.border).child(prediction_body(p, k))
+}
+
 /// The cards' own keys: ↑ ↓ a row up or down (the group's arrows move one card), Esc widens.
 fn card_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx, keys: &[String], rail: bool) -> bool {
     use rune::Key;

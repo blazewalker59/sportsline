@@ -15,8 +15,8 @@ use crate::api::teams::TeamGame;
 use crate::api::{GameSummary, ItemKind, ItemStatus, League, Side, TimelineItem};
 use crate::app::entity::scoring_plays;
 
-/// The plot box every chart draws into (points).
-const W: f32 = 336.0;
+/// The plot box every chart draws into in the Mac's pane (points).
+pub const W: f32 = 336.0;
 const LEFT: f32 = 30.0;
 const RIGHT: f32 = 8.0;
 const TOP: f32 = 6.0;
@@ -406,20 +406,20 @@ fn key_play_panel(item: Option<&TimelineItem>, at: Option<usize>, count: usize, 
 
 /// A Player's recent form (the web's PlayerForm): their headline stat per game as bars, oldest to
 /// newest, against their average as a dashed rule; above-average bars ink, the latest lit.
-pub fn player_form(form: &Form, recent: &[RecentGame], k: Sig) -> Option<El> {
+pub fn player_form(form: &Form, recent: &[RecentGame], w: f32, k: Sig) -> Option<El> {
     let bars: Vec<(f64, &RecentGame)> = recent.iter().rev().filter_map(|g| g.value.map(|v| (v, g))).collect();
     if bars.len() < 2 {
         return None;
     }
     let (h, bottom) = (130.0f32, 22.0f32);
     let ymax = nice_max(bars.iter().map(|(v, _)| *v).fold(form.average.unwrap_or(0.0), f64::max));
-    let band = (W - LEFT - RIGHT) / bars.len() as f32;
+    let band = (w - LEFT - RIGHT) / bars.len() as f32;
     let bar_w = (band * 0.6).min(28.0);
     let n = ticks(ymax).min(4);
-    let mut shape = Shape::new().view_box(W, h);
+    let mut shape = Shape::new().view_box(w, h);
     for t in 0..=n {
         let y = y_of(ymax * t as f64 / n as f64, 0.0, ymax, h, bottom);
-        shape = shape.line([LEFT, y], [W - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
+        shape = shape.line([LEFT, y], [w - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
     }
     let y0 = y_of(0.0, 0.0, ymax, h, bottom);
     for (i, (v, _)) in bars.iter().enumerate() {
@@ -437,16 +437,18 @@ pub fn player_form(form: &Form, recent: &[RecentGame], k: Sig) -> Option<El> {
     }
     if let Some(avg) = form.average {
         let y = y_of(avg, 0.0, ymax, h, bottom);
-        shape = dashed(shape, &[[LEFT, y], [W - RIGHT, y]], 4.0, 3.0, 1.25, k.fg.alpha(0.7));
+        shape = dashed(shape, &[[LEFT, y], [w - RIGHT, y]], 4.0, 3.0, 1.25, k.fg.alpha(0.7));
     }
-    let mut overlay = el().absolute(0.0, 0.0).size(W, h);
+    let mut overlay = el().absolute(0.0, 0.0).size(w, h);
     for t in 0..=n {
         let v = ymax * t as f64 / n as f64;
         let y = y_of(v, 0.0, ymax, h, bottom);
         overlay = overlay
             .child(text(stat(v, &form.label)).font(LABEL_LIGHT).color(k.muted).absolute(0.0, y - 7.0).w(LEFT - 6.0).align(Align::End));
     }
-    for (i, (_, g)) in bars.iter().enumerate() {
+    // As many opponents under the bars as have room.
+    let every = (bars.len() as f32 * 34.0 / (w - LEFT - RIGHT)).ceil().max(1.0) as usize;
+    for (i, (_, g)) in bars.iter().enumerate().filter(|(i, _)| (bars.len() - 1 - i).is_multiple_of(every)) {
         let cx = LEFT + band * (i as f32 + 0.5);
         let tick = format!("{}{}", if g.home { "" } else { "@" }, g.opponent);
         overlay =
@@ -455,10 +457,10 @@ pub fn player_form(form: &Form, recent: &[RecentGame], k: Sig) -> Option<El> {
     let values: Vec<String> = bars.iter().map(|(v, g)| format!("{} {}", g.opponent, stat(*v, &form.label))).collect();
     let chart = el()
         .key("form-plot")
-        .size(W, h)
+        .size(w, h)
         .role("img")
         .label(format!("{} by game, oldest first: {}", form.label, values.join(", ")))
-        .child(canvas(shape).size(W, h))
+        .child(canvas(shape).size(w, h))
         .child(overlay);
     let mut legend = vec![(form.label.to_uppercase(), k.fg, Swatch::Box)];
     if let Some(avg) = form.average {
@@ -476,7 +478,7 @@ fn stat(v: f64, label: &str) -> String {
 
 /// A Team's season so far (the web's TeamResults): each Final's margin as a bar, up for a win
 /// and down for a loss, oldest to newest (the last 20), the latest lit.
-pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
+pub fn team_results(games: &[TeamGame], w: f32, k: Sig) -> Option<El> {
     let finals: Vec<&TeamGame> = games.iter().filter(|g| g.status == "final" && g.result.is_some()).collect();
     let bars = &finals[finals.len().saturating_sub(20)..];
     if bars.len() < 2 {
@@ -486,15 +488,15 @@ pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
     let margins: Vec<f64> = bars.iter().map(|g| (g.score.team - g.score.opponent) as f64).collect();
     let top = nice_max(margins.iter().fold(1.0f64, |m, v| m.max(v.abs())));
     let (ymin, ymax) = (-top, top);
-    let band = (W - LEFT - RIGHT) / bars.len() as f32;
+    let band = (w - LEFT - RIGHT) / bars.len() as f32;
     let bar_w = (band * 0.6).min(22.0);
     let y0 = y_of(0.0, ymin, ymax, h, bottom);
-    let mut shape = Shape::new().view_box(W, h);
+    let mut shape = Shape::new().view_box(w, h);
     for v in [ymin, ymax] {
         let y = y_of(v, ymin, ymax, h, bottom);
-        shape = shape.line([LEFT, y], [W - RIGHT, y], 1.0, LineCap::Butt, k.border.alpha(0.55));
+        shape = shape.line([LEFT, y], [w - RIGHT, y], 1.0, LineCap::Butt, k.border.alpha(0.55));
     }
-    shape = shape.line([LEFT, y0], [W - RIGHT, y0], 1.0, LineCap::Butt, k.fg.alpha(0.35));
+    shape = shape.line([LEFT, y0], [w - RIGHT, y0], 1.0, LineCap::Butt, k.fg.alpha(0.35));
     for (i, (g, m)) in bars.iter().zip(&margins).enumerate() {
         let cx = LEFT + band * (i as f32 + 0.5);
         let y1 = y_of(*m, ymin, ymax, h, bottom);
@@ -509,8 +511,8 @@ pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
         };
         shape = shape.rounded_rect([cx - bar_w / 2.0, y, bar_w, hh], 2.0, color);
     }
-    let every = bars.len().div_ceil(8);
-    let mut overlay = el().absolute(0.0, 0.0).size(W, h);
+    let every = bars.len().div_ceil((w / 42.0) as usize);
+    let mut overlay = el().absolute(0.0, 0.0).size(w, h);
     for v in [ymax, 0.0, ymin] {
         let y = y_of(v, ymin, ymax, h, bottom);
         overlay = overlay.child(text(signed(v)).font(LABEL_LIGHT).color(k.muted).absolute(0.0, y - 7.0).w(LEFT - 6.0).align(Align::End));
@@ -525,10 +527,10 @@ pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
     let net: f64 = margins.iter().sum();
     let chart = el()
         .key("results-plot")
-        .size(W, h)
+        .size(w, h)
         .role("img")
         .label(format!("Last {} results: {wins} won, {} lost, net {}", bars.len(), bars.len() - wins, signed(net)))
-        .child(canvas(shape).size(W, h))
+        .child(canvas(shape).size(w, h))
         .child(overlay);
     Some(chart_card(
         "results-chart",

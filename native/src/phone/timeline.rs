@@ -34,7 +34,7 @@ thread_local! {
 }
 
 /// The finger's pull past the top: a tick when it's far enough, and the read on letting go.
-fn on_pull(at: ScrollPos) {
+pub fn on_pull(at: ScrollPos) {
     let past = -at.offset[1];
     PULLED.with(|p| p.set((past / PULL).clamp(0.0, 1.0)));
     match at.source {
@@ -45,7 +45,7 @@ fn on_pull(at: ScrollPos) {
             }
             ARMED.set(armed);
         }
-        ScrollSource::EdgeReturn if ARMED.replace(false) => crate::backend::on_ui(|s, _| refresh(s)),
+        ScrollSource::EdgeReturn if ARMED.replace(false) => crate::backend::on_ui(|s, _| nav::refresh(s)),
         _ => {}
     }
 }
@@ -78,24 +78,32 @@ pub fn view(s: &State, f: Frame) -> El {
             }
             false
         });
-    // Behind the feed, so a pull uncovers it.
+    let body = under_pull(feed, f.k);
+    col().key("timeline-screen").w_full().h_full().min_h(0.0).child(header(s, f)).child(body)
+}
+
+/// A scroller over the light its pull uncovers.
+pub fn under_pull(feed: El, k: Sig) -> El {
     let light = row()
         .key("pull-light")
         .w_full()
         .center()
         .gap(8.0)
         .child(led_lit(8.0))
-        .child(label(if s.phone.refreshing { "Reading again" } else { "Let go to refresh" }, f.k))
+        .child(label("Let go to refresh", k))
         .live_opacity(&PULLED.with(Live::clone));
-    let body = col().key("body").w_full().h(0.0).grow(1.0).min_h(0.0).child(el().absolute(0.0, 14.0).w_full().child(light)).child(feed);
-    col().key("timeline-screen").w_full().h_full().min_h(0.0).child(header(s, f)).child(body)
+    col().key("body").w_full().h(0.0).grow(1.0).min_h(0.0).child(el().absolute(0.0, 14.0).w_full().child(light)).child(feed)
+}
+
+/// Said at the top while it's read again.
+pub fn reading_again(k: Sig) -> El {
+    row().key("refreshing").role("status").w_full().center().gap(8.0).child(led_lit(8.0)).child(label("Reading again", k))
 }
 
 fn content(s: &State, f: Frame, mut page: El) -> El {
     let k = f.k;
     if s.phone.refreshing {
-        page = page
-            .child(row().key("refreshing").role("status").w_full().center().gap(8.0).child(led_lit(8.0)).child(label("Reading again", k)));
+        page = page.child(reading_again(k));
     }
     if s.query.is_none() {
         // Launching: nothing has been read yet.
@@ -827,11 +835,11 @@ fn fold(run: &[&TimelineItem], w: f32, k: Sig) -> El {
 
 /// One Play: a Scoring Play or Overturn as the Mac's card, anything else in the web's words and
 /// colors (ChatParts.tsx `PlayBubble`).
-fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
+pub fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
     if it.significance == Some(Significance::Scoring) || it.kind == ItemKind::Overturn {
         // The headline already says what the typed detail would.
         let plain = TimelineItem { detail: None, description: play_text::clean(&it.description, it.league), ..it.clone() };
-        return shared::play_card(&plain, k, false);
+        return shared::play_card(&plain, k, false, |words, ink| play_text::on_card(words, &plain, ink));
     }
     let mut line = match &it.headline {
         Some(h) if it.significance == Some(Significance::Notable) && !h.is_empty() => format!("{h}. "),
@@ -841,7 +849,7 @@ fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
     if !line.is_empty() {
         spans.push(rune::Span { color: Some(k.notable), ..rune::Span::new(0, line.len()).weight(700.0) });
     }
-    let (said, styles) = play_text::styled(it, line.len(), k);
+    let (said, styles, names) = play_text::styled(it, line.len(), k);
     line.push_str(&said);
     spans.extend(styles);
     let struck = it.status == ItemStatus::Overturned;
@@ -850,13 +858,49 @@ fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
         line.push_str(" · updated");
         spans.push(rune::Span { color: Some(k.muted), ..rune::Span::new(end, line.len()).weight(600.0) });
     }
-    let mut words = wrapping(line).font(BODY).color(k.fg).spans(spans);
+    let mut words = names(wrapping(line).font(BODY).color(k.fg).spans(spans));
     if struck {
         words = words.strike(0, end, None);
     }
     let (fill, edge) = tint(it, k);
     let b = el().max_w(w).min_w(0.0).px(14.0).py(10.0).radius(18.0).fill(fill).border(1.0, edge).shadow(1.0, 0.0, k.highlight).child(words);
     if struck { b.opacity(0.6) } else { b }
+}
+
+/// A Game Milestone between the Plays (ChatParts.tsx `Notice`): a pill in the middle, which on the
+/// Timeline says whose League it is and opens its Game.
+fn milestone(it: &TimelineItem, focused: bool, k: Sig) -> El {
+    let end = it.description.len();
+    let said = format!("{} · {}", it.description, ago(&it.occurred_at));
+    let spans = vec![rune::Span::new(0, end).weight(600.0)];
+    let ink = if it.play_type.is_none() && it.milestone.as_deref() == Some("final") { k.fg } else { k.muted };
+    let words = wrapping(said).font(TEXT_XS).color(ink).spans(spans).align(rune::Align::Center);
+    let mut pill = well(row(), k).max_w(320.0).min_w(0.0).gap(6.0).center_y().px(12.0).py(6.0).radius(14.0);
+    if !focused {
+        pill = pill.child(images::league_logo(it.league, 16.0));
+    }
+    let r = row().w_full().min_h(TOUCH).my(-6.0).center().transition(rune::Transition::offset(0.0, -28.0)).child(pill.child(words));
+    if focused {
+        return r.role("listitem");
+    }
+    let id = it.game_id.clone();
+    r.role("button").focusable(true).on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Game(id.clone()), tx))
+}
+
+/// The acting Team's avatar, in a finger's reach: a tap opens the Team.
+pub fn avatar(team: Option<&TeamRef>, league: crate::api::League, k: Sig) -> El {
+    let face = images::team_avatar(team, league, 32.0, k);
+    let Some(t) = team else { return face };
+    let id = t.id.clone();
+    let reach = el()
+        .key("team-avatar")
+        .role("button")
+        .label(format!("{} team", t.name.clone().unwrap_or_else(|| t.abbreviation.clone())))
+        .focusable(true)
+        .absolute(-6.0, -6.0)
+        .size(TOUCH, TOUCH)
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Team(id.clone()), tx));
+    el().size(32.0, 32.0).child(face).child(reach)
 }
 
 /// One Team's Plays in a row: its avatar at the foot, one label line, then a bubble each.
@@ -881,7 +925,7 @@ pub fn cluster(s: &State, items: &[&TimelineItem], today: bool, focused: bool, f
         }
     };
     if lead.kind == ItemKind::Milestone {
-        return seen(shared::milestone(lead, k).key(item_key(&lead.id)).role("listitem").label(shared::item_label(lead)), lead);
+        return seen(milestone(lead, focused, k).key(item_key(&lead.id)).label(shared::item_label(lead)), lead);
     }
     let team = match lead.side {
         Some(Side::Home) => Some(&lead.home_team),
@@ -935,7 +979,7 @@ pub fn cluster(s: &State, items: &[&TimelineItem], today: bool, focused: bool, f
     }
     let r =
         row().key(format!("cluster-{}", lead.id)).w_full().min_w(0.0).gap(8.0).items_end().transition(rune::Transition::offset(0.0, -28.0));
-    let avatar = images::team_avatar(team, lead.league, 32.0, k);
+    let avatar = avatar(team, lead.league, k);
     if right { r.child(stack).child(avatar) } else { r.child(avatar).child(stack) }
 }
 

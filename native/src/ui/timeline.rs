@@ -807,11 +807,12 @@ fn struck(e: El, s: &str, on: bool) -> El {
 /// "updated"; an Overturned Play stays, struck through. The big line is the server's
 /// `headline` (no client mapping of `playType`); under the description, the typed detail.
 pub(crate) fn bubble(it: &TimelineItem, k: Sig) -> El {
-    play_card(it, k, true)
+    play_card(it, k, true, |words, _| words)
 }
 
 /// `bubble`, with a card's big line in capitals (the Mac) or as the server wrote it (the web).
-pub(crate) fn play_card(it: &TimelineItem, k: Sig, capitals: bool) -> El {
+/// `said` finishes a card's description, given the ink it's on.
+pub(crate) fn play_card(it: &TimelineItem, k: Sig, capitals: bool, said: impl FnOnce(El, Color) -> El) -> El {
     let detail = it.detail.as_ref().and_then(|d| d.line());
     let is_struck = it.status == ItemStatus::Overturned;
     let overturn = it.kind == ItemKind::Overturn;
@@ -848,11 +849,12 @@ pub(crate) fn play_card(it: &TimelineItem, k: Sig, capitals: bool) -> El {
             None => el(),
         })
         .child(struck(
-            wrapping(it.description.clone()).font(if it.summary.is_some() { SMALL } else { BODY_BOLD }).color(if it.summary.is_some() {
-                ink.alpha(0.7)
-            } else {
-                ink
-            }),
+            said(
+                wrapping(it.description.clone())
+                    .font(if it.summary.is_some() { SMALL } else { BODY_BOLD })
+                    .color(if it.summary.is_some() { ink.alpha(0.7) } else { ink }),
+                ink,
+            ),
             &it.description,
             is_struck,
         ))

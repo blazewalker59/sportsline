@@ -3,11 +3,11 @@
 //! who was in it.
 
 use rune::tok::TextStyle;
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, icon, row, text};
 
 use super::game::{reading, readings, words};
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, play_text};
+use super::{Frame, TOUCH, icons, play_text};
 use crate::api::detail::{Bases, FootballPlay, HockeyPlay, MlbPlay, PlayDetail, play_detail};
 use crate::api::plays::{PlayPlayer, PlayView};
 use crate::api::{ItemKind, ItemStatus, League, Side, Significance, TimelineItem};
@@ -128,10 +128,11 @@ fn what(it: &TimelineItem, live: bool, k: Sig) -> El {
     if matches!(play_detail(it), Some(PlayDetail::Mlb(m)) if m.reviewed) {
         tags = tags.child(badge("Reviewed", false, k));
     }
-    let (said, spans) = play_text::styled(it, 0, k);
+    let (said, spans, names) = play_text::styled(it, 0, k);
     let end = said.len();
     let mut line =
         wrapping(said).key("play-text").role("heading").font(TextStyle::new(20.0, 600.0).lh(27.0).tracking(-0.4)).color(k.fg).spans(spans);
+    line = names(line);
     if struck {
         line = line.strike(0, end, None);
     }
@@ -312,9 +313,14 @@ fn players(all: &[PlayPlayer], league: League, k: Sig) -> El {
         if !p.lines.is_empty() {
             who = who.child(wrapping(p.lines.join(" · ")).font(TEXT_XS).color(k.fg.alpha(0.8)));
         }
+        let id = p.player.id.clone();
         card = card.child(
             row()
-                .role("listitem")
+                .key(format!("play-player-{i}"))
+                .role("button")
+                .label(format!("{}, {}", p.player.name, role_label(&p.player.role)))
+                .focusable(true)
+                .press_fill(k.well)
                 .w_full()
                 .min_w(0.0)
                 .gap(12.0)
@@ -323,7 +329,9 @@ fn players(all: &[PlayPlayer], league: League, k: Sig) -> El {
                 .center_y()
                 .border_sides([0.0, 0.0, if i + 1 == all.len() { 0.0 } else { 1.0 }, 0.0], k.border)
                 .child(images::player_avatar(&p.player.name, p.headshot_url.as_deref(), p.team.as_ref(), 44.0, k))
-                .child(who),
+                .child(who)
+                .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(k.muted))
+                .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Player(id.clone()), tx)),
         );
     }
     let c =

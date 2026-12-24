@@ -35,7 +35,7 @@ impl Default for Look {
     }
 }
 
-fn started(g: &GameSummary) -> bool {
+pub fn started(g: &GameSummary) -> bool {
     is_live(g) || g.status == "final"
 }
 
@@ -99,7 +99,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
 }
 
 /// A sentence in a well, where there's nothing else to show.
-fn quiet(key: &'static str, what: &str, k: Sig) -> El {
+pub fn quiet(key: &'static str, what: &str, k: Sig) -> El {
     well(wrapping(what.to_string()).key(key).role("status").font(TEXT_SM).color(k.muted).align(Align::Center), k)
         .w_full()
         .px(16.0)
@@ -148,7 +148,19 @@ fn scoreboard(g: &GameSummary, f: Frame) -> El {
         };
         let full =
             text(t.name.clone().filter(|n| *n != t.abbreviation).unwrap_or_default()).font(TEXT_XS).color(k.muted).truncate().w_full();
-        col().w(0.0).grow(1.0).min_w(0.0).child(top).child(if home { full.align(Align::End) } else { full })
+        let id = t.id.clone();
+        col()
+            .key(if home { "team-home" } else { "team-away" })
+            .role("button")
+            .label(format!("{} team", t.name.clone().unwrap_or_else(|| t.abbreviation.clone())))
+            .focusable(true)
+            .press_scale(0.98)
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .child(top)
+            .child(if home { full.align(Align::End) } else { full })
+            .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Team(id.clone()), tx))
     };
     let (a, h) = (&g.away_team, &g.home_team);
     let said = if on {
@@ -544,7 +556,7 @@ fn box_card(s: &State, b: &GameBox, g: &GameSummary, f: Frame) -> El {
     }
 }
 
-fn cell(v: Option<&serde_json::Value>) -> String {
+pub fn cell(v: Option<&serde_json::Value>) -> String {
     match v {
         Some(serde_json::Value::String(s)) => s.clone(),
         Some(serde_json::Value::Number(n)) => n.as_f64().map(num).unwrap_or_default(),
@@ -555,7 +567,8 @@ fn cell(v: Option<&serde_json::Value>) -> String {
 /// A stat table: the names stay put while the figures scroll sideways.
 fn stat_table(t: &BoxTable, name: &str, f: Frame, k: Sig) -> El {
     const HEAD: f32 = 30.0;
-    const ROW: f32 = 36.0;
+    // A finger's height: a name opens its Player.
+    const ROW: f32 = TOUCH;
     let rule = |last: bool| if last { [0.0; 4] } else { [0.0, 0.0, 1.0, 0.0] };
     let room = f.width - 32.0 - 2.0;
     let names_w = (room * 0.44).min(168.0);
@@ -596,6 +609,15 @@ fn stat_table(t: &BoxTable, name: &str, f: Frame, k: Sig) -> El {
             );
         if let Some(n) = &r.note {
             who = who.child(text(n.clone()).font(TextStyle::new(13.0, 400.0)).color(k.muted));
+        }
+        if let Some(id) = r.player.id.clone() {
+            who = who
+                .key(format!("box-player-{i}"))
+                .role("button")
+                .label(r.player.name.clone())
+                .focusable(true)
+                .press_fill(k.well)
+                .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Player(id.clone()), tx));
         }
         people = people.child(who);
         let mut line = row().h(ROW).pr(8.0).border_sides(rule(last), k.border.alpha(0.5));
