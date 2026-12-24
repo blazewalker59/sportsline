@@ -619,7 +619,7 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
       ])
         await expectError(await serve(get(path)), 404, 'not_found')
       await expectError(
-        await serve(get(`/players/pl_1/plays?before=${'x'.repeat(41)}`)),
+        await serve(get(`/players/pl_1/plays?before=${'x'.repeat(401)}`)),
         400,
         'bad_request',
       )

@@ -4,7 +4,7 @@
  * (src/lib/api/v1.ts) run the same code (docs/adr/0013). Server-only.
  */
 
-import { aliasedTable, and, desc, eq, inArray, lt } from 'drizzle-orm'
+import { aliasedTable, and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { coverageWhere } from './coverage'
 import { resolveScope } from './scopes'
@@ -22,6 +22,13 @@ import type { Database } from '@/lib/db'
 import type { GameSummary, TeamRef, TimelineItem } from '@/lib/model/timeline'
 import type { League } from '@/lib/model/types'
 import { teamColors } from '@/lib/brand/teamColors'
+import {
+  ITEM_ORDER,
+  MAX_CURSOR,
+  afterCursor,
+  cursorAfter,
+  newestFirst,
+} from '@/lib/db/pageCursor'
 import { games, teams, timelineItems } from '@/lib/db/schema'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import { followsToParam } from '@/lib/model/timeline'
@@ -48,8 +55,8 @@ export const timelineInput = z.object({
     .max(220)
     .refine((s) => parseTimelineScope(s) !== undefined, 'Unknown scope'),
   includeRoutine: z.boolean().optional(),
-  /** Cursor: load items strictly older than this occurredAt. */
-  before: z.string().optional(),
+  /** Cursor: the previous page's `nextBefore`. */
+  before: z.string().max(MAX_CURSOR).optional(),
 })
 
 export const gamesInput = z.object({ sportsDay: SPORTS_DAY.optional() })
@@ -97,18 +104,21 @@ export async function readTimeline(
       and(
         eq(t.sportsDay, sportsDay),
         covered,
-        data.before ? lt(t.occurredAt, data.before) : undefined,
+        afterCursor(ITEM_ORDER, data.before),
       ),
     )
-    .orderBy(desc(t.occurredAt), desc(t.sequence))
+    .orderBy(...newestFirst(ITEM_ORDER))
     .limit(PAGE_SIZE + 1)
 
   const page = rows.slice(0, PAGE_SIZE)
+  const last = page.at(-1)?.item
   const result: TimelinePage = {
     ...read,
     items: withItemStakes(page.map(toItem), stakes),
     nextBefore:
-      rows.length > PAGE_SIZE ? (page.at(-1)?.item.occurredAt ?? null) : null,
+      last && rows.length > PAGE_SIZE
+        ? cursorAfter(last.occurredAt, last.sequence, last.id)
+        : null,
   }
   return withReactions ? withItemsReactions(db, viewer.id, result) : result
 }

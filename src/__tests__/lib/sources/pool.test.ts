@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   BROWSER_USER_AGENT,
+  FETCH_TIMEOUT_MS,
   LIVE_POLL,
   fetchWithRetry,
   getJson,
   mapPool,
+  withDeadline,
 } from '@/lib/sources/pool'
 
 describe('mapPool', () => {
@@ -143,5 +145,148 @@ describe('timeouts and live polls', () => {
       'NHL 429 for https://x',
     )
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+/**
+ * A timer left running keeps a Durable Object active, and billed, until it
+ * fires (docs/adr/0001, "Duration"), so none may outlive its call.
+ */
+describe('timers end with the call', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  /** A body that sends `first`, then waits for `finish` or the abort. */
+  function slowBody(first: string, signal?: AbortSignal | null) {
+    let finish = (_rest: string) => {}
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const bytes = (text: string) => new TextEncoder().encode(text)
+        controller.enqueue(bytes(first))
+        finish = (rest) => {
+          controller.enqueue(bytes(rest))
+          controller.close()
+        }
+        signal?.addEventListener('abort', () => controller.error(signal.reason))
+      },
+    })
+    return { body, finish: (rest: string) => finish(rest) }
+  }
+
+  it('leaves none after a success, an error status or a failed call', async () => {
+    const answers: Array<() => Promise<Response>> = [
+      () => Promise.resolve(new Response('{"ok":true}')),
+      () => Promise.resolve(new Response('', { status: 404 })),
+      () => Promise.reject(new TypeError('network down')),
+    ]
+    vi.stubGlobal('fetch', () => answers.shift()!())
+    const read = getJson('NHL')
+    await expect(read('https://x')).resolves.toEqual({ ok: true })
+    expect(vi.getTimerCount()).toBe(0)
+    await expect(read('https://x')).rejects.toThrow('NHL 404')
+    expect(vi.getTimerCount()).toBe(0)
+    await expect(read('https://x')).rejects.toThrow('network down')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('leaves none behind from an attempt it retries', async () => {
+    const statuses = [503, 429, 200]
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(new Response('{}', { status: statuses.shift() })),
+    )
+    const pending: Array<number> = []
+    await fetchWithRetry('https://x', undefined, () => {
+      pending.push(vi.getTimerCount())
+      return Promise.resolve()
+    })
+    expect(pending).toEqual([0, 0])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps the deadline until the body has arrived, then ends it', async () => {
+    const { body, finish } = slowBody('{"a":')
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(body)))
+    const reading = getJson('NHL')('https://x')
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS - 1)
+    expect(vi.getTimerCount()).toBe(1)
+    finish('1}')
+    await expect(reading).resolves.toEqual({ a: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('abandons a body that stalls, naming the source', async () => {
+    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) =>
+      Promise.resolve(new Response(slowBody('{"a":', init?.signal).body)),
+    )
+    const reading = expect(getJson('NHL')('https://x')).rejects.toThrow(
+      `NHL timed out after ${FETCH_TIMEOUT_MS}ms for https://x`,
+    )
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS)
+    await reading
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('still reports an error status whose body stalls', async () => {
+    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        new Response(slowBody('oops', init?.signal).body, { status: 403 }),
+      ),
+    )
+    const reading = fetchWithRetry('https://x')
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS)
+    const res = await reading
+    expect(res.status).toBe(403)
+    expect(await res.text()).toBe('')
+  })
+
+  it("aborts on the caller's own signal too", async () => {
+    vi.stubGlobal(
+      'fetch',
+      (_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          )
+        }),
+    )
+    const caller = new AbortController()
+    const reading = expect(
+      fetchWithRetry('https://x', { signal: caller.signal }),
+    ).rejects.toThrow('left the page')
+    caller.abort(new Error('left the page'))
+    await reading
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('passes the status, headers and body on', async () => {
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        new Response('a body', {
+          status: 418,
+          headers: { 'x-requests-remaining': '7' },
+        }),
+      ),
+    )
+    const res = await fetchWithRetry('https://x')
+    expect(res.status).toBe(418)
+    expect(res.headers.get('x-requests-remaining')).toBe('7')
+    expect(await res.text()).toBe('a body')
+  })
+
+  it('withDeadline aborts late work with a TimeoutError', async () => {
+    const late = expect(
+      withDeadline(
+        50,
+        (signal) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason))
+          }),
+      ),
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
+    await vi.advanceTimersByTimeAsync(50)
+    await late
   })
 })
