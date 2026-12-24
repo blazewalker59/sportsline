@@ -14,6 +14,8 @@ export default [
       'public/**/*.js',
       '.claude/**',
       'worker-configuration.d.ts',
+      // The Blood backend: its own toolchain and CI (.github/workflows/backend.yml).
+      'backend/**',
     ],
   },
 
