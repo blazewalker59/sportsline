@@ -7,29 +7,45 @@ The iPhone app is the Mac app's Rust code with a phone front end, drawn by Rune.
 ## One codebase, two front ends
 
 ```
-native/                    the `sportsline` library, and the Mac app's binary
-  src/api live timeline backend media auth demo cashout prefs net      shared, unchanged
-  src/app                  shared: `State`, what the Viewer can do, the reducer
-  src/ui                   shared parts (theme, signal, images, charts, field, format, box score…)
-                           and the Mac's screens
-  src/keys update notify   the Mac's
-native/ios/                a new crate, `sportsline-ios`: the phone's shell and screens
-  src/lib.rs               the app: `Phone` state around the shared `State`, tabs, navigation
-  src/screens/             timeline, game, play, player, team, predictions, fantasy, settings
-  src/signin.rs            the system sign-in sheet (the only iOS-specific calls)
-  scripts/                 bundle for the simulator, run, screenshot
+native/src/                the `sportsline` library
+  api live timeline backend media auth demo cashout prefs net   shared
+  app                      shared: `State`, what the Viewer can do, the reducer
+  ui                       shared parts (theme, signal, images, charts, field, box score) and the Mac's screens
+  keys update notify       the Mac's (the Alert rules in `notify` are shared)
+  phone/                   new: the iPhone's shell, navigation and screens
+  phone/signin.rs          the system sign-in sheet (the iOS-only calls)
+  main.rs                  the Mac app's binary, unchanged
+  bin/sportsline-phone.rs  new: the iPhone app's binary (needs the `phone` feature)
+native/ios/                new: Info.plist, icon, bundle, run and screenshot scripts
 ```
 
-- **One library, not a set of crates.** `State` ties api, live, timeline, predictions and fantasy together
-  already, and both apps want all of it. Splitting it into crates would move about 38,000 lines while the
-  Mac app ships from them, for no gain. `native/ios` depends on the library by path.
+- **One package, no crate split.** `State` ties api, live, timeline, predictions and fantasy together, and both
+  apps want all of it. Rune's handlers are typed on that one `State`, and the phone reuses view parts that are
+  private to the library. Separate crates would move about 38,000 lines and open those parts up, for no gain.
+- **The `phone` feature** keeps the phone's code out of the Mac app. With it on, the phone's binary also runs
+  headless on the Mac, so most screens can be drawn and tested without a simulator.
 - **The Mac app doesn't change shape.** Its binary, bundle script and release workflow stay as they are.
-  Shared code gets small, behaviour-neutral edits: a part made public, or a Mac-only call put
-  behind `cfg(target_os = "macos")` (updates, the menu bar, `scutil`, local notifications).
+  The phone never calls what can't work on iOS: updates (`codesign`, `ditto`, `ps`), the menu bar, `scutil`.
 - **A part is shared when both want it the same.** A phone screen that needs another layout is written in
-  `native/ios` from the shared parts; the Mac's version isn't given switches for it.
-- **Checks:** the Mac's `cargo fmt`, `clippy` and tests run on every commit here. The phone's screens get
-  headless tests at 375 and 390 points, in light and dark, and simulator screenshots.
+  `phone/` from the shared parts; the Mac's version isn't given switches for it.
+- **Checked:** the library compiles for `aarch64-apple-ios-sim` with no edits (2026-12-24, Rune `804d4a0`).
+  It hasn't run there yet.
+- **Checks on each commit:** the Mac's `cargo fmt`, `clippy` and tests; the phone's headless tests at 375 and
+  390 points, in light and dark. Simulator screenshots at each milestone.
+
+## Rune's revision
+
+The phone starts on the Mac app's pin, `804d4a0`. From its source, that has the soft keyboard, clipboard, haptics,
+momentum, safe areas, text size and the edge swipe. Three things exist only in Rune's dev branch:
+
+| Missing at the pin | Until the pin moves |
+|---|---|
+| Local notifications, APNs registration | Alerts can be read and set, but the phone delivers none |
+| Status bar style | The app follows the phone's light or dark; no appearance setting of its own |
+| Context menus, photo picker | Not needed so far (Reactions use a sheet) |
+
+Moving the pin also moves the Mac app, so it waits for the Mac app to be checked against dev
+(`~/hopper/research/blood-ios/RUNE-IOS.md`).
 
 ## Shell
 
@@ -48,20 +64,37 @@ native/ios/                a new crate, `sportsline-ios`: the phone's shell and 
 - **Coming back** after time in the background asks `/timeline/changes` for the gap and reconnects `/live`; it
   doesn't start over. That also keeps the app well inside its token's rate limit.
 
-## Sign-in: no API change needed to start
+## Sign-in
 
-The server sends the token only to `http://127.0.0.1:<port>/callback` (`src/lib/native/connect.ts`). That can work
-on iOS as it is. `ASWebAuthenticationSession` shows Google's page in a system sheet while our app stays in front,
-so the app's own listener keeps running, receives the token and closes the sheet. The token goes in the iPhone's
-Keychain. To be proven in the simulator against the sandbox, then once on a real iPhone.
+The Mac app waits on a `127.0.0.1` listener while Safari is in front. On an iPhone that would fail: iOS suspends
+an app soon after it leaves the screen, and can take its listener away.
 
-It is weaker if the Viewer leaves the app mid-way (for a password manager or a two-factor code), because iOS
-suspends the listener. **Smallest API change, when the backend is free** (proposal only):
+**On the iPhone, Google's page opens in the system's sign-in sheet** (`ASWebAuthenticationSession`), over our app.
+The Viewer never leaves Sportsline, sees the real address, and has their saved passwords. The sheet can return in two ways:
 
-1. `validRedirect` also accepts exactly `sportsline://callback`.
-2. For that redirect only, the app sends a PKCE `code_challenge`, and gets back a one-use code to exchange at
-   `POST /native/connect/token`. Another app can claim the same scheme, so the token itself must never travel in it.
-3. Wording: `Sportsline for Mac`, "Mac apps" and the "Mac" default name become device-neutral.
+| | A. Loopback, no API change | B. App address and a code, small API change |
+|---|---|---|
+| How it returns | `http://127.0.0.1:<port>/callback`, as on the Mac; our app is in front, so its listener runs | `sportsline://callback`, which iOS hands to the sheet |
+| Viewer switches to a passcode app | iOS may suspend us. On return the app must reopen the same port before the page redirects: a race it can lose, and then they start again | Works: nothing is listening |
+| iOS closes the app meanwhile | Starts again | Starts again |
+| What the redirect carries | The token itself | A one-use code, useless without a secret the app holds |
+
+**Plan: build on A now, ship on B.** A lets the app be built against today's API. B should be in before anyone
+relies on the app, because two-factor sign-in is exactly the case A can lose. The app keeps one `signin.rs`, and only
+the return step differs. Neither has been run yet. The token is kept in the iPhone's Keychain either way.
+
+**The API change for B** (proposal only; the backend is mid-cutover, so where it lands is the owner's call):
+
+1. `GET /native/connect` also accepts exactly `redirect=sportsline://callback`, and only with a
+   `code_challenge` (PKCE, S256). Loopback stays as it is for the Mac.
+2. For that redirect, `/native/connect/complete` returns `?code=…&state=…` in place of the token. The code is the
+   pending request signed as its cookie already is, plus the Viewer and the challenge, good for 60 seconds.
+3. New `POST /native/connect/token` takes `code` and `code_verifier`, checks both, and mints the device token. The
+   request's id is the token's primary key, as now, so a code works once. No new table or migration.
+4. Wording: "Mac app" and the default name "Mac" become device-neutral.
+
+A custom scheme needs no Apple account. Another app could claim the same scheme, which is why the token must
+never travel in it.
 
 ## Push notifications: what the API would need (not being built)
 
@@ -69,6 +102,7 @@ suspends the listener. **Smallest API change, when the backend is free** (propos
   when that is revoked.
 - An APNs sender beside today's web push, using the same Alert rules and levels; APNs signing keys as Worker secrets.
 - Payloads carrying the Game and Play ids, so a tap opens them, and a collapse id per Game.
+- In the app: Rune's dev branch, for APNs registration (above).
 - From the owner: a paid Apple Developer account, an App ID with push enabled, and an APNs key.
 
 ## Order
