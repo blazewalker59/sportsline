@@ -137,20 +137,6 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
     found(await readLeagueHistory(ctx, leagueIdInput.parse(id))),
   ),
 
-  // ─── Read the Viewer's accounts now, as the web's Sync now ─────────────
-  {
-    method: 'POST',
-    pattern: /^\/predictions\/sync$/,
-    scope: 'account',
-    handle: ({ ctx }) => syncPredictionsAs(ctx),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/fantasy\/sync$/,
-    scope: 'account',
-    handle: ({ ctx }) => syncFantasyAs(ctx),
-  },
-
   // ─── Who Has? (across the Viewer's leagues) ─────────────────────────────
   get(/^\/who-has$/, ({ ctx }) => readWhoHas(ctx)),
   {
@@ -166,5 +152,19 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
       if (!answer) throw new UserError('No such Who Has? encounter', 404)
       return answer
     },
+  },
+
+  // ─── Read the Viewer's accounts now, as the web's Sync now ─────────────
+  {
+    method: 'POST',
+    pattern: /^\/predictions\/sync$/,
+    scope: 'account',
+    handle: ({ ctx }) => syncPredictionsAs(ctx),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/fantasy\/sync$/,
+    scope: 'account',
+    handle: ({ ctx }) => syncFantasyAs(ctx),
   },
 ]
