@@ -7,8 +7,8 @@ use std::cell::Cell;
 use rune::tok::TextStyle;
 use rune::{El, Live, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
-use super::{Frame, TOUCH, header, icons};
-use crate::api::{GameStake, GameSummary, ItemKind, Side, TeamRef, TimelineItem};
+use super::{Frame, TOUCH, header, icons, play_text};
+use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
 use crate::app::timeline::item_key;
 use crate::timeline::{self as tl, game_stakes, is_live};
@@ -109,7 +109,30 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     if let Some(n) = shared::narrowed_strip(s, k) {
         page = page.child(n);
     }
+    if s.selected.is_none() && s.view.narrow.is_none() && s.has_stakes() {
+        page = page.child(feed_filter(s, k));
+    }
     feed(s, f, page)
+}
+
+/// Over the feed: every Play, or only those that move the Viewer's Stakes (LiveBoard's `FeedFilter`).
+fn feed_filter(s: &State, k: Sig) -> El {
+    let mut tray = row().key("feed-filter").role("group").label("Which Plays").padding(3.0).gap(2.0).radius(12.0);
+    for (mine, name) in [(false, "Everything"), (true, "Affects me")] {
+        let on = s.view.mine == mine;
+        let key = segment(row(), on, k)
+            .h(34.0)
+            .px(12.0)
+            .radius(9.0)
+            .key(if mine { "filter-mine" } else { "filter-all" })
+            .role("button")
+            .label(name)
+            .checked(on)
+            .focusable(true)
+            .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted }));
+        tray = tray.child(key.on_press(move |s: &mut State| s.view.mine = mine));
+    }
+    row().w_full().child(well(tray, k))
 }
 
 // ---------------------------------------------------------------- The hero
@@ -524,7 +547,7 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
                 plays = plays.child(read_divider(k));
             }
         }
-        plays = plays.child(cluster(&c, today, f));
+        plays = plays.child(cluster(s, &c, today, f));
     }
     page = page.child(plays);
     if s.selected.is_none() { page.child(row().w_full().center().child(shared::older(s, k))) } else { page }
@@ -544,8 +567,108 @@ fn read_divider(k: Sig) -> El {
         .child(line())
 }
 
+/// A cluster's Plays, with each run of two or more Routine ones together (chat.ts `foldRoutine`).
+fn folds<'a>(items: &[&'a TimelineItem]) -> Vec<Vec<&'a TimelineItem>> {
+    let quiet = |it: &TimelineItem| it.kind == ItemKind::Play && it.significance == Some(Significance::Routine);
+    let mut out: Vec<Vec<&TimelineItem>> = vec![];
+    for it in items {
+        match out.last_mut() {
+            Some(run) if quiet(it) && quiet(run[0]) => run.push(it),
+            _ => out.push(vec![it]),
+        }
+    }
+    out
+}
+
+fn acting(it: &TimelineItem) -> &TeamRef {
+    if it.side == Some(Side::Home) { &it.home_team } else { &it.away_team }
+}
+
+/// CSS's `color-mix(in srgb, over amount, base)`. Rune's `Color::mix` is in linear light, where a
+/// little of a bright Team's color takes over a dark bubble.
+fn srgb_mix(base: rune::Color, over: rune::Color, amount: f32) -> rune::Color {
+    let enc = |c: f32| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    let dec = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let ch = |a: f32, b: f32| dec(enc(a) + (enc(b) - enc(a)) * amount);
+    rune::Color { r: ch(base.r, over.r), g: ch(base.g, over.g), b: ch(base.b, over.b), a: 1.0 }
+}
+
+/// `.team-tint` over ChatParts.tsx's `tintStyle`: a bubble's fill and edge in its Team's color.
+fn tint(it: &TimelineItem, k: Sig) -> (rune::Color, rune::Color) {
+    let (bubble, edge) = if k.dark { (rgb(0x1d1d1d), rgb(0x2a2a2a)) } else { (rgb(0xf5f4ef), rgb(0xd6d5ce)) };
+    if acting(it).colors.is_none() {
+        return (bubble, edge);
+    }
+    let c = srgb_mix(bubble, team_color(acting(it)), if k.dark { 0.2 } else { 0.5 });
+    if k.dark { (srgb_mix(bubble, c, 0.5), srgb_mix(bubble, c, 0.7)) } else { (srgb_mix(bubble, c, 0.15), srgb_mix(edge, c, 0.36)) }
+}
+
+/// "+3 plays", and the first of them: a tap opens the run in place.
+fn fold(run: &[&TimelineItem], k: Sig) -> El {
+    let first = run[0];
+    let (fill, edge) = tint(first, k);
+    let id = first.id.clone();
+    let n = format!("+{} plays", run.len());
+    let line = play_text::clean(&first.description, first.league);
+    row()
+        .key(format!("fold-{}", first.id))
+        .role("button")
+        .label(format!("{n}. {line}"))
+        .focusable(true)
+        .max_w(300.0)
+        .min_w(0.0)
+        .h(TOUCH)
+        .px(16.0)
+        .gap(8.0)
+        .center_y()
+        .radius(12.0)
+        .fill(fill)
+        .border(1.0, edge)
+        .press_scale(0.98)
+        .child(text(n.to_uppercase()).font(LABEL_3XS_BOLD).color(k.fg))
+        .child(text(line).font(TEXT_SM).color(k.muted).truncate().shrink().min_w(0.0))
+        .on_press(move |s: &mut State| {
+            s.phone.unfolded.insert(id.clone());
+        })
+}
+
+/// One Play: a Scoring Play or Overturn as the Mac's card, anything else in the web's words and
+/// colors (ChatParts.tsx `PlayBubble`).
+fn bubble(it: &TimelineItem, k: Sig) -> El {
+    if it.significance == Some(Significance::Scoring) || it.kind == ItemKind::Overturn {
+        // The headline already says what the typed detail would.
+        let plain = TimelineItem { detail: None, description: play_text::clean(&it.description, it.league), ..it.clone() };
+        return shared::play_card(&plain, k, false);
+    }
+    let mut line = match &it.headline {
+        Some(h) if it.significance == Some(Significance::Notable) && !h.is_empty() => format!("{h}. "),
+        _ => String::new(),
+    };
+    let mut spans = vec![];
+    if !line.is_empty() {
+        spans.push(rune::Span { color: Some(k.notable), ..rune::Span::new(0, line.len()).weight(700.0) });
+    }
+    let (said, styles) = play_text::styled(it, line.len(), k);
+    line.push_str(&said);
+    spans.extend(styles);
+    let struck = it.status == ItemStatus::Overturned;
+    let end = line.len();
+    if it.revised_at.is_some() && !struck {
+        line.push_str(" · updated");
+        spans.push(rune::Span { color: Some(k.muted), ..rune::Span::new(end, line.len()).weight(600.0) });
+    }
+    let mut words = wrapping(line).font(BODY).color(k.fg).spans(spans);
+    if struck {
+        words = words.strike(0, end, None);
+    }
+    let (fill, edge) = tint(it, k);
+    let b =
+        el().max_w(300.0).min_w(0.0).px(14.0).py(10.0).radius(18.0).fill(fill).border(1.0, edge).shadow(1.0, 0.0, k.highlight).child(words);
+    if struck { b.opacity(0.6) } else { b }
+}
+
 /// One Team's Plays in a row: its avatar at the foot, one label line, then a bubble each.
-fn cluster(items: &[&TimelineItem], today: bool, f: Frame) -> El {
+fn cluster(s: &State, items: &[&TimelineItem], today: bool, f: Frame) -> El {
     let k = f.k;
     let lead = items[0];
     // Seen: the Read Marker moves up to it. Only today's Timeline moves it.
@@ -576,20 +699,27 @@ fn cluster(items: &[&TimelineItem], today: bool, f: Frame) -> El {
             .child(text(name).font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
             .child(text(format!(" · {} · {}", lead.segment_label, ago(&lead.occurred_at))).font(LABEL_3XS).color(k.muted)),
     );
-    for it in items {
-        let mut b = col()
-            .key(item_key(&it.id))
-            .role("listitem")
-            .label(shared::item_label(it))
-            .focusable(true)
-            .max_w(300.0)
-            .min_w(0.0)
-            .gap(4.0)
-            .child(shared::bubble(it, k));
-        if let Some(tags) = shared::stake_tags(it, k) {
-            b = b.child(tags);
+    for run in folds(items) {
+        let first = run[0];
+        if run.len() > 1 && !s.phone.unfolded.contains(&first.id) {
+            stack = stack.child(seen(fold(&run, k), first));
+            continue;
         }
-        stack = stack.child(seen(b, it));
+        for it in run {
+            let mut b = col()
+                .key(item_key(&it.id))
+                .role("listitem")
+                .label(shared::item_label(it))
+                .focusable(true)
+                .max_w(300.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(bubble(it, k));
+            if let Some(tags) = shared::stake_tags(it, k) {
+                b = b.child(tags);
+            }
+            stack = stack.child(seen(b, it));
+        }
     }
     row()
         .key(format!("cluster-{}", lead.id))

@@ -26,6 +26,7 @@ want CFBundleSupportedPlatforms.0 iPhoneOS
 want ITSAppUsesNonExemptEncryption false
 want CFBundleIconName AppIcon
 want CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName AppIcon
+want UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName RuneIosSceneDelegate
 want UISupportedInterfaceOrientations.0 UIInterfaceOrientationPortrait
 want UIDeviceFamily.0 1
 [ -n "$(plutil -extract UILaunchScreen xml1 -o - "$app/Info.plist" 2>/dev/null)" ] && ok UILaunchScreen || no "UILaunchScreen is missing"

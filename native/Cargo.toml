@@ -34,7 +34,7 @@ required-features = ["phone"]
 
 [features]
 # The iPhone front end (src/phone); never in the Mac app.
-phone = []
+phone = ["dep:regex-lite"]
 # Phone sign-in through the app's own listener, in a release build (ios/device.sh only).
 loopback = []
 # Developer switches in release builds (an opener command, another connect page, self-tests).
@@ -53,6 +53,8 @@ libc = "0.2"
 # Updates: Ed25519 and SHA-256 (already in the tree through rustls), the key and signature as base64.
 ring = "0.17"
 base64 = "0.22"
+# How the iPhone styles a Play's text: the web's patterns.
+regex-lite = { version = "0.1", optional = true }
 
 # The iPhone's sign-in sheet (already in the tree through Rune).
 [target.'cfg(target_os = "ios")'.dependencies]

@@ -608,7 +608,14 @@ impl State {
 }
 
 /// The app's clock: the Read Marker's save, the cash-out sheet, the demo's ticker.
-pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = poll_data(s, now, tx);
+    changed |= crate::keys::poll(s, now, tx);
+    changed | crate::update::poll(s, tx)
+}
+
+/// The poll without the Mac's menu bar and updater: what the iPhone runs too.
+pub(crate) fn poll_data(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let clock = std::time::Instant::now();
     // A later Sports Day on the clock than the Timeline's today: today's page is asked for.
     s.check_clock(chrono::Utc::now());
@@ -618,8 +625,6 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));
     }
-    changed |= crate::keys::poll(s, now, tx);
-    changed |= crate::update::poll(s, tx);
     changed | demo_tick(s, now, tx)
 }
 

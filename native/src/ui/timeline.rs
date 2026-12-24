@@ -807,6 +807,11 @@ fn struck(e: El, s: &str, on: bool) -> El {
 /// "updated"; an Overturned Play stays, struck through. The big line is the server's
 /// `headline` (no client mapping of `playType`); under the description, the typed detail.
 pub(crate) fn bubble(it: &TimelineItem, k: Sig) -> El {
+    play_card(it, k, true)
+}
+
+/// `bubble`, with a card's big line in capitals (the Mac) or as the server wrote it (the web).
+pub(crate) fn play_card(it: &TimelineItem, k: Sig, capitals: bool) -> El {
     let detail = it.detail.as_ref().and_then(|d| d.line());
     let is_struck = it.status == ItemStatus::Overturned;
     let overturn = it.kind == ItemKind::Overturn;
@@ -829,7 +834,8 @@ pub(crate) fn bubble(it: &TimelineItem, k: Sig) -> El {
         if revised {
             tag.push_str(" · UPDATED");
         }
-        let head = if overturn { it.headline.clone().unwrap_or_else(|| "Overturned".into()) } else { headline.clone() }.to_uppercase();
+        let head = if overturn { it.headline.clone().unwrap_or_else(|| "Overturned".into()) } else { headline.clone() };
+        let head = if capitals { head.to_uppercase() } else { head };
         let head_el = if head.is_empty() { el() } else { struck(text(head.clone()).font(HEADLINE).color(ink), &head, is_struck) };
         b.child(row().gap(8.0).center_y().child(led(!overturn && !is_struck)).child(text(tag).font(LABEL).color(if overturn {
             k.muted

@@ -6,6 +6,7 @@
 #[cfg(target_os = "ios")]
 mod auth_sheet;
 mod icons;
+mod play_text;
 mod sign_in;
 mod timeline;
 
@@ -39,6 +40,8 @@ pub struct Phone {
     pub board_gone: bool,
     /// A pull asked for the Timeline again (its light shows until the page lands).
     pub refreshing: bool,
+    /// Folded runs of quiet Plays the Viewer opened, by their first Play.
+    pub unfolded: std::collections::HashSet<String>,
 }
 
 /// What every phone screen needs about this frame. Lengths are in the view's points: the
@@ -337,7 +340,7 @@ fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
 }
 
 fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
-    let mut changed = app::poll(s, now, tx);
+    let mut changed = app::poll_data(s, now, tx);
     if s.phone.refreshing && !s.page_loading {
         s.phone.refreshing = false;
         changed = true;
