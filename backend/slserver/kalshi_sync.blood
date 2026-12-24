@@ -1,0 +1,610 @@
+/// A Viewer's Kalshi positions, synced into Predictions: a port of
+/// `kalshi/vault.ts` (unseal), `account.ts`, `markets.ts`
+/// (rememberMarkets), `matching.ts` (gameFor, subjectFor), `save.ts` and
+/// `sync.ts` (syncAccount). Time is passed in (`now_ms`); Kalshi is read
+/// through `slsources.Feed`, so a replay drives it.
+namespace slserver
+
+/// Anything that stops one step: Kalshi's answer (`status` > 0), a network
+/// failure (0), or anything else (-1), with the message production's error has.
+@derive(Eq, Show)
+pub struct KalshiStepError {
+    pub status: i64,
+    pub message: str,
+}
+
+priv fn of_kalshi(e: slsources.KalshiError) -> KalshiStepError { KalshiStepError { status: e.status.to_i64(), message: e.message.clone() } }
+priv fn of_db(e: sql.Error) -> KalshiStepError { KalshiStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}" } }
+
+/// `String(error)`: a network failure is a TypeError, the rest are Errors.
+priv fn error_string(e: KalshiStepError) -> str {
+    if e.status == 0 { "TypeError: ${e.message}" } else { "Error: ${e.message}" }
+}
+
+// ---- The vault (`kalshi/vault.ts`) ----
+
+priv const VAULT_VERSION: str = "v1:"
+
+priv fn b64(s: str) -> Vec<u8> fails { KalshiStepError } {
+    std.enc.base64_decode_vec(s, std.enc.Base64.Standard) catch { _ => fail KalshiStepError { status: -1, message: "The string to be decoded is not correctly encoded." } }
+}
+
+priv fn vault_key(secret: str) -> Vec<u8> fails { KalshiStepError } {
+    if secret == "" { fail KalshiStepError { status: -1, message: "KALSHI_ENCRYPTION_KEY is not set" } }
+    let raw = b64(secret)?
+    if raw.len() != 32 { fail KalshiStepError { status: -1, message: "KALSHI_ENCRYPTION_KEY must be 32 bytes, base64" } }
+    raw
+}
+
+/// A sealed secret, opened: bound to its purpose and Viewer unless sealed
+/// before keys were (a legacy seal, without the `v1:` mark).
+pub fn unseal(secret: str, ciphertext: str, iv: str, purpose: str, viewer_id: str) -> str fails { KalshiStepError } {
+    let key = vault_key(secret)?
+    let legacy: bool = !ciphertext.starts_with(VAULT_VERSION)
+    let sealed = b64(if legacy { ciphertext.clone() } else { ciphertext[VAULT_VERSION.len()..].clone() })?
+    let nonce = b64(iv)?
+    let aad: str = if legacy { "" } else { "$purpose:$viewer_id" }
+    let out = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_open(key.view_of(), nonce.view_of(), aad, sealed.view_of(), mut out) catch {
+        _ => fail KalshiStepError { status: -1, message: "The operation failed for an operation-specific reason" },
+    }
+    out.to_str() ?? ""
+}
+
+/// Seal a secret for one Viewer and purpose (a fresh IV each time).
+pub fn seal(secret: str, plaintext: str, purpose: str, viewer_id: str) -> (str, str) needs { std.sys.Random } fails { KalshiStepError } {
+    let key = vault_key(secret)?
+    let iv: Vec<u8> = std.sys.Random.bytes(12) catch { _ => fail KalshiStepError { status: -1, message: "no randomness to seal with" } }
+    let aad: str = "$purpose:$viewer_id"
+    let out = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_seal(key.view_of(), iv.view_of(), aad, plaintext, mut out) catch {
+        _ => fail KalshiStepError { status: -1, message: "The operation failed for an operation-specific reason" },
+    }
+    ("$VAULT_VERSION${std.enc.base64_str(out.view_of(), std.enc.Base64.Standard)}", std.enc.base64_str(iv.view_of(), std.enc.Base64.Standard))
+}
+
+// ---- The account (`kalshi/account.ts`) ----
+
+@derive(sql.Row)
+priv struct AccountKeyRow { key_id: str, key_ciphertext: str, key_iv: str }
+
+/// The Viewer's read key, ready to sign; `None` without a connection.
+/// Re-seals a legacy key bound to the Viewer as it goes.
+pub fn load_kalshi_account(viewer_id: str, secret: str) -> Option<slsources.KalshiAccount> needs { sql.Db, std.sys.Random } fails { KalshiStepError } {
+    let row = sql"SELECT key_id, key_ciphertext, key_iv FROM kalshi_accounts WHERE viewer_id = $viewer_id".query_opt<AccountKeyRow>() catch { e => fail of_db(e) }
+    let .Some(r) = row else { return .None }
+    let pem = unseal(secret, r.key_ciphertext, r.key_iv, "kalshi-read", viewer_id)?
+    if !r.key_ciphertext.starts_with(VAULT_VERSION) {
+        let (c, iv) = seal(secret, pem, "kalshi-read", viewer_id)?
+        sql"UPDATE kalshi_accounts SET key_ciphertext = $c, key_iv = $iv WHERE viewer_id = $viewer_id AND key_ciphertext = ${r.key_ciphertext}".exec() catch { e => fail of_db(e) }
+    }
+    let a = slsources.KalshiAccount.import(r.key_id, pem) catch { e => fail of_kalshi(e) }
+    .Some(a)
+}
+
+// ---- Markets (`kalshi/markets.ts`) ----
+
+/// JavaScript's truthiness of an optional string: present and not empty.
+priv fn truthy(s: Option<str>) -> bool { match s { .Some(x) => x != "", .None => false } }
+
+/// Markets' latest prices, remembered for reads.
+pub fn remember_markets(list: Vec<sl.kalshi.KalshiMarket>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let now: str = sl.time.iso_ms(now_ms)
+    for m in list {
+        let title: str = m.title.clone() ?? m.ticker.clone()
+        let yes_bid: Option<f64> = if truthy(m.yes_bid_dollars) { .Some(sl.kalshi.dollars(m.yes_bid_dollars)) } else { .None }
+        let yes_ask: Option<f64> = if truthy(m.yes_ask_dollars) { .Some(sl.kalshi.dollars(m.yes_ask_dollars)) } else { .None }
+        let last: Option<f64> = if truthy(m.last_price_dollars) { .Some(sl.kalshi.dollars(m.last_price_dollars)) } else { .None }
+        sql"INSERT INTO kalshi_markets (ticker, event_ticker, title, yes_bid, yes_ask, last_price, floor_strike, status, result, updated_at) VALUES (${m.ticker}, ${m.event_ticker}, $title, $yes_bid, $yes_ask, $last, ${m.floor_strike}, ${m.status}, ${m.result}, $now) ON CONFLICT (ticker) DO UPDATE SET title = excluded.title, yes_bid = excluded.yes_bid, yes_ask = excluded.yes_ask, last_price = excluded.last_price, floor_strike = excluded.floor_strike, status = excluded.status, result = excluded.result, updated_at = excluded.updated_at".exec()?
+    }
+}
+
+// ---- Matching (`kalshi/matching.ts`) ----
+
+priv const RECHECK_MS: i64 = 1_800_000
+priv const LOOKAHEAD_DAYS: i64 = 10
+
+@derive(sql.Row)
+priv struct TargetRow { id: str, type: str, name: str, league: Option<str> }
+
+/// A Kalshi team's or player's name, cached.
+priv fn target_name(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, id: str) -> Option<TargetRow> needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { KalshiStepError } {
+    let cached = sql"SELECT id, type, name, league FROM kalshi_targets WHERE id = $id".query_opt<TargetRow>() catch { e => fail of_db(e) }
+    if cached is .Some(c) { return .Some(c) }
+    let t = slsources.kalshi_target(a, mut p, id) catch { e => fail of_kalshi(e) }
+    let .Some(t) = t else { return .None }
+    let kind: str = t.kind.clone() ?? "unknown"
+    let name: str = if kind.ends_with("_player") {
+        let parts: Vec<str> = []
+        if t.details is .Some(d) {
+            if truthy(d.first_name) { parts.push(d.first_name.clone() ?? "") }
+            if truthy(d.last_name) { parts.push(d.last_name.clone() ?? "") }
+        }
+        let joined: str = std.text.join(parts, " ")
+        if joined != "" { joined } else { t.name.clone() ?? "" }
+    } else {
+        sl.kalshi.kalshi_team_key(t.name, match t.details { .Some(d) => d.team_name.clone(), .None => .None })
+    }
+    let league: Option<str> = match t.details { .Some(d) => d.league.clone(), .None => .None }
+    let row = TargetRow { id: id.clone(), type: kind, name, league }
+    sql"INSERT INTO kalshi_targets (id, type, name, league) VALUES (${row.id}, ${row.type}, ${row.name}, ${row.league}) ON CONFLICT DO NOTHING".exec() catch { e => fail of_db(e) }
+    .Some(row)
+}
+
+@derive(sql.Row)
+priv struct EventRow {
+    event_ticker: str, milestone_id: Option<str>, league: Option<str>, starts_at: Option<str>,
+    home_name: Option<str>, away_name: Option<str>, game_id: Option<str>, checked_at: str, series_ticker: Option<str>,
+}
+
+@derive(sql.Row)
+priv struct CandidateRow { id: str, starts_at: str, home_name: str, away_name: str }
+
+priv fn find_stored_game(league: str, day: str, home_key: str, away_key: str, starts_at: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let days: Vec<str> = [sl.sportsday.shift(day, -1), day.clone(), sl.sportsday.shift(day, 1)]
+    // As the index on (league, sports_day) walks them.
+    let rows = sql"SELECT g.id AS id, g.starts_at AS starts_at, home.name AS home_name, away.name AS away_name FROM games g INNER JOIN teams home ON home.id = g.home_team_id INNER JOIN teams away ON away.id = g.away_team_id WHERE g.league = $league AND g.sports_day IN ${sql.list(days)} ORDER BY g.sports_day, g.rowid".query_as<CandidateRow>()?
+    let candidates: Vec<sl.kalshi.GameCandidate> = []
+    for r in rows { candidates.push(sl.kalshi.GameCandidate { id: r.id.clone(), starts_at: r.starts_at.clone(), home_name: r.home_name.clone(), away_name: r.away_name.clone() }) }
+    sl.kalshi.find_game(candidates, sl.kalshi.KalshiGameKeys { home_key: home_key.clone(), away_key: away_key.clone(), starts_at: .Some(starts_at.clone()) })
+}
+
+/// The Game behind a Kalshi event (and its League), from its milestone;
+/// a Game not stored yet has its day synced first.
+pub fn game_for(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, event_ticker: str, now_ms: i64) -> (Option<str>, Option<str>) needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { KalshiStepError } {
+    let found = sql"SELECT event_ticker, milestone_id, league, starts_at, home_name, away_name, game_id, checked_at, series_ticker FROM kalshi_events WHERE event_ticker = $event_ticker".query_opt<EventRow>() catch { e => fail of_db(e) }
+    if found is .Some(c) {
+        if truthy(c.game_id) { return (c.game_id.clone(), c.league.clone()) }
+        if now_ms - (sl.time.parse_opt(c.checked_at) ?? 0) < RECHECK_MS { return (.None, c.league.clone()) }
+    }
+    let now: str = sl.time.iso_ms(now_ms)
+    let cached: EventRow = match found {
+        .Some(c) if truthy(c.league) => c.clone(),
+        _ => {
+            let ms = slsources.kalshi_milestone_for(a, mut p, event_ticker) catch { e => fail of_kalshi(e) }
+            let details: Option<sl.kalshi.KalshiMilestoneDetails> = match ms { .Some(m) => m.details.clone(), .None => .None }
+            let home_id: Option<str> = match details { .Some(d) => d.home_team_id.clone(), .None => .None }
+            let away_id: Option<str> = match details { .Some(d) => d.away_team_id.clone(), .None => .None }
+            let home: Option<TargetRow> = match home_id { .Some(h) if h != "" => target_name(a, mut p, h)?, _ => .None }
+            let away: Option<TargetRow> = match away_id { .Some(w) if w != "" => target_name(a, mut p, w)?, _ => .None }
+            EventRow {
+                event_ticker: event_ticker.clone(),
+                milestone_id: match ms { .Some(m) => .Some(m.id.clone()), .None => .None },
+                league: match sl.kalshi.league_of(match details { .Some(d) => d.league.clone(), .None => .None }) { .Some(l) => .Some(l.code()), .None => .None },
+                starts_at: match ms { .Some(m) => m.start_date.clone(), .None => .None },
+                home_name: match home { .Some(h) => .Some(h.name.clone()), .None => .None },
+                away_name: match away { .Some(w) => .Some(w.name.clone()), .None => .None },
+                game_id: .None,
+                checked_at: now.clone(),
+                series_ticker: match found { .Some(c) => c.series_ticker.clone(), .None => .None },
+            }
+        },
+    }
+    let game_id: Option<str> = .None
+    if truthy(cached.league) && truthy(cached.starts_at) && truthy(cached.home_name) && truthy(cached.away_name) {
+        let league: str = cached.league.clone() ?? ""
+        let starts_at: str = cached.starts_at.clone() ?? ""
+        let home_key: str = cached.home_name.clone() ?? ""
+        let away_key: str = cached.away_name.clone() ?? ""
+        let start_ms: Option<i64> = sl.time.parse_opt(starts_at)
+        let day: str = sl.sportsday.sports_day_of(start_ms ?? 0)
+        game_id = find_stored_game(league, day, home_key, away_key, starts_at) catch { e => fail of_db(e) }
+        let soon: bool = match start_ms { .Some(s) => s - now_ms < LOOKAHEAD_DAYS * 86_400_000, .None => false }
+        if game_id is .None && soon {
+            let l = sl.model.League.parse(league) ?? .Nhl
+            let keep: Option<Keep> = if l.is_college() { .Some(Keep.Teams { home_key: home_key.clone(), away_key: away_key.clone() }) } else { .None }
+            sync_league(l, day, now_ms, keep, false) catch {
+                SyncError { message } => report_error("kalshi", message, [("step", std.json.encode("schedule")), ("league", std.json.encode(league)), ("sportsDay", std.json.encode(day))], now_ms),
+            }
+            game_id = find_stored_game(league, day, home_key, away_key, starts_at) catch { e => fail of_db(e) }
+        }
+    }
+    sql"INSERT INTO kalshi_events (event_ticker, milestone_id, league, starts_at, home_name, away_name, game_id, checked_at, series_ticker) VALUES (${cached.event_ticker}, ${cached.milestone_id}, ${cached.league}, ${cached.starts_at}, ${cached.home_name}, ${cached.away_name}, $game_id, $now, ${cached.series_ticker}) ON CONFLICT (event_ticker) DO UPDATE SET game_id = excluded.game_id, checked_at = excluded.checked_at, milestone_id = excluded.milestone_id, league = excluded.league, starts_at = excluded.starts_at, home_name = excluded.home_name, away_name = excluded.away_name".exec() catch { e => fail of_db(e) }
+    (game_id, cached.league.clone())
+}
+
+@derive(sql.Row)
+priv struct GameTeamsRow { home: str, away: str }
+
+@derive(sql.Row)
+priv struct GameTeamRow { id: str, name: str, abbreviation: str }
+
+@derive(sql.Row)
+priv struct PlayerCandidateRow { id: str, name: str, team_id: Option<str> }
+
+/// The Team or Player a market is on (its custom strike's targets).
+pub fn subject_for(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, m: Option<sl.kalshi.KalshiMarket>, league: Option<str>, game_id: Option<str>) -> (Option<str>, Option<str>) needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { KalshiStepError } {
+    let player_target: Option<str> = .None
+    let team_target: Option<str> = .None
+    if m is .Some(mk) && mk.custom_strike is .Some(strike) {
+        for (k, v) in strike.entries() {
+            if player_target is .None && k.ends_with("_player") { player_target = .Some(v.clone()) }
+            if team_target is .None && k.ends_with("_team") { team_target = .Some(v.clone()) }
+        }
+    }
+    let game: Option<GameTeamsRow> = match game_id {
+        .Some(g) if g != "" && (truthy(team_target) || truthy(player_target)) =>
+            sql"SELECT home_team_id AS home, away_team_id AS away FROM games WHERE id = $g".query_opt<GameTeamsRow>() catch { e => fail of_db(e) },
+        _ => .None,
+    }
+    let game_teams: Vec<GameTeamRow> = match game {
+        .Some(g) => sql"SELECT id, name, abbreviation FROM teams WHERE id IN ${sql.list([g.home.clone(), g.away.clone()])} ORDER BY id".query_as<GameTeamRow>() catch { e => fail of_db(e) },
+        .None => [],
+    }
+    let team_id: Option<str> = .None
+    if truthy(team_target) && game is .Some(_) {
+        if target_name(a, mut p, team_target.clone() ?? "")? is .Some(t) {
+            for x in game_teams { if team_id is .None && sl.kalshi.team_matches(t.name, x.name) { team_id = .Some(x.id.clone()) } }
+        }
+    }
+    let player_id: Option<str> = .None
+    if truthy(player_target) && truthy(league) {
+        if target_name(a, mut p, player_target.clone() ?? "")? is .Some(t) {
+            let words: Vec<str> = sl.model.js_split_ws(sl.model.js_trim(t.name))
+            let last: str = if words.len() > 0 { words[words.len() - 1].clone() } else { "" }
+            let plain: str = sl.time.strip_marks(last)
+            let lg: str = league.clone() ?? ""
+            let like_last: str = "% $last%"
+            let like_plain: str = "% $plain%"
+            let rows = sql"SELECT id, name, team_id FROM players WHERE league = $lg AND ((name = $last OR name LIKE $like_last) OR (name = $plain OR name LIKE $like_plain)) ORDER BY rowid".query_as<PlayerCandidateRow>() catch { e => fail of_db(e) }
+            let candidates: Vec<sl.kalshi.PlayerCandidate> = []
+            for r in rows { candidates.push(sl.kalshi.PlayerCandidate { id: r.id.clone(), name: r.name.clone(), team_id: r.team_id.clone() }) }
+            let abbrs: Vec<sl.kalshi.TeamAbbr> = []
+            let ids: Vec<str> = []
+            for x in game_teams { abbrs.push(sl.kalshi.TeamAbbr { id: x.id.clone(), abbreviation: x.abbreviation.clone() }); ids.push(x.id.clone()) }
+            let team: Option<str> = match team_id {
+                .Some(t) => .Some(t.clone()),
+                .None => match m { .Some(mk) => sl.kalshi.team_of_code(sl.kalshi.ticker_team_code(mk.event_ticker, mk.ticker), mk.event_ticker, abbrs), .None => .None },
+            }
+            player_id = sl.kalshi.pick_player(candidates, t.name, sl.kalshi.LegTeams { team, game: ids })
+        }
+    }
+    (team_id, player_id)
+}
+
+// ---- Saving one Prediction (`kalshi/save.ts`) ----
+
+@derive(Eq, Show)
+pub struct PredictionFields {
+    pub side: str,
+    pub contracts: f64,
+    pub cost: f64,
+    pub status: str,
+    pub result: Option<str> = .None,
+    pub payout: Option<f64> = .None,
+    pub pnl: Option<f64> = .None,
+    pub settled_at: Option<str> = .None,
+    /// Match Legs to our Games and Players (skipped for old history).
+    pub matched: bool = true,
+}
+
+@derive(Eq, Show)
+priv struct LegRow { position: i64, market_ticker: str, event_ticker: str, side: str, title: str, game_id: Option<str>, team_id: Option<str>, player_id: Option<str> }
+
+pub fn prediction_id(viewer_id: str, ticker: str) -> str { "$viewer_id~$ticker" }
+
+priv fn market_title(m: Option<sl.kalshi.KalshiMarket>, fallback: str) -> str {
+    match m { .Some(x) => sl.kalshi.leg_title(x.title, x.yes_sub_title, fallback), .None => fallback.clone() }
+}
+
+/// One Prediction and its Legs, matched to our Games, Teams and Players.
+pub fn save_prediction(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, viewer_id: str, m: sl.kalshi.KalshiMarket, f: PredictionFields, now_ms: i64) needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { KalshiStepError } {
+    let id: str = prediction_id(viewer_id, m.ticker)
+    let combo_legs: Vec<sl.kalshi.KalshiLeg> = m.mve_selected_legs.clone() ?? []
+    let combo: bool = combo_legs.len() > 0
+    let legs: Vec<sl.kalshi.KalshiLeg> = if combo { combo_legs } else { [sl.kalshi.KalshiLeg { event_ticker: m.event_ticker.clone(), market_ticker: m.ticker.clone(), side: f.side.clone() }] }
+    let leg_markets: Vec<sl.kalshi.KalshiMarket> = if combo {
+        let tickers: Vec<str> = []
+        for l in legs { tickers.push(l.market_ticker.clone()) }
+        slsources.kalshi_markets(a, mut p, tickers) catch { e => fail of_kalshi(e) }
+    } else { [m.clone()] }
+    let remembered: Vec<sl.kalshi.KalshiMarket> = [m.clone()]
+    if combo { for x in leg_markets { remembered.push(x.clone()) } }
+    remember_markets(remembered, now_ms) catch { e => fail of_db(e) }
+    let by_ticker: Map<str, sl.kalshi.KalshiMarket> = Map.new()
+    for x in leg_markets { by_ticker.insert(x.ticker.clone(), x.clone()) }
+    // Legs on one Game share its lookup.
+    let games: Map<str, (Option<str>, Option<str>)> = Map.new()
+    let rows: Vec<LegRow> = []
+    for i in 0..legs.len() {
+        let leg = legs[i]
+        let lm: Option<sl.kalshi.KalshiMarket> = by_ticker.lookup(leg.market_ticker)
+        let (game_id, league): (Option<str>, Option<str>) = if !f.matched { (.None, .None) } else {
+            match games.lookup(leg.event_ticker) {
+                .Some(g) => g,
+                .None => {
+                    let g = game_for(a, mut p, leg.event_ticker, now_ms)?
+                    games.insert(leg.event_ticker.clone(), g.clone())
+                    g
+                },
+            }
+        }
+        let (team_id, player_id): (Option<str>, Option<str>) = if !f.matched { (.None, .None) } else { subject_for(a, mut p, lm.clone(), league, game_id.clone())? }
+        rows.push(LegRow {
+            position: i.to_i64(), market_ticker: leg.market_ticker.clone(), event_ticker: leg.event_ticker.clone(), side: leg.side.clone(),
+            title: market_title(lm, leg.market_ticker), game_id, team_id, player_id,
+        })
+    }
+    let title: str = if combo {
+        let parts: Vec<str> = []
+        for l in legs { parts.push("${if l.side == "no" { "Not: " } else { "" }}${market_title(by_ticker.lookup(l.market_ticker), l.market_ticker)}") }
+        std.text.join(parts, " · ")
+    } else { market_title(.Some(m.clone()), m.ticker) }
+    let now: str = sl.time.iso_ms(now_ms)
+    let kind: str = if combo { "combo" } else { "single" }
+    let n: i64 = rows.len().to_i64()
+    // One transaction: never a Prediction without its Legs.
+    sql.tx_write { tx =>
+        tx.exec(sql"INSERT INTO predictions (id, viewer_id, market_ticker, kind, side, title, contracts, cost, status, result, payout, pnl, opened_at, settled_at, updated_at) VALUES ($id, $viewer_id, ${m.ticker}, $kind, ${f.side}, $title, ${f.contracts}, ${f.cost}, ${f.status}, ${f.result}, ${f.payout}, ${f.pnl}, $now, ${f.settled_at}, $now) ON CONFLICT (id) DO UPDATE SET title = excluded.title, side = ${f.side}, contracts = ${f.contracts}, cost = ${f.cost}, status = ${f.status}, result = ${f.result}, payout = ${f.payout}, pnl = ${f.pnl}, settled_at = ${f.settled_at}, updated_at = $now")?
+        for r in rows {
+            tx.exec(sql"INSERT INTO prediction_legs (prediction_id, position, market_ticker, event_ticker, side, title, game_id, team_id, player_id) VALUES ($id, ${r.position}, ${r.market_ticker}, ${r.event_ticker}, ${r.side}, ${r.title}, ${r.game_id}, ${r.team_id}, ${r.player_id}) ON CONFLICT (prediction_id, position) DO UPDATE SET title = excluded.title, game_id = excluded.game_id, team_id = excluded.team_id, player_id = excluded.player_id")?
+        }
+        tx.exec(sql"DELETE FROM prediction_legs WHERE prediction_id = $id AND position >= $n")?
+        ()
+    } catch { e => fail of_db(e) }
+}
+
+// ---- The sync (`kalshi/sync.ts`) ----
+
+priv const DATED_PER_SYNC: i64 = 200
+priv const SETTLED_PER_RUN: u64 = 40
+priv const MATCH_SETTLED_MS: i64 = 1_209_600_000
+
+@derive(sql.Row)
+priv struct KnownRow { market_ticker: str, status: str }
+
+@derive(sql.Row)
+priv struct UndatedRow { id: str, market_ticker: str }
+
+@derive(Eq, Show)
+pub struct KalshiSynced { pub open: i64, pub settled: i64 }
+
+/// What one Prediction's save came to.
+priv enum Step { Saved, Limited, Failed }
+
+priv fn step(r: Result<(), KalshiStepError>, viewer_id: str, what: str, now_ms: i64) -> Step needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    match r {
+        .Ok(_) => Step.Saved,
+        .Err(e) => {
+            if e.status == 429 { return Step.Limited }
+            report_error("kalshi", e.message, [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("prediction")), ("what", std.json.encode(what))], now_ms)
+            Step.Failed
+        },
+    }
+}
+
+priv fn save_held(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, viewer_id: str, pos: sl.kalshi.KalshiMarketPosition, known: Map<str, sl.kalshi.KalshiMarket>, now_ms: i64) -> Result<(), KalshiStepError> needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let m: Option<sl.kalshi.KalshiMarket> = match known.lookup(pos.ticker) {
+        .Some(x) => .Some(x),
+        .None => slsources.kalshi_market(a, mut p, pos.ticker) catch { e => return Result.Err(of_kalshi(e)) },
+    }
+    let .Some(mk) = m else { return Result.Ok(()) }
+    let position: f64 = sl.kalshi.dollars(pos.position_fp)
+    let f = PredictionFields { side: if position > 0.0 { "yes" } else { "no" }, contracts: position.abs(), cost: sl.kalshi.dollars(pos.market_exposure_dollars), status: "open" }
+    save_prediction(a, mut p, viewer_id, mk, f, now_ms) catch { e => return Result.Err(e) }
+    Result.Ok(())
+}
+
+priv fn save_settled(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, viewer_id: str, s: sl.kalshi.KalshiSettlement, known: Map<str, sl.kalshi.KalshiMarket>, now_ms: i64) -> Result<(), KalshiStepError> needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let m: Option<sl.kalshi.KalshiMarket> = match known.lookup(s.ticker) {
+        .Some(x) => .Some(x),
+        .None => slsources.kalshi_market(a, mut p, s.ticker) catch { e => return Result.Err(of_kalshi(e)) },
+    }
+    let .Some(mk) = m else { return Result.Ok(()) }
+    let yes: f64 = sl.kalshi.dollars(s.yes_count_fp)
+    let no: f64 = sl.kalshi.dollars(s.no_count_fp)
+    let side: str = if yes >= no { "yes" } else { "no" }
+    let cost: f64 = sl.kalshi.dollars(s.yes_total_cost_dollars) + sl.kalshi.dollars(s.no_total_cost_dollars)
+    let market_result: str = s.market_result.clone() ?? ""
+    let result: str = if s.market_result is .Some(r) && r == side { "won" } else if market_result == "yes" || market_result == "no" { "lost" } else { "void" }
+    let value: Option<f64> = match s.value { .Some(v) => match v.value { .Some(x) => .Some(x.to_f64()), .None => .None }, .None => .None }
+    let payout: f64 = sl.kalshi.payout_of(match s.revenue { .Some(r) => .Some(r.to_f64()), .None => .None }, value, s.yes_count_fp, s.no_count_fp, side, result)
+    let settled_at: str = s.settled_time.clone() ?? sl.time.iso_ms(now_ms)
+    let matched: bool = match sl.time.parse_opt(settled_at) { .Some(t) => now_ms - t < MATCH_SETTLED_MS, .None => false }
+    let f = PredictionFields {
+        side, contracts: if yes >= no { yes } else { no }, cost, status: "settled", result: .Some(result),
+        payout: .Some(payout), pnl: .Some(payout - cost - sl.kalshi.dollars(s.fee_cost)), settled_at: .Some(settled_at), matched,
+    }
+    save_prediction(a, mut p, viewer_id, mk, f, now_ms) catch { e => return Result.Err(e) }
+    Result.Ok(())
+}
+
+priv fn markets_by_ticker(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, tickers: Vec<str>) -> Map<str, sl.kalshi.KalshiMarket> needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { KalshiStepError } {
+    let out: Map<str, sl.kalshi.KalshiMarket> = Map.new()
+    for m in slsources.kalshi_markets(a, mut p, tickers) catch { e => fail of_kalshi(e) } { out.insert(m.ticker.clone(), m.clone()) }
+    out
+}
+
+/// The sync's work once the account is loaded; any failure here marks the
+/// account errored (`sync_kalshi_account`).
+priv fn sync_with(a: slsources.KalshiAccount, viewer_id: str, now_ms: i64) -> KalshiSynced needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { KalshiStepError } {
+    let p = slsources.KalshiPacer {}
+    let positions = slsources.kalshi_open_positions(a, mut p) catch { e => fail of_kalshi(e) }
+    let settlements = slsources.kalshi_recent_settlements(a, mut p, 3) catch { e => fail of_kalshi(e) }
+    let held: Vec<sl.kalshi.KalshiMarketPosition> = []
+    for x in positions { if sl.kalshi.dollars(x.position_fp) != 0.0 { held.push(x.clone()) } }
+    let known: Map<str, str> = Map.new()
+    for r in sql"SELECT market_ticker, status FROM predictions WHERE viewer_id = $viewer_id ORDER BY market_ticker".query_as<KnownRow>() catch { e => fail of_db(e) } { known.insert(r.market_ticker.clone(), r.status.clone()) }
+    let limited: bool = false
+    // Open positions.
+    let held_tickers: Vec<str> = []
+    for x in held { held_tickers.push(x.ticker.clone()) }
+    let held_markets = markets_by_ticker(a, mut p, held_tickers)?
+    for x in held {
+        if limited { continue }
+        match step(save_held(a, mut p, viewer_id, x, held_markets, now_ms), viewer_id, x.ticker, now_ms) { Step.Limited => { limited = true }, _ => {} }
+    }
+    // Settled ones new to us, a few per run.
+    let fresh: Vec<sl.kalshi.KalshiSettlement> = []
+    for s in settlements { if fresh.len() < SETTLED_PER_RUN && known.lookup(s.ticker) != .Some("settled") { fresh.push(s.clone()) } }
+    let fresh_tickers: Vec<str> = []
+    for s in fresh { fresh_tickers.push(s.ticker.clone()) }
+    let settled_markets = markets_by_ticker(a, mut p, fresh_tickers)?
+    let settled_count: i64 = 0
+    for s in fresh {
+        if limited { continue }
+        match step(save_settled(a, mut p, viewer_id, s, settled_markets, now_ms), viewer_id, s.ticker, now_ms) {
+            Step.Saved => { settled_count += 1 },
+            Step.Limited => { limited = true },
+            Step.Failed => {},
+        }
+    }
+    // Wins stored without a payout: each winning contract paid $1.
+    sql"UPDATE predictions SET payout = contracts, pnl = coalesce(pnl, -cost) + contracts WHERE viewer_id = $viewer_id AND status = 'settled' AND result = 'won' AND (payout IS NULL OR payout = 0)".exec() catch { e => fail of_db(e) }
+    // Open ones no longer held and not settled were sold: closed.
+    let gone: Vec<str> = []
+    for (ticker, status) in known.entries() {
+        if status != "open" { continue }
+        if (held.any { h => h.ticker == ticker }) { continue }
+        if (settlements.any { s => s.ticker == ticker }) { continue }
+        gone.push(prediction_id(viewer_id, ticker))
+    }
+    let now: str = sl.time.iso_ms(now_ms)
+    let i: u64 = 0
+    while i < gone.len() {
+        let part: Vec<str> = gone.slice(i, std.num.min(i + 80, gone.len()))
+        sql"UPDATE predictions SET status = 'closed', updated_at = $now WHERE id IN ${sql.list(part)}".exec() catch { e => fail of_db(e) }
+        i += 80
+    }
+    // When each Prediction was really made: from the fills, a batch a sync.
+    if !limited {
+        let undated = sql"SELECT id, market_ticker FROM predictions WHERE viewer_id = $viewer_id AND traded_at IS NULL ORDER BY market_ticker LIMIT $DATED_PER_SYNC".query_as<UndatedRow>() catch { e => fail of_db(e) }
+        if undated.len() > 0 {
+            let tickers: Vec<str> = []
+            for u in undated { tickers.push(u.market_ticker.clone()) }
+            let read: Result<Map<str, str>, slsources.KalshiError> = try slsources.kalshi_first_buys(a, mut p, tickers)
+            let found: Option<Map<str, str>> = match read {
+                .Ok(f) => .Some(f),
+                .Err(e) => {
+                    report_error("kalshi", e.message, [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("fills"))], now_ms)
+                    .None
+                },
+            }
+            if found is .Some(f) {
+                for u in undated {
+                    match f.lookup(u.market_ticker) {
+                        .Some(at) => sql"UPDATE predictions SET traded_at = $at WHERE id = ${u.id}".exec() catch { e => fail of_db(e) },
+                        .None => sql"UPDATE predictions SET traded_at = coalesce(settled_at, opened_at) WHERE id = ${u.id}".exec() catch { e => fail of_db(e) },
+                    }
+                }
+            }
+        }
+    }
+    let last_error: Option<str> = if limited { .Some("Kalshi asked us to slow down; the rest syncs shortly.") } else { .None }
+    sql"UPDATE kalshi_accounts SET status = 'ok', last_error = $last_error, synced_at = $now WHERE viewer_id = $viewer_id".exec() catch { e => fail of_db(e) }
+    KalshiSynced { open: held.len().to_i64(), settled: settled_count }
+}
+
+/// A Viewer's positions and recent settlements, into Predictions (`None`
+/// without a Kalshi connection). A failure marks the account errored.
+pub fn sync_kalshi_account(viewer_id: str, secret: str, now_ms: i64) -> KalshiSynced needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { KalshiStepError } {
+    let .Some(a) = load_kalshi_account(viewer_id, secret)? else { return KalshiSynced { open: 0, settled: 0 } }
+    let r: Result<KalshiSynced, KalshiStepError> = try sync_with(a, viewer_id, now_ms)
+    a.close()
+    match r {
+        .Ok(x) => x,
+        .Err(e) => {
+            let msg: str = js_slice_units(error_string(e), 300)
+            let now: str = sl.time.iso_ms(now_ms)
+            let _ = sql"UPDATE kalshi_accounts SET status = 'error', last_error = $msg, synced_at = $now WHERE viewer_id = $viewer_id".exec() catch { _ => 0 }
+            fail e
+        },
+    }
+}
+
+// ---- Prices (`kalshi/prices.ts`) ----
+
+@derive(sql.Row)
+priv struct OpenRow { market_ticker: str, id: str, viewer_id: str, kind: str }
+
+@derive(sql.Row)
+priv struct PriceLegRow { market_ticker: str, prediction_id: str, side: str }
+
+@derive(sql.Row)
+priv struct StoredMarket { ticker: str, yes_bid: Option<f64>, yes_ask: Option<f64>, last_price: Option<f64>, result: Option<str> }
+
+priv fn stored_book(m: StoredMarket) -> sl.kalshi.Book { sl.kalshi.Book { yes_bid: m.yes_bid, yes_ask: m.yes_ask, last_price: m.last_price } }
+
+/// Open Predictions' markets re-read (their Legs' too) and a point of
+/// history for each one's chance; one Viewer's, or everyone's.
+pub fn refresh_prices(viewer: Option<str>, secret: str, now_ms: i64) -> i64 needs { PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    // As `predictions_viewer_idx` walks them.
+    let open: Vec<OpenRow> = match viewer {
+        .Some(v) => sql"SELECT market_ticker, id, viewer_id, kind FROM predictions WHERE status = 'open' AND viewer_id = $v ORDER BY viewer_id, status, rowid".query_as<OpenRow>()?,
+        .None => sql"SELECT market_ticker, id, viewer_id, kind FROM predictions WHERE status = 'open' ORDER BY rowid".query_as<OpenRow>()?,
+    }
+    if open.len() == 0 { return 0 }
+    let legs: Vec<PriceLegRow> = []
+    let i: u64 = 0
+    while i < open.len() {
+        let part: Vec<str> = []
+        for j in i..std.num.min(i + 80, open.len()) { part.push(open[j].id.clone()) }
+        for l in sql"SELECT market_ticker, prediction_id, side FROM prediction_legs WHERE prediction_id IN ${sql.list(part)} ORDER BY prediction_id, position".query_as<PriceLegRow>()? { legs.push(l.clone()) }
+        i += 80
+    }
+    let at: str = sl.time.iso_ms(now_ms)[0..16].clone()
+    let owners: Vec<str> = []
+    for o in open { if !owners.contains(o.viewer_id) { owners.push(o.viewer_id.clone()) } }
+    let done: Vec<str> = []
+    let count: i64 = 0
+    for owner in owners {
+        let ids: Vec<str> = []
+        for o in open { if o.viewer_id == owner { ids.push(o.id.clone()) } }
+        let tickers: Vec<str> = []
+        for o in open { if ids.contains(o.id) && !tickers.contains(o.market_ticker) { tickers.push(o.market_ticker.clone()) } }
+        for l in legs { if ids.contains(l.prediction_id) && !tickers.contains(l.market_ticker) { tickers.push(l.market_ticker.clone()) } }
+        let wanted: Vec<str> = []
+        for t in tickers { if !done.contains(t) { wanted.push(t.clone()) } }
+        if wanted.len() == 0 { continue }
+        let loaded: Result<Option<slsources.KalshiAccount>, KalshiStepError> = try load_kalshi_account(owner, secret)
+        let account = match loaded { .Ok(.Some(a)) => a, .Ok(.None) => continue, .Err(_) => continue }
+        let p = slsources.KalshiPacer {}
+        let read: Result<Vec<sl.kalshi.KalshiMarket>, slsources.KalshiError> = try slsources.kalshi_markets(account, mut p, wanted)
+        account.close()
+        let latest: Vec<sl.kalshi.KalshiMarket> = match read {
+            .Ok(ms) => ms,
+            .Err(e) => {
+                report_error("kalshi", e.message, [("viewerId", std.json.encode(owner)), ("step", std.json.encode("prices"))], now_ms)
+                []
+            },
+        }
+        remember_markets(latest, now_ms)?
+        for m in latest { done.push(m.ticker.clone()) }
+        count += latest.len().to_i64()
+    }
+    // A point for each Prediction's own market: a Combo's from its Legs.
+    let all: Vec<str> = []
+    for o in open { if !all.contains(o.market_ticker) { all.push(o.market_ticker.clone()) } }
+    for l in legs { if !all.contains(l.market_ticker) { all.push(l.market_ticker.clone()) } }
+    let stored: Map<str, StoredMarket> = Map.new()
+    let k: u64 = 0
+    while k < all.len() {
+        let part: Vec<str> = all.slice(k, std.num.min(k + 80, all.len()))
+        for m in sql"SELECT ticker, yes_bid, yes_ask, last_price, result FROM kalshi_markets WHERE ticker IN ${sql.list(part)}".query_as<StoredMarket>()? { stored.insert(m.ticker.clone(), m.clone()) }
+        k += 80
+    }
+    let point_keys: Vec<str> = []
+    let points: Map<str, f64> = Map.new()
+    for o in open {
+        let priced: Vec<sl.kalshi.PricedLeg> = []
+        for l in legs {
+            if l.prediction_id != o.id { continue }
+            let m: Option<StoredMarket> = stored.lookup(l.market_ticker)
+            priced.push(sl.kalshi.PricedLeg {
+                side: l.side.clone(),
+                yes_chance: match m { .Some(x) => sl.kalshi.book_chance(stored_book(x)), .None => .None },
+                result: match m { .Some(x) => x.result.clone(), .None => .None },
+            })
+        }
+        let own: Option<sl.kalshi.Book> = match stored.lookup(o.market_ticker) { .Some(x) => .Some(stored_book(x)), .None => .None }
+        if sl.kalshi.prediction_yes_chance(o.kind, own, priced) is .Some(c) {
+            if !points.contains(o.market_ticker) { point_keys.push(o.market_ticker.clone()) }
+            points.insert(o.market_ticker.clone(), c)
+        }
+    }
+    for t in point_keys {
+        let c: f64 = points.lookup(t) ?? 0.0
+        sql"INSERT INTO kalshi_prices (ticker, at, chance) VALUES ($t, $at, $c) ON CONFLICT DO NOTHING".exec()?
+    }
+    count
+}

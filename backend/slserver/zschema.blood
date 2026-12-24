@@ -1,0 +1,201 @@
+/// A tool's input, as production declares it with zod (v4.6): an object of
+/// strings, integers, numbers, booleans and string enums, each optional or
+/// with a default. One declaration gives both what zod gives: the JSON
+/// Schema `z.toJSONSchema` writes (draft 2020-12, output types, so a field
+/// with a default is required), and the parse, with zod's issues, English
+/// messages and `z.prettifyError` layout. Unknown keys are dropped.
+namespace slserver
+
+@derive(Eq, Show)
+pub enum ZType { Str, Int, Num, Bool, Enum }
+
+@derive(Eq, Show)
+pub struct ZProp {
+    pub name: str,
+    pub ty: ZType,
+    pub optional: bool = false,
+    /// Raw JSON; "" for none.
+    pub default: str = "",
+    pub min: Option<f64> = .None,
+    pub max: Option<f64> = .None,
+    /// A pattern: as PCRE (anchored with `\z`: JS's `$` is the very end) and
+    /// as JS writes it (`^\d{4}…$`, shown in the schema and messages).
+    pub pattern: str = "",
+    pub pattern_js: str = "",
+    pub choices: Vec<str> = [],
+    pub description: str = "",
+    /// `.describe()` on the optional or default wrapper (its description
+    /// comes first in the schema) rather than on the type (last).
+    pub describe_outer: bool = false,
+}
+
+priv const MAX_SAFE: f64 = 9007199254740991.0
+
+priv fn n_js(x: f64) -> str { sl.model.js_string(x) }
+
+/// `z.toJSONSchema(z.object({...}))`.
+pub fn z_json_schema(props: Vec<ZProp>) -> str {
+    let fields: Vec<str> = []
+    let required: Vec<str> = []
+    for p in props {
+        let parts: Vec<str> = []
+        if p.default != "" { parts.push("\"default\":${p.default}") }
+        if p.describe_outer && p.description != "" { parts.push("\"description\":${std.json.encode(p.description)}") }
+        match p.ty {
+            .Str => {
+                parts.push("\"type\":\"string\"")
+                if p.min is .Some(m) { parts.push("\"minLength\":${n_js(m)}") }
+                if p.max is .Some(m) { parts.push("\"maxLength\":${n_js(m)}") }
+                if p.pattern_js != "" { parts.push("\"pattern\":${std.json.encode(p.pattern_js)}") }
+            },
+            .Int | .Num => {
+                parts.push(if p.ty == ZType.Int { "\"type\":\"integer\"" } else { "\"type\":\"number\"" })
+                if p.min is .Some(m) { parts.push("\"minimum\":${n_js(m)}") }
+                if p.max is .Some(m) { parts.push("\"maximum\":${n_js(m)}") }
+            },
+            .Bool => parts.push("\"type\":\"boolean\""),
+            .Enum => {
+                let cs: Vec<str> = []
+                for c in p.choices { cs.push(std.json.encode(c)) }
+                parts.push("\"type\":\"string\"")
+                parts.push("\"enum\":[${std.text.join(cs, ",")}]")
+            },
+        }
+        if !p.describe_outer && p.description != "" { parts.push("\"description\":${std.json.encode(p.description)}") }
+        fields.push("${std.json.encode(p.name)}:{${std.text.join(parts, ",")}}")
+        if !p.optional { required.push(std.json.encode(p.name)) }
+    }
+    let req: str = if required.len() > 0 { ",\"required\":[${std.text.join(required, ",")}]" } else { "" }
+    "{\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{${std.text.join(fields, ",")}}$req,\"additionalProperties\":false}"
+}
+
+/// zod's `util.parsedType`, as its messages name it.
+pub fn z_type_name(n: std.json.DocNode) -> str {
+    if n.is_null() { return "null" }
+    if n.as_str() is .Some(_) { return "string" }
+    if n.as_bool() is .Some(_) { return "boolean" }
+    if n.as_f64() is .Some(x) {
+        if x.is_nan() { return "NaN" }
+        if x.is_infinite() { return if x > 0.0 { "Infinity" } else { "-Infinity" } }
+        return "number"
+    }
+    if n.is_array() { return "array" }
+    "object"
+}
+
+/// One issue: its message and its key.
+@derive(Eq, Show)
+pub struct ZIssue { pub message: str, pub key: str }
+
+priv fn type_issue(key: str, expected: str, received: str) -> ZIssue { ZIssue { message: "Invalid input: expected $expected, received $received", key: key.clone() } }
+
+/// `schema.safeParse(args)`, `args` an object: what zod parsed (each
+/// present or defaulted key and its raw JSON value, in the declaration's
+/// order), or its issues.
+pub fn z_parse(props: Vec<ZProp>, args: std.json.DocNode) -> Result<Vec<(str, str)>, Vec<ZIssue>> {
+    let out: Vec<(str, str)> = []
+    let issues: Vec<ZIssue> = []
+    for p in props {
+        let .Some(v) = args.get(p.name) else {
+            if p.default != "" { out.push((p.name.clone(), p.default.clone())); continue }
+            if p.optional { continue }
+            issues.push(match p.ty {
+                .Enum => ZIssue { message: "Invalid option: expected one of ${enum_list(p.choices)}", key: p.name.clone() },
+                .Str => type_issue(p.name, "string", "undefined"),
+                .Int => type_issue(p.name, "number", "undefined"),
+                .Num => type_issue(p.name, "number", "undefined"),
+                .Bool => type_issue(p.name, "boolean", "undefined"),
+            })
+            continue
+        }
+        let before: u64 = issues.len()
+        match p.ty {
+            .Str => {
+                let .Some(s) = v.as_str() else { issues.push(type_issue(p.name, "string", z_type_name(v))); continue }
+                // Lengths in code points (zod counts them so).
+                let n: f64 = code_points(s).to_f64()
+                if p.min is .Some(m) && n < m { issues.push(ZIssue { message: "Too small: expected string to have >=${n_js(m)} characters", key: p.name.clone() }) }
+                if p.max is .Some(m) && n > m { issues.push(ZIssue { message: "Too big: expected string to have <=${n_js(m)} characters", key: p.name.clone() }) }
+                if p.pattern != "" {
+                    let ok: bool = match sl.re.compile(p.pattern) { .Some(re) => sl.re.all_groups(re, s).len() > 0, .None => false }
+                    if !ok { issues.push(ZIssue { message: "Invalid string: must match pattern /${p.pattern_js}/", key: p.name.clone() }) }
+                }
+            },
+            .Int | .Num => {
+                let name: str = z_type_name(v)
+                let .Some(x) = v.as_f64() else { issues.push(type_issue(p.name, "number", name)); continue }
+                if x.is_nan() || x.is_infinite() { issues.push(type_issue(p.name, "number", name)); continue }
+                if p.ty == ZType.Int {
+                    // A fraction stops the checks; a whole number past the
+                    // safe range doesn't.
+                    if x.floor() != x { issues.push(type_issue(p.name, "int", "number")); continue }
+                    if x > MAX_SAFE { issues.push(ZIssue { message: "Too big: expected int to be <=9007199254740991", key: p.name.clone() }) }
+                    if x < -MAX_SAFE { issues.push(ZIssue { message: "Too small: expected int to be >=-9007199254740991", key: p.name.clone() }) }
+                }
+                if p.min is .Some(m) && x < m { issues.push(ZIssue { message: "Too small: expected number to be >=${n_js(m)}", key: p.name.clone() }) }
+                if p.max is .Some(m) && x > m { issues.push(ZIssue { message: "Too big: expected number to be <=${n_js(m)}", key: p.name.clone() }) }
+            },
+            .Bool => { if v.as_bool() is .None { issues.push(type_issue(p.name, "boolean", z_type_name(v))); continue } },
+            .Enum => {
+                let ok: bool = match v.as_str() { .Some(s) => p.choices.contains(s), .None => false }
+                if !ok { issues.push(ZIssue { message: "Invalid option: expected one of ${enum_list(p.choices)}", key: p.name.clone() }); continue }
+            },
+        }
+        if issues.len() == before { out.push((p.name.clone(), sl.model.js_json(v))) }
+    }
+    if issues.len() > 0 { return .Err(issues) }
+    .Ok(out)
+}
+
+priv fn enum_list(choices: Vec<str>) -> str {
+    let cs: Vec<str> = []
+    for c in choices { cs.push(std.json.encode(c)) }
+    std.text.join(cs, "|")
+}
+
+/// `z.prettifyError`: each issue, then where (all at depth one here, so
+/// in order).
+pub fn z_prettify(issues: Vec<ZIssue>) -> str {
+    let lines: Vec<str> = []
+    for i in issues {
+        lines.push("✖ ${i.message}")
+        let plain: bool = true
+        for c in i.key.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$') { plain = false } }
+        let at: str = if plain { i.key.clone() } else { "[${std.json.encode(i.key)}]" }
+        lines.push("  → at $at")
+    }
+    std.text.join(lines, "\n")
+}
+
+// ---- Reading what was parsed ----
+
+pub fn zp_raw(p: Vec<(str, str)>, key: str) -> Option<str> {
+    for (k, v) in p { if k == key { return .Some(v.clone()) } }
+    .None
+}
+
+pub fn zp_str(p: Vec<(str, str)>, key: str) -> Option<str> { match zp_raw(p, key) { .Some(r) => sl.model.tri_get<str>(r), .None => .None } }
+
+pub fn zp_num(p: Vec<(str, str)>, key: str) -> Option<f64> { match zp_raw(p, key) { .Some(r) => sl.model.tri_get<f64>(r), .None => .None } }
+
+pub fn zp_bool(p: Vec<(str, str)>, key: str) -> Option<bool> { match zp_raw(p, key) { .Some(r) => sl.model.tri_get<bool>(r), .None => .None } }
+
+/// A string's code points (zod measures lengths so).
+pub fn code_points(s: str) -> u64 {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < s.len() { at += std.text.decode_char(s, at).len; n += 1 }
+    n
+}
+
+/// A string's length as JavaScript gives it (UTF-16 units).
+pub fn js_units(s: str) -> u64 {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        n += if d.c >= 0x10000 { 2 } else { 1 }
+        at += d.len
+    }
+    n
+}

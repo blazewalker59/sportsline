@@ -1,0 +1,3 @@
+Workspace {
+    members: ["sl", "slnet", "slsources", "slserver", "slworker", "vendor/artery/artery", "vendor/artery/artery_host", "vendor/pkg/http", "vendor/pkg/tls", "vendor/pkg/tls/io", "vendor/pkg/sql", "vendor/pkg/sql/sqlite"]
+}

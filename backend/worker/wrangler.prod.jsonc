@@ -1,0 +1,54 @@
+// The Blood Worker's production config (backend/docs/deploy.md). `sportsline` keeps production's
+// name, custom domains, D1, Durable Objects (same migration list), cron and every secret, and is
+// the front door: its own paths (the API, auth, MCP, /live, /logo, /health) it answers; the rest
+// goes over the WEB service binding to the web Worker (`sportsline-web`, the TS app at the repo
+// root), whose BLOOD binding reaches this Worker's `Backend` entrypoint. No static assets here:
+// they're the web Worker's. Secrets are set on the Worker, never here (docs/deploy.md lists them).
+// Vars beyond the JS Worker's: SL_PUSH=all (Viewer Alerts on; the unset default is admin-only)
+// and SL_LIVE_WRITES=1 (Kalshi orders and ESPN moves may leave the Worker: production only).
+// Deploy only per docs/deploy.md.
+{
+	"name": "sportsline",
+	"main": "./worker.js",
+	"compatibility_date": "2026-10-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": true,
+	"observability": {
+		"logs": { "enabled": true },
+		"traces": { "enabled": true, "head_sampling_rate": 0.1 }
+	},
+	"services": [{ "binding": "WEB", "service": "sportsline-web" }],
+	"d1_databases": [
+		{ "binding": "DB", "database_name": "sportsline-db", "database_id": "bc1c8932-1e2b-439e-bd1f-81340ff30c2f", "migrations_dir": "../../drizzle" }
+	],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "LIVE_GAME", "class_name": "LiveGame" },
+			{ "name": "LIVE_HUB", "class_name": "LiveHub" },
+			{ "name": "SCHEDULER", "class_name": "Scheduler" },
+			{ "name": "VIEWER_SYNC", "class_name": "ViewerSync" }
+		]
+	},
+	"triggers": { "crons": ["*/5 * * * *"] },
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["LiveGame", "LiveHub"] },
+		{ "tag": "v2", "new_sqlite_classes": ["Scheduler"] },
+		{ "tag": "v3", "new_sqlite_classes": ["ViewerSync"] },
+		{ "tag": "v4", "new_sqlite_classes": ["LiveActivity"] },
+		// D-NO-LIVE-ACTIVITY: production's LiveActivity class (and every object's storage) goes
+		// with the cutover deploy (a full deploy: a migration can't be gradual).
+		{ "tag": "v5", "deleted_classes": ["LiveActivity"] }
+	],
+	"routes": [
+		{ "pattern": "sportsline.dev", "custom_domain": true },
+		{ "pattern": "www.sportsline.dev", "custom_domain": true }
+	],
+	"vars": {
+		"CANONICAL_HOST": "sportsline.dev",
+		"VAPID_PUBLIC_KEY": "BC0pDiE5foLBri7xunT8n5DgXHTk657Xi4tf1lcw6f5ZO2DO7Vz1Lm1JzBPltfQ8cuykUX2Nb-83g-qiNd1tVXs",
+		"VAPID_SUBJECT": "https://sportsline.dev",
+		"ADMIN_EMAILS": "blazewalker59@gmail.com",
+		"SL_PUSH": "all",
+		"SL_LIVE_WRITES": "1"
+	}
+}

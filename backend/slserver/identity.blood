@@ -1,0 +1,92 @@
+/// Source id → Sportsline id (docs/adr/0002): the first time a Source names
+/// a Team, Player or Game it gets a Sportsline id and a `source_ids` row;
+/// afterwards the mapping is looked up. A port of `src/lib/live/identity.ts`.
+namespace slserver
+
+/// A Source's mention of something: a Team (with its abbreviation and
+/// logo), a Player, or a Game (its source id as its name).
+@derive(Eq, Show)
+pub struct IdRef {
+    pub source_id: str,
+    pub name: str,
+    pub abbreviation: Option<str> = .None,
+    pub logo_url: Option<str> = .None,
+}
+
+pub fn IdRef.of_team(t: sl.model.SourceTeam) -> IdRef {
+    IdRef { source_id: t.source_id.clone(), name: t.name.clone(), abbreviation: .Some(t.abbreviation.clone()), logo_url: t.logo_url.clone() }
+}
+
+pub fn IdRef.of_ref(source_id: str, name: str) -> IdRef { IdRef { source_id: source_id.clone(), name: name.clone() } }
+
+/// `tm_`, `pl_` or `gm_` and the first 20 hex digits of a random UUID (v4,
+/// so its 13th digit is `4` and its 17th one of `8`–`b`), as `newId`.
+pub fn new_sl_id(prefix: str) -> str needs { std.sys.Random } {
+    let raw: Vec<u8> = std.sys.Random.bytes(10) ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    raw[6] = (raw[6] & 0x0f) | 0x40
+    raw[8] = (raw[8] & 0x3f) | 0x80
+    let out = std.bytes.Bytes.new()
+    out.push_str(prefix)
+    out.push_str("_")
+    for b in raw { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? prefix.clone()
+}
+
+@derive(sql.Row)
+priv struct MapRow { source_id: str, internal_id: str }
+
+priv const ID_CHUNK: u64 = 90
+
+/// The known mappings among `ids`.
+pub fn lookup_ids(entity: str, source: str, ids: Vec<str>) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
+    let found: Map<str, str> = Map.new()
+    let i: u64 = 0
+    while i < ids.len() {
+        let part: Vec<str> = ids.slice(i, std.num.min(i + ID_CHUNK, ids.len()))
+        let rows = sql"SELECT source_id, internal_id FROM source_ids WHERE entity = $entity AND source = $source AND source_id IN ${sql.list(part)}".query_as<MapRow>()?
+        for r in rows { found.insert(r.source_id.clone(), r.internal_id.clone()) }
+        i += ID_CHUNK
+    }
+    found
+}
+
+/// Resolves every ref to a Sportsline id, creating the Teams/Players (and
+/// their mappings) never seen before. Mappings are claimed first; a row is
+/// created only for a fresh id that won its mapping, in one transaction.
+pub fn resolve(entity: str, source: str, league: sl.model.League, refs: Vec<IdRef>) -> Map<str, str> needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    // `new Map(refs.map(r => [r.sourceId, r]))`: first place, last ref.
+    let order: Vec<str> = []
+    let latest: Map<str, IdRef> = Map.new()
+    for r in refs {
+        if !latest.contains(r.source_id) { order.push(r.source_id.clone()) }
+        latest.insert(r.source_id.clone(), r.clone())
+    }
+    if order.len() == 0 { return Map.new() }
+    let known = lookup_ids(entity, source, order)?
+    let missing: Vec<str> = []
+    for s in order { if !known.contains(s) { missing.push(s.clone()) } }
+    if missing.len() == 0 { return known }
+    let prefix: str = if entity == "team" { "tm" } else if entity == "player" { "pl" } else { "gm" }
+    let code: str = league.code()
+    sql.tx_write { tx =>
+        let fresh: Vec<(str, str)> = []
+        for s in missing { fresh.push((s.clone(), new_sl_id(prefix))) }
+        for (s, id) in fresh {
+            let _ = tx.exec(sql"INSERT INTO source_ids (entity, source, source_id, internal_id) VALUES ($entity, $source, $s, $id) ON CONFLICT DO NOTHING")?
+        }
+        for (s, id) in fresh {
+            let r: IdRef = latest.lookup(s) ?? IdRef.of_ref(s, s)
+            // Only a fresh id that won its mapping gets a row, decided inside the statement as
+            // production's is (`… WHERE EXISTS (SELECT 1 FROM source_ids WHERE internal_id = …)`),
+            // so on D1 the mappings and rows are one atomic batch (H-D1-TX): a read here would
+            // send the mappings early. One row a statement (bsqlite takes no `FROM (VALUES …)`).
+            if entity == "team" {
+                let abbr: str = r.abbreviation.clone() ?? r.name.clone()
+                let _ = tx.exec(sql"INSERT INTO teams (id, league, name, abbreviation, logo_url) SELECT $id, $code, ${r.name}, $abbr, ${r.logo_url} WHERE EXISTS (SELECT 1 FROM source_ids WHERE internal_id = $id)")?
+            } else if entity == "player" {
+                let _ = tx.exec(sql"INSERT INTO players (id, league, name, team_id, position, headshot_url) SELECT $id, $code, ${r.name}, NULL, NULL, NULL WHERE EXISTS (SELECT 1 FROM source_ids WHERE internal_id = $id)")?
+            }
+        }
+    }?
+    lookup_ids(entity, source, order)?
+}

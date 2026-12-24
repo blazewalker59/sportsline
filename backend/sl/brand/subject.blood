@@ -1,0 +1,147 @@
+/// A sheet's or page's Subject: the team (or two) it's about, as colors for
+/// both themes. A port of `src/lib/brand/subject.ts` (the React style
+/// helpers become plain variable lists). Pure.
+namespace sl.brand
+
+@derive(Eq, Show, std.Json)
+pub struct ThemeColors {
+    pub light: str,
+    pub dark: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SubjectSide {
+    pub wash: ThemeColors,
+    pub ink: ThemeColors,
+}
+
+/// One team, or two facing each other (away or the Viewer first).
+@derive(Eq, Show)
+pub enum Subject {
+    One(SubjectSide),
+    Pair { a: SubjectSide, b: SubjectSide },
+}
+
+impl std.Json for Subject {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let t: str = match x {
+            .One(s) => std.json.encode(s),
+            .Pair { a, b } => "{\"a\":${std.json.encode(a)},\"b\":${std.json.encode(b)}}",
+        }
+        std.json.put_raw_or_null(mut out, mut at, t)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Subject fails { std.json.Bad } {
+        let w: SubjectWire = std.Json.from_json(bytes, mut at)?
+        of_subject_wire(w)
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Subject fails { std.json.Bad } {
+        let w: SubjectWire = std.Json.from_json_at(bytes, mut at, depth)?
+        of_subject_wire(w)
+    }
+    fn absent() -> Subject fails { std.json.Bad } { fail std.json.Bad { at: 0u64, field: .None, expected: "Subject", found: std.json.Token.Missing } }
+}
+
+@derive(std.Json)
+priv struct SubjectWire {
+    @std.Json(omit_empty: true) a: Option<SubjectSide>,
+    @std.Json(omit_empty: true) b: Option<SubjectSide>,
+    @std.Json(omit_empty: true) wash: Option<ThemeColors>,
+    @std.Json(omit_empty: true) ink: Option<ThemeColors>,
+}
+
+priv fn of_subject_wire(move w: SubjectWire) -> Subject {
+    let blank = ThemeColors { light: "", dark: "" }
+    match (w.a, w.b) {
+        (.Some(a), .Some(b)) => Subject.Pair { a, b },
+        _ => Subject.One(SubjectSide { wash: w.wash ?? blank.clone(), ink: w.ink ?? blank.clone() }),
+    }
+}
+
+priv const PAGE_LIGHT: str = "#e9e8e3"
+priv const PAGE_DARK: str = "#111111"
+
+priv fn is_hex(c: str) -> bool {
+    if c.len() != 7 || c.byte(0) != '#' { return false }
+    for i in 1..7 {
+        let b: u8 = c.byte(i)
+        let ok: bool = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+        if !ok { return false }
+    }
+    true
+}
+
+/// A wash that shows in a theme: the primary, else the secondary.
+pub fn wash_color(colors: TeamColors, dark: bool) -> str {
+    let page: str = if dark { PAGE_DARK } else { PAGE_LIGHT }
+    let min: f64 = if dark { 1.6 } else { 1.3 }
+    if sl.timeline.contrast(colors.primary, page) < min && is_hex(colors.secondary) { colors.secondary.clone() } else { colors.primary.clone() }
+}
+
+/// A real team's side, or `None` without (valid) colors.
+pub fn team_subject(colors: Option<TeamColors>) -> Option<SubjectSide> {
+    let .Some(c) = colors else { return .None }
+    if !is_hex(c.primary) { return .None }
+    let ink = sl.timeline.name_colors(.Some(c.clone())) ?? sl.timeline.ThemePair { light: .None, dark: .None }
+    .Some(SubjectSide {
+        wash: ThemeColors { light: wash_color(c, false), dark: wash_color(c, true) },
+        ink: ThemeColors { light: ink.light ?? "", dark: ink.dark ?? "" },
+    })
+}
+
+pub const MANAGER_HUES: i64 = 8
+
+/// A Fantasy team's color: the accent for the Viewer's, else one of eight hues.
+pub fn manager_color(team_id: f64, mine: bool) -> str {
+    if mine { return "var(--accent)" }
+    let t: i64 = team_id.trunc().to_i64()
+    let n: i64 = ((t % MANAGER_HUES) + MANAGER_HUES) % MANAGER_HUES + 1
+    "var(--manager-$n)"
+}
+
+pub fn color_side(color: str) -> SubjectSide {
+    SubjectSide { wash: ThemeColors { light: color.clone(), dark: color.clone() }, ink: ThemeColors { light: color.clone(), dark: color.clone() } }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MatchupColors {
+    pub left: str,
+    pub right: Option<str>,
+}
+
+/// A Fantasy Matchup's two colors, never the same hue for both.
+pub fn matchup_colors(left: f64, right: Option<f64>, left_mine: bool) -> MatchupColors {
+    let l: str = manager_color(left, left_mine)
+    let .Some(rt) = right else { return MatchupColors { left: l, right: .None } }
+    let r: str = manager_color(rt, false)
+    MatchupColors { left: l.clone(), right: .Some(if r == l { manager_color(rt + 1.0, false) } else { r }) }
+}
+
+pub fn matchup_subject(colors: MatchupColors) -> Subject {
+    match colors.right {
+        .None => Subject.One(color_side(colors.left)),
+        .Some(r) => Subject.Pair { a: color_side(colors.left), b: color_side(r) },
+    }
+}
+
+/// Two sides facing each other, or none unless both have colors.
+pub fn pair_subject(a: Option<SubjectSide>, b: Option<SubjectSide>) -> Option<Subject> {
+    match (a, b) { (.Some(x), .Some(y)) => .Some(Subject.Pair { a: x.clone(), b: y.clone() }), _ => .None }
+}
+
+/// The CSS variables that put a Subject on an element, in the TS's order.
+pub fn subject_vars(subject: Option<Subject>) -> Vec<(str, str)> {
+    let .Some(s) = subject else { return [] }
+    let (a, b) = match s { .One(x) => (x.clone(), x.clone()), .Pair { a, b } => (a.clone(), b.clone()) }
+    [
+        ("--s-light", a.wash.light.clone()), ("--s-dark", a.wash.dark.clone()),
+        ("--s-ink-light", a.ink.light.clone()), ("--s-ink-dark", a.ink.dark.clone()),
+        ("--s2-light", b.wash.light.clone()), ("--s2-dark", b.wash.dark.clone()),
+        ("--s2-ink-light", b.ink.light.clone()), ("--s2-ink-dark", b.ink.dark.clone()),
+    ]
+}
+
+/// A Player's name in their team's ink (`--name-light`, `--name-dark`).
+pub fn team_name_vars(colors: Option<TeamColors>) -> Vec<(str, str)> {
+    let .Some(t) = sl.timeline.name_colors(colors) else { return [] }
+    [("--name-light", t.light ?? ""), ("--name-dark", t.dark ?? "")]
+}

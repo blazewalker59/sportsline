@@ -1,0 +1,253 @@
+/// The Worker's own front (`src/server.ts`): one canonical host
+/// (`canonical.ts`), `/health`, the logo proxy (`logoProxy.ts`), CSP reports
+/// and the security headers every response carries (`securityHeaders.ts`).
+namespace slserver
+
+pub const LOGO_PATH: str = "/logo"
+pub const CSP_REPORT_PATH: str = "/csp-report"
+priv const LOGO_MAX_AGE: i64 = 604800
+priv const MAX_LOGO_REDIRECTS: i64 = 3
+priv const MAX_REPORT_BYTES: i64 = 65536
+
+// ---- Canonical host (canonical.ts) ----
+
+/// `canonicalRedirect`: www and workers.dev permanently to the same path
+/// on CANONICAL_HOST (301 for reads; 308 keeps the method and body).
+pub fn canonical_redirect(host: str, target: str, method: str, canonical: str) -> Option<ApiResponse> {
+    if canonical == "" { return .None }
+    let hostname: str = std.text.lower(host_name(host))
+    if hostname == canonical { return .None }
+    let status: u16 = if method == "GET" || method == "HEAD" { 301 } else { 308 }
+    .Some(ApiResponse { status, headers: [("location", "https://$canonical$target")], body: .None })
+}
+
+/// A Host header's name (no port; an IPv6 literal kept in brackets).
+priv fn host_name(host: str) -> str {
+    if host.starts_with("[") { let end: u64 = host.find("]") ?? (host.len() - 1); return host[0..end + 1].clone() }
+    let colon: u64 = host.find(":") ?? host.len()
+    host[0..colon].clone()
+}
+
+// ---- Security headers (securityHeaders.ts) ----
+
+priv fn csp_image_hosts() -> Vec<str> { ["https://a.espncdn.com", "https://www.mlbstatic.com", "https://img.mlbstatic.com", "https://assets.nhle.com", "https://sleepercdn.com", "https://*.googleusercontent.com"] }
+
+/// `contentSecurityPolicy`: report-only, for the app's own origin.
+pub fn content_security_policy(https: bool, host: str) -> str {
+    let socket: str = "${if https { "wss" } else { "ws" }}://$host"
+    let images: str = std.text.join(csp_image_hosts(), " ")
+    std.text.join([
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob: $images",
+        "font-src 'self' data:",
+        "connect-src 'self' $socket $images",
+        "worker-src 'self'",
+        "manifest-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+        "report-uri $CSP_REPORT_PATH",
+        "report-to csp",
+    ], "; ")
+}
+
+/// `withSecurityHeaders`: the common headers on every response (an upgrade
+/// aside), a page's CSP too; a header already set is kept.
+pub fn with_security_headers(r: ApiResponse, https: bool, host: str) -> ApiResponse {
+    if r.status == 101 { return r.clone() }
+    let out = r.clone()
+    let add: Vec<(str, str)> = [
+        ("strict-transport-security", "max-age=31536000; includeSubDomains"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "strict-origin-when-cross-origin"),
+        ("x-frame-options", "DENY"),
+        ("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()"),
+    ]
+    let ctype: str = match (out.headers.find_index { h => std.text.lower(h.0) == "content-type" }) { .Some(i) => std.text.lower(out.headers[i].1), .None => "" }
+    if ctype.starts_with("text/html") {
+        add.push(("content-security-policy", "frame-ancestors 'none'"))
+        add.push(("content-security-policy-report-only", content_security_policy(https, host)))
+        add.push(("reporting-endpoints", "csp=\"$CSP_REPORT_PATH\""))
+    }
+    for (k, v) in add { if !(out.headers.any { h => std.text.lower(h.0) == k }) { out.headers.push((k.clone(), v.clone())) } }
+    out
+}
+
+// ---- CSP reports ----
+
+/// `receiveCspReport`: logged (clipped), never an error.
+pub fn receive_csp_report(req: ApiRequest) -> ApiResponse needs { std.sys.Stdio } {
+    if req.method != "POST" { return ApiResponse { status: 405, headers: [], body: .Some("Method not allowed") } }
+    let length: f64 = sl.model.js_to_number(req.header("content-length") ?? "0")
+    if length > MAX_REPORT_BYTES.to_f64() { return ApiResponse { status: 413, headers: [], body: .None } }
+    std.sys.Stdio.eprintln("csp-report ${js_slice_units(req.body, 4000)}")
+    ApiResponse { status: 204, headers: [], body: .None }
+}
+
+// ---- The logo proxy (logoProxy.ts) ----
+
+/// An upstream image fetch (no redirects followed).
+pub struct LogoReply { pub status: u16, pub headers: Vec<(str, str)>, pub body: Vec<u8> }
+
+pub service LogoFetch {
+    fn get(url: str) -> LogoReply fails { slsources.FeedError };
+}
+
+/// Nothing upstream is reached.
+pub layer LogoFetch.Off: LogoFetch {
+    fn get(url: str) -> LogoReply fails { slsources.FeedError } { fail slsources.FeedError { url: url.clone(), why: "fetch failed (offline)" } }
+}
+
+/// The logo hosts themselves, over Blood's HTTP client.
+pub layer LogoFetch.Live: LogoFetch needs { http.Client } {
+    fn get(url: str) -> LogoReply fails { slsources.FeedError } {
+        let resp = http.Client.execute(http.ClientRequest.get(url)) catch {
+            http.ClientError.Request { kind, .. } => fail slsources.FeedError { url: url.clone(), why: std.text.show(kind) },
+            http.ClientError.Response { status, .. } => return LogoReply { status, headers: [], body: [] },
+        }
+        let hs: Vec<(str, str)> = []
+        for name in ["content-type", "etag", "last-modified", "location"] { if resp.header(name) is .Some(v) { hs.push((name.clone(), v.clone())) } }
+        let body: Vec<u8> = []
+        for b in resp.bytes() { body.push(b) }
+        LogoReply { status: resp.status, headers: hs, body }
+    }
+}
+
+/// A parity run's logo hosts (parity/logo-sandbox/): `<fnv(url)>.meta`
+/// (`{status, headers}`) and `<fnv(url)>.bin`.
+pub layer LogoFetch.Mock(dir: str): LogoFetch needs { std.sys.Fs } {
+    fn get(url: str) -> LogoReply fails { slsources.FeedError } {
+        let k: str = slsources.record_key(url)
+        let meta: str = std.sys.Fs.read_text("$dir/$k.meta") ?? ""
+        if meta == "" { fail slsources.FeedError { url: url.clone(), why: "fetch failed (offline: $url)" } }
+        let doc = std.json.Doc.parse(meta) catch { _ => fail slsources.FeedError { url: url.clone(), why: "bad sandbox" } }
+        let r = doc.root()
+        let hs: Vec<(str, str)> = []
+        if r.get("headers") is .Some(h) { let it = h.fields(); while it.next(h) is .Some(f) { hs.push((std.text.lower(f.key_str()), f.value.as_str() ?? "")) } }
+        let body: Vec<u8> = std.sys.Fs.read("$dir/$k.bin") ?? []
+        LogoReply { status: (match r.get("status") { .Some(s) => s.as_i64() ?? 200, .None => 200 }).to_u16(), headers: hs, body }
+    }
+}
+
+priv fn logo_host_allowed(host: str) -> bool {
+    host == "a.espncdn.com" || host == "www.mlbstatic.com" || host == "img.mlbstatic.com" || host == "assets.nhle.com" || host == "sleepercdn.com"
+}
+
+/// `allowed`: https on an allowed host (no port, no credentials).
+priv fn logo_allowed(url: str) -> bool {
+    match https_parts(url) { .Some((userinfo, host, port)) => logo_host_allowed(host), .None => false }
+}
+
+priv fn header_value(hs: Vec<(str, str)>, name: str) -> Option<str> {
+    match (hs.find_index { h => h.0 == name }) { .Some(i) => .Some(hs[i].1.clone()), .None => .None }
+}
+
+/// A redirect's next URL (`new URL(location, url)`): absolute as is, a
+/// path on the same origin.
+priv fn resolve_location(location: str, base: str) -> Option<str> {
+    if location.starts_with("https://") || location.starts_with("http://") { return .Some(location.clone()) }
+    let .Some((_, host, port)) = https_parts(base) else { return .None }
+    let origin: str = "https://$host${if port != "" { ":$port" } else { "" }}"
+    if location.starts_with("//") { return .Some("https:$location") }
+    if location.starts_with("/") { return .Some("$origin$location") }
+    .None
+}
+
+/// What became of fetching a logo.
+priv enum Fetched { Got(LogoReply), Refused, Threw }
+
+/// `fetchAllowed`: up to three redirects, each to an allowed host. A
+/// network failure isn't caught in production: it escapes the Worker.
+priv fn fetch_allowed(target: str) -> Fetched needs { LogoFetch } {
+    let url: str = target.clone()
+    let hop: i64 = 0
+    while hop <= MAX_LOGO_REDIRECTS {
+        let r = LogoFetch.get(url) catch { _ => return Fetched.Threw }
+        let location = header_value(r.headers, "location")
+        if r.status < 300u16 || r.status > 399u16 || location is .None { return Fetched.Got(r) }
+        let .Some(next) = resolve_location(location ?? "", url) else { return Fetched.Refused }
+        if !logo_allowed(next) { return Fetched.Refused }
+        url = next
+        hop += 1
+    }
+    Fetched.Refused
+}
+
+/// `matches` (If-None-Match): any listed tag, weak or strong, or `*`.
+priv fn etag_matches(if_none_match: Option<str>, etag: str) -> bool {
+    let .Some(h) = if_none_match else { return false }
+    if h == "" { return false }
+    let want: str = strip_weak(sl.model.js_trim(etag))
+    for tag in h.split(",") { let t: str = sl.model.js_trim(tag); if t == "*" || strip_weak(t) == want { return true } }
+    false
+}
+
+priv fn strip_weak(t: str) -> str { if t.starts_with("W/") { t[2..].clone() } else { t.clone() } }
+
+/// `serveLogo`: an allowed host's image, cached a week, sandboxed. None:
+/// it threw (an upstream network failure).
+pub fn serve_logo(req: ApiRequest) -> Option<ApiResponse> needs { LogoFetch } {
+    let r = serve_logo_inner(req)
+    r
+}
+
+priv fn serve_logo_inner(req: ApiRequest) -> Option<ApiResponse> needs { LogoFetch } {
+    let url = parse_url(req.target)
+    let u: str = url.param("u") ?? ""
+    // `new URL(u)` refuses what has no scheme.
+    if !sl.re.matches(u, "^[A-Za-z][A-Za-z0-9+.-]*:") { return .Some(ApiResponse { status: 400, headers: [], body: .Some("Bad logo URL") }) }
+    if !logo_allowed(u) { return .Some(ApiResponse { status: 403, headers: [], body: .Some("Logo host not allowed") }) }
+    let up: LogoReply = match fetch_allowed(u) {
+        Fetched.Got(x) => x,
+        Fetched.Refused => return .Some(ApiResponse { status: 502, headers: [], body: .Some("Logo unavailable") }),
+        Fetched.Threw => return .None,
+    }
+    let ctype: str = header_value(up.headers, "content-type") ?? ""
+    if up.status < 200u16 || up.status > 299u16 || !ctype.starts_with("image/") { return .Some(ApiResponse { status: 502, headers: [], body: .Some("Logo unavailable") }) }
+    let hs: Vec<(str, str)> = [("content-type", ctype.clone()), ("cache-control", "public, max-age=$LOGO_MAX_AGE"), ("access-control-allow-origin", "*"), ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")]
+    let etag = header_value(up.headers, "etag")
+    if etag is .Some(e) { hs.push(("etag", e.clone())) }
+    if header_value(up.headers, "last-modified") is .Some(m) { hs.push(("last-modified", m.clone())) }
+    if etag is .Some(e) && etag_matches(req.header("if-none-match"), e) { return .Some(ApiResponse { status: 304, headers: hs, body: .None }) }
+    .Some(ApiResponse { status: 200, headers: hs, body: .None, raw: .Some(up.body.clone()) })
+}
+
+// ---- The front ----
+
+/// `fetch` and `route`: the canonical host, /health, the logo proxy, CSP
+/// reports, then the app; security headers on what comes back.
+pub fn serve_edge(req: ApiRequest, mut state: ApiState, https: bool, now_ms: i64) -> ApiResponse needs { Objects, LogoFetch, PushTransport, slsources.GoogleTokens, slsources.FantasyWrites, std.sys.Fs, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let host: str = req.header("host") ?? "localhost"
+    let q: u64 = req.target.find("?") catch { NotFound => req.target.len() }
+    let path: str = req.target[0..q].clone()
+    let r: ApiResponse = if canonical_redirect(host, req.target, req.method, state.canonical_host) is .Some(x) { x }
+        else if path == "/health" { health(state.version, now_ms) }
+        else if path == LOGO_PATH && req.method == "GET" {
+            match serve_logo(req) {
+                .Some(x) => x,
+                // Thrown out of the Worker: the runtime's 500, no headers added (P-WORKER-THROW).
+                .None => return ApiResponse { status: 500, headers: [], body: .Some("Internal Server Error") },
+            }
+        }
+        else if path == CSP_REPORT_PATH { receive_csp_report(req) }
+        else { serve_request(req, mut state, now_ms) }
+    with_security_headers(r, https, host)
+}
+
+@derive(sql.Row)
+priv struct OneRow { one: i64 }
+
+/// `/health`: the database answers and the loop runs.
+priv fn health(version: str, now_ms: i64) -> ApiResponse needs { Objects, sql.Db } {
+    let r: Result<(), sql.Error> = try {
+        let _ = sql"SELECT 1 AS one".query_opt<OneRow>()?
+        Objects.ensure_scheduler(now_ms)?
+    }
+    match r {
+        .Ok(_) => ApiResponse { status: 200, headers: [("content-type", "application/json")], body: .Some(if version != "" { "{\"ok\":true,\"version\":${std.json.encode(version)}}" } else { "{\"ok\":true}" }) },
+        .Err(_) => ApiResponse { status: 503, headers: [("content-type", "application/json")], body: .Some("{\"ok\":false}") },
+    }
+}

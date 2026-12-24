@@ -1,0 +1,200 @@
+/// Agents' Kalshi trades (docs/adr/0008): proposals the Viewer approves or
+/// rejects, and what's been spent. A port of `src/lib/agents/trading.ts`
+/// (trade key, approve, close, recent, expire, read) and `decide.ts`.
+/// Orders go through `slsources.KalshiWrites`: refused in the server, a
+/// sandbox's recorded replies in parity runs, never Kalshi.
+namespace slserver
+
+@derive(sql.Row)
+pub struct TradeKeyRow {
+    pub viewer_id: str,
+    pub key_id: str,
+    pub key_ciphertext: str,
+    pub key_iv: str,
+    pub max_order_dollars: f64,
+    pub max_daily_dollars: f64,
+    pub connected_at: str,
+}
+
+pub fn trade_key_row(viewer_id: str) -> Option<TradeKeyRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT viewer_id, key_id, key_ciphertext, key_iv, max_order_dollars, max_daily_dollars, connected_at FROM kalshi_trade_keys WHERE viewer_id = $viewer_id".query_opt<TradeKeyRow>()?
+}
+
+/// The trade key, unsealed and ready to sign (a legacy seal bound anew).
+pub fn trade_account(key: TradeKeyRow, secret: str) -> slsources.KalshiAccount needs { sql.Db, std.sys.Random } fails { KalshiStepError } {
+    let pem = unseal(secret, key.key_ciphertext, key.key_iv, "kalshi-trade", key.viewer_id)?
+    if !key.key_ciphertext.starts_with("v1:") {
+        let (c, iv) = seal(secret, pem, "kalshi-trade", key.viewer_id)?
+        sql"UPDATE kalshi_trade_keys SET key_ciphertext = $c, key_iv = $iv WHERE viewer_id = ${key.viewer_id} AND key_ciphertext = ${key.key_ciphertext}".exec() catch { e => fail KalshiStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}" } }
+    }
+    slsources.KalshiAccount.import(key.key_id, pem) catch { e => fail KalshiStepError { status: e.status.to_i64(), message: e.message.clone() } }
+}
+
+/// A proposal as stored, every column in the schema's order.
+@derive(sql.Row, Eq, Show)
+pub struct ProposalRow {
+    pub id: str,
+    pub viewer_id: str,
+    pub token_id: str,
+    pub agent_name: str,
+    pub market_ticker: str,
+    pub market_title: str,
+    pub side: str,
+    pub action: str,
+    pub count: i64,
+    pub limit_cents: i64,
+    pub max_cost_dollars: f64,
+    pub note: Option<str>,
+    pub status: str,
+    pub created_at: str,
+    pub expires_at: str,
+    pub decided_at: Option<str>,
+    pub approved_day: Option<str>,
+    pub order_id: Option<str>,
+    pub filled_count: Option<f64>,
+    pub avg_price_dollars: Option<f64>,
+    pub fees_dollars: Option<f64>,
+    pub error: Option<str>,
+    pub device_token_id: Option<str>,
+    pub device_name: Option<str>,
+}
+
+pub const PROPOSAL_COLUMNS: str = "id, viewer_id, token_id, agent_name, market_ticker, market_title, side, action, count, limit_cents, max_cost_dollars, note, status, created_at, expires_at, decided_at, approved_day, order_id, filled_count, avg_price_dollars, fees_dollars, error, device_token_id, device_name"
+
+priv fn opt_num(x: Option<f64>) -> str { match x { .Some(v) => sl.model.js_string(v), .None => "null" } }
+
+/// A proposal as the API writes it (`status` as given).
+pub fn proposal_json(p: ProposalRow, status: str) -> str {
+    "{\"id\":${std.json.encode(p.id)},\"viewerId\":${std.json.encode(p.viewer_id)},\"tokenId\":${std.json.encode(p.token_id)},\"agentName\":${std.json.encode(p.agent_name)},\"marketTicker\":${std.json.encode(p.market_ticker)},\"marketTitle\":${std.json.encode(p.market_title)},\"side\":${std.json.encode(p.side)},\"action\":${std.json.encode(p.action)},\"count\":${p.count},\"limitCents\":${p.limit_cents},\"maxCostDollars\":${sl.model.js_string(p.max_cost_dollars)},\"note\":${std.json.encode(p.note)},\"status\":${std.json.encode(status)},\"createdAt\":${std.json.encode(p.created_at)},\"expiresAt\":${std.json.encode(p.expires_at)},\"decidedAt\":${std.json.encode(p.decided_at)},\"approvedDay\":${std.json.encode(p.approved_day)},\"orderId\":${std.json.encode(p.order_id)},\"filledCount\":${opt_num(p.filled_count)},\"avgPriceDollars\":${opt_num(p.avg_price_dollars)},\"feesDollars\":${opt_num(p.fees_dollars)},\"error\":${std.json.encode(p.error)},\"deviceTokenId\":${std.json.encode(p.device_token_id)},\"deviceName\":${std.json.encode(p.device_name)}}"
+}
+
+pub fn ProposalRow.spent(p: ProposalRow) -> f64 { sl.agents.spent_on(p.status, p.action, p.max_cost_dollars, p.filled_count, p.avg_price_dollars, p.fees_dollars) }
+
+/// What approved orders spent on a Sports Day.
+priv fn spent_today(viewer_id: str, day: str) -> f64 needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT ${sql.frag(PROPOSAL_COLUMNS)} FROM trade_proposals WHERE viewer_id = $viewer_id AND approved_day = $day AND status IN ('placing', 'unknown', 'filled', 'partial') ORDER BY viewer_id, created_at, rowid".query_as<ProposalRow>()?
+    let n: f64 = 0.0
+    for p in rows { n = n + p.spent() }
+    n
+}
+
+/// The Mac app acting, for the record.
+@derive(Eq, Show)
+pub struct Device { pub token_id: str, pub name: str }
+
+/// Why an approval can't run (production's `UserError`).
+@derive(Eq, Show)
+pub enum TradeRefusal {
+    Refused { message: str },
+    Db { message: str },
+}
+
+priv fn db_refusal(e: sql.Error) -> TradeRefusal { TradeRefusal.Db { message: "D1_ERROR: ${std.text.show(e)}" } }
+
+priv fn fill_status(filled: f64, count: i64) -> str { if filled == 0.0 { "unfilled" } else if filled < count.to_f64() { "partial" } else { "filled" } }
+
+/// Approve a live, pending proposal (one click wins) and place its order
+/// within the caps; the order's outcome is kept on it.
+pub fn approve_trade(viewer_id: str, id: str, secret: str, now_ms: i64, device: Option<Device>) -> ProposalRow needs { PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { TradeRefusal } {
+    let key = trade_key_row(viewer_id) catch { e => fail db_refusal(e) }
+    let .Some(k) = key else { fail TradeRefusal.Refused { message: "Connect a Kalshi trade key first." } }
+    let now: str = sl.time.iso_ms(now_ms)
+    let day: str = sl.sportsday.sports_day_of(now_ms)
+    let dev_id: Option<str> = match device { .Some(d) => .Some(d.token_id.clone()), .None => .None }
+    let dev_name: Option<str> = match device { .Some(d) => .Some(d.name.clone()), .None => .None }
+    // One click wins: only a live, pending proposal, from a token that still works, moves to
+    // placing, checked and claimed in one statement as production's is (on D1 no read can sit
+    // between the check and the claim, H-D1-TX).
+    let claimed: Vec<ProposalRow> = sql"UPDATE trade_proposals SET status = 'placing', decided_at = $now, approved_day = $day, device_token_id = $dev_id, device_name = $dev_name WHERE id = $id AND viewer_id = $viewer_id AND status = 'pending' AND expires_at > $now AND EXISTS (SELECT 1 FROM api_tokens WHERE api_tokens.id = trade_proposals.token_id AND api_tokens.revoked_at IS NULL) RETURNING ${sql.frag(PROPOSAL_COLUMNS)}".query_as<ProposalRow>() catch { e => fail db_refusal(e) }
+    if claimed.len() == 0 { fail TradeRefusal.Refused { message: "This proposal has already been decided, has expired, or its Agent’s token was revoked." } }
+    let c = claimed[0]
+    let spent: f64 = (spent_today(viewer_id, day) catch { e => fail db_refusal(e) }) - c.spent()
+    if sl.agents.cap_problem(c.max_cost_dollars, k.max_order_dollars, k.max_daily_dollars, spent) is .Some(problem) {
+        return finish_trade(id, "failed", .None, .None, .None, .None, .Some(problem))?
+    }
+    let account: Result<slsources.KalshiAccount, KalshiStepError> = try trade_account(k, secret)
+    let a = match account {
+        .Ok(x) => x,
+        .Err(e) => {
+            report_error("trading", e.message, [("step", std.json.encode("place")), ("id", std.json.encode(id))], now_ms)
+            return finish_trade(id, "failed", .None, .None, .None, .None, .Some(e.message.clone()))?
+        },
+    }
+    let o = sl.kalshi.OrderIntent { side: c.side.clone(), action: c.action.clone(), count: c.count.to_f64(), limit_cents: c.limit_cents.to_f64() }
+    let body: str = std.json.encode(sl.kalshi.order_body(c.market_ticker, o, c.id))
+    let p = slsources.KalshiPacer {}
+    let sent: Result<str, slsources.KalshiError> = try slsources.kalshi_write(a, mut p, "POST", "/portfolio/events/orders", .Some(body))
+    a.close()
+    match sent {
+        .Ok(text) => {
+            let reply: Option<sl.kalshi.OrderReply> = decode_opt<sl.kalshi.OrderReply>(text)
+            let .Some(r) = reply else {
+                report_error("trading", "Unexpected order reply", [("step", std.json.encode("place")), ("id", std.json.encode(id))], now_ms)
+                return finish_trade(id, "unknown", .None, .None, .None, .None, .Some("Unexpected order reply"))?
+            }
+            let result = sl.kalshi.read_order_reply(c.side, r)
+            let avg: Option<f64> = match result.avg_price { .Some(n) => .Some(n.v), .None => .None }
+            finish_trade(id, fill_status(result.filled.v, c.count), .Some(result.order_id.clone()), .Some(result.filled.v), avg, .Some(result.fees.v), .None)?
+        },
+        .Err(e) => {
+            report_error("trading", e.message, [("step", std.json.encode("place")), ("id", std.json.encode(id))], now_ms)
+            // Kalshi refused it (4xx): nothing was placed; anything else may have.
+            let refused: bool = e.status >= 400 && e.status < 500
+            finish_trade(id, if refused { "failed" } else { "unknown" }, .None, .None, .None, .None, .Some(e.message.clone()))?
+        },
+    }
+}
+
+priv fn finish_trade(id: str, status: str, order_id: Option<str>, filled: Option<f64>, avg: Option<f64>, fees: Option<f64>, error: Option<str>) -> ProposalRow needs { sql.Db } fails { TradeRefusal } {
+    let r: Result<Vec<ProposalRow>, sql.Error> = match order_id {
+        .Some(o) => try sql"UPDATE trade_proposals SET status = $status, order_id = $o, filled_count = $filled, avg_price_dollars = $avg, fees_dollars = $fees WHERE id = $id RETURNING ${sql.frag(PROPOSAL_COLUMNS)}".returning_all<ProposalRow>(),
+        .None => try sql"UPDATE trade_proposals SET status = $status, error = $error WHERE id = $id RETURNING ${sql.frag(PROPOSAL_COLUMNS)}".returning_all<ProposalRow>(),
+    }
+    let rows = match r { .Ok(x) => x, .Err(e) => fail db_refusal(e) }
+    rows[0].clone()
+}
+
+/// Reject (or cancel) a pending proposal; `None` if it isn't one.
+pub fn close_trade(viewer_id: str, id: str, status: str, now_ms: i64, device: Option<Device>) -> Option<ProposalRow> needs { sql.Db } fails { sql.Error } {
+    let now: str = sl.time.iso_ms(now_ms)
+    let rows = match device {
+        .Some(d) => sql"UPDATE trade_proposals SET status = $status, decided_at = $now, device_token_id = ${d.token_id}, device_name = ${d.name} WHERE id = $id AND viewer_id = $viewer_id AND status = 'pending' RETURNING ${sql.frag(PROPOSAL_COLUMNS)}".returning_all<ProposalRow>()?,
+        .None => sql"UPDATE trade_proposals SET status = $status, decided_at = $now WHERE id = $id AND viewer_id = $viewer_id AND status = 'pending' RETURNING ${sql.frag(PROPOSAL_COLUMNS)}".returning_all<ProposalRow>()?,
+    }
+    if rows.len() == 0 { .None } else { .Some(rows[0].clone()) }
+}
+
+/// A decided proposal (anything but pending): an approval's or rejection's record.
+pub fn decided_proposal(viewer_id: str, id: str) -> Option<ProposalRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(PROPOSAL_COLUMNS)} FROM trade_proposals WHERE id = $id AND viewer_id = $viewer_id AND status != 'pending'".query_opt<ProposalRow>()?
+}
+
+/// The Agents page's trading: the key's caps, today's spending, the latest
+/// proposals (pending first), expiring the stale ones as it reads.
+pub fn read_trading(viewer_id: str, now_ms: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let now: str = sl.time.iso_ms(now_ms)
+    sql"UPDATE trade_proposals SET status = 'expired' WHERE viewer_id = $viewer_id AND status = 'pending' AND expires_at <= $now".exec()?
+    let key = trade_key_row(viewer_id)?
+    let today: str = sl.sportsday.sports_day_of(now_ms)
+    // As `trade_proposals_viewer_idx` walks them, backwards.
+    let rows = sql"SELECT ${sql.frag(PROPOSAL_COLUMNS)} FROM trade_proposals WHERE viewer_id = $viewer_id ORDER BY created_at DESC, rowid DESC LIMIT 30".query_as<ProposalRow>()?
+    let spent: f64 = 0.0
+    let pending: Vec<str> = []
+    let rest: Vec<str> = []
+    for p in rows {
+        let status: str = sl.agents.status_of(p.status, p.expires_at, now_ms)
+        let x = p.clone()
+        x.status = status.clone()
+        if p.approved_day == .Some(today.clone()) && sl.agents.is_spending(status) { spent = spent + x.spent() }
+        if status == "pending" { pending.push(proposal_json(p, status)) } else { rest.push(proposal_json(p, status)) }
+    }
+    for r in rest { pending.push(r.clone()) }
+    let key_json: str = match key {
+        .Some(k) => "{\"keyId\":${std.json.encode(k.key_id)},\"maxOrderDollars\":${sl.model.js_string(k.max_order_dollars)},\"maxDailyDollars\":${sl.model.js_string(k.max_daily_dollars)},\"connectedAt\":${std.json.encode(k.connected_at)}}",
+        .None => "null",
+    }
+    "{\"key\":$key_json,\"spentToday\":${sl.model.js_string(spent)},\"trades\":[${std.text.join(pending, ",")}]}"
+}
+
+@derive(sql.Row)
+priv struct IdOnly { id: str }

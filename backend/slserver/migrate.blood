@@ -1,0 +1,49 @@
+/// Sportsline's D1 schema, from its own Drizzle migrations (`drizzle/*.sql`,
+/// read from the Sportsline checkout and never changed).
+namespace slserver
+
+pub struct MigrateReport {
+    pub applied: u64,
+    pub files: u64,
+    /// The first migration that failed, and how.
+    pub failed: Option<(str, sql.Error)>,
+}
+
+/// The migration files in `dir`, in name order (`0000_init.sql`, …).
+pub fn migration_files(dir: str) -> Vec<sql.Migration> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if e.name.ends_with(".sql") { names.push(e.name.clone()) }
+    }
+    names.sort()
+    let out: Vec<sql.Migration> = []
+    for n in names {
+        let version: i64 = (std.num.parse_i64(n[0..4]) ?? 0) + 1
+        let up = std.sys.Fs.read_text(std.path.join(dir, n))?
+        out.push(sql.Migration { version, name: n.clone(), up: d1_compat(up) })
+    }
+    out
+}
+
+/// Applies the migrations one at a time (each in its own transaction, as
+/// `sql.migrate` does), stopping at the first that fails.
+/// What Sportsline's D1 schema needs to run on bsqlite: bsqlite refuses any
+/// expression column default (`DEFAULT (1 + 2)` as much as better-auth's
+/// `DEFAULT (cast(unixepoch('subsecond') * 1000 as integer))`), so those
+/// defaults are dropped. They're only on better-auth's tables, which this
+/// slice never writes. Literal defaults are kept.
+pub fn d1_compat(up: str) -> str {
+    up.replace(" DEFAULT (cast(unixepoch('subsecond') * 1000 as integer))", "")
+}
+
+pub fn migrate_dir(dir: str) -> MigrateReport needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, std.Malformed } {
+    let files = migration_files(dir)?
+    let applied: u64 = 0
+    for k in 1..=files.len() {
+        let n: u64 = sql.migrate(files.view_of()[0..k]) catch {
+            e => return MigrateReport { applied, files: files.len(), failed: .Some((files[k - 1].name.clone(), e)) },
+        }
+        applied += n
+    }
+    MigrateReport { applied, files: files.len(), failed: .None }
+}

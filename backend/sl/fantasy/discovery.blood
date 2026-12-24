@@ -1,0 +1,242 @@
+/// Each pro Team's next Game (ESPN's `proTeamSchedules_wl`) and the
+/// Viewer's leagues from ESPN's fan profile or a pasted league URL: ports
+/// of `proSchedule.ts` and `discovery.ts`. Pure.
+namespace sl.fantasy
+
+// ---- proSchedule.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct WireProGame {
+    @std.Json(omit_empty: true) pub id: Option<f64>,
+    @std.Json(omit_empty: true) pub date: Option<f64>,
+    @std.Json(rename: "homeProTeamId", omit_empty: true) pub home_pro_team_id: Option<f64>,
+    @std.Json(rename: "awayProTeamId", omit_empty: true) pub away_pro_team_id: Option<f64>,
+    @std.Json(rename: "startTimeTBD", omit_empty: true) pub start_time_tbd: Option<bool>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireProTeam {
+    @std.Json(omit_empty: true) pub id: Option<f64>,
+    @std.Json(omit_empty: true) pub abbrev: Option<str>,
+    @std.Json(rename: "proGamesByScoringPeriod", omit_empty: true) pub pro_games_by_scoring_period: Option<Map<str, Vec<WireProGame>>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireProSettings {
+    @std.Json(rename: "proTeams", omit_empty: true) pub pro_teams: Option<Vec<WireProTeam>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireProSchedule {
+    @std.Json(omit_empty: true) pub settings: Option<WireProSettings>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NextGame {
+    @std.Json(rename: "startsAt") pub starts_at: sl.model.Num,
+    pub opponent: Option<str>,
+    pub home: bool,
+    pub tbd: bool,
+}
+
+/// One pro Team's next Game, by ESPN pro team id.
+@derive(Eq, Show, std.Json)
+pub struct NextGameOf {
+    pub id: sl.model.Num,
+    pub game: NextGame,
+}
+
+pub const IN_PROGRESS_MS: f64 = 14400000.0
+
+/// `Object.values` order of a record keyed by scoring period.
+priv fn js_key_order(keys: Vec<str>) -> Vec<str> {
+    let order = Stats.empty()
+    for k in keys { order.set(k, 0.0) }
+    order.keys
+}
+
+/// Each pro Team's next Game from `now`, in `Map` insertion order.
+pub fn next_games(wire: WireProSchedule, now: f64) -> Vec<NextGameOf> {
+    let teams: Vec<WireProTeam> = match wire.settings { .Some(s) => s.pro_teams.clone() ?? [], .None => [] }
+    // `new Map(...)`: the last abbreviation per id wins.
+    let ab_ids: Vec<f64> = []
+    let ab_vals: Vec<str> = []
+    for t in teams {
+        let .Some(id) = t.id else { continue }
+        let .Some(a) = t.abbrev else { continue }
+        if a == "" { continue }
+        match (ab_ids.find_index { x => x == id }) { .Some(i) => { ab_vals[i] = a.clone() }, .None => { ab_ids.push(id); ab_vals.push(a.clone()) } }
+    }
+    let out: Vec<NextGameOf> = []
+    for t in teams {
+        let .Some(id) = t.id else { continue }
+        if id == 0.0 { continue }
+        let best: Option<WireProGame> = .None
+        if t.pro_games_by_scoring_period is .Some(m) {
+            for k in js_key_order(m.keys()) {
+                for g in m.lookup(k) ?? [] {
+                    let .Some(d) = g.date else { continue }
+                    if d < now - IN_PROGRESS_MS { continue }
+                    let better: bool = match best { .Some(b) => d < (b.date ?? 0.0), .None => true }
+                    if better { best = .Some(g.clone()) }
+                }
+            }
+        }
+        let .Some(b) = best else { continue }
+        let home: bool = b.home_pro_team_id == .Some(id)
+        let other: Option<f64> = if home { b.away_pro_team_id } else { b.home_pro_team_id }
+        let opponent: Option<str> = match other {
+            .Some(o) => match (ab_ids.find_index { x => x == o }) { .Some(i) => .Some(ab_vals[i].clone()), .None => .None },
+            .None => .None,
+        }
+        let game = NextGame { starts_at: sl.model.Num { v: b.date ?? 0.0 }, opponent, home, tbd: b.start_time_tbd == .Some(true) }
+        // `Map.set` on an id seen before keeps its place.
+        match (out.find_index { x => x.id.v == id }) {
+            .Some(i) => { out[i].game = game },
+            .None => out.push(NextGameOf { id: sl.model.Num { v: id }, game }),
+        }
+    }
+    out
+}
+
+// ---- discovery.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct DiscoveredLeague {
+    pub sport: FantasySport,
+    @std.Json(rename: "leagueId") pub league_id: str,
+    pub season: Option<sl.model.Num>,
+    @std.Json(rename: "teamId") pub team_id: Option<sl.model.Num>,
+    pub name: str,
+    @std.Json(rename: "teamName") pub team_name: Option<str>,
+}
+
+/// `num(v)`: a number, or a non-empty string's `Number()`.
+priv fn d_num(n: Option<std.json.DocNode>) -> Option<sl.model.Num> {
+    let .Some(x) = n else { return .None }
+    if x.as_f64() is .Some(f) && x.is_number() { return .Some(sl.model.Num { v: f }) }
+    if x.as_str() is .Some(s) && s != "" { return .Some(sl.model.Num { v: sl.model.js_to_number(s) }) }
+    .None
+}
+
+/// `str(v)`: a non-empty string, or a number's `String()`.
+priv fn d_str(n: Option<std.json.DocNode>) -> Option<str> {
+    let .Some(x) = n else { return .None }
+    if x.as_str() is .Some(s) { return if s != "" { .Some(s) } else { .None } }
+    if x.is_number() { if x.as_f64() is .Some(f) { return .Some(sl.model.js_string(f)) } }
+    .None
+}
+
+priv fn or(a: Option<str>, b: Option<str>) -> Option<str> { if a is .Some(_) { a.clone() } else { b.clone() } }
+
+priv fn get(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> {
+    if !n.is_object() { return .None }
+    n.get(key)
+}
+
+priv fn game_sport(id: f64) -> Option<FantasySport> {
+    if id == 1.0 { return .Some(.Football) }
+    if id == 2.0 { return .Some(.Baseball) }
+    if id == 3.0 { return .Some(.Basketball) }
+    .None
+}
+
+priv fn from_entry(entry: std.json.DocNode) -> Option<DiscoveredLeague> {
+    let group: Option<std.json.DocNode> = .None
+    if get(entry, "groups") is .Some(gs) && gs.is_array() {
+        for i in 0..gs.len() {
+            if gs.at(i) is .Some(g) && g.is_object() { group = .Some(g); break }
+        }
+    }
+    let from_group: Option<str> = match group { .Some(g) => d_str(get(g, "groupId")), .None => Option.None }
+    let league_id: Option<str> = or(from_group, d_str(get(entry, "leagueId")))
+    let by_game: Option<FantasySport> = match d_num(get(entry, "gameId")) { .Some(n) => game_sport(n.v), .None => .None }
+    let sport: Option<FantasySport> = match by_game {
+        .Some(s) => .Some(s),
+        .None => sport_of_code(d_str(get(entry, "gameAbbrev")) ?? d_str(get(entry, "abbrevGame")) ?? ""),
+    }
+    let .Some(lid) = league_id else { return .None }
+    let .Some(sp) = sport else { return .None }
+    let parts: Vec<str> = []
+    if d_str(get(entry, "entryLocation")) is .Some(l) { parts.push(l) }
+    if d_str(get(entry, "entryNickname")) is .Some(n) { parts.push(n) }
+    let team_name: str = std.text.join(parts, " ")
+    let group_name: Option<str> = match group { .Some(g) => d_str(get(g, "groupName")), .None => Option.None }
+    .Some(DiscoveredLeague {
+        sport: sp,
+        league_id: lid.clone(),
+        season: d_num(get(entry, "seasonId")),
+        team_id: d_num(get(entry, "entryId")),
+        name: group_name ?? "League $lid",
+        team_name: if team_name == "" { .None } else { .Some(team_name) },
+    })
+}
+
+priv fn from_flat(row: std.json.DocNode, sport: FantasySport) -> Option<DiscoveredLeague> {
+    let .Some(lid) = or(d_str(get(row, "leagueId")), d_str(get(row, "league_id"))) else { return .None }
+    .Some(DiscoveredLeague {
+        sport,
+        league_id: lid.clone(),
+        season: d_num(get(row, "seasonId")),
+        team_id: d_num(get(row, "teamId")),
+        name: d_str(get(row, "leagueName")) ?? d_str(get(row, "name")) ?? "League $lid",
+        team_name: d_str(get(row, "teamName")),
+    })
+}
+
+priv fn add(mut found: Vec<DiscoveredLeague>, l: Option<DiscoveredLeague>) {
+    let .Some(x) = l else { return }
+    match (found.find_index { f => f.sport == x.sport && f.league_id == x.league_id }) {
+        .None => found.push(x.clone()),
+        .Some(i) => {
+            if found[i].team_id is .None { found[i].team_id = x.team_id }
+            if found[i].team_name is .None { found[i].team_name = x.team_name.clone() }
+        },
+    }
+}
+
+/// The Viewer's leagues from ESPN's fan profile (raw JSON, any shape).
+pub fn discover_leagues(profile: str) -> Vec<DiscoveredLeague> {
+    let found: Vec<DiscoveredLeague> = []
+    let doc = std.json.Doc.parse(profile) catch { _ => return found }
+    let root = doc.root()
+    if !root.is_object() { return found }
+    let .Some(prefs) = root.get("preferences") else { return found }
+    if prefs.is_array() {
+        for i in 0..prefs.len() {
+            let .Some(p) = prefs.at(i) else { continue }
+            let .Some(meta) = get(p, "metaData") else { continue }
+            if get(meta, "entry") is .Some(e) && e.is_object() { add(mut found, from_entry(e)) }
+        }
+    }
+    if prefs.is_object() {
+        for (key, sport) in [("fantasyFootball", FantasySport.Football), ("fantasyBasketball", FantasySport.Basketball), ("fantasyBaseball", FantasySport.Baseball)] {
+            let .Some(rows) = prefs.get(key) else { continue }
+            if !rows.is_array() { continue }
+            for i in 0..rows.len() {
+                if rows.at(i) is .Some(r) && r.is_object() { add(mut found, from_flat(r, sport)) }
+            }
+        }
+    }
+    found
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueRef {
+    pub sport: FantasySport,
+    @std.Json(rename: "leagueId") pub league_id: str,
+    @std.Json(rename: "teamId") pub team_id: Option<sl.model.Num>,
+}
+
+/// A league id from a pasted ESPN league URL ("…/league?leagueId=123…").
+pub fn league_from_url(input: str) -> Option<LeagueRef> {
+    let sport: Option<FantasySport> = match sl.re.first_group(input, "fantasy\\.espn\\.com\\/(football|basketball|baseball)\\/", 1) {
+        .Some(s) => FantasySport.parse(s),
+        .None => .None,
+    }
+    let league_id: Option<str> = sl.re.first_group(input, "[?&]leagueId=(\\d+)", 1)
+    let team_id: Option<str> = sl.re.first_group(input, "[?&]teamId=(\\d+)", 1)
+    let .Some(sp) = sport else { return .None }
+    let .Some(lid) = league_id else { return .None }
+    .Some(LeagueRef { sport: sp, league_id: lid, team_id: match team_id { .Some(t) if t != "" => .Some(sl.model.Num { v: sl.model.js_to_number(t) }), _ => .None } })
+}

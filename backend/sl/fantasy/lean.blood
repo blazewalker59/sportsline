@@ -1,0 +1,18 @@
+namespace sl.fantasy
+
+const MIN_LEAN: f64 = 0.12
+
+/// How far a category leans, and which way: −1 (the opponent's, all the way)
+/// through 0 to 1 (the Viewer's). `categoryLean` in `fantasy/categories.ts`.
+/// `leader` is `mine`, `opponent`, `tie` or `None`.
+pub fn category_lean(leader: Option<str>, mine_value: Option<f64>, opponent_value: Option<f64>) -> f64 {
+    let .Some(l) = leader else { return 0.0 }
+    if l == "tie" { return 0.0 }
+    let sign: f64 = if l == "mine" { 1.0 } else { -1.0 }
+    let size: f64 = 1.0
+    if mine_value is .Some(a) && opponent_value is .Some(b) {
+        let scale: f64 = std.num.max(a.abs(), b.abs())
+        size = if scale == 0.0 { 0.0 } else { (a - b).abs() / scale }
+    }
+    sign * std.num.min(1.0, std.num.max(MIN_LEAN, size.sqrt()))
+}

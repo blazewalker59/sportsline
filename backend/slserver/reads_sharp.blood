@@ -1,0 +1,48 @@
+/// Sharp picks as `/sharp` serves them (`sharp/queries.ts`): the latest
+/// slate up to a day, and every pick's history.
+namespace slserver
+
+@derive(sql.Row)
+pub struct SharpRow {
+    pub id: str, pub day: str, pub rank: i64, pub kind: str, pub league: Option<str>, pub game_id: Option<str>, pub starts_at: str,
+    pub market_ticker: Option<str>, pub side: Option<str>, pub market_kind: Option<str>, pub title: str, pub game_label: str, pub game_title: Option<str>,
+    pub fair: f64, pub price: f64, pub fee: f64, pub edge: f64, pub ev_per_dollar: f64, pub grade: str, pub sources: str, pub legs: Option<str>, pub form: Option<str>,
+    pub worth_it_under: Option<f64>, pub current_price: Option<f64>, pub current_edge: Option<f64>, pub checked_at: Option<str>,
+    pub closing_price: Option<f64>, pub result: Option<str>, pub created_at: str,
+}
+
+pub const SHARP_COLUMNS: str = "id, day, rank, kind, league, game_id, starts_at, market_ticker, side, market_kind, title, game_label, game_title, fair, price, fee, edge, ev_per_dollar, grade, sources, legs, form, worth_it_under, current_price, current_edge, checked_at, closing_price, result, created_at"
+
+priv fn num_js(x: f64) -> str { sl.model.js_string(x) }
+priv fn opt_num_js(x: Option<f64>) -> str { match x { .Some(v) => sl.model.js_string(v), .None => "null" } }
+/// A JSON column (Drizzle's `mode: 'json'`): parsed, then written back.
+priv fn json_col(x: Option<str>) -> str { match x { .Some(t) => sl.model.js_json_text(t), .None => "null" } }
+
+/// A pick as Drizzle's `select()` gives it: every column, in schema order.
+priv fn sharp_json(r: SharpRow) -> str {
+    "{\"id\":${std.json.encode(r.id)},\"day\":${std.json.encode(r.day)},\"rank\":${r.rank},\"kind\":${std.json.encode(r.kind)},\"league\":${std.json.encode(r.league)},\"gameId\":${std.json.encode(r.game_id)},\"startsAt\":${std.json.encode(r.starts_at)},\"marketTicker\":${std.json.encode(r.market_ticker)},\"side\":${std.json.encode(r.side)},\"marketKind\":${std.json.encode(r.market_kind)},\"title\":${std.json.encode(r.title)},\"gameLabel\":${std.json.encode(r.game_label)},\"gameTitle\":${std.json.encode(r.game_title)},\"fair\":${num_js(r.fair)},\"price\":${num_js(r.price)},\"fee\":${num_js(r.fee)},\"edge\":${num_js(r.edge)},\"evPerDollar\":${num_js(r.ev_per_dollar)},\"grade\":${std.json.encode(r.grade)},\"sources\":${json_col(.Some(r.sources.clone()))},\"legs\":${json_col(r.legs)},\"form\":${json_col(r.form)},\"worthItUnder\":${opt_num_js(r.worth_it_under)},\"currentPrice\":${opt_num_js(r.current_price)},\"currentEdge\":${opt_num_js(r.current_edge)},\"checkedAt\":${std.json.encode(r.checked_at)},\"closingPrice\":${opt_num_js(r.closing_price)},\"result\":${std.json.encode(r.result)},\"createdAt\":${std.json.encode(r.created_at)}}"
+}
+
+@derive(sql.Row)
+priv struct DayOnly { day: str }
+
+/// The latest slate on or before `day` (`null` before the first).
+pub fn read_sharp_slate(day: str) -> str needs { sql.Db } fails { sql.Error } {
+    let .Some(latest) = sql"SELECT day FROM sharp_picks WHERE day <= $day ORDER BY day DESC LIMIT 1".query_opt<DayOnly>()? else { return "null" }
+    let parts: Vec<str> = []
+    // `sharp_picks_day_idx` walks the day's rows in rowid order: ties by it.
+    for r in sql"SELECT ${sql.frag(SHARP_COLUMNS)} FROM sharp_picks WHERE day = ${latest.day} ORDER BY rank, rowid".query_as<SharpRow>()? { parts.push(sharp_json(r)) }
+    "{\"day\":${std.json.encode(latest.day)},\"picks\":[${std.text.join(parts, ",")}]}"
+}
+
+@derive(sql.Row)
+priv struct SharpHistoryRow { id: str, day: str, kind: str, grade: str, price: f64, fair: f64, closing_price: Option<f64>, result: Option<str> }
+
+/// Every pick, newest day first.
+pub fn read_sharp_history() -> str needs { sql.Db } fails { sql.Error } {
+    let parts: Vec<str> = []
+    for r in sql"SELECT id, day, kind, grade, price, fair, closing_price, result FROM sharp_picks ORDER BY day DESC, rank, rowid".query_as<SharpHistoryRow>()? {
+        parts.push("{\"id\":${std.json.encode(r.id)},\"day\":${std.json.encode(r.day)},\"kind\":${std.json.encode(r.kind)},\"grade\":${std.json.encode(r.grade)},\"price\":${num_js(r.price)},\"fair\":${num_js(r.fair)},\"closingPrice\":${opt_num_js(r.closing_price)},\"result\":${std.json.encode(r.result)}}")
+    }
+    "[${std.text.join(parts, ",")}]"
+}

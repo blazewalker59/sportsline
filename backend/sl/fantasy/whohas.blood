@@ -1,0 +1,167 @@
+/// League rosters and Who Has? (CONTEXT.md, "Who Has?"): every team's
+/// Players, and the Injury Events found between one roster and the next.
+/// A port of `src/lib/fantasy/whoHas.ts`. Pure.
+namespace sl.fantasy
+
+@derive(Eq, Show, std.Json)
+pub struct RosterPlayer {
+    @std.Json(rename: "espnId") pub espn_id: i64,
+    pub name: str,
+    pub injury: Option<str>,
+    pub starter: bool,
+    pub owned: Option<sl.model.Num>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RosterTeam {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+    pub players: Vec<RosterPlayer>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueRosters {
+    pub at: str,
+    pub teams: Vec<RosterTeam>,
+}
+
+pub const ROSTERS_EVERY_MS: f64 = 3600000.0
+pub const NOTABLE_OWNED: f64 = 80.0
+pub const WHO_HAS_FOR_MS: f64 = 172800000.0
+
+pub fn rosters_of(sides: Vec<MatchupSide>, at_ms: i64) -> LeagueRosters {
+    let teams: Vec<RosterTeam> = []
+    for s in sides {
+        let players: Vec<RosterPlayer> = []
+        for p in s.lineup { players.push(RosterPlayer { espn_id: p.espn_id, name: p.name.clone(), injury: p.injury.clone(), starter: p.starter, owned: p.owned }) }
+        teams.push(RosterTeam { team_id: s.team_id, name: s.name.clone(), abbrev: s.abbrev.clone(), players })
+    }
+    LeagueRosters { at: sl.time.iso_ms(at_ms), teams }
+}
+
+/// Whether the rosters kept are due to be kept again.
+pub fn rosters_due(kept: Option<LeagueRosters>, now_ms: f64) -> bool {
+    let .Some(k) = kept else { return true }
+    match sl.time.parse_opt(k.at) { .Some(ms) => now_ms - ms.to_f64() >= ROSTERS_EVERY_MS, .None => false }
+}
+
+priv fn ends_with_list(s: str) -> bool { s.ends_with("_DL") || s.ends_with("_IL") }
+
+/// How serious a status is: 0 playing, 1 doubtful, 2 out, 3 injured reserve or list.
+pub fn severity(status: Option<str>) -> i64 {
+    let .Some(s) = status else { return 0 }
+    if s == "" { return 0 }
+    if s.contains("INJURY_RESERVE") || ends_with_list(s) { return 3 }
+    if s == "OUT" { return 2 }
+    if s == "DOUBTFUL" { return 1 }
+    0
+}
+
+/// A widely rostered Player (ESPN), else a Starter.
+pub fn is_notable(owned: Option<f64>, starter: bool) -> bool {
+    match owned { .Some(o) => o >= NOTABLE_OWNED, .None => starter }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct InjuryEvent {
+    pub player: LineupPlayer,
+    pub status: str,
+    @std.Json(rename: "ownerTeamId") pub owner_team_id: i64,
+}
+
+/// Injury Events between the rosters kept and the sides now.
+pub fn injury_events(before: Option<LeagueRosters>, sides: Vec<MatchupSide>, mine: Option<i64>) -> Vec<InjuryEvent> {
+    let .Some(b) = before else { return [] }
+    let keys: Vec<str> = []
+    let was: Vec<RosterPlayer> = []
+    for t in b.teams {
+        for p in t.players {
+            let k: str = "${t.team_id}:${p.espn_id}"
+            match (keys.find_index { x => x == k }) { .Some(i) => { was[i] = p.clone() }, .None => { keys.push(k); was.push(p.clone()) } }
+        }
+    }
+    let out: Vec<InjuryEvent> = []
+    for side in sides {
+        if mine == .Some(side.team_id) { continue }
+        for p in side.lineup {
+            let k: str = "${side.team_id}:${p.espn_id}"
+            let .Some(i) = keys.find_index { x => x == k } else { continue }
+            let .Some(injury) = p.injury else { continue }
+            if injury == "" { continue }
+            if !is_notable(match p.owned { .Some(n) => .Some(n.v), .None => .None }, p.starter) { continue }
+            let now: i64 = severity(.Some(injury.clone()))
+            if now >= 1 && now > severity(was[i].injury.clone()) {
+                out.push(InjuryEvent { player: p.clone(), status: injury.clone(), owner_team_id: side.team_id })
+            }
+        }
+    }
+    out
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WhoHasOption {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+}
+
+const MASK32: u64 = 4294967295
+
+priv fn imul(a: u64, b: u64) -> u64 { (a & MASK32).wrapping_mul(b & MASK32) & MASK32 }
+
+/// A 32-bit hash of a Player id, to seed their options.
+priv fn hash_seed(n: u64) -> u64 {
+    let h: u64 = n & MASK32
+    h = imul(h ^ (h >> 16), 0x45d9f3b)
+    h = imul(h ^ (h >> 16), 0x45d9f3b)
+    (h ^ (h >> 16)) & MASK32
+}
+
+/// mulberry32's state and draws, as the TypeScript's closure keeps them.
+priv struct Mulberry { a: u64 }
+
+priv fn Mulberry.next(mut m: Mulberry) -> f64 {
+    m.a = (m.a + 0x6d2b79f5) & MASK32
+    let t: u64 = imul(m.a ^ (m.a >> 15), 1 | m.a)
+    t = ((t + imul(t ^ (t >> 7), 61 | t)) & MASK32) ^ t
+    ((t ^ (t >> 14)) & MASK32).to_f64() / 4294967296.0
+}
+
+priv fn shuffled(items: Vec<WhoHasOption>, mut rng: Mulberry) -> Vec<WhoHasOption> {
+    let out = items.clone()
+    let i: u64 = out.len()
+    while i > 1 {
+        i -= 1
+        let j: u64 = (rng.next() * (i + 1).to_f64()).floor().to_u64()
+        let x = out[i].clone()
+        out[i] = out[j].clone()
+        out[j] = x
+    }
+    out
+}
+
+/// The owner and up to three other teams, in an order seeded by the
+/// Player's id.
+pub fn who_has_options(espn_id: i64, owner_team_id: i64, teams: Vec<WhoHasOption>) -> Vec<WhoHasOption> {
+    let abs: f64 = espn_id.to_f64().abs()
+    // `>>> 0`: ToUint32 of the magnitude.
+    let seed: u64 = (abs - (abs / 4294967296.0).floor() * 4294967296.0).to_u64()
+    let rng = Mulberry { a: hash_seed(seed) & MASK32 }
+    let owner: WhoHasOption = match (teams.find_index { t => t.team_id == owner_team_id }) {
+        .Some(i) => teams[i].clone(),
+        .None => WhoHasOption { team_id: owner_team_id, name: "Team $owner_team_id" },
+    }
+    let others: Vec<WhoHasOption> = []
+    for t in teams { if t.team_id != owner_team_id { others.push(t.clone()) } }
+    let mixed = shuffled(others, mut rng)
+    let picked: Vec<WhoHasOption> = [owner]
+    for i in 0..std.num.min(3u64, mixed.len()) { picked.push(mixed[i].clone()) }
+    shuffled(picked, mut rng)
+}
+
+/// "Ruled out", "Doubtful", "On injured reserve".
+pub fn injury_news(status: str) -> str {
+    let n: i64 = severity(.Some(status.clone()))
+    if n >= 3 { return if ends_with_list(status) { "Placed on the injured list" } else { "Placed on injured reserve" } }
+    if n == 2 { "Ruled out" } else { "Doubtful" }
+}

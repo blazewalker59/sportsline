@@ -1,0 +1,66 @@
+/// Follows to offer (`viewer/followables.ts`) and Alert levels (`push/levels.ts`).
+namespace slserver
+
+@derive(sql.Row)
+priv struct FollowableTeam { id: str, name: str, abbreviation: str, league: str, logo_url: Option<str> }
+
+@derive(sql.Row)
+priv struct FollowablePlayer { id: str, name: str, league: str, position: Option<str>, headshot_url: Option<str>, team: Option<str>, team_logo: Option<str> }
+
+priv fn team_followable(t: FollowableTeam) -> Option<FollowEntry> {
+    let .Some(l) = sl.model.League.parse(t.league) else { return .None }
+    .Some(FollowEntry { follow: .Team { team_id: t.id.clone() }, label: t.name.clone(), detail: .Some(t.abbreviation.clone()), league: l, logo_url: t.logo_url.clone() })
+}
+
+/// Teams (by name or abbreviation) then Players (by name, Team-less last)
+/// matching `q` (trimmed, `%` and `_` dropped).
+pub fn read_followables(q: str) -> Vec<FollowEntry> needs { sql.Db } fails { sql.Error } {
+    let cleaned: str = q.replace("%", "").replace("_", "")
+    let pattern: str = "%$cleaned%"
+    let out: Vec<FollowEntry> = []
+    // No ORDER BY in production: a scan, in rowid order.
+    for t in sql"SELECT id, name, abbreviation, league, logo_url FROM teams WHERE name LIKE $pattern OR abbreviation LIKE $pattern ORDER BY rowid LIMIT 8".query_as<FollowableTeam>()? {
+        if team_followable(t) is .Some(e) { out.push(e) }
+    }
+    for p in sql"SELECT p.id AS id, p.name AS name, p.league AS league, p.position AS position, p.headshot_url AS headshot_url, (SELECT abbreviation FROM teams t WHERE t.id = p.team_id) AS team, (SELECT logo_url FROM teams t WHERE t.id = p.team_id) AS team_logo FROM players p WHERE p.name LIKE $pattern ORDER BY p.team_id IS NULL, p.name, p.rowid LIMIT 15".query_as<FollowablePlayer>()? {
+        let .Some(l) = sl.model.League.parse(p.league) else { continue }
+        let parts: Vec<str> = []
+        if p.team is .Some(t) && t != "" { parts.push(t.clone()) }
+        if p.position is .Some(x) && x != "" { parts.push(x.clone()) }
+        let detail: str = std.text.join(parts, " · ")
+        out.push(FollowEntry {
+            follow: .Player { player_id: p.id.clone() }, label: p.name.clone(),
+            detail: if detail == "" { .None } else { .Some(detail) }, league: l,
+            logo_url: p.team_logo.clone(), headshot_url: sl.model.tri_nullable(p.headshot_url.clone()),
+        })
+    }
+    out
+}
+
+/// Every Team of these Leagues, by name (the first-run picker).
+pub fn read_league_followables(leagues: Vec<str>) -> Vec<FollowEntry> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<FollowEntry> = []
+    for t in sql"SELECT id, name, abbreviation, league, logo_url FROM teams WHERE league IN ${sql.list(leagues)} ORDER BY name ASC, rowid ASC".query_as<FollowableTeam>()? {
+        if team_followable(t) is .Some(e) { out.push(e) }
+    }
+    out
+}
+
+@derive(sql.Row, Eq, Show, std.Json)
+pub struct AlertLevels {
+    pub following: str,
+    pub predictions: str,
+    pub fantasy: str,
+}
+
+pub fn read_alert_levels(viewer_id: str) -> AlertLevels needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT following, predictions, fantasy FROM alert_settings WHERE viewer_id = $viewer_id".query_opt<AlertLevels>()? {
+        .Some(r) => r,
+        .None => AlertLevels { following: "scores", predictions: "key", fantasy: "key" },
+    }
+}
+
+pub fn save_alert_levels(viewer_id: str, move levels: AlertLevels) -> AlertLevels needs { sql.Db } fails { sql.Error } {
+    sql"INSERT INTO alert_settings (viewer_id, following, predictions, fantasy) VALUES ($viewer_id, ${levels.following}, ${levels.predictions}, ${levels.fantasy}) ON CONFLICT (viewer_id) DO UPDATE SET following = excluded.following, predictions = excluded.predictions, fantasy = excluded.fantasy".exec()?
+    levels
+}

@@ -1,0 +1,62 @@
+/// The sharp books' reads (`src/lib/sharp/sources.ts`): The Odds API (a paid
+/// key; its credits left come back in `x-requests-remaining`) and
+/// Polymarket's public gamma API. Parsing and matching are `sl.sharp`'s.
+namespace slsources
+
+@derive(Eq, Show)
+pub struct SharpQuotes {
+    pub quotes: Vec<sl.sharp.Quote>,
+    pub remaining: Option<i64>,
+}
+
+/// The sports' URL-encoded key parameter (`encodeURIComponent`).
+priv fn uri_component(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex: str = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let keep: bool = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '!' || b == '~' || b == '*' || b == '\'' || b == '(' || b == ')'
+        if keep { out.push_byte(b) } else { out.push_byte('%'); out.push_byte(hex.byte((b >> 4).to_u64())); out.push_byte(hex.byte((b & 15).to_u64())) }
+    }
+    out.to_str() ?? ""
+}
+
+/// Quotes from The Odds API for the Games given; also the credits it reports left.
+pub fn odds_api_quotes(api_key: str, refs: Vec<sl.sharp.GameRef>) -> SharpQuotes needs { Feed } fails { SourceError } {
+    let by_sport: Map<str, Vec<sl.sharp.OddsEvent>> = Map.new()
+    let remaining: Option<i64> = .None
+    let books: Vec<str> = []
+    for (k, _) in sl.sharp.odds_books() { books.push(k.clone()) }
+    for (sport, league) in sl.sharp.odds_sports() {
+        if !(refs.any { g => g.league == league }) { continue }
+        let url: str = "https://api.the-odds-api.com/v4/sports/$sport/odds?apiKey=${uri_component(api_key)}&bookmakers=${std.text.join(books, ",")}&markets=h2h,spreads,totals&oddsFormat=american&dateFormat=iso"
+        let r = fetch_with_retry(url, MAX_ATTEMPTS) catch {
+            FeedError { why, .. } => fail SourceError { message: why.clone(), network: true },
+        }
+        if r.status < 200 || r.status > 299 { fail SourceError { message: "Odds API ${r.status} for $sport" } }
+        remaining = r.requests_remaining
+        let events: Vec<sl.sharp.OddsEvent> = std.json.decode<Vec<sl.sharp.OddsEvent>>(r.body) catch {
+            e => fail SourceError { message: "Odds API sent JSON we can't read for $sport: ${e.format_in(r.body)}" },
+        }
+        by_sport.insert(sport.clone(), events)
+    }
+    SharpQuotes { quotes: sl.sharp.odds_quotes(refs, by_sport), remaining }
+}
+
+/// Quotes from Polymarket's game markets (free, no key).
+pub fn polymarket_quotes(refs: Vec<sl.sharp.GameRef>) -> Vec<sl.sharp.Quote> needs { Feed } fails { SourceError } {
+    let by_series: Map<str, Vec<sl.sharp.PolyEvent>> = Map.new()
+    for league in sl.sharp.sharp_leagues() {
+        let .Some(series) = sl.sharp.poly_series(league) else { continue }
+        if !(refs.any { g => g.league == league }) { continue }
+        let r = fetch_with_retry("https://gamma-api.polymarket.com/events?series_id=$series&active=true&closed=false&limit=500", MAX_ATTEMPTS) catch {
+            FeedError { why, .. } => fail SourceError { message: why.clone(), network: true },
+        }
+        if r.status < 200 || r.status > 299 { fail SourceError { message: "Polymarket ${r.status} for ${league.code()}" } }
+        let events: Vec<sl.sharp.PolyEvent> = std.json.decode<Vec<sl.sharp.PolyEvent>>(r.body) catch {
+            e => fail SourceError { message: "Polymarket sent JSON we can't read for ${league.code()}: ${e.format_in(r.body)}" },
+        }
+        by_series.insert(series.clone(), events)
+    }
+    sl.sharp.poly_quotes(refs, by_series)
+}

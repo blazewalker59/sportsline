@@ -1,0 +1,181 @@
+/// The slice of NHL.com's `api-web.nhle.com` responses the adapter reads: a
+/// port of `src/lib/sources/nhl/feed.ts`. Loose on purpose: every field the
+/// TypeScript types mark optional is an `Option`, and unknown keys are skipped.
+namespace sl.sources.nhl
+
+@derive(Eq, Show, std.Json)
+pub struct Localized {
+    @std.Json(rename: "default", omit_empty: true) pub text: Option<str>,
+}
+
+pub fn text_of(l: Option<Localized>) -> Option<str> {
+    match l {
+        .Some(x) => x.text.clone(),
+        .None => .None,
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlPeriod {
+    pub number: i64,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub period_type: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlTeam {
+    pub id: i64,
+    pub abbrev: str,
+    @std.Json(omit_empty: true) pub score: Option<i64>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub common_name: Option<Localized>,
+    @std.Json(omit_empty: true) pub place_name: Option<Localized>,
+    /// Boxscore only.
+    @std.Json(omit_empty: true) pub sog: Option<i64>,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct NhlDetails {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub event_owner_team_id: Option<i64>,
+    @std.Json(omit_empty: true) pub shot_type: Option<str>,
+    @std.Json(omit_empty: true) pub reason: Option<str>,
+    @std.Json(omit_empty: true) pub desc_key: Option<str>,
+    @std.Json(omit_empty: true) pub duration: Option<i64>,
+    @std.Json(omit_empty: true) pub type_code: Option<str>,
+    @std.Json(omit_empty: true) pub away_score: Option<i64>,
+    @std.Json(omit_empty: true) pub home_score: Option<i64>,
+    @std.Json(rename: "awaySOG", omit_empty: true) pub away_sog: Option<i64>,
+    @std.Json(rename: "homeSOG", omit_empty: true) pub home_sog: Option<i64>,
+    @std.Json(omit_empty: true) pub x_coord: Option<i64>,
+    @std.Json(omit_empty: true) pub y_coord: Option<i64>,
+    @std.Json(omit_empty: true) pub zone_code: Option<str>,
+    @std.Json(omit_empty: true) pub scoring_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub scoring_player_total: Option<i64>,
+    @std.Json(rename: "assist1PlayerId", omit_empty: true) pub assist1_player_id: Option<i64>,
+    @std.Json(rename: "assist1PlayerTotal", omit_empty: true) pub assist1_player_total: Option<i64>,
+    @std.Json(rename: "assist2PlayerId", omit_empty: true) pub assist2_player_id: Option<i64>,
+    @std.Json(rename: "assist2PlayerTotal", omit_empty: true) pub assist2_player_total: Option<i64>,
+    @std.Json(omit_empty: true) pub goalie_in_net_id: Option<i64>,
+    @std.Json(omit_empty: true) pub shooting_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub blocking_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub hitting_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub hittee_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub winning_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub losing_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub committed_by_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub drawn_by_player_id: Option<i64>,
+    @std.Json(omit_empty: true) pub served_by_player_id: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlPlay {
+    @std.Json(rename_all: "camelCase") pub event_id: i64,
+    @std.Json(omit_empty: true) pub sort_order: Option<i64>,
+    pub type_desc_key: str,
+    @std.Json(omit_empty: true) pub period_descriptor: Option<NhlPeriod>,
+    @std.Json(omit_empty: true) pub time_in_period: Option<str>,
+    @std.Json(omit_empty: true) pub time_remaining: Option<str>,
+    @std.Json(omit_empty: true) pub situation_code: Option<str>,
+    @std.Json(omit_empty: true) pub details: Option<NhlDetails>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlClock {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub time_remaining: Option<str>,
+    @std.Json(omit_empty: true) pub in_intermission: Option<bool>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlRosterSpot {
+    @std.Json(rename_all: "camelCase") pub player_id: i64,
+    @std.Json(omit_empty: true) pub team_id: Option<i64>,
+    @std.Json(omit_empty: true) pub first_name: Option<Localized>,
+    @std.Json(omit_empty: true) pub last_name: Option<Localized>,
+    @std.Json(omit_empty: true) pub position_code: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlPlayByPlay {
+    pub id: i64,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub game_state: Option<str>,
+    @std.Json(omit_empty: true) pub game_schedule_state: Option<str>,
+    @std.Json(omit_empty: true) pub game_date: Option<str>,
+    @std.Json(rename: "startTimeUTC") pub start_time_utc: str,
+    @std.Json(omit_empty: true) pub period_descriptor: Option<NhlPeriod>,
+    @std.Json(omit_empty: true) pub clock: Option<NhlClock>,
+    pub away_team: NhlTeam,
+    pub home_team: NhlTeam,
+    @std.Json(default: true) pub roster_spots: Vec<NhlRosterSpot>,
+    @std.Json(default: true) pub plays: Vec<NhlPlay>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlSkaterLine {
+    @std.Json(rename_all: "camelCase") pub player_id: i64,
+    @std.Json(omit_empty: true) pub name: Option<Localized>,
+    @std.Json(omit_empty: true) pub position: Option<str>,
+    @std.Json(omit_empty: true) pub goals: Option<i64>,
+    @std.Json(omit_empty: true) pub assists: Option<i64>,
+    @std.Json(omit_empty: true) pub points: Option<i64>,
+    @std.Json(omit_empty: true) pub plus_minus: Option<i64>,
+    @std.Json(omit_empty: true) pub pim: Option<i64>,
+    @std.Json(omit_empty: true) pub hits: Option<i64>,
+    @std.Json(omit_empty: true) pub sog: Option<i64>,
+    @std.Json(omit_empty: true) pub toi: Option<str>,
+    @std.Json(omit_empty: true) pub power_play_goals: Option<i64>,
+    @std.Json(omit_empty: true) pub blocked_shots: Option<i64>,
+    @std.Json(omit_empty: true) pub giveaways: Option<i64>,
+    @std.Json(omit_empty: true) pub takeaways: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlGoalieLine {
+    @std.Json(rename_all: "camelCase") pub player_id: i64,
+    @std.Json(omit_empty: true) pub name: Option<Localized>,
+    @std.Json(omit_empty: true) pub save_shots_against: Option<str>,
+    @std.Json(omit_empty: true) pub goals_against: Option<i64>,
+    @std.Json(omit_empty: true) pub save_pctg: Option<f64>,
+    @std.Json(omit_empty: true) pub toi: Option<str>,
+    @std.Json(omit_empty: true) pub starter: Option<bool>,
+    @std.Json(omit_empty: true) pub saves: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlTeamStats {
+    @std.Json(default: true) pub forwards: Vec<NhlSkaterLine>,
+    @std.Json(default: true) pub defense: Vec<NhlSkaterLine>,
+    @std.Json(default: true) pub goalies: Vec<NhlGoalieLine>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlPlayerStats {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub away_team: Option<NhlTeamStats>,
+    @std.Json(omit_empty: true) pub home_team: Option<NhlTeamStats>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlBoxscore {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub away_team: Option<NhlTeam>,
+    @std.Json(omit_empty: true) pub home_team: Option<NhlTeam>,
+    @std.Json(omit_empty: true) pub player_by_game_stats: Option<NhlPlayerStats>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlScheduleGame {
+    pub id: i64,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub game_state: Option<str>,
+    @std.Json(omit_empty: true) pub game_schedule_state: Option<str>,
+    @std.Json(rename: "startTimeUTC") pub start_time_utc: str,
+    pub away_team: NhlTeam,
+    pub home_team: NhlTeam,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlGameDay {
+    pub date: str,
+    @std.Json(default: true) pub games: Vec<NhlScheduleGame>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlSchedule {
+    @std.Json(rename_all: "camelCase", default: true) pub game_week: Vec<NhlGameDay>,
+}

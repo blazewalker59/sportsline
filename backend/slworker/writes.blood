@@ -1,0 +1,37 @@
+/// Live writes on the deployed Worker (the user's decision, 2026-12-23): Kalshi orders and
+/// cash-outs, and ESPN roster moves, sent exactly as production's `signedWrite` and `postMove`
+/// send them: the method, URL, headers and body slsources builds (parity: identical on the
+/// wire, parity/api/write-verify.ts), through workerd's fetch, never retried. Only a Viewer's
+/// own action reaches them; production's guards, caps and idempotency run first, in slserver.
+/// Tests and local runs never provide these layers (exceptions.md S-WRITES-TEST-ONLY).
+namespace slworker
+
+priv fn send_write(method: str, url: str, headers: Vec<str>, body: Option<str>, timeout_ms: i64) -> slsources.Reply needs { slworker.Host } fails { slsources.FeedError } {
+    let hs = artery.Headers.new()
+    for h in headers {
+        let colon: u64 = h.find(":") catch { NotFound => continue }
+        hs.add(h[0..colon].trim(), h[colon + 1..].trim())
+    }
+    if timeout_ms > 0 { hs.add("x-sl-timeout-ms", "$timeout_ms") }
+    let bytes: Vec<u8> = match body { .Some(b) => std.bytes.of_str(b), .None => [] }
+    let wire = artery.encode_request(artery.Request { method: method.clone(), url: url.clone(), headers: hs, body: bytes })
+    let n: i32 = slworker.Host.fetch(wire.view_of())
+    if n < 0 { fail slsources.FeedError { url: url.clone(), why: host_error() } }
+    let res: artery.Response = try { artery.decode_response(host_taken(n).view_of())? } catch { _ => fail slsources.FeedError { url: url.clone(), why: "malformed fetch answer" } }
+    let artery.Response { status, body: rb, .. } = move res
+    slsources.Reply { status, body: std.text.from_utf8_lossy(rb.into_vec().view_of()), retry_after: .None, requests_remaining: .None }
+}
+
+/// `signedWrite`'s fetch: no timeout, as production sets none.
+pub layer slsources.KalshiWrites.Worker: slsources.KalshiWrites needs { slworker.Host } {
+    fn send(method: str, url: str, headers: Vec<str>, body: Option<str>) -> slsources.Reply fails { slsources.FeedError } {
+        send_write(method, url, headers, body, 0)?
+    }
+}
+
+/// `postMove`'s fetch, abandoned after MOVE_TIMEOUT_MS (20 s), as production's.
+pub layer slsources.FantasyWrites.Worker: slsources.FantasyWrites needs { slworker.Host } {
+    fn post(url: str, headers: Vec<str>, body: str) -> slsources.Reply fails { slsources.FeedError } {
+        send_write("POST", url, headers, .Some(body.clone()), 20000)?
+    }
+}

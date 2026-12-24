@@ -1,0 +1,102 @@
+/// ESPN Fantasy's sports, as Sportsline reads them (docs/adr/0004): game
+/// codes, which lineup slots don't count, slot names, and each sport's season
+/// year. A port of `src/lib/fantasy/sports.ts`. Pure.
+namespace sl.fantasy
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum FantasySport { Football, Basketball, Baseball }
+
+pub fn FantasySport.parse(s: str) -> Option<FantasySport> {
+    if s == "football" { return .Some(.Football) }
+    if s == "basketball" { return .Some(.Basketball) }
+    if s == "baseball" { return .Some(.Baseball) }
+    .None
+}
+
+pub fn FantasySport.name(s: FantasySport) -> str {
+    match s { .Football => "football", .Basketball => "basketball", .Baseball => "baseball" }
+}
+
+/// ESPN's fantasy game code.
+pub fn FantasySport.code(s: FantasySport) -> str {
+    match s { .Football => "ffl", .Basketball => "fba", .Baseball => "flb" }
+}
+
+/// Our League its players play in.
+pub fn FantasySport.league(s: FantasySport) -> sl.model.League {
+    match s { .Football => .Nfl, .Basketball => .Nba, .Baseball => .Mlb }
+}
+
+/// The Source our Players come from, when it's ESPN (ids match).
+pub fn FantasySport.player_source(s: FantasySport) -> Option<str> {
+    match s { .Football => .Some("espn"), .Basketball => .Some("espn-nba"), .Baseball => .None }
+}
+
+/// Lineup slots whose players don't count: bench and injured reserve.
+pub fn FantasySport.not_starting(s: FantasySport, slot: i64) -> bool {
+    match s {
+        .Football => slot == 20 || slot == 21,
+        .Basketball => slot == 12 || slot == 13,
+        .Baseball => slot == 16 || slot == 17 || slot == 18,
+    }
+}
+
+/// Starting slots in the order a Lineup is read, top to bottom.
+pub fn FantasySport.slot_order(s: FantasySport) -> Vec<i64> {
+    match s {
+        .Football => [0, 2, 3, 4, 5, 6, 23, 7, 16, 17],
+        .Basketball => [0, 1, 5, 2, 3, 6, 7, 8, 4, 9, 10, 11],
+        .Baseball => [0, 1, 2, 3, 4, 6, 7, 19, 5, 8, 9, 10, 11, 12, 14, 15, 13],
+    }
+}
+
+priv fn slot_names(s: FantasySport) -> Vec<(i64, str)> {
+    match s {
+        .Football => [(0, "QB"), (2, "RB"), (3, "RB/WR"), (4, "WR"), (5, "WR/TE"), (6, "TE"), (7, "OP"), (16, "D/ST"), (17, "K"), (20, "Bench"), (21, "IR"), (23, "FLEX")],
+        .Basketball => [(0, "PG"), (1, "SG"), (2, "SF"), (3, "PF"), (4, "C"), (5, "G"), (6, "F"), (7, "SG/SF"), (8, "G/F"), (9, "PF/C"), (10, "F/C"), (11, "UTIL"), (12, "Bench"), (13, "IR")],
+        .Baseball => [(0, "C"), (1, "1B"), (2, "2B"), (3, "3B"), (4, "SS"), (5, "OF"), (6, "MI"), (7, "CI"), (8, "OF"), (9, "OF"), (10, "OF"), (11, "DH"), (12, "UTIL"), (13, "P"), (14, "SP"), (15, "RP"), (16, "Bench"), (17, "IL"), (18, "IL+"), (19, "IF")],
+    }
+}
+
+pub fn slot_name(s: FantasySport, slot: i64) -> str {
+    for (id, name) in slot_names(s) { if id == slot { return name.clone() } }
+    "Slot $slot"
+}
+
+/// ESPN's game code back to our sport.
+pub fn sport_of_code(code: str) -> Option<FantasySport> {
+    for s in [FantasySport.Football, FantasySport.Basketball, FantasySport.Baseball] {
+        if s.code() == code { return .Some(s) }
+    }
+    .None
+}
+
+/// The season ESPN files a league under at `now_ms`: football's runs into the
+/// new year (January–March count as last season), basketball's is named for
+/// the year it ends (October onward is next year's), baseball's is the year.
+pub fn season_of(s: FantasySport, now_ms: i64) -> i64 {
+    let iso = sl.time.iso_ms(now_ms)
+    let year: i64 = std.num.parse_i64(iso[0..4]) ?? 0
+    let month: i64 = (std.num.parse_i64(iso[5..7]) ?? 1) - 1
+    match s {
+        .Football => if month < 3 { year - 1 } else { year },
+        .Basketball => if month >= 9 { year + 1 } else { year },
+        .Baseball => year,
+    }
+}
+
+/// ESPN's NFL team ids (fantasy pro team ids), which never change.
+pub fn nfl_pro_team(id: i64) -> Option<str> {
+    let t: [str; 35] = ["", "ATL", "BUF", "CHI", "CIN", "CLE", "DAL", "DEN", "DET", "GB", "TEN", "IND", "KC", "LV", "LAR", "MIA", "MIN", "NE", "NO", "NYG", "NYJ", "PHI", "ARI", "PIT", "LAC", "SF", "SEA", "TB", "WSH", "CAR", "JAX", "", "", "BAL", "HOU"]
+    if id < 1 || id > 34 { return .None }
+    let a: str = t[id.to_u64()].clone()
+    if a == "" { .None } else { .Some(a) }
+}
+
+/// ESPN's MLB team ids as the MLB Stats API abbreviates them (CWS, AZ, ATH).
+pub fn mlb_pro_team(id: i64) -> Option<str> {
+    let t: [str; 31] = ["", "BAL", "BOS", "LAA", "CWS", "CLE", "DET", "KC", "MIL", "MIN", "NYY", "ATH", "SEA", "TEX", "TOR", "ATL", "CHC", "CIN", "HOU", "LAD", "WSH", "NYM", "PHI", "PIT", "STL", "SD", "SF", "COL", "MIA", "AZ", "TB"]
+    if id < 1 || id > 30 { return .None }
+    .Some(t[id.to_u64()].clone())
+}

@@ -1,0 +1,45 @@
+/// Number formatting the TypeScript code gets from JavaScript.
+namespace sl.format
+
+priv fn pow10(n: u64) -> u64 {
+    let p: u64 = 1
+    for _ in 0..n { p *= 10 }
+    p
+}
+
+/// `x.toFixed(digits)` for `digits <= 6` and `|x| < 2^53 / 10^digits`:
+/// exactly JavaScript's rounding, which works on the double's exact value
+/// (so `0.0005.toFixed(3)` is `"0.001"` but `1.0005.toFixed(3)` is
+/// `"1.000"`) and picks the larger of two equally near results.
+pub fn to_fixed(x: f64, digits: u64) -> str {
+    if x.is_nan() { return "NaN" }
+    let neg: bool = x < 0.0
+    let a: f64 = if neg { 0.0 - x } else { x }
+    let bits: u64 = a.to_bits()
+    let exp: u64 = (bits >> 52) & 0x7ff
+    let frac: u64 = bits & 0xf_ffff_ffff_ffff
+    let (m, e): (u64, i64) = if exp == 0 { (frac, -1074) } else { (frac | (1u64 << 52), exp.to_i64() - 1075) }
+    let scale: u64 = pow10(digits)
+    let n: u64 = if e >= 0 {
+        (m << e.to_u64()) * scale
+    } else {
+        let k: u64 = (0 - e).to_u64()
+        let num: u64 = m * scale
+        if k >= 64 {
+            0
+        } else {
+            let q: u64 = num >> k
+            let r: u64 = num - (q << k)
+            if r >= (1u64 << (k - 1)) { q + 1 } else { q }
+        }
+    }
+    let out: str = if neg { "-" } else { "" }
+    out.push_u64(n / scale)
+    if digits > 0 {
+        out.push(".")
+        let f: str = "${n % scale}"
+        for _ in f.len()..digits { out.push("0") }
+        out.push(f)
+    }
+    out
+}

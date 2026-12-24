@@ -1,0 +1,10 @@
+/// `slnet`: Sportsline's network layer in Blood. A TLS 1.2 client (Blood's `tls`
+/// is 1.3-only) and one `fetch` that picks TLS 1.3 (Blood's own `http` client) or
+/// TLS 1.2 per host.
+Package {
+    name: "slnet"
+    deps: [
+        Dep { name: "tls", source: .Path { path: "../vendor/pkg/tls" }, caps: [.Fs] }
+        Dep { name: "http", source: .Path { path: "../vendor/pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

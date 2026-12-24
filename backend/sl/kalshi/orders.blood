@@ -1,0 +1,91 @@
+/// Kalshi orders (docs/adr/0008): the book side and price an order trades
+/// at, its most cost, the V2 body it would send and how a reply reads. A
+/// port of `src/lib/kalshi/orders.ts`'s pure parts; sending goes through
+/// `slsources.KalshiWrites`, whose only layer refuses (S-KALSHI-WRITES).
+namespace sl.kalshi
+
+@derive(Eq, Show, std.Json)
+pub struct OrderIntent {
+    pub side: str,
+    pub action: str,
+    pub count: f64,
+    @std.Json(rename: "limitCents") pub limit_cents: f64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BookOrder {
+    @std.Json(rename: "bookSide") pub book_side: str,
+    pub price: str,
+}
+
+/// Kalshi's V2 book quotes from the YES side: NO trades the mirror.
+pub fn book_order(side: str, action: str, limit_cents: f64) -> BookOrder {
+    let buys_yes: bool = (side == "yes" && action == "buy") || (side == "no" && action == "sell")
+    let yes_cents: f64 = if side == "yes" { limit_cents } else { 100.0 - limit_cents }
+    BookOrder { book_side: if buys_yes { "bid" } else { "ask" }, price: sl.format.to_fixed(yes_cents / 100.0, 2) }
+}
+
+/// The most a buy can cost, fees included, in dollars; a sell's fees.
+pub fn max_cost(action: str, count: f64, limit_cents: f64) -> f64 {
+    let p: f64 = limit_cents / 100.0
+    let fees: f64 = sl.sharp.kalshi_fee(p) * count
+    let dollars: f64 = if action == "buy" { p * count + fees } else { fees }
+    sl.model.js_round(dollars * 100.0) / 100.0
+}
+
+/// The V2 order body (`POST /portfolio/events/orders`), keys as sent.
+@derive(Eq, Show, std.Json)
+pub struct OrderBody {
+    pub ticker: str,
+    pub client_order_id: str,
+    pub side: str,
+    pub count: str,
+    pub price: str,
+    pub time_in_force: str,
+    pub self_trade_prevention_type: str,
+    pub reduce_only: bool,
+}
+
+pub fn order_body(ticker: str, o: OrderIntent, client_order_id: str) -> OrderBody {
+    let b = book_order(o.side, o.action, o.limit_cents)
+    OrderBody {
+        ticker: ticker.clone(), client_order_id: client_order_id.clone(), side: b.book_side, count: sl.model.js_string(o.count),
+        price: b.price, time_in_force: "immediate_or_cancel", self_trade_prevention_type: "taker_at_cross", reduce_only: o.action == "sell",
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OrderReply {
+    pub order_id: str,
+    @std.Json(omit_empty: true) pub client_order_id: Option<str>,
+    pub fill_count: str,
+    pub remaining_count: str,
+    @std.Json(omit_empty: true) pub average_fill_price: Option<str>,
+    @std.Json(omit_empty: true) pub average_fee_paid: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OrderResult {
+    @std.Json(rename: "orderId") pub order_id: str,
+    pub filled: sl.model.Num,
+    @std.Json(rename: "avgPrice") pub avg_price: Option<sl.model.Num>,
+    pub fees: sl.model.Num,
+}
+
+/// `Number(x) || 0`.
+priv fn num_or0(s: Option<str>) -> f64 {
+    let .Some(t) = s else { return 0.0 }
+    let n: f64 = sl.model.js_to_number(t)
+    if n != n || n == 0.0 { 0.0 } else { n }
+}
+
+pub fn read_order_reply(side: str, r: OrderReply) -> OrderResult {
+    let filled: f64 = num_or0(.Some(r.fill_count.clone()))
+    let yes: Option<f64> = match r.average_fill_price { .Some(p) if p != "" => .Some(sl.model.js_to_number(p)), _ => .None }
+    OrderResult {
+        order_id: r.order_id.clone(),
+        filled: sl.model.Num { v: filled },
+        avg_price: match yes { .Some(y) => .Some(sl.model.Num { v: if side == "yes" { y } else { 1.0 - y } }), .None => .None },
+        fees: sl.model.Num { v: num_or0(r.average_fee_paid.clone()) * filled },
+    }
+}

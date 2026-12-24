@@ -1,0 +1,171 @@
+/// Description cleanup for display and Alerts: `clean` from
+/// `src/lib/timeline/format.ts`, on Blood's own regex engine (`pkg/regex`).
+/// These patterns are greedy and have no alternation ambiguity, so the DFA's
+/// leftmost-longest matches are JavaScript's leftmost-first ones.
+namespace sl.timeline
+
+/// `text.replace(new RegExp(pattern, 'g'), with)` for a literal replacement.
+priv fn replace_all(text: str, pattern: str, with: str) -> str {
+    let .Some(m) = sl.re.compile(pattern) else { return text.clone() }
+    let bytes: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let copied: u64 = 0
+    while at <= bytes.len() {
+        let .Some(span) = m.find_at(bytes, at) else { break }
+        out.push_bytes(bytes[copied..span.lo])
+        out.push_str(with)
+        copied = span.hi
+        at = if span.hi > span.lo { span.hi } else { span.hi + 1 }
+    }
+    if copied < bytes.len() { out.push_bytes(bytes[copied..bytes.len()]) }
+    out.to_str() ?? text.clone()
+}
+
+/// An NFL play as shown: without the formation prefix ("(Shotgun)"), the
+/// "reported in as eligible" notes and the center's or holder's credit.
+pub fn clean(description: str, league: sl.model.League) -> str {
+    if !(league is .Nfl) { return description.trim() }
+    let t = replace_all(description, r"(?i)^(?:\s*\((?:[^)]*(?:Shotgun|Huddle|formation|Pistol)[^)]*)\))+\s*", "")
+    let t = replace_all(t, r"(?:^|\s)[A-Z]\.[A-Za-z'.\-]+ reported in as eligible\.\s*", " ")
+    let t = replace_all(t, r",\s*(?:Center|Holder)-[A-Z]\.[A-Za-z'\-]+", "")
+    let t = replace_all(t, r"\s{2,}", " ")
+    t.trim()
+}
+
+// ---- segmentDescription (src/lib/timeline/format.ts) ----
+
+/// One styled run of a description: a player, a result, a flag, a place, an
+/// aside, or plain text.
+@derive(Eq, Show, std.Json)
+pub struct Segment {
+    pub text: str,
+    /// `plain`, `player`, `result`, `flag`, `place` or `aside`.
+    pub kind: str,
+    /// Inside a parenthesised aside: de-emphasized.
+    pub muted: bool,
+    /// For a player: which team they're on, when known (absent otherwise).
+    @std.Json(raw: true, omit_empty: true) pub side: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NamedSide {
+    pub name: str,
+    @std.Json(omit_empty: true) pub side: Option<sl.model.Side>,
+}
+
+priv fn results_of(league: sl.model.League) -> Vec<str> {
+    match league {
+        .Nfl => [
+            r"\bfor (?:-?\d+ yards?|no gain)\b", r"\bTOUCHDOWN\b", r"\bis (?:GOOD|No Good|NO GOOD)\b", r"\bINTERCEPTED\b",
+            r"\bFUMBLES\b", r"\bsacked\b", r"\bincomplete\b", r"\bATTEMPT (?:SUCCEEDS|FAILS)\b", r"\bSAFETY\b",
+        ],
+        .Cfb => [
+            r"\bfor (?:\d+ yards? (?:gain|loss)|loss of \d+ yards?|no gain)\b", r"\bfor -?\d+ yards?\b", r"\breturn (?:for loss of )?\d+ yards?\b",
+            r"\bTOUCHDOWN\b", r"\bGOOD\b", r"\b(?:MISSED|BLOCKED)\b", r"\bkick attempt (?:good|failed|missed|blocked)\b",
+            r"\b(?:intercepted|INTERCEPTED)\b", r"\bfumbled\b", r"\bsacked\b", r"\bincomplete\b", r"\bTouchback\b", r"\bSAFETY\b",
+        ],
+        .Mlb => [
+            r"\b(?:homers|singles|doubles|triples|scores|walks|intentionally walks)\b", r"\bstrikes out(?: swinging| looking| on a foul tip)?\b",
+            r"\b(?:grounds|flies|lines|pops) out\b", r"\bgrounds into an? (?:double|triple|force) (?:play|out)\b", r"\bcalled out on strikes\b",
+            r"\bout on a sacrifice (?:fly|bunt)\b", r"\bhit by (?:a )?pitch\b", r"\bsteals\b", r"\bcaught stealing\b", r"\breaches on (?:a|an) [a-z]+ error\b",
+        ],
+        .Nhl => [
+            r"\bgoal\b", r"\bwins the faceoff\b", r"\bmisses\b", r"\bhits\b", r"\b(?:giveaway|takeaway)\b", r"\bshot blocked\b", r"\bsaved by\b", r"\bis stopped\b",
+        ],
+        .Nba | .Cbb => [
+            r"\b(?:makes|misses|blocks)\b", r"\b(?:defensive|offensive)(?: team)? rebound\b",
+            r"\b(?:bad pass|lost ball|traveling|shot clock|out of bounds)?\s?turnover\b", r"\benters the game for\b",
+        ],
+    }
+}
+
+const FLAGS: [str; 8] = [
+    r"\bPENALTY on [A-Z]{2,3}\b", r"\bPENALTY [A-Z][A-Z&]+\b", r"\bNO PLAY\b", r"^Penalty\b", r"\bPenalty\b",
+    r"\b(?:flagrant foul type [12]|technical foul)\b",
+    r"\b(?:shooting|personal|offensive|loose ball|personal take|transition take|take|away from play|clear path) foul\b",
+    r"\b(?:defensive )?goaltending\b",
+]
+
+priv fn places_of(league: sl.model.League) -> Vec<str> {
+    match league {
+        .Nfl => [r"\b(?:ob at|pushed ob at|ran ob at|to|at)\s+(?:[A-Z]{2,3} \d{1,2}|50)\b"],
+        .Cfb => [r"\b(?:to|at) the (?:[A-Z][A-Z&]+ \d{1,2}|end zone|50)\b", r"\b(?:caught |thrown )?(?:at|to) [A-Z][A-Z&]+ \d{1,2}\b"],
+        .Mlb => [r"\bon an? (?:fly ball|line drive|sharp line drive|soft line drive|ground ball|sharp ground ball|soft ground ball|pop up|bunt)\b[^.]*?(?=\.|$)", r"\bto (?:1st|2nd|3rd)\b"],
+        _ => [],
+    }
+}
+
+/// Ways a Source may write this player's name ("F.Last", "F. Last"), longest first.
+pub fn name_forms(name: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    for p in name.trim().split_whitespace() { parts.push(p.clone()) }
+    let forms: Vec<str> = [name.clone()]
+    if parts.len() >= 2 {
+        let rest_v: Vec<str> = parts.slice(1, parts.len())
+        let rest: str = std.text.join(rest_v, " ")
+        let first: str = parts[0][0..std.text.decode_char(parts[0], 0).len].clone()
+        for f in ["$first.$rest", "$first. $rest"] { if !forms.contains(f) { forms.push(f.clone()) } }
+    }
+    forms.sort_by { a, b =>
+        let la: u64 = sl.model.utf16_len(a)
+        let lb: u64 = sl.model.utf16_len(b)
+        if la > lb { std.Ordering.Less } else if la < lb { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    forms
+}
+
+/// Splits a description into styled runs: players (with their team), results,
+/// flags, places, muted asides.
+pub fn segment_description(description: str, league: sl.model.League, players: Vec<NamedSide>) -> Vec<Segment> {
+    let text: str = clean(description, league)
+    let n: u64 = text.len()
+    // Per byte: kind (0 none, else index into KINDS), muted, side (0 none, 1 away, 2 home).
+    let kinds: Vec<u8> = []
+    let muted: Vec<bool> = []
+    let sides: Vec<u8> = []
+    for _ in 0..n { kinds.push(0); muted.push(false); sides.push(0) }
+    for sp in sl.re.all_of(text, r"\([^()]*\)") { for i in sp.lo..sp.hi { muted[i] = true } }
+    // Each player's name forms, longest first across everyone (stable).
+    let forms: Vec<(str, u8)> = []
+    for p in players {
+        let side: u8 = match p.side { .Some(.Away) => 1, .Some(.Home) => 2, .None => 0 }
+        for f in name_forms(p.name) { forms.push((f.clone(), side)) }
+    }
+    forms.sort_by { a, b =>
+        let la: u64 = sl.model.utf16_len(a.0)
+        let lb: u64 = sl.model.utf16_len(b.0)
+        if la > lb { std.Ordering.Less } else if la < lb { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    for (form, team) in forms {
+        for sp in sl.re.all_of(text, "(?<![\\p{L}.])${sl.re.escape(form)}(?![\\p{L}])") {
+            if kinds[sp.lo] != 0 { continue }
+            for i in sp.lo..sp.hi { kinds[i] = 2; sides[i] = team }
+        }
+    }
+    for p in FLAGS { for sp in sl.re.all_of(text, p) { for i in sp.lo..sp.hi { if kinds[i] == 0 { kinds[i] = 4 } } } }
+    for p in results_of(league) { for sp in sl.re.all_of(text, p) { for i in sp.lo..sp.hi { if kinds[i] == 0 { kinds[i] = 3 } } } }
+    for p in places_of(league) { for sp in sl.re.all_of(text, p) { for i in sp.lo..sp.hi { if kinds[i] == 0 { kinds[i] = 5 } } } }
+    let names: [str; 7] = ["", "plain", "player", "result", "flag", "place", "aside"]
+    let out: Vec<Segment> = []
+    let i: u64 = 0
+    while i < n {
+        let len: u64 = std.text.decode_char(text, i).len
+        let k: u8 = if kinds[i] != 0 { kinds[i] } else if muted[i] { 6 } else { 1 }
+        let side_raw: str = if k == 2 { if sides[i] == 1 { "\"away\"" } else if sides[i] == 2 { "\"home\"" } else { "null" } } else { "" }
+        let chunk: str = text[i..i + len].clone()
+        let merged: bool = false
+        if out.len() > 0 {
+            let last_at: u64 = out.len() - 1
+            let last_side: str = if out[last_at].side == "" { "null" } else { out[last_at].side.clone() }
+            let this_side: str = if side_raw == "" { "null" } else { side_raw.clone() }
+            if out[last_at].kind == names[k.to_u64()] && out[last_at].muted == muted[i] && last_side == this_side {
+                out[last_at].text.push(chunk)
+                merged = true
+            }
+        }
+        if !merged { out.push(Segment { text: chunk, kind: names[k.to_u64()].clone(), muted: muted[i], side: side_raw }) }
+        i += len
+    }
+    out
+}

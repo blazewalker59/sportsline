@@ -1,0 +1,8 @@
+.blood/
+**/.blood/
+worker/build/
+worker/.wrangler/
+worker/.dev.vars
+*.db
+*.db-wal
+*.db-shm

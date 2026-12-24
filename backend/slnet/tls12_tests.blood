@@ -1,0 +1,28 @@
+namespace slnet
+
+priv fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i + 1 < s.len() {
+        let hi: u8 = std.enc.hex_nibble(s.byte(i)) ?? 0
+        let lo: u8 = std.enc.hex_nibble(s.byte(i + 1)) ?? 0
+        out.push(hi * 16 + lo)
+        i += 2
+    }
+    out
+}
+
+// The TLS 1.2 PRF (SHA-256) test vector circulated on the IETF TLS list.
+test "PRF with SHA-256 matches the known vector" {
+    let secret = unhex("9bbe436ba940f017b17652849a71db35")
+    let seed = unhex("a0ba9f936cda311827a6f796ffd5198c")
+    let want = unhex("e3f229ba727be17b8d122620557cd453c2aab21d07c3d495329b52d4e61edb5a6b301791e90d35c9c9a46b4e14baf9af0fa022f7077def17abfd3797c0564bab4fbc91666e9def9b97fce34f796789baa48082d122ee42c5a72e5a5110fff70187347b66")
+    assert prf(.Sha256, secret, "test label", seed, 100) == want
+}
+
+test "URLs split into host, port and path" {
+    let u = parse_url("https://statsapi.mlb.com/api/v1/schedule?sportId=1")?
+    assert u.host == "statsapi.mlb.com" && u.port == 443 && u.path == "/api/v1/schedule?sportId=1"
+    let v = parse_url("https://example.test:8443")?
+    assert v.port == 8443 && v.path == "/"
+}

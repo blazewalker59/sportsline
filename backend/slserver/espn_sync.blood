@@ -1,0 +1,159 @@
+/// A Viewer's ESPN Fantasy leagues kept current (`fantasy/sync.ts`): their
+/// cookies unsealed, leagues found from their fan profile, each league's
+/// Matchup read and stored, roster moves settled from it.
+namespace slserver
+
+/// The Viewer's ESPN cookies, unsealed (a legacy seal bound anew); `None`
+/// without a connection.
+pub fn load_espn_session(viewer_id: str, secret: str) -> Option<slsources.EspnSession> needs { sql.Db, std.sys.Random } fails { KalshiStepError } {
+    let row = sql"SELECT swid_ciphertext, swid_iv, s2_ciphertext, s2_iv FROM espn_accounts WHERE viewer_id = $viewer_id".query_opt<EspnSealed>() catch { e => fail KalshiStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}" } }
+    let .Some(r) = row else { return .None }
+    let swid = unseal(secret, r.swid_ciphertext, r.swid_iv, "espn-swid", viewer_id)?
+    let s2 = unseal(secret, r.s2_ciphertext, r.s2_iv, "espn-s2", viewer_id)?
+    if !r.swid_ciphertext.starts_with("v1:") || !r.s2_ciphertext.starts_with("v1:") {
+        let (sc, si) = seal(secret, swid, "espn-swid", viewer_id)?
+        let (tc, ti) = seal(secret, s2, "espn-s2", viewer_id)?
+        sql"UPDATE espn_accounts SET swid_ciphertext = $sc, swid_iv = $si, s2_ciphertext = $tc, s2_iv = $ti WHERE viewer_id = $viewer_id AND swid_ciphertext = ${r.swid_ciphertext} AND s2_ciphertext = ${r.s2_ciphertext}".exec() catch { e => fail KalshiStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}" } }
+    }
+    .Some(slsources.EspnSession { swid, espn_s2: s2 })
+}
+
+@derive(sql.Row)
+priv struct EspnSealed { swid_ciphertext: str, swid_iv: str, s2_ciphertext: str, s2_iv: str }
+
+priv fn espn_step(e: slsources.EspnError) -> FantasyStepError { FantasyStepError { status: e.status.to_i64(), message: e.message.clone(), network: e.status == 0 } }
+
+pub fn espn_league_row_id(viewer_id: str, sport: str, league_id: str) -> str { "$viewer_id~$sport~$league_id" }
+
+/// Add the leagues ESPN lists for the Viewer (their choices kept).
+pub fn espn_discover(viewer_id: str, session: slsources.EspnSession, now_ms: i64) -> i64 needs { slsources.Feed, sql.Db, std.sys.Stdio } fails { FantasyStepError } {
+    let profile = slsources.fan_profile(session) catch { e => fail espn_step(e) }
+    if profile is .None { std.sys.Stdio.eprintln("ESPN has no fan profile $viewer_id") }
+    let found = sl.fantasy.discover_leagues(match profile { .Some(p) => p.json.clone(), .None => "null" })
+    let now: str = sl.time.iso_ms(now_ms)
+    for l in found {
+        let sport: str = l.sport.name()
+        let id: str = espn_league_row_id(viewer_id, sport, l.league_id)
+        let season: i64 = std.num.max(match l.season { .Some(n) => n.v.to_i64(), .None => 0 }, sl.fantasy.season_of(l.sport, now_ms))
+        let team: Option<i64> = match l.team_id { .Some(n) => .Some(n.v.to_i64()), .None => .None }
+        sql"INSERT INTO fantasy_leagues (id, viewer_id, sport, league_id, season, team_id, name, team_name, updated_at) VALUES ($id, $viewer_id, $sport, ${l.league_id}, $season, $team, ${l.name}, ${l.team_name}, $now) ON CONFLICT DO NOTHING".exec() catch { e => fail of_db_f(e) }
+    }
+    sql"UPDATE espn_accounts SET discovered_at = $now WHERE viewer_id = $viewer_id".exec() catch { e => fail of_db_f(e) }
+    found.len().to_i64()
+}
+
+@derive(sql.Row)
+priv struct MoveRow { id: str, kind: str, add_json: Option<str>, drop_json: Option<str>, bid: Option<f64>, status: str, reason: Option<str>, created_at: str, updated_at: str }
+
+/// The Viewer's moves still waiting on an outcome, settled from the rosters read.
+priv fn settle_moves(row_id: str, league: sl.fantasy.WireLeague, team_id: i64, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let waiting = sql"SELECT id, kind, \"add\" AS add_json, \"drop\" AS drop_json, bid, status, reason, created_at, updated_at FROM fantasy_moves WHERE league_row_id = $row_id AND status IN ('sending', 'unknown', 'pending') ORDER BY league_row_id, status, rowid".query_as<MoveRow>()?
+    if waiting.len() == 0 { return }
+    let rosters = sl.fantasy.rostered_by(league)
+    let now: str = sl.time.iso_ms(now_ms)
+    for m in waiting {
+        let mv = sl.fantasy.FantasyMove {
+            id: m.id.clone(), kind: m.kind.clone(),
+            add: match m.add_json { .Some(t) => decode_opt<sl.fantasy.MovePlayer>(t), .None => .None },
+            drop: match m.drop_json { .Some(t) => decode_opt<sl.fantasy.MovePlayer>(t), .None => .None },
+            bid: match m.bid { .Some(b) => .Some(sl.model.Num { v: b }), .None => .None },
+            status: m.status.clone(), reason: m.reason.clone(), created_at: m.created_at.clone(), updated_at: m.updated_at.clone(),
+        }
+        let .Some(settled) = sl.fantasy.settle_move(mv, rosters, team_id, now_ms.to_f64()) else { continue }
+        // Only while it's as read: a move just settled by its request keeps that.
+        sql"UPDATE fantasy_moves SET status = ${settled.status}, reason = ${settled.reason}, updated_at = $now WHERE id = ${m.id} AND status = ${m.status}".exec()?
+    }
+}
+
+/// Read one ESPN league now and store it (its season before, if ESPN
+/// hasn't renewed it yet).
+pub fn sync_espn_league(session: slsources.EspnSession, row: LeagueSyncRow, now_ms: i64) needs { slsources.Feed, sql.Db } fails { FantasyStepError } {
+    let sport = row.sport_of()
+    let season: i64 = row.season
+    let first: Result<sl.model.RawJson, slsources.EspnError> = try slsources.league_views(.Some(session.clone()), sport, season, row.league_id, .None)
+    let raw = match first {
+        .Ok(r) => r,
+        .Err(e) => {
+            let fallback: i64 = sl.fantasy.season_of(sport, now_ms) - 1
+            if e.status != 404 || season == fallback { fail espn_step(e) }
+            season = fallback
+            slsources.league_views(.Some(session.clone()), sport, season, row.league_id, .None) catch { e2 => fail espn_step(e2) }
+        },
+    }
+    let .Some(league) = decode_opt<sl.fantasy.WireLeague>(raw.json) else { fail FantasyStepError { status: -1, message: "Unexpected league reply", network: false } }
+    let today: str = sl.sportsday.sports_day_of(now_ms)
+    let team_id: Option<i64> = sl.fantasy.my_team_id(league, session.swid, row.team_id)
+    if team_id is .Some(t) { settle_moves(row.id, league, t, now_ms) catch { e => fail of_db_f(e) } }
+    let view: Option<sl.fantasy.MatchupView> = match team_id { .Some(t) => sl.fantasy.read_matchup(sport, league, t, today), .None => .None }
+    if view is .Some(v) && team_id is .Some(t) {
+        let x = v.clone()
+        x.others = .Some(sl.fantasy.read_league_matchups(sport, league, t, today))
+        view = .Some(x)
+    }
+    let team_views = sl.fantasy.read_team_views(sport, league, today)
+    let sides: Vec<sl.fantasy.MatchupSide> = []
+    for v in team_views { sides.push(v.mine.clone()) }
+    let latest: Option<i64> = match league.status { .Some(s) => s.latest_scoring_period, .None => Option.None }
+    let period: i64 = match view { .Some(v) => v.scoring_period, .None => league.scoring_period_id ?? latest ?? 1 }
+    // `view?.categories`: the results, read as the categories they're of.
+    let categories: Option<Vec<sl.fantasy.LeagueCategory>> = match view {
+        .Some(v) => match v.categories {
+            .Some(cs) => { let out: Vec<sl.fantasy.LeagueCategory> = []; for c in cs { out.push(sl.fantasy.LeagueCategory { stat_id: c.stat_id, label: c.label.clone(), reverse: c.reverse }) }; .Some(out) },
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let kept = keep_league(row, period, sides, team_id, categories, .Some(team_views), now_ms) catch { e => fail of_db_f(e) }
+    let error: Option<str> = if team_id is .None { .Some("Couldn’t find your team in this league.") } else { .None }
+    store_matchup(row, view, season, team_id, error, sl.fantasy.read_standings(league, team_id), kept, now_ms) catch { e => fail of_db_f(e) }
+}
+
+@derive(sql.Row)
+priv struct EspnAccountRow { discovered_at: Option<str> }
+
+/// Every enabled ESPN league of the Viewer's, synced; new leagues found
+/// daily. A sign-out (401) or any failure that isn't one league's marks
+/// the account errored.
+pub fn sync_espn_account(viewer_id: str, secret: str, now_ms: i64) -> i64 needs { PushTransport, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } fails { FantasyStepError } {
+    let loaded: Result<Option<slsources.EspnSession>, KalshiStepError> = try load_espn_session(viewer_id, secret)
+    let session = match loaded { .Ok(.Some(s)) => s, .Ok(.None) => return 0, .Err(e) => fail FantasyStepError { status: e.status, message: e.message.clone(), network: e.status == 0 } }
+    let acc = sql"SELECT discovered_at FROM espn_accounts WHERE viewer_id = $viewer_id".query_opt<EspnAccountRow>() catch { e => fail of_db_f(e) }
+    let r: Result<i64, FantasyStepError> = try sync_espn_with(viewer_id, session, acc, now_ms)
+    let now: str = sl.time.iso_ms(now_ms)
+    match r {
+        .Ok(n) => n,
+        .Err(e) => {
+            let msg: str = if e.status == 401 { "ESPN signed this session out. Reconnect with fresh cookies." } else { js_slice_units(fantasy_error_string(e), 200) }
+            let _ = sql"UPDATE espn_accounts SET status = 'error', last_error = $msg, synced_at = $now WHERE viewer_id = $viewer_id".exec() catch { _ => 0 }
+            fail e
+        },
+    }
+}
+
+priv fn sync_espn_with(viewer_id: str, session: slsources.EspnSession, acc: Option<EspnAccountRow>, now_ms: i64) -> i64 needs { PushTransport, std.sys.Random, slsources.Feed, sql.Db, std.sys.Stdio } fails { FantasyStepError } {
+    let now: str = sl.time.iso_ms(now_ms)
+    let discovered: Option<str> = match acc { .Some(a) => a.discovered_at.clone(), .None => .None }
+    let due: bool = match discovered { .Some(d) => now_ms - (sl.time.parse_opt(d) ?? 0) > 86_400_000, .None => true }
+    if due {
+        let found: Result<i64, FantasyStepError> = try espn_discover(viewer_id, session, now_ms)
+        if found is .Err(e) {
+            report_error("espn", e.message, [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("discovery"))], now_ms)
+            sql"UPDATE espn_accounts SET discovered_at = $now WHERE viewer_id = $viewer_id".exec() catch { e2 => fail of_db_f(e2) }
+        }
+    }
+    let leagues = sql"SELECT ${sql.frag(LEAGUE_SYNC_COLUMNS)} FROM fantasy_leagues WHERE viewer_id = $viewer_id AND provider = 'espn' AND enabled = 1 ORDER BY rowid".query_as<LeagueSyncRow>() catch { e => fail of_db_f(e) }
+    let synced: i64 = 0
+    for row in leagues {
+        let r: Result<(), FantasyStepError> = try sync_espn_league(session, row, now_ms)
+        match r {
+            .Ok(_) => { synced += 1 },
+            .Err(e) => {
+                if e.status == 401 { fail e }
+                let msg: str = js_slice_units(fantasy_error_string(e), 200)
+                sql"UPDATE fantasy_leagues SET last_error = $msg, updated_at = $now WHERE id = ${row.id}".exec() catch { e2 => fail of_db_f(e2) }
+            },
+        }
+    }
+    sql"UPDATE espn_accounts SET status = 'ok', last_error = NULL, synced_at = $now WHERE viewer_id = $viewer_id".exec() catch { e => fail of_db_f(e) }
+    synced
+}

@@ -1,0 +1,37 @@
+/// Showing a Kalshi price (CONTEXT.md, "Price display"): as cents (54¢), or
+/// as what a contract pays per dollar staked, after Kalshi's fee (1.79x).
+/// A port of `src/lib/model/price.ts` and `kalshiFee` (sharp/engine.ts).
+namespace sl.price
+
+/// JavaScript's `Math.round`: the nearest integer, halves toward +∞.
+pub fn js_round(x: f64) -> f64 {
+    let f: f64 = std.f64.floor(x)
+    if x - f >= 0.5 { f + 1.0 } else { f }
+}
+
+/// Kalshi's taker fee per contract at price `p`: 7% of p × (1 − p), rounded
+/// up to the cent.
+pub fn kalshi_fee(p: f64) -> f64 {
+    std.f64.ceil(0.07 * p * (1.0 - p) * 100.0 - 0.000000001) / 100.0
+}
+
+/// What one contract at this price pays per $1, fee included (2 decimals).
+pub fn payout_multiplier(price: f64) -> f64 {
+    js_round((1.0 / (price + kalshi_fee(price))) * 100.0) / 100.0
+}
+
+/// "54¢" or "1.79x".
+pub fn format_price(price: f64, multiplier: bool) -> str {
+    if multiplier { "${sl.format.to_fixed(payout_multiplier(price), 2)}x" } else { "${js_round(price * 100.0).to_i64()}¢" }
+}
+
+/// The most a contract may cost, in whole cents, and still pay at least this
+/// multiple of what's staked (None: no price can).
+pub fn max_cents_for(multiplier: f64) -> Option<i64> {
+    let c: i64 = 99
+    while c >= 1 {
+        if payout_multiplier(c.to_f64() / 100.0) >= multiplier { return .Some(c) }
+        c -= 1
+    }
+    .None
+}

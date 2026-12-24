@@ -1,0 +1,371 @@
+/// Kalshi's Trade API in Blood: a Viewer's key, signed reads, and (refused
+/// here) signed writes. A port of `src/lib/kalshi/keys.ts` and `client.ts`.
+///
+/// Every request is signed with the Viewer's key, market data included:
+/// RSA-PSS (SHA-256, 32-byte salt) or Ed25519 over
+/// `timestamp + method + /trade-api/v2 + path` (no query), base64. Signing is
+/// `pkg/tls`'s own (`ServerKey.from_pem` reads PKCS#1 and PKCS#8 PEM).
+///
+/// READ-ONLY EXPERIMENT: writes (orders, cash outs) go through
+/// `KalshiWrites`, whose only layer in this repository refuses
+/// (exceptions.md E-KALSHI-WRITES).
+namespace slsources
+
+pub const KALSHI_HOST: str = "https://api.elections.kalshi.com"
+const KALSHI_PREFIX: str = "/trade-api/v2"
+/// At least this long between Kalshi requests.
+const KALSHI_MIN_GAP_MS: i64 = 120
+
+/// A refusal from Kalshi (its status and why), or a transport failure (status 0).
+@derive(Eq, Show)
+pub struct KalshiError {
+    pub status: u16,
+    pub message: str,
+}
+
+/// A Viewer's Kalshi key, ready to sign. Linear (through `tls.ServerKey`):
+/// its secret is wiped when the account is closed.
+pub struct KalshiAccount {
+    pub key_id: str,
+    priv signer: tls.ServerKey,
+}
+
+pub fn KalshiAccount.close(move a: KalshiAccount) {
+    let KalshiAccount { signer, .. } = move a
+    tls.ServerKey.wipe(move signer)
+}
+
+/// Import a PEM private key for signing (`importSigningKey`): RSA as PKCS#1
+/// ("BEGIN RSA PRIVATE KEY", how Kalshi issues them) or PKCS#8, or Ed25519
+/// as PKCS#8. Anything else is refused.
+pub fn KalshiAccount.import(key_id: str, pem: str) -> KalshiAccount fails { KalshiError } {
+    let trimmed: str = pem.trim().clone()
+    if !sl.re.matches(trimmed, r"-----BEGIN [A-Z ]*PRIVATE KEY-----") {
+        fail KalshiError { status: 0, message: "Not a PEM private key" }
+    }
+    let key = tls.ServerKey.from_pem(trimmed) catch {
+        _ => fail KalshiError { status: 0, message: "Not a usable Kalshi key (RSA or Ed25519)" },
+    }
+    if !(key.kind() is tls.ServerKeyKind.Rsa | tls.ServerKeyKind.Ed25519) {
+        tls.ServerKey.wipe(move key)
+        fail KalshiError { status: 0, message: "Not a usable Kalshi key (RSA or Ed25519)" }
+    }
+    KalshiAccount { key_id: key_id.clone(), signer: key }
+}
+
+/// The key's type as stored (`SigningKey.type`): `rsa` or `ed25519`.
+pub fn KalshiAccount.key_type(a: KalshiAccount) -> str {
+    if a.signer.kind() is tls.ServerKeyKind.Rsa { "rsa" } else { "ed25519" }
+}
+
+/// Kalshi's request signature (`signMessage`), base64. RSA-PSS takes a fresh
+/// random salt (as WebCrypto does); Ed25519 is deterministic.
+pub fn KalshiAccount.sign(a: KalshiAccount, message: str) -> str needs { std.sys.Random } fails { KalshiError } {
+    let fresh: Vec<u8> = std.sys.Random.bytes(32) catch { _ => fail KalshiError { status: 0, message: "no randomness to sign with" } }
+    let seed: [u8; 32] = [0; 32]
+    for i in 0..32u64 { seed[i] = fresh[i] }
+    let scheme: tls.SigScheme = if a.signer.kind() is tls.ServerKeyKind.Rsa { .RsaPssRsaeSha256 } else { .Ed25519 }
+    let sig: Vec<u8> = tls.ServerKey.sign_scheme(a.signer, scheme, message, seed) catch {
+        _ => fail KalshiError { status: 0, message: "signing failed" },
+    }
+    std.enc.base64_str(sig, std.enc.Base64.Standard)
+}
+
+/// The headers a signed request carries, at `timestamp_ms`.
+pub fn KalshiAccount.headers(a: KalshiAccount, method: str, path: str, timestamp_ms: i64) -> Vec<str> needs { std.sys.Random } fails { KalshiError } {
+    let ts: str = "$timestamp_ms"
+    let q: u64 = path.find("?") catch { NotFound => path.len() }
+    let signature: str = a.sign("$ts$method$KALSHI_PREFIX${path[0..q]}")?
+    ["KALSHI-ACCESS-KEY: ${a.key_id}", "KALSHI-ACCESS-TIMESTAMP: $ts", "KALSHI-ACCESS-SIGNATURE: $signature"]
+}
+
+/// Paces requests at least KALSHI_MIN_GAP_MS apart (well under Kalshi's basic tier).
+pub struct KalshiPacer {
+    pub next_slot_ms: i64 = 0,
+}
+
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn pace(mut p: KalshiPacer) needs { Feed, std.sys.Clock } {
+    let now: i64 = wall_ms()
+    let at: i64 = std.num.max(now, p.next_slot_ms)
+    p.next_slot_ms = at + KALSHI_MIN_GAP_MS
+    if at > now { Feed.sleep_ms(at - now) }
+}
+
+/// `text.slice(0, n)`, by characters.
+priv fn first_chars(s: str, n: u64) -> str {
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < s.len() && count < n {
+        at += std.text.decode_char(s, at).len
+        count += 1
+    }
+    s[0..at].clone()
+}
+
+/// A signed read, of the Viewer's account or of market data (`signedGet`).
+pub fn kalshi_get<T: std.Json>(a: KalshiAccount, mut pacer: KalshiPacer, path: str) -> T needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    pace(mut pacer)
+    let headers = a.headers("GET", path, wall_ms())?
+    let url: str = "$KALSHI_HOST$KALSHI_PREFIX$path"
+    // fetchWithRetry: 429s and 5xxs retried with backoff.
+    let attempt: u64 = 1
+    let r: Reply = loop {
+        let got = Feed.get_with(url, headers) catch {
+            FeedError { why, .. } => fail KalshiError { status: 0, message: why.clone() },
+        }
+        let retryable: bool = got.status == 429 || got.status >= 500
+        if !retryable || attempt >= MAX_ATTEMPTS { break got }
+        let ra: i64 = got.retry_after ?? 0
+        Feed.sleep_ms(std.num.min(10_000i64, if ra > 0 { ra * 1_000 } else { 1_000i64 * (1i64 << (attempt - 1).to_i64()) }))
+        attempt += 1
+    }
+    if r.status < 200 || r.status > 299 {
+        // Kalshi says why in its body (`permission_denied`, a missing filter).
+        let detail: str = first_chars(r.body, 300)
+        fail KalshiError { status: r.status, message: "Kalshi ${r.status} for $path${if detail != "" { ": $detail" } else { "" }}" }
+    }
+    std.json.decode<T>(r.body) catch {
+        e => fail KalshiError { status: r.status, message: "Kalshi sent JSON we can't read for $path: ${e.format_in(r.body)}" },
+    }
+}
+
+// ---- Reads ----
+
+@derive(Eq, Show, std.Json)
+priv struct ApiKeysPage { @std.Json(default: true) api_keys: Vec<sl.kalshi.KalshiApiKey> }
+
+@derive(Eq, Show, std.Json)
+priv struct PositionsPage {
+    @std.Json(default: true) market_positions: Vec<sl.kalshi.KalshiMarketPosition>,
+    @std.Json(omit_empty: true) cursor: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct FillsPage {
+    @std.Json(default: true) fills: Vec<sl.kalshi.KalshiFill>,
+    @std.Json(omit_empty: true) cursor: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct SettlementsPage {
+    @std.Json(default: true) settlements: Vec<sl.kalshi.KalshiSettlement>,
+    @std.Json(omit_empty: true) cursor: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct EventPage { @std.Json(omit_empty: true) event: Option<sl.kalshi.KalshiEvent> }
+
+@derive(Eq, Show, std.Json)
+priv struct MarketPage { market: sl.kalshi.KalshiMarket }
+
+@derive(Eq, Show, std.Json)
+priv struct MarketsPage { @std.Json(default: true) markets: Vec<sl.kalshi.KalshiMarket> }
+
+@derive(Eq, Show, std.Json)
+priv struct MilestonesPage { @std.Json(default: true) milestones: Vec<sl.kalshi.KalshiMilestone> }
+
+@derive(Eq, Show, std.Json)
+priv struct TargetPage { @std.Json(omit_empty: true) structured_target: Option<sl.kalshi.KalshiTarget> }
+
+priv fn cursor_param(cursor: str) -> str {
+    if cursor == "" { "" } else { "&cursor=${encode_uri_component(cursor)}" }
+}
+
+/// The account's API keys, with their scopes (to check a key is read-only).
+pub fn kalshi_api_keys(a: KalshiAccount, mut p: KalshiPacer) -> Vec<sl.kalshi.KalshiApiKey> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let r: ApiKeysPage = kalshi_get(a, mut p, "/api_keys")?
+    r.api_keys
+}
+
+/// Every open position, across pages.
+pub fn kalshi_open_positions(a: KalshiAccount, mut p: KalshiPacer) -> Vec<sl.kalshi.KalshiMarketPosition> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let out: Vec<sl.kalshi.KalshiMarketPosition> = []
+    let cursor: str = ""
+    for _ in 0..20u64 {
+        let r: PositionsPage = kalshi_get(a, mut p, "/portfolio/positions?limit=1000&count_filter=position${cursor_param(cursor)}")?
+        out.append_move(r.market_positions.clone())
+        cursor = r.cursor.clone() ?? ""
+        if cursor == "" { break }
+    }
+    out
+}
+
+/// When each of these markets was first bought into: the earliest buy fill,
+/// recent then archived (Kalshi moves older fills to /historical/fills).
+pub fn kalshi_first_buys(a: KalshiAccount, mut p: KalshiPacer, tickers: Vec<str>) -> Map<str, str> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let out: Map<str, str> = Map.new()
+    for path in ["/portfolio/fills", "/historical/fills"] {
+        let cursor: str = ""
+        for _ in 0..20u64 {
+            let r: FillsPage = kalshi_get(a, mut p, "$path?limit=1000${cursor_param(cursor)}")?
+            for f in r.fills {
+                let t: str = f.ticker.clone() ?? f.market_ticker.clone() ?? ""
+                let created: str = f.created_time.clone() ?? ""
+                if t == "" || !tickers.contains(t) || created == "" || f.action == .Some("sell") { continue }
+                let earlier: bool = match out.lookup(t) { .Some(seen) => created < seen, .None => true }
+                if earlier { out.insert(t, created) }
+            }
+            cursor = r.cursor.clone() ?? ""
+            if cursor == "" { break }
+        }
+    }
+    out
+}
+
+/// Recent settlements (a few pages: enough for history going forward).
+pub fn kalshi_recent_settlements(a: KalshiAccount, mut p: KalshiPacer, pages: u64) -> Vec<sl.kalshi.KalshiSettlement> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let out: Vec<sl.kalshi.KalshiSettlement> = []
+    let cursor: str = ""
+    for _ in 0..pages {
+        let r: SettlementsPage = kalshi_get(a, mut p, "/portfolio/settlements?limit=200${cursor_param(cursor)}")?
+        out.append_move(r.settlements.clone())
+        cursor = r.cursor.clone() ?? ""
+        if cursor == "" { break }
+    }
+    out
+}
+
+/// An event, for its series (the page it's on at Kalshi); `None` when Kalshi has none.
+pub fn kalshi_event(a: KalshiAccount, mut p: KalshiPacer, event_ticker: str) -> Option<sl.kalshi.KalshiEvent> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let got: Result<EventPage, KalshiError> = try kalshi_get<EventPage>(a, mut p, "/events/${encode_uri_component(event_ticker)}")
+    match move got {
+        .Ok(r) => r.event,
+        .Err(e) => if e.status == 404 { .None } else { fail e },
+    }
+}
+
+/// The Viewer's position in one market now, in contracts: positive YES,
+/// negative NO, 0 for none.
+pub fn kalshi_position_in(a: KalshiAccount, mut p: KalshiPacer, ticker: str) -> f64 needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let r: PositionsPage = kalshi_get(a, mut p, "/portfolio/positions?ticker=${encode_uri_component(ticker)}")?
+    for m in r.market_positions {
+        if m.ticker == ticker {
+            return sl.sources.espn.to_number(.Some(m.position_fp.clone() ?? "0")) ?? 0.0
+        }
+    }
+    0.0
+}
+
+/// Prices for many markets at once (Kalshi takes a comma-joined list, 50 at a time).
+pub fn kalshi_markets(a: KalshiAccount, mut p: KalshiPacer, tickers: Vec<str>) -> Vec<sl.kalshi.KalshiMarket> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let out: Vec<sl.kalshi.KalshiMarket> = []
+    let i: u64 = 0
+    while i < tickers.len() {
+        let end: u64 = std.num.min(i + 50, tickers.len())
+        let parts: Vec<str> = []
+        for k in i..end { parts.push(encode_uri_component(tickers[k])) }
+        let r: MarketsPage = kalshi_get(a, mut p, "/markets?limit=${end - i}&tickers=${std.text.join(parts, ",")}")?
+        out.append_move(r.markets.clone())
+        i = end
+    }
+    out
+}
+
+/// One market; some combos only answer the list endpoint.
+pub fn kalshi_market(a: KalshiAccount, mut p: KalshiPacer, ticker: str) -> Option<sl.kalshi.KalshiMarket> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let got: Result<MarketPage, KalshiError> = try kalshi_get<MarketPage>(a, mut p, "/markets/${encode_uri_component(ticker)}")
+    match move got {
+        .Ok(r) => .Some(r.market),
+        .Err(e) => {
+            if e.status != 404 { fail e }
+            let list = kalshi_markets(a, mut p, [ticker.clone()])?
+            match list.get_view(0) { .Some(m) => .Some(m.to_owned()), .None => .None }
+        },
+    }
+}
+
+/// The real-world game behind an event (its milestone), if Kalshi has one.
+pub fn kalshi_milestone_for(a: KalshiAccount, mut p: KalshiPacer, event_ticker: str) -> Option<sl.kalshi.KalshiMilestone> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let r: MilestonesPage = kalshi_get(a, mut p, "/milestones?limit=1&related_event_ticker=${encode_uri_component(event_ticker)}")?
+    match r.milestones.get_view(0) { .Some(m) => .Some(m.to_owned()), .None => .None }
+}
+
+pub fn kalshi_target(a: KalshiAccount, mut p: KalshiPacer, id: str) -> Option<sl.kalshi.KalshiTarget> needs { Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    let r: TargetPage = kalshi_get(a, mut p, "/structured_targets/${encode_uri_component(id)}")?
+    r.structured_target
+}
+
+// ---- Writes ----
+
+/// Where a signed write goes: an order or a cash out, real money. Only a Viewer's own action
+/// sends one (an approval, a tap; production's guards, caps and idempotency come first). The
+/// deployed Worker sends through slworker's `KalshiWrites.Worker` (workerd's fetch); tests and
+/// local runs only ever get `Sandbox` or `Refuse` (exceptions.md S-WRITES-TEST-ONLY).
+pub shareable service KalshiWrites {
+    fn send(method: str, url: str, headers: Vec<str>, body: Option<str>) -> Reply fails { FeedError };
+}
+
+pub layer KalshiWrites.Refuse: KalshiWrites {
+    fn send(method: str, url: str, headers: Vec<str>, body: Option<str>) -> Reply fails { FeedError } {
+        fail FeedError { url: url.clone(), why: "Kalshi writes are disabled: Sportsline × Blood is a read-only experiment" }
+    }
+}
+
+/// Parity runs: a sandbox's recorded replies (`<dir>/<fnv1a(url + "\n" +
+/// body)>`, else by the URL), as the oracle's fetch answers the same write.
+/// It reads files only: nothing can reach Kalshi.
+pub layer KalshiWrites.Sandbox(dir: str, log: str): KalshiWrites needs { std.sys.Fs } {
+    fn send(method: str, url: str, headers: Vec<str>, body: Option<str>) -> Reply fails { FeedError } {
+        log_write(log, method, url, headers, body)
+        let keys: Vec<str> = []
+        if body is .Some(b) { keys.push(record_key("$url\n$b")) }
+        keys.push(record_key(url))
+        for k in keys {
+            let meta: str = std.sys.Fs.read_text("$dir/$k.meta") catch { _ => continue }
+            let m: RecordMeta = std.json.decode<RecordMeta>(meta) catch { _ => fail FeedError { url: url.clone(), why: "bad recording" } }
+            return Reply { status: m.status, body: std.sys.Fs.read_text("$dir/$k.json") ?? "", retry_after: m.retry_after, requests_remaining: m.requests_remaining }
+        }
+        fail FeedError { url: url.clone(), why: "fetch failed (offline: $url)" }
+    }
+}
+
+/// Parity: a write as it would go on the wire (method, URL, header lines, body), one JSON line
+/// appended to `log` ("" none), for parity/api/write-verify.ts to compare with production's.
+pub fn log_write(log: str, method: str, url: str, headers: Vec<str>, body: Option<str>) needs { std.sys.Fs } {
+    if log == "" { return }
+    let hs: Vec<str> = []
+    for h in headers { hs.push(std.json.encode(h)) }
+    let b: str = match body { .Some(x) => std.json.encode(x), .None => "null" }
+    let line: str = "{\"method\":${std.json.encode(method)},\"url\":${std.json.encode(url)},\"headers\":[${std.text.join(hs, ",")}],\"body\":$b}"
+    let had: str = std.sys.Fs.read_text(log) ?? ""
+    let _ = try std.sys.Fs.write(log, std.bytes.of_str("$had$line\n"))
+}
+
+/// A signed write (`signedWrite`): never retried, since a lost reply could mean it went through.
+pub fn kalshi_write(a: KalshiAccount, mut pacer: KalshiPacer, method: str, path: str, body: Option<str>) -> str needs { KalshiWrites, Feed, std.sys.Clock, std.sys.Random } fails { KalshiError } {
+    pace(mut pacer)
+    // signedWrite's headers: accept, content-type (with a body), then the signature's three.
+    let signed = a.headers(method, path, wall_ms())?
+    let headers: Vec<str> = ["accept: application/json"]
+    if body is .Some(_) { headers.push("content-type: application/json") }
+    for h in signed { headers.push(h.clone()) }
+    let r = KalshiWrites.send(method, "$KALSHI_HOST$KALSHI_PREFIX$path", headers, body) catch {
+        FeedError { why, .. } => fail KalshiError { status: 0, message: why },
+    }
+    if r.status < 200 || r.status > 299 {
+        let detail: str = first_chars(r.body, 300)
+        fail KalshiError { status: r.status, message: "Kalshi ${r.status} for $path${if detail != "" { ": $detail" } else { "" }}" }
+    }
+    if r.body == "" { "{}" } else { r.body }
+}
+
+/// One Kalshi read by name, as JSON (parity: `oracle/emit.ts`'s `kalshi` case).
+/// `market <ticker>`, `markets <t1,t2,…>`, `event <ticker>`,
+/// `milestoneFor <event ticker>`, `target <id>`.
+pub fn run_kalshi_op(a: KalshiAccount, op: str, arg: str) -> str needs { Feed, std.sys.Clock, std.sys.Random } {
+    let p = KalshiPacer {}
+    let out: Result<str, KalshiError> = try {
+        if op == "market" { std.json.encode(kalshi_market(a, mut p, arg)?) }
+        else if op == "markets" { std.json.encode(kalshi_markets(a, mut p, arg.split(",").map { s => s.clone() })?) }
+        else if op == "event" { std.json.encode(kalshi_event(a, mut p, arg)?) }
+        else if op == "milestoneFor" { std.json.encode(kalshi_milestone_for(a, mut p, arg)?) }
+        else if op == "target" { std.json.encode(kalshi_target(a, mut p, arg)?) }
+        else { fail KalshiError { status: 0, message: "unknown op $op" } }
+    }
+    match move out {
+        .Ok(s) => s,
+        .Err(e) => "{\"error\":${std.json.encode(e.message)},\"status\":${e.status}}",
+    }
+}

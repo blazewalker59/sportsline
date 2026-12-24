@@ -1,0 +1,67 @@
+/// Team colors, keyed by League and normalized team name: a port of
+/// `src/lib/brand/teamColors.ts` (the table is generated, colors_data.blood).
+namespace sl.brand
+
+pub struct ColorRow {
+    pub key: str,
+    pub primary: str,
+    pub secondary: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamColors {
+    pub primary: str,
+    pub secondary: str,
+}
+
+/// The base letter of a Latin-1 or Latin Extended-A letter with a diacritic,
+/// in lower case, for what `normalize('NFD')` plus dropping combining marks
+/// does to team names ("Montréal" → "montreal"). Blood's std has no Unicode
+/// normalization, so this covers the accented letters in team names.
+priv fn fold_accent(c: u32) -> Option<u8> {
+    if (c >= 0xc0 && c <= 0xc5) || (c >= 0xe0 && c <= 0xe5) { return .Some('a') }
+    if c == 0xc7 || c == 0xe7 { return .Some('c') }
+    if (c >= 0xc8 && c <= 0xcb) || (c >= 0xe8 && c <= 0xeb) { return .Some('e') }
+    if (c >= 0xcc && c <= 0xcf) || (c >= 0xec && c <= 0xef) { return .Some('i') }
+    if c == 0xd1 || c == 0xf1 { return .Some('n') }
+    if (c >= 0xd2 && c <= 0xd6) || (c >= 0xf2 && c <= 0xf6) { return .Some('o') }
+    if (c >= 0xd9 && c <= 0xdc) || (c >= 0xf9 && c <= 0xfc) { return .Some('u') }
+    if c == 0xdd || c == 0xfd || c == 0xff { return .Some('y') }
+    .None
+}
+
+/// Lower case, no accents or punctuation: "Montréal Canadiens" → "montreal canadiens".
+pub fn normalize_team_name(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len())
+    let space: bool = false
+    let at: u64 = 0
+    while at < name.len() {
+        let d = std.text.decode_char(name, at)
+        at += d.len
+        let c: u32 = d.c
+        let b: Option<u8> = if c < 0x80 {
+            let x: u8 = c.to_u8()
+            if x >= 'A' && x <= 'Z' { .Some(x + 32) }
+            else if (x >= 'a' && x <= 'z') || (x >= '0' && x <= '9') { .Some(x) }
+            else if x == ' ' || x == '\t' || x == '\n' || x == '\r' { .Some(' ') }
+            else { .None }
+        } else { fold_accent(c) }
+        let .Some(ch) = b else { continue }
+        if ch == ' ' {
+            space = true
+            continue
+        }
+        if space && out.len() > 0 { out.push_byte(' ') }
+        space = false
+        out.push_byte(ch)
+    }
+    out.to_str() ?? ""
+}
+
+pub fn team_colors(league: sl.model.League, name: str) -> Option<TeamColors> {
+    let key: str = "${league.code()}:${normalize_team_name(name)}"
+    for row in COLOR_ROWS {
+        if row.key == key { return .Some(TeamColors { primary: row.primary.clone(), secondary: row.secondary.clone() }) }
+    }
+    .None
+}

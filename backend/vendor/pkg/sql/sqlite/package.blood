@@ -1,0 +1,17 @@
+/// VENDORED from Blood v0.0.19 pkg/sql/sqlite, unchanged but for its `sql` dependency: the
+/// vendored, patched vendor/pkg/sql (exceptions.md V-SQL-F64).
+///
+/// SQLite `sql.Db` adapter and pooled layers over `pkg/bsqlite` (`namespace sql.sqlite`).
+Package {
+    name: "sql.sqlite"
+    caps: [.Clock, .Fs, .Stdio]
+    test_caps: [.Env, .Scheduler]
+    deps: [
+        Dep { name: "sql", source: .Path { path: ".." }, caps: [.Clock] },
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
+    ]
+    batches: [
+        Batch { name: "sql.sqlite", include: ["vendor/pkg/sql/sqlite/*.blood"], exclude: ["vendor/pkg/sql/sqlite/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["vendor/pkg/sql/sqlite/*.blood"] }
+    ]
+}

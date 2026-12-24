@@ -1,0 +1,54 @@
+/// The Sports Day (CONTEXT.md): the calendar day a Game belongs to for
+/// display, rolling over at 6am Eastern so late West Coast Games count toward
+/// the evening they started. A port of `src/lib/model/sportsDay.ts`.
+///
+/// The TypeScript reads America/New_York from the runtime's time zone data
+/// (`Intl`). Here it is the US rule in force since 2007: daylight time from
+/// 2am local on the second Sunday of March to 2am local on the first Sunday
+/// of November. Parity cases check it against `Intl` across a decade.
+namespace sl.sportsday
+
+const ROLLOVER_MS: i64 = 6 * 3_600_000
+const HOUR_MS: i64 = 3_600_000
+const DAY_MS: i64 = 86_400_000
+
+/// Day number (days since 1970-01-01) of the `n`th Sunday (1-based) of a month.
+priv fn nth_sunday(year: i64, month: u8, n: i64) -> i64 {
+    let first = std.time.date(year.to_i32(), std.time.Month(month), std.time.Day(1)) catch {
+        std.Malformed { .. } => return 0,
+    }
+    let d: i64 = std.time.days_from_civil(first)
+    // 1970-01-01 was a Thursday: (d + 4) % 7 is 0 on Sundays.
+    let to_sunday: i64 = std.i64.rem_floor(7 - std.i64.rem_floor(d + 4, 7), 7)
+    d + to_sunday + (n - 1) * 7
+}
+
+/// How far Eastern time runs behind UTC at `utc_ms`: 4 or 5 hours.
+pub fn eastern_offset_ms(utc_ms: i64) -> i64 {
+    let year: i64 = std.num.parse_i64(sl.time.iso_ms(utc_ms)[0..4]) ?? 1970
+    // DST starts 2:00 EST (07:00 UTC) and ends 2:00 EDT (06:00 UTC).
+    let starts: i64 = nth_sunday(year, 3, 2) * DAY_MS + 7 * HOUR_MS
+    let ends: i64 = nth_sunday(year, 11, 1) * DAY_MS + 6 * HOUR_MS
+    if utc_ms >= starts && utc_ms < ends { 4 * HOUR_MS } else { 5 * HOUR_MS }
+}
+
+/// The calendar day ("2026-10-04") an instant falls on in New York.
+pub fn eastern_day(utc_ms: i64) -> str {
+    sl.time.day_of_ms(utc_ms - eastern_offset_ms(utc_ms))
+}
+
+/// YYYY-MM-DD Sports Day containing this instant (`sportsDayOf`).
+pub fn sports_day_of(utc_ms: i64) -> str {
+    eastern_day(utc_ms - ROLLOVER_MS)
+}
+
+/// `sportsDayOf(new Date(iso))`.
+pub fn sports_day_of_iso(iso: str) -> str {
+    sports_day_of(sl.time.parse_ms(iso) ?? 0)
+}
+
+/// The Sports Day `days` before or after `day` (`shiftSportsDay`).
+pub fn shift(day: str, days: i64) -> str {
+    let ms: i64 = sl.time.parse_ms(day) ?? 0
+    sl.time.day_of_ms(ms + days * DAY_MS)
+}

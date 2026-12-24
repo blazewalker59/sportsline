@@ -1,0 +1,64 @@
+/// A Prediction's teams, for its colors: a port of `src/lib/kalshi/legTeam.ts`. Pure.
+namespace sl.kalshi
+
+/// What `legTeam` reads of a Leg: its Game and the team it's about.
+@derive(Eq, Show, std.Json)
+pub struct LegRef {
+    pub game: Option<sl.timeline.GameSummary>,
+    @std.Json(rename: "teamId") pub team_id: Option<str>,
+}
+
+/// A Leg's team from its Game: none without a Game, or when it isn't in it.
+pub fn leg_team(leg: LegRef) -> Option<sl.timeline.TeamRef> {
+    let .Some(g) = leg.game else { return .None }
+    let .Some(t) = leg.team_id else { return .None }
+    if t == "" { return .None }
+    if g.away_team.id == t { return .Some(g.away_team.clone()) }
+    if g.home_team.id == t { return .Some(g.home_team.clone()) }
+    .None
+}
+
+@derive(Eq, Show)
+pub enum PredictionTeams {
+    One(sl.timeline.TeamRef),
+    Both { away: sl.timeline.TeamRef, home: sl.timeline.TeamRef },
+}
+
+impl std.Json for PredictionTeams {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let t: str = match x {
+            .One(team) => "{\"team\":${std.json.encode(team)}}",
+            .Both { away, home } => "{\"away\":${std.json.encode(away)},\"home\":${std.json.encode(home)}}",
+        }
+        std.json.put_raw_or_null(mut out, mut at, t)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> PredictionTeams fails { std.json.Bad } { fail std.json.Bad { at, field: .None, expected: "write-only", found: std.json.Token.Missing } }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> PredictionTeams fails { std.json.Bad } { fail std.json.Bad { at, field: .None, expected: "write-only", found: std.json.Token.Missing } }
+    fn absent() -> PredictionTeams fails { std.json.Bad } { fail std.json.Bad { at: 0u64, field: .None, expected: "PredictionTeams", found: std.json.Token.Missing } }
+}
+
+/// Whose a Prediction is: one team, or both of the one Game, or none.
+pub fn prediction_teams(legs: Vec<LegRef>) -> Option<PredictionTeams> {
+    if legs.len() == 0 { return .None }
+    let teams: Vec<Option<sl.timeline.TeamRef>> = []
+    for l in legs { teams.push(leg_team(l)) }
+    let head: Option<sl.timeline.TeamRef> = teams[0].clone()
+    if head is .Some(first) {
+        let fid: str = first.id.clone()
+        let all: bool = teams.all { t => match t { .Some(x) => x.id == fid, .None => false } }
+        if all { return .Some(PredictionTeams.One(first.clone())) }
+    }
+    let .Some(game) = legs[0].game else { return .None }
+    let same: bool = legs.all { l => match l.game { .Some(g) => g.id == game.id, .None => false } }
+    if same { return .Some(PredictionTeams.Both { away: game.away_team.clone(), home: game.home_team.clone() }) }
+    .None
+}
+
+/// A Prediction's Subject: its team, or its Game's two, or none.
+pub fn prediction_subject(legs: Vec<LegRef>) -> Option<sl.brand.Subject> {
+    let .Some(t) = prediction_teams(legs) else { return .None }
+    match t {
+        .One(team) => match sl.brand.team_subject(team.colors.clone()) { .Some(s) => .Some(sl.brand.Subject.One(s)), .None => .None },
+        .Both { away, home } => sl.brand.pair_subject(sl.brand.team_subject(away.colors.clone()), sl.brand.team_subject(home.colors.clone())),
+    }
+}

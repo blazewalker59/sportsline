@@ -1,0 +1,60 @@
+/// `slserver.ActorStore` inside a Durable Object (H-ACTORS, H-DO-COMPAT): the running object's
+/// own storage through production's API (`ctx.storage.get/put/delete/list`, `getAlarm`,
+/// `setAlarm`, `deleteAlarm`). Values cross as JSON text: the shim stores `JSON.parse` of
+/// Blood's text and reads `JSON.stringify` of the stored value, so production's JavaScript
+/// classes and these read each other's state (rollback, gradual deployments). The class and
+/// name are the running object's own: storage is only reachable inside it.
+namespace slworker
+
+pub extern service slworker.ObjectStorage {
+    fn get(key: [u8]) -> i32 = "sl_st_get";
+    fn put(key: [u8], json: [u8]) -> i32 = "sl_st_put";
+    fn delete(key: [u8]) -> i32 = "sl_st_delete";
+    /// `[{"k": key, "v": json}, …]` in key order, pending.
+    fn list(prefix: [u8]) -> i32 = "sl_st_list";
+    /// Milliseconds, or -1 for none.
+    fn alarm_get() -> f64 = "sl_st_alarm_get";
+    fn alarm_set(at_ms: f64) -> i32 = "sl_st_alarm_set";
+    fn alarm_delete() -> i32 = "sl_st_alarm_delete";
+}
+
+@derive(std.Json)
+priv struct StoredKv { k: str, v: str }
+
+priv fn st_fail(what: str) -> sql.Error needs { slworker.Host } {
+    slworker.Host.log(1, std.bytes.of_str("[storage] $what: ${host_error()}").view_of())
+    sql.Error.Connection
+}
+
+pub layer slworker.ObjectActorStore: slserver.ActorStore needs { slworker.ObjectStorage, slworker.Host } {
+    fn raw(cls: str, name: str, key: str) -> Option<str> fails { sql.Error } {
+        let n: i32 = slworker.ObjectStorage.get(std.bytes.of_str(key).view_of())
+        if n == -1 { return .None }
+        if n < 0 { fail st_fail("get") }
+        .Some(std.text.from_utf8_lossy(host_taken(n).view_of()))
+    }
+    fn put_raw(cls: str, name: str, key: str, json: str) fails { sql.Error } {
+        if slworker.ObjectStorage.put(std.bytes.of_str(key).view_of(), std.bytes.of_str(json).view_of()) < 0 { fail st_fail("put") }
+    }
+    fn delete(cls: str, name: str, key: str) fails { sql.Error } {
+        if slworker.ObjectStorage.delete(std.bytes.of_str(key).view_of()) < 0 { fail st_fail("delete") }
+    }
+    fn list(cls: str, name: str, prefix: str) -> Vec<(str, str)> fails { sql.Error } {
+        let n: i32 = slworker.ObjectStorage.list(std.bytes.of_str(prefix).view_of())
+        if n < 0 { fail st_fail("list") }
+        let kvs: Vec<StoredKv> = std.json.decode<Vec<StoredKv>>(std.text.from_utf8_lossy(host_taken(n).view_of())) catch { _ => fail sql.Error.Decode }
+        let out: Vec<(str, str)> = []
+        for x in kvs { out.push((x.k.clone(), x.v.clone())) }
+        out
+    }
+    fn alarm(cls: str, name: str) -> Option<i64> fails { sql.Error } {
+        let at: f64 = slworker.ObjectStorage.alarm_get()
+        if at < 0.0 { .None } else { .Some(at.to_i64()) }
+    }
+    fn set_alarm(cls: str, name: str, at: i64) fails { sql.Error } {
+        if slworker.ObjectStorage.alarm_set(at.to_f64()) < 0 { fail st_fail("setAlarm") }
+    }
+    fn delete_alarm(cls: str, name: str) fails { sql.Error } {
+        if slworker.ObjectStorage.alarm_delete() < 0 { fail st_fail("deleteAlarm") }
+    }
+}

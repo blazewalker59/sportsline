@@ -1,0 +1,67 @@
+/// How often a LiveGame polls its Source, and what a failed poll means: a
+/// port of `src/lib/live/pacing.ts` (docs/adr/0001). Pure.
+namespace sl.live
+
+const MIN_LIVE_SECONDS: i64 = 5
+const MAX_LIVE_SECONDS: i64 = 15
+const WAITING_SECONDS: i64 = 60
+pub const WARMUP_MINUTES: i64 = 15
+const RETRY_SECONDS: i64 = 30
+const RATE_LIMITED_RETRY_SECONDS: i64 = 60
+/// A Source's rate limit clears itself; only one that lasts this long is reported.
+pub const RATE_LIMIT_GRACE_MS: i64 = 15 * 60_000
+/// Failed polls in a row before a transient failure is reported.
+pub const TRANSIENT_REPORT_AFTER: i64 = 3
+
+/// Polls during a break in play: long (halftime, intermission) or short.
+pub fn pause_seconds(p: sl.model.Pause) -> i64 { if p is .Long { 60 } else { 20 } }
+
+/// Milliseconds until the next poll, or `None` to stop polling.
+pub fn next_poll_delay(status: sl.model.GameStatus, starts_at: str, now_ms: i64, hint_seconds: Option<i64>, pause: Option<sl.model.Pause>) -> Option<i64> {
+    match status {
+        .Final | .Postponed => .None,
+        .Delayed => .Some(WAITING_SECONDS * 1000),
+        .Live => {
+            if pause is .Some(p) { return .Some(pause_seconds(p) * 1000) }
+            let s: i64 = std.num.min(MAX_LIVE_SECONDS, std.num.max(MIN_LIVE_SECONDS, hint_seconds ?? MIN_LIVE_SECONDS))
+            .Some(s * 1000)
+        },
+        .Scheduled => {
+            // `Date.parse` of junk is NaN, and NaN > 0 is false: keep waiting.
+            let .Some(start) = sl.time.parse_opt(starts_at) else { return .Some(WAITING_SECONDS * 1000) }
+            let until_warmup: i64 = start - WARMUP_MINUTES * 60_000 - now_ms
+            if until_warmup > 0 { .None } else { .Some(WAITING_SECONDS * 1000) }
+        },
+    }
+}
+
+/// Did a Source answer 429?
+pub fn is_rate_limited(message: str) -> bool { sl.re.matches(message, r"\b429\b") }
+
+/// Did a Source refuse us (403)?
+pub fn is_refused(message: str) -> bool { sl.re.matches(message, r"\b403 for ") }
+
+/// A failure the next try usually gets past (timeout, 5xx, connection lost).
+pub fn is_transient(message: str, retryable: bool) -> bool {
+    retryable || sl.re.matches(message, r"(?i)timed out after|\b5\d\d for |network connection lost|internal error|object to be reset")
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Retry {
+    @std.Json(rename: "delayMs") pub delay_ms: i64,
+    pub report: bool,
+}
+
+/// After a failed poll: when to try again, and whether to report it.
+pub fn retry_after_failure(rate_limited_since: Option<i64>, now: i64) -> Retry {
+    match rate_limited_since {
+        .None => Retry { delay_ms: RETRY_SECONDS * 1000, report: true },
+        .Some(since) => Retry { delay_ms: RATE_LIMITED_RETRY_SECONDS * 1000, report: now - since >= RATE_LIMIT_GRACE_MS },
+    }
+}
+
+/// The Scheduler's next run: the next whole minute after `now`.
+pub fn next_minute(now: i64) -> i64 {
+    let q: i64 = if now >= 0 { now / 60_000 } else { (now - 59_999) / 60_000 }
+    (q + 1) * 60_000
+}

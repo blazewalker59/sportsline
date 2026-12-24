@@ -1,0 +1,18 @@
+namespace slserver
+
+priv fn try_script(up: str) -> str needs { sql.Db } {
+    try { sql.exec_script(up)?; "ok" } catch { e => std.text.show(e) }
+}
+
+// bsqlite takes literal column defaults but refuses expression defaults,
+// which SQLite allows (blood-issues.md). If this starts passing, drop d1_compat.
+test "bsqlite refuses expression column defaults" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } { assert try_script("CREATE TABLE a (x integer DEFAULT (3))") == "ok" }
+    provide { sql.sqlite.Memory, ActorStore.Sql } { assert try_script("CREATE TABLE a (x integer DEFAULT (1 + 2))") == "Error.Usage" }
+    provide { sql.sqlite.Memory, ActorStore.Sql } { assert try_script("CREATE TABLE a (x text DEFAULT (datetime('now')))") == "Error.Usage" }
+}
+
+test "Sportsline's better-auth defaults are dropped" {
+    let up = "`created_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL,"
+    assert d1_compat(up) == "`created_at` integer NOT NULL,"
+}

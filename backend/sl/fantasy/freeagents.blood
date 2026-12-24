@@ -1,0 +1,214 @@
+/// A Fantasy league's Available players (CONTEXT.md, "Available players"):
+/// the Players no team in it rosters. A port of
+/// `src/lib/fantasy/freeAgents.ts`. Pure.
+namespace sl.fantasy
+
+pub const AVAILABLE_LIMIT: u64 = 300
+
+@derive(Eq, Show, std.Json)
+pub struct SpanStats {
+    pub stats: Option<Stats>,
+    pub points: Option<sl.model.Num>,
+    pub average: Option<sl.model.Num>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlayerSpans {
+    pub season: Option<SpanStats>,
+    pub recent: Option<SpanStats>,
+}
+
+/// An Available player, keys in the order they're written: the reader's,
+/// then what `attachOurs` sets, then the next Game.
+@derive(Eq, Show, std.Json)
+pub struct AvailablePlayer {
+    @std.Json(rename: "espnId") pub espn_id: i64,
+    @std.Json(rename: "sourcePlayerId", omit_empty: true) pub source_player_id: Option<str> = .None,
+    pub name: str,
+    @std.Json(rename: "positionId") pub position_id: Option<i64>,
+    @std.Json(rename: "proTeamId") pub pro_team_id: Option<i64>,
+    pub injury: Option<str>,
+    pub owned: Option<sl.model.Num>,
+    @std.Json(rename: "ownedChange") pub owned_change: Option<sl.model.Num>,
+    pub waivers: bool,
+    pub projected: Option<sl.model.Num>,
+    @std.Json(omit_empty: true) pub stats: Option<PlayerSpans>,
+    /// Set alongside the players' matching (`Promise.all`): its one schedule
+    /// read settles before their database lookups, so it's written first.
+    @std.Json(rename: "nextGame", raw: true, omit_empty: true) pub next_game: str = "",
+    @std.Json(rename: "playerId", raw: true, omit_empty: true) pub player_id: str = "",
+    @std.Json(raw: true, omit_empty: true) pub headshot: str = "",
+    @std.Json(rename: "teamId", raw: true, omit_empty: true) pub team_id: str = "",
+    @std.Json(rename: "teamLogo", raw: true, omit_empty: true) pub team_logo: str = "",
+    @std.Json(rename: "teamAbbrev", raw: true, omit_empty: true) pub team_abbrev: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AvailablePlayers {
+    pub players: Vec<AvailablePlayer>,
+    pub order: str,
+    @std.Json(rename: "recentLabel", omit_empty: true) pub recent_label: Option<str> = .None,
+    @std.Json(omit_empty: true) pub categories: Option<Vec<LeagueCategory>> = .None,
+    @std.Json(rename: "perGame", omit_empty: true) pub per_game: Option<bool> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireSeasonStat {
+    @std.Json(omit_empty: true) pub id: Option<str>,
+    @std.Json(rename: "seasonId", omit_empty: true) pub season_id: Option<f64>,
+    @std.Json(rename: "statSourceId", omit_empty: true) pub stat_source_id: Option<f64>,
+    @std.Json(rename: "statSplitTypeId", omit_empty: true) pub stat_split_type_id: Option<f64>,
+    @std.Json(rename: "appliedTotal", omit_empty: true) pub applied_total: Option<f64>,
+    @std.Json(rename: "appliedAverage", omit_empty: true) pub applied_average: Option<f64>,
+    @std.Json(omit_empty: true) pub stats: Option<Map<str, sl.model.RawJson>>,
+    @std.Json(rename: "averageStats", omit_empty: true) pub average_stats: Option<Map<str, sl.model.RawJson>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireAvailableOwnership {
+    @std.Json(rename: "percentOwned", omit_empty: true) pub percent_owned: Option<f64>,
+    @std.Json(rename: "percentChange", omit_empty: true) pub percent_change: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireAvailablePlayer {
+    @std.Json(omit_empty: true) pub id: Option<i64>,
+    @std.Json(rename: "fullName", omit_empty: true) pub full_name: Option<str>,
+    @std.Json(rename: "proTeamId", omit_empty: true) pub pro_team_id: Option<i64>,
+    @std.Json(rename: "defaultPositionId", omit_empty: true) pub default_position_id: Option<i64>,
+    @std.Json(rename: "injuryStatus", omit_empty: true) pub injury_status: Option<str>,
+    @std.Json(omit_empty: true) pub ownership: Option<WireAvailableOwnership>,
+    @std.Json(omit_empty: true) pub stats: Option<Vec<WireSeasonStat>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireAvailable {
+    @std.Json(omit_empty: true) pub id: Option<i64>,
+    @std.Json(rename: "onTeamId", omit_empty: true) pub on_team_id: Option<f64>,
+    @std.Json(omit_empty: true) pub status: Option<str>,
+    @std.Json(omit_empty: true) pub player: Option<WireAvailablePlayer>,
+}
+
+const LAST_15: f64 = 2.0
+
+/// The season lines a read asks ESPN for: this season's, and lately's.
+pub fn stat_ids(season: i64) -> Vec<str> { ["00$season", "02$season"] }
+
+pub fn is_pitcher(sport: FantasySport, position_id: Option<i64>) -> bool {
+    sport is .Baseball && (position_id == .Some(1) || position_id == .Some(11))
+}
+
+pub fn is_pitching(stat_id: i64) -> bool { stat_id >= 32 }
+
+priv fn parts_of(sport: FantasySport) -> Vec<i64> {
+    match sport {
+        .Football => [],
+        .Basketball => [3, 11, 13, 14, 15, 16, 17, 18, 40],
+        .Baseball => [0, 1, 8, 10, 12, 13, 23, 24, 34, 37, 39, 45, 48, 57, 60],
+    }
+}
+
+priv fn some_num(x: f64) -> Option<sl.model.Num> { .Some(sl.model.Num { v: x }) }
+
+/// A season line as the table shows it: the stats it needs, and its points.
+pub fn span_stats(sport: FantasySport, line: Option<WireSeasonStat>, categories: Option<Vec<LeagueCategory>>) -> Option<SpanStats> {
+    let .Some(l) = line else { return .None }
+    let .Some(cs) = categories else {
+        let total: f64 = l.applied_total ?? 0.0
+        if total == 0.0 || total != total { return .None }
+        return .Some(SpanStats { stats: .None, points: some_num(round2(total)), average: match l.applied_average { .Some(a) => some_num(round2(a)), .None => .None } })
+    }
+    let raw: Stats = to_stats(if sport is .Basketball { l.average_stats.clone() } else { l.stats.clone() })
+    let keep: Vec<f64> = []
+    for c in cs { keep.push(c.stat_id.to_f64()) }
+    for p in parts_of(sport) { keep.push(p.to_f64()) }
+    let stats = Stats.empty()
+    for i in 0..raw.keys.len() {
+        let n: f64 = raw.vals[i]
+        if keep.contains(sl.model.js_to_number(raw.keys[i])) && n.is_finite() { stats.set(raw.keys[i], round2(n)) }
+    }
+    if stats.keys.len() > 0 { .Some(SpanStats { stats: .Some(stats), points: .None, average: .None }) } else { .None }
+}
+
+/// `Math.round(n * 10) / 10`.
+priv fn round1(n: f64) -> f64 { sl.model.js_round(n * 10.0) / 10.0 }
+
+priv fn line_of(e: WireAvailable, split: f64, season: f64) -> Option<WireSeasonStat> {
+    let stats: Vec<WireSeasonStat> = match e.player { .Some(p) => p.stats.clone() ?? [], .None => [] }
+    match (stats.find_index { l => (l.stat_source_id ?? 0.0) == 0.0 && l.stat_split_type_id == .Some(split) && (l.season_id is .None || l.season_id == .Some(season)) }) {
+        .Some(i) => .Some(stats[i].clone()),
+        .None => .None,
+    }
+}
+
+/// ESPN's free agents and waiver Players as they came (most rostered first).
+pub fn read_espn_available(entries: Vec<WireAvailable>, sport: FantasySport, season: f64, categories: Option<Vec<LeagueCategory>>) -> AvailablePlayers {
+    let players: Vec<AvailablePlayer> = []
+    for e in entries {
+        let p: Option<WireAvailablePlayer> = e.player.clone()
+        let pid: Option<i64> = match p { .Some(x) => x.id, .None => .None }
+        let .Some(espn_id) = (if pid is .Some(_) { pid } else { e.id }) else { continue }
+        if (e.on_team_id ?? 0.0) > 0.0 || e.status == .Some("ONTEAM") { continue }
+        let own: Option<WireAvailableOwnership> = match p { .Some(x) => x.ownership.clone(), .None => .None }
+        let owned: Option<f64> = match own { .Some(o) => o.percent_owned, .None => .None }
+        let change: Option<f64> = match own { .Some(o) => o.percent_change, .None => .None }
+        players.push(AvailablePlayer {
+            espn_id,
+            name: match p { .Some(x) => x.full_name.clone() ?? "#$espn_id", .None => "#$espn_id" },
+            position_id: match p { .Some(x) => x.default_position_id, .None => .None },
+            pro_team_id: match p { .Some(x) => x.pro_team_id, .None => .None },
+            injury: match p { .Some(x) => match x.injury_status { .Some(s) if s != "" && s != "ACTIVE" => .Some(s.clone()), _ => .None }, .None => .None },
+            owned: match owned { .Some(v) => some_num(round1(v)), .None => .None },
+            owned_change: match change { .Some(v) => some_num(round1(v)), .None => .None },
+            waivers: e.status == .Some("WAIVERS"),
+            projected: .None,
+            stats: .Some(PlayerSpans {
+                season: span_stats(sport, line_of(e, 0.0, season), categories.clone()),
+                recent: span_stats(sport, line_of(e, LAST_15, season), categories.clone()),
+            }),
+        })
+    }
+    let any_recent: bool = players.any { x => match x.stats { .Some(s) => s.recent is .Some(_), .None => false } }
+    let kept: Vec<AvailablePlayer> = []
+    for x in players { if kept.len() < AVAILABLE_LIMIT { kept.push(x.clone()) } }
+    let out = AvailablePlayers { players: kept, order: "owned" }
+    if any_recent { out.recent_label = .Some("Last 15") }
+    if categories is .Some(cs) {
+        out.categories = .Some(cs.clone())
+        out.per_game = .Some(sport is .Basketball)
+    }
+    out
+}
+
+/// A name as a search matches it: lower case, accents and dots gone.
+pub fn fold_name(s: str) -> str {
+    let stripped: str = sl.time.strip_marks(s)
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < stripped.len() {
+        let d = std.text.decode_char(stripped, at)
+        let drop: bool = (d.c >= 0x300 && d.c <= 0x36F) || d.c == 0x2E || d.c == 0x27 || d.c == 0x2019 || d.c == 0x2D
+        if !drop { out.push_bytes(stripped[at..at + d.len]) }
+        at += d.len
+    }
+    std.text.lower(out.to_str() ?? stripped.clone())
+}
+
+/// The Players a search finds: every word of it starting a word of their
+/// name or Team, at a position when one's picked.
+pub fn search_available(players: Vec<AvailablePlayer>, query: str, position_ids: Option<Vec<i64>>) -> Vec<AvailablePlayer> {
+    let words: Vec<str> = []
+    for w in sl.model.js_split_ws(fold_name(query)) { if w != "" { words.push(w.clone()) } }
+    let out: Vec<AvailablePlayer> = []
+    for p in players {
+        if position_ids is .Some(ids) {
+            match p.position_id { .Some(id) if ids.contains(id) => {}, _ => continue }
+        }
+        if words.len() == 0 { out.push(p.clone()); continue }
+        let abbrev: str = match sl.model.tri_get<str>(p.team_abbrev) { .Some(a) => a, .None => "" }
+        let name: Vec<str> = sl.model.js_split_ws(fold_name("${p.name} $abbrev"))
+        let all: bool = words.all { w => name.any { n => n.starts_with(w) } }
+        if all { out.push(p.clone()) }
+    }
+    out
+}

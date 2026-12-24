@@ -1,0 +1,609 @@
+/// The Sharp picks' jobs (docs/adr/0006, 0009): the morning slate published
+/// from fair prices and Kalshi's markets, re-checked through the day, and
+/// find_bet's trend picks followed to their outcome. A port of
+/// `sharp/slate.ts` (publish, recheck), `sharp/kalshi.ts` (service account,
+/// offers, titles), `sharp/sources.ts` (games, finals) and
+/// `sharp/trendRecord.ts` (trackTrendPicks).
+namespace slserver
+
+priv const SHARP_LEAGUES: [str; 5] = ["nfl", "nba", "mlb", "nhl", "cfb"]
+priv const MONTHS: str = "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"
+
+/// An admin's Kalshi account, to read prices with (`None` without one).
+pub fn service_account(admins: str, secret: str) -> Option<slsources.KalshiAccount> needs { sql.Db, std.sys.Random } fails { JobError } {
+    let emails: Vec<str> = []
+    for e in admins.split(",") { let t = std.text.lower(sl.model.js_trim(e)); if t != "" { emails.push(t) } }
+    if emails.len() == 0 { return .None }
+    let row = sql"SELECT k.viewer_id AS id FROM kalshi_accounts k INNER JOIN user u ON u.id = k.viewer_id WHERE lower(u.email) IN ${sql.list(emails)} AND k.status = 'ok' ORDER BY k.rowid LIMIT 1".query_opt<ViewerIdRow2>() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    let .Some(r) = row else { return .None }
+    load_kalshi_account(r.id, secret) catch { e => fail JobError { text: if e.status == 0 { "TypeError: ${e.message}" } else { "Error: ${e.message}" }, message: e.message.clone() } }
+}
+
+@derive(sql.Row)
+priv struct ViewerIdRow2 { id: str }
+
+/// `-26DEC22DALGS` → (2026-12-22, DALGS).
+priv fn parse_event_ticker(event: str) -> Option<(str, str)> {
+    let m = sl.re.compile(r"-(\d{2})([A-Z]{3})(\d{2})(?:\d{4})?([A-Z]+)$") ?? return .None
+    let found = sl.re.all_groups(m, event)
+    if found.len() == 0 { return .None }
+    let g = found[0]
+    let mon: str = sl.re.group(g, event, 2)
+    let at: u64 = MONTHS.find(mon) catch { NotFound => return .None }
+    if at % 3 != 0 { return .None }
+    let month: u64 = at / 3 + 1
+    .Some(("20${sl.re.group(g, event, 1)}-${if month < 10 { "0" } else { "" }}$month-${sl.re.group(g, event, 3)}", sl.re.group(g, event, 4)))
+}
+
+@derive(Eq, Show, std.Json)
+priv struct MarketPage { @std.Json(omit_empty: true) markets: Option<Vec<OfferMarket>>, @std.Json(omit_empty: true) cursor: Option<str> }
+
+@derive(Eq, Show, std.Json)
+priv struct OfferMarket {
+    ticker: str, event_ticker: str,
+    @std.Json(omit_empty: true) yes_sub_title: Option<str>,
+    @std.Json(omit_empty: true) yes_bid_dollars: Option<str>,
+    @std.Json(omit_empty: true) yes_ask_dollars: Option<str>,
+    @std.Json(omit_empty: true) floor_strike: Option<f64>,
+    @std.Json(omit_empty: true) volume_fp: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct EventPage { @std.Json(omit_empty: true) events: Option<Vec<EventTitle>>, @std.Json(omit_empty: true) cursor: Option<str> }
+
+@derive(Eq, Show, std.Json)
+priv struct EventTitle { event_ticker: str, @std.Json(omit_empty: true) title: Option<str> }
+
+/// A Kalshi read: signed with the account, else unsigned (Kalshi's market
+/// data is public: production reads it so when there's no account).
+priv fn reader_get<T: std.Json>(a: Option<slsources.KalshiAccount>, mut p: slsources.KalshiPacer, path: str) -> T needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { slsources.KalshiError } {
+    match a {
+        .Some(x) => slsources.kalshi_get<T>(x, mut p, path)?,
+        .None => {
+            let url: str = "${slsources.KALSHI_HOST}${slsources.KALSHI_PREFIX}$path"
+            let r = slsources.Feed.get(url) catch { slsources.FeedError { why, .. } => fail slsources.KalshiError { status: 0, message: why.clone() } }
+            // `(await fetch(url)).json()`: any status, its body read as JSON.
+            std.json.decode<T>(r.body) catch { _ => fail slsources.KalshiError { status: 0, message: "Unexpected token in JSON from $url" } }
+        },
+    }
+}
+
+priv fn open_markets(a: Option<slsources.KalshiAccount>, mut p: slsources.KalshiPacer, series: str) -> Vec<OfferMarket> needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { slsources.KalshiError } {
+    let out: Vec<OfferMarket> = []
+    let cursor: str = ""
+    for _ in 0..5 {
+        let r = reader_get<MarketPage>(a, mut p, "/markets?series_ticker=$series&status=open&limit=1000${if cursor != "" { "&cursor=${sl.push.encode_uri_component(cursor)}" } else { "" }}")?
+        for m in r.markets ?? [] { out.push(m.clone()) }
+        cursor = r.cursor.clone() ?? ""
+        if cursor == "" { break }
+    }
+    out
+}
+
+/// Games' titles by event date-and-teams ("Indiana vs Nebraska").
+priv fn game_titles(a: Option<slsources.KalshiAccount>, mut p: slsources.KalshiPacer, series: str) -> Map<str, str> needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { slsources.KalshiError } {
+    let titles: Map<str, str> = Map.new()
+    let cursor: str = ""
+    for _ in 0..5 {
+        let r = reader_get<EventPage>(a, mut p, "/events?series_ticker=$series&status=open&limit=200${if cursor != "" { "&cursor=${sl.push.encode_uri_component(cursor)}" } else { "" }}")?
+        for e in r.events ?? [] {
+            let parts: Vec<str> = e.event_ticker.split("-")
+            if parts.len() < 2 || parts[1] == "" { continue }
+            let title: str = sl.model.js_trim(sl.re.replace(e.title.clone() ?? "", ":.*$$", "", false))
+            if title != "" { titles.insert(parts[1].clone(), title) }
+        }
+        cursor = r.cursor.clone() ?? ""
+        if cursor == "" { break }
+    }
+    titles
+}
+
+@derive(Eq, Show, std.Json)
+priv struct OneEvent { @std.Json(omit_empty: true) event: Option<EventTitle2> }
+
+@derive(Eq, Show, std.Json)
+priv struct EventTitle2 { @std.Json(omit_empty: true) title: Option<str> }
+
+/// Each market's Game title, by its event (a failed read gives none).
+pub fn titles_for_markets(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, tickers: Vec<str>) -> Map<str, str> needs { slsources.Feed, std.sys.Clock, std.sys.Random } {
+    let by_event: Vec<(str, Option<str>)> = []
+    let events: Vec<Option<str>> = []
+    for t in tickers {
+        let parts: Vec<str> = std.text.upper(t).split("-")
+        let ev: Option<str> = if parts.len() >= 2 && parts[1] != "" { .Some("${sl.re.replace(parts[0], "(SPREAD|TOTAL)$$", "GAME", false)}-${parts[1]}") } else { .None }
+        events.push(ev.clone())
+        let .Some(e) = ev else { continue }
+        if (by_event.any { x => x.0 == e }) { continue }
+        let r: Result<OneEvent, slsources.KalshiError> = try slsources.kalshi_get<OneEvent>(a, mut p, "/events/$e")
+        let title: Option<str> = match r {
+            .Ok(x) => match x.event { .Some(ev2) => { let t2 = sl.model.js_trim(sl.re.replace(ev2.title.clone() ?? "", ":.*$$", "", false)); if t2 == "" { .None } else { .Some(t2) } }, .None => .None },
+            .Err(_) => .None,
+        }
+        by_event.push((e, title))
+    }
+    let out: Map<str, str> = Map.new()
+    for i in 0..tickers.len() {
+        let .Some(e) = events[i] else { continue }
+        match (by_event.find_index { x => x.0 == e }) { .Some(k) => if by_event[k].1 is .Some(t) { out.insert(tickers[i].clone(), t.clone()) }, .None => {} }
+    }
+    out
+}
+
+/// The Game a market is on: by its teams in the ticker, else Kalshi's milestone.
+priv fn game_of_event(a: Option<slsources.KalshiAccount>, mut p: slsources.KalshiPacer, refs: Vec<sl.sharp.GameRef>, league: sl.model.League, event: str, now_ms: i64) -> Option<sl.sharp.GameRef> needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let .Some((_, teams)) = parse_event_ticker(event) else { return .None }
+    if (refs.find_index { g => g.league == league && (teams == "${g.away.abbreviation}${g.home.abbreviation}" || teams == "${g.home.abbreviation}${g.away.abbreviation}") }) is .Some(i) { return .Some(refs[i].clone()) }
+    let .Some(acc) = a else { return .None }
+    let found: Result<(Option<str>, Option<str>), KalshiStepError> = try game_for(acc, mut p, event, now_ms)
+    let gid: Option<str> = match found { .Ok((g, _)) => g, .Err(_) => .None }
+    match (refs.find_index { g => Option.Some(g.game_id.clone()) == gid }) { .Some(i) => .Some(refs[i].clone()), .None => .None }
+}
+
+priv fn market_team(game: sl.sharp.GameRef, ticker: str, yes_sub_title: Option<str>) -> Option<str> {
+    let parts: Vec<str> = ticker.split("-")
+    let code: str = sl.re.replace(parts[parts.len() - 1], r"\d+$", "", false)
+    if code == game.home.abbreviation { return .Some(game.home.id.clone()) }
+    if code == game.away.abbreviation { return .Some(game.away.id.clone()) }
+    match yes_sub_title { .Some(t) if t != "" => sl.sharp.team_of(game, t), _ => .None }
+}
+
+priv fn dollars_opt(v: Option<str>) -> Option<f64> { match v { .Some(s) if s != "" => .Some(sl.kalshi.dollars(.Some(s.clone()))), _ => .None } }
+
+/// Kalshi's offers on these Games' winners, spreads and totals: each
+/// market's YES at the ask and NO at one minus the bid.
+pub fn kalshi_offers(a: Option<slsources.KalshiAccount>, refs: Vec<sl.sharp.GameRef>, days: Vec<str>, now_ms: i64) -> Vec<sl.sharp.KalshiOffer> needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { slsources.KalshiError } {
+    let p = slsources.KalshiPacer {}
+    let offers: Vec<sl.sharp.KalshiOffer> = []
+    let resolved: Vec<(str, Option<sl.sharp.GameRef>)> = []
+    let titles_of: Vec<(str, Map<str, str>)> = []
+    for (code, league) in [("NFL", sl.model.League.Nfl), ("NBA", .Nba), ("MLB", .Mlb), ("NHL", .Nhl), ("NCAAF", .Cfb)] {
+        for kind in ["moneyline", "spread", "total"] {
+            let series: str = "KX$code${if kind == "moneyline" { "GAME" } else if kind == "spread" { "SPREAD" } else { "TOTAL" }}"
+            if !(refs.any { g => g.league == league }) { continue }
+            if !(titles_of.any { t => t.0 == code }) {
+                let t: Map<str, str> = game_titles(a, mut p, series) ?? Map.new()
+                titles_of.push((code.clone(), t))
+            }
+            let titles: Map<str, str> = match (titles_of.find_index { t => t.0 == code }) { .Some(i) => titles_of[i].1.clone(), .None => Map.new() }
+            for m in open_markets(a, mut p, series)? {
+                let .Some((day, teams)) = parse_event_ticker(m.event_ticker) else { continue }
+                if !days.contains(day) { continue }
+                let key: str = "${league.code()}:$day:$teams"
+                if !(resolved.any { r => r.0 == key }) { resolved.push((key.clone(), game_of_event(a, mut p, refs, league, m.event_ticker, now_ms))) }
+                let game: Option<sl.sharp.GameRef> = match (resolved.find_index { r => r.0 == key }) { .Some(i) => resolved[i].1.clone(), .None => .None }
+                let .Some(g) = game else { continue }
+                let team_id: Option<str> = if kind == "total" { .None } else { market_team(g, m.ticker, m.yes_sub_title.clone()) }
+                if kind != "total" && team_id is .None { continue }
+                let line: Option<f64> = if kind == "moneyline" { .None } else { m.floor_strike }
+                if kind != "moneyline" && line is .None { continue }
+                let (.Some(ask), .Some(bid)) = (dollars_opt(m.yes_ask_dollars), dollars_opt(m.yes_bid_dollars)) else { continue }
+                let home: bool = team_id == .Some(g.home.id.clone())
+                let team = if home { g.home.clone() } else { g.away.clone() }
+                let other = if home { g.away.clone() } else { g.home.clone() }
+                let l: str = match line { .Some(x) => sl.model.js_string(x), .None => "" }
+                let (yes_t, no_t): (str, str) = if kind == "moneyline" { ("${team.abbreviation} win", "${other.abbreviation} win") } else if kind == "spread" { ("${team.abbreviation} −$l", "${other.abbreviation} +$l") } else { ("Over $l", "Under $l") }
+                let parts: Vec<str> = m.event_ticker.split("-")
+                let title: str = match titles.lookup(if parts.len() > 1 { parts[1] } else { "" }) { .Some(t) => std.json.encode(t), .None => "null" }
+                let k = sl.sharp.LineKey { game_id: g.game_id.clone(), kind: kind.clone(), team_id: team_id.clone(), line: match line { .Some(x) => .Some(sl.model.Num { v: x }), .None => .None } }
+                let volume: f64 = sl.model.js_to_number(m.volume_fp.clone() ?? "0")
+                let label: str = "${g.away.abbreviation} @ ${g.home.abbreviation}"
+                offers.push(sl.sharp.KalshiOffer { ticker: m.ticker.clone(), key: k.clone(), league, starts_at: g.starts_at.clone(), side: "yes", price: sl.model.Num { v: ask }, bid: .Some(sl.model.Num { v: bid }), volume: sl.model.Num { v: volume }, title: yes_t, game_label: label.clone(), game_title: title.clone() })
+                offers.push(sl.sharp.KalshiOffer { ticker: m.ticker.clone(), key: k, league, starts_at: g.starts_at.clone(), side: "no", price: sl.model.Num { v: 1.0 - bid }, bid: .Some(sl.model.Num { v: 1.0 - ask }), volume: sl.model.Num { v: volume }, title: no_t, game_label: label, game_title: title })
+            }
+        }
+    }
+    offers
+}
+
+@derive(sql.Row)
+priv struct RefRow { id: str, league: str, starts_at: str, status: str, h_id: str, h_name: str, h_abbreviation: str, a_id: str, a_name: str, a_abbreviation: str }
+
+/// Our Games in the Sharp Leagues between two days.
+pub fn load_games(from_day: str, to_day: str) -> Vec<sl.sharp.GameRef> needs { sql.Db } fails { sql.Error } {
+    let leagues: Vec<str> = []
+    for l in SHARP_LEAGUES { leagues.push(l.clone()) }
+    let out: Vec<sl.sharp.GameRef> = []
+    // As `games_sports_day_idx` walks them.
+    for r in sql"SELECT g.id AS id, g.league AS league, g.starts_at AS starts_at, g.status AS status, h.id AS h_id, h.name AS h_name, h.abbreviation AS h_abbreviation, a.id AS a_id, a.name AS a_name, a.abbreviation AS a_abbreviation FROM games g INNER JOIN teams h ON h.id = g.home_team_id INNER JOIN teams a ON a.id = g.away_team_id WHERE g.league IN ${sql.list(leagues)} AND g.sports_day >= $from_day AND g.sports_day <= $to_day ORDER BY g.sports_day, g.rowid".query_as<RefRow>()? {
+        out.push(sl.sharp.GameRef { game_id: r.id.clone(), league: sl.model.League.parse(r.league) ?? .Nfl, starts_at: r.starts_at.clone(), status: r.status.clone(), home: sl.sharp.RefTeam { id: r.h_id.clone(), name: r.h_name.clone(), abbreviation: r.h_abbreviation.clone() }, away: sl.sharp.RefTeam { id: r.a_id.clone(), name: r.a_name.clone(), abbreviation: r.a_abbreviation.clone() } })
+    }
+    out
+}
+
+@derive(sql.Row)
+priv struct FinalRow { home_team_id: str, away_team_id: str, home_score: i64, away_score: i64, starts_at: str }
+
+/// Finals between two days with any of these Teams.
+pub fn load_finals(team_ids: Vec<str>, from_day: str, to_day: str) -> Vec<sl.sharp.Final> needs { sql.Db } fails { sql.Error } {
+    if team_ids.len() == 0 { return [] }
+    let leagues: Vec<str> = []
+    for l in SHARP_LEAGUES { leagues.push(l.clone()) }
+    let out: Vec<sl.sharp.Final> = []
+    for r in sql"SELECT home_team_id, away_team_id, home_score, away_score, starts_at FROM games WHERE league IN ${sql.list(leagues)} AND status = 'final' AND sports_day >= $from_day AND sports_day <= $to_day ORDER BY sports_day, rowid".query_as<FinalRow>()? {
+        if team_ids.contains(r.home_team_id) || team_ids.contains(r.away_team_id) { out.push(sl.sharp.Final { home_team_id: r.home_team_id.clone(), away_team_id: r.away_team_id.clone(), home_score: r.home_score.to_f64(), away_score: r.away_score.to_f64(), starts_at: r.starts_at.clone() }) }
+    }
+    out
+}
+
+// ---- Publishing the slate ----
+
+priv const PUBLISH_HOUR_ET: i64 = 10
+
+@derive(sql.Row)
+priv struct PickId { id: str }
+
+/// Publish today's slate (once): fair prices from every source we can read,
+/// Kalshi's offers, the Teams' form; up to five picks and a combo. `true`
+/// once there's a slate, `false` while there's nothing to pick from.
+pub fn publish_slate(now_ms: i64, admins: str, secret: str, odds_key: str) -> bool needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { JobError } {
+    let day: str = sl.sportsday.sports_day_of(now_ms)
+    let existing = sql"SELECT id FROM sharp_picks WHERE day = $day LIMIT 1".query_opt<PickId>() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    if existing is .Some(_) { return true }
+    let refs: Vec<sl.sharp.GameRef> = []
+    for g in load_games(day, day) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") } { if g.status == "scheduled" { refs.push(g.clone()) } }
+    if refs.len() == 0 { return false }
+    let .Some(account) = service_account(admins, secret)? else { fail job_error("No admin Kalshi account to read prices with") }
+    let quotes: Vec<sl.sharp.Quote> = []
+    if odds_key != "" {
+        let odds: Result<slsources.SharpQuotes, slsources.SourceError> = try slsources.odds_api_quotes(odds_key, refs)
+        match odds {
+            .Ok(o) => {
+                for q in o.quotes { quotes.push(q.clone()) }
+                if o.remaining is .Some(r) && r < 60 { report_error("sharp", "Odds API credits running low", [("remaining", "$r")], now_ms) }
+            },
+            .Err(e) => report_error("sharp", e.message, [("source", std.json.encode("odds-api"))], now_ms),
+        }
+    }
+    let poly: Result<Vec<sl.sharp.Quote>, slsources.SourceError> = try slsources.polymarket_quotes(refs)
+    match poly { .Ok(qs) => { for q in qs { quotes.push(q.clone()) } }, .Err(e) => report_error("sharp", e.message, [("source", std.json.encode("polymarket"))], now_ms) }
+    let reader: Option<slsources.KalshiAccount> = .Some(account)
+    let offers_r: Result<Vec<sl.sharp.KalshiOffer>, slsources.KalshiError> = try kalshi_offers(reader, refs, [day.clone()], now_ms)
+    match move reader { .Some(x) => x.close(), .None => {} }
+    let offers = match offers_r { .Ok(o) => o, .Err(e) => fail job_error_of_kalshi(e) }
+    let team_ids: Vec<str> = []
+    for g in refs { team_ids.push(g.home.id.clone()); team_ids.push(g.away.id.clone()) }
+    let finals = load_finals(team_ids, sl.sportsday.shift(day, -sl.sharp.FORM_LOOKBACK_DAYS), sl.sportsday.shift(day, -1)) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    let forms = sl.sharp.team_forms(finals, now_ms)
+    let form_of: Vec<Option<sl.sharp.PickForm>> = []
+    for o in offers {
+        let game: Option<sl.sharp.GameRef> = match (refs.find_index { g => g.game_id == o.key.game_id }) { .Some(i) => .Some(refs[i].clone()), .None => .None }
+        form_of.push(match game { .Some(g) => sl.sharp.form_of(o.key, o.side, sl.sharp.FormGame { league: g.league, home: sl.sharp.FormTeam { id: g.home.id.clone(), abbreviation: g.home.abbreviation.clone() }, away: sl.sharp.FormTeam { id: g.away.id.clone(), abbreviation: g.away.abbreviation.clone() }, game_id: .Some(g.game_id.clone()) }, forms), .None => .None })
+    }
+    let pool = sl.sharp.candidates(offers, sl.sharp.fair_prices(quotes), sl.sharp.default_rules(now_ms), form_of)
+    let picks = sl.sharp.select_picks(pool, 5)
+    if picks.len() == 0 { return false }
+    let at: str = sl.time.iso_ms(now_ms)
+    let rows: Vec<str> = []
+    let has_combo: bool = false
+    // One insert each, as production writes them (no transaction).
+    let r: Result<(), sql.Error> = try {
+        for i in 0..picks.len() {
+            let c = picks[i]
+            let id: str = "$day:${i + 1}"
+            let rank: i64 = (i + 1).to_i64()
+            let title: Option<str> = sl.model.tri_get<str>(c.game_title)
+            let form: Option<str> = match c.form { .Some(f) => .Some(std.json.encode(f)), .None => .None }
+            sql"INSERT INTO sharp_picks (id, day, rank, kind, league, game_id, starts_at, market_ticker, side, market_kind, title, game_label, game_title, fair, price, fee, edge, ev_per_dollar, grade, sources, form, created_at) VALUES ($id, $day, $rank, 'single', ${c.league.code()}, ${c.key.game_id}, ${c.starts_at}, ${c.ticker}, ${c.side}, ${c.key.kind}, ${c.title}, ${c.game_label}, $title, ${c.fair.v}, ${c.price.v}, ${c.fee.v}, ${c.edge.v}, ${c.ev_per_dollar.v}, ${c.grade}, ${std.json.encode(c.sources)}, $form, $at) ON CONFLICT DO NOTHING".exec()?
+        }
+        if sl.sharp.select_combo(pool, 3) is .Some(combo) {
+            has_combo = true
+            let starts: Vec<str> = []
+            for l in combo.legs { starts.push(l.starts_at.clone()) }
+            starts.sort()
+            let labels: Vec<str> = []
+            for l in combo.legs { labels.push(l.game_label.clone()) }
+            let fee: f64 = sl.sharp.kalshi_fee(combo.implied_price.v)
+            let grade: str = if combo.edge.v >= 0.03 { "strong" } else if combo.edge.v >= 0.01 { "edge" } else { "thin" }
+            let legs: Vec<str> = []
+            for l in combo.legs {
+                legs.push("{\"marketTicker\":${std.json.encode(l.ticker)},\"side\":${std.json.encode(l.side)},\"title\":${std.json.encode(l.title)},\"gameLabel\":${std.json.encode(l.game_label)},\"gameTitle\":${if l.game_title == "" { "null" } else { l.game_title.clone() }},\"league\":${std.json.encode(l.league.code())},\"startsAt\":${std.json.encode(l.starts_at)},\"fair\":${sl.model.js_string(l.fair.v)},\"price\":${sl.model.js_string(l.price.v)},\"form\":${std.json.encode(l.form)},\"currentPrice\":null,\"closingPrice\":null,\"result\":null}")
+            }
+            let id: str = "$day:6"
+            sql"INSERT INTO sharp_picks (id, day, rank, kind, league, game_id, starts_at, title, game_label, fair, price, fee, edge, ev_per_dollar, grade, sources, legs, worth_it_under, created_at) VALUES ($id, $day, 6, 'combo', NULL, NULL, ${starts[starts.len() - 1]}, ${"${combo.legs.len()}-leg combo"}, ${std.text.join(labels, " · ")}, ${combo.fair.v}, ${combo.implied_price.v}, $fee, ${combo.edge.v}, ${combo.edge.v / (combo.implied_price.v + fee)}, $grade, '[]', ${"[${std.text.join(legs, ",")}]"}, ${combo.worth_it_under.v}, $at) ON CONFLICT DO NOTHING".exec()?
+        }
+        ()
+    }
+    if r is .Err(e) { fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    // The morning push (`announce`), led by the best pick.
+    let strong: i64 = 0
+    for c in picks { if c.grade == "strong" { strong += 1 } }
+    let top = picks[0]
+    let told: Result<(), sql.Error> = try announce_slate(top.title, top.game_label, top.edge.v, top.price.v, picks.len().to_i64(), has_combo, strong, now_ms)
+    if told is .Err(e) { fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    true
+}
+
+/// The morning slate, once a day from 10am Eastern; nothing to pick from
+/// yet is tried hourly, three times at most (each try spends Odds credits).
+pub fn sharp_slate_step(now_ms: i64, admins: str, secret: str, odds_key: str) needs { ActorStore, Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let day: str = sl.sportsday.sports_day_of(now_ms)
+    let eastern: sl.time.Zone = sl.time.zone_for("America/New_York") ?? sl.time.Zone.utc()
+    if sl.time.zoned_parts(now_ms, eastern).hour < PUBLISH_HOUR_ET { return }
+    let a = scheduler_actor()
+    if a.get<str>("sharpDay")? == .Some(day.clone()) { return }
+    if now_ms < (a.get<i64>("sharpRetryAt")? ?? 0) { return }
+    a.put<i64>("sharpRetryAt", now_ms + RETRY_MS)?
+    let run: Result<bool, JobError> = try publish_slate(now_ms, admins, secret, odds_key)
+    let published: bool = match run { .Ok(b) => b, .Err(_) => false }
+    let ok: bool = record_job("sharp-slate", 24 * 60 * MINUTE, now_ms, now_ms, match run { .Ok(_) => .Ok(()), .Err(e) => .Err(e) }, [])
+    if ok && published {
+        a.put<str>("sharpDay", day)?
+        a.delete("sharpEmptyTries")?
+        return
+    }
+    if !ok { return }
+    let tries: i64 = (a.get<i64>("sharpEmptyTries")? ?? 0) + 1
+    a.put<i64>("sharpEmptyTries", tries)?
+    if tries >= 3 {
+        a.put<str>("sharpDay", day)?
+        a.delete("sharpEmptyTries")?
+    } else { a.put<i64>("sharpRetryAt", now_ms + 60 * MINUTE)? }
+}
+
+// ---- Re-checking the slate ----
+
+@derive(sql.Row)
+priv struct OpenPick { id: str, kind: str, starts_at: str, market_ticker: Option<str>, side: Option<str>, game_title: Option<str>, fair: f64, current_price: Option<f64>, closing_price: Option<f64>, legs: Option<str> }
+
+/// `sidePrices`: the side's buy price and the book's middle.
+priv fn side_prices(m: sl.kalshi.KalshiMarket, side: str) -> Option<(f64, f64)> {
+    let (.Some(bid), .Some(ask)) = (dollars_opt(m.yes_bid_dollars), dollars_opt(m.yes_ask_dollars)) else { return .None }
+    if !(ask > 0.0) { return .None }
+    if side == "yes" { .Some((ask, (bid + ask) / 2.0)) } else { .Some((1.0 - bid, 1.0 - (bid + ask) / 2.0)) }
+}
+
+
+/// Today's picks and the last two days' unsettled ones: the price now and
+/// the edge left before the start, the closing price at it, the result.
+pub fn recheck_slate(now_ms: i64, admins: str, secret: str) needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { JobError } {
+    let today: str = sl.sportsday.sports_day_of(now_ms)
+    let days: Vec<str> = [sl.sportsday.shift(today, -2), sl.sportsday.shift(today, -1), today.clone()]
+    let open = sql"SELECT id, kind, starts_at, market_ticker, side, game_title, fair, current_price, closing_price, legs FROM sharp_picks WHERE day IN ${sql.list(days)} AND result IS NULL ORDER BY day, rowid".query_as<OpenPick>() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    if open.len() == 0 { return }
+    let .Some(account) = service_account(admins, secret)? else { return }
+    let tickers: Vec<str> = []
+    let untitled: Vec<str> = []
+    for p in open {
+        if p.kind == "combo" {
+            if p.legs is .Some(t) {
+                let doc = std.json.Doc.parse(t) catch { _ => continue }
+                let it = doc.root().elems()
+                while it.next(doc.root()) is .Some(l) {
+                    let mt: str = match l.get("marketTicker") { .Some(x) => x.as_str() ?? "", .None => "" }
+                    if !tickers.contains(mt) { tickers.push(mt.clone()) }
+                    let has: bool = match l.get("gameTitle") { .Some(x) => !x.is_null() && x.as_str() != .Some(""), .None => false }
+                    if !has { untitled.push(mt) }
+                }
+            }
+        } else if p.market_ticker is .Some(mt) {
+            if !tickers.contains(mt) { tickers.push(mt.clone()) }
+            if (p.game_title ?? "") == "" { untitled.push(mt.clone()) }
+        }
+    }
+    let pacer = slsources.KalshiPacer {}
+    let read: Result<Vec<sl.kalshi.KalshiMarket>, slsources.KalshiError> = try slsources.kalshi_markets(account, mut pacer, tickers)
+    let markets = match read { .Ok(m) => m, .Err(e) => { account.close(); fail job_error_of_kalshi(e) } }
+    let titles = titles_for_markets(account, mut pacer, untitled)
+    account.close()
+    let by: Map<str, sl.kalshi.KalshiMarket> = Map.new()
+    for m in markets { by.insert(m.ticker.clone(), m.clone()) }
+    let at: str = sl.time.iso_ms(now_ms)
+    for p in open {
+        let r: Result<(), sql.Error> = try {
+            if p.kind == "single" && p.market_ticker is .Some(mt) && p.side is .Some(side) {
+                let m: Option<sl.kalshi.KalshiMarket> = by.lookup(mt)
+                let prices: Option<(f64, f64)> = match m { .Some(x) => side_prices(x, side), .None => .None }
+                let result: Option<str> = settled(m, side)
+                let has_started: bool = match sl.time.parse_opt(p.starts_at) { .Some(t) => now_ms >= t, .None => false }
+                let sets: Vec<str> = ["checked_at = ${lit_text(at)}"]
+                if (p.game_title ?? "") == "" && titles.lookup(mt) is .Some(t) { sets.push("game_title = ${lit_text(t)}") }
+                if !has_started && prices is .Some((ask, _)) {
+                    sets.push("current_price = ${sl.model.js_string(ask)}")
+                    sets.push("current_edge = ${sl.model.js_string(p.fair - ask - sl.sharp.kalshi_fee(ask))}")
+                }
+                if has_started && p.closing_price is .None {
+                    let close: Option<f64> = match p.current_price { .Some(c) => .Some(c), .None => match prices { .Some((_, mid)) => .Some(mid), .None => .None } }
+                    sets.push("closing_price = ${match close { .Some(c) => sl.model.js_string(c), .None => "NULL" }}")
+                }
+                if result is .Some(res) { sets.push("result = ${lit_text(res)}") }
+                let _ = sql"UPDATE sharp_picks SET ${sql.frag(std.text.join(sets, ", "))} WHERE id = ${p.id}".exec()?
+            } else if p.kind == "combo" {
+                let (legs, all_current, cur, all_closed, close, result) = recheck_legs(p.legs ?? "[]", by, titles, now_ms)
+                let current: str = if all_current { sl.model.js_string(cur) } else { n_or_null(p.current_price) }
+                let closing: str = if p.closing_price is .None && all_closed { sl.model.js_string(close) } else { n_or_null(p.closing_price) }
+                let res: str = match result { .Some(x) => ", result = ${lit_text(x)}", .None => "" }
+                let _ = sql"UPDATE sharp_picks SET legs = $legs, checked_at = $at, current_price = ${sql.frag(if current == "null" { "NULL" } else { current })}, closing_price = ${sql.frag(if closing == "null" { "NULL" } else { closing })}${sql.frag(res)} WHERE id = ${p.id}".exec()?
+                ()
+            }
+            ()
+        }
+        if r is .Err(e) { fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    }
+}
+
+priv fn lit_text(s: str) -> str { "'${s.replace("'", "''")}'" }
+
+priv fn settled(m: Option<sl.kalshi.KalshiMarket>, side: str) -> Option<str> {
+    let .Some(x) = m else { return .None }
+    match x.result { .Some(r) if r == "yes" || r == "no" => .Some(if r == side { "won" } else { "lost" }), _ => .None }
+}
+
+/// A raw JSON value's number (`null`, absent or not a number: none).
+priv fn raw_num(raw: str) -> Option<f64> {
+    if raw == "" || raw == "null" { return .None }
+    sl.model.tri_get<f64>(raw)
+}
+
+/// A combo's legs re-checked: `{...leg, gameTitle, currentPrice,
+/// closingPrice, result}`, each raw JSON with "" for `undefined` (a key a
+/// leg lacked goes last, in that order; one still undefined is left out).
+/// And the combo's price now, closing price and result, as production
+/// derives them (an absent price isn't `null`: it counts, as 0).
+priv fn recheck_legs(text: str, by: Map<str, sl.kalshi.KalshiMarket>, titles: Map<str, str>, now_ms: i64) -> (str, bool, f64, bool, f64, Option<str>) {
+    let doc = std.json.Doc.parse(text) catch { _ => return (text.clone(), false, 1.0, false, 1.0, .None) }
+    let out: Vec<str> = []
+    let all_current: bool = true
+    let current: f64 = 1.0
+    let all_closed: bool = true
+    let closing: f64 = 1.0
+    let any_lost: bool = false
+    let all_won: bool = true
+    let it = doc.root().elems()
+    while it.next(doc.root()) is .Some(l) {
+        let get_raw: Vec<(str, str)> = []
+        let f0 = l.fields()
+        while f0.next(l) is .Some(field) { get_raw.push((field.key_str(), sl.model.js_json(field.value))) }
+        let old_title: str = lookup_raw(get_raw, "gameTitle")
+        let old_cur: str = lookup_raw(get_raw, "currentPrice")
+        let old_close: str = lookup_raw(get_raw, "closingPrice")
+        let old_result: str = lookup_raw(get_raw, "result")
+        let mt: str = sl.model.tri_get<str>(lookup_raw(get_raw, "marketTicker")) ?? ""
+        let side: str = sl.model.tri_get<str>(lookup_raw(get_raw, "side")) ?? ""
+        let starts: str = sl.model.tri_get<str>(lookup_raw(get_raw, "startsAt")) ?? ""
+        let m: Option<sl.kalshi.KalshiMarket> = by.lookup(mt)
+        let prices: Option<(f64, f64)> = match m { .Some(x) => side_prices(x, side), .None => .None }
+        // `Date.parse` of a missing start is NaN: never started.
+        let has_started: bool = match sl.time.parse_opt(starts) { .Some(t) => now_ms >= t, .None => false }
+        let title: str = if old_title != "" && old_title != "null" { old_title.clone() } else { match titles.lookup(mt) { .Some(t) => std.json.encode(t), .None => "null" } }
+        let cur: str = if !has_started && prices is .Some((ask, _)) { sl.model.js_string(ask) } else { old_cur.clone() }
+        let close: str = if has_started && old_close == "null" {
+            match raw_num(old_cur) { .Some(c) => sl.model.js_string(c), .None => match prices { .Some((_, mid)) => sl.model.js_string(mid), .None => "null" } }
+        } else { old_close.clone() }
+        let result: str = match settled(m, side) { .Some(r) => std.json.encode(r), .None => old_result.clone() }
+        let fields: Vec<str> = []
+        for (k, v) in get_raw {
+            let nv: str = if k == "gameTitle" { title.clone() } else if k == "currentPrice" { cur.clone() } else if k == "closingPrice" { close.clone() } else if k == "result" { result.clone() } else { v.clone() }
+            if nv != "" { fields.push("${std.json.encode(k)}:$nv") }
+        }
+        for (k, v) in [("gameTitle", title.clone()), ("currentPrice", cur.clone()), ("closingPrice", close.clone()), ("result", result.clone())] {
+            if v != "" && !(get_raw.any { x => x.0 == k }) { fields.push("${std.json.encode(k)}:$v") }
+        }
+        out.push("{${std.text.join(fields, ",")}}")
+        if cur == "null" { all_current = false } else { current = current * (raw_num(cur) ?? 0.0) }
+        if close == "null" { all_closed = false } else { closing = closing * (raw_num(close) ?? 0.0) }
+        let res: Option<str> = sl.model.tri_get<str>(result)
+        if res == .Some("lost") { any_lost = true }
+        if res != .Some("won") { all_won = false }
+    }
+    let combo_result: Option<str> = if any_lost { .Some("lost") } else if all_won { .Some("won") } else { .None }
+    ("[${std.text.join(out, ",")}]", all_current, current, all_closed, closing, combo_result)
+}
+
+priv fn lookup_raw(fields: Vec<(str, str)>, key: str) -> str {
+    for (k, v) in fields { if k == key { return v.clone() } }
+    ""
+}
+
+// ---- Trend picks (`sharp/trendRecord.ts`) ----
+
+priv const FOLLOW_DAYS: i64 = 7
+
+@derive(sql.Row)
+priv struct TrendRow { id: str, viewer_id: str, market_ticker: str, side: str, created_at: str, starts_at: str, placed_at: Option<str> }
+
+@derive(sql.Row)
+priv struct HeldRow { viewer_id: str, market_ticker: str, side: str, traded_at: Option<str>, opened_at: str, contracts: f64, cost: f64, result: Option<str>, pnl: Option<f64> }
+
+@derive(sql.Row)
+priv struct FilledRow { viewer_id: str, market_ticker: str, side: str, decided_at: Option<str>, created_at: str, filled_count: Option<f64>, avg_price_dollars: Option<f64>, fees_dollars: Option<f64> }
+
+/// find_bet's open trend picks: placed (the Viewer's Prediction, or an
+/// Agent's filled order)? settled (their Prediction's, else Kalshi's)?
+pub fn track_trend_picks(now_ms: i64, admins: str, secret: str) needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { JobError } {
+    let since: str = sl.time.iso_ms(now_ms - FOLLOW_DAYS * 86_400_000)
+    let open = sql"SELECT id, viewer_id, market_ticker, side, created_at, starts_at, placed_at FROM trend_picks WHERE result IS NULL AND created_at >= $since ORDER BY rowid".query_as<TrendRow>() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    if open.len() == 0 { return }
+    let viewers: Vec<str> = []
+    let tickers: Vec<str> = []
+    for p in open { if !viewers.contains(p.viewer_id) { viewers.push(p.viewer_id.clone()) }; if !tickers.contains(p.market_ticker) { tickers.push(p.market_ticker.clone()) } }
+    // Viewers by markets, 40 of each a statement (D1 binds 100 values),
+    // each as its index walks it.
+    let held: Vec<HeldRow> = []
+    let filled: Vec<FilledRow> = []
+    for some_viewers in chunks_of(viewers, 40) {
+        for some_tickers in chunks_of(tickers, 40) {
+            for h in sql"SELECT viewer_id, market_ticker, side, traded_at, opened_at, contracts, cost, result, pnl FROM predictions WHERE viewer_id IN ${sql.list(some_viewers)} AND market_ticker IN ${sql.list(some_tickers)} AND kind = 'single' ORDER BY viewer_id, market_ticker".query_as<HeldRow>() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") } { held.push(h.clone()) }
+            for t in sql"SELECT viewer_id, market_ticker, side, decided_at, created_at, filled_count, avg_price_dollars, fees_dollars FROM trade_proposals WHERE viewer_id IN ${sql.list(some_viewers)} AND market_ticker IN ${sql.list(some_tickers)} AND action = 'buy' AND status IN ('filled', 'partial') ORDER BY viewer_id, created_at, rowid".query_as<FilledRow>() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") } { filled.push(t.clone()) }
+        }
+    }
+    let placements: Vec<sl.sharp.Placement> = []
+    for h in held {
+        let by_agent: bool = filled.any { t => t.viewer_id == h.viewer_id && t.market_ticker == h.market_ticker && t.side == h.side }
+        placements.push(sl.sharp.Placement { viewer_id: h.viewer_id.clone(), market_ticker: h.market_ticker.clone(), side: h.side.clone(), at: h.traded_at.clone() ?? h.opened_at.clone(), via: if by_agent { "agent" } else { "kalshi" }, contracts: .Some(sl.model.Num { v: h.contracts }), cost: .Some(sl.model.Num { v: h.cost }), result: std.json.encode(h.result), pnl: n_or_null(h.pnl) })
+    }
+    for t in filled {
+        if (held.any { h => h.viewer_id == t.viewer_id && h.market_ticker == t.market_ticker && h.side == t.side }) { continue }
+        placements.push(sl.sharp.Placement { viewer_id: t.viewer_id.clone(), market_ticker: t.market_ticker.clone(), side: t.side.clone(), at: t.decided_at.clone() ?? t.created_at.clone(), via: "agent", contracts: match t.filled_count { .Some(n) => .Some(sl.model.Num { v: n }), .None => .None }, cost: .Some(sl.model.Num { v: (t.filled_count ?? 0.0) * (t.avg_price_dollars ?? 0.0) + (t.fees_dollars ?? 0.0) }) })
+    }
+    let picks: Vec<sl.sharp.PickRow> = []
+    for p in open { picks.push(sl.sharp.PickRow { id: p.id.clone(), viewer_id: p.viewer_id.clone(), market_ticker: p.market_ticker.clone(), side: p.side.clone(), created_at: p.created_at.clone(), placed_at: p.placed_at.clone() }) }
+    let credited = sl.sharp.credit_placements(picks, placements)
+    let started: Vec<str> = []
+    for p in open { if (match sl.time.parse_opt(p.starts_at) { .Some(t) => t <= now_ms, .None => false }) && !started.contains(p.market_ticker) { started.push(p.market_ticker.clone()) } }
+    let results: Map<str, Option<str>> = Map.new()
+    if started.len() > 0 {
+        if service_account(admins, secret)? is .Some(a) {
+            let pacer = slsources.KalshiPacer {}
+            let read: Result<Vec<sl.kalshi.KalshiMarket>, slsources.KalshiError> = try slsources.kalshi_markets(a, mut pacer, started)
+            a.close()
+            match read { .Ok(ms) => { for m in ms { results.insert(m.ticker.clone(), m.result.clone()) } }, .Err(e) => fail job_error_of_kalshi(e) }
+        }
+    }
+    let at: str = sl.time.iso_ms(now_ms)
+    for p in open {
+        let sets: Vec<str> = []
+        let pl: Option<sl.sharp.Placement> = match (credited.find_index { c => c.id == p.id }) { .Some(i) => .Some(credited[i].placement.clone()), .None => .None }
+        if pl is .Some(x) {
+            sets.push("placed_at = ${lit_text(x.at)}")
+            sets.push("placed_via = ${lit_text(x.via)}")
+            sets.push("placed_contracts = ${match x.contracts { .Some(n) => sl.model.js_string(n.v), .None => "NULL" }}")
+            sets.push("placed_cost = ${match x.cost { .Some(n) => sl.model.js_string(n.v), .None => "NULL" }}")
+        }
+        let placed: Option<sl.sharp.Placement> = match pl {
+            .Some(x) => .Some(x),
+            .None => if p.placed_at is .Some(_) { match (placements.find_index { x => x.viewer_id == p.viewer_id && x.market_ticker == p.market_ticker && x.side == p.side }) { .Some(i) => .Some(placements[i].clone()), .None => .None } } else { .None },
+        }
+        let own: Option<str> = match placed { .Some(x) => sl.model.tri_get<str>(x.result), .None => .None }
+        let result: Option<str> = match own { .Some(r) => .Some(r), .None => sl.sharp.result_for(results.lookup(p.market_ticker) ?? .None, p.side) }
+        if result is .Some(r) {
+            sets.push("result = ${lit_text(r)}")
+            sets.push("settled_at = ${lit_text(at)}")
+            if placed is .Some(x) && sl.model.tri_get<f64>(x.pnl) is .Some(pnl) { sets.push("pnl = ${sl.model.js_string(pnl)}") }
+        }
+        if sets.len() == 0 { continue }
+        sql"UPDATE trend_picks SET ${sql.frag(std.text.join(sets, ", "))} WHERE id = ${p.id}".exec() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    }
+}
+
+priv fn chunks_of(xs: Vec<str>, size: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let i: u64 = 0
+    while i < xs.len() {
+        let part: Vec<str> = []
+        let j: u64 = i
+        while j < xs.len() && j < i + size { part.push(xs[j].clone()); j += 1 }
+        out.push(part)
+        i += size
+    }
+    out
+}
+
+
+@derive(sql.Row)
+priv struct AnnounceRow { endpoint: str, p256dh: str, auth: str, level: Option<str>, price_display: Option<str> }
+
+/// `announce`: the slate is out. To devices of Viewers following
+/// Predictions (Kalshi connected, Alerts not off), each in their own price display.
+priv fn announce_slate(title: str, label: str, edge: f64, price: f64, singles: i64, combo: bool, strong: i64, now_ms: i64) needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let .Some(keys) = viewer_push_keys() else { return }
+    let devices = sql"SELECT s.endpoint AS endpoint, s.p256dh AS p256dh, s.auth AS auth, a.predictions AS level, v.price_display AS price_display FROM push_subscriptions s INNER JOIN kalshi_accounts k ON k.viewer_id = s.viewer_id LEFT JOIN alert_settings a ON a.viewer_id = s.viewer_id LEFT JOIN viewer_settings v ON v.viewer_id = s.viewer_id".query_as<AnnounceRow>()?
+    let head: str = "SHARP PICKS · ${sl.timeline.pluralize(singles.to_f64(), "pick", .None)}${if combo { " + combo" } else { "" }}"
+    let ignored = PushFailures.new()
+    for d in devices {
+        if d.level == .Some("off") { continue }
+        let display: str = d.price_display.clone() ?? "cents"
+        let body: str = "#1 $title ($label) · ${sl.format.to_fixed(edge * 100.0, 1)} pts edge at ${sl.price.format_price(price, display == "multiplier")}${if strong > 0 { " · $strong strong" } else { "" }}"
+        let message: str = "{\"title\":${std.json.encode(head)},\"body\":${std.json.encode(body)},\"url\":\"/predictions\",\"tag\":\"sharp-picks\",\"final\":false}"
+        let _ = send_push(PushSub { endpoint: d.endpoint.clone(), p256dh: d.p256dh.clone(), auth: d.auth.clone() }, message, keys, 600, .Some("sharp"), mut ignored, now_ms)
+    }
+}

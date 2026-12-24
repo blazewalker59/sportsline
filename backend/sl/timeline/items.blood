@@ -1,0 +1,381 @@
+/// TimelineItems and Game summaries as Viewers receive them (`/api/v1`): the
+/// shapes of `src/lib/model/timeline.ts` and `src/lib/api/schemas.ts`, and
+/// the headline rules of `src/lib/timeline/chat.ts` and `sides.ts`.
+namespace sl.timeline
+
+@derive(Eq, Show, std.Json)
+pub struct TeamRef {
+    pub id: str,
+    pub abbreviation: str,
+    @std.Json(rename_all: "camelCase") pub logo_url: Option<str>,
+    /// Game summaries only.
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    pub colors: Option<sl.brand.TeamColors>,
+    /// College: the AP rank and conference at this Game. Tri-state (absent on
+    /// an item's teams, `null` on a Game summary's unranked team).
+    @std.Json(raw: true, omit_empty: true) pub rank: str = "",
+    @std.Json(raw: true, omit_empty: true) pub conference: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TimelinePlayer {
+    pub id: Option<str>,
+    pub name: str,
+    pub role: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ApiSituation {
+    @std.Json(rename_all: "camelCase") pub segment_label: str,
+    @std.Json(raw: true) pub detail: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GameSummary {
+    pub id: str,
+    pub league: sl.model.League,
+    @std.Json(rename_all: "camelCase") pub sports_day: str,
+    pub status: sl.model.GameStatus,
+    pub starts_at: str,
+    pub away_team: TeamRef,
+    pub home_team: TeamRef,
+    pub score: sl.model.Score,
+    pub situation: Option<ApiSituation>,
+    /// What this Viewer has riding on it (`following`, `prediction`, `fantasy`), where read.
+    @std.Json(omit_empty: true) pub stakes: Option<Vec<str>> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TimelineItem {
+    pub id: str,
+    @std.Json(rename_all: "camelCase") pub game_id: str,
+    pub league: sl.model.League,
+    pub sports_day: str,
+    /// `play`, `milestone` or `overturn`.
+    pub kind: str,
+    pub side: Option<sl.model.Side>,
+    pub sequence: i64,
+    pub occurred_at: str,
+    pub segment_label: str,
+    pub score: sl.model.Score,
+    pub away_team: TeamRef,
+    pub home_team: TeamRef,
+    pub description: str,
+    pub play_type: Option<str>,
+    pub significance: Option<sl.model.Significance>,
+    pub milestone: Option<sl.model.MilestoneKind>,
+    /// `active`, `overturned` or `removed`.
+    pub status: str,
+    pub revised_at: Option<str>,
+    pub overturn_of: Option<str>,
+    pub players: Vec<TimelinePlayer>,
+    @std.Json(raw: true) pub detail: str,
+    pub headline: Option<str>,
+    pub summary: Option<str>,
+    /// What it did for this Viewer (null: nothing), where read for a Viewer.
+    /// Tri-state: absent where not read, `null` for nothing, else `ItemStakes`.
+    /// Before `reactions`, as `withItemStakes` then `withReactions` add them.
+    @std.Json(raw: true, omit_empty: true) pub stakes: str = "",
+    /// Its Reactions, where read (a `/timeline` page, Game Detail).
+    @std.Json(omit_empty: true) pub reactions: Option<ItemReactions> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReactionCount {
+    pub emoji: str,
+    pub count: i64,
+}
+
+/// An item's Reactions as one Viewer sees them.
+@derive(Eq, Show, std.Json)
+pub struct ItemReactions {
+    pub counts: Vec<ReactionCount>,
+    pub mine: Option<str>,
+}
+
+/// A stored payload as it leaves the server: an object gains its `league`
+/// (the API's discriminator); anything else is null.
+pub fn with_league(league: sl.model.League, payload: Option<str>) -> Option<str> {
+    let .Some(p) = payload else { return .None }
+    let t = p.trim()
+    if !t.starts_with("{") || !t.ends_with("}") { return .None }
+    let inner: str = t[1..t.len() - 1].trim()
+    .Some(if inner == "" { "{\"league\":\"${league.code()}\"}" } else { "{$inner,\"league\":\"${league.code()}\"}" })
+}
+
+/// A string field of a JSON object's text, if it's there and a string.
+priv fn detail_str(detail: str, key: str) -> Option<str> {
+    let doc = std.json.Doc.parse(detail) catch { _ => return .None }
+    match doc.root().get(key) {
+        .Some(n) => n.as_str(),
+        .None => .None,
+    }
+}
+
+priv fn detail_i64(detail: str, key: str) -> Option<i64> {
+    let doc = std.json.Doc.parse(detail) catch { _ => return .None }
+    match doc.root().get(key) {
+        .Some(n) => n.as_i64(),
+        .None => .None,
+    }
+}
+
+priv fn lower_contains(s: str, needle: str) -> bool {
+    sl.sources.espn.ascii_lower(s).contains(needle)
+}
+
+/// The big line on a Scoring bubble ("Touchdown", "Power-play goal"…).
+pub fn scoring_headline(item: TimelineItem) -> str {
+    if item.kind == "overturn" { return "Overturned" }
+    let t: str = item.play_type.clone() ?? ""
+    match item.league {
+        .Nfl | .Cfb => {
+            if t == "Interception Return Touchdown" { return "Pick six" }
+            if t.contains("Touchdown") { return "Touchdown" }
+            if t == "Field Goal Good" { return "Field goal" }
+            if t == "Safety" { return "Safety" }
+            "Score"
+        },
+        .Mlb => {
+            if t == "home_run" { return "Home run" }
+            if t == "single" { return "RBI single" }
+            if t == "double" { return "RBI double" }
+            if t == "triple" { return "RBI triple" }
+            if t == "sac_fly" { return "Sac fly" }
+            if t == "sac_bunt" { return "Sac bunt" }
+            if t == "field_error" { return "Run scores on an error" }
+            if t == "wild_pitch" { return "Run scores on a wild pitch" }
+            if t == "passed_ball" { return "Run scores on a passed ball" }
+            if t == "balk" { return "Run scores on a balk" }
+            if t == "walk" { return "Run walks in" }
+            if t == "hit_by_pitch" { return "Run scores, hit by pitch" }
+            "Run scores"
+        },
+        .Nhl => {
+            let s: str = detail_str(item.detail, "strength") ?? ""
+            if s == "power play" { return "Power-play goal" }
+            if s == "shorthanded" { return "Shorthanded goal" }
+            if s == "empty net" { return "Empty-net goal" }
+            "Goal"
+        },
+        .Nba | .Cbb => {
+            let points: i64 = detail_i64(item.detail, "points") ?? 0
+            if lower_contains(t, "free throw") { return "Free throw" }
+            if points == 3 { return "Three-pointer" }
+            if lower_contains(t, "dunk") { return "Dunk" }
+            if lower_contains(t, "layup") || lower_contains(t, "finger roll") { return "Layup" }
+            "Bucket"
+        },
+    }
+}
+
+/// JavaScript's `/\bword\b/` (ASCII word boundaries) for a word of letters.
+priv fn has_word(text: str, word: str, then: str) -> bool {
+    let needle: str = "$word$then"
+    let from: u64 = 0
+    while from <= text.len() {
+        let at: u64 = text.find_from(needle, from) catch { NotFound => return false }
+        let before_ok: bool = at == 0 || !is_word(text.byte(at - 1))
+        let end: u64 = at + needle.len()
+        let after_ok: bool = then != "" || end >= text.len() || !is_word(text.byte(end))
+        if before_ok && after_ok { return true }
+        from = at + 1
+    }
+    false
+}
+
+priv fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// A short bold lead for a Notable bubble ("Sack.", "36 yards."), or null.
+pub fn notable_lead(item: TimelineItem) -> Option<str> {
+    if !(item.significance is .Some(.Notable)) { return .None }
+    let t: str = item.play_type.clone() ?? ""
+    match item.league {
+        .Nfl | .Cfb => {
+            if t == "Sack" { return .Some("Sack") }
+            if t == "Pass Interception Return" { return .Some("Interception") }
+            if t.starts_with("Fumble") { return .Some("Fumble") }
+            if t == "Field Goal Missed" { return .Some("No good") }
+            if t.starts_with("Blocked") { return .Some("Blocked") }
+            let yards: i64 = detail_i64(item.detail, "yards") ?? 0
+            if yards >= 20 { return .Some("$yards yards") }
+            if (detail_i64(item.detail, "down") ?? 0) == 4 { return .Some("4th down") }
+            .None
+        },
+        .Mlb => {
+            if t.starts_with("stolen_base") { return .Some("Stolen base") }
+            if t.starts_with("caught_stealing") || t.starts_with("pickoff_caught") { return .Some("Caught stealing") }
+            if t.starts_with("pickoff") { return .Some("Picked off") }
+            if t.contains("double_play") { return .Some("Double play") }
+            if t == "triple_play" { return .Some("Triple play") }
+            if t == "double" { return .Some("Double") }
+            if t == "triple" { return .Some("Triple") }
+            .None
+        },
+        .Nhl => {
+            if t == "fight" { return .Some("Fight") }
+            if t == "penalty" { return .Some("Penalty") }
+            .None
+        },
+        .Nba | .Cbb => {
+            if has_word(item.description, "blocks", "") { return .Some("Block") }
+            if has_word(item.description, "steals", ")") { return .Some("Steal") }
+            if lower_contains(t, "flagrant") { return .Some("Flagrant") }
+            if lower_contains(t, "technical") { return .Some("Technical") }
+            if lower_contains(t, "challenge") || lower_contains(t, "review") { return .Some("Review") }
+            if lower_contains(t, "jump ball") || lower_contains(t, "jumpball") { return .Some("Jump ball") }
+            .None
+        },
+    }
+}
+
+priv fn last_name(name: str) -> str {
+    let parts: Vec<str> = []
+    for p in name.trim().split(" ") { if p != "" { parts.push(p.clone()) } }
+    if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), " ") } else { name.clone() }
+}
+
+priv fn first_by_role(item: TimelineItem, a: str, b: str) -> Option<TimelinePlayer> {
+    for p in item.players { if p.role == a || p.role == b { return .Some(p.clone()) } }
+    .None
+}
+
+/// Digits right after `prefix`, up to `suffix` (`/\((\d+)\)/`, `/(\d+)-foot/`).
+priv fn digits_between(text: str, prefix: str, suffix: str) -> Option<str> {
+    let from: u64 = 0
+    while from < text.len() {
+        let at: u64 = text.find_from(prefix, from) catch { NotFound => return .None }
+        let start: u64 = at + prefix.len()
+        let end: u64 = start
+        while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+        if end > start && text[end..].starts_with(suffix) { return .Some(text[start..end].clone()) }
+        from = at + 1
+    }
+    .None
+}
+
+/// Digits right before `suffix` (`/(\d+)-foot/`): the first match.
+priv fn digits_before(text: str, suffix: str) -> Option<str> {
+    let from: u64 = 0
+    while from < text.len() {
+        let at: u64 = text.find_from(suffix, from) catch { NotFound => return .None }
+        let start: u64 = at
+        while start > 0 && text.byte(start - 1) >= '0' && text.byte(start - 1) <= '9' { start -= 1 }
+        if start < at { return .Some(text[start..at].clone()) }
+        from = at + 1
+    }
+    .None
+}
+
+/// The first `(\d+)` (or `(-?\d+)`) group of `pattern` in `text`: the regex
+/// finds the match, and its digits are read back out of it.
+priv fn first_number(text: str, pattern: str) -> Option<str> {
+    let .Some(m) = sl.re.compile(pattern) else { return .None }
+    let bytes: [u8] = text
+    let .Some(span) = m.find_at(bytes, 0) else { return .None }
+    let at: u64 = span.lo
+    while at < span.hi && !(bytes[at] >= '0' && bytes[at] <= '9') { at += 1 }
+    let start: u64 = if at > span.lo && bytes[at - 1] == '-' { at - 1 } else { at }
+    let end: u64 = at
+    while end < span.hi && bytes[end] >= '0' && bytes[end] <= '9' { end += 1 }
+    if end == at { .None } else { .Some(text[start..end].clone()) }
+}
+
+/// The first match of `pattern` in `text`, whole.
+priv fn first_match(text: str, pattern: str) -> Option<str> {
+    let .Some(m) = sl.re.compile(pattern) else { return .None }
+    let .Some(span) = m.find_at(text, 0) else { return .None }
+    .Some(text[span.lo..span.hi].clone())
+}
+
+const MLB_VERBS: str = r"\b(homers|singles|doubles|triples|walks|out on a sacrifice fly|grounds out|flies out|lines out|pops out|reaches on [a-z ]+ error|is hit by pitch)\b"
+
+/// A Scoring Play's short "who did what" line (`scoringSummary`).
+pub fn scoring_summary(item: TimelineItem) -> Option<str> {
+    let text: str = item.description.clone()
+    match item.league {
+        .Mlb => {
+            let batter = first_by_role(item, "batter", "batter")
+            let verb: Option<str> = first_match(text, MLB_VERBS)
+            // Runners who crossed the plate, from the Play's named players.
+            let runners: Vec<str> = []
+            for p in item.players {
+                if !text.contains("${p.name} scores") { continue }
+                let n: str = last_name(p.name)
+                if batter is .Some(b) && n == last_name(b.name) { continue }
+                runners.push(n)
+            }
+            let tail: str = if runners.len() > 0 {
+                "${std.text.join(runners, ", ")} ${if runners.len() > 1 { "score" } else { "scores" }}"
+            } else { "" }
+            let .Some(b) = batter else {
+                return if tail == "" { .None } else { .Some(tail) }
+            }
+            let v: str = match verb {
+                .Some(x) => " ${x.replace("out on a sacrifice fly", "sac fly")}",
+                .None => "",
+            }
+            let lead: str = "${last_name(b.name)}$v"
+            .Some(if tail == "" { lead } else { "$lead · $tail" })
+        },
+        .Nhl => {
+            let .Some(scorer) = first_by_role(item, "scorer", "scorer") else { return .None }
+            let count: str = match digits_between(text, "(", ")") { .Some(n) => " ($n)", .None => "" }
+            let assists: Vec<str> = []
+            for p in item.players { if p.role == "assist" { assists.push(last_name(p.name)) } }
+            let tail: str = if assists.len() > 0 { " · ${std.text.join(assists, ", ")}" } else { " · unassisted" }
+            .Some("${last_name(scorer.name)}$count$tail")
+        },
+        .Nfl | .Cfb => {
+            let yards: Option<str> = first_number(text, r"for -?\d+ yards?")
+            let passer = first_by_role(item, "passer", "passer")
+            let receiver = first_by_role(item, "receiver", "receiver")
+            if passer is .Some(p) && receiver is .Some(r) {
+                return .Some("${last_name(p.name)} → ${last_name(r.name)}${match yards { .Some(y) => " · $y yds", .None => "" }}")
+            }
+            if first_by_role(item, "rusher", "rusher") is .Some(r) {
+                return .Some("${last_name(r.name)}${match yards { .Some(y) => " · $y-yd run", .None => "" }}")
+            }
+            let fg: Option<str> = first_number(text, r"\d+ yard field goal|field goal attempt from \d+ yards")
+            if first_by_role(item, "kicker", "kicker") is .Some(k) && fg is .Some(y) {
+                return .Some("${last_name(k.name)} · $y-yd field goal")
+            }
+            if first_by_role(item, "interceptor", "returner") is .Some(r) {
+                let returned: Option<str> = match first_number(text, r"return \d+ yards?") { .Some(y) => .Some(y), .None => yards }
+                return .Some("${last_name(r.name)}${match returned { .Some(y) => " · $y-yd return", .None => "" }}")
+            }
+            .None
+        },
+        .Nba | .Cbb => {
+            let .Some(shooter) = first_by_role(item, "shooter", "player") else { return .None }
+            let feet: str = match digits_before(text, "-foot") { .Some(n) => " · $n ft", .None => "" }
+            let assist: str = match first_by_role(item, "assist", "assist") { .Some(a) => " · ast ${last_name(a.name)}", .None => "" }
+            .Some("${last_name(shooter.name)}$feet$assist")
+        },
+    }
+}
+
+/// `itemHeadline`: a Scoring Play's or Overturn's headline, a Notable Play's lead, else null.
+pub fn item_headline(item: TimelineItem) -> Option<str> {
+    if item.kind == "overturn" || item.significance is .Some(.Scoring) { return .Some(scoring_headline(item)) }
+    notable_lead(item)
+}
+
+/// `itemSummary`: a Scoring Play's or Overturn's "who did what", else null.
+pub fn item_summary(item: TimelineItem) -> Option<str> {
+    if item.kind == "overturn" || item.significance is .Some(.Scoring) { return scoring_summary(item) }
+    .None
+}
+
+/// A Game's status as the API writes it (`live`, `final`…).
+pub fn GameSummary.status_text(g: GameSummary) -> str {
+    match g.status {
+        .Scheduled => "scheduled",
+        .Live => "live",
+        .Delayed => "delayed",
+        .Final => "final",
+        .Postponed => "postponed",
+    }
+}

@@ -1,0 +1,366 @@
+/// How the Timeline presents items: which team a named player is on
+/// (`sides.ts` playerSide), chat colors and the typing line (`chat.ts`),
+/// Catch-up (`catchup.ts`), plurals (`plural.ts`), a Game's flow
+/// (`games/flow.ts`), box-score sides (`games/boxSides.ts`) and Reaction
+/// tallies (`reactions/model.ts`). Pure.
+namespace sl.timeline
+
+// ---- plural.ts ----
+
+/// `one` when `n` is exactly 1, else `many` (by default `one` + "s").
+pub fn plural(n: f64, one: str, many: Option<str>) -> str {
+    if n == 1.0 { return one.clone() }
+    match many { .Some(m) => m.clone(), .None => "${one}s" }
+}
+
+/// The count and its noun: "3 games".
+pub fn pluralize(n: f64, one: str, many: Option<str>) -> str {
+    "${sl.model.js_string(n)} ${plural(n, one, many)}"
+}
+
+// ---- sides.ts ----
+
+priv fn opponent_role(league: sl.model.League, role: str) -> bool {
+    let roles: Vec<str> = match league {
+        .Mlb => ["pitcher", "fielder"],
+        // NHL records a blocked shot under the blocking team (see player_side).
+        .Nhl => ["goalie", "loser", "hittee", "drew penalty"],
+        .Nba | .Cbb => ["blocker", "steal"],
+        _ => [],
+    }
+    roles.contains(role)
+}
+
+const NFL_OFFENSE: [str; 11] = ["passer", "receiver", "rusher", "kicker", "punter", "holder", "snapper", "fumbler", "patPasser", "patScorer", "patRusher"]
+const NFL_DEFENSE: [str; 11] = ["tackler", "assistedBy", "sackedBy", "sacker", "passDefender", "defender", "interceptor", "returner", "recoverer", "forcedBy", "blocker"]
+
+priv fn in_list(xs: [str; 11], s: str) -> bool {
+    for x in xs { if x == s { return true } }
+    false
+}
+
+/// Which team a player in a Play is on, from the acting team and their role.
+pub fn player_side(item: TimelineItem, role: str) -> Option<sl.model.Side> {
+    let .Some(side) = item.side else { return .None }
+    let other: sl.model.Side = if side is .Home { .Away } else { .Home }
+    if item.league is .Nfl | .Cfb {
+        // Plays where the ball changes hands are credited to the team that
+        // ends up with it, while the roles are written from the kicking side.
+        let flipped: bool = sl.re.matches(item.play_type.clone() ?? "", r"(?i)interception|fumble recovery \(opponent\)|fumble return|kickoff|punt|blocked")
+        let offense: sl.model.Side = if flipped { other } else { side }
+        let defense: sl.model.Side = if flipped { side } else { other }
+        if flipped && (role == "tackler" || role == "assistedBy") { return .Some(offense) }
+        if in_list(NFL_OFFENSE, role) { return .Some(offense) }
+        if in_list(NFL_DEFENSE, role) { return .Some(defense) }
+        if role == "scorer" { return .Some(if flipped { defense } else { offense }) }
+        return .None
+    }
+    if item.league is .Nhl && item.play_type == .Some("blocked-shot") {
+        return .Some(if role == "shooter" { other } else { side })
+    }
+    .Some(if opponent_role(item.league, role) { other } else { side })
+}
+
+// ---- chat.ts: colors and the typing line ----
+
+priv fn hex_byte(s: view str) -> Option<f64> {
+    let v: i64 = std.num.parse_i64_radix(s, 16) catch { _ => return .None }
+    .Some(v.to_f64())
+}
+
+/// Relative luminance (WCAG) of a `#rrggbb` color, 0–1; `None` if unparseable.
+pub fn luminance(hex: str) -> Option<f64> {
+    let h: str = hex.replace("#", "")
+    if h.len() != 6 || !sl.re.matches(h, r"(?i)^[0-9a-f]{6}$") { return .None }
+    let cs: Vec<f64> = []
+    for i in [0u64, 2, 4] {
+        let c: f64 = (hex_byte(h[i..i + 2]) ?? 0.0) / 255.0
+        cs.push(if c <= 0.03928 { c / 12.92 } else { sl.math.pow_v8((c + 0.055) / 1.055, 2.4, true) })
+    }
+    .Some(0.2126 * cs[0] + 0.7152 * cs[1] + 0.0722 * cs[2])
+}
+
+/// WCAG contrast ratio between two `#rrggbb` colors (1–21).
+pub fn contrast(a: str, b: str) -> f64 {
+    let la: f64 = luminance(a) ?? 0.0
+    let lb: f64 = luminance(b) ?? 0.0
+    (std.num.max(la, lb) + 0.05) / (std.num.min(la, lb) + 0.05)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ThemePair {
+    pub light: Option<str>,
+    pub dark: Option<str>,
+}
+
+/// An edge for a team-color fill that would blend into the page in a theme.
+pub fn fill_edges(fill: str) -> ThemePair {
+    ThemePair {
+        light: if contrast(fill, "#e9e8e3") < 1.6 { .Some("rgb(0 0 0 / 0.14)") } else { .None },
+        dark: if contrast(fill, "#111111") < 1.6 { .Some("rgb(255 255 255 / 0.2)") } else { .None },
+    }
+}
+
+/// Readable text on a team-color fill: near-black on light colors, white on dark.
+pub fn text_on(hex: str) -> str {
+    match luminance(hex) {
+        .Some(l) => if l > 0.4 { "#111318" } else { "#ffffff" },
+        .None => "#ffffff",
+    }
+}
+
+/// Colors for a team's player names: the primary on light, and on dark the
+/// brighter of its two colors.
+pub fn name_colors(colors: Option<sl.brand.TeamColors>) -> Option<ThemePair> {
+    let .Some(c) = colors else { return .None }
+    let p: f64 = luminance(c.primary) ?? 0.0
+    let s: f64 = luminance(c.secondary) ?? 0.0
+    .Some(ThemePair { light: .Some(c.primary.clone()), dark: .Some(if s > p { c.secondary.clone() } else { c.primary.clone() }) })
+}
+
+/// A team's bubble color: its primary, in both themes.
+pub fn bubble_tints(colors: Option<sl.brand.TeamColors>) -> Option<ThemePair> {
+    let .Some(c) = colors else { return .None }
+    .Some(ThemePair { light: .Some(c.primary.clone()), dark: .Some(c.primary.clone()) })
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Typing {
+    @std.Json(rename: "gameId") pub game_id: str,
+    pub side: Option<sl.model.Side>,
+    pub text: str,
+}
+
+priv fn detail_text(detail: str, key: str) -> Option<str> {
+    let doc = std.json.Doc.parse(detail) catch { _ => return .None }
+    match doc.root().get(key) { .Some(n) => n.as_str(), .None => .None }
+}
+
+priv fn detail_true(detail: str, key: str) -> bool {
+    let doc = std.json.Doc.parse(detail) catch { _ => return false }
+    match doc.root().get(key) { .Some(n) => n.as_bool() ?? false, .None => false }
+}
+
+priv fn detail_num(detail: str, key: str) -> Option<f64> {
+    let doc = std.json.Doc.parse(detail) catch { _ => return .None }
+    match doc.root().get(key) { .Some(n) => n.as_f64(), .None => .None }
+}
+
+/// Who is "typing" in a live Game, and what the typing indicator says.
+pub fn typing_for(game: GameSummary) -> Option<Typing> {
+    if !(game.status is .Live) { return .None }
+    let .Some(sit) = game.situation else { return .None }
+    let label: str = sit.segment_label.clone()
+    let d: str = sit.detail.clone()
+    match game.league {
+        .Mlb => {
+            let side: Option<sl.model.Side> = if label.starts_with("Top") { .Some(.Away) } else if label.starts_with("Bot") { .Some(.Home) } else { .None }
+            let outs: str = match detail_num(d, "outs") { .Some(x) => sl.model.js_number(x), .None => "0" }
+            let on: Vec<str> = []
+            if detail_true(d, "onFirst") { on.push("1st") }
+            if detail_true(d, "onSecond") { on.push("2nd") }
+            if detail_true(d, "onThird") { on.push("3rd") }
+            let parts: Vec<str> = []
+            if label != "" { parts.push(label.clone()) }
+            parts.push("$outs out")
+            if on.len() > 0 { parts.push("on ${std.text.join(on, " & ")}") }
+            if detail_text(d, "batter") is .Some(b) && b != "" { parts.push("$b up") }
+            .Some(Typing { game_id: game.id.clone(), side, text: std.text.join(parts, " · ") })
+        },
+        .Nfl | .Cfb => {
+            let poss: Option<str> = detail_text(d, "possession")
+            let side: Option<sl.model.Side> = if poss == .Some(game.home_team.abbreviation.clone()) { .Some(.Home) } else if poss == .Some(game.away_team.abbreviation.clone()) { .Some(.Away) } else { .None }
+            let parts: Vec<str> = []
+            if detail_text(d, "downDistance") is .Some(x) && x != "" { parts.push(x) }
+            if label != "" { parts.push(label.clone()) }
+            .Some(Typing { game_id: game.id.clone(), side, text: std.text.join(parts, " · ") })
+        },
+        .Nhl => {
+            let parts: Vec<str> = []
+            if label != "" { parts.push(label.clone()) }
+            if detail_text(d, "strength") is .Some(x) && x != "" { parts.push(x) }
+            .Some(Typing { game_id: game.id.clone(), side: .None, text: std.text.join(parts, " · ") })
+        },
+        .Nba | .Cbb => .Some(Typing { game_id: game.id.clone(), side: .None, text: label }),
+    }
+}
+
+// ---- catchup.ts ----
+
+/// What happened while the Viewer was away.
+@derive(Eq, Show, std.Json)
+pub struct CatchUp {
+    @std.Json(rename: "newCount") pub new_count: i64,
+    @std.Json(rename: "gameCount") pub game_count: i64,
+    pub finals: Vec<TimelineItem>,
+    @std.Json(rename: "keyPlays") pub key_plays: Vec<TimelineItem>,
+    @std.Json(rename: "scoringCount") pub scoring_count: i64,
+}
+
+const KEY_LIMIT: u64 = 30
+
+/// The Catch-up since `read_at`, or `None` when there is nothing worth one.
+pub fn catch_up(items: Vec<TimelineItem>, read_at: str) -> Option<CatchUp> {
+    let fresh: Vec<TimelineItem> = []
+    for i in items { if i.occurred_at > read_at && i.status == "active" { fresh.push(i.clone()) } }
+    // Newest first (a stable sort by occurredAt, as localeCompare orders it).
+    fresh.sort_by { a, b =>
+        let c: i64 = sl.time.text_compare(b.occurred_at, a.occurred_at)
+        if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let finals: Vec<TimelineItem> = []
+    let key: Vec<TimelineItem> = []
+    let games: Vec<str> = []
+    for i in fresh {
+        if !games.contains(i.game_id) { games.push(i.game_id.clone()) }
+        if i.kind == "milestone" && i.milestone is .Some(.Final) { finals.push(i.clone()) }
+        if i.kind != "milestone" && i.significance is .Some(.Scoring | .Notable) { key.push(i.clone()) }
+    }
+    if finals.len() == 0 && key.len() == 0 { return .None }
+    let scoring: i64 = 0
+    for k in key { if k.significance is .Some(.Scoring) { scoring += 1 } }
+    let key_plays: Vec<TimelineItem> = key.slice(0, std.num.min(KEY_LIMIT, key.len()))
+    .Some(CatchUp { new_count: fresh.len().to_i64(), game_count: games.len().to_i64(), finals, key_plays, scoring_count: scoring })
+}
+
+/// "3 finals · 12 scores · 5 big plays" (empty parts left out).
+pub fn catch_up_line(c: CatchUp) -> str {
+    let notable: i64 = c.key_plays.len().to_i64() - c.scoring_count
+    let parts: Vec<str> = []
+    if c.finals.len() > 0 { parts.push(pluralize(c.finals.len().to_f64(), "final", .None)) }
+    if c.scoring_count > 0 { parts.push(pluralize(c.scoring_count.to_f64(), "score", .None)) }
+    if notable > 0 { parts.push(pluralize(notable.to_f64(), "big play", .None)) }
+    std.text.join(parts, " · ")
+}
+
+// ---- games/flow.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct FlowStep { pub x: i64, pub score: i64 }
+
+@derive(Eq, Show, std.Json)
+pub struct FlowScore { pub x: i64, pub item: TimelineItem, pub side: sl.model.Side, pub score: i64 }
+
+@derive(Eq, Show, std.Json)
+pub struct FlowSegment { pub x: sl.model.Num, pub label: str }
+
+@derive(Eq, Show, std.Json)
+pub struct GameFlow {
+    pub away: Vec<FlowStep>,
+    pub home: Vec<FlowStep>,
+    pub scores: Vec<FlowScore>,
+    pub segments: Vec<FlowSegment>,
+    pub end: i64,
+}
+
+/// A segment's short name from its label: "Q2 4:31" → "Q2", "Top 3rd" → "3".
+pub fn segment_of(label: str, league: sl.model.League) -> Option<str> {
+    let t: str = label.trim().clone()
+    if t == "" { return .None }
+    if league is .Mlb { return sl.re.first_group(t, r"(?i)(?:top|bot|mid|end)\w*\s+(\d+)", 1) }
+    if sl.re.matches(t, r"(?i)^(half|final|end of game)") { return .None }
+    let first: str = match sl.re.first_match(t, r"^\S+") { .Some(f) => f, .None => t.clone() }
+    if league is .Nhl {
+        if sl.re.first_group(first, r"(?i)^(\d)(?:st|nd|rd|th)$", 1) is .Some(n) { return .Some("P$n") }
+    }
+    let out: str = sl.re.replace(first, r"(?i)^End$", "", false)
+    if out == "" { .None } else { .Some(out) }
+}
+
+/// Stepped series from the Game's items (in order): a team's line holds its
+/// score and steps at the play that changed it.
+pub fn build_flow(items: Vec<TimelineItem>, league: sl.model.League) -> GameFlow {
+    let away: Vec<FlowStep> = [FlowStep { x: 0, score: 0 }]
+    let home: Vec<FlowStep> = [FlowStep { x: 0, score: 0 }]
+    let scores: Vec<FlowScore> = []
+    let segments: Vec<FlowSegment> = []
+    let a: i64 = 0
+    let h: i64 = 0
+    let last: Option<str> = .None
+    let n: i64 = 0
+    for item in items {
+        if item.kind == "overturn" || item.status != "active" { continue }
+        n += 1
+        let x: i64 = n
+        if segment_of(item.segment_label, league) is .Some(seg) && last != .Some(seg.clone()) {
+            segments.push(FlowSegment { x: sl.model.Num { v: x.to_f64() - 0.5 }, label: seg.clone() })
+            last = .Some(seg)
+        }
+        // A score never goes down: each line holds its high mark.
+        let na: i64 = std.num.max(a, item.score.away)
+        let nh: i64 = std.num.max(h, item.score.home)
+        if na != a { away.push(FlowStep { x, score: a }); away.push(FlowStep { x, score: na }); a = na }
+        if nh != h { home.push(FlowStep { x, score: h }); home.push(FlowStep { x, score: nh }); h = nh }
+        if item.kind == "play" && item.significance is .Some(.Scoring) && item.side is .Some(side) {
+            scores.push(FlowScore { x, item: item.clone(), side, score: if side is .Away { na } else { nh } })
+        }
+    }
+    let end: i64 = std.num.max(1i64, n)
+    away.push(FlowStep { x: end, score: a })
+    home.push(FlowStep { x: end, score: h })
+    GameFlow { away, home, scores, segments, end }
+}
+
+// ---- games/boxSides.ts ----
+
+/// A table's name without its team ("KC Passing" → "Passing").
+pub fn category_name(title: str, away_abbr: str, home_abbr: str) -> str {
+    let sp: u64 = title.find(" ") catch { NotFound => return title.clone() }
+    let first: str = std.text.upper(title[0..sp])
+    if first == std.text.upper(away_abbr) || first == std.text.upper(home_abbr) { title[sp + 1..].clone() } else { title.clone() }
+}
+
+// ---- reactions/model.ts ----
+
+pub const REACTIONS: [str; 6] = ["🔥", "😱", "😭", "💀", "🐐", "👏"]
+
+pub fn reaction_emojis() -> Vec<str> {
+    let out: Vec<str> = []
+    for r in REACTIONS { out.push(r.clone()) }
+    out
+}
+
+pub fn is_reaction(s: str) -> bool {
+    for r in REACTIONS { if r == s { return true } }
+    false
+}
+
+priv fn reaction_index(s: str) -> i64 {
+    for i in 0..6u64 { if REACTIONS[i] == s { return i.to_i64() } }
+    -1
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReactionRow {
+    @std.Json(rename: "itemId") pub item_id: str,
+    @std.Json(rename: "viewerId") pub viewer_id: str,
+    pub emoji: str,
+}
+
+/// Rows of (item, viewer, emoji) → each item's tally for one Viewer, in the
+/// order items first appear.
+pub fn tally(rows: Vec<ReactionRow>, viewer_id: Option<str>) -> Vec<(str, ItemReactions)> {
+    let order: Vec<str> = []
+    let by: Map<str, ItemReactions> = Map.new()
+    for r in rows {
+        if !is_reaction(r.emoji) { continue }
+        let entry: ItemReactions = by.lookup(r.item_id) ?? ItemReactions { counts: [], mine: .None }
+        if !order.contains(r.item_id) { order.push(r.item_id.clone()) }
+        match (entry.counts.find_index { c => c.emoji == r.emoji }) {
+            .Some(i) => { entry.counts[i].count += 1 },
+            .None => { entry.counts.push(ReactionCount { emoji: r.emoji.clone(), count: 1 }) },
+        }
+        if viewer_id == .Some(r.viewer_id.clone()) { entry.mine = .Some(r.emoji.clone()) }
+        by.insert(r.item_id.clone(), entry)
+    }
+    let out: Vec<(str, ItemReactions)> = []
+    for id in order {
+        let e: ItemReactions = by.lookup(id) ?? ItemReactions { counts: [], mine: .None }
+        e.counts.sort_by { a, b =>
+            let d: i64 = if b.count != a.count { b.count - a.count } else { reaction_index(a.emoji) - reaction_index(b.emoji) }
+            if d < 0 { std.Ordering.Less } else if d > 0 { std.Ordering.Greater } else { std.Ordering.Equal }
+        }
+        out.push((id.clone(), e))
+    }
+    out
+}

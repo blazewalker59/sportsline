@@ -1,0 +1,122 @@
+/// The slice of ESPN's NBA summary the adapter reads: a port of
+/// `src/lib/sources/nba/feed.ts`. College basketball reads the same shapes.
+namespace sl.sources.nba
+
+@derive(Eq, Show, std.Json)
+pub struct IdOnly {
+    @std.Json(omit_empty: true) pub id: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlayType {
+    @std.Json(omit_empty: true) pub id: Option<str>,
+    @std.Json(omit_empty: true) pub text: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PeriodRef {
+    @std.Json(omit_empty: true) pub number: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ClockRef {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_value: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Participant {
+    @std.Json(omit_empty: true) pub athlete: Option<IdOnly>,
+}
+
+/// Shot coordinates, kept as the feed's JSON text (ESPN sends sentinel
+/// integers like -214748340 for free throws; some feeds send decimals).
+@derive(Eq, Show, std.Json)
+pub struct Coordinate {
+    @std.Json(raw: true, omit_empty: true) pub x: str,
+    @std.Json(raw: true, omit_empty: true) pub y: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NbaPlay {
+    pub id: str,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub sequence_number: Option<str>,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<PlayType>,
+    @std.Json(omit_empty: true) pub text: Option<str>,
+    @std.Json(omit_empty: true) pub away_score: Option<i64>,
+    @std.Json(omit_empty: true) pub home_score: Option<i64>,
+    @std.Json(omit_empty: true) pub period: Option<PeriodRef>,
+    @std.Json(omit_empty: true) pub clock: Option<ClockRef>,
+    @std.Json(omit_empty: true) pub scoring_play: Option<bool>,
+    @std.Json(omit_empty: true) pub score_value: Option<i64>,
+    @std.Json(omit_empty: true) pub shooting_play: Option<bool>,
+    @std.Json(omit_empty: true) pub team: Option<IdOnly>,
+    @std.Json(default: true) pub participants: Vec<Participant>,
+    @std.Json(omit_empty: true) pub wallclock: Option<str>,
+    @std.Json(omit_empty: true) pub coordinate: Option<Coordinate>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Position {
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BoxAthleteRef {
+    pub id: str,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_name: Option<str>,
+    @std.Json(omit_empty: true) pub position: Option<Position>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NbaBoxAthlete {
+    pub athlete: BoxAthleteRef,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub starter: Option<bool>,
+    /// On the court now (at the end, once it's over).
+    @std.Json(omit_empty: true) pub active: Option<bool>,
+    @std.Json(omit_empty: true) pub did_not_play: Option<bool>,
+    @std.Json(omit_empty: true) pub stats: Option<Vec<str>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NbaStatGroup {
+    @std.Json(omit_empty: true) pub names: Option<Vec<str>>,
+    @std.Json(omit_empty: true) pub athletes: Option<Vec<NbaBoxAthlete>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BoxTeamRef {
+    pub id: str,
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NbaBoxPlayers {
+    pub team: BoxTeamRef,
+    @std.Json(default: true) pub statistics: Vec<NbaStatGroup>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NamedStat {
+    pub name: str,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_value: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamTotals {
+    pub team: BoxTeamRef,
+    @std.Json(omit_empty: true) pub statistics: Option<Vec<NamedStat>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NbaBoxscore {
+    @std.Json(default: true) pub players: Vec<NbaBoxPlayers>,
+    /// Each team's totals (`totalRebounds`, `fieldGoalPct`…).
+    @std.Json(omit_empty: true) pub teams: Option<Vec<TeamTotals>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NbaSummary {
+    pub header: sl.sources.espn.EspnSummaryHeader,
+    @std.Json(default: true) pub plays: Vec<NbaPlay>,
+    @std.Json(omit_empty: true) pub boxscore: Option<NbaBoxscore>,
+}

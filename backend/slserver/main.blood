@@ -1,0 +1,365 @@
+namespace slserver
+
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage:\n  slserver migrate <db> <drizzle-dir>\n  slserver world <db> <recording-dir> <drizzle-dir>")
+    2u8
+}
+
+/// A recorded world's `now` (ms).
+priv fn world_now(meta: str) -> i64 {
+    let d = std.json.Doc.parse(meta) catch { _ => return 0 }
+    match d.root().get("now") { .Some(n) => n.as_i64() ?? 0, .None => 0 }
+}
+
+/// Today's Sports Day, by the wall clock.
+priv fn today() -> str needs { std.sys.Clock } {
+    sl.sportsday.sports_day_of(now_ms())
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.len() < 2 { return usage() }
+    let cmd: str = args[0].clone()
+    let db: str = args[1].clone()
+
+    if cmd == "migrate" && args.len() >= 3 {
+        let code: u8 = try {
+            provide { sql.sqlite.Open(db, .{}), ActorStore.Sql } {
+                let r = migrate_dir(args[2])?
+                std.sys.Stdio.write_out("applied ${r.applied} of ${r.files} migrations\n")?
+                if r.failed is .Some((name, e)) { std.sys.Stdio.write_out("failed at $name: ${std.text.show(e)}\n")? }
+            }
+            0u8
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("migrate failed: I/O error"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("migrate failed: a migration isn't UTF-8"); 1u8 },
+            err => { std.sys.Stdio.eprintln("open failed: ${std.text.show(err)}"); 1u8 },
+        }
+        return code
+    }
+
+    if cmd == "record" && args.len() >= 5 {
+        // record <dir> <league> <op> <args...>: one adapter call against the live
+        // Sources, every reply kept under <dir> (slsources.Feed.Recording). Prints
+        // the now it used, then the result.
+        let dir: str = args[1].clone()
+        let now: i64 = now_ms()
+        let rest: Vec<str> = args.slice(4, args.len())
+        let out: str = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), slsources.Feed.Recording(dir) } {
+            slsources.run_op(args[2], args[3], rest, now)
+        }
+        std.sys.Stdio.write_out("${sl.time.iso_ms(now)}\n$out\n") ?? ()
+        return 0u8
+    }
+    if cmd == "record-kalshi" && args.len() >= 5 {
+        // record-kalshi <dir> <throwaway pem> <op> <arg>: a Kalshi read through the
+        // Blood client, recorded without its signature headers (public market data).
+        let dir: str = args[1].clone()
+        let pem: str = std.sys.Fs.read_text(args[2]) ?? ""
+        let account = slsources.KalshiAccount.import("public-read", pem) catch { e => { std.sys.Stdio.eprintln(e.message); return 1u8 } }
+        let out: str = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), slsources.Feed.RecordingPublic(dir) } {
+            slsources.run_kalshi_op(account, args[3], args[4])
+        }
+        account.close()
+        std.sys.Stdio.write_out("${sl.time.iso_ms(now_ms())}\n$out\n") ?? ()
+        return 0u8
+    }
+    if (cmd == "record-sleeper" || cmd == "record-fantasy") && args.len() >= 3 {
+        // record-sleeper <dir> <op> [a] [b] / record-fantasy <dir> <op> <sport> <season> [league] [extra]:
+        // public Sleeper and ESPN Fantasy reads through the Blood clients, recorded.
+        let dir: str = args[1].clone()
+        let rest: Vec<str> = args.slice(3, args.len())
+        let now: i64 = now_ms()
+        let out: str = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), slsources.Feed.Recording(dir) } {
+            if cmd == "record-sleeper" {
+                slsources.run_sleeper_op(args[2], if rest.len() > 0 { rest[0] } else { "" }, if rest.len() > 1 { rest[1] } else { "" })
+            } else { slsources.run_fantasy_op(args[2], rest, now) }
+        }
+        std.sys.Stdio.write_out("${sl.time.iso_ms(now)}\n$out\n") ?? ()
+        return 0u8
+    }
+    if cmd == "serve" {
+        // serve <db> [--port N] [--fixtures dir:dir] [--no-alarms]: the
+        // server. Secrets from the environment (KALSHI_ENCRYPTION_KEY,
+        // ADMIN_EMAILS, ODDS_API_KEY), as production's Worker reads them.
+        let port: u16 = 8787u16
+        let fixtures: str = ""
+        let alarms: bool = true
+        let google_mock: str = ""
+        let push_mock: str = ""
+        let i: u64 = 2
+        while i < args.len() {
+            if args[i] == "--port" && i + 1 < args.len() { port = (std.text.parse_u64(args[i + 1]) ?? 8787).to_u16(); i += 2; continue }
+            if args[i] == "--fixtures" && i + 1 < args.len() { fixtures = args[i + 1].clone(); i += 2; continue }
+            if args[i] == "--google-mock" && i + 1 < args.len() { google_mock = args[i + 1].clone(); i += 2; continue }
+            if args[i] == "--push-mock" && i + 1 < args.len() { push_mock = args[i + 1].clone(); i += 2; continue }
+            if args[i] == "--no-alarms" { alarms = false }
+            i += 1
+        }
+        let job = JobConfig { admins: std.sys.Env.var("ADMIN_EMAILS") ?? "", secret: std.sys.Env.var("KALSHI_ENCRYPTION_KEY") ?? "", odds_key: std.sys.Env.var("ODDS_API_KEY") ?? "", espn_secret: std.sys.Env.var("ESPN_ENCRYPTION_KEY") ?? "" }
+        // Sign-in, as production's Worker configures Better Auth (rate-limited, as a production build is).
+        let auth = AuthConfig { base_url: std.sys.Env.var("BETTER_AUTH_URL") ?? "http://127.0.0.1:${port}", secret: std.sys.Env.var("BETTER_AUTH_SECRET") ?? "", client_id: std.sys.Env.var("GOOGLE_CLIENT_ID") ?? "", client_secret: std.sys.Env.var("GOOGLE_CLIENT_SECRET") ?? "", rate_limit: true }
+        if fixtures != "" && google_mock == "" { google_mock = "parity/auth-sandbox" }
+        let cfg = ServeConfig { db: db.clone(), port, secret: job.secret.clone(), espn_secret: job.espn_secret.clone(), admins: job.admins.clone(), odds_key: job.odds_key.clone(), fixtures: fixtures.clone(), alarms, auth, google_mock: google_mock.clone() }
+        let ready: Result<(), sql.Error> = try { provide { sql.sqlite.Open(db, .{}), ActorStore.Sql } { actor_schema()? } }
+        if ready is .Err(e) { std.sys.Stdio.eprintln("serve: ${std.text.show(e)}"); return 1u8 }
+        provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+            // Web Push: production's VAPID_* secrets (none: Alerts are off); a
+            // fixture run pushes to the sandbox's mock push services with `--push-mock <log>`.
+            let vapid: Option<VapidKeys> = match (std.sys.Env.var("VAPID_PUBLIC_KEY"), std.sys.Env.var("VAPID_PRIVATE_JWK")) {
+                (.Some(public_key), .Some(private_jwk)) => .Some(VapidKeys { public_key, private_jwk, subject: std.sys.Env.var("VAPID_SUBJECT") ?? "https://sportsline.dev" }),
+                _ => .None,
+            }
+            if fixtures != "" && push_mock != "" {
+                provide { slsources.Feed.Fixture(fixtures), slsources.GoogleTokens.Mock(google_mock), PushTransport.Mock("parity/push-sandbox", push_mock, job.admins, push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.All)), LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox") } { run_server(cfg, job) }
+            } else if fixtures != "" {
+                provide { slsources.Feed.Fixture(fixtures), slsources.GoogleTokens.Mock(google_mock), PushTransport.Off, LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox") } { run_server(cfg, job) }
+            } else if google_mock != "" {
+                provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), slsources.Feed.Live, slsources.GoogleTokens.Mock(google_mock), PushTransport.Live(vapid, job.admins, push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.AdminOnly)), LogoFetch.Live } { run_server(cfg, job) }
+            } else {
+                provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), slsources.Feed.Live, slsources.GoogleTokens.Live, PushTransport.Live(vapid, job.admins, push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.AdminOnly)), LogoFetch.Live } { run_server(cfg, job) }
+            }
+        }
+        return 0u8
+    }
+    if cmd == "flow" && args.len() >= 3 {
+        // flow <db> <steps.jsonl> [fixtures]: a browser's flow (sign-in and
+        // what a session reaches), as parity/api/flow-oracle.ts runs it.
+        let lines: str = std.sys.Fs.read_text(args[2]) ?? ""
+        let now: i64 = world_now(std.sys.Fs.read_text("parity/world/world.json") ?? "{}")
+        let secret: str = sl.model.js_trim(std.sys.Fs.read_text("parity/kalshi-sandbox/test-vault-secret.txt") ?? "")
+        let fixtures: str = if args.len() >= 4 { args[3].clone() } else { "" }
+        let code: u8 = try {
+            provide { sql.sqlite.Open(db, .{}), ActorStore.Sql, PushTransport.Mock("parity/push-sandbox", std.sys.Env.var("PUSH_LOG") ?? "", std.sys.Env.var("ADMIN_EMAILS") ?? "", push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.All)), LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox") } {
+                actor_schema() catch { e => std.sys.Stdio.eprintln("actor schema: ${std.text.show(e)}") }
+                // FLOW_WRITES=1: writes answered by the sandboxes' recorded replies (files only).
+                let out: str = if (std.sys.Env.var("FLOW_WRITES") ?? "") != "" {
+                    provide { slsources.GoogleTokens.Mock("parity/auth-sandbox"), slsources.KalshiWrites.Sandbox("parity/kalshi-sandbox/writes", std.sys.Env.var("WRITE_LOG") ?? ""), slsources.FantasyWrites.Sandbox("parity/fantasy-sandbox/espn-writes", std.sys.Env.var("WRITE_LOG") ?? ""), slsources.Feed.Fixture(fixtures), Objects.Inline } { run_flow(lines, now, secret) }
+                } else {
+                    provide { slsources.GoogleTokens.Mock("parity/auth-sandbox"), slsources.KalshiWrites.Refuse, slsources.FantasyWrites.Refuse, slsources.Feed.Fixture(fixtures), Objects.Inline } { run_flow(lines, now, secret) }
+                }
+                std.sys.Stdio.write_out(out)?
+            }
+            0u8
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("flow failed: I/O"); 1u8 },
+            e => { std.sys.Stdio.eprintln("flow failed: ${std.text.show(e)}"); 1u8 },
+        }
+        return code
+    }
+    if cmd == "hub-replay" && args.len() >= 3 {
+        // hub-replay <events> <targets>: the LiveHub's fan-out of each recorded
+        // publish (a JSON array a line) to sockets opened at each /live target
+        // (a line each): `<publish>\t<socket>\t<payload or ->` (parity/api/hub-replay.ts's twin).
+        let targets: Vec<str> = []
+        for t in (std.sys.Fs.read_text(args[2]) ?? "").split("\n") { if t != "" { targets.push(t.clone()) } }
+        let filters: Vec<(str, sl.timeline.TimelineFilter)> = []
+        for t in targets { let f = live_filter(t); filters.push((std.json.encode(f), f)) }
+        let out: Vec<str> = []
+        let n: u64 = 0
+        for line in (std.sys.Fs.read_text(db) ?? "").split("\n") {
+            if line == "" { continue }
+            let events: Vec<str> = []
+            let d: Result<std.json.Doc, std.json.Bad> = try std.json.Doc.parse(line)
+            if d is .Ok(doc) { let it = doc.root().elems(); while it.next(doc.root()) is .Some(e) { events.push(raw_of(e)) } }
+            let payloads = hub_payloads(events, filters)
+            for j in 0..payloads.len() {
+                let text: str = match payloads[j] { .Some(t) => t.clone(), .None => "-" }
+                out.push("$n\t$j\t$text")
+            }
+            n += 1
+        }
+        std.sys.Stdio.write_out("${std.text.join(out, "\n")}\n") ?? ()
+        return 0u8
+    }
+    if cmd == "get" {
+        // get <url>: one GET through slsources.Feed.Live, body to stdout.
+        let out: str = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), slsources.Feed.Live } {
+            try { slsources.Feed.get(args[1])?.body } catch { slsources.FeedError { why, .. } => "error: $why" }
+        }
+        std.sys.Stdio.write_out(out) ?? ()
+        return 0u8
+    }
+    if cmd == "fetch12" {
+        // fetch12 <url>: one GET over Blood's TLS 1.2 client (slnet).
+        let url: str = args[1].clone()
+        let t0 = std.perf.now_ns()
+        let out: str = try {
+            let r = slnet.get_tls12(url, ["User-Agent: ${slsources.USER_AGENT}"])?
+            // fetch12 <url> <file>: keep the body (parity recordings).
+            if args.len() > 2 {
+                std.sys.Fs.write_atomic(args[2], r.body.view_of()) catch { e => fail slnet.TlsError.Io { why: std.text.show(e) } }
+            }
+            "HTTP ${r.status}, ${r.body.len()} bytes"
+        } catch { e => "error: ${std.text.show(e)}" }
+        std.sys.Stdio.write_out("$url -> $out in ${(std.perf.now_ns() - t0) / 1_000_000} ms\n") ?? ()
+        return 0u8
+    }
+    if cmd == "api" && args.len() >= 3 {
+        // api <db> <requests.jsonl>: /api/v1 answers, as parity/api/oracle.ts gives them.
+        let lines: str = std.sys.Fs.read_text(args[2]) ?? ""
+        let token: str = sl.model.js_trim(std.sys.Fs.read_text("out/world-token.txt") ?? "")
+        let now: i64 = world_now(std.sys.Fs.read_text("parity/world/world.json") ?? "{}")
+        let code: u8 = try {
+            provide { sql.sqlite.Open(db, .{}), ActorStore.Sql, PushTransport.Mock("parity/push-sandbox", std.sys.Env.var("PUSH_LOG") ?? "", std.sys.Env.var("ADMIN_EMAILS") ?? "", push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.All)), LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox") } {
+                actor_schema() catch { e => std.sys.Stdio.eprintln("actor schema: ${std.text.show(e)}") }
+                // Offline, but for a sandbox's replies (`api <db> <requests> [fixtures]`).
+                // The sandboxes' vault secret; writes answered by the Kalshi sandbox's
+                // recorded replies (KalshiWrites.Sandbox: files only, never Kalshi).
+                let secret: str = sl.model.js_trim(std.sys.Fs.read_text("parity/kalshi-sandbox/test-vault-secret.txt") ?? "")
+                let out: str = provide { slsources.KalshiWrites.Sandbox("parity/kalshi-sandbox/writes", std.sys.Env.var("WRITE_LOG") ?? ""), slsources.FantasyWrites.Sandbox("parity/fantasy-sandbox/espn-writes", std.sys.Env.var("WRITE_LOG") ?? "") } {
+                    if args.len() >= 4 && args[3] != "" {
+                        provide { slsources.Feed.Fixture(args[3].clone()), Objects.Inline } { answer_requests(lines, token, now, secret, args.len() >= 5 && args[4] == "fixed-ids") }
+                    } else {
+                        provide { slsources.Feed.Offline, Objects.Inline } { answer_requests(lines, token, now, secret, false) }
+                    }
+                }
+                std.sys.Stdio.write_out(out)?
+            }
+            0u8
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("api failed: I/O"); 1u8 },
+            e => { std.sys.Stdio.eprintln("api failed: ${std.text.show(e)}"); 1u8 },
+        }
+        return code
+    }
+    if cmd == "kalshi-sync" && args.len() >= 4 {
+        // kalshi-sync <db> <replies dir>: viewer v1's Kalshi sync over a
+        // sandbox's replies, at the world's time (parity/api/seed.ts runs
+        // production's over the same). The vault secret is the sandbox's.
+        let dir: str = args[2].clone()
+        let secret: str = sl.model.js_trim(std.sys.Fs.read_text(args[3]) ?? "")
+        let now: i64 = world_now(std.sys.Fs.read_text("parity/world/world.json") ?? "{}")
+        let code: u8 = try {
+            provide { sql.sqlite.Open(db, .{}), ActorStore.Sql, PushTransport.Mock("parity/push-sandbox", std.sys.Env.var("PUSH_LOG") ?? "", std.sys.Env.var("ADMIN_EMAILS") ?? "", push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.All)), LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox") } {
+                actor_schema() catch { e => std.sys.Stdio.eprintln("actor schema: ${std.text.show(e)}") }
+                let out: str = provide { slsources.Feed.Fixture(dir), Objects.Inline } {
+                    let r: Result<KalshiSynced, KalshiStepError> = try sync_kalshi_account("v1", secret, now)
+                    match r {
+                        .Ok(r) => "{\"open\":${r.open},\"settled\":${r.settled}}",
+                        .Err(e) => "failed: ${e.message}",
+                    }
+                }
+                std.sys.Stdio.write_out("$out\n")?
+            }
+            0u8
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("kalshi-sync failed: I/O"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("kalshi-sync failed: database"); 1u8 },
+        }
+        return code
+    }
+    if cmd == "kalshi-prices" && args.len() >= 5 {
+        // kalshi-prices <db> <tick dir> <secret file> <now ms>: viewer v1's
+        // price refresh at that time (parity/api/kalshi-prices.ts's twin).
+        let dir: str = args[2].clone()
+        let secret: str = sl.model.js_trim(std.sys.Fs.read_text(args[3]) ?? "")
+        let now: i64 = sl.model.js_to_number(args[4]).to_i64()
+        let code: u8 = try {
+            provide { sql.sqlite.Open(db, .{}), ActorStore.Sql, PushTransport.Mock("parity/push-sandbox", std.sys.Env.var("PUSH_LOG") ?? "", std.sys.Env.var("ADMIN_EMAILS") ?? "", push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.All)), LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox") } {
+                let n: i64 = provide { slsources.Feed.Fixture(dir), Objects.Inline } { refresh_prices(.Some("v1"), secret, now)? }
+                std.sys.Stdio.write_out("$n\n")?
+            }
+            0u8
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("kalshi-prices failed: I/O"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("kalshi-prices failed: database"); 1u8 },
+        }
+        return code
+    }
+    if cmd == "job" && args.len() >= 5 {
+        // job <db> <replies dir> <now ms> <sleeper-sync|espn-sync>: one of the
+        // background jobs for viewer v1 (parity/api/job.ts's twin).
+        let dir: str = args[2].clone()
+        let ticks: Vec<i64> = []
+        for t in args[3].split(",") { ticks.push(sl.model.js_to_number(t).to_i64()) }
+        let now: i64 = ticks[0]
+        let job: str = args[4].clone()
+        let code: u8 = try {
+            provide { sql.sqlite.Open(db, .{}), ActorStore.Sql, PushTransport.Mock("parity/push-sandbox", std.sys.Env.var("PUSH_LOG") ?? "", std.sys.Env.var("ADMIN_EMAILS") ?? "", push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.All)), LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox") } {
+                actor_schema() catch { e => std.sys.Stdio.eprintln("actor schema: ${std.text.show(e)}") }
+                let out: str = provide { slsources.Feed.Fixture(dir), Objects.Inline } {
+                    if job == "sleeper-sync" {
+                        let r: Result<i64, FantasyStepError> = try sync_sleeper_account("v1", now)
+                        match r { .Ok(n) => "$n", .Err(e) => "failed: ${e.message}" }
+                    } else if job == "espn-sync" {
+                        let secret: str = sl.model.js_trim(std.sys.Fs.read_text("parity/kalshi-sandbox/test-vault-secret.txt") ?? "")
+                        let r: Result<i64, FantasyStepError> = try sync_espn_account("v1", espn_test_secret(), now)
+                        match r { .Ok(n) => "$n", .Err(e) => "failed: ${e.message}" }
+                    } else if job == "scheduler" {
+                        // Each tick, then every actor's storage and alarm (job.ts's form).
+                        let secret: str = sl.model.js_trim(std.sys.Fs.read_text("parity/kalshi-sandbox/test-vault-secret.txt") ?? "")
+                        let cfg = JobConfig { admins: std.sys.Env.var("ADMIN_EMAILS") ?? "", secret, odds_key: std.sys.Env.var("ODDS_API_KEY") ?? "", espn_secret: espn_test_secret() }
+                        let failed: str = ""
+                        for t in ticks {
+                            // An alarm is spent once it fires.
+                            let r: Result<(), sql.Error> = try { scheduler_actor().delete_alarm()?; scheduler_alarm(t, cfg)? }
+                            if r is .Err(e) { failed = "failed: ${std.text.show(e)}"; break }
+                        }
+                        if failed != "" { failed } else { actor_dump() catch { e => "failed: ${std.text.show(e)}" } }
+                    } else if job == "viewer-sync" {
+                        // v1's loop started, then its alarm at each tick.
+                        let secret: str = sl.model.js_trim(std.sys.Fs.read_text("parity/kalshi-sandbox/test-vault-secret.txt") ?? "")
+                        start_viewer_sync("v1", ticks[0])
+                        let failed: str = ""
+                        for t in ticks {
+                            let r: Result<(), sql.Error> = try {
+                                viewer_sync_actor("v1").delete_alarm()?
+                                provide { slsources.KalshiWrites.Sandbox(std.sys.Env.var("WRITES") ?? "", std.sys.Env.var("WRITE_LOG") ?? "") } { viewer_sync_alarm("v1", secret, espn_test_secret(), t)? }
+                            }
+                            if r is .Err(e) { failed = "failed: ${std.text.show(e)}"; break }
+                        }
+                        if failed != "" { failed } else { actor_dump() catch { e => "failed: ${std.text.show(e)}" } }
+                    } else { "failed: no job $job" }
+                }
+                std.sys.Stdio.write_out("$out\n")?
+            }
+            0u8
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("job failed: I/O"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("job failed: database"); 1u8 },
+        }
+        return code
+    }
+    if cmd == "world" && args.len() >= 3 {
+        // world <db> <recording dir>: production's ingest replayed (schedule sync,
+        // one poll per Game) at the recording's time, for storage parity.
+        let dir: str = args[2].clone()
+        let meta: str = std.sys.Fs.read_text("$dir/world.json") ?? "{}"
+        let now: i64 = world_now(meta)
+        let code: u8 = try {
+            provide { sql.sqlite.Open(db, .{}), ActorStore.Sql } {
+                let r = migrate_dir(if args.len() > 3 { args[3].clone() } else { "" })?
+                if r.failed is .Some((name, _)) { std.sys.Stdio.eprintln("migration $name failed") }
+                // Each publish to the LiveHub, recorded (`out/world-blood.events`).
+                let events_path: str = std.sys.Env.var("HUB_EVENTS") ?? ""
+                if events_path != "" { let _ = try std.sys.Fs.write(events_path, std.bytes.of_str("")) }
+                // PUSH_LOG: the alerts run (the sandbox's push services, then a second poll).
+                let push_log: str = std.sys.Env.var("PUSH_LOG") ?? ""
+                if push_log != "" {
+                    let _ = try std.sys.Fs.write(push_log, std.bytes.of_str(""))
+                    provide { slsources.Feed.Replay(dir), Hub.Record(events_path), PushTransport.Mock("parity/push-sandbox", push_log, std.sys.Env.var("ADMIN_EMAILS") ?? "", push_mode_of(std.sys.Env.var("SL_PUSH"), PushMode.All)), LogoFetch.Mock(std.sys.Env.var("LOGO_SANDBOX") ?? "parity/logo-sandbox"), Objects.Inline } {
+                        build_world(now) catch { e => std.sys.Stdio.eprintln("build_world: ${std.text.show(e)}") }
+                        alerts_world(now) catch { e => std.sys.Stdio.eprintln("alerts_world: ${std.text.show(e)}") }
+                    }
+                } else {
+                    provide { slsources.Feed.Replay(dir), Hub.Record(events_path), PushTransport.Off, LogoFetch.Off, Objects.Inline } {
+                        build_world(now) catch { e => std.sys.Stdio.eprintln("build_world: ${std.text.show(e)}") }
+                    }
+                }
+            }
+            0u8
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("world failed: I/O"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("world failed: database"); 1u8 },
+        }
+        return code
+    }
+    usage()
+}
+
+/// The ESPN sandbox's vault secret (parity only): a throwaway key, distinct from the Kalshi
+/// sandbox's, as production's ESPN_ENCRYPTION_KEY is distinct from KALSHI_ENCRYPTION_KEY.
+priv fn espn_test_secret() -> str needs { std.sys.Fs } {
+    sl.model.js_trim(std.sys.Fs.read_text("parity/fantasy-sandbox/test-espn-vault-secret.txt") ?? "")
+}

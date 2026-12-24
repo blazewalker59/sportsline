@@ -1,0 +1,623 @@
+/// One live Game, polled on its own (docs/adr/0001): each poll diffs the
+/// Source's items against what was already seen, records the changes in D1
+/// (items, Players, the change log) and publishes them. A port of
+/// `src/lib/live/LiveGame.ts`, its Durable Object storage as `Actor` keys.
+namespace slserver
+
+priv const GAME_KEY: str = "game"
+priv const SEEN_PREFIX: str = "seen:"
+priv const ERRORS_KEY: str = "errors"
+priv const POLLED_KEY: str = "polled"
+priv const RATE_LIMITED_KEY: str = "rateLimitedSince"
+priv const ALERT_LOG_KEY: str = "alertLog"
+priv const MAX_CONSECUTIVE_ERRORS: i64 = 20
+priv const GAME_HASH_KEY: str = "gameHash"
+priv const FULL_BOX_KEY: str = "fullBox"
+priv const BOX_RETRIES_KEY: str = "boxRetries"
+pub const BOX_RETRY_MS: i64 = 300_000
+pub const MAX_BOX_RETRIES: i64 = 12
+priv const ENDED_KEY: str = "ended"
+priv const FALLBACKS_KEY: str = "fallbacks"
+priv const LOSSY_PUSHED_KEY: str = "lossyPushed"
+pub const FALLBACK_REPORT_EVERY: i64 = 30
+pub const FALLBACK_LOSSY_BELOW: f64 = 0.75
+
+pub fn live_game(game_id: str) -> Actor { Actor { cls: "LiveGame", name: game_id.clone() } }
+
+/// Start (or keep) tracking a Game; an alarm already set isn't moved, and a
+/// Game polled to its end isn't polled again.
+pub fn live_game_track(req: TrackRequest, delay_ms: i64, now_ms: i64) needs { ActorStore, sql.Db } fails { sql.Error } {
+    let a = live_game(req.game_id)
+    a.put(GAME_KEY, req)?
+    if a.get<bool>(ENDED_KEY)? == .Some(true) { return }
+    if a.alarm()? is .None { a.set_alarm(now_ms + delay_ms)? }
+}
+
+priv const REFRESHED_KEY: str = "refreshedAt"
+pub const REFRESH_EVERY_MS: i64 = 5 * 60_000
+
+/// `refresh`: poll the Source once more, outside the alarm loop (e.g. to fill in the box score
+/// of a Game that finished before box scores were stored). True when it polled; false if this
+/// LiveGame never tracked the Game, an alarm is due to poll anyway, it polled within
+/// REFRESH_EVERY_MS, or anything failed (the caller's `.catch(() => false)`).
+pub fn live_game_refresh(game_id: str, now_ms: i64) -> bool needs { ActorStore, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio, Hub, PushTransport } {
+    let r: Result<bool, sql.Error> = try {
+        let a = live_game(game_id)
+        let .Some(game) = a.get<TrackRequest>(GAME_KEY)? else { return false }
+        if a.alarm()? is .Some(_) { return false }
+        if a.get<i64>(REFRESHED_KEY)? is .Some(last) { if now_ms - last < REFRESH_EVERY_MS { return false } }
+        // Stamped before the fetch, so a failing Source is throttled too.
+        a.put<i64>(REFRESHED_KEY, now_ms)?
+        let refusals = slsources.CoreRefusals { by_core: Map.new() }
+        match fetch_snapshot(game, mut refusals, now_ms) {
+            Polled.Got(snapshot) => { let _ = apply_snapshot(a, game, snapshot, now_ms)?; true },
+            Polled.Failed(_) => false,
+        }
+    }
+    match r { .Ok(b) => b, .Err(_) => false }
+}
+
+/// The published change events a poll produced (the LiveHub relays them).
+pub service Hub {
+    fn publish(events: Vec<str>);
+}
+
+/// A Hub that keeps nothing (tests).
+pub layer Hub.Discard: Hub {
+    fn publish(events: Vec<str>) {}
+}
+
+/// A Hub that writes each publish to a file, a JSON array a line (the
+/// world builder, for parity with production's).
+pub layer Hub.Record(path: str): Hub needs { std.sys.Fs } {
+    fn publish(events: Vec<str>) {
+        let had: str = std.sys.Fs.read_text(path) ?? ""
+        let line: str = "$had[${std.text.join(events, ",")}]\n"
+        let _ = try std.sys.Fs.write(path, std.bytes.of_str(line))
+    }
+}
+
+pub fn item_id(game_id: str, key: str) -> str { "$game_id~$key" }
+
+/// One poll: the Source's snapshot, applied; then the next alarm.
+pub fn live_game_alarm(game_id: str, mut refusals: slsources.CoreRefusals, now_ms: i64) needs { ActorStore, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio, Hub, PushTransport } fails { sql.Error } {
+    let a = live_game(game_id)
+    a.delete_alarm()?
+    let .Some(game) = a.get<TrackRequest>(GAME_KEY)? else { return }
+    if a.get<bool>(ENDED_KEY)? == .Some(true) { a.delete_alarm()?; return }
+    let delay: Option<i64> = .None
+    match fetch_snapshot(game, mut refusals, now_ms) {
+        Polled.Got(snapshot) => {
+            let items = apply_snapshot(a, game, snapshot, now_ms)?
+            note_fallback(a, game, snapshot.fallback.clone(), items, now_ms)?
+            a.put(ERRORS_KEY, 0i64)?
+            a.delete(RATE_LIMITED_KEY)?
+            let pause: Option<sl.model.Pause> = pause_of(snapshot)
+            delay = match sl.live.next_poll_delay(snapshot.status, snapshot.starts_at, now_ms, snapshot.poll_hint_seconds, pause) {
+                .Some(d) => .Some(d),
+                .None => box_retry_delay(a, snapshot)?,
+            }
+            if delay is .None && snapshot.status is .Final {
+                a.put(ENDED_KEY, true)?
+                a.delete_alarm()?
+            }
+        },
+        Polled.Failed(e) => {
+            let errors: i64 = (a.get<i64>(ERRORS_KEY)? ?? 0) + 1
+            a.put(ERRORS_KEY, errors)?
+            let limited: bool = sl.live.is_rate_limited(e.message)
+            let since: Option<i64> = if limited {
+                let s: i64 = a.get<i64>(RATE_LIMITED_KEY)? ?? now_ms
+                a.put(RATE_LIMITED_KEY, s)?
+                .Some(s)
+            } else { a.delete(RATE_LIMITED_KEY)?; .None }
+            let retry = sl.live.retry_after_failure(since, now_ms)
+            if retry.report && (!sl.live.is_transient(e.message, false) || errors >= sl.live.TRANSIENT_REPORT_AFTER) {
+                report_error("live-game", e.message, [("gameId", std.json.encode(game.game_id)), ("errors", "$errors")], now_ms)
+            }
+            delay = if errors >= MAX_CONSECUTIVE_ERRORS { .None } else { .Some(retry.delay_ms) }
+        },
+    }
+    if delay is .Some(d) { a.set_alarm(now_ms + d)? }
+}
+
+priv enum Polled {
+    Got(sl.model.GameSnapshot),
+    Failed(slsources.SourceError),
+}
+
+priv fn fetch_snapshot(game: TrackRequest, mut refusals: slsources.CoreRefusals, now_ms: i64) -> Polled needs { slsources.Feed } {
+    let s = slsources.snapshot(game.league, game.source_game_id, mut refusals, now_ms) catch { e => return Polled.Failed(e) }
+    Polled.Got(s)
+}
+
+/// A Game that's over stops polling, unless its box score is still only the
+/// Plays' (then it checks back for the full one, a few times).
+priv fn box_retry_delay(a: Actor, s: sl.model.GameSnapshot) -> Option<i64> needs { ActorStore, sql.Db } fails { sql.Error } {
+    if !(s.status is .Final) || s.box_partial != .Some(true) {
+        a.delete(BOX_RETRIES_KEY)?
+        return .None
+    }
+    let retries: i64 = (a.get<i64>(BOX_RETRIES_KEY)? ?? 0) + 1
+    a.put(BOX_RETRIES_KEY, retries)?
+    if retries > MAX_BOX_RETRIES { .None } else { .Some(BOX_RETRY_MS) }
+}
+
+/// Polls in a row on the Source's fallback; one that lasts is reported.
+priv fn note_fallback(a: Actor, game: TrackRequest, fallback: Option<str>, items: Vec<sl.model.SourceItem>, now_ms: i64) needs { ActorStore, PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } fails { sql.Error } {
+    let .Some(why) = fallback else { a.delete(FALLBACKS_KEY)?; return }
+    let n: i64 = (a.get<i64>(FALLBACKS_KEY)? ?? 0) + 1
+    a.put(FALLBACKS_KEY, n)?
+    if n % FALLBACK_REPORT_EVERY != 0 { return }
+    let share: Option<f64> = sl.live.involved_share(items)
+    let lossy: bool = match share { .Some(x) => x < FALLBACK_LOSSY_BELOW, .None => false }
+    let pushed: bool = a.get<bool>(LOSSY_PUSHED_KEY)? == .Some(true)
+    if lossy && !pushed { a.put(LOSSY_PUSHED_KEY, true)? }
+    let shown: str = match share { .Some(x) => sl.model.js_number(sl.model.js_round(x * 100.0) / 100.0), .None => "null" }
+    report_error(if lossy { "source-fallback-lossy" } else { "source-fallback" }, "${game.league.code()}: $why", [("gameId", std.json.encode(game.game_id)), ("fallbacks", "$n"), ("involvedShare", shown)], now_ms)
+}
+
+/// The break a snapshot is in: a live Game whose Final is among its items
+/// waits as at halftime for the status to turn.
+pub fn pause_of(s: sl.model.GameSnapshot) -> Option<sl.model.Pause> {
+    if !(s.status is .Live) { return .None }
+    let ended: bool = s.items.any { i => match i { .Milestone { milestone, .. } => milestone is .Final, _ => false } }
+    if ended { .Some(.Long) } else { s.pause }
+}
+
+priv fn load_seen(a: Actor) -> Map<str, sl.live.SeenItem> needs { ActorStore, sql.Db } fails { sql.Error } {
+    let out: Map<str, sl.live.SeenItem> = Map.new()
+    for (k, v) in a.list(SEEN_PREFIX)? {
+        let s: sl.live.SeenItem = std.json.decode<sl.live.SeenItem>(v) catch { _ => continue }
+        out.insert(k[SEEN_PREFIX.len()..].clone(), s)
+    }
+    out
+}
+
+priv fn play_refs(i: sl.model.SourceItem) -> Vec<IdRef> {
+    let out: Vec<IdRef> = []
+    if i is .Play { involved, credits, .. } {
+        for p in involved { out.push(IdRef.of_ref(p.source_id, p.name)) }
+        for c in credits { out.push(IdRef.of_ref(c.source_id, c.name)) }
+    }
+    out
+}
+
+/// The JSON columns and fields of one stored item.
+@derive(Eq, Show)
+pub struct StoredItem {
+    pub id: str,
+    pub item_key: str,
+    pub kind: str,
+    pub side: Option<str>,
+    pub sequence: i64,
+    pub occurred_at: str,
+    pub segment_label: str,
+    pub away_score: i64,
+    pub home_score: i64,
+    pub description: str,
+    pub play_type: Option<str>,
+    pub significance: Option<str>,
+    pub milestone: Option<str>,
+    pub status: str,
+    pub revised_at: Option<str>,
+    pub overturn_of: Option<str>,
+    /// `[{"id","name","role"}]` with our ids, as JSON.
+    pub players: str,
+    pub player_ids: Vec<str>,
+    pub detail: Option<str>,
+}
+
+priv fn side_code(s: Option<sl.model.Side>) -> Option<str> { match s { .Some(x) => .Some(if x is .Away { "away" } else { "home" }), .None => .None } }
+
+priv fn significance_code(s: sl.model.Significance) -> str { std.json.encode(s).replace("\"", "") }
+priv fn milestone_code(m: sl.model.MilestoneKind) -> str { std.json.encode(m).replace("\"", "") }
+
+/// `itemRow`: a Source item as its row, its Players by our ids.
+pub fn item_row(game: TrackRequest, id: str, item: sl.model.SourceItem, ids: Map<str, str>) -> StoredItem {
+    match item {
+        .Play { key, sequence, occurred_at, segment_label, score, description, play_type, significance, side, involved, credits, detail, .. } => {
+            let parts: Vec<str> = []
+            let pids: Vec<str> = []
+            for p in involved {
+                let .Some(pid) = ids.lookup(p.source_id) else { continue }
+                parts.push("{\"id\":${std.json.encode(pid)},\"name\":${std.json.encode(p.name)},\"role\":${std.json.encode(p.role)}}")
+                pids.push(pid)
+            }
+            StoredItem {
+                id: id.clone(), item_key: key.clone(), kind: "play", side: side_code(side), sequence, occurred_at: occurred_at.clone(),
+                segment_label: segment_label.clone(), away_score: score.away, home_score: score.home, description: description.clone(),
+                play_type: .Some(play_type.clone()), significance: .Some(significance_code(significance)), milestone: .None,
+                status: "active", revised_at: .None, overturn_of: .None, players: "[${std.text.join(parts, ",")}]", player_ids: pids,
+                detail: .Some(with_credits(detail, credits, ids)),
+            }
+        },
+        .Milestone { milestone, key, sequence, occurred_at, segment_label, score, description, .. } => StoredItem {
+            id: id.clone(), item_key: key.clone(), kind: "milestone", side: .None, sequence, occurred_at: occurred_at.clone(),
+            segment_label: segment_label.clone(), away_score: score.away, home_score: score.home, description: description.clone(),
+            play_type: .None, significance: .None, milestone: .Some(milestone_code(milestone)), status: "active",
+            revised_at: .None, overturn_of: .None, players: "[]", player_ids: [], detail: .None,
+        },
+    }
+}
+
+/// Credits in the Play Detail payload, in our ids (`{ ...detail, credits }`).
+pub fn with_credits(detail: str, credits: Vec<sl.model.Credit>, ids: Map<str, str>) -> str {
+    let resolved: Vec<str> = []
+    for c in credits {
+        let .Some(id) = ids.lookup(c.source_id) else { continue }
+        resolved.push("{\"id\":${std.json.encode(id)},\"credit\":${std.json.encode(c.credit)}}")
+    }
+    let raw: str = if detail.trim() == "" { "null" } else { detail.clone() }
+    if resolved.len() == 0 { return raw }
+    json_with_key(raw, "credits", "[${std.text.join(resolved, ",")}]")
+}
+
+/// `{ ...base, [key]: value }` over raw JSON, `base` `{}` unless an object:
+/// an existing key keeps its place.
+pub fn json_with_key(base: str, key: str, value: str) -> str {
+    let doc = std.json.Doc.parse(base) catch { _ => return "{${std.json.encode(key)}:$value}" }
+    let root = doc.root()
+    if !root.is_object() { return "{${std.json.encode(key)}:$value}" }
+    let parts: Vec<str> = []
+    let replaced: bool = false
+    let it = root.fields()
+    loop {
+        let .Some(f) = it.next(root) else { break }
+        let k: str = f.key_str()
+        if k == key { parts.push("${std.json.encode(k)}:$value"); replaced = true }
+        else { parts.push("${std.json.encode(k)}:${raw_of(f.value)}") }
+    }
+    if !replaced { parts.push("${std.json.encode(key)}:$value") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// A node's JSON, re-encoded compactly (as `JSON.stringify` writes it).
+pub fn raw_of(n: std.json.DocNode) -> str { std.json.encode(n.to_value()) }
+
+/// The Situation as stored: Players on the court by our ids.
+pub fn stored_situation(s: Option<sl.model.Situation>, ids: Map<str, str>) -> Option<sl.model.Situation> {
+    let .Some(sit) = s else { return .None }
+    let doc = std.json.Doc.parse(sit.detail) catch { _ => return .Some(sit.clone()) }
+    let root = doc.root()
+    if !root.is_object() { return .Some(sit.clone()) }
+    let .Some(on) = root.get("onCourt") else { return .Some(sit.clone()) }
+    if !on.is_array() { return .Some(sit.clone()) }
+    let mapped: Vec<str> = []
+    for i in 0..on.len() {
+        let .Some(n) = on.at(i) else { continue }
+        let .Some(src) = n.as_str() else { continue }
+        if ids.lookup(src) is .Some(id) { mapped.push(std.json.encode(id)) }
+    }
+    .Some(sl.model.Situation { segment_label: sit.segment_label.clone(), detail: json_with_key(sit.detail, "onCourt", "[${std.text.join(mapped, ",")}]") })
+}
+
+/// The box as stored: each row's Player by our id (null when unknown).
+pub fn stored_box(b: Option<sl.model.SourceBox>, ids: Map<str, str>) -> Option<str> {
+    let .Some(box) = b else { return .None }
+    let tables: Vec<str> = []
+    for t in box.tables {
+        let rows: Vec<str> = []
+        for r in t.rows {
+            let pid: str = match ids.lookup(r.player.source_id) { .Some(id) => std.json.encode(id), .None => "null" }
+            rows.push("{\"player\":{\"id\":$pid,\"name\":${std.json.encode(r.player.name)}},\"note\":${std.json.encode(r.note)},\"sub\":${r.sub},\"values\":${std.json.encode(r.values)}}")
+        }
+        tables.push("{\"side\":${std.json.encode(t.side)},\"title\":${std.json.encode(t.title)},\"columns\":${std.json.encode(t.columns)},\"rows\":[${std.text.join(rows, ",")}]}")
+    }
+    let stats: str = match box.team_stats { .Some(ts) => ",\"teamStats\":${std.json.encode(ts)}", .None => "" }
+    .Some("{\"linescore\":${std.json.encode(box.linescore)},\"tables\":[${std.text.join(tables, ",")}]$stats}")
+}
+
+@derive(sql.Row)
+priv struct NameRow { id: str, name: str }
+
+@derive(sql.Row)
+priv struct SeqRow { seq: i64, kind: str, target_id: str }
+
+@derive(sql.Row)
+priv struct MaxSeqRow { seq: i64 }
+
+/// Records a snapshot's changes; gives back its items as recorded.
+pub fn apply_snapshot(a: Actor, game: TrackRequest, snapshot: sl.model.GameSnapshot, now_ms: i64) -> Vec<sl.model.SourceItem> needs { ActorStore, sql.Db, std.sys.Random, std.sys.Stdio, Hub, PushTransport } fails { sql.Error } {
+    let seen = load_seen(a)?
+    let items: Vec<sl.model.SourceItem> = if snapshot.fallback is .Some(_) { sl.live.keep_involved(seen, snapshot.items.clone()) } else { snapshot.items.clone() }
+    let changes = sl.live.diff_items(seen, items)
+    let now: str = sl.time.iso_ms(now_ms)
+    let source: str = slsources.source_name(game.league)
+    let known: Map<str, str> = known_players(a)?
+    let touched: Vec<sl.model.SourceItem> = []
+    for c in changes {
+        match c {
+            .Added { item } => touched.push(item.clone()),
+            .Revised { item, .. } => touched.push(item.clone()),
+            .Overturned { item, .. } => touched.push(item.clone()),
+            .Removed { .. } => {},
+        }
+    }
+    let box_players: Vec<sl.model.SourceRef> = []
+    if snapshot.box_score is .Some(b) { for t in b.tables { for r in t.rows { box_players.push(r.player.clone()) } } }
+    let refs: Vec<IdRef> = []
+    for i in touched { for r in play_refs(i) { refs.push(r.clone()) } }
+    for p in box_players { if !known.contains(p.source_id) { refs.push(IdRef.of_ref(p.source_id, p.name)) } }
+    let player_ids = resolve("player", source, game.league, refs)?
+    let code: str = game.league.code()
+    if game.league.is_college() {
+        let team_of: Map<str, str> = Map.new()
+        if snapshot.box_score is .Some(b) {
+            for t in b.tables { for r in t.rows { team_of.insert(r.player.source_id.clone(), if t.side is .Away { game.away_team.id.clone() } else { game.home_team.id.clone() }) } }
+        }
+        let named: Map<str, str> = Map.new()
+        for p in box_players { if !p.name.starts_with("#") { named.insert(p.source_id.clone(), p.name.clone()) } }
+        for i in touched { for r in play_refs(i) { if !r.name.starts_with("#") { named.insert(r.source_id.clone(), r.name.clone()) } } }
+        for s in player_ids.keys() {
+            if known.contains(s) || !named.contains(s) { continue }
+            let id: str = player_ids.lookup(s) ?? ""
+            let name: str = named.lookup(s) ?? ""
+            let team: Option<str> = team_of.lookup(s)
+            let _ = sql"INSERT INTO players (id, league, name, team_id) VALUES ($id, $code, $name, $team) ON CONFLICT DO NOTHING".exec()?
+        }
+    }
+    for s in player_ids.keys() { known.insert(s.clone(), player_ids.lookup(s) ?? "") }
+    remember_players(a, known)?
+    // Sources sometimes give only an id (`#123`); the roster sync knows the name.
+    let names_of: Map<str, str> = Map.new()
+    let unnamed_ids: Vec<str> = []
+    for i in touched {
+        if i is .Play { involved, .. } {
+            for p in involved { if p.name.starts_with("#") { if player_ids.lookup(p.source_id) is .Some(id) { if !unnamed_ids.contains(id) { unnamed_ids.push(id) } } } }
+        }
+    }
+    let i0: u64 = 0
+    while i0 < unnamed_ids.len() {
+        let part: Vec<str> = unnamed_ids.slice(i0, std.num.min(i0 + 90, unnamed_ids.len()))
+        for r in sql"SELECT id, name FROM players WHERE id IN ${sql.list(part)}".query_as<NameRow>()? { names_of.insert(r.id.clone(), r.name.clone()) }
+        i0 += 90
+    }
+    let box_json: Option<str> = stored_box(snapshot.box_score.clone(), known)
+    let upserts: Vec<StoredItem> = []
+    let removed_ids: Vec<str> = []
+    let overturned_ids: Vec<str> = []
+    let next_seen: Vec<(str, Option<sl.live.SeenItem>)> = []
+    let backfilling: bool = a.get<bool>(POLLED_KEY)? != .Some(true)
+    let fresh_ids: Vec<str> = []
+    for c in changes {
+        match c {
+            .Added { item } => {
+                let it = named_item(item, player_ids, names_of)
+                let id: str = item_id(game.game_id, sl.live.item_key(it))
+                let row = item_row(game, id, it, player_ids)
+                let stamped: Option<str> = if time_estimated(it) && !backfilling { .Some(now.clone()) } else { .None }
+                if stamped is .Some(s) { row.occurred_at = s.clone() }
+                upserts.push(row)
+                fresh_ids.push(id.clone())
+                next_seen.push((sl.live.item_key(it), .Some(seen_of(it, id, stamped))))
+            },
+            .Revised { item, seen } => {
+                let it = named_item(item, player_ids, names_of)
+                let id: str = item_id(game.game_id, sl.live.item_key(it))
+                let row = item_row(game, id, it, player_ids)
+                row.revised_at = .Some(now.clone())
+                if seen.stamped_at is .Some(s) { row.occurred_at = s.clone() }
+                upserts.push(row)
+                next_seen.push((sl.live.item_key(it), .Some(seen_of(it, id, seen.stamped_at.clone()))))
+            },
+            .Overturned { item, seen } => {
+                let it = named_item(item, player_ids, names_of)
+                let key: str = sl.live.item_key(it)
+                let original: str = item_id(game.game_id, key)
+                let news = item_row(game, item_id(game.game_id, "overturn:$key"), it, player_ids)
+                news.kind = "overturn"
+                news.item_key = "overturn:$key"
+                news.occurred_at = now.clone()
+                news.significance = .Some("scoring")
+                news.description = "Overturned: ${seen.description}"
+                news.overturn_of = .Some(original.clone())
+                fresh_ids.push(news.id.clone())
+                upserts.push(news)
+                overturned_ids.push(original.clone())
+                next_seen.push((key, .Some(seen_of(it, original, seen.stamped_at.clone()))))
+            },
+            .Removed { key, seen } => {
+                removed_ids.push(seen.id.clone())
+                next_seen.push((key.clone(), .None))
+            },
+        }
+    }
+    // ── Persist (D1 is the record) ──
+    let keep_box: bool = snapshot.box_partial == .Some(true) && a.get<bool>(FULL_BOX_KEY)? == .Some(true)
+    let situation = stored_situation(snapshot.situation.clone(), known)
+    let situation_json: str = match situation { .Some(s) => std.json.encode(s), .None => "null" }
+    let status: str = status_text(snapshot.status)
+    let ranked: bool = snapshot.away.rank is .Some(_)
+    let ar: Option<i64> = match snapshot.away.rank { .Some(n) => n.value, .None => .None }
+    let hr: Option<i64> = match snapshot.home.rank { .Some(n) => n.value, .None => .None }
+    let ac: Option<str> = match snapshot.away.conference { .Some(n) => n.value.clone(), .None => .None }
+    let hc: Option<str> = match snapshot.home.conference { .Some(n) => n.value.clone(), .None => .None }
+    // `JSON.stringify(gameFields)`, in its key order, for the change hash.
+    let fields: Vec<str> = ["\"status\":${std.json.encode(status)}", "\"awayScore\":${snapshot.score.away}", "\"homeScore\":${snapshot.score.home}", "\"situation\":$situation_json"]
+    if !keep_box { fields.push("\"box\":${box_json ?? "null"}") }
+    if ranked {
+        fields.push("\"awayRank\":${match ar { .Some(n) => "$n", .None => "null" }}")
+        fields.push("\"homeRank\":${match hr { .Some(n) => "$n", .None => "null" }}")
+        fields.push("\"awayConference\":${match ac { .Some(c) => std.json.encode(c), .None => "null" }}")
+        fields.push("\"homeConference\":${match hc { .Some(c) => std.json.encode(c), .None => "null" }}")
+    }
+    let game_hash: str = sl.live.hash("{${std.text.join(fields, ",")}}")
+    let game_changed: bool = a.get<str>(GAME_HASH_KEY)? != .Some(game_hash.clone())
+    let sit: Option<str> = match situation { .Some(_) => .Some(situation_json.clone()), .None => .None }
+    let logged: Vec<(str, str)> = []
+    if game_changed { logged.push(("game", game.game_id.clone())) }
+    for r in upserts { logged.push(("upsert", r.id.clone())) }
+    for id in overturned_ids { logged.push(("upsert", id.clone())) }
+    for id in removed_ids { logged.push(("remove", id.clone())) }
+    let seq_of: Map<str, i64> = Map.new()
+    let gid: str = game.game_id.clone()
+    let day: str = game.sports_day.clone()
+    // The change log commits in the same batch as the changes (production's one `db.batch`, the
+    // cursors from its RETURNING results). Inside a D1 batch nothing can answer rows (H-D1-TX), so
+    // each change's cursor is read after the commit: this Game's rows past the last seq before it
+    // (a LiveGame is its Game's only writer).
+    let seq_before: i64 = if logged.len() == 0 { 0 } else { match sql"SELECT coalesce(max(seq), 0) AS seq FROM timeline_changes".query_opt<MaxSeqRow>()? { .Some(r) => r.seq, .None => 0 } }
+    sql.tx_write { tx =>
+        if game_changed {
+            if keep_box {
+                if ranked {
+                    let _ = tx.exec(sql"UPDATE games SET status = $status, away_score = ${snapshot.score.away}, home_score = ${snapshot.score.home}, situation = $sit, away_rank = $ar, home_rank = $hr, away_conference = $ac, home_conference = $hc, updated_at = $now WHERE id = $gid")?
+                } else {
+                    let _ = tx.exec(sql"UPDATE games SET status = $status, away_score = ${snapshot.score.away}, home_score = ${snapshot.score.home}, situation = $sit, updated_at = $now WHERE id = $gid")?
+                }
+            } else if ranked {
+                let _ = tx.exec(sql"UPDATE games SET status = $status, away_score = ${snapshot.score.away}, home_score = ${snapshot.score.home}, situation = $sit, box = $box_json, away_rank = $ar, home_rank = $hr, away_conference = $ac, home_conference = $hc, updated_at = $now WHERE id = $gid")?
+            } else {
+                let _ = tx.exec(sql"UPDATE games SET status = $status, away_score = ${snapshot.score.away}, home_score = ${snapshot.score.home}, situation = $sit, box = $box_json, updated_at = $now WHERE id = $gid")?
+            }
+        }
+        for r in upserts {
+            let league: str = code.clone()
+            let _ = tx.exec(sql"INSERT INTO timeline_items (id, game_id, item_key, league, sports_day, away_team_id, home_team_id, kind, side, sequence, occurred_at, segment_label, away_score, home_score, description, play_type, significance, milestone, status, revised_at, overturn_of, players, detail) VALUES (${r.id}, $gid, ${r.item_key}, $league, $day, ${game.away_team.id}, ${game.home_team.id}, ${r.kind}, ${r.side}, ${r.sequence}, ${r.occurred_at}, ${r.segment_label}, ${r.away_score}, ${r.home_score}, ${r.description}, ${r.play_type}, ${r.significance}, ${r.milestone}, ${r.status}, ${r.revised_at}, ${r.overturn_of}, ${r.players}, ${r.detail}) ON CONFLICT (id) DO UPDATE SET sequence = excluded.sequence, occurred_at = excluded.occurred_at, segment_label = excluded.segment_label, side = excluded.side, away_score = excluded.away_score, home_score = excluded.home_score, description = excluded.description, play_type = excluded.play_type, significance = excluded.significance, milestone = excluded.milestone, revised_at = excluded.revised_at, players = excluded.players, detail = excluded.detail")?
+        }
+        for id in overturned_ids {
+            let _ = tx.exec(sql"UPDATE timeline_items SET status = 'overturned', revised_at = $now WHERE id = $id")?
+        }
+        for r in upserts { let _ = tx.exec(sql"DELETE FROM item_players WHERE item_id = ${r.id}")? }
+        for id in removed_ids { let _ = tx.exec(sql"DELETE FROM item_players WHERE item_id = $id")? }
+        for id in removed_ids { let _ = tx.exec(sql"DELETE FROM timeline_items WHERE id = $id")? }
+        for r in upserts {
+            for p in r.player_ids { let _ = tx.exec(sql"INSERT INTO item_players (item_id, player_id) VALUES (${r.id}, $p) ON CONFLICT DO NOTHING")? }
+        }
+        for (kind, target) in logged {
+            let _ = tx.exec(sql"INSERT INTO timeline_changes (kind, target_id, game_id, sports_day, changed_at) VALUES ($kind, $target, $gid, $day, $now)")?
+        }
+    }?
+    if logged.len() > 0 {
+        for r in sql"SELECT seq, kind, target_id FROM timeline_changes WHERE game_id = $gid AND seq > $seq_before ORDER BY seq".query_as<SeqRow>()? { seq_of.insert("${r.kind}:${r.target_id}", r.seq) }
+    }
+    // Remember only once D1 has the changes.
+    for (k, s) in next_seen {
+        match s { .Some(v) => a.put("$SEEN_PREFIX$k", v)?, .None => a.delete("$SEEN_PREFIX$k")? }
+    }
+    if backfilling { a.put(POLLED_KEY, true)? }
+    if game_changed { a.put(GAME_HASH_KEY, game_hash)? }
+    if box_json is .Some(_) && snapshot.box_partial != .Some(true) { a.put(FULL_BOX_KEY, true)? }
+    let published: Vec<sl.timeline.TimelineItem> = publish_changes(game, snapshot, situation, upserts, overturned_ids, removed_ids, game_changed, seq_of)?
+    // Alerts (CONTEXT.md): only news, never backfilled history; a failure
+    // here must never stop the Game being tracked.
+    if !backfilling {
+        let fresh: Vec<sl.timeline.TimelineItem> = []
+        for item in published { if fresh_ids.contains(item.id) && sl.push.is_alert_candidate(item, now_ms) { fresh.push(item.clone()) } }
+        if fresh.len() > 0 {
+            let sent: Result<(), sql.Error> = try send_alerts(a, fresh, now_ms)
+            if sent is .Err(e) { report_error("alerts", "Error: ${std.text.show(e)}", [("gameId", std.json.encode(game.game_id))], now_ms) }
+        }
+    }
+    // The cap only matters while a Game can still score.
+    if snapshot.status is .Final { a.delete(ALERT_LOG_KEY)? }
+    items
+}
+
+priv fn time_estimated(i: sl.model.SourceItem) -> bool {
+    match i { .Play { time_estimated, .. } => time_estimated == .Some(true), .Milestone { time_estimated, .. } => time_estimated == .Some(true) }
+}
+
+/// The item with `#id` Players named from our Players table.
+priv fn named_item(i: sl.model.SourceItem, ids: Map<str, str>, names: Map<str, str>) -> sl.model.SourceItem {
+    match i {
+        .Play { key, sequence, occurred_at, time_estimated, segment_label, score, description, play_type, significance, side, involved, credits, detail } => {
+            let fixed: Vec<sl.model.InvolvedPlayer> = []
+            for p in involved {
+                let q = p.clone()
+                if p.name.starts_with("#") {
+                    if ids.lookup(p.source_id) is .Some(id) { if names.lookup(id) is .Some(n) { if !n.starts_with("#") { q.name = n } } }
+                }
+                fixed.push(q)
+            }
+            .Play { key: key.clone(), sequence, occurred_at: occurred_at.clone(), time_estimated, segment_label: segment_label.clone(), score, description: description.clone(), play_type: play_type.clone(), significance, side, involved: fixed, credits: credits.clone(), detail: detail.clone() }
+        },
+        _ => i.clone(),
+    }
+}
+
+/// What's remembered of an item: `{ id, ...fingerprint, involved?, stampedAt? }`.
+priv fn seen_of(i: sl.model.SourceItem, id: str, stamped: Option<str>) -> sl.live.SeenItem {
+    let f = sl.live.fingerprint(i)
+    let involved: Option<Vec<sl.model.InvolvedPlayer>> = match i { .Play { involved, .. } if involved.len() > 0 => .Some(involved.clone()), _ => .None }
+    sl.live.SeenItem { id: id.clone(), description: f.description, hash: f.hash, scoring: f.scoring, score: f.score, involved, stamped_at: stamped.clone() }
+}
+
+priv fn status_text(s: sl.model.GameStatus) -> str {
+    match s { .Scheduled => "scheduled", .Live => "live", .Delayed => "delayed", .Final => "final", .Postponed => "postponed" }
+}
+
+priv const KNOWN_KEY: str = "_knownPlayers"
+
+/// Source → Sportsline Player ids already resolved (the TS keeps these in
+/// memory for the object's life; here they're stored with it).
+priv fn known_players(a: Actor) -> Map<str, str> needs { ActorStore, sql.Db } fails { sql.Error } {
+    let .Some(m) = a.get<Map<str, str>>(KNOWN_KEY)? else { return Map.new() }
+    m
+}
+
+priv fn remember_players(a: Actor, m: Map<str, str>) needs { ActorStore, sql.Db } fails { sql.Error } { a.put(KNOWN_KEY, m)? }
+
+/// The change events for the LiveHub (`TimelineEvent`s, as JSON): the
+/// Game when it changed, each item upserted (overturned ones read back,
+/// 90 ids a statement, as SQLite returns them), each removal.
+priv fn publish_changes(game: TrackRequest, snapshot: sl.model.GameSnapshot, situation: Option<sl.model.Situation>, upserts: Vec<StoredItem>, overturned: Vec<str>, removed: Vec<str>, game_changed: bool, seq_of: Map<str, i64>) -> Vec<sl.timeline.TimelineItem> needs { sql.Db, Hub } fails { sql.Error } {
+    let away = event_team(game.league, game.away_team, snapshot.away)
+    let home = event_team(game.league, game.home_team, snapshot.home)
+    let events: Vec<str> = []
+    if game_changed {
+        let summary = sl.timeline.GameSummary {
+            id: game.game_id.clone(), league: game.league, sports_day: game.sports_day.clone(), status: snapshot.status,
+            starts_at: sl.time.canonical_start(snapshot.starts_at), away_team: away.clone(), home_team: home.clone(), score: snapshot.score.clone(),
+            situation: api_situation(game.league, match situation { .Some(s) => .Some(std.json.encode(s)), .None => .None }),
+        }
+        events.push("{\"type\":\"game\"${seq_part(seq_of, "game:${game.game_id}")},\"game\":${std.json.encode(summary)}}")
+    }
+    let rows: Vec<ItemRowDb> = []
+    for r in upserts {
+        rows.push(ItemRowDb { id: r.id.clone(), game_id: game.game_id.clone(), league: game.league.code(), sports_day: game.sports_day.clone(), kind: r.kind.clone(), side: r.side.clone(), sequence: r.sequence, occurred_at: r.occurred_at.clone(), segment_label: r.segment_label.clone(), away_score: r.away_score, home_score: r.home_score, description: r.description.clone(), play_type: r.play_type.clone(), significance: r.significance.clone(), milestone: r.milestone.clone(), status: r.status.clone(), revised_at: r.revised_at.clone(), overturn_of: r.overturn_of.clone(), players: r.players.clone(), detail: r.detail.clone() })
+    }
+    let i: u64 = 0
+    while i < overturned.len() {
+        let part: Vec<str> = []
+        let j: u64 = i
+        while j < overturned.len() && j < i + 90 { part.push(overturned[j].clone()); j += 1 }
+        for r in sql"SELECT ${sql.frag(ITEM_COLUMNS_ALL)} FROM timeline_items WHERE id IN ${sql.list(part)} ORDER BY id".query_as<ItemRowDb>()? { rows.push(r.clone()) }
+        i += 90
+    }
+    let items: Vec<sl.timeline.TimelineItem> = []
+    for r in rows {
+        let item = to_timeline_item(r, away, home)
+        events.push("{\"type\":\"upsert\"${seq_part(seq_of, "upsert:${r.id}")},\"item\":${std.json.encode(item)}}")
+        items.push(item)
+    }
+    for id in removed {
+        events.push("{\"type\":\"remove\"${seq_part(seq_of, "remove:$id")},\"id\":${std.json.encode(id)},\"gameId\":${std.json.encode(game.game_id)}}")
+    }
+    if events.len() > 0 { Hub.publish(events) }
+    items
+}
+
+/// `sendAlerts`: this Game's fresh items to their audiences, at most
+/// ALERTS_PER_WINDOW a Viewer a window (the log kept in storage); Finals
+/// always. Off without VAPID keys.
+priv fn send_alerts(a: Actor, items: Vec<sl.timeline.TimelineItem>, now_ms: i64) needs { ActorStore, PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let .Some(keys) = viewer_push_keys() else { return }
+    let log: Map<str, Vec<i64>> = a.get<Map<str, Vec<i64>>>(ALERT_LOG_KEY)? ?? Map.new()
+    let failures = PushFailures.new()
+    let (sent, pruned) = deliver_alerts(keys, items, mut log, mut failures, now_ms)?
+    a.put(ALERT_LOG_KEY, log)?
+    if sent > 0 || pruned > 0 { std.sys.Stdio.eprintln("Alerts sent { sent: $sent, pruned: $pruned }") }
+    failures.report("alerts", [("gameId", std.json.encode(items[0].game_id))], now_ms)
+}
+
+priv fn seq_part(seq_of: Map<str, i64>, key: str) -> str { match seq_of.lookup(key) { .Some(n) => ",\"seq\":$n", .None => "" } }
+
+/// `{...game.awayTeam, colors, rank, conference}`: the tracked team, its
+/// colors, and the snapshot's rank and conference (null without).
+priv fn event_team(league: sl.model.League, t: TrackedTeam, s: sl.model.SourceTeam) -> sl.timeline.TeamRef {
+    let rank: str = match s.rank { .Some(n) => match n.value { .Some(r) => "$r", .None => "null" }, .None => "null" }
+    let conference: str = match s.conference { .Some(n) => match n.value { .Some(c) => std.json.encode(c), .None => "null" }, .None => "null" }
+    sl.timeline.TeamRef { id: t.id.clone(), abbreviation: t.abbreviation.clone(), logo_url: t.logo_url.clone(), name: .Some(t.name.clone()), colors: sl.brand.team_colors(league, t.name), rank, conference }
+}

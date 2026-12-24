@@ -1,0 +1,1202 @@
+/// `/api/v1`: the public JSON API (docs/adr/0013, docs/api-v1.md), a port of
+/// `src/lib/api/v1.ts`: routes matched in production's order, the caller
+/// authenticated by API token, permissions and the per-token rate limit,
+/// then each handler, errors as `{ error: { code, message } }`.
+namespace slserver
+
+pub const API_V1_PREFIX: str = "/api/v1"
+pub const MCP_REQUESTS_PER_MINUTE: i64 = 60
+
+/// A request as the API reads it.
+@derive(Eq, Show)
+pub struct ApiRequest {
+    pub method: str,
+    /// Path and query, as sent (`/api/v1/games?sportsDay=…`).
+    pub target: str,
+    /// Lower-cased names.
+    pub headers: Vec<(str, str)>,
+    pub body: str,
+}
+
+pub fn ApiRequest.header(r: ApiRequest, name: str) -> Option<str> {
+    for (k, v) in r.headers { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+@derive(Eq, Show)
+pub struct ApiResponse {
+    pub status: u16,
+    pub headers: Vec<(str, str)>,
+    /// `None`: no body (204).
+    pub body: Option<str>,
+    /// A binary body (an image), sent instead of `body`.
+    pub raw: Option<Vec<u8>> = .None,
+}
+
+priv fn json_response(status: u16, move body: str, extra: Vec<(str, str)>) -> ApiResponse {
+    let h: Vec<(str, str)> = [("content-type", "application/json"), ("cache-control", "no-store")]
+    for (k, v) in extra { h.push((k.clone(), v.clone())) }
+    ApiResponse { status, headers: h, body: .Some(body) }
+}
+
+pub fn api_error(status: u16, code: str, message: str, extra: Vec<(str, str)>) -> ApiResponse {
+    json_response(status, "{\"error\":{\"code\":${std.json.encode(code)},\"message\":${std.json.encode(message)}}}", extra)
+}
+
+/// A handler's refusal, as production's `UserError` / zod error map them.
+@derive(Eq, Show)
+pub struct Refusal {
+    pub status: u16,
+    pub code: str,
+    pub message: str,
+}
+
+priv fn bad_request(move message: str) -> Refusal { Refusal { status: 400, code: "bad_request", message } }
+priv fn not_found(move message: str) -> Refusal { Refusal { status: 404, code: "not_found", message } }
+
+/// Production's routes, in order (v1.ts ROUTES, then EXTRA_ROUTES, then ENTITY_ROUTES).
+@derive(Eq, Show)
+pub struct Route {
+    pub method: str,
+    pub pattern: str,
+    pub scope: str,
+    pub id: str,
+    /// Extra headers on its answer (`/me`'s deprecation).
+    pub deprecated: bool = false,
+}
+
+priv fn get_r(move pattern: str, move id: str) -> Route { Route { method: "GET", pattern, scope: "read", id } }
+priv fn get_s(move pattern: str, move id: str, move scope: str) -> Route { Route { method: "GET", pattern, scope, id } }
+priv fn post_r(move pattern: str, move scope: str, move id: str) -> Route { Route { method: "POST", pattern, scope, id } }
+
+pub fn routes() -> Vec<Route> {
+    [
+        Route { method: "GET", pattern: "^\\/me$", scope: "read", id: "me", deprecated: true },
+        get_r("^\\/viewer$", "viewer"),
+        get_r("^\\/timeline$", "timeline"),
+        get_r("^\\/timeline\\/scopes$", "timeline-scopes"),
+        get_r("^\\/timeline\\/stakes$", "timeline-stakes"),
+        get_r("^\\/timeline\\/changes$", "timeline-changes"),
+        get_r("^\\/games$", "games"),
+        get_r("^\\/games\\/([^/]+)$", "game"),
+        get_r("^\\/reactions$", "reactions"),
+        get_r("^\\/predictions$", "predictions"),
+        get_r("^\\/predictions\\/record$", "prediction-record"),
+        get_r("^\\/fantasy$", "fantasy"),
+        get_r("^\\/fantasy\\/([^/]+)$", "fantasy-league"),
+        get_r("^\\/fantasy\\/([^/]+)\\/players$", "fantasy-players"),
+        post_r("^\\/follows$", "account", "follow"),
+        post_r("^\\/reactions$", "account", "react"),
+        post_r("^\\/read-marker$", "account", "read-marker"),
+        post_r("^\\/league-order$", "account", "league-order"),
+        post_r("^\\/price-display$", "account", "price-display"),
+        post_r("^\\/predictions\\/([^/]+)\\/cash-out\\/quote$", "trade", "cash-out-quote"),
+        post_r("^\\/predictions\\/([^/]+)\\/cash-out$", "trade", "cash-out"),
+        get_s("^\\/cash-outs\\/([^/]+)$", "cash-out-read", "trade"),
+        post_r("^\\/cash-outs\\/([^/]+)\\/cancel$", "trade", "cash-out-cancel"),
+        get_s("^\\/trades$", "trades", "trade"),
+        post_r("^\\/trades\\/([^/]+)\\/approve$", "trade", "trade-approve"),
+        post_r("^\\/trades\\/([^/]+)\\/reject$", "trade", "trade-reject"),
+        get_s("^\\/fantasy\\/([^/]+)\\/moves$", "moves", "roster"),
+        post_r("^\\/fantasy\\/([^/]+)\\/moves$", "roster", "move"),
+        get_r("^\\/sharp$", "sharp"),
+        get_r("^\\/sharp\\/history$", "sharp-history"),
+        get_r("^\\/predictions\\/record\\/summary$", "record-summary"),
+        get_r("^\\/predictions\\/(?!record$)([^/]+)$", "prediction"),
+        get_r("^\\/fantasy\\/([^/]+)\\/race$", "fantasy-race"),
+        get_r("^\\/fantasy\\/([^/]+)\\/day$", "fantasy-day"),
+        get_r("^\\/fantasy\\/([^/]+)\\/matchups\\/([^/]+)$", "fantasy-matchup"),
+        get_r("^\\/fantasy\\/([^/]+)\\/activity$", "fantasy-activity"),
+        get_r("^\\/fantasy\\/([^/]+)\\/what-if$", "fantasy-what-if"),
+        get_r("^\\/fantasy\\/([^/]+)\\/history$", "fantasy-history"),
+        get_r("^\\/who-has$", "who-has"),
+        post_r("^\\/who-has\\/([^/]+)\\/answer$", "account", "who-has-answer"),
+        get_r("^\\/plays\\/([^/]+)$", "play"),
+        get_r("^\\/players\\/([^/]+)$", "player"),
+        get_r("^\\/players\\/([^/]+)\\/plays$", "player-plays"),
+        get_r("^\\/players\\/([^/]+)\\/detail$", "player-detail"),
+        get_r("^\\/teams\\/([^/]+)$", "team"),
+        get_r("^\\/teams\\/([^/]+)\\/games\\/([^/]+)$", "team-game"),
+        get_r("^\\/follows\\/search$", "follows-search"),
+        get_r("^\\/follows\\/teams$", "follows-teams"),
+        get_r("^\\/alerts$", "alerts"),
+        post_r("^\\/alerts$", "account", "alerts-set"),
+    ]
+}
+
+/// A parsed URL: its path and query parameters (`URLSearchParams` decoding).
+@derive(Eq, Show)
+pub struct Url {
+    pub path: str,
+    pub query: Vec<(str, str)>,
+}
+
+priv fn hex_digit(b: u8) -> i64 {
+    if b >= '0' && b <= '9' { return (b - '0').to_i64() }
+    if b >= 'a' && b <= 'f' { return (b - 'a').to_i64() + 10 }
+    if b >= 'A' && b <= 'F' { return (b - 'A').to_i64() + 10 }
+    -1
+}
+
+/// Percent-decoding; `plus` turns `+` into a space (form encoding). A bad
+/// escape is kept as it is (`URLSearchParams`); `strict` refuses it.
+pub fn percent_decode(s: str, plus: bool, strict: bool) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == '%' {
+            if i + 2 < s.len() && hex_digit(s.byte(i + 1)) >= 0 && hex_digit(s.byte(i + 2)) >= 0 {
+                out.push_byte((hex_digit(s.byte(i + 1)) * 16 + hex_digit(s.byte(i + 2))).to_u8())
+                i += 3
+                continue
+            }
+            if strict { return .None }
+            out.push_byte(b)
+        } else if b == '+' && plus { out.push_byte(' ') } else { out.push_byte(b) }
+        i += 1
+    }
+    let text: str = out.to_str() catch { _ => return if strict { .None } else { .Some(s.clone()) } }
+    .Some(text)
+}
+
+pub fn parse_url(target: str) -> Url {
+    let q: u64 = target.find("?") catch { NotFound => target.len() }
+    let hash: u64 = target.find("#") catch { NotFound => target.len() }
+    let path_end: u64 = std.num.min(q, hash)
+    let path: str = target[0..path_end].clone()
+    let query: Vec<(str, str)> = []
+    if q < target.len() {
+        let qs: str = target[q + 1..std.num.max(q + 1, hash)].clone()
+        for pair in qs.split("&") {
+            if pair == "" { continue }
+            let eq: u64 = pair.find("=") catch { NotFound => pair.len() }
+            let kraw: str = pair[0..eq].clone()
+            let vraw: str = if eq < pair.len() { pair[eq + 1..].clone() } else { "" }
+            let k: str = percent_decode(kraw, true, false) ?? ""
+            let v: str = percent_decode(vraw, true, false) ?? ""
+            query.push((k, v))
+        }
+    }
+    Url { path, query }
+}
+
+pub fn Url.param(u: Url, name: str) -> Option<str> {
+    for (k, v) in u.query { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+pub fn Url.has(u: Url, name: str) -> bool { u.param(name) is .Some(_) }
+
+/// Who a token is for.
+@derive(Eq, Show)
+pub struct Caller {
+    pub token_id: str,
+    pub agent_name: str,
+    pub viewer_id: str,
+    pub scopes: Vec<str>,
+    pub kind: str,
+}
+
+@derive(sql.Row)
+priv struct TokenRow { id: str, viewer_id: str, name: str, scopes: str, kind: str, last_used_at: Option<str> }
+
+/// SHA-256 of a token, lower-case hex.
+pub fn hash_token(token: str) -> str {
+    let d = std.crypto.sha256(token)
+    let out = std.bytes.Bytes.new()
+    for b in d { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// `Bearer sl_…` from an Authorization header.
+pub fn bearer_token(header: str) -> Option<str> {
+    let .Some(t) = sl.re.first_group(header, "(?i)^Bearer\\s+(\\S+)$", 1) else { return .None }
+    if t.starts_with("sl_") { .Some(t) } else { .None }
+}
+
+pub fn verify_token(token: str, now_ms: i64) -> Option<Caller> needs { sql.Db } fails { sql.Error } {
+    let h: str = hash_token(token)
+    let .Some(row) = sql"SELECT id, viewer_id, name, scopes, kind, last_used_at FROM api_tokens WHERE token_hash = $h AND revoked_at IS NULL".query_opt<TokenRow>()? else { return .None }
+    let last: i64 = match row.last_used_at { .Some(t) => sl.time.parse_opt(t) ?? 0, .None => 0 }
+    if now_ms - last > 60_000 {
+        let at: str = sl.time.iso_ms(now_ms)
+        let _ = sql"UPDATE api_tokens SET last_used_at = $at WHERE id = ${row.id}".exec()?
+    }
+    .Some(Caller { token_id: row.id.clone(), agent_name: row.name.clone(), viewer_id: row.viewer_id.clone(), scopes: std.json.decode<Vec<str>>(row.scopes) ?? [], kind: row.kind.clone() })
+}
+
+/// The scopes a token works with on /api/v1: an Agent's only read here.
+pub fn api_scopes(c: Caller) -> Vec<str> { if c.kind == "device" { c.scopes.clone() } else { ["read"] } }
+
+priv fn scope_switch(scope: str) -> str {
+    if scope == "trade" { return "Switch on “Can cash out” for this Mac on the Agents page." }
+    if scope == "roster" { return "Switch on “Can make roster moves” for this Mac on the Agents page." }
+    "Sign the Mac app in again."
+}
+
+/// Per-token fixed windows of requests a minute (ViewerSync's `hitRate`).
+@derive(Eq, Show)
+pub struct RateWindows {
+    pub keys: Vec<str>,
+    pub starts: Vec<i64>,
+    pub counts: Vec<i64>,
+}
+
+pub fn RateWindows.new() -> RateWindows { RateWindows { keys: [], starts: [], counts: [] } }
+
+/// One request for `key`: 0 within the limit, else seconds until the window resets.
+pub fn RateWindows.hit(mut w: RateWindows, key: str, now: i64) -> i64 {
+    let at: u64 = match (w.keys.find_index { k => k == key }) {
+        .Some(i) => i,
+        .None => { w.keys.push(key.clone()); w.starts.push(now); w.counts.push(0); w.keys.len() - 1 },
+    }
+    if now - w.starts[at] >= 60_000 { w.starts[at] = now; w.counts[at] = 0 }
+    w.counts[at] = w.counts[at] + 1
+    if w.counts[at] > MCP_REQUESTS_PER_MINUTE {
+        let left: f64 = ((w.starts[at] + 60_000 - now).to_f64() / 1000.0).ceil()
+        std.num.max(1i64, left.to_i64())
+    } else { 0 }
+}
+
+/// What the server holds between requests.
+@derive(Eq, Show)
+pub struct ApiState {
+    pub rates: RateWindows,
+    pub admin_emails: str,
+    /// `openGame`'s recent syncs (key, when), kept for a minute.
+    pub recent_syncs: Vec<(str, i64)> = [],
+    /// Parity runs fix `Math.random` (the oracle's is pinned the same).
+    pub fixed_random: Option<f64> = .None,
+    /// `KALSHI_ENCRYPTION_KEY`: opens the Viewers' sealed Kalshi keys.
+    pub kalshi_secret: str = "",
+    /// `ESPN_ENCRYPTION_KEY`: opens the Viewers' sealed ESPN cookies (a different key from
+    /// Kalshi's in production; `fantasy/server.ts` seals with it).
+    pub espn_secret: str = "",
+    /// ESPN's pro schedules, kept a while (production keeps them per isolate).
+    pub pro_cache: slsources.ProScheduleCache = slsources.ProScheduleCache {},
+    /// Parity runs number new ids (the oracle's `crypto.randomUUID` likewise).
+    pub fixed_ids: bool = false,
+    pub next_id: i64 = 0,
+    /// This server's own origin (MCP refuses browser pages from others).
+    pub origin: str = "http://localhost",
+    /// /live sockets between their handshake and the hub: each
+    /// connection's filter (`TimelineFilter` JSON), by connection.
+    pub pending_live: Vec<(str, str)> = [],
+    /// Sign-in (Better Auth's configuration); empty: sign-in is off.
+    pub auth: AuthConfig = AuthConfig {},
+    /// `CANONICAL_HOST`: other hosts redirect here ("" none).
+    pub canonical_host: str = "",
+    /// The build's version for /health ("" none).
+    pub version: str = "",
+    /// Better Auth's rate-limit buckets (its memory store: one per isolate).
+    pub auth_rates: Vec<AuthRate> = [],
+    /// `reportClientError`'s count this isolate took from each Viewer this minute (H-ISOLATE-STATE).
+    pub client_errors: Vec<(str, i64)> = [],
+    /// Parity flows draw every random byte from one seeded stream
+    /// (xorshift64*, as the oracle's `crypto.getRandomValues`); 0: the system's.
+    pub rng: u64 = 0,
+    /// `SL_WEB_GATE`: the secret the web Worker sends (`x-sportsline-web`) over its service
+    /// binding. Server functions (`/api/v1/fn/*`) answer only requests carrying it.
+    pub web_gate: str = "",
+    /// `SL_LIVE_WRITES=1`: production. Without a gate secret it refuses every server function
+    /// (fail closed).
+    pub live_writes: bool = false,
+}
+
+/// `crypto.randomUUID()`: a v4 UUID, or the parity run's next numbered one.
+pub fn ApiState.uuid(mut s: ApiState) -> str needs { std.sys.Random } {
+    if s.fixed_ids {
+        s.next_id += 1
+        let n: str = "${s.next_id}"
+        let pad: str = ""
+        for _ in n.len()..11 { pad = "${pad}0" }
+        return "00000000-0000-4000-8000-1$pad$n"
+    }
+    let b: Vec<u8> = if s.rng != 0 { s.random_bytes(16) } else { std.sys.Random.bytes(16) ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+    b[6] = (b[6] & 0x0f) | 0x40
+    b[8] = (b[8] & 0x3f) | 0x80
+    let out = std.bytes.Bytes.new()
+    for x in b { out.push_hex(x.to_u64(), 2, .Lower) }
+    let h: str = out.to_str() ?? ""
+    "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+}
+
+/// `crypto.getRandomValues`: `n` random bytes (a parity flow's seeded stream).
+pub fn ApiState.random_bytes(mut s: ApiState, n: u64) -> Vec<u8> needs { std.sys.Random } {
+    if s.rng == 0 { return std.sys.Random.bytes(n) ?? [] }
+    let out: Vec<u8> = []
+    for _ in 0..n {
+        let (next, b) = xorshift_byte(s.rng)
+        s.rng = next
+        out.push(b)
+    }
+    out
+}
+
+/// One step of xorshift64* and the byte it gives (its product's top byte).
+@overflow(wrap)
+priv fn xorshift_byte(x0: u64) -> (u64, u8) {
+    let x: u64 = x0 ^ (x0 >> 12u64)
+    let y: u64 = x ^ (x << 25u64)
+    let z: u64 = y ^ (y >> 27u64)
+    (z, ((z * 0x2545f4914f6cdd1du64) >> 56u64).to_u8())
+}
+
+/// `Math.random()`: uniform in [0, 1), or the parity run's fixed value.
+pub fn ApiState.random(s: ApiState) -> f64 needs { std.sys.Random } {
+    if s.fixed_random is .Some(r) { return r }
+    let b: Vec<u8> = std.sys.Random.bytes(8) ?? [0, 0, 0, 0, 0, 0, 0, 0]
+    let x: u64 = 0
+    for i in 0..7u64 { x = (x << 8) | b[i].to_u64() }
+    (x >> 3).to_f64() / 9007199254740992.0
+}
+
+priv fn regex_match(pattern: str, path: str) -> Option<Vec<str>> {
+    let .Some(m) = sl.re.compile(pattern) else { return .None }
+    let found = sl.re.all_groups(m, path)
+    if found.len() == 0 { return .None }
+    let g = found[0]
+    let out: Vec<str> = []
+    for i in 1..g.len() { out.push(sl.re.group(g, path, i)) }
+    .Some(out)
+}
+
+/// Serves one request.
+pub fn serve_api_v1(req: ApiRequest, mut state: ApiState, now_ms: i64) -> ApiResponse needs { Objects, PushTransport, slsources.FantasyWrites, std.sys.Fs, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let url = parse_url(req.target)
+    let path: str = if url.path.len() > API_V1_PREFIX.len() { url.path[API_V1_PREFIX.len()..].clone() } else { "/" }
+    let matches: Vec<(Route, Vec<str>)> = []
+    for r in routes() { if regex_match(r.pattern, path) is .Some(groups) { matches.push((r.clone(), groups)) } }
+    if matches.len() == 0 { return api_error(404, "not_found", "No such endpoint", []) }
+    let chosen: Option<u64> = matches.find_index { m => m.0.method == req.method }
+    let .Some(ci) = chosen else {
+        let methods: Vec<str> = []
+        for (r, _) in matches { if !methods.contains(r.method) { methods.push(r.method.clone()) } }
+        let allow: str = std.text.join(methods, ", ")
+        return api_error(405, "method_not_allowed", "Only $allow is served", [("allow", allow)])
+    }
+    let (route, raw_params) = matches[ci].clone()
+    // Authentication: a Bearer token, else the web app's session.
+    let caller: Option<Caller> = match req.header("authorization") {
+        .Some(h) if sl.model.js_trim(h) != "" => {
+            let token: Option<str> = bearer_token(sl.model.js_trim(h))
+            let c: Option<Caller> = match token { .Some(t) => verify_token(t, now_ms) catch { _ => Option.None }, .None => .None }
+            if c is .None { return api_error(401, "unauthorized", "Unknown or revoked API token", [("www-authenticate", "Bearer realm=\"sportsline\"")]) }
+            c
+        },
+        _ => {
+            let .Some(u) = session_user(state.auth, req.header("cookie"), now_ms) else { return api_error(401, "unauthorized", "Sign in required", [("www-authenticate", "Bearer realm=\"sportsline\"")]) }
+            // A session reads, as the web app's server functions do; it isn't rate-limited.
+            if route.method != "GET" { return api_error(403, "forbidden", "Actions over /api/v1 take a Mac app’s device token.", []) }
+            let params: Vec<str> = []
+            for p in raw_params {
+                let .Some(d) = percent_decode(p, false, true) else { return api_error(400, "bad_request", "Malformed path", []) }
+                params.push(d)
+            }
+            let ctx = Ctx { viewer: ViewerProfile { id: u.id.clone(), name: u.name.clone(), image: u.image.clone(), email: u.email.clone() }, now_ms, admin_emails: state.admin_emails.clone() }
+            return answer_get(route, ctx, url, params, now_ms, mut state)
+        },
+    }
+    let .Some(c) = caller else { return api_error(401, "unauthorized", "Sign in required", [("www-authenticate", "Bearer realm=\"sportsline\"")]) }
+    let viewer_row: Option<ViewerRow> = sql"SELECT id, name, image, email FROM user WHERE id = ${c.viewer_id}".query_opt<ViewerRow>() catch { _ => Option.None }
+    let .Some(vr) = viewer_row else { return api_error(401, "unauthorized", "Unknown or revoked API token", [("www-authenticate", "Bearer realm=\"sportsline\"")]) }
+    // Permission: reads need a credential; a POST a device token with the scope.
+    if !api_scopes(c).contains(route.scope) {
+        if c.kind != "device" { return api_error(403, "forbidden", "An Agent’s token reads /api/v1; actions are for a Mac app’s device token.", []) }
+        return json_response(403, "{\"error\":{\"code\":\"missing_scope\",\"message\":${std.json.encode("This needs the `${route.scope}` scope. ${scope_switch(route.scope)}")},\"scope\":${std.json.encode(route.scope)}}}", [])
+    }
+    let wait: i64 = rate_wait(mut state, "api", c.viewer_id, c.token_id, now_ms)
+    if wait > 0 {
+        return api_error(429, "rate_limited", "Too many requests: at most $MCP_REQUESTS_PER_MINUTE a minute per token. Try again in $wait seconds.", [("retry-after", "$wait")])
+    }
+    let params: Vec<str> = []
+    for p in raw_params {
+        let .Some(d) = percent_decode(p, false, true) else { return api_error(400, "bad_request", "Malformed path", []) }
+        params.push(d)
+    }
+    let ctx = Ctx { viewer: ViewerProfile.of(vr), now_ms, admin_emails: state.admin_emails.clone() }
+    if route.method == "GET" { return answer_get(route, ctx, url, params, now_ms, mut state) }
+    serve_post(route, req, ctx, url, params, c, now_ms, mut state)
+}
+
+/// A GET's answer, for a token or a session alike.
+priv fn answer_get(route: Route, ctx: Ctx, url: Url, params: Vec<str>, now_ms: i64, mut state: ApiState) -> ApiResponse needs { Objects, PushTransport, slsources.FantasyWrites, std.sys.Fs, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let extra: Vec<(str, str)> = if route.deprecated { [("deprecation", "@1796515200"), ("sunset", "Mon, 01 Feb 2027 00:00:00 GMT"), ("link", "</api/v1/viewer>; rel=\"successor-version\"")] } else { [] }
+    match handle_get(route.id, ctx, url, params, mut state) {
+        Answer.Json(body) => json_response(200, body, extra),
+        Answer.Empty => ApiResponse { status: 204, headers: [("cache-control", "no-store")], body: .None },
+        Answer.Refused(r) => api_error(r.status, r.code, r.message, []),
+        Answer.Failed(why) => { report_error("api", why, [("path", std.json.encode(url.path)), ("viewerId", std.json.encode(ctx.viewer.id))], now_ms); api_error(500, "internal", "Something went wrong. Try again.", []) },
+        Answer.Retry(why) => api_error(400, "bad_request", why, []),
+    }
+}
+
+/// A handler's outcome.
+@derive(Eq, Show)
+pub enum Answer {
+    Json(str),
+    Empty,
+    Refused(Refusal),
+    Failed(str),
+    /// `TryAgain`: refused (400), and the key handed back for a retry.
+    Retry(str),
+}
+
+priv fn db_failed(e: sql.Error) -> Answer { Answer.Failed("D1_ERROR: ${std.text.show(e)}") }
+
+/// `true`/`1` and `false`/`0`; anything else stays text for the schema to refuse.
+priv fn flag_of(v: Option<str>) -> Result<Option<bool>, Refusal> {
+    match v {
+        .None => Result.Ok(Option.None),
+        .Some(s) => if s == "true" || s == "1" { Result.Ok(.Some(true)) } else if s == "false" || s == "0" { Result.Ok(.Some(false)) } else { Result.Err(bad_request("includeRoutine: Invalid input: expected boolean, received string")) },
+    }
+}
+
+/// `z.coerce.number().int().min(…).max(…)` on a query parameter.
+priv fn coerce_issue(name: str, v: Option<str>, min: Option<f64>, max: Option<f64>) -> Option<str> {
+    let n: f64 = match v { .Some(s) => sl.model.js_to_number(s), .None => 0.0 / 0.0 }
+    if n != n { return .Some("$name: Invalid input: expected number, received NaN") }
+    if !n.is_finite() { return .Some("$name: Invalid input: expected number, received ${if n > 0.0 { "Infinity" } else { "-Infinity" }}") }
+    if n.floor() != n { return .Some("$name: Invalid input: expected int, received number") }
+    if min is .Some(m) && n < m { return .Some("$name: Too small: expected number to be >=${sl.model.js_string(m)}") }
+    if max is .Some(m) && n > m { return .Some("$name: Too big: expected number to be <=${sl.model.js_string(m)}") }
+    .None
+}
+
+/// `z.string().min(1).max(200)` on a path segment (never empty: `[^/]+`).
+priv fn id_too_long(name: str, v: str) -> Option<Refusal> {
+    if sl.model.utf16_len(v) > 200 { .Some(bad_request("$name: Too big: expected string to have <=200 characters")) } else { .None }
+}
+
+@derive(sql.Row)
+priv struct LeagueOnly { league: str }
+
+/// Opens one of a Team's Games, syncing its day from the Source if it isn't
+/// stored (`openGame`, its recent syncs remembered for a minute).
+priv fn open_team_game(ctx: Ctx, team_id: str, source_game_id: str, day: Option<str>, mut state: ApiState) -> Answer needs { Objects, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } {
+    let team = sql"SELECT league FROM teams WHERE id = $team_id".query_opt<LeagueOnly>() catch { e => return db_failed(e) }
+    let .Some(t) = team else { return Answer.Refused(not_found("No such Team")) }
+    if !sl.re.matches(source_game_id, "^\\d{1,20}$$") { return Answer.Refused(bad_request("sourceGameId: Invalid string: must match pattern /^\\d{1,20}$$/")) }
+    let .Some(sd) = day else { return Answer.Refused(bad_request("sportsDay: Invalid input: expected string, received undefined")) }
+    if !is_sports_day(sd) { return Answer.Refused(bad_request("sportsDay: $SPORTS_DAY_MSG")) }
+    let league = sl.model.League.parse(t.league) ?? .Nhl
+    let source: str = slsources.source_name(league)
+    let known = lookup_ids("game", source, [source_game_id.clone()]) catch { e => return db_failed(e) }
+    if known.lookup(source_game_id) is .Some(g) { return Answer.Json("{\"gameId\":${std.json.encode(g)}}") }
+    let today: str = sl.sportsday.sports_day_of(ctx.now_ms)
+    if sd < sl.sportsday.shift(today, -30) || sd > sl.sportsday.shift(today, 3) { return Answer.Refused(not_found("No such Game to open")) }
+    let key: str = if league.is_college() { "${league.code()}:$sd:$source_game_id" } else { "${league.code()}:$sd" }
+    let recent: bool = state.recent_syncs.any { r => r.0 == key && ctx.now_ms - r.1 < 60_000 }
+    if !recent {
+        let kept: Vec<(str, i64)> = []
+        for r in state.recent_syncs { if ctx.now_ms - r.1 < 60_000 { kept.push(r.clone()) } }
+        kept.push((key, ctx.now_ms))
+        state.recent_syncs = kept
+        let keep: Option<Keep> = if league.is_college() { .Some(Keep.Ids { ids: [source_game_id.clone()] }) } else { .None }
+        sync_league(league, sd, ctx.now_ms, keep, league.is_college()) catch { SyncError { message } => return Answer.Failed(message) }
+    }
+    let again = lookup_ids("game", source, [source_game_id.clone()]) catch { e => return db_failed(e) }
+    match again.lookup(source_game_id) { .Some(g) => Answer.Json("{\"gameId\":${std.json.encode(g)}}"), .None => Answer.Refused(not_found("No such Game to open")) }
+}
+
+
+/// `leagueIdInput.parse(id)`: a league id over 300 characters.
+priv fn league_id_issue(id: str) -> Option<Refusal> {
+    if sl.model.utf16_len(id) > 300 { .Some(bad_request("Too big: expected string to have <=300 characters")) } else { .None }
+}
+
+/// `num(param)` then `z.number().int()` with bounds: blank is absent.
+priv fn num_param(name: str, raw: Option<str>, required: bool, min: Option<f64>, max: Option<f64>) -> (Option<str>, Option<f64>) {
+    let v: Option<str> = match raw { .Some(s) if sl.model.js_trim(s) != "" => .Some(s.clone()), _ => .None }
+    let .Some(s) = v else {
+        return (if required { .Some("$name: Invalid input: expected number, received undefined") } else { .None }, .None)
+    }
+    let n: f64 = sl.model.js_to_number(s)
+    if n != n { return (.Some("$name: Invalid input: expected number, received NaN"), .None) }
+    if !n.is_finite() { return (.Some("$name: Invalid input: expected number, received ${if n > 0.0 { "Infinity" } else { "-Infinity" }}"), .None) }
+    if n.floor() != n { return (.Some("$name: Invalid input: expected int, received number"), .None) }
+    if min is .Some(m) && n < m { return (.Some("$name: Too small: expected number to be >=${sl.model.js_string(m)}"), .None) }
+    if max is .Some(m) && n > m { return (.Some("$name: Too big: expected number to be <=${sl.model.js_string(m)}"), .None) }
+    (.None, .Some(n))
+}
+
+/// A provider's read failed (`fromProvider`): reported, refused with why.
+priv fn provider_failed(ctx: Ctx, provider: str, e: FantasyStepError, step: str, failed: str, extra: Vec<(str, str)>) -> Answer needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    let context: Vec<(str, str)> = [("viewerId", std.json.encode(ctx.viewer.id)), ("step", std.json.encode(step))]
+    for x in extra { context.push(x.clone()) }
+    report_error(provider, e.message, context, ctx.now_ms)
+    Answer.Refused(bad_request(failed.clone()))
+}
+
+priv fn is_sports_day(s: str) -> bool { sl.re.matches(s, "^\\d{4}-\\d{2}-\\d{2}$") }
+
+priv const SPORTS_DAY_MSG: str = "Invalid string: must match pattern /^\\d{4}-\\d{2}-\\d{2}$/"
+
+priv fn handle_get(id: str, ctx: Ctx, url: Url, params: Vec<str>, mut state: ApiState) -> Answer needs { Objects, PushTransport, slsources.KalshiWrites, std.sys.Clock, std.sys.Fs, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } {
+    if id == "me" {
+        let s = read_viewer_state(ctx) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(s))
+    }
+    if id == "viewer" {
+        let s = read_viewer_state(ctx) catch { e => return db_failed(e) }
+        let tabs = read_scope_tabs(ctx) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(viewer_view(s, tabs)))
+    }
+    if id == "timeline-scopes" {
+        let tabs = read_scope_tabs(ctx) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(tabs))
+    }
+    if id == "timeline" {
+        if url.has("follows") { return Answer.Refused(bad_request("follows= is no longer taken: send scope= (docs/api-v1.md, \"Scopes\")")) }
+        let day = url.param("sportsDay")
+        if day is .Some(d) && !is_sports_day(d) { return Answer.Refused(bad_request("sportsDay: $SPORTS_DAY_MSG")) }
+        let .Some(scope) = url.param("scope") else { return Answer.Refused(bad_request("scope: Invalid input: expected string, received undefined")) }
+        if sl.model.utf16_len(scope) > 220 { return Answer.Refused(bad_request("scope: Too big: expected string to have <=220 characters")) }
+        if sl.model.parse_timeline_scope(scope) is .None { return Answer.Refused(bad_request("scope: Unknown scope")) }
+        let routine: bool = match flag_of(url.param("includeRoutine")) { .Ok(b) => b ?? false, .Err(r) => return Answer.Refused(r) }
+        let page = read_timeline(ctx, day, scope, routine, url.param("before"), true) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(page))
+    }
+    if id == "timeline-changes" {
+        if url.has("follows") { return Answer.Refused(bad_request("follows= is no longer taken: send scope= (docs/api-v1.md, \"Scopes\")")) }
+        let since: f64 = sl.model.js_to_number(url.param("since") ?? "\u{0}undefined")
+        if coerce_issue("since", url.param("since"), .Some(0.0), .None) is .Some(m) { return Answer.Refused(bad_request(m)) }
+        let scope: Option<str> = url.param("scope")
+        if scope is .Some(sc) {
+            if sl.model.utf16_len(sc) > 220 { return Answer.Refused(bad_request("scope: Too big: expected string to have <=220 characters")) }
+            if sl.model.parse_timeline_scope(sc) is .None { return Answer.Refused(bad_request("scope: Unknown scope")) }
+        }
+        let routine: Option<bool> = match flag_of(url.param("includeRoutine")) { .Ok(b) => b, .Err(r) => return Answer.Refused(r) }
+        let day = url.param("sportsDay")
+        if day is .Some(d) && !is_sports_day(d) { return Answer.Refused(bad_request("sportsDay: $SPORTS_DAY_MSG")) }
+        if url.param("limit") is .Some(_) { if coerce_issue("limit", url.param("limit"), .Some(1.0), .Some(1000.0)) is .Some(m) { return Answer.Refused(bad_request(m)) } }
+        let limit: i64 = match url.param("limit") { .Some(l) => sl.model.js_to_number(l).to_i64(), .None => 500 }
+        let body = read_timeline_changes(ctx, since.to_i64(), scope, routine, day, limit) catch { e => return db_failed(e) }
+        return Answer.Json(body)
+    }
+    if id == "timeline-stakes" {
+        let .Some(raw) = url.param("items") else { return Answer.Refused(bad_request("items: Invalid input: expected string, received undefined")) }
+        if sl.model.utf16_len(raw) > 4000 { return Answer.Refused(bad_request("items: Too big: expected string to have <=4000 characters")) }
+        let ids: Vec<str> = []
+        for x in raw.split(",") { if x != "" && !ids.contains(x) { ids.push(x.clone()) } }
+        for i in 0..ids.len() { if sl.model.utf16_len(ids[i]) > 120 { return Answer.Refused(bad_request("items.$i: Too big: expected string to have <=120 characters")) } }
+        if ids.len() < 1 { return Answer.Refused(bad_request("items: Too small: expected array to have >=1 items")) }
+        if ids.len() > 100 { return Answer.Refused(bad_request("items: Too big: expected array to have <=100 items")) }
+        let body = read_timeline_stakes(ctx, ids) catch { e => return db_failed(e) }
+        return Answer.Json(body)
+    }
+    if id == "reactions" {
+        let before = url.param("before")
+        if before is .Some(b) && sl.model.utf16_len(b) > 40 { return Answer.Refused(bad_request("before: Too big: expected string to have <=40 characters")) }
+        let body = read_my_reactions(ctx, before) catch { e => return db_failed(e) }
+        return Answer.Json(body)
+    }
+    if id == "record-summary" {
+        return match summary_input(url.param("range"), url.param("from"), url.param("to"), url.param("tz")) {
+            SummaryInput.Refused { message } => Answer.Refused(bad_request(message)),
+            SummaryInput.Failed { message } => Answer.Failed(message),
+            SummaryInput.Ok { range, from, to, tz } => {
+                let r = read_record_summary(ctx.viewer.id, range, from, to, tz, ctx.now_ms) catch { e => return db_failed(e) }
+                match r { .Ok(body) => Answer.Json(body), .Err(m) => Answer.Refused(bad_request(m)) }
+            },
+        }
+    }
+    if id == "prediction" {
+        if sl.model.utf16_len(params[0]) > 400 { return Answer.Refused(bad_request("id: Too big: expected string to have <=400 characters")) }
+        let window: str = url.param("window") ?? "life"
+        if window != "life" && window != "day" { return Answer.Refused(bad_request("window: Invalid option: expected one of \"life\"|\"day\"")) }
+        let d = read_prediction_detail(ctx.viewer.id, params[0], window, ctx.now_ms) catch { e => return db_failed(e) }
+        return match d { .Some(x) => Answer.Json(x), .None => Answer.Refused(not_found("No such Prediction")) }
+    }
+    if id == "fantasy-league" {
+        let page = read_fantasy_league(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        return match page { .Some(x) => Answer.Json(x), .None => Answer.Refused(not_found("No such Fantasy league")) }
+    }
+    if id == "fantasy-players" {
+        let issues: Vec<str> = []
+        let q: str = url.param("q") ?? ""
+        if sl.model.utf16_len(q) > 60 { issues.push("q: Too big: expected string to have <=60 characters") }
+        let position = url.param("position")
+        if position is .Some(x) && sl.model.utf16_len(x) > 20 { issues.push("position: Too big: expected string to have <=20 characters") }
+        let span: str = url.param("span") ?? "season"
+        if span != "season" && span != "recent" { issues.push("span: Invalid option: expected one of \"season\"|\"recent\"") }
+        let sort = url.param("sort")
+        if sort is .Some(x) && sl.model.utf16_len(x) > 20 { issues.push("sort: Too big: expected string to have <=20 characters") }
+        let flipped: bool = match url.param("flipped") { .None => false, .Some(f) => if f == "true" || f == "1" { true } else if f == "false" || f == "0" { false } else { issues.push("flipped: Invalid input"); false } }
+        if url.param("offset") is .Some(_) { if coerce_issue("offset", url.param("offset"), .Some(0.0), .Some(1000.0)) is .Some(m) { issues.push(m) } }
+        if url.param("limit") is .Some(_) { if coerce_issue("limit", url.param("limit"), .Some(1.0), .Some(300.0)) is .Some(m) { issues.push(m) } }
+        if issues.len() > 0 { return Answer.Refused(bad_request(issues[0].clone())) }
+        let input = sl.fantasy.AvailableViewInput {
+            q, position, span, sort, flipped,
+            offset: match url.param("offset") { .Some(o) => sl.model.js_to_number(o).to_i64(), .None => 0 },
+            limit: match url.param("limit") { .Some(l) => sl.model.js_to_number(l).to_i64(), .None => 50 },
+        }
+        let row = viewer_league_row(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        let .Some(r) = row else { return Answer.Refused(not_found("No such Fantasy league")) }
+        let read: Result<Option<sl.fantasy.AvailablePlayers>, FantasyStepError> = if r.provider == "sleeper" { try read_sleeper_available_players(r) } else { try read_espn_available_players(r, state.espn_secret) }
+        return match read {
+            .Ok(.Some(a)) => {
+                let x = a.clone()
+                attach_next_games(r.sport_of(), r.season, mut x, ctx.now_ms, mut state.pro_cache)
+                Answer.Json(std.json.encode(sl.fantasy.available_view(r.sport_of(), r.provider, x, input)))
+            },
+            .Ok(.None) => Answer.Refused(not_found("No such Fantasy league")),
+            .Err(e) => provider_failed(ctx, r.provider, e, "available-players", "Couldn’t read the league’s available players from ${provider_name(r.provider)}.", []),
+        }
+    }
+    if id == "fantasy-what-if" || id == "fantasy-history" {
+        if league_id_issue(params[0]) is .Some(r) { return Answer.Refused(r) }
+        let row = viewer_league_row(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        let .Some(r) = row else { return Answer.Refused(not_found("No such Fantasy league")) }
+        let what_if: bool = id == "fantasy-what-if"
+        let read: Result<Option<str>, FantasyStepError> = if what_if { try read_what_if(r, ctx.now_ms, state.espn_secret) } else { try read_history(r, ctx.now_ms, state.espn_secret) }
+        return match read {
+            .Ok(.Some(x)) => Answer.Json(x),
+            .Ok(.None) => Answer.Refused(not_found("No such Fantasy league")),
+            .Err(e) => if what_if {
+                provider_failed(ctx, r.provider, e, "what-if", "Couldn’t read past weeks from ${provider_name(r.provider)}.", [])
+            } else {
+                provider_failed(ctx, r.provider, e, "league-history", "Couldn’t read the league’s history from ${provider_name(r.provider)}.", [])
+            },
+        }
+    }
+    if id == "cash-out-read" {
+        let r: Result<str, CashFail> = try {
+            if !z_is_uuid(params[0]) { fail CashFail.Other { message: z_error_message([z_issue_uuid([])]), status: -2 } }
+            read_cash_out(ctx.viewer.id, params[0], ctx.now_ms, state.kalshi_secret)?
+        }
+        return guarded(r, "read", ctx)
+    }
+    if id == "moves" {
+        let row = viewer_league_row(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        let options: Result<Option<str>, FantasyStepError> = match row { .Some(r) => try move_options(r, state.espn_secret), .None => .Ok(.None) }
+        return match options {
+            .Ok(.Some(x)) => Answer.Json(x),
+            .Ok(.None) => Answer.Refused(not_found("No such ESPN league")),
+            .Err(e) => Answer.Failed(e.message.clone()),
+        }
+    }
+    if id == "trades" {
+        let body = read_trading(ctx.viewer.id, ctx.now_ms) catch { e => return db_failed(e) }
+        return Answer.Json(body)
+    }
+    if id == "who-has" {
+        let body = read_who_has(ctx.viewer.id, ctx.now_ms, state.random()) catch { e => return db_failed(e) }
+        return Answer.Json(body)
+    }
+    if id == "fantasy-race" {
+        if league_id_issue(params[0]) is .Some(r) { return Answer.Refused(r) }
+        let race = read_matchup_race(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        return match race { .Some(x) => Answer.Json(x), .None => Answer.Refused(not_found("No such Fantasy league")) }
+    }
+    if id == "fantasy-day" {
+        if league_id_issue(params[0]) is .Some(r) { return Answer.Refused(r) }
+        let (period_issue, period) = num_param("scoringPeriod", url.param("scoringPeriod"), true, .Some(0.0), .Some(400.0))
+        if period_issue is .Some(m) { return Answer.Refused(bad_request(m)) }
+        let (team_issue, _) = num_param("teamId", url.param("teamId"), false, .None, .None)
+        if team_issue is .Some(m) { return Answer.Refused(bad_request(m)) }
+        let row = viewer_league_row(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        let .Some(r) = row else { return Answer.Refused(not_found("No such Fantasy league")) }
+        let team_id: Option<i64> = match num_param("teamId", url.param("teamId"), false, .None, .None).1 { .Some(t) => .Some(t.to_i64()), .None => .None }
+        let read: Result<Option<sl.fantasy.MatchupDay>, FantasyStepError> = try read_espn_day(r, (period ?? 0.0).to_i64(), team_id, state.espn_secret)
+        return match read {
+            .Ok(.Some(d)) => Answer.Json(std.json.encode(d)),
+            .Ok(.None) => Answer.Json("null"),
+            .Err(e) => provider_failed(ctx, r.provider, e, "day", "Couldn’t read that day from ESPN.", [("scoringPeriod", sl.model.js_string(period ?? 0.0))]),
+        }
+    }
+    if id == "fantasy-matchup" {
+        if league_id_issue(params[0]) is .Some(r) { return Answer.Refused(r) }
+        let (team_issue, team) = num_param("teamId", .Some(params[1].clone()), true, .None, .None)
+        if team_issue is .Some(m) { return Answer.Refused(bad_request(m)) }
+        let row = viewer_league_row(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        let .Some(r) = row else { return Answer.Refused(not_found("No such Fantasy league")) }
+        let tid: i64 = (team ?? 0.0).to_i64()
+        let read: Result<Option<sl.fantasy.MatchupView>, FantasyStepError> = if r.provider == "sleeper" { try read_sleeper_other_matchup(r, tid, ctx.now_ms) } else { try read_espn_other_matchup(r, tid, ctx.now_ms, state.espn_secret) }
+        return match read {
+            .Ok(.Some(v)) => Answer.Json(std.json.encode(v)),
+            .Ok(.None) => Answer.Refused(not_found("No such Matchup this week")),
+            .Err(e) => provider_failed(ctx, r.provider, e, "league-matchup", "Couldn’t read that matchup from ${provider_name(r.provider)}.", []),
+        }
+    }
+    if id == "fantasy-activity" {
+        if league_id_issue(params[0]) is .Some(r) { return Answer.Refused(r) }
+        let row = viewer_league_row(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        let .Some(r) = row else { return Answer.Refused(not_found("No such Fantasy league")) }
+        let read: Result<Option<sl.fantasy.LeagueActivity>, FantasyStepError> = if r.provider == "sleeper" { try read_sleeper_league_activity(r) } else { try read_espn_league_activity(r, ctx.now_ms, state.espn_secret) }
+        return match read {
+            .Ok(.Some(a)) => Answer.Json(std.json.encode(a)),
+            .Ok(.None) => Answer.Refused(not_found("No such Fantasy league")),
+            .Err(e) => provider_failed(ctx, r.provider, e, "league-activity", "Couldn’t read the league’s activity from ${provider_name(r.provider)}.", []),
+        }
+    }
+    if id == "sharp" {
+        let body = read_sharp_slate(sl.sportsday.sports_day_of(ctx.now_ms)) catch { e => return db_failed(e) }
+        return Answer.Json(body)
+    }
+    if id == "sharp-history" {
+        let body = read_sharp_history() catch { e => return db_failed(e) }
+        return Answer.Json(body)
+    }
+    if id == "follows-search" {
+        let .Some(raw) = url.param("q") else { return Answer.Refused(bad_request("q: Invalid input: expected string, received undefined")) }
+        let q: str = sl.model.js_trim(raw)
+        if sl.model.utf16_len(q) < 2 { return Answer.Refused(bad_request("q: Too small: expected string to have >=2 characters")) }
+        if sl.model.utf16_len(q) > 60 { return Answer.Refused(bad_request("q: Too big: expected string to have <=60 characters")) }
+        let found = read_followables(q) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(found))
+    }
+    if id == "follows-teams" {
+        let leagues: Vec<str> = []
+        for x in (url.param("leagues") ?? "").split(",") { let l = sl.model.js_trim(x); if l != "" { leagues.push(l) } }
+        let codes: Vec<str> = ["mlb", "nba", "nfl", "cfb", "cbb", "nhl"]
+        for i in 0..leagues.len() {
+            if !codes.contains(leagues[i]) { return Answer.Refused(bad_request("leagues.$i: Invalid option: expected one of \"mlb\"|\"nba\"|\"nfl\"|\"cfb\"|\"cbb\"|\"nhl\"")) }
+        }
+        if leagues.len() < 1 { return Answer.Refused(bad_request("leagues: Too small: expected array to have >=1 items")) }
+        if leagues.len() > 6 { return Answer.Refused(bad_request("leagues: Too big: expected array to have <=6 items")) }
+        let found = read_league_followables(leagues) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(found))
+    }
+    if id == "alerts" {
+        let levels = read_alert_levels(ctx.viewer.id) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(levels))
+    }
+    if id == "play" {
+        if id_too_long("playId", params[0]) is .Some(r) { return Answer.Refused(r) }
+        let d = read_play_detail(params[0]) catch { e => return db_failed(e) }
+        return match d { .Some(x) => Answer.Json(std.json.encode(x)), .None => Answer.Refused(not_found("No such Play")) }
+    }
+    if id == "player" {
+        if id_too_long("playerId", params[0]) is .Some(r) { return Answer.Refused(r) }
+        let d = read_player_screen(ctx, params[0]) catch { e => return db_failed(e) }
+        return match d { .Some(x) => Answer.Json(x), .None => Answer.Refused(not_found("No such Player")) }
+    }
+    if id == "player-plays" {
+        if id_too_long("playerId", params[0]) is .Some(r) { return Answer.Refused(r) }
+        let before = url.param("before")
+        if before is .Some(b) && sl.model.utf16_len(b) > 40 { return Answer.Refused(bad_request("before: Too big: expected string to have <=40 characters")) }
+        let d = read_player_page(params[0], before) catch { e => return db_failed(e) }
+        return match d { .Some(x) => Answer.Json(std.json.encode(x)), .None => Answer.Refused(not_found("No such Player")) }
+    }
+    if id == "player-detail" {
+        if id_too_long("playerId", params[0]) is .Some(r) { return Answer.Refused(r) }
+        let d = read_player_detail(params[0], ctx.now_ms) catch { e => return db_failed(e) }
+        return match d { .Some(x) => Answer.Json(x), .None => Answer.Refused(not_found("No such Player")) }
+    }
+    if id == "team" {
+        if id_too_long("teamId", params[0]) is .Some(r) { return Answer.Refused(r) }
+        let d = read_team_screen(ctx, params[0]) catch { e => return db_failed(e) }
+        return match d { .Some(x) => Answer.Json(x), .None => Answer.Refused(not_found("No such Team")) }
+    }
+    if id == "team-game" {
+        if id_too_long("teamId", params[0]) is .Some(r) { return Answer.Refused(r) }
+        return open_team_game(ctx, params[0], params[1], url.param("sportsDay"), mut state)
+    }
+    if id == "games" {
+        let day = url.param("sportsDay")
+        if day is .Some(d) && !is_sports_day(d) { return Answer.Refused(bad_request("sportsDay: $SPORTS_DAY_MSG")) }
+        let games = read_games(ctx, day) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(games))
+    }
+    if id == "game" {
+        let gid: str = params[0].clone()
+        if sl.model.utf16_len(gid) > 200 { return Answer.Refused(bad_request("gameId: Too big: expected string to have <=200 characters")) }
+        let d = read_game_detail(ctx, gid) catch { e => return db_failed(e) }
+        return match d { .Some(x) => Answer.Json(std.json.encode(x)), .None => Answer.Refused(not_found("No such Game")) }
+    }
+    if id == "predictions" {
+        let conn = read_kalshi_connection(ctx.viewer.id) catch { e => return db_failed(e) }
+        let preds: Vec<PredictionView> = if conn is .Some(_) { read_predictions(ctx.viewer.id, false, ctx.now_ms) catch { e => return db_failed(e) } } else { [] }
+        return Answer.Json("{\"linked\":${conn is .Some(_)},\"connection\":${std.json.encode(conn)},\"predictions\":${std.json.encode(preds)}}")
+    }
+    if id == "prediction-record" {
+        let conn = read_kalshi_connection(ctx.viewer.id) catch { e => return db_failed(e) }
+        let rec: Vec<RecordEntry> = if conn is .Some(_) { read_prediction_record(ctx.viewer.id) catch { e => return db_failed(e) } } else { [] }
+        return Answer.Json("{\"linked\":${conn is .Some(_)},\"record\":${std.json.encode(rec)}}")
+    }
+    if id == "fantasy" {
+        let espn = read_espn_connection(ctx.viewer.id) catch { e => return db_failed(e) }
+        let sleeper = read_sleeper_connection(ctx.viewer.id) catch { e => return db_failed(e) }
+        let leagues = read_fantasy_leagues(ctx.viewer.id) catch { e => return db_failed(e) }
+        return Answer.Json("{\"linked\":${espn is .Some(_) || sleeper is .Some(_)},\"espn\":${std.json.encode(espn)},\"sleeper\":${std.json.encode(sleeper)},\"leagues\":${std.json.encode(leagues)}}")
+    }
+    Answer.Failed("not ported yet: $id")
+}
+
+/// `Prefer: return=representation` among the header's preferences.
+priv fn prefers_representation(h: Option<str>) -> bool {
+    let .Some(text) = h else { return false }
+    for p in text.split(",") {
+        let first: str = sl.model.js_trim(p.split(";")[0])
+        let norm: str = sl.re.replace(std.text.lower(first), "\\s*=\\s*", "=", false)
+        if norm == "return=representation" { return true }
+    }
+    false
+}
+
+@derive(sql.Row)
+priv struct IdemRow { key: str, request: str, body_hash: str, status: str, response_status: Option<i64>, response_body: Option<str>, created_at: str }
+
+@derive(sql.Row)
+priv struct KeyOnly { key: str }
+
+/// A claim on an Idempotency-Key.
+priv enum Claim {
+    Run { takeover: bool },
+    Replay { status: i64, body: str },
+    Busy,
+    Mismatch,
+}
+
+priv fn claim_key(token_id: str, viewer_id: str, key: str, request: str, body_hash: str, now_ms: i64) -> Claim needs { sql.Db } fails { sql.Error } {
+    let old: str = sl.time.iso_ms(now_ms - 86_400_000)
+    let _ = sql"DELETE FROM api_idempotency WHERE created_at < $old".exec()?
+    let now: str = sl.time.iso_ms(now_ms)
+    let claimed = sql"INSERT INTO api_idempotency (token_id, key, viewer_id, request, body_hash, status, created_at) VALUES ($token_id, $key, $viewer_id, $request, $body_hash, 'pending', $now) ON CONFLICT DO NOTHING RETURNING key".returning_all<KeyOnly>()?
+    if claimed.len() > 0 { return Claim.Run { takeover: false } }
+    let .Some(held) = sql"SELECT key, request, body_hash, status, response_status, response_body, created_at FROM api_idempotency WHERE token_id = $token_id AND key = $key".query_opt<IdemRow>()? else { return Claim.Busy }
+    if held.request != request || held.body_hash != body_hash { return Claim.Mismatch }
+    if held.status == "done" { return Claim.Replay { status: held.response_status ?? 200, body: held.response_body.clone() ?? "" } }
+    let since: i64 = sl.time.parse_opt(held.created_at) ?? 0
+    if now_ms - since < 120_000 { return Claim.Busy }
+    let taken = sql"UPDATE api_idempotency SET created_at = $now WHERE token_id = $token_id AND key = $key AND status = 'pending' AND created_at = ${held.created_at} RETURNING key".returning_all<KeyOnly>()?
+    if taken.len() > 0 { Claim.Run { takeover: true } } else { Claim.Busy }
+}
+
+priv fn keep_answer(token_id: str, key: str, status: u16, body: str) needs { sql.Db } fails { sql.Error } {
+    let st: i64 = status.to_i64()
+    let _ = sql"UPDATE api_idempotency SET status = 'done', response_status = $st, response_body = $body WHERE token_id = $token_id AND key = $key".exec()?
+}
+
+priv fn release_key(token_id: str, key: str, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let at: str = sl.time.iso_ms(now_ms - 120_000)
+    let _ = sql"UPDATE api_idempotency SET created_at = $at WHERE token_id = $token_id AND key = $key AND status = 'pending'".exec()?
+}
+
+priv fn hex_sha256(text: str) -> str { hash_token(text) }
+
+priv fn answer_of(a: Answer, ctx: Ctx, url: Url, now_ms: i64) -> ApiResponse needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    match a {
+        Answer.Json(body) => json_response(200, body.clone(), []),
+        Answer.Empty => ApiResponse { status: 204, headers: [("cache-control", "no-store")], body: .None },
+        Answer.Refused(r) => api_error(r.status, r.code, r.message, []),
+        Answer.Failed(why) => { report_error("api", why, [("path", std.json.encode(url.path)), ("viewerId", std.json.encode(ctx.viewer.id))], now_ms); api_error(500, "internal", "Something went wrong. Try again.", []) },
+        Answer.Retry(why) => api_error(400, "bad_request", why, []),
+    }
+}
+
+priv fn serve_post(route: Route, req: ApiRequest, ctx: Ctx, url: Url, params: Vec<str>, c: Caller, now_ms: i64, mut state: ApiState) -> ApiResponse needs { Objects, PushTransport, slsources.FantasyWrites, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let key: str = sl.model.js_trim(req.header("idempotency-key") ?? "")
+    if !sl.re.matches(key, "^[\\w.:-]{8,200}$$") {
+        return api_error(400, "bad_request", "Idempotency-Key: send a fresh key (8–200 of A–Z a–z 0–9 _ . : -, a UUID will do) with each action, and the same one when you retry it.", [])
+    }
+    let text: str = req.body.clone()
+    if sl.model.utf16_len(text) > 16_384 { return api_error(400, "bad_request", "Request body too large", []) }
+    let body: str = if sl.model.js_trim(text) == "" { "{}" } else { text.clone() }
+    if !json_ok(body) { return api_error(400, "bad_request", "Request body: not JSON", []) }
+    let representation: bool = prefers_representation(req.header("prefer"))
+    let request: str = "POST ${url.path}${if representation { " return=representation" } else { "" }}"
+    let claim = claim_key(c.token_id, ctx.viewer.id, key, request, hex_sha256(text), now_ms) catch {
+        e => return answer_of(db_failed(e), ctx, url, now_ms),
+    }
+    let takeover: bool = match claim {
+        Claim.Replay { status, body: kept } => {
+            // A refusal kept for an action that has its record by now: the record.
+            let current: Option<str> = if status >= 400 { current_record(route.id, ctx, params, body, now_ms) } else { .None }
+            let st: i64 = if current is .Some(_) { 200 } else { status }
+            let h: Vec<(str, str)> = [("cache-control", "no-store"), ("idempotent-replayed", "true")]
+            if st != 204 { h.push(("content-type", "application/json")) }
+            return ApiResponse { status: st.to_u16(), headers: h, body: if st == 204 { .None } else { .Some(current ?? kept) } }
+        },
+        Claim.Busy => return api_error(409, "idempotency_in_progress", "A request with this Idempotency-Key is still running. Retry with the same key in a moment.", [("retry-after", "1")]),
+        Claim.Mismatch => return api_error(422, "idempotency_mismatch", "This Idempotency-Key was used for a different request. Use a fresh key for a new action.", []),
+        Claim.Run { takeover } => takeover,
+    }
+    let retry: bool = false
+    // Taken over from a run that never answered: its record, if it got that far.
+    let before: Option<str> = if takeover { current_record(route.id, ctx, params, body, now_ms) } else { .None }
+    let response = match before {
+        .Some(r) => answer_of(Answer.Json(r), ctx, url, now_ms),
+        .None => {
+            let first = if is_trade_route(route.id) { handle_trade_post(route.id, ctx, c, body, params, mut state) } else { handle_post(route.id, ctx, body, params, representation) }
+            retry = first is Answer.Retry(_)
+            let answered = answer_of(first, ctx, url, now_ms)
+            let after: Option<str> = if takeover && answered.status >= 400 { current_record(route.id, ctx, params, body, now_ms) } else { .None }
+            match after { .Some(r) => { retry = false; answer_of(Answer.Json(r), ctx, url, now_ms) }, .None => answered }
+        },
+    }
+    if response.status >= 500 || retry {
+        release_key(c.token_id, key, now_ms) catch { e => report_error("api", "D1_ERROR: ${std.text.show(e)}", [("step", std.json.encode("idempotency"))], now_ms) }
+    } else {
+        keep_answer(c.token_id, key, response.status, response.body ?? "") catch { e => report_error("api", "D1_ERROR: ${std.text.show(e)}", [("step", std.json.encode("idempotency"))], now_ms) }
+    }
+    response
+}
+
+priv fn is_trade_route(id: str) -> bool { id == "trade-approve" || id == "trade-reject" || id.starts_with("cash-out") || id == "move" }
+
+/// A POST's record once its action has happened (`route.record`), or `None`.
+priv fn current_record(id: str, ctx: Ctx, params: Vec<str>, body: str, now_ms: i64) -> Option<str> needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    if id == "trade-approve" || id == "trade-reject" {
+        let r = decided_proposal(ctx.viewer.id, params[0]) catch {
+            e => { report_error("api", "D1_ERROR: ${std.text.show(e)}", [("step", std.json.encode("idempotency-record"))], now_ms); return .None },
+        }
+        return match r { .Some(p) => .Some(proposal_json(p, p.status)), .None => .None }
+    }
+    if id == "cash-out" {
+        let (parsed, _, _, issues) = cash_out_input(body)
+        if issues.len() > 0 { return .None }
+        let .Some(cid) = parsed else { return .None }
+        let r = sent_cash_out(ctx.viewer.id, cid) catch {
+            e => { report_error("api", "D1_ERROR: ${std.text.show(e)}", [("step", std.json.encode("idempotency-record"))], now_ms); return .None },
+        }
+        return r
+    }
+    .None
+}
+
+/// The Mac app acting (a device token), for the record.
+priv fn device_of(c: Caller) -> Option<Device> { if c.kind == "device" { .Some(Device { token_id: c.token_id.clone(), name: c.agent_name.clone() }) } else { .None } }
+
+/// `trade` routes: Agents' proposals decided, cash outs (Kalshi writes).
+priv fn handle_trade_post(id: str, ctx: Ctx, c: Caller, body: str, params: Vec<str>, mut state: ApiState) -> Answer needs { Objects, PushTransport, slsources.FantasyWrites, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    if id == "trade-approve" || id == "trade-reject" {
+        if sl.model.utf16_len(params[0]) > 64 { return Answer.Refused(bad_request("id: Too big: expected string to have <=64 characters")) }
+        if id == "trade-reject" {
+            let r = close_trade(ctx.viewer.id, params[0], "rejected", ctx.now_ms, device_of(c)) catch { e => return db_failed(e) }
+            return Answer.Json(match r { .Some(p) => proposal_json(p, p.status), .None => "null" })
+        }
+        let r: Result<ProposalRow, TradeRefusal> = try approve_trade(ctx.viewer.id, params[0], state.kalshi_secret, ctx.now_ms, device_of(c))
+        return match r {
+            .Ok(p) => {
+                if p.status == "unknown" { start_viewer_sync(ctx.viewer.id, ctx.now_ms) }
+                Answer.Json(proposal_json(p, p.status))
+            },
+            .Err(TradeRefusal.Refused { message }) => Answer.Refused(bad_request(message)),
+            .Err(TradeRefusal.Db { message }) => Answer.Failed(message),
+        }
+    }
+    if id == "cash-out-quote" || id == "cash-out" || id == "cash-out-cancel" {
+        let step: str = if id == "cash-out-quote" { "quote" } else if id == "cash-out" { "sell" } else { "drop" }
+        let device = device_of(c)
+        let r: Result<str, CashFail> = if id == "cash-out-quote" {
+            try {
+                if prediction_id_issues(params[0]) is .Some(m) { fail CashFail.Other { message: m, status: -2 } }
+                let (issues, count) = cash_out_quote_input(body)
+                if issues.len() > 0 { fail CashFail.Other { message: z_error_message(issues), status: -2 } }
+                quote_cash_out(ctx.viewer.id, params[0], count, device, ctx.now_ms, mut state)?
+            }
+        } else if id == "cash-out" {
+            try {
+                if prediction_id_issues(params[0]) is .Some(m) { fail CashFail.Other { message: m, status: -2 } }
+                let (cid, quote, min, issues) = cash_out_input(body)
+                if issues.len() > 0 { fail CashFail.Other { message: z_error_message(issues), status: -2 } }
+                cash_out(ctx.viewer.id, params[0], cid ?? "", quote ?? "", min ?? 0.0, device, ctx.now_ms, state.kalshi_secret)?
+            }
+        } else {
+            try {
+                if !z_is_uuid(params[0]) { fail CashFail.Other { message: z_error_message([z_issue_uuid([])]), status: -2 } }
+                drop_quote(ctx.viewer.id, params[0], ctx.now_ms, state.kalshi_secret)?
+            }
+        }
+        return guarded(r, step, ctx)
+    }
+    if id == "move" {
+        let row = viewer_league_row(ctx.viewer.id, params[0]) catch { e => return db_failed(e) }
+        let .Some(r) = row else { return Answer.Refused(not_found("League not found.")) }
+        let (issue, req) = move_input(body)
+        if issue is .Some(m) { return Answer.Refused(bad_request(m)) }
+        let sent: Result<str, MoveFail> = try send_move(r, req, device_of(c), ctx.now_ms, state.espn_secret)
+        return match sent {
+            .Ok(x) => Answer.Json(x),
+            .Err(MoveFail.User { message, status }) => Answer.Refused(if status == 422 { Refusal { status: 422, code: "idempotency_mismatch", message: message.clone() } } else { bad_request(message.clone()) }),
+            .Err(MoveFail.Again { message }) => Answer.Retry(message.clone()),
+            .Err(MoveFail.Other { message }) => Answer.Failed(message.clone()),
+        }
+    }
+    Answer.Failed("not ported yet: $id")
+}
+
+/// `moveInput.parse(body)`: its first issue, or the move asked for.
+pub fn move_input(body: str) -> (Option<str>, MoveRequest) {
+    let none = MoveRequest { move_id: "", kind: "", add: .None, drop_id: .None, bid: .None }
+    let doc = std.json.Doc.parse(body) catch { _ => return (.Some("Invalid input: expected object, received undefined"), none) }
+    let root = doc.root()
+    if !root.is_object() { return (.Some("Invalid input: expected object, received ${z_received(.Some(root))}"), none) }
+    let move_id: str = match root.get("moveId") {
+        .Some(n) if n.is_str() => { let v: str = n.as_str() ?? ""; if !z_is_uuid(v) { return (.Some("moveId: Invalid UUID"), none) }; v },
+        other => return (.Some("moveId: Invalid input: expected string, received ${z_received(other)}"), none),
+    }
+    if z_check(.Enum { options: ["add", "claim", "drop"] }, root.get("kind"), "kind") is .Some(m) { return (.Some(m), none) }
+    let add: Option<sl.fantasy.MovePlayer> = match root.get("add") {
+        .Some(a) if a.is_null() => .None,
+        .Some(a) if a.is_object() => {
+            if z_check(.Int { min: .None, max: .None }, a.get("espnId"), "add.espnId") is .Some(m) { return (.Some(m), none) }
+            if z_check(.Str { min: .Some(1), max: .Some(120), datetime_offset: false }, a.get("name"), "add.name") is .Some(m) { return (.Some(m), none) }
+            .Some(sl.fantasy.MovePlayer { espn_id: (match a.get("espnId") { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }).to_i64(), name: match a.get("name") { .Some(x) => x.as_str() ?? "", .None => "" } })
+        },
+        other => return (.Some("add: Invalid input: expected object, received ${z_received(other)}"), none),
+    }
+    let drop_id: Option<i64> = match root.get("dropId") {
+        .Some(d) if d.is_null() => .None,
+        other => { if z_check(.Int { min: .None, max: .None }, other, "dropId") is .Some(m) { return (.Some(m), none) }; .Some((match other { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }).to_i64()) },
+    }
+    let bid: Option<f64> = match root.get("bid") {
+        .Some(b) if b.is_null() => .None,
+        other => { if z_check(.Int { min: .Some(0.0), max: .Some(100000.0) }, other, "bid") is .Some(m) { return (.Some(m), none) }; match other { .Some(x) => x.as_f64(), .None => .None } },
+    }
+    (.None, MoveRequest { move_id, kind: jstr(root, "kind") ?? "", add, drop_id, bid })
+}
+
+/// `kalshiGuarded`: anything but the action's own refusal (Kalshi silent,
+/// the database, even a body that didn't parse) is reported and answered
+/// "try again", nothing having been sold.
+priv fn guarded(move r: Result<str, CashFail>, step: str, ctx: Ctx) -> Answer needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    match r {
+        .Ok(body) => Answer.Json(body),
+        .Err(CashFail.User { message, status }) => Answer.Refused(if status == 404 { not_found(message.clone()) } else { bad_request(message.clone()) }),
+        .Err(CashFail.Price { message, code }) => Answer.Refused(Refusal { status: 409, code: code.clone(), message: message.clone() }),
+        .Err(CashFail.Again { message }) => Answer.Retry(message.clone()),
+        .Err(CashFail.Other { message, .. }) => {
+            report_error("cash-out", message, [("step", std.json.encode(step)), ("viewerId", std.json.encode(ctx.viewer.id))], ctx.now_ms)
+            Answer.Retry("Kalshi didn’t answer. Nothing was sold; try again.")
+        },
+    }
+}
+
+/// `predictionIdInput.parse(id)`: a ZodError's message, if any.
+priv fn prediction_id_issues(id: str) -> Option<str> {
+    if sl.model.utf16_len(id) > 400 { .Some(z_error_message([z_issue_str_too_big([], 400)])) } else { .None }
+}
+
+/// A number field's issue (`z.number().positive().max(1_000_000)`), if any.
+priv fn positive_issue(n: std.json.DocNode, move name: str) -> Option<str> {
+    if !n.is_number() { return .Some(z_issue_type([name], "number", z_received(.Some(n)))) }
+    let v: f64 = n.as_f64() ?? 0.0
+    if v <= 0.0 { return .Some(z_issue_num_positive([name])) }
+    if v > 1000000.0 { return .Some(z_issue_num_too_big([name], 1000000.0)) }
+    .None
+}
+
+/// `cashOutQuoteInput.parse(body)`: its issues, and the count asked for.
+priv fn cash_out_quote_input(body: str) -> (Vec<str>, Option<f64>) {
+    let doc = std.json.Doc.parse(body) catch { _ => return ([z_issue_type([], "object", "undefined")], .None) }
+    let root = doc.root()
+    if !root.is_object() { return ([z_issue_type([], "object", z_received(.Some(root)))], .None) }
+    let .Some(c) = root.get("count") else { return ([], .None) }
+    match positive_issue(c, "count") { .Some(i) => ([i], .None), .None => ([], c.as_f64()) }
+}
+
+/// `cashOutInput.parse(body)`: the cash out's id, the quote's, the least
+/// proceeds, and every issue.
+priv fn cash_out_input(body: str) -> (Option<str>, Option<str>, Option<f64>, Vec<str>) {
+    let doc = std.json.Doc.parse(body) catch { _ => return (.None, .None, .None, [z_issue_type([], "object", "undefined")]) }
+    let root = doc.root()
+    if !root.is_object() { return (.None, .None, .None, [z_issue_type([], "object", z_received(.Some(root)))]) }
+    let issues: Vec<str> = []
+    let cid: Option<str> = match root.get("cashOutId") {
+        .Some(n) if n.is_str() => { let v: str = n.as_str() ?? ""; if !z_is_uuid(v) { issues.push(z_issue_uuid(["cashOutId"])) }; .Some(v) },
+        other => { issues.push(z_issue_type(["cashOutId"], "string", z_received(other))); .None },
+    }
+    let quote: Option<str> = match root.get("quoteId") {
+        .Some(n) if n.is_str() => {
+            let v: str = n.as_str() ?? ""
+            let len: u64 = sl.model.utf16_len(v)
+            if len < 1 { issues.push(z_issue_str_too_small(["quoteId"], 1)) } else if len > 100 { issues.push(z_issue_str_too_big(["quoteId"], 100)) }
+            .Some(v)
+        },
+        other => { issues.push(z_issue_type(["quoteId"], "string", z_received(other))); .None },
+    }
+    let min: Option<f64> = match root.get("minProceeds") {
+        .Some(n) => match positive_issue(n, "minProceeds") { .Some(i) => { issues.push(i); .None }, .None => n.as_f64() },
+        .None => { issues.push(z_issue_type(["minProceeds"], "number", "undefined")); .None },
+    }
+    (cid, quote, min, issues)
+}
+
+priv fn json_ok(text: str) -> bool {
+    let _ = std.json.Doc.parse(text) catch { _ => return false }
+    true
+}
+
+priv fn jstr(n: std.json.DocNode, key: str) -> Option<str> { match n.get(key) { .Some(x) => x.as_str(), .None => .None } }
+priv fn jbool(n: std.json.DocNode, key: str) -> Option<bool> { match n.get(key) { .Some(x) => x.as_bool(), .None => .None } }
+
+priv fn refused_or_none(issue: Option<str>) -> Option<Answer> {
+    match issue { .Some(m) => .Some(Answer.Refused(bad_request(m.clone()))), .None => .None }
+}
+
+priv fn handle_post(id: str, ctx: Ctx, body: str, params: Vec<str>, representation: bool) -> Answer needs { PushTransport, std.sys.Random, std.sys.Stdio, sql.Db } {
+    let doc = std.json.Doc.parse(body) catch { _ => return Answer.Refused(bad_request("Request body: not JSON")) }
+    let root = doc.root()
+    if id == "follow" {
+        if refused_or_none(z_object([
+            ZField { name: "kind", kind: .Enum { options: ["league", "team", "player"] } },
+            ZField { name: "target", kind: .Str { min: .Some(1), max: .Some(64), datetime_offset: false } },
+            ZField { name: "following", kind: .Bool },
+        ], body)) is .Some(a) { return a }
+        let kind: str = jstr(root, "kind") ?? ""
+        let target: str = jstr(root, "target") ?? ""
+        let following: bool = jbool(root, "following") ?? false
+        let entries = set_follow(ctx, kind, target, following) catch {
+            FollowRefused { message } => return Answer.Refused(bad_request(message)),
+            e => return Answer.Failed("D1_ERROR"),
+        }
+        return Answer.Json(std.json.encode(entries))
+    }
+    if id == "alerts-set" {
+        if refused_or_none(z_object([
+            ZField { name: "following", kind: .Enum { options: ["scores", "finals", "off"] } },
+            ZField { name: "predictions", kind: .Enum { options: ["key", "scores", "off"] } },
+            ZField { name: "fantasy", kind: .Enum { options: ["key", "mine", "off"] } },
+        ], body)) is .Some(a) { return a }
+        let levels = AlertLevels { following: jstr(root, "following") ?? "", predictions: jstr(root, "predictions") ?? "", fantasy: jstr(root, "fantasy") ?? "" }
+        let saved = save_alert_levels(ctx.viewer.id, levels) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(saved))
+    }
+    if id == "who-has-answer" {
+        if sl.model.utf16_len(params[0]) > 400 { return Answer.Refused(bad_request("Too big: expected string to have <=400 characters")) }
+        if refused_or_none(z_object([ZField { name: "teamId", kind: .Int { min: .None, max: .None }, nullable: true }], body)) is .Some(a) { return a }
+        let team: Option<i64> = match root.get("teamId") { .Some(n) => n.as_i64(), .None => .None }
+        let answered = answer_who_has(ctx.viewer.id, params[0], team, ctx.now_ms) catch { e => return db_failed(e) }
+        return match answered { .Some(x) => Answer.Json(x), .None => Answer.Refused(not_found("No such Who Has? encounter")) }
+    }
+    if id == "read-marker" {
+        if refused_or_none(z_object([ZField { name: "readAt", kind: .Str { min: .None, max: .None, datetime_offset: true } }], body)) is .Some(a) { return a }
+        let read_at: str = jstr(root, "readAt") ?? ""
+        mark_read(ctx, read_at) catch { e => return db_failed(e) }
+        return Answer.Empty
+    }
+    if id == "league-order" {
+        if refused_or_none(z_object([
+            ZField { name: "order", kind: .StrArr { item_max: .Some(16), max: .Some(12) } },
+            ZField { name: "hidden", kind: .StrArr { item_max: .Some(16), max: .Some(12) } },
+        ], body)) is .Some(a) { return a }
+        let settings = set_league_settings(ctx, body) catch { e => return db_failed(e) }
+        return Answer.Json(std.json.encode(settings))
+    }
+    if id == "price-display" {
+        if refused_or_none(z_object([ZField { name: "priceDisplay", kind: .Enum { options: ["cents", "multiplier"] } }], body)) is .Some(a) { return a }
+        let choice: str = jstr(root, "priceDisplay") ?? "cents"
+        let _ = sql"INSERT INTO viewer_settings (viewer_id, price_display) VALUES (${ctx.viewer.id}, $choice) ON CONFLICT (viewer_id) DO UPDATE SET price_display = excluded.price_display".exec() catch { e => return db_failed(e) }
+        return Answer.Json("{\"priceDisplay\":${std.json.encode(choice)}}")
+    }
+    if id == "react" {
+        if refused_or_none(z_object([
+            ZField { name: "itemId", kind: .Str { min: .Some(1), max: .Some(200), datetime_offset: false } },
+            ZField { name: "emoji", kind: .Enum { options: sl.timeline.reaction_emojis() }, nullable: true },
+        ], body)) is .Some(a) { return a }
+        let item: str = jstr(root, "itemId") ?? ""
+        let emoji: Option<str> = jstr(root, "emoji")
+        let found = set_reaction(ctx, item, emoji) catch { e => return db_failed(e) }
+        if !found { return Answer.Refused(not_found("No such Play")) }
+        if representation {
+            let r = read_item_reactions(ctx.viewer.id, item) catch { e => return db_failed(e) }
+            return Answer.Json(std.json.encode(r))
+        }
+        return Answer.Empty
+    }
+    Answer.Failed("not ported yet: $id")
+}

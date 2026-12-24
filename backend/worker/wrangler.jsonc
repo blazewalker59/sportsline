@@ -1,0 +1,28 @@
+// Local runs only (`wrangler dev -c worker/wrangler.jsonc`): no account, a placeholder D1 id.
+// The Durable Object classes, bindings, migrations and cron are production's (wrangler.prod.jsonc).
+// Local vars and throwaway secrets go in worker/.dev.vars (gitignored).
+{
+	"name": "sportsline",
+	"main": "./worker.js",
+	"compatibility_date": "2026-10-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"d1_databases": [
+		{ "binding": "DB", "database_name": "sportsline-local", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../../drizzle" }
+	],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "LIVE_GAME", "class_name": "LiveGame" },
+			{ "name": "LIVE_HUB", "class_name": "LiveHub" },
+			{ "name": "SCHEDULER", "class_name": "Scheduler" },
+			{ "name": "VIEWER_SYNC", "class_name": "ViewerSync" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["LiveGame", "LiveHub"] },
+		{ "tag": "v2", "new_sqlite_classes": ["Scheduler"] },
+		{ "tag": "v3", "new_sqlite_classes": ["ViewerSync"] },
+		{ "tag": "v4", "new_sqlite_classes": ["LiveActivity"] },
+		{ "tag": "v5", "deleted_classes": ["LiveActivity"] }
+	],
+	"triggers": { "crons": ["*/5 * * * *"] }
+}

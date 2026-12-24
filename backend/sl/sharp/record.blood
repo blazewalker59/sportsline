@@ -1,0 +1,158 @@
+/// Trend picks' pure bookkeeping: one bet per line (`onDemand.ts`
+/// `distinctBets`), crediting placements to the pick before them, a side's
+/// result and the find_bet record (`trendRecord.ts`). Pure.
+namespace sl.sharp
+
+/// The best-scoring Candidate per bet: a moneyline counts by the team it backs.
+pub fn distinct_bets(pool: Vec<Candidate>, games: Map<str, GameRef>) -> Vec<Candidate> {
+    let ids: Vec<str> = []
+    let best: Vec<Candidate> = []
+    for c in pool {
+        let game: Option<GameRef> = games.lookup(c.key.game_id)
+        let id: str = line_id(c.key)
+        if c.key.kind == "moneyline" && game is .Some(g) {
+            let tid: str = c.key.team_id.clone() ?? ""
+            let other: str = if c.key.team_id == .Some(g.home.id.clone()) { g.away.id.clone() } else { g.home.id.clone() }
+            let backed: str = if c.side == "yes" { tid } else { other }
+            id = "${c.key.game_id}|moneyline|$backed"
+        }
+        match (ids.find_index { x => x == id }) {
+            .Some(i) => if score_of(c) > score_of(best[i]) { best[i] = c.clone() },
+            .None => { ids.push(id); best.push(c.clone()) },
+        }
+    }
+    best
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Placement {
+    @std.Json(rename: "viewerId") pub viewer_id: str,
+    @std.Json(rename: "marketTicker") pub market_ticker: str,
+    pub side: str,
+    pub at: str,
+    pub via: str,
+    pub contracts: Option<sl.model.Num>,
+    pub cost: Option<sl.model.Num>,
+    /// Tri-state (C-TRI): absent, null or a result.
+    @std.Json(raw: true, omit_empty: true) pub result: str = "",
+    @std.Json(raw: true, omit_empty: true) pub pnl: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PickRow {
+    pub id: str,
+    @std.Json(rename: "viewerId") pub viewer_id: str,
+    @std.Json(rename: "marketTicker") pub market_ticker: str,
+    pub side: str,
+    @std.Json(rename: "createdAt") pub created_at: str,
+    @std.Json(rename: "placedAt") pub placed_at: Option<str>,
+}
+
+/// One credited pick: its id and the placement it gets.
+@derive(Eq, Show, std.Json)
+pub struct Credit {
+    pub id: str,
+    pub placement: Placement,
+}
+
+/// Which unplaced pick each placement belongs to: the latest suggestion of
+/// that bet, to that Viewer, made before they bought (in `Map` order).
+pub fn credit_placements(picks: Vec<PickRow>, placements: Vec<Placement>) -> Vec<Credit> {
+    let credited: Vec<Credit> = []
+    let order: Vec<Placement> = placements.clone()
+    order.sort_by { a, b => let c: i64 = sl.time.text_compare(a.at, b.at); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    for pl in order {
+        let before: Vec<PickRow> = []
+        for p in picks {
+            let unplaced: bool = match p.placed_at { .Some(x) => x == "", .None => true }
+            if !unplaced || (credited.any { c => c.id == p.id }) { continue }
+            if p.viewer_id == pl.viewer_id && p.market_ticker == pl.market_ticker && p.side == pl.side && p.created_at <= pl.at { before.push(p.clone()) }
+        }
+        before.sort_by { a, b => let c: i64 = sl.time.text_compare(b.created_at, a.created_at); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+        if before.len() > 0 { credited.push(Credit { id: before[0].id.clone(), placement: pl.clone() }) }
+    }
+    credited
+}
+
+/// A market's result for one side, once Kalshi has decided it.
+pub fn result_for(market_result: Option<str>, side: str) -> Option<str> {
+    match market_result {
+        .Some(r) if r == "yes" || r == "no" => .Some(if r == side { "won" } else { "lost" }),
+        _ => .None,
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlacedVia {
+    pub agent: i64,
+    pub kalshi: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Skipped {
+    pub won: i64,
+    pub lost: i64,
+    pub pending: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TrendStats {
+    pub requests: i64,
+    pub answered: i64,
+    @std.Json(rename: "picksOffered") pub picks_offered: i64,
+    pub placed: i64,
+    @std.Json(rename: "placedVia") pub placed_via: PlacedVia,
+    pub won: i64,
+    pub lost: i64,
+    pub void: i64,
+    pub pending: i64,
+    @std.Json(rename: "winRate") pub win_rate: Option<sl.model.Num>,
+    pub pnl: sl.model.Num,
+    pub skipped: Skipped,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RequestRow {
+    pub picks: f64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TrendPickOutcome {
+    @std.Json(rename: "placedAt") pub placed_at: Option<str>,
+    @std.Json(rename: "placedVia") pub placed_via: Option<str>,
+    pub result: Option<str>,
+    pub pnl: Option<f64>,
+}
+
+priv fn count_result(rows: Vec<TrendPickOutcome>, r: Option<str>) -> i64 {
+    let n: i64 = 0
+    for p in rows { if p.result == r { n += 1 } }
+    n
+}
+
+/// The find_bet record.
+pub fn trend_stats(requests: Vec<RequestRow>, picks: Vec<TrendPickOutcome>) -> TrendStats {
+    let placed: Vec<TrendPickOutcome> = []
+    let skipped: Vec<TrendPickOutcome> = []
+    for p in picks {
+        let is_placed: bool = match p.placed_at { .Some(x) => x != "", .None => false }
+        if is_placed { placed.push(p.clone()) } else { skipped.push(p.clone()) }
+    }
+    let won: i64 = count_result(placed, .Some("won"))
+    let lost: i64 = count_result(placed, .Some("lost"))
+    let pnl: f64 = 0.0
+    for p in placed { pnl = pnl + (p.pnl ?? 0.0) }
+    let answered: i64 = 0
+    for r in requests { if r.picks > 0.0 { answered += 1 } }
+    let agent: i64 = 0
+    let kalshi: i64 = 0
+    for p in placed { if p.placed_via == .Some("agent") { agent += 1 } else if p.placed_via == .Some("kalshi") { kalshi += 1 } }
+    TrendStats {
+        requests: requests.len().to_i64(), answered, picks_offered: picks.len().to_i64(), placed: placed.len().to_i64(),
+        placed_via: PlacedVia { agent, kalshi },
+        won, lost, void: count_result(placed, .Some("void")), pending: count_result(placed, .None),
+        win_rate: if won + lost > 0 { .Some(sl.model.Num { v: won.to_f64() / (won + lost).to_f64() }) } else { .None },
+        pnl: sl.model.Num { v: sl.model.js_round(pnl * 100.0) / 100.0 },
+        skipped: Skipped { won: count_result(skipped, .Some("won")), lost: count_result(skipped, .Some("lost")), pending: count_result(skipped, .None) },
+    }
+}

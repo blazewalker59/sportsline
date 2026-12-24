@@ -1,0 +1,142 @@
+/// Sleeper's API shapes (`src/lib/fantasy/sleeper/client.ts`), shared by the
+/// reads (slsources) and the pure readers. Numbers that can be fractional
+/// are `sl.model.Num`; records whose key order matters are `Stats`.
+namespace sl.fantasy
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperUserMeta {
+    @std.Json(omit_empty: true) pub team_name: Option<str>,
+    @std.Json(omit_empty: true) pub avatar: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperUser {
+    pub user_id: str,
+    @std.Json(omit_empty: true) pub username: Option<str>,
+    @std.Json(omit_empty: true) pub display_name: Option<str>,
+    @std.Json(omit_empty: true) pub avatar: Option<sl.model.Nullable<str>>,
+    @std.Json(omit_empty: true) pub metadata: Option<sl.model.Nullable<SleeperUserMeta>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperLeagueSettings {
+    @std.Json(omit_empty: true) pub playoff_teams: Option<i64>,
+    /// The first playoff week (0 or absent: no playoffs).
+    @std.Json(omit_empty: true) pub playoff_week_start: Option<i64>,
+    /// The last week with scores.
+    @std.Json(omit_empty: true) pub last_scored_leg: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperLeague {
+    pub league_id: str,
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(omit_empty: true) pub season: Option<str>,
+    @std.Json(omit_empty: true) pub status: Option<str>,
+    @std.Json(omit_empty: true) pub sport: Option<str>,
+    @std.Json(omit_empty: true) pub roster_positions: Option<Vec<str>>,
+    @std.Json(omit_empty: true) pub scoring_settings: Option<Map<str, sl.model.Num>>,
+    @std.Json(omit_empty: true) pub settings: Option<sl.model.Nullable<SleeperLeagueSettings>>,
+    /// Last season's league: Sleeper makes a new one each season.
+    @std.Json(omit_empty: true) pub previous_league_id: Option<sl.model.Nullable<str>>,
+}
+
+/// A game in a league's playoff bracket: round `r`, game `m`, between rosters
+/// `t1` and `t2`, won by `w`; `p` is the place it decides.
+@derive(Eq, Show, std.Json)
+pub struct SleeperBracketGame {
+    pub r: i64,
+    pub m: i64,
+    @std.Json(omit_empty: true) pub t1: Option<sl.model.Nullable<i64>>,
+    @std.Json(omit_empty: true) pub t2: Option<sl.model.Nullable<i64>>,
+    @std.Json(omit_empty: true) pub w: Option<sl.model.Nullable<i64>>,
+    @std.Json(omit_empty: true) pub l: Option<sl.model.Nullable<i64>>,
+    @std.Json(omit_empty: true) pub p: Option<sl.model.Nullable<i64>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperRosterSettings {
+    @std.Json(omit_empty: true) pub wins: Option<i64>,
+    @std.Json(omit_empty: true) pub losses: Option<i64>,
+    @std.Json(omit_empty: true) pub ties: Option<i64>,
+    @std.Json(omit_empty: true) pub fpts: Option<sl.model.Num>,
+    @std.Json(omit_empty: true) pub fpts_decimal: Option<sl.model.Num>,
+    @std.Json(omit_empty: true) pub fpts_against: Option<sl.model.Num>,
+    @std.Json(omit_empty: true) pub fpts_against_decimal: Option<sl.model.Num>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperStreak {
+    @std.Json(omit_empty: true) pub streak: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperRoster {
+    pub roster_id: i64,
+    @std.Json(omit_empty: true) pub owner_id: Option<sl.model.Nullable<str>>,
+    @std.Json(omit_empty: true) pub co_owners: Option<sl.model.Nullable<Vec<str>>>,
+    @std.Json(omit_empty: true) pub players: Option<sl.model.Nullable<Vec<str>>>,
+    @std.Json(omit_empty: true) pub starters: Option<sl.model.Nullable<Vec<str>>>,
+    @std.Json(omit_empty: true) pub reserve: Option<sl.model.Nullable<Vec<str>>>,
+    @std.Json(omit_empty: true) pub taxi: Option<sl.model.Nullable<Vec<str>>>,
+    @std.Json(omit_empty: true) pub settings: Option<sl.model.Nullable<SleeperRosterSettings>>,
+    @std.Json(omit_empty: true) pub metadata: Option<sl.model.Nullable<SleeperStreak>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperMatchup {
+    pub roster_id: i64,
+    pub matchup_id: Option<i64>,
+    @std.Json(omit_empty: true) pub points: Option<sl.model.Nullable<sl.model.Num>>,
+    @std.Json(omit_empty: true) pub custom_points: Option<sl.model.Nullable<sl.model.Num>>,
+    @std.Json(omit_empty: true) pub starters: Option<sl.model.Nullable<Vec<str>>>,
+    @std.Json(omit_empty: true) pub players: Option<sl.model.Nullable<Vec<str>>>,
+    @std.Json(omit_empty: true) pub players_points: Option<sl.model.Nullable<Map<str, sl.model.Num>>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperWaiverBid {
+    @std.Json(omit_empty: true) pub waiver_bid: Option<i64>,
+}
+
+/// A league's add, drop, waiver claim or trade.
+@derive(Eq, Show, std.Json)
+pub struct SleeperTransaction {
+    pub transaction_id: str,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<str>,
+    @std.Json(omit_empty: true) pub status: Option<str>,
+    @std.Json(omit_empty: true) pub leg: Option<i64>,
+    @std.Json(omit_empty: true) pub status_updated: Option<i64>,
+    @std.Json(omit_empty: true) pub created: Option<i64>,
+    @std.Json(omit_empty: true) pub adds: Option<sl.model.Nullable<Stats>>,
+    @std.Json(omit_empty: true) pub drops: Option<sl.model.Nullable<Stats>>,
+    @std.Json(omit_empty: true) pub roster_ids: Option<Vec<i64>>,
+    @std.Json(omit_empty: true) pub settings: Option<sl.model.Nullable<SleeperWaiverBid>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperState {
+    pub week: i64,
+    pub season: str,
+    pub season_type: str,
+    @std.Json(omit_empty: true) pub league_season: Option<str>,
+}
+
+/// A player as the weekly feeds carry them.
+@derive(Eq, Show, std.Json)
+pub struct SleeperPlayerInfo {
+    @std.Json(omit_empty: true) pub first_name: Option<str>,
+    @std.Json(omit_empty: true) pub last_name: Option<str>,
+    @std.Json(omit_empty: true) pub position: Option<str>,
+    @std.Json(omit_empty: true) pub team: Option<sl.model.Nullable<str>>,
+    @std.Json(omit_empty: true) pub injury_status: Option<sl.model.Nullable<str>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperWeekEntry {
+    pub player_id: str,
+    @std.Json(omit_empty: true) pub stats: Option<Stats>,
+    @std.Json(omit_empty: true) pub team: Option<sl.model.Nullable<str>>,
+    @std.Json(omit_empty: true) pub player: Option<SleeperPlayerInfo>,
+}
+

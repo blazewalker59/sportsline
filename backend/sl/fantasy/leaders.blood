@@ -1,0 +1,294 @@
+/// A Fantasy league's Scoring leaders (CONTEXT.md, "Scoring leaders"): its
+/// top Players and teams this scoring period. A port of
+/// `src/lib/fantasy/leaders.ts`. Pure.
+namespace sl.fantasy
+
+pub const TOP_PLAYERS: u64 = 10
+pub const TOP_AT_POSITION: u64 = 15
+
+/// A Player as the leaders show them; a Category's place adds `value`
+/// (and a rate's `parts`).
+@derive(Eq, Show, std.Json)
+pub struct LeaderPlayer {
+    @std.Json(rename: "espnId") pub espn_id: i64,
+    @std.Json(rename: "sourcePlayerId", omit_empty: true) pub source_player_id: Option<str>,
+    @std.Json(raw: true) pub headshot: str,
+    @std.Json(rename: "playerId", raw: true) pub player_id: str,
+    pub name: str,
+    @std.Json(rename: "positionId") pub position_id: Option<i64>,
+    @std.Json(rename: "proTeamId") pub pro_team_id: Option<i64>,
+    @std.Json(rename: "teamId", raw: true) pub team_id: str,
+    @std.Json(rename: "teamAbbrev", raw: true) pub team_abbrev: str,
+    @std.Json(rename: "teamLogo", raw: true) pub team_logo: str,
+    pub starter: bool,
+    pub points: sl.model.Num,
+    @std.Json(rename: "fantasyTeamId") pub fantasy_team_id: i64,
+    @std.Json(rename: "fantasyTeam") pub fantasy_team: str,
+    pub mine: bool,
+    @std.Json(omit_empty: true) pub value: Option<str> = .None,
+    @std.Json(omit_empty: true) pub parts: Option<str> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CategoryLeaders {
+    @std.Json(rename: "statId") pub stat_id: i64,
+    pub label: str,
+    pub reverse: bool,
+    @std.Json(omit_empty: true) pub minimum: Option<str>,
+    /// Absent in leaders kept before Categories ranked their top Players.
+    @std.Json(omit_empty: true) pub players: Option<Vec<LeaderPlayer>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamPlace {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+    pub value: str,
+    pub mine: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamCategoryLeaders {
+    @std.Json(rename: "statId") pub stat_id: i64,
+    pub label: str,
+    pub reverse: bool,
+    pub teams: Vec<TeamPlace>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamLeader {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+    pub score: sl.model.Num,
+    pub mine: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PositionLeaders {
+    @std.Json(rename: "positionId") pub position_id: i64,
+    pub players: Vec<LeaderPlayer>,
+}
+
+/// The leaders. Points leagues write `positions` before `categories` and
+/// `teams` last; category leagues write `teams` before `categories`, as
+/// the TypeScript's two object literals do.
+@derive(Eq, Show)
+pub struct ScoringLeaders {
+    pub scoring_period: i64,
+    pub players: Vec<LeaderPlayer>,
+    pub positions: Option<Vec<PositionLeaders>>,
+    pub categories: Vec<CategoryLeaders>,
+    pub matchup_categories: Option<Vec<CategoryLeaders>>,
+    pub team_categories: Option<Vec<TeamCategoryLeaders>>,
+    pub matchup_team_categories: Option<Vec<TeamCategoryLeaders>>,
+    pub teams: Vec<TeamLeader>,
+}
+
+@derive(std.Json)
+priv struct ScoringLeadersWire {
+    @std.Json(rename: "scoringPeriod") scoring_period: i64,
+    @std.Json(default: true) players: Vec<LeaderPlayer>,
+    @std.Json(omit_empty: true) positions: Option<Vec<PositionLeaders>>,
+    @std.Json(default: true) categories: Vec<CategoryLeaders>,
+    @std.Json(rename: "matchupCategories", omit_empty: true) matchup_categories: Option<Vec<CategoryLeaders>>,
+    @std.Json(rename: "teamCategories", omit_empty: true) team_categories: Option<Vec<TeamCategoryLeaders>>,
+    @std.Json(rename: "matchupTeamCategories", omit_empty: true) matchup_team_categories: Option<Vec<TeamCategoryLeaders>>,
+    @std.Json(default: true) teams: Vec<TeamLeader>,
+}
+
+priv fn of_wire(move w: ScoringLeadersWire) -> ScoringLeaders {
+    ScoringLeaders {
+        scoring_period: w.scoring_period, players: w.players, positions: w.positions, categories: w.categories,
+        matchup_categories: w.matchup_categories, team_categories: w.team_categories,
+        matchup_team_categories: w.matchup_team_categories, teams: w.teams,
+    }
+}
+
+impl std.Json for ScoringLeaders {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let parts: Vec<str> = ["\"scoringPeriod\":${x.scoring_period}", "\"players\":${std.json.encode(x.players)}"]
+        if x.positions is .Some(p) {
+            parts.push("\"positions\":${std.json.encode(p)}")
+            parts.push("\"categories\":${std.json.encode(x.categories)}")
+            parts.push("\"teams\":${std.json.encode(x.teams)}")
+        } else {
+            parts.push("\"teams\":${std.json.encode(x.teams)}")
+            parts.push("\"categories\":${std.json.encode(x.categories)}")
+        }
+        if x.matchup_categories is .Some(m) { parts.push("\"matchupCategories\":${std.json.encode(m)}") }
+        if x.team_categories is .Some(t) { parts.push("\"teamCategories\":${std.json.encode(t)}") }
+        if x.matchup_team_categories is .Some(t) { parts.push("\"matchupTeamCategories\":${std.json.encode(t)}") }
+        std.json.put_raw_or_null(mut out, mut at, "{${std.text.join(parts, ",")}}")
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> ScoringLeaders fails { std.json.Bad } {
+        let w: ScoringLeadersWire = std.Json.from_json(bytes, mut at)?
+        of_wire(w)
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ScoringLeaders fails { std.json.Bad } {
+        let w: ScoringLeadersWire = std.Json.from_json_at(bytes, mut at, depth)?
+        of_wire(w)
+    }
+    fn absent() -> ScoringLeaders fails { std.json.Bad } { fail std.json.Bad { at: 0u64, field: .None, expected: "ScoringLeaders", found: std.json.Token.Missing } }
+}
+
+priv fn or_null(raw: str) -> str { if raw == "" { "null" } else { raw.clone() } }
+
+priv fn leader_of(p: LineupPlayer, side: MatchupSide, mine: Option<i64>, points: f64) -> LeaderPlayer {
+    LeaderPlayer {
+        espn_id: p.espn_id,
+        source_player_id: p.source_player_id.clone(),
+        headshot: or_null(p.headshot),
+        player_id: or_null(p.player_id),
+        name: p.name.clone(),
+        position_id: p.position_id,
+        pro_team_id: p.pro_team_id,
+        team_id: or_null(p.team_id),
+        team_abbrev: or_null(p.team_abbrev),
+        team_logo: or_null(p.team_logo),
+        starter: p.starter,
+        points: sl.model.Num { v: points },
+        fantasy_team_id: side.team_id,
+        fantasy_team: side.abbrev.clone(),
+        mine: mine == .Some(side.team_id),
+    }
+}
+
+priv fn cmp_f(d: f64) -> std.Ordering { if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+
+priv fn b2f(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+
+/// `x || y`: the first that's neither 0 nor NaN.
+priv fn or_f(x: f64, y: f64) -> f64 { if x != 0.0 && x == x { x } else { y } }
+
+/// A Player's line on a side, ranked in a Category.
+priv struct Ranked {
+    p: LineupPlayer,
+    side: MatchupSide,
+    n: f64,
+    volume: f64,
+}
+
+priv fn leaders_of(sport: FantasySport, categories: Vec<LeagueCategory>, sides: Vec<MatchupSide>, summary: bool, mine: Option<i64>) -> Vec<CategoryLeaders> {
+    let out: Vec<CategoryLeaders> = []
+    for c in categories {
+        let rate: Option<(i64, str)> = rate_volume(sport, c.stat_id, summary)
+        let ranked: Vec<Ranked> = []
+        for side in sides {
+            let lines: Vec<LineupPlayer> = if summary { side.summary.clone() ?? [] } else { side.lineup.clone() }
+            for p in lines {
+                let s: Stats = p.day_stats_of()
+                let volume: f64 = if rate is .Some(_) { rate_volume_of(sport, c.stat_id, s) } else { 0.0 }
+                if rate is .Some((minimum, _)) && volume < minimum.to_f64() { continue }
+                let .Some(n) = category_value(sport, c.stat_id, s, .None) else { continue }
+                if !n.is_finite() || (rate is .None && n <= 0.0) { continue }
+                ranked.push(Ranked { p: p.clone(), side: side.clone(), n, volume })
+            }
+        }
+        let lower_wins: bool = rate is .Some(_) && c.reverse
+        ranked.sort_by { a, b =>
+            let d1: f64 = if lower_wins { a.n - b.n } else { b.n - a.n }
+            cmp_f(or_f(d1, or_f(b.volume - a.volume, b2f(b.p.starter) - b2f(a.p.starter))))
+        }
+        if ranked.len() == 0 { continue }
+        let players: Vec<LeaderPlayer> = []
+        for r in ranked {
+            if players.len() >= TOP_PLAYERS { break }
+            let lp = leader_of(r.p, r.side, mine, r.n)
+            lp.value = .Some(format_category(sport, c.stat_id, .Some(r.n)))
+            if rate is .Some(_) { lp.parts = rate_parts(sport, c.stat_id, r.p.day_stats_of()) }
+            players.push(lp)
+        }
+        out.push(CategoryLeaders {
+            stat_id: c.stat_id, label: c.label.clone(), reverse: c.reverse,
+            minimum: match rate { .Some((_, label)) => .Some(label.clone()), .None => .None },
+            players: .Some(players),
+        })
+    }
+    out
+}
+
+/// Each Category's teams, best first, from each team's own totals.
+priv fn team_ranks(categories: Vec<LeagueCategory>, views: Vec<MatchupView>, mine: Option<i64>, today: bool) -> Vec<TeamCategoryLeaders> {
+    let out: Vec<TeamCategoryLeaders> = []
+    for c in categories {
+        let ranked: Vec<(f64, TeamPlace)> = []
+        for v in views {
+            let results: Vec<CategoryResult> = (if today { v.today.clone() } else { v.categories.clone() }) ?? []
+            let .Some(i) = results.find_index { x => x.stat_id == c.stat_id } else { continue }
+            let r = results[i]
+            let .Some(n) = r.mine_num() else { continue }
+            ranked.push((n, TeamPlace { team_id: v.mine.team_id, name: v.mine.name.clone(), abbrev: v.mine.abbrev.clone(), value: r.mine.clone(), mine: mine == .Some(v.mine.team_id) }))
+        }
+        ranked.sort_by { a, b =>
+            let d1: f64 = if c.reverse { a.0 - b.0 } else { b.0 - a.0 }
+            cmp_f(or_f(d1, (a.1.team_id - b.1.team_id).to_f64()))
+        }
+        if ranked.len() == 0 { continue }
+        let teams: Vec<TeamPlace> = []
+        for (_, t) in ranked { teams.push(t.clone()) }
+        out.push(TeamCategoryLeaders { stat_id: c.stat_id, label: c.label.clone(), reverse: c.reverse, teams })
+    }
+    out
+}
+
+/// The league's Scoring leaders from every team's side (bench Players too).
+pub fn scoring_leaders(sport: FantasySport, scoring_period: i64, sides: Vec<MatchupSide>, mine: Option<i64>, categories: Option<Vec<LeagueCategory>>, team_views: Option<Vec<MatchupView>>) -> ScoringLeaders {
+    if categories is .Some(cs) {
+        let views: Vec<MatchupView> = team_views.clone() ?? []
+        let with_teams: bool = views.len() > 0
+        return ScoringLeaders {
+            scoring_period,
+            players: [],
+            positions: .None,
+            categories: leaders_of(sport, cs, sides, false, mine),
+            matchup_categories: .Some(leaders_of(sport, cs, sides, true, mine)),
+            team_categories: if with_teams { .Some(team_ranks(cs, views, mine, true)) } else { .None },
+            matchup_team_categories: if with_teams { .Some(team_ranks(cs, views, mine, false)) } else { .None },
+            teams: [],
+        }
+    }
+    let scored: Vec<(LineupPlayer, MatchupSide)> = []
+    for side in sides {
+        for p in side.lineup {
+            if p.points is .Some(n) && n.v > 0.0 { scored.push((p.clone(), side.clone())) }
+        }
+    }
+    scored.sort_by { a, b =>
+        let pa: f64 = match a.0.points { .Some(n) => n.v, .None => 0.0 }
+        let pb: f64 = match b.0.points { .Some(n) => n.v, .None => 0.0 }
+        cmp_f(or_f(pb - pa, b2f(b.0.starter) - b2f(a.0.starter)))
+    }
+    let position_ids: Vec<i64> = []
+    for (p, _) in scored { if p.position_id is .Some(id) { if !position_ids.contains(id) { position_ids.push(id) } } }
+    position_ids.sort()
+    let players: Vec<LeaderPlayer> = []
+    for (p, side) in scored {
+        if players.len() >= TOP_PLAYERS { break }
+        players.push(leader_of(p, side, mine, match p.points { .Some(n) => n.v, .None => 0.0 }))
+    }
+    let positions: Vec<PositionLeaders> = []
+    for id in position_ids {
+        let at: Vec<LeaderPlayer> = []
+        for (p, side) in scored {
+            if p.position_id != .Some(id) { continue }
+            if at.len() >= TOP_AT_POSITION { break }
+            at.push(leader_of(p, side, mine, match p.points { .Some(n) => n.v, .None => 0.0 }))
+        }
+        positions.push(PositionLeaders { position_id: id, players: at })
+    }
+    let ordered: Vec<MatchupSide> = sides.clone()
+    ordered.sort_by { a, b => cmp_f(or_f(b.score.v - a.score.v, (a.team_id - b.team_id).to_f64())) }
+    let teams: Vec<TeamLeader> = []
+    for s in ordered { teams.push(TeamLeader { team_id: s.team_id, name: s.name.clone(), abbrev: s.abbrev.clone(), score: s.score, mine: mine == .Some(s.team_id) }) }
+    ScoringLeaders { scoring_period, players, positions: .Some(positions), categories: [], matchup_categories: .None, team_categories: .None, matchup_team_categories: .None, teams }
+}
+
+/// Leaders as kept, or `None` when kept before each Category ranked its
+/// top Players.
+pub fn current_leaders(leaders: Option<ScoringLeaders>) -> Option<ScoringLeaders> {
+    let .Some(l) = leaders else { return .None }
+    let all_ranked: bool = l.categories.all { c => c.players is .Some(_) } && (l.matchup_categories.clone() ?? []).all { c => c.players is .Some(_) }
+    if all_ranked { .Some(l.clone()) } else { .None }
+}

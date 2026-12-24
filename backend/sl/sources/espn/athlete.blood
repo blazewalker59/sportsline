@@ -1,0 +1,383 @@
+/// An ESPN athlete's overview (NFL, college football, NBA, college
+/// basketball): season stats, recent games, next game, news and Rotowire's
+/// note. The parsing half of `src/lib/sources/espn/athlete.ts`; which host
+/// it's read from is the adapter's business.
+namespace sl.sources.espn
+
+@derive(Eq, Show, std.Json)
+pub struct AthCategory {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_name: Option<str>,
+    @std.Json(omit_empty: true) pub count: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthSplit {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_name: Option<str>,
+    @std.Json(omit_empty: true) pub stats: Option<Vec<str>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthStatistics {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_name: Option<str>,
+    @std.Json(omit_empty: true) pub categories: Option<Vec<AthCategory>>,
+    @std.Json(omit_empty: true) pub labels: Option<Vec<str>>,
+    @std.Json(omit_empty: true) pub splits: Option<Vec<AthSplit>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthWeb {
+    @std.Json(omit_empty: true) pub href: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthLinks {
+    @std.Json(omit_empty: true) pub web: Option<AthWeb>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthNews {
+    @std.Json(omit_empty: true) pub headline: Option<str>,
+    @std.Json(omit_empty: true) pub published: Option<str>,
+    @std.Json(rename: "lastModified", omit_empty: true) pub last_modified: Option<str>,
+    @std.Json(omit_empty: true) pub links: Option<AthLinks>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthNextCompetitor {
+    @std.Json(omit_empty: true) pub id: Option<str>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub home_away: Option<str>,
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthNextEvent {
+    @std.Json(omit_empty: true) pub date: Option<str>,
+    @std.Json(default: true) pub competitors: Vec<AthNextCompetitor>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthNextLeague {
+    @std.Json(default: true) pub events: Vec<AthNextEvent>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthNextGame {
+    @std.Json(omit_empty: true) pub league: Option<AthNextLeague>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthLogEvent {
+    @std.Json(rename: "eventId") pub event_id: str,
+    @std.Json(omit_empty: true) pub stats: Option<Vec<str>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthLogStatistics {
+    @std.Json(omit_empty: true) pub labels: Option<Vec<str>>,
+    @std.Json(omit_empty: true) pub names: Option<Vec<str>>,
+    @std.Json(omit_empty: true) pub events: Option<Vec<AthLogEvent>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthOpponent {
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthLogGame {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub game_date: Option<str>,
+    @std.Json(omit_empty: true) pub at_vs: Option<str>,
+    @std.Json(omit_empty: true) pub score: Option<str>,
+    @std.Json(omit_empty: true) pub game_result: Option<str>,
+    @std.Json(omit_empty: true) pub opponent: Option<AthOpponent>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthGameLog {
+    @std.Json(omit_empty: true) pub statistics: Option<Vec<AthLogStatistics>>,
+    @std.Json(omit_empty: true) pub events: Option<Map<str, AthLogGame>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthRotowire {
+    @std.Json(omit_empty: true) pub headline: Option<str>,
+    @std.Json(omit_empty: true) pub story: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AthFantasy {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub position_rank: Option<str>,
+    @std.Json(omit_empty: true) pub percent_owned: Option<str>,
+}
+
+/// ESPN's `/apis/common/v3/sports/{sport}/athletes/{id}/overview`.
+@derive(Eq, Show, std.Json)
+pub struct AthleteOverview {
+    @std.Json(omit_empty: true) pub statistics: Option<AthStatistics>,
+    @std.Json(omit_empty: true) pub news: Option<Vec<AthNews>>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub next_game: Option<AthNextGame>,
+    @std.Json(omit_empty: true) pub game_log: Option<AthGameLog>,
+    @std.Json(omit_empty: true) pub rotowire: Option<AthRotowire>,
+    @std.Json(omit_empty: true) pub fantasy: Option<AthFantasy>,
+}
+
+const RECENT: u64 = 5
+const NEWS: u64 = 5
+
+/// `arr[i]` for a label's index, `undefined` (None) when it's out of range.
+priv fn at(v: Vec<str>, i: Option<u64>) -> Option<str> {
+    let .Some(k) = i else { return .None }
+    match v.get_view(k) { .Some(s) => .Some(s.to_owned()), .None => .None }
+}
+
+priv fn index_of(v: Vec<str>, s: str) -> Option<u64> { v.find_index { x => x == s } }
+
+priv fn truthy(s: Option<str>) -> bool {
+    match s { .Some(x) => x != "", .None => false }
+}
+
+/// `^\d+\s*[-/]\s*\d+$` and its `.replace(/\s*[-/]\s*/, '/')`.
+priv fn shot_pair(pair: str) -> Option<str> {
+    let b: [u8] = pair
+    let n: u64 = b.len()
+    let i: u64 = 0
+    while i < n && b[i] >= '0' && b[i] <= '9' { i += 1 }
+    if i == 0 { return .None }
+    let made_end: u64 = i
+    while i < n && sl.re.is_js_space_byte(b[i]) { i += 1 }
+    if i >= n || !(b[i] == '-' || b[i] == '/') { return .None }
+    i += 1
+    while i < n && sl.re.is_js_space_byte(b[i]) { i += 1 }
+    let att_start: u64 = i
+    while i < n && b[i] >= '0' && b[i] <= '9' { i += 1 }
+    if i == att_start || i != n { return .None }
+    .Some("${pair[0..made_end]}/${pair[att_start..n]}")
+}
+
+/// The game log may provide shooting as a pair or as two counts.
+priv fn basketball_line(labels: Vec<str>, stats: Vec<str>) -> str {
+    let line: Vec<str> = []
+    for label in ["MIN", "REB", "AST", "BLK", "STL"] {
+        if !labels.contains(label) { continue }
+        let v: Option<str> = at(stats, index_of(labels, label))
+        line.push("${if truthy(v.clone()) { v ?? "" } else { "—" }} $label")
+    }
+    for shot in ["FG", "FT"] {
+        let made: str = "${shot}M"
+        let attempts: str = "${shot}A"
+        let pair: Option<str> = match at(stats, index_of(labels, shot)) {
+            .Some(p) => .Some(p),
+            .None => match at(stats, index_of(labels, "$made-$attempts")) {
+                .Some(p) => .Some(p),
+                .None => at(stats, index_of(labels, "$made/$attempts")),
+            },
+        }
+        let paired: Option<str> = match pair {
+            .Some(p) if p != "" => shot_pair(p),
+            _ => .None,
+        }
+        if paired is .Some(p) {
+            line.push("$p $shot")
+        } else {
+            let m: Option<str> = at(stats, index_of(labels, made))
+            let a: Option<str> = at(stats, index_of(labels, attempts))
+            if truthy(m.clone()) && truthy(a.clone()) { line.push("${m ?? ""}/${a ?? ""} $shot") }
+        }
+    }
+    std.text.join(line, " · ")
+}
+
+/// `Number(v.replace(/,/g, ''))` when finite, for a present, non-empty `v`.
+pub fn to_number(v: Option<str>) -> Option<f64> {
+    let .Some(s) = v else { return .None }
+    if s == "" { return .None }
+    let t: str = s.replace(",", "").trim().clone()
+    if t == "" { return .Some(0.0) }
+    let x: f64 = std.num.parse_f64(t) catch { _ => return .None }
+    if x.is_finite() { .Some(x) } else { .None }
+}
+
+/// `Math.round`: half rounds up.
+priv fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
+
+priv fn is_rate_label(label: str) -> bool {
+    label.contains("%") || label.contains("AVG") || label.contains("LNG") || label.contains("LONG") || label.contains("RTG") || label.contains("QBR")
+}
+
+/// The headline stat for a game log's main category, by its stat key.
+const HEADLINE_KEYS: [str; 4] = ["passingYards", "rushingYards", "receivingYards", "points"]
+const HEADLINE_LABELS: [str; 4] = ["Pass yds", "Rush yds", "Rec yds", "PTS"]
+
+pub fn parse_athlete_overview(d: AthleteOverview, team_source_id: Option<str>) -> sl.model.PlayerOverview {
+    // Season line: the regular season's split, else the first.
+    let st: Option<AthStatistics> = d.statistics.clone()
+    let (labels, splits, categories, st_name): (Option<Vec<str>>, Vec<AthSplit>, Vec<AthCategory>, Option<str>) = match st {
+        .Some(s) => (s.labels.clone(), s.splits.clone() ?? [], s.categories.clone() ?? [], s.display_name.clone()),
+        .None => (.None, [], [], .None),
+    }
+    let regular: Option<u64> = splits.find_index { s => s.display_name == .Some("Regular Season") }
+    let split: Option<AthSplit> = match regular {
+        .Some(i) => .Some(splits[i].clone()),
+        .None => match splits.get_view(0) { .Some(s) => .Some(s.to_owned()), .None => .None },
+    }
+    let split_stats: Option<Vec<str>> = match split { .Some(s) => s.stats.clone(), .None => .None }
+    // Categories (Passing 10, Rushing 5) run in order along the labels.
+    let groups: Vec<str> = []
+    for c in categories {
+        for _ in 0..std.num.max(0i64, c.count ?? 0) { groups.push(c.display_name.clone() ?? "") }
+    }
+    let distinct: Vec<str> = []
+    for g in groups { if !distinct.contains(g) { distinct.push(g.clone()) } }
+    let mixed: bool = distinct.len() > 1
+    let season: Option<sl.model.OverviewSeason> = match (labels.clone(), split_stats.clone()) {
+        (.Some(ls), .Some(ss)) => {
+            let title: str = if mixed {
+                let name: str = st_name.clone() ?? ""
+                let year: str = if name.len() >= 4 && sl.re.matches(name[0..4], r"^\d{4}$") { name[0..4].clone() } else { "" }
+                "$year Season".trim()
+            } else { st_name.clone() ?? "Season" }
+            let stats: Vec<sl.model.OverviewStat> = []
+            for i in 0..ls.len() {
+                let g: Option<str> = if mixed { at(groups, .Some(i)) } else { .None }
+                stats.push(sl.model.OverviewStat {
+                    label: ls[i].clone(),
+                    value: at(ss, .Some(i)) ?? "—",
+                    group: if truthy(g.clone()) { g } else { .None },
+                })
+            }
+            .Some(sl.model.OverviewSeason { title, stats })
+        },
+        _ => .None,
+    }
+
+    // The main category's headline stat (a QB's passing yards, a scorer's
+    // points), for the form chart.
+    let (lines, log_events): (Option<AthLogStatistics>, Option<Map<str, AthLogGame>>) = match d.game_log {
+        .Some(l) => (match l.statistics { .Some(v) => match v.get_view(0) { .Some(x) => .Some(x.to_owned()), .None => .None }, .None => .None }, l.events.clone()),
+        .None => (.None, .None),
+    }
+    let names: Vec<str> = match lines { .Some(l) => l.names.clone() ?? [], .None => [] }
+    let line_labels: Vec<str> = match lines { .Some(l) => l.labels.clone() ?? [], .None => [] }
+    let headline: Option<u64> = .None
+    for h in 0..4u64 {
+        if names.contains(HEADLINE_KEYS[h]) { headline = .Some(h); break }
+    }
+    let is_pts: bool = headline == .Some(3u64)
+    let headline_at: Option<u64> = match headline { .Some(h) => index_of(names, HEADLINE_KEYS[h]), .None => .None }
+    let events: Vec<AthLogEvent> = match lines { .Some(l) => l.events.clone() ?? [], .None => [] }
+    let recent: Vec<sl.model.OverviewGame> = []
+    let values: Vec<f64> = []
+    for k in 0..std.num.min(RECENT, events.len()) {
+        let e = events[k]
+        let g: Option<AthLogGame> = match log_events { .Some(m) => m.lookup(e.event_id), .None => .None }
+        let stats: Vec<str> = e.stats.clone() ?? []
+        let line: str = if is_pts {
+            basketball_line(line_labels, stats)
+        } else {
+            // Counts only: rates and longs crowd a one-line summary.
+            let parts: Vec<str> = []
+            for i in 0..line_labels.len() {
+                if is_rate_label(line_labels[i]) { continue }
+                if parts.len() >= 5 { break }
+                parts.push("${at(stats, .Some(i)) ?? "—"} ${line_labels[i]}")
+            }
+            std.text.join(parts, " · ")
+        }
+        let value: Option<f64> = match headline_at { .Some(_) => to_number(at(stats, headline_at)), .None => .None }
+        if value is .Some(v) { values.push(v) }
+        recent.push(sl.model.OverviewGame {
+            date: match g { .Some(x) => x.game_date.clone() ?? "", .None => "" },
+            opponent: match g { .Some(x) => match x.opponent { .Some(o) => o.abbreviation.clone() ?? "", .None => "" }, .None => "" },
+            home: match g { .Some(x) => x.at_vs == .Some("vs"), .None => false },
+            result: match g { .Some(x) => x.game_result.clone(), .None => .None },
+            score: match g { .Some(x) => x.score.clone(), .None => .None },
+            line,
+            value: sl.model.num_or_null(value),
+        })
+    }
+    // NBA lines are per game already; football's season line is totals
+    // without games played, so its average is the recent games' mean.
+    let season_average: Option<f64> = match (is_pts, labels.clone(), split_stats.clone()) {
+        (true, .Some(ls), .Some(ss)) => to_number(at(ss, index_of(ls, "PTS"))),
+        _ => .None,
+    }
+    let any_nonzero: bool = values.any { v => v != 0.0 }
+    let form: Option<sl.model.OverviewForm> = match headline {
+        .Some(h) if any_nonzero || (is_pts && values.len() > 0) => {
+            let sum: f64 = 0.0
+            for v in values { sum = sum + v }
+            let n: f64 = std.num.max(1u64, values.len()).to_f64()
+            .Some(sl.model.OverviewForm {
+                label: HEADLINE_LABELS[h].clone(),
+                average: sl.model.num_or_null(.Some(season_average ?? sum / n)),
+                average_label: if season_average is .Some(_) { "Season avg" } else { "${values.len()}-game avg" },
+            })
+        },
+        _ => .None,
+    }
+
+    let ev: Option<AthNextEvent> = match d.next_game {
+        .Some(n) => match n.league { .Some(l) => match l.events.get_view(0) { .Some(e) => .Some(e.to_owned()), .None => .None }, .None => .None },
+        .None => .None,
+    }
+    let next: Option<sl.model.OverviewNext> = match ev {
+        .Some(e) => {
+            let mine: Option<u64> = match team_source_id {
+                .Some(t) => e.competitors.find_index { c => c.id == .Some(t.clone()) },
+                .None => .None,
+            }
+            let other: Option<u64> = .None
+            for i in 0..e.competitors.len() {
+                if mine != .Some(i) { other = .Some(i); break }
+            }
+            match (e.date.clone(), other) {
+                (.Some(date), .Some(o)) if date != "" => {
+                    let oc = e.competitors[o]
+                    .Some(sl.model.OverviewNext {
+                        date,
+                        opponent: oc.abbreviation.clone() ?? "",
+                        home: match mine {
+                            .Some(m) => e.competitors[m].home_away == .Some("home"),
+                            .None => oc.home_away == .Some("away"),
+                        },
+                    })
+                },
+                _ => .None,
+            }
+        },
+        .None => .None,
+    }
+
+    let news: Vec<sl.model.OverviewNews> = []
+    let all_news: Vec<AthNews> = d.news.clone() ?? []
+    for k in 0..std.num.min(NEWS, all_news.len()) {
+        let n = all_news[k]
+        if !truthy(n.headline.clone()) { continue }
+        news.push(sl.model.OverviewNews {
+            headline: n.headline.clone() ?? "",
+            published: match n.published { .Some(p) => .Some(p.clone()), .None => n.last_modified.clone() },
+            url: match n.links { .Some(l) => match l.web { .Some(w) => w.href.clone(), .None => .None }, .None => .None },
+        })
+    }
+    let note: Option<sl.model.OverviewNote> = match d.rotowire {
+        .Some(r) if truthy(r.headline.clone()) => .Some(sl.model.OverviewNote { headline: r.headline.clone() ?? "", story: r.story.clone() }),
+        _ => .None,
+    }
+    let fantasy: Option<str> = match d.fantasy {
+        .Some(f) if truthy(f.position_rank.clone()) || truthy(f.percent_owned.clone()) => {
+            let parts: Vec<str> = []
+            if truthy(f.position_rank.clone()) { parts.push("#${f.position_rank.clone() ?? ""} at position") }
+            if truthy(f.percent_owned.clone()) {
+                let owned: str = f.percent_owned.clone() ?? ""
+                let pct: str = match to_number(.Some(owned.replace(",", "x"))) {
+                    .Some(x) => sl.model.js_number(js_round(x)),
+                    .None => "NaN",
+                }
+                parts.push("$pct% owned")
+            }
+            .Some(std.text.join(parts, " · "))
+        },
+        _ => .None,
+    }
+    sl.model.PlayerOverview { season, recent, form, next, news, note, fantasy }
+}

@@ -1,0 +1,339 @@
+/// Correctly rounded `exp` and `pow` in Blood, for parity with JavaScript on
+/// macOS (JavaScriptCore calls the platform libm, whose results are correctly
+/// rounded; Blood's `std` versions are accurate to ~1e-15 but not always the
+/// nearest double). Evaluated in double-double (about 106 bits), then rounded
+/// once. Only the server-side math the TypeScript uses: `Math.exp` (trend
+/// picks) and `**` (color luminance).
+namespace sl.math
+
+/// A double-double: `hi + lo`, `|lo| <= ulp(hi) / 2`.
+@derive(Copy, Eq, Show)
+priv struct DD { hi: f64, lo: f64 }
+
+priv fn two_sum(a: f64, b: f64) -> DD {
+    let s: f64 = a + b
+    let bb: f64 = s - a
+    DD { hi: s, lo: (a - (s - bb)) + (b - bb) }
+}
+
+priv fn quick_two_sum(a: f64, b: f64) -> DD {
+    let s: f64 = a + b
+    DD { hi: s, lo: b - (s - a) }
+}
+
+priv fn two_prod(a: f64, b: f64) -> DD {
+    let p: f64 = a * b
+    DD { hi: p, lo: a.fma(b, 0.0 - p) }
+}
+
+priv fn add(a: DD, b: DD) -> DD {
+    let s = two_sum(a.hi, b.hi)
+    let t = two_sum(a.lo, b.lo)
+    let u = quick_two_sum(s.hi, s.lo + t.hi)
+    quick_two_sum(u.hi, u.lo + t.lo)
+}
+
+priv fn mul(a: DD, b: DD) -> DD {
+    let p = two_prod(a.hi, b.hi)
+    quick_two_sum(p.hi, p.lo + (a.hi * b.lo + a.lo * b.hi))
+}
+
+priv fn mul_f(a: DD, b: f64) -> DD {
+    let p = two_prod(a.hi, b)
+    quick_two_sum(p.hi, p.lo + a.lo * b)
+}
+
+priv fn div_f(a: DD, b: f64) -> DD {
+    let q1: f64 = a.hi / b
+    let r = add(a, mul_f(DD { hi: q1, lo: 0.0 }, 0.0 - b))
+    let q2: f64 = r.hi / b
+    quick_two_sum(q1, q2)
+}
+
+/// ln 2 to about 107 bits.
+const LN2_HI: f64 = 0.6931471805599453
+const LN2_LO: f64 = 2.3190468138462996e-17
+
+/// `e^x` as a double-double.
+priv fn exp_dd(x: DD) -> DD {
+    let k: f64 = (x.hi / LN2_HI).round_ties_even()
+    // r = x - k ln2, in double-double.
+    let r = add(x, mul_f(DD { hi: LN2_HI, lo: LN2_LO }, 0.0 - k))
+    // Halve r eight times, sum the Taylor series, then square back up.
+    let rs = DD { hi: r.hi / 256.0, lo: r.lo / 256.0 }
+    let sum = DD { hi: 1.0, lo: 0.0 }
+    let term = DD { hi: 1.0, lo: 0.0 }
+    for n in 1..20u64 {
+        term = div_f(mul(term, rs), n.to_f64())
+        sum = add(sum, term)
+        if term.hi.abs() < 1e-36 { break }
+    }
+    for _ in 0..8u64 { sum = mul(sum, sum) }
+    // Scale by 2^k (k stays well inside the exponent range here).
+    let scale: f64 = k.exp2()
+    DD { hi: sum.hi * scale, lo: sum.lo * scale }
+}
+
+/// `Math.exp` as V8 computes it (production runs on V8): fdlibm's
+/// `__ieee754_exp` (V8's `base::ieee754::exp`) with its multiply-adds fused,
+/// as V8's arm64 build compiles it. Bit-identical to Node 22 on arm64 over
+/// 20,000 arguments. V8's x86-64 build doesn't fuse them (`exp_unfused`): the
+/// two differ in the last bit on about 1 argument in 4,000 (oracle-findings F-2).
+@overflow(wrap)
+pub fn exp(x0: f64) -> f64 {
+    let x: f64 = x0
+    let bits: u64 = x.to_bits()
+    let hx_full: u32 = (bits >> 32).to_u32()
+    let xsb: u64 = ((hx_full >> 31) & 1).to_u64()
+    let hx: u32 = hx_full & 0x7fffffff
+    let o_threshold: f64 = 7.09782712893383973096e+02
+    let u_threshold: f64 = -7.45133219101941108420e+02
+    let twom1000: f64 = 9.33263618503218878990e-302
+    let ln2_hi: f64 = 6.93147180369123816490e-01
+    let ln2_lo: f64 = 1.90821492927058770002e-10
+    let invln2: f64 = 1.44269504088896338700e+00
+    let p1: f64 = 1.66666666666666019037e-01
+    let p2: f64 = -2.77777777770155933842e-03
+    let p3: f64 = 6.61375632143793436117e-05
+    let p4: f64 = -1.65339022054652515390e-06
+    let p5: f64 = 4.13813679705723846039e-08
+    if hx >= 0x40862E42 {
+        if hx >= 0x7ff00000 {
+            if ((hx & 0xfffff).to_u64() | (bits & 0xffffffff)) != 0 { return x + x }
+            return if xsb == 0 { x } else { 0.0 }
+        }
+        if x > o_threshold { return 1.0 / 0.0 }
+        if x < u_threshold { return 0.0 }
+    }
+    let hi: f64 = 0.0
+    let lo: f64 = 0.0
+    let k: i64 = 0
+    if hx > 0x3fd62e42 {
+        if hx < 0x3FF0A2B2 {
+            hi = if xsb == 0 { x - ln2_hi } else { x + ln2_hi }
+            lo = if xsb == 0 { ln2_lo } else { 0.0 - ln2_lo }
+            k = 1 - xsb.to_i64() - xsb.to_i64()
+        } else {
+            let half: f64 = if xsb == 0 { 0.5 } else { -0.5 }
+            k = invln2.fma(x, half).to_i64()
+            let t: f64 = k.to_f64()
+            hi = (0.0 - t).fma(ln2_hi, x)
+            lo = t * ln2_lo
+        }
+        x = hi - lo
+    } else if hx < 0x3e300000 {
+        return 1.0 + x
+    }
+    let t: f64 = x * x
+    let poly: f64 = t.fma(t.fma(t.fma(t.fma(p5, p4), p3), p2), p1)
+    let c: f64 = (0.0 - t).fma(poly, x)
+    if k == 0 { return 1.0 - ((x * c) / (c - 2.0) - x) }
+    let y: f64 = 1.0 - ((lo - (x * c) / (2.0 - c)) - hi)
+    if k >= -1021 {
+        return f64.from_bits(y.to_bits() + (k.to_u64() << 52))
+    }
+    f64.from_bits(y.to_bits() + ((k + 1000).to_u64() << 52)) * twom1000
+}
+
+/// fdlibm `exp` as written (V8's x86-64 build: no fused multiply-adds).
+@overflow(wrap)
+pub fn exp_unfused(x0: f64) -> f64 {
+    let x: f64 = x0
+    let bits: u64 = x.to_bits()
+    let hx_full: u32 = (bits >> 32).to_u32()
+    let xsb: u64 = ((hx_full >> 31) & 1).to_u64()
+    let hx: u32 = hx_full & 0x7fffffff
+    let o_threshold: f64 = 7.09782712893383973096e+02
+    let u_threshold: f64 = -7.45133219101941108420e+02
+    let twom1000: f64 = 9.33263618503218878990e-302
+    let ln2_hi: f64 = 6.93147180369123816490e-01
+    let ln2_lo: f64 = 1.90821492927058770002e-10
+    let invln2: f64 = 1.44269504088896338700e+00
+    let p1: f64 = 1.66666666666666019037e-01
+    let p2: f64 = -2.77777777770155933842e-03
+    let p3: f64 = 6.61375632143793436117e-05
+    let p4: f64 = -1.65339022054652515390e-06
+    let p5: f64 = 4.13813679705723846039e-08
+    if hx >= 0x40862E42 {
+        if hx >= 0x7ff00000 {
+            if ((hx & 0xfffff).to_u64() | (bits & 0xffffffff)) != 0 { return x + x }
+            return if xsb == 0 { x } else { 0.0 }
+        }
+        if x > o_threshold { return 1.0 / 0.0 }
+        if x < u_threshold { return 0.0 }
+    }
+    let hi: f64 = 0.0
+    let lo: f64 = 0.0
+    let k: i64 = 0
+    if hx > 0x3fd62e42 {
+        if hx < 0x3FF0A2B2 {
+            hi = if xsb == 0 { x - ln2_hi } else { x + ln2_hi }
+            lo = if xsb == 0 { ln2_lo } else { 0.0 - ln2_lo }
+            k = 1 - xsb.to_i64() - xsb.to_i64()
+        } else {
+            let half: f64 = if xsb == 0 { 0.5 } else { -0.5 }
+            k = (invln2 * x + half).to_i64()
+            let t: f64 = k.to_f64()
+            hi = x - t * ln2_hi
+            lo = t * ln2_lo
+        }
+        x = hi - lo
+    } else if hx < 0x3e300000 {
+        return 1.0 + x
+    }
+    let t: f64 = x * x
+    let c: f64 = x - t * (p1 + t * (p2 + t * (p3 + t * (p4 + t * p5))))
+    if k == 0 { return 1.0 - ((x * c) / (c - 2.0) - x) }
+    let y: f64 = 1.0 - ((lo - (x * c) / (2.0 - c)) - hi)
+    if k >= -1021 {
+        return f64.from_bits(y.to_bits() + (k.to_u64() << 52))
+    }
+    f64.from_bits(y.to_bits() + ((k + 1000).to_u64() << 52)) * twom1000
+}
+
+/// `e^x` correctly rounded (bar ties too close to call at 106 bits).
+pub fn exp_cr(x: f64) -> f64 {
+    if x != x { return x }
+    if x > 709.782712893384 { return 1.0 / 0.0 }
+    if x < -745.1332191019412 { return 0.0 }
+    if x.abs() > 700.0 { return x.exp() }
+    let e = exp_dd(DD { hi: x, lo: 0.0 })
+    e.hi + e.lo
+}
+
+/// `ln x` as a double-double: two Newton steps from Blood's `ln`.
+priv fn ln_dd(x: f64) -> DD {
+    let y = DD { hi: x.ln(), lo: 0.0 }
+    for _ in 0..2u64 {
+        // y += x e^-y - 1
+        let e = exp_dd(DD { hi: 0.0 - y.hi, lo: 0.0 - y.lo })
+        let t = add(mul_f(e, x), DD { hi: -1.0, lo: 0.0 })
+        y = add(y, t)
+    }
+    y
+}
+
+/// `x ** y` for positive finite `x` (the luminance curve), correctly rounded;
+/// other cases defer to Blood's `pow`.
+pub fn pow(x: f64, y: f64) -> f64 {
+    if !(x > 0.0) || !x.is_finite() || !y.is_finite() || x == 1.0 || y == 0.0 { return x.pow(y) }
+    let l = ln_dd(x)
+    let p = mul_f(l, y)
+    if p.hi > 709.0 || p.hi < -744.0 { return x.pow(y) }
+    let e = exp_dd(p)
+    e.hi + e.lo
+}
+
+priv fn hi_word(x: f64) -> u32 { (x.to_bits() >> 32).to_u32() }
+priv fn lo_word(x: f64) -> u32 { (x.to_bits() & 0xffff_ffff).to_u32() }
+priv fn with_hi(x: f64, hi: u32) -> f64 { f64.from_bits((hi.to_u64() << 32) | (x.to_bits() & 0xffff_ffff)) }
+priv fn zero_lo(x: f64) -> f64 { f64.from_bits(x.to_bits() & 0xffff_ffff_0000_0000) }
+priv fn from_words(hi: u32, lo: u32) -> f64 { f64.from_bits((hi.to_u64() << 32) | lo.to_u64()) }
+
+/// `Math.pow(x, y)` as V8 computes it: fdlibm's `__ieee754_pow` (V8's
+/// `base::ieee754::legacy::pow`), on the main path (finite `x > 0`, finite
+/// `y`, no overflow); everything else defers to Blood's `pow`. `fused` picks
+/// V8's arm64 build (multiply-adds fused) or its x86-64 one.
+@overflow(wrap)
+pub fn pow_v8(x: f64, y: f64, fused: bool) -> f64 {
+    if !(x > 0.0) || !x.is_finite() || !y.is_finite() || y == 0.0 { return x.pow(y) }
+    if x == 1.0 { return 1.0 }
+    if y == 1.0 { return x }
+    if y == -1.0 { return 1.0 / x }
+    if y == 2.0 { return x * x }
+    if y == 0.5 { return x.sqrt() }
+    let hy: u32 = hi_word(y)
+    let iy: u32 = hy & 0x7fffffff
+    if iy > 0x41e00000 { return x.pow(y) }
+    let bp: [f64; 2] = [1.0, 1.5]
+    let dp_h: [f64; 2] = [0.0, from_words(0x3FE2B803, 0x40000000)]
+    let dp_l: [f64; 2] = [0.0, from_words(0x3E4CFDEB, 0x43CFD006)]
+    let two53: f64 = 9007199254740992.0
+    let l1: f64 = from_words(0x3FE33333, 0x33333303)
+    let l2: f64 = from_words(0x3FDB6DB6, 0xDB6FABFF)
+    let l3: f64 = from_words(0x3FD55555, 0x518F264D)
+    let l4: f64 = from_words(0x3FD17460, 0xA91D4101)
+    let l5: f64 = from_words(0x3FCD864A, 0x93C9DB65)
+    let l6: f64 = from_words(0x3FCA7E28, 0x4A454EEF)
+    let p1: f64 = from_words(0x3FC55555, 0x5555553E)
+    let p2: f64 = from_words(0xBF66C16C, 0x16BEBD93)
+    let p3: f64 = from_words(0x3F11566A, 0xAF25DE2C)
+    let p4: f64 = from_words(0xBEBBBD41, 0xC5D26BF1)
+    let p5: f64 = from_words(0x3E663769, 0x72BEA4D0)
+    let lg2: f64 = from_words(0x3FE62E42, 0xFEFA39EF)
+    let lg2_h: f64 = from_words(0x3FE62E43, 0x00000000)
+    let lg2_l: f64 = from_words(0xBE205C61, 0x0CA86C39)
+    let cp: f64 = from_words(0x3FEEC709, 0xDC3A03FD)
+    let cp_h: f64 = from_words(0x3FEEC709, 0xE0000000)
+    let cp_l: f64 = from_words(0xBE3E2FE0, 0x145B01F5)
+
+    let ax: f64 = x
+    let ix: u32 = hi_word(x) & 0x7fffffff
+    let n: i64 = 0
+    if ix < 0x00100000 { ax = ax * two53; n = n - 53; ix = hi_word(ax) }
+    n = n + ((ix >> 20).to_i64() - 0x3ff)
+    let j: u32 = ix & 0x000fffff
+    ix = j | 0x3ff00000
+    let k: u64 = 0
+    if j <= 0x3988E { k = 0 } else if j < 0xBB67A { k = 1 } else { k = 0; n = n + 1; ix = ix - 0x00100000 }
+    ax = with_hi(ax, ix)
+    let u: f64 = ax - bp[k]
+    let v: f64 = 1.0 / (ax + bp[k])
+    let ss: f64 = u * v
+    let s_h: f64 = zero_lo(ss)
+    let t_h: f64 = from_words(((ix >> 1) | 0x20000000) + 0x00080000 + (k.to_u32() << 18), 0)
+    let t_l: f64 = ax - (t_h - bp[k])
+    let s_l: f64 = v * ((u - s_h * t_h) - s_h * t_l)
+    let s2: f64 = ss * ss
+    let poly: f64 = madd(fused, s2, madd(fused, s2, madd(fused, s2, madd(fused, s2, madd(fused, s2, l6, l5), l4), l3), l2), l1)
+    let r: f64 = s2 * s2 * poly
+    r = madd(fused, s_l, s_h + ss, r)
+    s2 = s_h * s_h
+    let t_h2: f64 = zero_lo(3.0 + s2 + r)
+    let t_l2: f64 = r - ((t_h2 - 3.0) - s2)
+    let u2: f64 = s_h * t_h2
+    let v2: f64 = madd(fused, s_l, t_h2, t_l2 * ss)
+    let p_h: f64 = zero_lo(u2 + v2)
+    let p_l: f64 = v2 - (p_h - u2)
+    let z_h: f64 = cp_h * p_h
+    let z_l: f64 = madd(fused, cp_l, p_h, p_l * cp) + dp_l[k]
+    let t: f64 = n.to_f64()
+    let t1: f64 = zero_lo(((z_h + z_l) + dp_h[k]) + t)
+    let t2: f64 = z_l - (((t1 - t) - dp_h[k]) - z_h)
+    // (y1 + y2) * (t1 + t2)
+    let y1: f64 = zero_lo(y)
+    let pl: f64 = madd(fused, y - y1, t1, y * t2)
+    let ph: f64 = y1 * t1
+    let z: f64 = pl + ph
+    let jz: i64 = hi_word(z).to_i32().to_i64()
+    let iz: u32 = hi_word(z) & 0x7fffffff
+    if iz >= 0x408ff000 { return x.pow(y) }
+    // 2^(ph + pl)
+    let kk: i64 = (iz >> 20).to_i64() - 0x3ff
+    let nn: i64 = 0
+    if iz > 0x3fe00000 {
+        nn = jz + (0x00100000i64 >> (kk + 1))
+        kk = (((nn & 0x7fffffff) >> 20)) - 0x3ff
+        let mask: i64 = (0x000fffffi64 >> kk) ^ -1
+        let tt: f64 = from_words((nn & mask).to_u32(), 0)
+        nn = ((nn & 0x000fffff) | 0x00100000) >> (20 - kk)
+        if jz < 0 { nn = 0 - nn }
+        ph = ph - tt
+    }
+    let tz: f64 = zero_lo(pl + ph)
+    let uu: f64 = tz * lg2_h
+    let vv: f64 = madd(fused, pl - (tz - ph), lg2, tz * lg2_l)
+    let zz: f64 = uu + vv
+    let w: f64 = vv - (zz - uu)
+    let tq: f64 = zz * zz
+    let poly2: f64 = madd(fused, tq, madd(fused, tq, madd(fused, tq, madd(fused, tq, p5, p4), p3), p2), p1)
+    let t1b: f64 = if fused { (0.0 - tq).fma(poly2, zz) } else { zz - tq * poly2 }
+    let rr: f64 = (zz * t1b) / (t1b - 2.0) - madd(fused, zz, w, w)
+    let out: f64 = 1.0 - (rr - zz)
+    let jo: i64 = hi_word(out).to_i64() + (nn << 20)
+    if (jo >> 20) <= 0 { return x.pow(y) }
+    with_hi(out, jo.to_u32())
+}
+
+/// `a*b + c`, fused or not, as a build compiles it.
+priv fn madd(fused: bool, a: f64, b: f64, c: f64) -> f64 { if fused { a.fma(b, c) } else { a * b + c } }

@@ -1,0 +1,252 @@
+/// The global loop (`live/Scheduler.ts`): once a minute, today's schedules;
+/// rosters, retention, the change log, Sharp picks and the sweep that keeps
+/// every Viewer syncing, each when due; and a check for jobs gone quiet.
+/// Each step runs as a job (`ops/jobs.ts`): its runs recorded, a failure
+/// reported. The loop is an actor (storage and alarm in `_do_*`).
+namespace slserver
+
+priv const MINUTE: i64 = 60_000
+priv const ROSTER_EVERY_MS: i64 = 20 * 60 * MINUTE
+priv const RETRY_MS: i64 = 15 * MINUTE
+priv const TRIM_EVERY_MS: i64 = 24 * 60 * MINUTE
+priv const CHANGES_EVERY_MS: i64 = 60 * MINUTE
+priv const SWEEP_EVERY_MS: i64 = 10 * MINUTE
+priv const SHARP_RECHECK_EVERY_MS: i64 = 15 * MINUTE
+
+pub fn scheduler_actor() -> Actor { Actor { cls: "Scheduler", name: "global" } }
+
+// ---- Jobs (`ops/jobs.ts`) ----
+
+/// A job's outcome: its error's message (`String(error)` and `.message`).
+@derive(Eq, Show)
+pub struct JobError { pub text: str, pub message: str }
+
+pub fn job_error(message: str) -> JobError { JobError { text: "Error: $message", message: message.clone() } }
+
+/// A Source's failure: a failed fetch is a TypeError.
+pub fn job_error_of_source(e: slsources.SourceError) -> JobError { JobError { text: "${if e.network { "TypeError" } else { "Error" }}: ${e.message}", message: e.message.clone() } }
+
+/// Kalshi's: status 0 is a failed fetch.
+pub fn job_error_of_kalshi(e: slsources.KalshiError) -> JobError { JobError { text: "${if e.status == 0 { "TypeError" } else { "Error" }}: ${e.message}", message: e.message.clone() } }
+
+/// Record a run of `name` around its outcome; a failure is reported
+/// (scope `job:<name's first part>`). True when it worked.
+pub fn record_job(name: str, every_ms: i64, started_ms: i64, ended_ms: i64, outcome: Result<(), JobError>, context: Vec<(str, str)>) -> bool needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    let started: str = sl.time.iso_ms(started_ms)
+    let _ = sql"INSERT INTO job_runs (name, every_ms, last_started_at, runs) VALUES ($name, $every_ms, $started, 1) ON CONFLICT (name) DO UPDATE SET every_ms = $every_ms, last_started_at = $started, runs = job_runs.runs + 1".exec() catch { _ => 0 }
+    let took: i64 = ended_ms - started_ms
+    let ended: str = sl.time.iso_ms(ended_ms)
+    match outcome {
+        .Ok(_) => {
+            let _ = sql"UPDATE job_runs SET last_ok_at = $ended, last_duration_ms = $took WHERE name = $name".exec() catch { _ => 0 }
+            true
+        },
+        .Err(e) => {
+            let text: str = js_slice_units(e.text, 300)
+            let _ = sql"UPDATE job_runs SET last_error_at = $ended, last_error = $text, last_duration_ms = $took, failures = job_runs.failures + 1 WHERE name = $name".exec() catch { _ => 0 }
+            let ctx: Vec<(str, str)> = [("job", std.json.encode(name))]
+            for c in context { ctx.push(c.clone()) }
+            let colon: u64 = name.find(":") catch { NotFound => name.len() }
+            report_error("job:${name[0..colon]}", e.message, ctx, ended_ms)
+            false
+        },
+    }
+}
+
+@derive(sql.Row)
+priv struct JobRow { name: str, every_ms: i64, last_started_at: Option<str>, last_ok_at: Option<str>, last_error_at: Option<str>, last_error: Option<str> }
+
+priv fn is_stale(r: JobRow, now_ms: i64) -> bool {
+    let since: Option<i64> = sl.time.parse_opt(r.last_ok_at.clone() ?? (r.last_started_at.clone() ?? ""))
+    match since { .None => true, .Some(s) => now_ms - s > r.every_ms * 2 }
+}
+
+priv fn is_failing(r: JobRow) -> bool {
+    let .Some(err) = r.last_error_at else { return false }
+    match r.last_ok_at { .None => true, .Some(ok) => (sl.time.parse_opt(err) ?? 0) > (sl.time.parse_opt(ok) ?? 0) }
+}
+
+// ---- Retention (`live/retention.ts`) ----
+
+priv const RETENTION_DAYS: i64 = 30
+
+@derive(sql.Row)
+priv struct Count { n: i64 }
+
+/// Routine Plays past the retention days (no Reactions on them), in
+/// batches, each with its player links.
+pub fn trim_routine_plays(now_ms: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    let cutoff: str = sl.sportsday.shift(sl.sportsday.sports_day_of(now_ms), -RETENTION_DAYS)
+    let total: i64 = 0
+    for _ in 0..40 {
+        let deleted: i64 = sql.tx_write { tx =>
+            let ids = tx.returning_all<IdOnlyRow>(sql"SELECT id FROM timeline_items WHERE sports_day < $cutoff AND kind = 'play' AND significance = 'routine' AND id NOT IN (SELECT item_id FROM reactions) ORDER BY sports_day, id LIMIT 500")?
+            if ids.len() == 0 { 0 } else {
+                let list: Vec<str> = []
+                for r in ids { list.push(r.id.clone()) }
+                tx.exec(sql"DELETE FROM item_players WHERE item_id IN ${sql.list(list)}")?
+                tx.exec(sql"DELETE FROM timeline_items WHERE id IN ${sql.list(list)}")?
+            }
+        }?
+        total += deleted
+        if deleted < 500 { break }
+    }
+    total
+}
+
+@derive(sql.Row)
+priv struct IdOnlyRow { id: str }
+
+@derive(sql.Row)
+priv struct ChangeSeq { seq: i64 }
+
+/// The change log's rows past 48 hours, in batches.
+pub fn prune_timeline_changes(now_ms: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    let cutoff: str = sl.time.iso_ms(now_ms - 48 * 3_600_000)
+    let total: i64 = 0
+    for _ in 0..50 {
+        let seqs = sql"SELECT seq FROM timeline_changes WHERE changed_at < $cutoff ORDER BY changed_at LIMIT 1000".query_as<ChangeSeq>()?
+        if seqs.len() == 0 { break }
+        let list: Vec<i64> = []
+        for r in seqs { list.push(r.seq) }
+        let deleted: i64 = sql"DELETE FROM timeline_changes WHERE seq IN ${sql.list(list)}".exec()?
+        total += deleted
+        if deleted < 1000 { break }
+    }
+    total
+}
+
+/// Kalshi prices of markets no Prediction watches any more.
+pub fn prune_price_history() needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM kalshi_prices WHERE ticker NOT IN (SELECT market_ticker FROM predictions WHERE status != 'closed')".exec()?
+    ()
+}
+
+// ---- Rosters (`live/roster.ts`) ----
+
+/// A League's Teams and Players from its Source, this calendar year's.
+pub fn sync_roster(league: sl.model.League, now_ms: i64) needs { slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } fails { JobError } {
+    let season: i64 = sl.time.zoned_parts(now_ms, sl.time.Zone.utc()).year
+    let roster = slsources.roster(league, season, now_ms) catch { e => fail job_error_of_source(e) }
+    let source: str = slsources.source_name(league)
+    let code: str = league.code()
+    let team_refs: Vec<IdRef> = []
+    for t in roster.teams { team_refs.push(IdRef.of_team(t)) }
+    let player_refs: Vec<IdRef> = []
+    for p in roster.players { player_refs.push(IdRef.of_ref(p.source_id, p.name)) }
+    let r: Result<(), sql.Error> = try {
+        let team_ids = resolve("team", source, league, team_refs)?
+        let player_ids = resolve("player", source, league, player_refs)?
+        sql.tx_write { tx =>
+            for t in roster.teams {
+                let id: str = team_ids.lookup(t.source_id) ?? ""
+                tx.exec(sql"INSERT INTO teams (id, league, name, abbreviation, logo_url) VALUES ($id, $code, ${t.name}, ${t.abbreviation}, ${t.logo_url}) ON CONFLICT (id) DO UPDATE SET name = excluded.name, abbreviation = excluded.abbreviation, logo_url = excluded.logo_url")?
+            }
+            for p in roster.players {
+                let id: str = player_ids.lookup(p.source_id) ?? ""
+                let team: Option<str> = match p.team_source_id { .Some(t) if t != "" => team_ids.lookup(t), _ => .None }
+                let headshot: Option<str> = match p.headshot_url { .Some(n) => n.value.clone(), .None => .None }
+                tx.exec(sql"INSERT INTO players (id, league, name, team_id, position, headshot_url) VALUES ($id, $code, ${p.name}, $team, ${p.position}, $headshot) ON CONFLICT (id) DO UPDATE SET name = excluded.name, team_id = excluded.team_id, position = excluded.position, headshot_url = excluded.headshot_url")?
+            }
+            ()
+        }?
+    }
+    if r is .Err(e) { fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    std.sys.Stdio.eprintln("Roster synced $code: ${roster.teams.len()} teams, ${roster.players.len()} players")
+}
+
+// ---- The loop ----
+
+/// What the jobs read from the environment: admins' emails (ADMIN_EMAILS),
+/// the vault's key (KALSHI_ENCRYPTION_KEY), the Odds API's key.
+@derive(Eq, Show)
+pub struct JobConfig { pub admins: str, pub secret: str, pub odds_key: str, pub espn_secret: str = "" }
+
+/// Start the loop if it isn't running (idempotent, cheap).
+pub fn ensure_scheduler(now_ms: i64) needs { ActorStore, sql.Db } fails { sql.Error } {
+    let a = scheduler_actor()
+    if a.alarm()? is .None { a.set_alarm(now_ms)? }
+}
+
+/// Run `work` (by name) when its due time under `key` has passed: the next
+/// try pushed out first (RETRY_MS), a success waiting its full interval.
+priv fn due(key: str, every_ms: i64, now_ms: i64) -> bool needs { ActorStore, sql.Db } fails { sql.Error } {
+    let a = scheduler_actor()
+    let at: i64 = a.get<i64>(key)? ?? 0
+    if now_ms < at { return false }
+    a.put<i64>(key, now_ms + std.num.min(RETRY_MS, every_ms))?
+    true
+}
+
+priv fn done(key: str, every_ms: i64, now_ms: i64, ok: bool) needs { ActorStore, sql.Db } fails { sql.Error } {
+    if ok { scheduler_actor().put<i64>(key, now_ms + every_ms)? }
+}
+
+/// One minute of the loop. `clock` is the time each step starts at (the
+/// server's wall clock; a parity run's frozen one).
+pub fn scheduler_alarm(now_ms: i64, cfg: JobConfig) needs { ActorStore, Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let a = scheduler_actor()
+    a.set_alarm(sl.live.next_minute(now_ms))?
+    // Schedules first: they make Games go live.
+    record_job("schedules", MINUTE, now_ms, now_ms, .Ok(sync_day(sl.sportsday.sports_day_of(now_ms), now_ms)), [])
+    for league in active_leagues() {
+        let key: str = "rosterDueAt:v5:${league.code()}"
+        if due(key, ROSTER_EVERY_MS, now_ms)? {
+            let r: Result<(), JobError> = try sync_roster(league, now_ms)
+            done(key, ROSTER_EVERY_MS, now_ms, record_job("roster:${league.code()}", ROSTER_EVERY_MS, now_ms, now_ms, r, []))?
+        }
+    }
+    if due("trimDueAt", TRIM_EVERY_MS, now_ms)? {
+        let r: Result<(), JobError> = try {
+            let deleted = trim_routine_plays(now_ms) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+            std.sys.Stdio.eprintln("Retention trimmed Routine Plays: $deleted")
+            prune_price_history() catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+        }
+        done("trimDueAt", TRIM_EVERY_MS, now_ms, record_job("retention", TRIM_EVERY_MS, now_ms, now_ms, r, []))?
+    }
+    if due("changesPruneDueAt", CHANGES_EVERY_MS, now_ms)? {
+        let r: Result<(), JobError> = try {
+            let n = prune_timeline_changes(now_ms) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+            std.sys.Stdio.eprintln("Retention pruned the change log: $n")
+        }
+        done("changesPruneDueAt", CHANGES_EVERY_MS, now_ms, record_job("change-log", CHANGES_EVERY_MS, now_ms, now_ms, r, []))?
+    }
+    sharp_slate_step(now_ms, cfg.admins, cfg.secret, cfg.odds_key)?
+    if due("sharpRecheckDueAt", SHARP_RECHECK_EVERY_MS, now_ms)? {
+        done("sharpRecheckDueAt", SHARP_RECHECK_EVERY_MS, now_ms, record_job("sharp-recheck", SHARP_RECHECK_EVERY_MS, now_ms, now_ms, try recheck_slate(now_ms, cfg.admins, cfg.secret), []))?
+    }
+    if due("trendTrackDueAt", SHARP_RECHECK_EVERY_MS, now_ms)? {
+        done("trendTrackDueAt", SHARP_RECHECK_EVERY_MS, now_ms, record_job("trend-picks", SHARP_RECHECK_EVERY_MS, now_ms, now_ms, try track_trend_picks(now_ms, cfg.admins, cfg.secret), []))?
+    }
+    if due("sweepDueAt", SWEEP_EVERY_MS, now_ms)? {
+        let r: Result<(), JobError> = try { sweep(now_ms) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") } }
+        done("sweepDueAt", SWEEP_EVERY_MS, now_ms, record_job("sweep", SWEEP_EVERY_MS, now_ms, now_ms, r, []))?
+    }
+    if due("staleDueAt", SWEEP_EVERY_MS, now_ms)? {
+        let r: Result<(), JobError> = try { stale_check(now_ms) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") } }
+        done("staleDueAt", SWEEP_EVERY_MS, now_ms, record_job("stale-check", SWEEP_EVERY_MS, now_ms, now_ms, r, []))?
+    }
+}
+
+@derive(sql.Row)
+priv struct ViewerIdRow { id: str }
+
+/// Keep every Viewer with a connected account syncing; and every Live
+/// Activity left on (its loop: phase 5).
+priv fn sweep(now_ms: i64) needs { Objects, sql.Db, std.sys.Stdio } fails { sql.Error } {
+    let ids: Vec<str> = []
+    for table in ["kalshi_accounts", "espn_accounts", "sleeper_accounts"] {
+        for r in sql"SELECT viewer_id AS id FROM ${sql.frag(table)} ORDER BY rowid".query_as<ViewerIdRow>()? { if !ids.contains(r.id) { ids.push(r.id.clone()) } }
+    }
+    for id in ids { start_viewer_sync(id, now_ms) }
+}
+
+/// Report each job that hasn't worked in twice its interval (a failing one
+/// already pushed the admins: only recorded).
+priv fn stale_check(now_ms: i64) needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } fails { sql.Error } {
+    for r in sql"SELECT name, every_ms, last_started_at, last_ok_at, last_error_at, last_error FROM job_runs ORDER BY rowid".query_as<JobRow>()? {
+        if !is_stale(r, now_ms) { continue }
+        let colon: u64 = r.name.find(":") catch { NotFound => r.name.len() }
+        report_error_with("stale", "${r.name[0..colon]} hasn't worked recently", [("job", std.json.encode(r.name)), ("lastOkAt", std.json.encode(r.last_ok_at)), ("lastError", std.json.encode(r.last_error))], now_ms, !is_failing(r), 1)
+    }
+}

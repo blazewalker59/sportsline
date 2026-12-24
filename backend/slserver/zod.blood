@@ -1,0 +1,150 @@
+/// Request bodies checked the way production's zod schemas check them, with
+/// zod v4's messages, so a refusal reads the same (`path: message`, the
+/// first issue in the schema's field order).
+namespace slserver
+
+/// One field's rule.
+@derive(Eq, Show)
+pub enum ZKind {
+    Str { min: Option<u64>, max: Option<u64>, datetime_offset: bool },
+    Bool,
+    Enum { options: Vec<str> },
+    Int { min: Option<f64>, max: Option<f64> },
+    Num { min: Option<f64>, max: Option<f64> },
+    /// An array of strings, each at most `item_max` long, at most `max` items.
+    StrArr { item_max: Option<u64>, max: Option<u64> },
+}
+
+@derive(Eq, Show)
+pub struct ZField {
+    pub name: str,
+    pub kind: ZKind,
+    pub optional: bool = false,
+    pub nullable: bool = false,
+}
+
+/// zod's name for what it got.
+pub fn z_received(n: Option<std.json.DocNode>) -> str {
+    let .Some(x) = n else { return "undefined" }
+    if x.is_null() { return "null" }
+    if x.is_array() { return "array" }
+    if x.is_object() { return "object" }
+    if x.is_str() { return "string" }
+    if x.is_number() { return "number" }
+    if x.as_bool() is .Some(_) { return "boolean" }
+    "unknown"
+}
+
+priv fn date_time_regex() -> str {
+    let date: str = "(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))"
+    let time: str = "(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?"
+    "^${date}T(?:${time}(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$$"
+}
+
+priv fn shown_num(x: f64) -> str { sl.model.js_string(x) }
+
+/// The first issue with one value against one rule (`None`: it passes).
+pub fn z_check(kind: ZKind, n: Option<std.json.DocNode>, path: str) -> Option<str> {
+    let at: str = if path == "" { "" } else { "$path: " }
+    match kind {
+        .Str { min, max, datetime_offset } => {
+            let .Some(x) = n else { return .Some("${at}Invalid input: expected string, received undefined") }
+            let .Some(s) = x.as_str() else { return .Some("${at}Invalid input: expected string, received ${z_received(n)}") }
+            let len: u64 = sl.model.utf16_len(s)
+            if min is .Some(m) && len < m { return .Some("${at}Too small: expected string to have >=$m characters") }
+            if max is .Some(m) && len > m { return .Some("${at}Too big: expected string to have <=$m characters") }
+            if datetime_offset && !sl.re.matches(s, date_time_regex()) { return .Some("${at}Invalid ISO datetime") }
+            .None
+        },
+        .Bool => {
+            match n { .Some(x) if x.as_bool() is .Some(_) => .None, _ => .Some("${at}Invalid input: expected boolean, received ${z_received(n)}") }
+        },
+        .Enum { options } => {
+            let ok: bool = match n { .Some(x) => match x.as_str() { .Some(s) => options.contains(s), .None => false }, .None => false }
+            if ok { return .None }
+            let quoted: Vec<str> = []
+            for o in options { quoted.push(std.json.encode(o)) }
+            .Some("${at}Invalid option: expected one of ${std.text.join(quoted, "|")}")
+        },
+        .Int { min, max } => {
+            let .Some(x) = n else { return .Some("${at}Invalid input: expected number, received undefined") }
+            if !x.is_number() { return .Some("${at}Invalid input: expected number, received ${z_received(n)}") }
+            let v: f64 = x.as_f64() ?? 0.0
+            if v.floor() != v || !v.is_finite() { return .Some("${at}Invalid input: expected int, received number") }
+            if min is .Some(m) && v < m { return .Some("${at}Too small: expected number to be >=${shown_num(m)}") }
+            if max is .Some(m) && v > m { return .Some("${at}Too big: expected number to be <=${shown_num(m)}") }
+            .None
+        },
+        .Num { min, max } => {
+            let .Some(x) = n else { return .Some("${at}Invalid input: expected number, received undefined") }
+            if !x.is_number() { return .Some("${at}Invalid input: expected number, received ${z_received(n)}") }
+            let v: f64 = x.as_f64() ?? 0.0
+            if min is .Some(m) && v < m { return .Some("${at}Too small: expected number to be >=${shown_num(m)}") }
+            if max is .Some(m) && v > m { return .Some("${at}Too big: expected number to be <=${shown_num(m)}") }
+            .None
+        },
+        .StrArr { item_max, max } => {
+            let .Some(x) = n else { return .Some("${at}Invalid input: expected array, received undefined") }
+            if !x.is_array() { return .Some("${at}Invalid input: expected array, received ${z_received(n)}") }
+            for i in 0..x.len() {
+                let e = x.at(i)
+                let item_path: str = if path == "" { "$i" } else { "$path.$i" }
+                if z_check(.Str { min: .None, max: item_max, datetime_offset: false }, e, item_path) is .Some(m) { return .Some(m) }
+            }
+            if max is .Some(m) && x.len() > m { return .Some("${at}Too big: expected array to have <=$m items") }
+            .None
+        },
+    }
+}
+
+/// The first issue with a JSON body against an object schema.
+pub fn z_object(fields: Vec<ZField>, body: str) -> Option<str> {
+    let doc = std.json.Doc.parse(body) catch { _ => return .Some("Invalid input: expected object, received undefined") }
+    let root = doc.root()
+    if !root.is_object() { return .Some("Invalid input: expected object, received ${z_received(.Some(root))}") }
+    for f in fields {
+        let v: Option<std.json.DocNode> = root.get(f.name)
+        if v is .None && f.optional { continue }
+        if v is .Some(x) && x.is_null() && f.nullable { continue }
+        if z_check(f.kind, v, f.name) is .Some(m) { return .Some(m) }
+    }
+    .None
+}
+
+// ---- A ZodError's own message (`JSON.stringify(issues, null, 2)`) ----
+
+/// zod v4's UUID pattern, as its issues quote it.
+pub const Z_UUID_PATTERN: str = "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+
+pub fn z_is_uuid(s: str) -> bool {
+    sl.re.matches(s, "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$$")
+}
+
+priv fn z_path(path: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for p in path { parts.push(std.json.encode(p)) }
+    "[${std.text.join(parts, ",")}]"
+}
+
+/// One issue as zod v4 writes it (compact; `z_error_message` lays it out).
+pub fn z_issue_uuid(path: Vec<str>) -> str {
+    "{\"origin\":\"string\",\"code\":\"invalid_format\",\"format\":\"uuid\",\"pattern\":${std.json.encode(Z_UUID_PATTERN)},\"path\":${z_path(path)},\"message\":\"Invalid UUID\"}"
+}
+pub fn z_issue_str_too_big(path: Vec<str>, max: i64) -> str {
+    "{\"origin\":\"string\",\"code\":\"too_big\",\"maximum\":$max,\"inclusive\":true,\"path\":${z_path(path)},\"message\":\"Too big: expected string to have <=$max characters\"}"
+}
+pub fn z_issue_str_too_small(path: Vec<str>, min: i64) -> str {
+    "{\"origin\":\"string\",\"code\":\"too_small\",\"minimum\":$min,\"inclusive\":true,\"path\":${z_path(path)},\"message\":\"Too small: expected string to have >=$min characters\"}"
+}
+pub fn z_issue_num_positive(path: Vec<str>) -> str {
+    "{\"origin\":\"number\",\"code\":\"too_small\",\"minimum\":0,\"inclusive\":false,\"path\":${z_path(path)},\"message\":\"Too small: expected number to be >0\"}"
+}
+pub fn z_issue_num_too_big(path: Vec<str>, max: f64) -> str {
+    "{\"origin\":\"number\",\"code\":\"too_big\",\"maximum\":${sl.model.js_string(max)},\"inclusive\":true,\"path\":${z_path(path)},\"message\":\"Too big: expected number to be <=${sl.model.js_string(max)}\"}"
+}
+pub fn z_issue_type(path: Vec<str>, expected: str, received: str) -> str {
+    "{\"expected\":${std.json.encode(expected)},\"code\":\"invalid_type\",\"path\":${z_path(path)},\"message\":\"Invalid input: expected $expected, received $received\"}"
+}
+
+/// A ZodError's `message`: its issues, pretty-printed.
+pub fn z_error_message(issues: Vec<str>) -> str { sl.model.js_json_pretty("[${std.text.join(issues, ",")}]") }

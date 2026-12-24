@@ -1,0 +1,721 @@
+/// NHL.com → shared model. Pure: no fetching, no clock. A port of
+/// `src/lib/sources/nhl/parse.ts`.
+///
+/// An NHL Play is a single game event: goal, shot, blocked or missed shot,
+/// hit, faceoff, giveaway, takeaway or penalty (CONTEXT.md, "Play").
+/// Stoppages and delayed-penalty signals are dropped as noise. The feed has
+/// no text and no wall-clock times, so descriptions are composed here and
+/// times are estimated from the game clock (`timeEstimated`).
+namespace sl.sources.nhl
+
+const PLAY_TYPES: [str; 10] = [
+    "goal", "shot-on-goal", "missed-shot", "blocked-shot", "hit",
+    "faceoff", "giveaway", "takeaway", "penalty", "failed-shot-attempt",
+]
+
+// Rough real-time pacing, for estimating when an event happened.
+const PREGAME_MS: i64 = 8 * 60_000
+const REAL_MS_PER_GAME_SECOND: i64 = 1_900
+const PERIOD_MS: i64 = 20 * 60 * 1_900
+const INTERMISSION_MS: i64 = 18 * 60_000
+
+priv fn is_play_type(t: str) -> bool {
+    for p in PLAY_TYPES { if p == t { return true } }
+    false
+}
+
+priv fn map_status(game_state: Option<str>, schedule_state: Option<str>) -> sl.model.GameStatus {
+    let sched: str = schedule_state ?? ""
+    if sched == "PPD" || sched == "CNCL" { return .Postponed }
+    if sched == "SUSP" { return .Delayed }
+    let g: str = game_state ?? ""
+    if g == "LIVE" || g == "CRIT" { return .Live }
+    if g == "FINAL" || g == "OFF" { return .Final }
+    .Scheduled
+}
+
+pub fn period_label(number: i64, period_type: Option<str>) -> str {
+    let pt: str = period_type ?? ""
+    if pt == "SO" { return "SO" }
+    if pt == "OT" || number > 3 {
+        let ot: i64 = number - 3
+        return if ot <= 1 { "OT" } else { "${ot}OT" }
+    }
+    if number == 1 { "1st" } else if number == 2 { "2nd" } else if number == 3 { "3rd" } else { "P$number" }
+}
+
+priv fn nhl_logo(abbreviation: str) -> str {
+    "https://assets.nhle.com/logos/nhl/svg/${abbreviation}_dark.svg"
+}
+
+priv fn team(t: NhlTeam) -> sl.model.SourceTeam {
+    let parts: Vec<str> = []
+    if text_of(t.place_name.clone()) is .Some(p) && p != "" { parts.push(p) }
+    if text_of(t.common_name.clone()) is .Some(c) && c != "" { parts.push(c) }
+    let name: str = std.text.join(parts, " ")
+    sl.model.SourceTeam {
+        source_id: "${t.id}",
+        name: if name == "" { t.abbrev.clone() } else { name },
+        abbreviation: t.abbrev.clone(),
+        logo_url: .Some(nhl_logo(t.abbrev)),
+        rank: .None,
+        conference: .None,
+    }
+}
+
+/// JavaScript's `Number(part) || 0` for one clock part.
+priv fn clock_part(s: view str) -> i64 {
+    std.num.parse_i64(s.trim()) ?? 0
+}
+
+priv fn seconds(clock: Option<str>) -> i64 {
+    let c: str = clock ?? "0:00"
+    let parts = c.split(":")
+    let m: i64 = if parts.len() > 0 { clock_part(parts[0]) } else { 0 }
+    let s: i64 = if parts.len() > 1 { clock_part(parts[1]) } else { 0 }
+    m * 60 + s
+}
+
+/// When an event at this game-clock moment probably happened in real time.
+pub fn estimate_time(starts_at: str, period: i64, time_in_period: Option<str>) -> str {
+    let start: i64 = sl.time.parse_ms(starts_at) ?? 0
+    let offset: i64 = PREGAME_MS + (period - 1) * (PERIOD_MS + INTERMISSION_MS) + seconds(time_in_period) * REAL_MS_PER_GAME_SECOND
+    sl.time.iso_ms(start + offset)
+}
+
+/// The four digits of `situationCode` (away goalie, away skaters, home
+/// skaters, home goalie), when it has exactly four.
+priv fn code_digits(code: Option<str>) -> Option<[i64; 4]> {
+    let .Some(c) = code else { return .None }
+    if c.len() != 4 { return .None }
+    let out: [i64; 4] = [0, 0, 0, 0]
+    for i in 0..4u64 {
+        let b: u8 = c.byte(i)
+        // `Number` of a non-digit is NaN, and every comparison with NaN is false.
+        out[i] = if b >= '0' && b <= '9' { (b - '0').to_i64() } else { -1 }
+    }
+    .Some(out)
+}
+
+/// Skater strength from the owning team's side, e.g. "1451" is a home power play.
+pub fn strength(code: Option<str>, owner: Option<sl.model.Side>) -> Option<str> {
+    let .Some(d) = code_digits(code) else { return .None }
+    let .Some(side) = owner else { return .None }
+    let mine: i64 = if side is .Away { d[1] } else { d[2] }
+    let theirs: i64 = if side is .Away { d[2] } else { d[1] }
+    let their_goalie: i64 = if side is .Away { d[3] } else { d[0] }
+    if their_goalie == 0 { return .Some("empty net") }
+    if mine > theirs { return .Some("power play") }
+    if mine < theirs { return .Some("shorthanded") }
+    .Some(if mine == 5 { "even strength" } else { "$mine on $theirs" })
+}
+
+priv fn humanize(key: Option<str>) -> str { (key ?? "").replace("-", " ") }
+
+/// Names by player id, from the roster spots.
+priv struct Names { by_id: Map<i64, str> }
+
+priv fn names_of(pbp: NhlPlayByPlay) -> Names {
+    let by_id: Map<i64, str> = Map.new()
+    for r in pbp.roster_spots {
+        let parts: Vec<str> = []
+        if text_of(r.first_name.clone()) is .Some(f) && f != "" { parts.push(f) }
+        if text_of(r.last_name.clone()) is .Some(l) && l != "" { parts.push(l) }
+        let n: str = std.text.join(parts, " ")
+        by_id.insert(r.player_id, if n == "" { "#${r.player_id}" } else { n })
+    }
+    Names { by_id }
+}
+
+/// `name(id)`: `""` without an id (or id 0), else the roster name or `#id`.
+priv fn name_of(names: Names, id: Option<i64>) -> str {
+    let .Some(i) = id else { return "" }
+    if i == 0 { return "" }
+    match names.by_id.get_view(i) {
+        .Some(n) => n.to_owned(),
+        .None => "#$i",
+    }
+}
+
+/// `${n ?? '–'}`.
+priv fn total(n: Option<i64>) -> str {
+    match n {
+        .Some(v) => "$v",
+        .None => "–",
+    }
+}
+
+priv fn add(mut involved: Vec<sl.model.InvolvedPlayer>, names: Names, id: Option<i64>, role: str) {
+    let .Some(i) = id else { return }
+    if i == 0 { return }
+    let sid: str = "$i"
+    for p in involved { if p.source_id == sid { return } }
+    involved.push(sl.model.InvolvedPlayer { source_id: sid, name: name_of(names, id), role: role.clone() })
+}
+
+priv struct Described { description: str, involved: Vec<sl.model.InvolvedPlayer> }
+
+priv fn describe(row: NhlPlay, d: NhlDetails, team_abbr: str, names: Names, strength_label: Option<str>) -> Described {
+    let involved: Vec<sl.model.InvolvedPlayer> = []
+    let shot: str = match d.shot_type {
+        .Some(t) if t != "" => ", ${humanize(.Some(t.clone()))} shot",
+        _ => "",
+    }
+    let k: str = row.type_desc_key.clone()
+    let description: str = if k == "goal" {
+        add(mut involved, names, d.scoring_player_id, "scorer")
+        add(mut involved, names, d.assist1_player_id, "assist")
+        add(mut involved, names, d.assist2_player_id, "assist")
+        add(mut involved, names, d.goalie_in_net_id, "goalie")
+        let assists: Vec<str> = []
+        if d.assist1_player_id is .Some(a) && a != 0 {
+            assists.push("${name_of(names, d.assist1_player_id)} (${total(d.assist1_player_total)})")
+        }
+        if d.assist2_player_id is .Some(a) && a != 0 {
+            assists.push("${name_of(names, d.assist2_player_id)} (${total(d.assist2_player_total)})")
+        }
+        let sl_: str = strength_label ?? ""
+        let tag: str = if sl_ == "power play" {
+            " Power-play goal."
+        } else if sl_ == "shorthanded" {
+            " Shorthanded goal."
+        } else if sl_ == "empty net" {
+            " Empty-net goal."
+        } else { "" }
+        let assist_text: str = if assists.len() > 0 { " Assists: ${std.text.join(assists, ", ")}." } else { " Unassisted." }
+        "$team_abbr goal: ${name_of(names, d.scoring_player_id)} (${total(d.scoring_player_total)})$shot.$assist_text$tag"
+    } else if k == "shot-on-goal" {
+        add(mut involved, names, d.shooting_player_id, "shooter")
+        add(mut involved, names, d.goalie_in_net_id, "goalie")
+        let saved: str = if d.goalie_in_net_id is .Some(g) && g != 0 { ", saved by ${name_of(names, d.goalie_in_net_id)}" } else { "" }
+        "$team_abbr shot on goal by ${name_of(names, d.shooting_player_id)}$shot$saved."
+    } else if k == "missed-shot" {
+        add(mut involved, names, d.shooting_player_id, "shooter")
+        let why: str = match d.reason {
+            .Some(r) if r != "" => " (${humanize(.Some(r.clone()))})",
+            _ => "",
+        }
+        "$team_abbr ${name_of(names, d.shooting_player_id)} misses$why."
+    } else if k == "blocked-shot" {
+        add(mut involved, names, d.shooting_player_id, "shooter")
+        add(mut involved, names, d.blocking_player_id, "blocker")
+        "${name_of(names, d.shooting_player_id)}'s shot blocked by $team_abbr ${name_of(names, d.blocking_player_id)}."
+    } else if k == "hit" {
+        add(mut involved, names, d.hitting_player_id, "hitter")
+        add(mut involved, names, d.hittee_player_id, "hittee")
+        "$team_abbr ${name_of(names, d.hitting_player_id)} hits ${name_of(names, d.hittee_player_id)}."
+    } else if k == "faceoff" {
+        add(mut involved, names, d.winning_player_id, "winner")
+        add(mut involved, names, d.losing_player_id, "loser")
+        "$team_abbr ${name_of(names, d.winning_player_id)} wins the faceoff against ${name_of(names, d.losing_player_id)}."
+    } else if k == "giveaway" {
+        add(mut involved, names, d.player_id, "player")
+        "$team_abbr giveaway by ${name_of(names, d.player_id)}."
+    } else if k == "takeaway" {
+        add(mut involved, names, d.player_id, "player")
+        "$team_abbr takeaway by ${name_of(names, d.player_id)}."
+    } else if k == "penalty" {
+        // `committedByPlayerId ?? servedByPlayerId`: `??` only skips a missing id.
+        let penalized: Option<i64> = if d.committed_by_player_id is .Some(_) { d.committed_by_player_id } else { d.served_by_player_id }
+        add(mut involved, names, penalized, "penalized")
+        add(mut involved, names, d.drawn_by_player_id, "drew penalty")
+        let who: str = if d.committed_by_player_id is .Some(c) && c != 0 { name_of(names, d.committed_by_player_id) } else { "$team_abbr bench" }
+        let mins: str = if d.duration is .Some(m) && m != 0 { " ($m min)" } else { "" }
+        let drawn: str = if d.drawn_by_player_id is .Some(x) && x != 0 { ", drawn by ${name_of(names, d.drawn_by_player_id)}." } else { "." }
+        "Penalty, $team_abbr $who: ${humanize(d.desc_key.clone())}$mins$drawn"
+    } else if k == "failed-shot-attempt" {
+        add(mut involved, names, d.shooting_player_id, "shooter")
+        add(mut involved, names, d.goalie_in_net_id, "goalie")
+        "Shootout: $team_abbr ${name_of(names, d.shooting_player_id)} is stopped."
+    } else {
+        humanize(.Some(k.clone()))
+    }
+    Described { description, involved }
+}
+
+priv fn significance(row: NhlPlay) -> sl.model.Significance {
+    // Goals are Scoring via the score change.
+    if row.type_desc_key == "goal" { return .Scoring }
+    if row.type_desc_key == "penalty" { return .Notable }
+    .Routine
+}
+
+/// "EDM power play", "5 on 5", "VAN goalie pulled"… for the Situation strip.
+priv fn situation_text(code: Option<str>, away_abbr: str, home_abbr: str) -> Option<str> {
+    let .Some(d) = code_digits(code) else { return .None }
+    let (ag, as_, hs, hg) = (d[0], d[1], d[2], d[3])
+    if ag == 0 { return .Some("$away_abbr goalie pulled") }
+    if hg == 0 { return .Some("$home_abbr goalie pulled") }
+    if as_ > hs { return .Some("$away_abbr power play ($as_ on $hs)") }
+    if hs > as_ { return .Some("$home_abbr power play ($hs on $as_)") }
+    .Some("$as_ on $hs")
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Penalty { infraction: str, minutes: Option<i64> }
+
+@derive(Copy, Eq, Show, std.Json)
+priv struct Sog { away: i64, home: i64 }
+
+/// NHL's Play Detail payload (`detail`).
+@derive(Eq, Show, std.Json)
+priv struct PlayDetail {
+    @std.Json(rename_all: "camelCase") shot_type: Option<str>,
+    strength: Option<str>,
+    zone: Option<str>,
+    x: Option<i64>,
+    y: Option<i64>,
+    reason: Option<str>,
+    penalty: Option<Penalty>,
+    shots_on_goal: Option<Sog>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct SituationDetail {
+    strength: Option<str>,
+    intermission: bool,
+}
+
+/// The rows in the feed's order: by `sortOrder ?? eventId`, stable like
+/// `Array.prototype.sort`.
+priv fn sorted_rows(plays: Vec<NhlPlay>) -> Vec<NhlPlay> {
+    let order: Vec<(i64, u64)> = []
+    for i in 0..plays.len() {
+        let p = plays[i]
+        order.push((p.sort_order ?? p.event_id, i))
+    }
+    order.sort()
+    let out: Vec<NhlPlay> = []
+    for o in order { out.push(plays[o.1].clone()) }
+    out
+}
+
+pub fn parse_game(pbp: NhlPlayByPlay, box_: Option<NhlBoxscore>) -> sl.model.GameSnapshot {
+    let status = map_status(pbp.game_state.clone(), pbp.game_schedule_state.clone())
+    let away = team(pbp.away_team)
+    let home = team(pbp.home_team)
+    let names = names_of(pbp)
+    let away_id: i64 = pbp.away_team.id
+    let home_id: i64 = pbp.home_team.id
+
+    let rows = sorted_rows(pbp.plays.clone())
+    let plays: Vec<sl.model.SourceItem> = []
+    let milestones: Vec<sl.model.SourceItem> = []
+    let score = sl.model.Score.zero()
+
+    for row in rows {
+        let (pnum, ptype): (i64, Option<str>) = match row.period_descriptor {
+            .Some(p) => (p.number, p.period_type.clone()),
+            .None => (1, .None),
+        }
+        let sequence: i64 = row.sort_order ?? row.event_id
+        let occurred_at = estimate_time(pbp.start_time_utc, pnum, row.time_in_period.clone())
+        let label = period_label(pnum, ptype.clone())
+
+        if row.type_desc_key == "period-end" {
+            let reg: bool = match ptype {
+                .Some(t) => t == "REG" || t == "",
+                .None => true,
+            }
+            let what: str = if reg { "$label period" } else { label.clone() }
+            milestones.push(.Milestone {
+                milestone: .SegmentEnd,
+                key: "end:$pnum",
+                sequence,
+                occurred_at,
+                time_estimated: .Some(true),
+                segment_label: label.clone(),
+                score,
+                description: "End of $what: ${sl.sources.score_line(away, home, score)}",
+            })
+            continue
+        }
+        // The Final Milestone covers the feed's game-end.
+        if row.type_desc_key == "game-end" { continue }
+        if !is_play_type(row.type_desc_key) { continue }
+
+        let d: NhlDetails = row.details.clone() ?? NhlDetails.default()
+        let owner_id: Option<i64> = d.event_owner_team_id
+        let owner: Option<sl.model.Side> = match owner_id {
+            .Some(id) if id == home_id => .Some(.Home),
+            .Some(id) if id == away_id => .Some(.Away),
+            _ => .None,
+        }
+        let abbr: str = match owner {
+            .Some(.Home) => home.abbreviation.clone(),
+            .Some(.Away) => away.abbreviation.clone(),
+            .None => "",
+        }
+        if row.type_desc_key == "goal" {
+            score = sl.model.Score { away: d.away_score ?? score.away, home: d.home_score ?? score.home }
+        }
+        let st = strength(row.situation_code.clone(), owner)
+        let described = describe(row, d, abbr, names, st.clone())
+        let tr: str = row.time_remaining.clone() ?? ""
+        let detail = PlayDetail {
+            shot_type: d.shot_type.clone(),
+            strength: st,
+            zone: d.zone_code.clone(),
+            x: d.x_coord,
+            y: d.y_coord,
+            reason: match d.reason {
+                .Some(r) if r != "" => .Some(humanize(.Some(r.clone()))),
+                _ => .None,
+            },
+            penalty: if row.type_desc_key == "penalty" {
+                .Some(Penalty { infraction: humanize(d.desc_key.clone()), minutes: d.duration })
+            } else { .None },
+            shots_on_goal: match d.away_sog {
+                .Some(a) => .Some(Sog { away: a, home: d.home_sog ?? 0 }),
+                .None => .None,
+            },
+        }
+        plays.push(.Play {
+            key: "ev:${row.event_id}",
+            sequence,
+            occurred_at,
+            time_estimated: .Some(true),
+            segment_label: "$label $tr".trim(),
+            score,
+            description: described.description,
+            play_type: if row.type_desc_key == "penalty" && (d.desc_key ?? "") == "fighting" { "fight" } else { row.type_desc_key.clone() },
+            significance: significance(row),
+            side: owner,
+            involved: described.involved,
+            credits: [],
+            detail: std.json.encode(detail),
+        })
+    }
+
+    let final_score = sl.model.Score {
+        away: pbp.away_team.score ?? score.away,
+        home: pbp.home_team.score ?? score.home,
+    }
+    let suffix: str = match pbp.period_descriptor {
+        .Some(p) => match p.period_type {
+            .Some(t) if t == "SO" => "/SO",
+            .Some(t) if t == "OT" => "/OT",
+            _ => "",
+        },
+        .None => "",
+    }
+    let first_play: Option<(i64, str)> = match plays.get_view(0) {
+        .Some(p) => .Some((p.sequence(), p.occurred_at())),
+        .None => .None,
+    }
+    let last_play: Option<(i64, str)> = if plays.len() > 0 {
+        let p = plays[plays.len() - 1]
+        .Some((p.sequence(), p.occurred_at()))
+    } else { .None }
+    // Without Plays, the Final follows the last period's end.
+    let final_at: Option<str> = match last_play {
+        .Some((_, at)) => .Some(at.clone()),
+        .None => if milestones.len() > 0 { .Some(milestones[milestones.len() - 1].occurred_at()) } else { .None },
+    }
+    let ends = sl.sources.GameEnds {
+        status,
+        starts_at: pbp.start_time_utc.clone(),
+        score: final_score,
+        start_label: "1st",
+        start_verb: "Puck drop",
+        // The feed's game-end is skipped above: the Final covers it.
+        final_label: .Some("Final$suffix"),
+        final_at,
+        time_estimated: true,
+    }
+    let more = sl.sources.game_milestones(away, home, ends, first_play, last_play)
+    milestones.append_move(move more)
+
+    let box_score = boxscore(box_, plays, away, home)
+    let items: Vec<sl.model.SourceItem> = []
+    items.append_move(move plays)
+    items.append_move(move milestones)
+
+    let live: bool = status is .Live | .Delayed
+    let (cur_num, cur_type): (i64, Option<str>) = match pbp.period_descriptor {
+        .Some(p) => (p.number, p.period_type.clone()),
+        .None => (1, .None),
+    }
+    let in_intermission: bool = match pbp.clock {
+        .Some(c) => c.in_intermission ?? false,
+        .None => false,
+    }
+    let clock_remaining: str = match pbp.clock {
+        .Some(c) => c.time_remaining.clone() ?? "",
+        .None => "",
+    }
+    let last_code: Option<str> = if rows.len() > 0 { rows[rows.len() - 1].situation_code.clone() } else { .None }
+    let situation: Option<sl.model.Situation> = if live {
+        let pl = period_label(cur_num, cur_type)
+        .Some(sl.model.Situation {
+            segment_label: if in_intermission { "End of $pl" } else { "$pl $clock_remaining".trim() },
+            detail: std.json.encode(SituationDetail {
+                strength: situation_text(last_code, away.abbreviation, home.abbreviation),
+                intermission: in_intermission,
+            }),
+        })
+    } else { .None }
+
+    sl.model.GameSnapshot {
+        league: .Nhl,
+        source_game_id: "${pbp.id}",
+        status,
+        starts_at: pbp.start_time_utc.clone(),
+        sports_day: pbp.game_date.clone() ?? pbp.start_time_utc[0..10].clone(),
+        away,
+        home,
+        score: final_score,
+        situation,
+        items,
+        box_score,
+        poll_hint_seconds: .None,
+        pause: if status is .Live && in_intermission { .Some(.Long) } else { .None },
+        fallback: .None,
+        box_partial: .None,
+    }
+}
+
+priv fn period_index(segment_label: str) -> i64 {
+    let words = segment_label.split(" ")
+    let label: str = if words.len() > 0 { words[0].clone() } else { "" }
+    if label == "1st" { return 1 }
+    if label == "2nd" { return 2 }
+    if label == "3rd" { return 3 }
+    if label == "OT" { return 4 }
+    // /^(\d+)OT$/
+    if label.len() > 2 && label.ends_with("OT") {
+        let n: view str = label[0..label.len() - 2]
+        for i in 0..n.len() {
+            let b: u8 = n.byte(i)
+            if b < '0' || b > '9' { return 0 }
+        }
+        return 3 + (std.num.parse_i64(n) ?? 0)
+    }
+    0
+}
+
+priv fn skater_cells(s: NhlSkaterLine) -> Vec<sl.model.Cell> {
+    [
+        sl.model.Cell.int(s.goals ?? 0),
+        sl.model.Cell.int(s.assists ?? 0),
+        sl.model.Cell.int(s.points ?? 0),
+        sl.model.Cell.int(s.plus_minus ?? 0),
+        sl.model.Cell.int(s.sog ?? 0),
+        sl.model.Cell.int(s.hits ?? 0),
+        sl.model.Cell.int(s.pim ?? 0),
+        sl.model.Cell.text(s.toi.clone() ?? "0:00"),
+    ]
+}
+
+/// `x.toFixed(3).replace(/^0/, '')`: ".912".
+pub fn rate3(x: f64) -> str {
+    let fixed = sl.format.to_fixed(x, 3)
+    if fixed.starts_with("0") { fixed[1..].clone() } else { fixed }
+}
+
+/// `s.replace('/', '-')`: the first slash only.
+priv fn first_slash_to_dash(s: str) -> str {
+    let at: u64 = s.find("/") catch { NotFound => return s.clone() }
+    "${s[0..at]}-${s[at + 1..]}"
+}
+
+priv fn goalie_cells(g: NhlGoalieLine) -> Vec<sl.model.Cell> {
+    [
+        sl.model.Cell.text(first_slash_to_dash(g.save_shots_against.clone() ?? "0/0")),
+        sl.model.Cell.int(g.goals_against ?? 0),
+        sl.model.Cell.text(match g.save_pctg {
+            .Some(p) => rate3(p),
+            .None => "–",
+        }),
+        sl.model.Cell.text(g.toi.clone() ?? "0:00"),
+    ]
+}
+
+priv fn player_ref(id: i64, name: Option<Localized>) -> sl.model.SourceRef {
+    sl.model.SourceRef { source_id: "$id", name: text_of(name) ?? "#$id" }
+}
+
+priv fn boxscore(
+    box_: Option<NhlBoxscore>,
+    plays: Vec<sl.model.SourceItem>,
+    away: sl.model.SourceTeam,
+    home: sl.model.SourceTeam,
+) -> Option<sl.model.SourceBox> {
+    // Goals by period, from the goal Plays (the boxscore has no linescore).
+    let periods: i64 = 3
+    for p in plays {
+        if p is .Play { segment_label, .. } {
+            periods = std.num.max(periods, period_index(segment_label))
+        }
+    }
+    let away_goals: Vec<Option<i64>> = []
+    let home_goals: Vec<Option<i64>> = []
+    for i in 0..periods {
+        let a: i64 = 0
+        let h: i64 = 0
+        for p in plays {
+            if p is .Play { play_type, side, segment_label, .. } && play_type == "goal" && period_index(segment_label) == i + 1 {
+                if side is .Some(.Away) { a += 1 }
+                if side is .Some(.Home) { h += 1 }
+            }
+        }
+        away_goals.push(.Some(a))
+        home_goals.push(.Some(h))
+    }
+
+    let stats: Option<NhlPlayerStats> = match box_ {
+        .Some(b) => b.player_by_game_stats.clone(),
+        .None => .None,
+    }
+    let tables: Vec<sl.model.BoxTable> = []
+    for side in [sl.model.Side.Away, sl.model.Side.Home] {
+        let line: Option<NhlTeamStats> = match stats {
+            .Some(s) => if side is .Away { s.away_team.clone() } else { s.home_team.clone() },
+            .None => .None,
+        }
+        let .Some(t) = line else { continue }
+        let abbr: str = if side is .Away { away.abbreviation.clone() } else { home.abbreviation.clone() }
+        let rows: Vec<sl.model.BoxRow> = []
+        for s in t.forwards {
+            rows.push(sl.model.BoxRow { player: player_ref(s.player_id, s.name.clone()), note: s.position.clone(), sub: false, values: skater_cells(s) })
+        }
+        for s in t.defense {
+            rows.push(sl.model.BoxRow { player: player_ref(s.player_id, s.name.clone()), note: s.position.clone(), sub: false, values: skater_cells(s) })
+        }
+        tables.push(sl.model.BoxTable {
+            side,
+            title: "$abbr Skaters",
+            columns: ["G", "A", "P", "+/-", "SOG", "HIT", "PIM", "TOI"],
+            rows,
+        })
+        let goalies: Vec<sl.model.BoxRow> = []
+        for g in t.goalies {
+            let played: bool = match g.toi {
+                .Some(x) => x != "" && x != "00:00",
+                .None => false,
+            }
+            if !played { continue }
+            goalies.push(sl.model.BoxRow {
+                player: player_ref(g.player_id, g.name.clone()),
+                note: .None,
+                sub: !(g.starter ?? false),
+                values: goalie_cells(g),
+            })
+        }
+        tables.push(sl.model.BoxTable {
+            side,
+            title: "$abbr Goalies",
+            columns: ["SV-SA", "GA", "SV%", "TOI"],
+            rows: goalies,
+        })
+    }
+    if plays.len() == 0 && tables.len() == 0 { return .None }
+
+    let segments: Vec<str> = []
+    for i in 0..periods {
+        segments.push(if i < 3 { "${i + 1}" } else if i == 3 { "OT" } else { "${i - 2}OT" })
+    }
+    let (box_away, box_home): (Option<NhlTeam>, Option<NhlTeam>) = match box_ {
+        .Some(b) => (b.away_team.clone(), b.home_team.clone()),
+        .None => (.None, .None),
+    }
+    let away_total: i64 = match box_away { .Some(t) if t.score is .Some(_) => t.score ?? 0, _ => total_goals(away_goals) }
+    let home_total: i64 = match box_home { .Some(t) if t.score is .Some(_) => t.score ?? 0, _ => total_goals(home_goals) }
+    let away_sog: i64 = match box_away { .Some(t) => t.sog ?? 0, .None => 0 }
+    let home_sog: i64 = match box_home { .Some(t) => t.sog ?? 0, .None => 0 }
+    .Some(sl.model.SourceBox {
+        linescore: sl.model.Linescore {
+            segments,
+            away: away_goals,
+            home: home_goals,
+            total_columns: ["G", "SOG"],
+            away_totals: [away_total, away_sog],
+            home_totals: [home_total, home_sog],
+        },
+        tables,
+        team_stats: nhl_team_stats(stats),
+    })
+}
+
+priv fn total_goals(v: Vec<Option<i64>>) -> i64 {
+    let n: i64 = 0
+    for x in v { n += x ?? 0 }
+    n
+}
+
+/// NHL's team totals, summed from its skaters (and goalies' saves).
+priv struct NhlStatRow { label: str, key: str, lower: bool }
+
+const NHL_TEAM_STATS: [NhlStatRow; 8] = [
+    NhlStatRow { label: "Shots on goal", key: "sog", lower: false },
+    NhlStatRow { label: "Power-play goals", key: "powerPlayGoals", lower: false },
+    NhlStatRow { label: "Saves", key: "saves", lower: false },
+    NhlStatRow { label: "Hits", key: "hits", lower: false },
+    NhlStatRow { label: "Blocked shots", key: "blockedShots", lower: false },
+    NhlStatRow { label: "Takeaways", key: "takeaways", lower: false },
+    NhlStatRow { label: "Giveaways", key: "giveaways", lower: true },
+    NhlStatRow { label: "Penalty minutes", key: "pim", lower: true },
+]
+
+priv fn skater_stat(s: NhlSkaterLine, key: str) -> i64 {
+    let v: Option<i64> = if key == "sog" { s.sog }
+        else if key == "hits" { s.hits }
+        else if key == "blockedShots" { s.blocked_shots }
+        else if key == "powerPlayGoals" { s.power_play_goals }
+        else if key == "pim" { s.pim }
+        else if key == "giveaways" { s.giveaways }
+        else if key == "takeaways" { s.takeaways }
+        else { .None }
+    v ?? 0
+}
+
+priv fn team_total(t: NhlTeamStats, key: str) -> i64 {
+    let n: i64 = 0
+    if key == "saves" {
+        for g in t.goalies { n += g.saves ?? 0 }
+        return n
+    }
+    for s in t.forwards { n += skater_stat(s, key) }
+    for s in t.defense { n += skater_stat(s, key) }
+    n
+}
+
+priv fn nhl_team_stats(stats: Option<NhlPlayerStats>) -> Option<Vec<sl.model.TeamStat>> {
+    let .Some(s) = stats else { return .None }
+    let .Some(away) = s.away_team.clone() else { return .None }
+    let .Some(home) = s.home_team.clone() else { return .None }
+    let out: Vec<sl.model.TeamStat> = []
+    for row in NHL_TEAM_STATS {
+        out.push(sl.model.TeamStat {
+            label: row.label.clone(),
+            away: "${team_total(away, row.key)}",
+            home: "${team_total(home, row.key)}",
+            compare: .None,
+            lower: if row.lower { .Some(true) } else { .None },
+        })
+    }
+    .Some(out)
+}
+
+pub fn parse_schedule(schedule: NhlSchedule, sports_day: str) -> Vec<sl.model.ScheduledGame> {
+    let out: Vec<sl.model.ScheduledGame> = []
+    for day in schedule.game_week {
+        if day.date != sports_day { continue }
+        for g in day.games {
+            out.push(sl.model.ScheduledGame {
+                league: .Nhl,
+                source_game_id: "${g.id}",
+                status: map_status(g.game_state.clone(), g.game_schedule_state.clone()),
+                starts_at: g.start_time_utc.clone(),
+                sports_day: sports_day.clone(),
+                away: team(g.away_team),
+                home: team(g.home_team),
+                score: sl.model.Score { away: g.away_team.score ?? 0, home: g.home_team.score ?? 0 },
+                overtime: .None,
+            })
+        }
+        // `find`: only the first day with that date.
+        break
+    }
+    out
+}

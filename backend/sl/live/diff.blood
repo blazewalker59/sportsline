@@ -1,0 +1,170 @@
+/// Play diffing for a live Game: compares what a Source reports now with what
+/// was already seen and classifies each difference as new, a Revision, an
+/// Overturn or a Removal (CONTEXT.md). A port of `src/lib/live/diff.ts`.
+///
+/// The fingerprint hash is the TypeScript's exactly (FNV-1a over the item's
+/// JSON by UTF-16 code unit), so a Blood LiveGame could take over from a
+/// TypeScript one with the same stored `seen` rows.
+namespace sl.live
+
+/// What a LiveGame remembers about an item it has already published.
+@derive(Eq, Show, std.Json)
+pub struct SeenItem {
+    pub id: str,
+    pub description: str,
+    pub hash: str,
+    pub scoring: bool,
+    pub score: sl.model.Score,
+    /// A play's Involved Players, when it had any.
+    @std.Json(omit_empty: true) pub involved: Option<Vec<sl.model.InvolvedPlayer>>,
+    /// When this item was first seen, if that replaced an estimated time.
+    @std.Json(rename: "stampedAt", omit_empty: true) pub stamped_at: Option<str>,
+}
+
+@derive(Eq, Show)
+pub enum ItemChange {
+    Added { item: sl.model.SourceItem },
+    Revised { item: sl.model.SourceItem, seen: SeenItem },
+    Overturned { item: sl.model.SourceItem, seen: SeenItem },
+    Removed { key: str, seen: SeenItem },
+}
+
+/// A poll that would remove more than this many items at once is treated as
+/// a Source glitch (truncated or partial response) and its Removals ignored.
+pub const MAX_REMOVALS_PER_POLL: u64 = 3
+
+/// FNV-1a, 32-bit, over `text`'s UTF-16 code units (`charCodeAt`): cheap,
+/// stable change detection (not security). Lower-case hex, no padding.
+@overflow(wrap)
+pub fn hash(text: str) -> str {
+    let h: u32 = 0x811c9dc5
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c: u32 = d.c
+        at += d.len
+        if c >= 0x10000 {
+            let v: u32 = c - 0x10000
+            h = (h ^ (0xd800 + (v >> 10))) * 0x01000193
+            h = (h ^ (0xdc00 + (v & 0x3ff))) * 0x01000193
+        } else {
+            h = (h ^ c) * 0x01000193
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_hex(h.to_u64(), 0, .Lower)
+    out.to_str() ?? ""
+}
+
+pub struct Fingerprint {
+    pub description: str,
+    pub hash: str,
+    pub scoring: bool,
+    pub score: sl.model.Score,
+}
+
+pub fn fingerprint(item: sl.model.SourceItem) -> Fingerprint {
+    let (description, score, scoring): (str, sl.model.Score, bool) = match item {
+        .Play { description, score, significance, .. } => (description.clone(), score, significance is .Scoring),
+        .Milestone { description, score, .. } => (description.clone(), score, false),
+    }
+    Fingerprint { description, hash: hash(std.json.encode(item)), scoring, score }
+}
+
+pub fn item_key(item: sl.model.SourceItem) -> str {
+    match item {
+        .Play { key, .. } => key.clone(),
+        .Milestone { key, .. } => key.clone(),
+    }
+}
+
+/// A Source on its fallback may name a play's players only while it's the
+/// latest (ESPN's summary): a play it now gives no one keeps those seen
+/// before, rather than losing them in a Revision.
+pub fn keep_involved(seen: Map<str, SeenItem>, move items: Vec<sl.model.SourceItem>) -> Vec<sl.model.SourceItem> {
+    let out: Vec<sl.model.SourceItem> = []
+    for item in move items {
+        let keep: Option<Vec<sl.model.InvolvedPlayer>> = match item {
+            .Play { key, involved, .. } if involved.len() == 0 => match seen.get_view(key) {
+                .Some(before) => match before.involved {
+                    .Some(was) if was.len() > 0 => .Some(was.clone()),
+                    _ => .None,
+                },
+                .None => .None,
+            },
+            _ => .None,
+        }
+        out.push(match move keep {
+            .Some(players) => item.with_involved(move players),
+            .None => item,
+        })
+    }
+    out
+}
+
+/// The share of plays naming anyone Involved; None with no plays.
+pub fn involved_share(items: Vec<sl.model.SourceItem>) -> Option<f64> {
+    let plays: u64 = 0
+    let named: u64 = 0
+    for item in items {
+        if item is .Play { involved, .. } {
+            plays += 1
+            if involved.len() > 0 { named += 1 }
+        }
+    }
+    if plays == 0 { .None } else { .Some(named.to_f64() / plays.to_f64()) }
+}
+
+pub fn diff_items(seen: Map<str, SeenItem>, items: Vec<sl.model.SourceItem>) -> Vec<ItemChange> {
+    let changes: Vec<ItemChange> = []
+    let present: Set<str> = Set.new()
+
+    for item in items {
+        let key = item_key(item)
+        present.insert(key.clone())
+        let .Some(before) = seen.get_view(key) else {
+            changes.push(.Added { item: item.clone() })
+            continue
+        }
+        let now = fingerprint(item)
+        if now.hash == before.hash { continue }
+        // An Overturn undoes a scoring outcome; any other change is a Revision.
+        if before.scoring && !now.scoring {
+            changes.push(.Overturned { item: item.clone(), seen: before.to_owned() })
+        } else {
+            changes.push(.Revised { item: item.clone(), seen: before.to_owned() })
+        }
+    }
+
+    let removals: Vec<ItemChange> = []
+    let keys = seen.keys_view()
+    for k in keys {
+        if !present.contains(k) {
+            if seen.get_view(k) is .Some(before) {
+                removals.push(.Removed { key: k.clone(), seen: before.to_owned() })
+            }
+        }
+    }
+    if items.len() > 0 && removals.len() <= MAX_REMOVALS_PER_POLL {
+        changes.append_move(move removals)
+    }
+    changes
+}
+
+pub fn ItemChange.kind(c: ItemChange) -> str {
+    match c {
+        .Added { .. } => "added",
+        .Revised { .. } => "revised",
+        .Overturned { .. } => "overturned",
+        .Removed { .. } => "removed",
+    }
+}
+
+pub fn ItemChange.key(c: ItemChange) -> str {
+    match c {
+        .Added { item } => item_key(item),
+        .Revised { item, .. } => item_key(item),
+        .Overturned { item, .. } => item_key(item),
+        .Removed { key, .. } => key.clone(),
+    }
+}

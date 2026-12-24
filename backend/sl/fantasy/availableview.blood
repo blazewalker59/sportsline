@@ -1,0 +1,334 @@
+/// How a league's Available players are browsed (CONTEXT.md, "Available
+/// players"): searched, narrowed by position, laid out in stat tables,
+/// sorted by a column and paged. A port of
+/// `src/lib/fantasy/availableView.ts`; a column's cell and value are a
+/// `ColumnKind` here where the TypeScript keeps two closures. Pure.
+namespace sl.fantasy
+
+pub const AVAILABLE_PAGE: i64 = 50
+
+priv const DASH: str = "–"
+
+priv fn pts(n: Option<f64>) -> str { match n { .Some(v) => sl.format.to_fixed(v, 1), .None => "—" } }
+
+@derive(Eq, Show, std.Json)
+pub struct PositionGroup {
+    pub label: str,
+    pub ids: Vec<i64>,
+}
+
+/// Each position among the Players, those sharing a name merged (OF).
+pub fn available_positions(sport: FantasySport, players: Vec<AvailablePlayer>) -> Vec<PositionGroup> {
+    let ids: Vec<i64> = []
+    for p in players { if p.position_id is .Some(id) { if !ids.contains(id) { ids.push(id) } } }
+    ids.sort()
+    let groups: Vec<PositionGroup> = []
+    for id in ids {
+        let label: str = position_name(sport, id) ?? "Pos $id"
+        match (groups.find_index { g => g.label == label }) {
+            .Some(i) => groups[i].ids.push(id),
+            .None => groups.push(PositionGroup { label, ids: [id] }),
+        }
+    }
+    groups
+}
+
+/// What a column shows and sorts by.
+@derive(Eq, Show)
+pub enum ColumnKind {
+    Category { stat_id: i64, box: BoxColumn, per_game: bool },
+    Shooting { made: i64, attempts: i64 },
+    Proj,
+    Owned,
+    Change,
+    Fpts,
+    Avg,
+}
+
+@derive(Eq, Show)
+pub struct StatColumn {
+    pub key: str,
+    pub label: str,
+    pub reverse: bool,
+    pub kind: ColumnKind,
+}
+
+priv fn span_stats_of(s: Option<SpanStats>) -> Option<Stats> { match s { .Some(x) => x.stats.clone(), .None => .None } }
+
+priv fn per_game_value(sport: FantasySport, id: i64, s: Option<SpanStats>) -> Option<f64> {
+    let .Some(st) = span_stats_of(s) else { return .None }
+    match category_value(sport, id, st, .None) { .Some(n) if n.is_finite() => .Some(n), _ => .None }
+}
+
+priv fn num_of(n: Option<sl.model.Num>) -> Option<f64> { match n { .Some(x) => .Some(x.v), .None => .None } }
+
+/// A column's cell for a Player over a span.
+pub fn column_cell(sport: FantasySport, col: StatColumn, p: AvailablePlayer, s: Option<SpanStats>) -> str {
+    match col.kind {
+        .Category { stat_id, box, per_game } => {
+            if !per_game {
+                return match span_stats_of(s) { .Some(st) => box_cell(sport, box, .Some(st)), .None => DASH }
+            }
+            let .Some(n) = per_game_value(sport, stat_id, s) else { return DASH }
+            if is_rate(sport, stat_id) { format_category(sport, stat_id, .Some(n)) } else { sl.format.to_fixed(n, 1) }
+        },
+        .Shooting { made, attempts } => {
+            let .Some(st) = span_stats_of(s) else { return DASH }
+            let .Some(shots) = st.get("$attempts") else { return DASH }
+            "${sl.format.to_fixed(st.get("$made") ?? 0.0, 1)}/${sl.format.to_fixed(shots, 1)}"
+        },
+        .Proj => pts(num_of(p.projected)),
+        .Owned => match p.owned { .Some(o) => sl.format.to_fixed(o.v, 1), .None => DASH },
+        .Change => match p.owned_change { .Some(c) => "${if c.v > 0.0 { "+" } else { "" }}${sl.format.to_fixed(c.v, 1)}", .None => DASH },
+        .Fpts => pts(match s { .Some(x) => num_of(x.points), .None => .None }),
+        .Avg => pts(match s { .Some(x) => num_of(x.average), .None => .None }),
+    }
+}
+
+/// A column's value to sort by (`None`: nothing to compare).
+pub fn column_value(sport: FantasySport, col: StatColumn, p: AvailablePlayer, s: Option<SpanStats>) -> Option<f64> {
+    match col.kind {
+        .Category { stat_id, box, per_game } => {
+            if !per_game { return match span_stats_of(s) { .Some(st) => box_value(sport, box, st), .None => .None } }
+            per_game_value(sport, stat_id, s)
+        },
+        .Shooting { made, attempts } => {
+            let .Some(st) = span_stats_of(s) else { return .None }
+            if !st.has("$attempts") { return .None }
+            .Some(st.get("$made") ?? 0.0)
+        },
+        .Proj => num_of(p.projected),
+        .Owned => num_of(p.owned),
+        .Change => num_of(p.owned_change),
+        .Fpts => match s { .Some(x) => num_of(x.points), .None => .None },
+        .Avg => match s { .Some(x) => num_of(x.average), .None => .None },
+    }
+}
+
+priv fn standing_columns(available: AvailablePlayers) -> Vec<StatColumn> {
+    if available.order == "projected" { return [StatColumn { key: "proj", label: "Proj", reverse: false, kind: .Proj }] }
+    [
+        StatColumn { key: "owned", label: "Rost%", reverse: false, kind: .Owned },
+        StatColumn { key: "change", label: "+/−", reverse: false, kind: .Change },
+    ]
+}
+
+@derive(Eq, Show)
+pub struct AvailableTable {
+    pub title: Option<str>,
+    pub players: Vec<AvailablePlayer>,
+    pub columns: Vec<StatColumn>,
+}
+
+priv fn columns_of(sport: FantasySport, shown: Vec<LeagueCategory>, per_game: bool, standing: Vec<StatColumn>) -> Vec<StatColumn> {
+    let cats = player_columns(sport, shown)
+    let boxes = box_columns(sport, cats)
+    let out: Vec<StatColumn> = []
+    for i in 0..cats.len() {
+        let c = cats[i]
+        let b = boxes[i]
+        out.push(StatColumn {
+            key: "${c.stat_id}",
+            label: if per_game { c.label.clone() } else { b.label.clone() },
+            reverse: c.reverse,
+            kind: .Category { stat_id: c.stat_id, box: b.clone(), per_game },
+        })
+    }
+    if sport is .Basketball && per_game {
+        for b in boxes {
+            let .Some(made) = b.made else { continue }
+            let .Some(attempts) = b.attempts else { continue }
+            out.push(StatColumn { key: "$made/$attempts", label: b.label.clone(), reverse: false, kind: .Shooting { made, attempts } })
+        }
+    }
+    for s in standing { out.push(s.clone()) }
+    out
+}
+
+/// The tables a list shows: one, or baseball's batters and pitchers.
+pub fn available_tables(sport: FantasySport, available: AvailablePlayers, players: Vec<AvailablePlayer>) -> Vec<AvailableTable> {
+    let standing = standing_columns(available)
+    let .Some(categories) = available.categories else {
+        let cols: Vec<StatColumn> = [
+            StatColumn { key: "fpts", label: "FPTS", reverse: false, kind: .Fpts },
+            StatColumn { key: "avg", label: "Avg", reverse: false, kind: .Avg },
+        ]
+        for s in standing { cols.push(s.clone()) }
+        return [AvailableTable { title: .None, players: players.clone(), columns: cols }]
+    }
+    let per_game: bool = available.per_game == .Some(true)
+    if !(sport is .Baseball) {
+        return [AvailableTable { title: .None, players: players.clone(), columns: columns_of(sport, categories, per_game, standing) }]
+    }
+    let batters: Vec<AvailablePlayer> = []
+    let pitchers: Vec<AvailablePlayer> = []
+    for p in players { if is_pitcher(sport, p.position_id) { pitchers.push(p.clone()) } else { batters.push(p.clone()) } }
+    let batting: Vec<LeagueCategory> = []
+    let pitching: Vec<LeagueCategory> = []
+    for c in categories { if is_pitching(c.stat_id) { pitching.push(c.clone()) } else { batting.push(c.clone()) } }
+    let out: Vec<AvailableTable> = []
+    if batters.len() > 0 { out.push(AvailableTable { title: .Some("Batters"), players: batters, columns: columns_of(sport, batting, per_game, standing) }) }
+    if pitchers.len() > 0 { out.push(AvailableTable { title: .Some("Pitchers"), players: pitchers, columns: columns_of(sport, pitching, per_game, standing) }) }
+    out
+}
+
+priv fn span_of(p: AvailablePlayer, recent: bool) -> Option<SpanStats> {
+    match p.stats { .Some(s) => if recent { s.recent.clone() } else { s.season.clone() }, .None => .None }
+}
+
+/// Players by a column, best first; nothing to compare goes last.
+pub fn sorted_by(sport: FantasySport, players: Vec<AvailablePlayer>, column: StatColumn, recent: bool, flipped: bool) -> Vec<AvailablePlayer> {
+    let low_first: bool = column.reverse != flipped
+    let keyed: Vec<(Option<f64>, u64, AvailablePlayer)> = []
+    for i in 0..players.len() { keyed.push((column_value(sport, column, players[i], span_of(players[i], recent)), i, players[i].clone())) }
+    keyed.sort_by { a, b =>
+        let d: f64 = match (a.0, b.0) {
+            (.None, .None) => a.1.to_f64() - b.1.to_f64(),
+            (.None, .Some(_)) => 1.0,
+            (.Some(_), .None) => -1.0,
+            (.Some(x), .Some(y)) => {
+                let d1: f64 = if low_first { x - y } else { y - x }
+                if d1 != 0.0 && d1 == d1 { d1 } else { a.1.to_f64() - b.1.to_f64() }
+            },
+        }
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let out: Vec<AvailablePlayer> = []
+    for (_, _, p) in keyed { out.push(p.clone()) }
+    out
+}
+
+/// What the Players tab's controls choose (already parsed).
+@derive(Eq, Show, std.Json)
+pub struct AvailableViewInput {
+    pub q: str,
+    @std.Json(omit_empty: true) pub position: Option<str>,
+    pub span: str,
+    @std.Json(omit_empty: true) pub sort: Option<str>,
+    pub flipped: bool,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ColumnHead {
+    pub key: str,
+    pub label: str,
+    pub reverse: bool,
+}
+
+/// A row: the Player (`...p`), then its cells in JavaScript key order.
+@derive(Eq, Show)
+pub struct ViewPlayer {
+    pub player: AvailablePlayer,
+    pub cell_keys: Vec<str>,
+    pub cell_vals: Vec<str>,
+}
+
+impl std.Json for ViewPlayer {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let p: str = std.json.encode(x.player)
+        let cells: Vec<str> = []
+        for i in 0..x.cell_keys.len() { cells.push("${std.json.encode(x.cell_keys[i])}:${std.json.encode(x.cell_vals[i])}") }
+        std.json.put_raw_or_null(mut out, mut at, "${p[0..p.len() - 1]},\"cells\":{${std.text.join(cells, ",")}}}")
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> ViewPlayer fails { std.json.Bad } {
+        let p: AvailablePlayer = std.Json.from_json(bytes, mut at)?
+        ViewPlayer { player: p, cell_keys: [], cell_vals: [] }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ViewPlayer fails { std.json.Bad } {
+        let p: AvailablePlayer = std.Json.from_json_at(bytes, mut at, depth)?
+        ViewPlayer { player: p, cell_keys: [], cell_vals: [] }
+    }
+    fn absent() -> ViewPlayer fails { std.json.Bad } { fail std.json.Bad { at: 0u64, field: .None, expected: "ViewPlayer", found: std.json.Token.Missing } }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ViewTable {
+    pub title: Option<str>,
+    pub columns: Vec<ColumnHead>,
+    pub sort: Option<str>,
+    pub total: i64,
+    pub players: Vec<ViewPlayer>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AvailableView {
+    pub provider: str,
+    pub sport: FantasySport,
+    pub order: str,
+    @std.Json(rename: "recentLabel") pub recent_label: Option<str>,
+    @std.Json(rename: "perGame") pub per_game: bool,
+    pub positions: Vec<PositionGroup>,
+    pub position: Option<str>,
+    pub span: str,
+    pub found: i64,
+    pub tables: Vec<ViewTable>,
+    pub offset: i64,
+    pub limit: i64,
+    pub more: bool,
+}
+
+/// `Object.fromEntries`: integer-like keys ascending first, a repeated key
+/// keeping its first place and its last value.
+priv fn js_entries(mut keys: Vec<str>, mut vals: Vec<str>, k: str, v: str) {
+    if (keys.find_index { x => x == k }) is .Some(i) { vals[i] = v.clone(); return }
+    if is_index_key(k) {
+        let n: i64 = std.num.parse_i64(k) ?? 0
+        let at: u64 = 0
+        while at < keys.len() && is_index_key(keys[at]) && (std.num.parse_i64(keys[at]) ?? 0) < n { at += 1 }
+        keys.insert(at, k.clone()) ?? ()
+        vals.insert(at, v.clone()) ?? ()
+        return
+    }
+    keys.push(k.clone())
+    vals.push(v.clone())
+}
+
+/// One page of a league's Available players, browsed as the web browses them.
+pub fn available_view(sport: FantasySport, provider: str, available: AvailablePlayers, input: AvailableViewInput) -> AvailableView {
+    let positions = available_positions(sport, available.players)
+    let chosen: Option<PositionGroup> = match input.position {
+        .Some(want) => match (positions.find_index { g => g.label == want }) { .Some(i) => .Some(positions[i].clone()), .None => .None },
+        .None => .None,
+    }
+    let found = search_available(available.players, input.q, match chosen { .Some(g) => .Some(g.ids.clone()), .None => .None })
+    let span: str = if available.recent_label is .Some(_) { input.span.clone() } else { "season" }
+    let recent: bool = span == "recent"
+    let tables: Vec<ViewTable> = []
+    for t in available_tables(sport, available, found) {
+        let by: Option<StatColumn> = match input.sort {
+            .Some(k) if k != "" => match (t.columns.find_index { c => c.key == k }) { .Some(i) => .Some(t.columns[i].clone()), .None => .None },
+            _ => .None,
+        }
+        let rows: Vec<AvailablePlayer> = match by { .Some(c) => sorted_by(sport, t.players, c, recent, input.flipped), .None => t.players.clone() }
+        let heads: Vec<ColumnHead> = []
+        for c in t.columns { heads.push(ColumnHead { key: c.key.clone(), label: c.label.clone(), reverse: c.reverse }) }
+        let page: Vec<ViewPlayer> = []
+        let from: u64 = std.num.max(0i64, input.offset).to_u64()
+        let to: u64 = std.num.max(0i64, input.offset + input.limit).to_u64()
+        for i in from..std.num.min(to, rows.len()) {
+            let p = rows[i]
+            let s = span_of(p, recent)
+            let keys: Vec<str> = []
+            let vals: Vec<str> = []
+            for c in t.columns { js_entries(mut keys, mut vals, c.key, column_cell(sport, c, p, s)) }
+            page.push(ViewPlayer { player: p.clone(), cell_keys: keys, cell_vals: vals })
+        }
+        tables.push(ViewTable {
+            title: t.title.clone(), columns: heads,
+            sort: match by { .Some(c) => .Some(c.key.clone()), .None => .None },
+            total: rows.len().to_i64(), players: page,
+        })
+    }
+    let more: bool = tables.any { t => t.total > input.offset + input.limit }
+    AvailableView {
+        provider: provider.clone(), sport, order: available.order.clone(),
+        recent_label: available.recent_label.clone(),
+        per_game: available.per_game == .Some(true),
+        positions,
+        position: match chosen { .Some(g) => .Some(g.label.clone()), .None => .None },
+        span, found: found.len().to_i64(), tables,
+        offset: input.offset, limit: input.limit, more,
+    }
+}

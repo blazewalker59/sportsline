@@ -1,0 +1,136 @@
+/// What every League's parser builds the same way, whatever its Source: a port
+/// of `src/lib/sources/common.ts`.
+namespace sl.sources
+
+/// A Final or postponement sorts after everything else in its Game.
+pub const FINAL_SEQUENCE: i64 = 1_000_000_000
+
+/// "BOS 3, NYY 2".
+pub fn score_line(away: sl.model.SourceTeam, home: sl.model.SourceTeam, s: sl.model.Score) -> str {
+    "${away.abbreviation} ${s.away}, ${home.abbreviation} ${s.home}"
+}
+
+/// Does this score change give a team the lead it didn't have?
+pub fn takes_lead(before: sl.model.Score, after: sl.model.Score) -> bool {
+    let away_now: bool = after.away > after.home
+    let home_now: bool = after.home > after.away
+    (away_now && !(before.away > before.home)) || (home_now && !(before.home > before.away))
+}
+
+priv fn estimated(flag: bool) -> Option<bool> { if flag { .Some(true) } else { .None } }
+
+/// The Game under way, just before its first Play ("Tip-off: BOS @ NYK").
+pub fn start_milestone(
+    away: sl.model.SourceTeam,
+    home: sl.model.SourceTeam,
+    sequence: i64,
+    occurred_at: str,
+    segment_label: str,
+    verb: str,
+    time_estimated: bool,
+) -> sl.model.SourceItem {
+    .Milestone {
+        milestone: .Start,
+        key: "start",
+        sequence,
+        occurred_at: occurred_at.clone(),
+        time_estimated: estimated(time_estimated),
+        segment_label: segment_label.clone(),
+        score: sl.model.Score.zero(),
+        description: "$verb: ${away.abbreviation} @ ${home.abbreviation}",
+    }
+}
+
+/// The Final, labelled "Final", "Final/OT", "Final/11"…
+pub fn final_milestone(
+    away: sl.model.SourceTeam,
+    home: sl.model.SourceTeam,
+    label: str,
+    occurred_at: str,
+    score: sl.model.Score,
+    time_estimated: bool,
+) -> sl.model.SourceItem {
+    .Milestone {
+        milestone: .Final,
+        key: "final",
+        sequence: FINAL_SEQUENCE,
+        occurred_at: occurred_at.clone(),
+        time_estimated: estimated(time_estimated),
+        segment_label: label.clone(),
+        score,
+        description: "$label: ${score_line(away, home, score)}",
+    }
+}
+
+pub fn postponed_milestone(
+    away: sl.model.SourceTeam,
+    home: sl.model.SourceTeam,
+    occurred_at: str,
+    score: sl.model.Score,
+) -> sl.model.SourceItem {
+    .Milestone {
+        milestone: .Postponed,
+        key: "postponed",
+        sequence: FINAL_SEQUENCE,
+        occurred_at: occurred_at.clone(),
+        time_estimated: .None,
+        segment_label: "",
+        score,
+        description: "${away.abbreviation} @ ${home.abbreviation} postponed",
+    }
+}
+
+/// How a League's Game starts and ends, for `game_milestones`.
+pub struct GameEnds {
+    pub status: sl.model.GameStatus,
+    pub starts_at: str,
+    /// The Game's score as the Source reports it, for the Final.
+    pub score: sl.model.Score,
+    pub start_label: str,
+    pub start_verb: str,
+    /// `None` when the Source's own game end already made a Final.
+    pub final_label: Option<str>,
+    /// When the Final happened; by default, the last Play's time.
+    pub final_at: Option<str>,
+    pub time_estimated: bool,
+}
+
+/// The start, final and postponement Milestones for a League whose Game
+/// starts with its first Play (`gameMilestones`). `first` and `last` are the
+/// first and last Plays' `(sequence, occurredAt)`, if there are Plays.
+pub fn game_milestones(
+    away: sl.model.SourceTeam,
+    home: sl.model.SourceTeam,
+    game: GameEnds,
+    first: Option<(i64, str)>,
+    last: Option<(i64, str)>,
+) -> Vec<sl.model.SourceItem> {
+    let out: Vec<sl.model.SourceItem> = []
+    if first is .Some((seq, at)) {
+        out.push(start_milestone(away, home, seq - 1, at, game.start_label, game.start_verb, game.time_estimated))
+    }
+    if game.status is .Final && game.final_label is .Some(label) {
+        let at: str = match game.final_at {
+            .Some(a) => a.clone(),
+            .None => match last {
+                .Some((_, a)) => a.clone(),
+                .None => game.starts_at.clone(),
+            },
+        }
+        out.push(final_milestone(away, home, label, at, game.score, game.time_estimated))
+    }
+    if game.status is .Postponed {
+        out.push(postponed_milestone(away, home, game.starts_at, game.score))
+    }
+    out
+}
+
+/// The year of the season under way at `now_ms` (or the last one, between
+/// seasons), for a League whose season opens in `opens_in_month` (a UTC
+/// month, 0 for January) and is named for the year it opens.
+pub fn season_year(now_ms: i64, opens_in_month: i64) -> i64 {
+    let iso = sl.time.iso_ms(now_ms)
+    let year: i64 = std.num.parse_i64(iso[0..4]) ?? 0
+    let month: i64 = (std.num.parse_i64(iso[5..7]) ?? 1) - 1
+    year - (if month < opens_in_month { 1 } else { 0 })
+}

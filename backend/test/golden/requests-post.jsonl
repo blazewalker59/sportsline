@@ -1,0 +1,55 @@
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0001"}, "body": {"kind": "league", "target": "nba", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0001"}, "body": {"kind": "league", "target": "nba", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0001"}, "body": {"kind": "league", "target": "nhl", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0002"}, "body": {"kind": "league", "target": "cfb", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0003"}, "body": {"kind": "league", "target": "xfl", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0004"}, "body": {"kind": "team", "target": "tm_0d35bb8fd41f4a4ea6b1", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0005"}, "body": {"kind": "player", "target": "pl_007213d433374ab8930d", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0006"}, "body": {"kind": "bogus"}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0007"}, "body": {"kind": "team", "target": "", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0008"}, "body": [1, 2]}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0009"}, "body": "not json{"}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-follow-0010"}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "short"}, "body": {"kind": "league", "target": "nba", "following": true}}
+{"method": "POST", "path": "/api/v1/follows", "headers": {"idempotency-key": "k-unfollow-01"}, "body": {"kind": "league", "target": "mlb", "following": false}}
+{"method": "POST", "path": "/api/v1/read-marker", "headers": {"idempotency-key": "k-read-000001"}, "body": {"readAt": "2026-12-22T23:00:05Z"}}
+{"method": "POST", "path": "/api/v1/read-marker", "headers": {"idempotency-key": "k-read-000002"}, "body": {"readAt": "2026-12-22T20:00:00.500+02:00"}}
+{"method": "POST", "path": "/api/v1/read-marker", "headers": {"idempotency-key": "k-read-000003"}, "body": {"readAt": "2030-01-01T00:00:00Z"}}
+{"method": "POST", "path": "/api/v1/read-marker", "headers": {"idempotency-key": "k-read-000004"}, "body": {"readAt": "yesterday"}}
+{"method": "POST", "path": "/api/v1/league-order", "headers": {"idempotency-key": "k-order-00001"}, "body": {"order": ["nhl", "nba", "xx", "nfl"], "hidden": ["mlb"]}}
+{"method": "POST", "path": "/api/v1/league-order", "headers": {"idempotency-key": "k-order-00002"}, "body": {"order": ["xxxxxxxxxxxxxxxxx"], "hidden": []}}
+{"method": "POST", "path": "/api/v1/price-display", "headers": {"idempotency-key": "k-price-00001"}, "body": {"priceDisplay": "multiplier"}}
+{"method": "POST", "path": "/api/v1/price-display", "headers": {"idempotency-key": "k-price-00002"}, "body": {"priceDisplay": "dollars"}}
+{"method": "POST", "path": "/api/v1/reactions", "headers": {"idempotency-key": "k-react-00001"}, "body": {"itemId": "gm_d09fb54841334982853d~ev:51", "emoji": "🔥"}}
+{"method": "POST", "path": "/api/v1/reactions", "headers": {"idempotency-key": "k-react-00002", "prefer": "return=representation"}, "body": {"itemId": "gm_52c648c80e5a41c9abc8~ev:51", "emoji": "🐐"}}
+{"method": "POST", "path": "/api/v1/reactions", "headers": {"idempotency-key": "k-react-00003", "prefer": "wait=1, Return = Representation"}, "body": {"itemId": "gm_52c648c80e5a41c9abc8~ev:51", "emoji": "💀"}}
+{"method": "POST", "path": "/api/v1/reactions", "headers": {"idempotency-key": "k-react-00004"}, "body": {"itemId": "gm_nope~x", "emoji": "🔥"}}
+{"method": "POST", "path": "/api/v1/reactions", "headers": {"idempotency-key": "k-react-00005"}, "body": {"itemId": "gm_d09fb54841334982853d~ev:51", "emoji": "🍕"}}
+{"method": "POST", "path": "/api/v1/reactions", "headers": {"idempotency-key": "k-react-00006"}, "body": {"itemId": "gm_d09fb54841334982853d~ev:51", "emoji": null}}
+{"method": "POST", "path": "/api/v1/reactions", "headers": {"idempotency-key": "k-react-00007"}, "body": {"itemId": "gm_d09fb54841334982853d~ev:51", "emoji": "😭"}}
+{"path": "/api/v1/viewer"}
+{"path": "/api/v1/me"}
+{"path": "/api/v1/timeline/scopes"}
+{"path": "/api/v1/timeline?scope=following"}
+{"path": "/api/v1/timeline?scope=league:nhl"}
+{"path": "/api/v1/games"}
+{"path": "/api/v1/games/gm_70478bcc8b4542298b04"}
+{"path": "/api/v1/timeline?scope=following&before=2026-12-23T02:00:00Z"}
+{"path": "/api/v1/timeline/changes"}
+{"path": "/api/v1/timeline/changes?since=abc"}
+{"path": "/api/v1/timeline/changes?since=1.5"}
+{"path": "/api/v1/timeline/changes?since=8900"}
+{"path": "/api/v1/timeline/changes?since=8900&limit=20"}
+{"path": "/api/v1/timeline/changes?since=8990&scope=league:nhl"}
+{"path": "/api/v1/timeline/changes?since=0&limit=1001"}
+{"path": "/api/v1/timeline/changes?since=0&limit=40&sportsDay=2026-12-21"}
+{"path": "/api/v1/timeline/changes?since=8995&scope=following&includeRoutine=1"}
+{"path": "/api/v1/timeline/changes?since=8999"}
+{"path": "/api/v1/timeline/changes?since=99999"}
+{"path": "/api/v1/timeline/changes?since=8990&scope=nope"}
+{"path": "/api/v1/timeline/stakes"}
+{"path": "/api/v1/timeline/stakes?items="}
+{"path": "/api/v1/timeline/stakes?items=gm_d09fb54841334982853d~ev:51,gm_52c648c80e5a41c9abc8~ev:51,gm_x~nope,gm_d09fb54841334982853d~ev:51"}
+{"path": "/api/v1/reactions"}
+{"path": "/api/v1/reactions?before=2030-01-01T00:00:00Z"}
+{"path": "/api/v1/reactions?before=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}

@@ -1,0 +1,40 @@
+/// What production reaches through Durable Object stubs from outside an object: the
+/// Scheduler's `ensureRunning`, a Viewer's ViewerSync `start`, a Game's LiveGame `track` and
+/// `refresh`. Natively they run inline on the actors' storage (`Objects.Inline`); on the
+/// Worker they are RPCs to the objects, by production's method names (slworker, H-ACTORS).
+namespace slserver
+
+pub service Objects {
+    /// `env.SCHEDULER.get(idFromName('global')).ensureRunning()`.
+    fn ensure_scheduler(now_ms: i64) fails { sql.Error };
+    /// `startViewerSync(env, viewerId)`.
+    fn start_viewer_sync(viewer_id: str, now_ms: i64) fails { sql.Error };
+    /// `env.LIVE_GAME.get(idFromName(gameId)).track(game, delayMs)`.
+    fn track_game(req: TrackRequest, delay_ms: i64, now_ms: i64) fails { sql.Error };
+    /// `env.LIVE_GAME.get(idFromName(gameId)).refresh().catch(() => false)`.
+    fn refresh_game(game_id: str, now_ms: i64) -> bool;
+    /// `rateLimit(env, caller)`: the token's window in its Viewer's ViewerSync (shared by /api/v1
+    /// and /mcp); the seconds to wait. `None`: keep the windows here (native, ApiState.rates).
+    fn hit_rate(viewer_id: str, token_id: str, now_ms: i64) -> Option<i64> fails { sql.Error };
+}
+
+/// A token's wait (rateLimit's), its failure reported under `scope` and let through, as
+/// production's `.catch(… reportError …; return 0)`.
+pub fn rate_wait(mut state: ApiState, scope: str, viewer_id: str, token_id: str, now_ms: i64) -> i64 needs { Objects, PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } {
+    let r: Result<Option<i64>, sql.Error> = try Objects.hit_rate(viewer_id, token_id, now_ms)
+    match r {
+        .Ok(.Some(w)) => w,
+        .Ok(.None) => state.rates.hit(token_id, now_ms),
+        .Err(e) => { report_error(scope, "Error: ${std.text.show(e)}", [("step", std.json.encode("rate-limit"))], now_ms); 0 },
+    }
+}
+
+pub layer Objects.Inline: Objects needs { ActorStore, sql.Db, slsources.Feed, std.sys.Random, std.sys.Stdio, PushTransport } {
+    fn ensure_scheduler(now_ms: i64) fails { sql.Error } { ensure_scheduler(now_ms)? }
+    fn start_viewer_sync(viewer_id: str, now_ms: i64) fails { sql.Error } { start_viewer_sync_raw(viewer_id, now_ms)? }
+    fn track_game(req: TrackRequest, delay_ms: i64, now_ms: i64) fails { sql.Error } { live_game_track(req, delay_ms, now_ms)? }
+    // Natively a refresh's publishes have no hub to reach from a request (the native server's
+    // hub lives with its alarm task): they're dropped; the Worker's LiveGame object publishes.
+    fn refresh_game(game_id: str, now_ms: i64) -> bool { provide { Hub.Discard } { live_game_refresh(game_id, now_ms) } }
+    fn hit_rate(viewer_id: str, token_id: str, now_ms: i64) -> Option<i64> fails { sql.Error } { .None }
+}

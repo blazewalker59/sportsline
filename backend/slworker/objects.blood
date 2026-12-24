@@ -1,0 +1,164 @@
+/// Production's Durable Object classes, in Blood (H-ACTORS): the same class names, bindings and
+/// RPC methods (`track`, `refresh`, `ensureRunning`, `start`, `syncNow`,
+/// `hitRate`, `publish`; the shim maps each op to production's method name, H-DO-RPC-COMPAT),
+/// state in each object's own storage (slworker.ObjectActorStore), alarms the runtime's.
+/// Their logic is slserver's, the same code native parity checks.
+namespace slworker
+
+priv fn bind_err(what: str, e: sql.Error) -> artery.BindingError { artery.BindingError { binding: what.clone(), reason: std.text.show(e) } }
+
+/// What the jobs read from the Worker's secrets (production's env names).
+pub fn job_config() -> slserver.JobConfig needs { artery.Vars } {
+    slserver.JobConfig { admins: artery.Vars.get("ADMIN_EMAILS") ?? "", secret: artery.Vars.get("KALSHI_ENCRYPTION_KEY") ?? "", odds_key: artery.Vars.get("ODDS_API_KEY") ?? "", espn_secret: artery.Vars.get("ESPN_ENCRYPTION_KEY") ?? "" }
+}
+
+// ---- Scheduler ('global') ----
+
+@derive(artery.DurableObject) @artery.binding("SCHEDULER")
+pub service slworker.Scheduler {
+    fn ensure_running(obj: artery.Durable) fails { artery.BindingError };
+    fn alarm(obj: artery.Durable) fails { artery.BindingError };
+}
+
+pub layer slworker.Scheduler.Live: slworker.Scheduler needs { artery.Vars, slserver.ActorStore, slserver.Objects, slserver.PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, slworker.Host } {
+    fn ensure_running(obj: artery.Durable) fails { artery.BindingError } {
+        slserver.ensure_scheduler(now_ms()) catch { e => fail bind_err("SCHEDULER", e) }
+    }
+    fn alarm(obj: artery.Durable) fails { artery.BindingError } {
+        slserver.scheduler_alarm(now_ms(), job_config()) catch { e => fail bind_err("SCHEDULER", e) }
+    }
+}
+
+// ---- ViewerSync (a Viewer's id) ----
+
+@derive(artery.DurableObject) @artery.binding("VIEWER_SYNC")
+pub service slworker.ViewerSync {
+    fn start(obj: artery.Durable, viewer_id: str) fails { artery.BindingError };
+    fn sync_now(obj: artery.Durable, viewer_id: str) fails { artery.BindingError };
+    fn hit_rate(obj: artery.Durable, token_id: str) -> i64 fails { artery.BindingError };
+    fn alarm(obj: artery.Durable) fails { artery.BindingError };
+}
+
+@derive(std.Json)
+priv struct RateWindow { start: i64, count: i64 }
+
+pub layer slworker.ViewerSync.Live: slworker.ViewerSync needs { artery.Vars, slserver.ActorStore, slserver.Objects, slserver.PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, slworker.Host } {
+    fn start(obj: artery.Durable, viewer_id: str) fails { artery.BindingError } {
+        slserver.start_viewer_sync_raw(viewer_id, now_ms()) catch { e => fail bind_err("VIEWER_SYNC", e) }
+    }
+    /// `syncNow`: run every task now.
+    fn sync_now(obj: artery.Durable, viewer_id: str) fails { artery.BindingError } {
+        let a = slserver.viewer_sync_actor(viewer_id)
+        let r: Result<(), sql.Error> = try { a.put<str>("viewerId", viewer_id.clone())?; a.delete("tasks")?; a.set_alarm(now_ms())? }
+        if r is .Err(e) { fail bind_err("VIEWER_SYNC", e) }
+    }
+    /// `hitRate`: the token's fixed window of requests a minute; the seconds to wait (0 when
+    /// allowed). Production keeps the windows in the object's memory; here, in its storage
+    /// (H-DO-STATELESS), under keys production never reads.
+    fn hit_rate(obj: artery.Durable, token_id: str) -> i64 fails { artery.BindingError } {
+        let a = slserver.viewer_sync_actor(obj.name)
+        let key: str = "sl:rate:$token_id"
+        let r: Result<i64, sql.Error> = try {
+            let w = slserver.RateWindows.new()
+            if a.get<RateWindow>(key)? is .Some(x) { w.keys.push(token_id.clone()); w.starts.push(x.start); w.counts.push(x.count) }
+            let wait: i64 = w.hit(token_id, now_ms())
+            a.put<RateWindow>(key, RateWindow { start: w.starts[0], count: w.counts[0] })?
+            wait
+        }
+        match r { .Ok(w) => w, .Err(e) => fail bind_err("VIEWER_SYNC", e) }
+    }
+    fn alarm(obj: artery.Durable) fails { artery.BindingError } {
+        let c = job_config()
+        slserver.viewer_sync_alarm(obj.name, c.secret, c.espn_secret, now_ms()) catch { e => fail bind_err("VIEWER_SYNC", e) }
+    }
+}
+
+// ---- LiveGame (a Game's id) ----
+
+@derive(artery.DurableObject) @artery.binding("LIVE_GAME")
+pub service slworker.LiveGame {
+    fn track(obj: artery.Durable, game: slserver.TrackRequest, delay_ms: i64) fails { artery.BindingError };
+    fn refresh(obj: artery.Durable) -> bool fails { artery.BindingError };
+    fn alarm(obj: artery.Durable) fails { artery.BindingError };
+    /// Parity's alerts run: this Game's last 14 minutes forgotten as seen.
+    fn forget_recent(obj: artery.Durable, now_ms: i64) fails { artery.BindingError };
+}
+
+pub layer slworker.LiveGame.Live: slworker.LiveGame needs { slserver.ActorStore, slserver.Hub, slserver.PushTransport, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio, slworker.Host } {
+    fn track(obj: artery.Durable, game: slserver.TrackRequest, delay_ms: i64) fails { artery.BindingError } {
+        slserver.live_game_track(game, delay_ms, now_ms()) catch { e => fail bind_err("LIVE_GAME", e) }
+    }
+    fn refresh(obj: artery.Durable) -> bool fails { artery.BindingError } {
+        slserver.live_game_refresh(obj.name, now_ms())
+    }
+    fn forget_recent(obj: artery.Durable, now_ms: i64) fails { artery.BindingError } {
+        slserver.forget_recent_seen(slserver.live_game(obj.name), now_ms) catch { e => fail bind_err("LIVE_GAME", e) }
+    }
+    fn alarm(obj: artery.Durable) fails { artery.BindingError } {
+        let refusals = slsources.CoreRefusals { by_core: Map.new() }
+        slserver.live_game_alarm(obj.name, mut refusals, now_ms()) catch { e => fail bind_err("LIVE_GAME", e) }
+    }
+}
+
+// ---- LiveHub ('global'): WebSockets (worker.js holds them; Blood decides what each gets) ----
+
+@derive(artery.DurableObject) @artery.binding("LIVE_HUB")
+pub service slworker.LiveHub {
+    /// The stub's call (LiveGame → hub); worker.js's `publish` answers it, through `payloads`.
+    fn publish(obj: artery.Durable, events: Vec<sl.model.RawJson>) fails { artery.BindingError };
+    /// A /live connection's TimelineFilter (production's attachment), from its URL.
+    fn filter(obj: artery.Durable, url: str) -> sl.model.RawJson fails { artery.BindingError };
+    /// Each socket's payload (or none) for `events`, by its filter (production's `publish`).
+    fn payloads(obj: artery.Durable, events: Vec<sl.model.RawJson>, filters: Vec<sl.model.RawJson>) -> Vec<Option<str>> fails { artery.BindingError };
+}
+
+pub layer slworker.LiveHub.Live: slworker.LiveHub {
+    fn publish(obj: artery.Durable, events: Vec<sl.model.RawJson>) fails { artery.BindingError } { () }
+    fn filter(obj: artery.Durable, url: str) -> sl.model.RawJson fails { artery.BindingError } {
+        let at: u64 = url.find("/live") catch { NotFound => url.len() }
+        sl.model.RawJson { json: std.json.encode(slserver.live_filter(url[at..].clone())) }
+    }
+    fn payloads(obj: artery.Durable, events: Vec<sl.model.RawJson>, filters: Vec<sl.model.RawJson>) -> Vec<Option<str>> fails { artery.BindingError } {
+        let evs: Vec<str> = []
+        for e in events { evs.push(e.json.clone()) }
+        let fs: Vec<(str, sl.timeline.TimelineFilter)> = []
+        for f in filters {
+            let parsed: Result<sl.timeline.TimelineFilter, std.json.Bad> = try std.json.decode<sl.timeline.TimelineFilter>(f.json)
+            match parsed { .Ok(x) => fs.push((std.json.encode(x), x)), .Err(_) => fs.push(("null", sl.timeline.TimelineFilter { follows: [], game_id: .None, include_routine: .Some(false) })) }
+        }
+        slserver.hub_payloads(evs, fs)
+    }
+}
+
+// ---- LiveActivity: deleted (D-NO-LIVE-ACTIVITY). The cutover deploy carries production's class
+// away with a `deleted_classes` migration (worker/wrangler.prod.jsonc, v5). ----
+
+// ---- Reaching the objects from outside them ----
+
+pub layer slworker.ObjectsRpc: slserver.Objects needs { slworker.Scheduler, slworker.ViewerSync, slworker.LiveGame } {
+    fn ensure_scheduler(now_ms: i64) fails { sql.Error } {
+        slworker.Scheduler.ensure_running(slworker.Scheduler.named("global")) catch { _ => fail sql.Error.Connection }
+    }
+    fn start_viewer_sync(viewer_id: str, now_ms: i64) fails { sql.Error } {
+        slworker.ViewerSync.start(slworker.ViewerSync.named(viewer_id), viewer_id) catch { _ => fail sql.Error.Connection }
+    }
+    fn track_game(req: slserver.TrackRequest, delay_ms: i64, now_ms: i64) fails { sql.Error } {
+        slworker.LiveGame.track(slworker.LiveGame.named(req.game_id), req, delay_ms) catch { _ => fail sql.Error.Connection }
+    }
+    fn refresh_game(game_id: str, now_ms: i64) -> bool {
+        slworker.LiveGame.refresh(slworker.LiveGame.named(game_id)) ?? false
+    }
+    fn hit_rate(viewer_id: str, token_id: str, now_ms: i64) -> Option<i64> fails { sql.Error } {
+        let w: i64 = slworker.ViewerSync.hit_rate(slworker.ViewerSync.named(viewer_id), token_id) catch { _ => fail sql.Error.Connection }
+        .Some(w)
+    }
+}
+
+pub layer slworker.HubRpc: slserver.Hub needs { slworker.LiveHub, slworker.Host } {
+    fn publish(events: Vec<str>) {
+        let evs: Vec<sl.model.RawJson> = []
+        for e in events { evs.push(sl.model.RawJson { json: e.clone() }) }
+        let r: Result<(), artery.BindingError> = try slworker.LiveHub.publish(slworker.LiveHub.named("global"), evs)
+        if r is .Err(e) { slworker.Host.log(1, std.bytes.of_str("[hub] publish failed: ${e.reason}").view_of()) }
+    }
+}

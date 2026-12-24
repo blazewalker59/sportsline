@@ -1,0 +1,669 @@
+/// Sharp picks (CONTEXT.md, "Sharp pick"; docs/adr/0006): the day's Kalshi
+/// prices measured against a fair price from sharper markets. Ports of
+/// `src/lib/sharp/{engine,form,trends,record,view}.ts`. Pure. Every price is
+/// a probability (0–1).
+namespace sl.sharp
+
+@derive(Eq, Show, std.Json)
+pub struct LineKey {
+    @std.Json(rename: "gameId") pub game_id: str,
+    /// `moneyline`, `spread` or `total`.
+    pub kind: str,
+    @std.Json(rename: "teamId") pub team_id: Option<str>,
+    pub line: Option<sl.model.Num>,
+}
+
+pub fn line_id(k: LineKey) -> str {
+    let l: str = match k.line { .Some(n) => sl.model.js_string(n.v), .None => "" }
+    "${k.game_id}|${k.kind}|${k.team_id ?? ""}|$l"
+}
+
+priv fn source_weight(source: str) -> f64 {
+    if source == "pinnacle" { 3.0 } else if source == "novig" { 2.0 } else if source == "polymarket" { 2.0 } else if source == "betonline" { 1.5 } else if source == "draftkings" { 1.0 } else { 0.0 / 0.0 }
+}
+
+priv fn is_sharp(source: str) -> bool { source == "pinnacle" || source == "novig" || source == "polymarket" }
+
+const MAX_DISAGREEMENT: f64 = 0.08
+
+@derive(Eq, Show, std.Json)
+pub struct Quote {
+    pub key: LineKey,
+    pub source: str,
+    pub prob: f64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SourceProb {
+    pub source: str,
+    pub prob: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Fair {
+    pub prob: sl.model.Num,
+    pub sources: Vec<SourceProb>,
+}
+
+/// American odds as the implied probability, vig included.
+pub fn implied_from_american(odds: f64) -> f64 {
+    if odds < 0.0 { (0.0 - odds) / ((0.0 - odds) + 100.0) } else { 100.0 / (odds + 100.0) }
+}
+
+/// Two outcomes' implied probabilities with the margin taken out.
+pub fn devig(a: f64, b: f64) -> (f64, f64) {
+    let total: f64 = a + b
+    if !(total > 0.0) { return (0.0 / 0.0, 0.0 / 0.0) }
+    (a / total, b / total)
+}
+
+/// Kalshi's taker fee per contract at price `p`, rounded up to the cent.
+pub fn kalshi_fee(p: f64) -> f64 { (0.07 * p * (1.0 - p) * 100.0 - 1e-9).ceil() / 100.0 }
+
+/// Each Line's fair price, in the order Lines were first seen.
+pub fn fair_prices(quotes: Vec<Quote>) -> Vec<(str, Fair)> {
+    let ids: Vec<str> = []
+    let lists: Vec<Vec<Quote>> = []
+    for q in quotes {
+        if !q.prob.is_finite() || q.prob <= 0.0 || q.prob >= 1.0 { continue }
+        let id: str = line_id(q.key)
+        match (ids.find_index { x => x == id }) {
+            .Some(i) => {
+                // One price per source per Line (the latest read wins, last).
+                let kept: Vec<Quote> = []
+                for x in lists[i] { if x.source != q.source { kept.push(x.clone()) } }
+                kept.push(q.clone())
+                lists[i] = kept
+            },
+            .None => { ids.push(id); lists.push([q.clone()]) },
+        }
+    }
+    let out: Vec<(str, Fair)> = []
+    for i in 0..ids.len() {
+        let all: Vec<Quote> = lists[i].clone()
+        let sw: f64 = 0.0
+        let sp: f64 = 0.0
+        let any_sharp: bool = false
+        for q in all { if is_sharp(q.source) { any_sharp = true; sp = sp + q.prob * source_weight(q.source); sw = sw + source_weight(q.source) } }
+        let list: Vec<Quote> = []
+        for q in all { if !any_sharp || (q.prob - sp / sw).abs() <= MAX_DISAGREEMENT { list.push(q.clone()) } }
+        if list.len() == 0 { continue }
+        let w: f64 = 0.0
+        let p: f64 = 0.0
+        for q in list { w = w + source_weight(q.source) }
+        for q in list { p = p + q.prob * source_weight(q.source) }
+        let sources: Vec<SourceProb> = []
+        for q in list { sources.push(SourceProb { source: q.source.clone(), prob: sl.model.Num { v: q.prob } }) }
+        out.push((ids[i].clone(), Fair { prob: sl.model.Num { v: p / w }, sources }))
+    }
+    out
+}
+
+priv fn fair_of(fair: Vec<(str, Fair)>, id: str) -> Option<Fair> {
+    for (k, f) in fair { if k == id { return .Some(f.clone()) } }
+    .None
+}
+
+/// One side of a Kalshi market on one of our Lines, as it can be bought.
+@derive(Eq, Show, std.Json)
+pub struct KalshiOffer {
+    pub ticker: str,
+    pub key: LineKey,
+    pub league: sl.model.League,
+    @std.Json(rename: "startsAt") pub starts_at: str,
+    pub side: str,
+    pub price: sl.model.Num,
+    pub bid: Option<sl.model.Num>,
+    pub volume: sl.model.Num,
+    pub title: str,
+    @std.Json(rename: "gameLabel") pub game_label: str,
+    @std.Json(rename: "gameTitle", raw: true, omit_empty: true) pub game_title: str = "",
+}
+
+/// What the Teams' recent form says about a pick.
+@derive(Eq, Show, std.Json)
+pub struct PickForm {
+    pub lean: sl.model.Num,
+    pub note: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Candidate {
+    pub ticker: str,
+    pub key: LineKey,
+    pub league: sl.model.League,
+    @std.Json(rename: "startsAt") pub starts_at: str,
+    pub side: str,
+    pub price: sl.model.Num,
+    pub bid: Option<sl.model.Num>,
+    pub volume: sl.model.Num,
+    pub title: str,
+    @std.Json(rename: "gameLabel") pub game_label: str,
+    @std.Json(rename: "gameTitle", raw: true, omit_empty: true) pub game_title: str = "",
+    pub fair: sl.model.Num,
+    pub fee: sl.model.Num,
+    pub edge: sl.model.Num,
+    @std.Json(rename: "evPerDollar") pub ev_per_dollar: sl.model.Num,
+    pub grade: str,
+    pub sources: Vec<SourceProb>,
+    pub form: Option<PickForm>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Rules {
+    pub now: i64,
+    @std.Json(rename: "minEdge") pub min_edge: f64,
+    @std.Json(rename: "maxSpread") pub max_spread: f64,
+    @std.Json(rename: "minPrice") pub min_price: f64,
+    @std.Json(rename: "maxPrice") pub max_price: f64,
+    @std.Json(rename: "minLeadMs") pub min_lead_ms: i64,
+    @std.Json(rename: "requireSharp", omit_empty: true) pub require_sharp: Option<bool>,
+}
+
+pub fn default_rules(now: i64) -> Rules {
+    Rules { now, min_edge: -0.03, max_spread: 0.06, min_price: 0.2, max_price: 0.8, min_lead_ms: 20 * 60_000, require_sharp: .None }
+}
+
+const MAX_FORM_AGAINST: f64 = 0.15
+const FORM_WEIGHT: f64 = 0.03
+
+priv fn grade_of(edge: f64) -> str { if edge >= 0.03 { "strong" } else if edge >= 0.01 { "edge" } else { "thin" } }
+
+priv fn form_lean(c: Candidate) -> f64 { match c.form { .Some(f) => f.lean.v, .None => 0.0 } }
+
+/// How a candidate ranks: its value, nudged by the Teams' form.
+pub fn score_of(c: Candidate) -> f64 { c.ev_per_dollar.v + FORM_WEIGHT * form_lean(c) }
+
+/// Each Game's main spread and total: the line nearest even money.
+priv fn main_lines(offers: Vec<KalshiOffer>, fair: Vec<(str, Fair)>) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64, f64)> = []
+    for o in offers {
+        if o.key.kind == "moneyline" { continue }
+        let .Some(line) = o.key.line else { continue }
+        let .Some(f) = fair_of(fair, line_id(o.key)) else { continue }
+        let id: str = "${o.key.game_id}|${o.key.kind}"
+        let off: f64 = (f.prob.v - 0.5).abs()
+        match (out.find_index { x => x.0 == id }) {
+            .Some(i) => { if off < out[i].2 { out[i] = (id, line.v, off) } },
+            .None => out.push((id, line.v, off)),
+        }
+    }
+    let m: Vec<(str, f64)> = []
+    for (id, l, _) in out { m.push((id.clone(), l)) }
+    m
+}
+
+/// Price every offer against its fair price; keep the trustworthy edges on
+/// main lines that the Teams' form doesn't argue against. `forms` gives an
+/// offer's form by index (`None`: none).
+pub fn candidates(offers: Vec<KalshiOffer>, fair: Vec<(str, Fair)>, rules: Rules, forms: Vec<Option<PickForm>>) -> Vec<Candidate> {
+    let main = main_lines(offers, fair)
+    let out: Vec<Candidate> = []
+    for i in 0..offers.len() {
+        let o = offers[i]
+        let .Some(f) = fair_of(fair, line_id(o.key)) else { continue }
+        let has_sharp: bool = f.sources.any { s => is_sharp(s.source) }
+        if rules.require_sharp != .Some(false) && !has_sharp { continue }
+        if o.key.kind != "moneyline" {
+            let id: str = "${o.key.game_id}|${o.key.kind}"
+            let m: Option<f64> = match (main.find_index { x => x.0 == id }) { .Some(j) => .Some(main[j].1), .None => .None }
+            let line: Option<f64> = match o.key.line { .Some(n) => .Some(n.v), .None => .None }
+            if m != line { continue }
+        }
+        // `Date.parse(junk) - now < lead` is false for NaN: such offers stay.
+        if sl.time.parse_opt(o.starts_at) is .Some(t) && t - rules.now < rules.min_lead_ms { continue }
+        let price: f64 = o.price.v
+        if price < rules.min_price || price > rules.max_price { continue }
+        if o.bid is .Some(b) && price - b.v > rules.max_spread { continue }
+        let fair_side: f64 = if o.side == "yes" { f.prob.v } else { 1.0 - f.prob.v }
+        let fee: f64 = kalshi_fee(price)
+        let edge: f64 = fair_side - price - fee
+        if edge < rules.min_edge { continue }
+        let form: Option<PickForm> = if i < forms.len() { forms[i].clone() } else { .None }
+        if form is .Some(fm) && fm.lean.v < 0.0 - MAX_FORM_AGAINST { continue }
+        out.push(Candidate {
+            ticker: o.ticker.clone(), key: o.key.clone(), league: o.league, starts_at: o.starts_at.clone(), side: o.side.clone(),
+            price: o.price, bid: o.bid, volume: o.volume, title: o.title.clone(), game_label: o.game_label.clone(), game_title: o.game_title.clone(),
+            fair: sl.model.Num { v: fair_side }, fee: sl.model.Num { v: fee }, edge: sl.model.Num { v: edge },
+            ev_per_dollar: sl.model.Num { v: edge / (price + fee) }, grade: grade_of(edge), sources: f.sources.clone(), form,
+        })
+    }
+    out
+}
+
+priv fn sorted_by_score(pool: Vec<Candidate>) -> Vec<Candidate> {
+    let ranked: Vec<Candidate> = pool.clone()
+    ranked.sort_by { a, b =>
+        let d: f64 = score_of(b) - score_of(a)
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    ranked
+}
+
+/// The day's five: best value per dollar, no two from one Game, at most two
+/// per League and per kind (relaxed, never the one-per-Game rule, when short).
+pub fn select_picks(pool: Vec<Candidate>, count: u64) -> Vec<Candidate> {
+    let ranked = sorted_by_score(pool)
+    let taken: Vec<u64> = []
+    let rounds: [(u64, u64); 3] = [(2, 2), (2, count), (count, count)]
+    for r in 0..3u64 {
+        if r > 0 && taken.len() >= count { break }
+        let (per_league, per_kind) = rounds[r]
+        for i in 0..ranked.len() {
+            if taken.len() >= count { break }
+            if taken.contains(i) { continue }
+            let c = ranked[i]
+            let same_game: bool = taken.any { j => ranked[j].key.game_id == c.key.game_id }
+            if same_game { continue }
+            let same_league: u64 = 0
+            let same_kind: u64 = 0
+            for j in taken { if ranked[j].league == c.league { same_league += 1 }; if ranked[j].key.kind == c.key.kind { same_kind += 1 } }
+            if same_league >= per_league || same_kind >= per_kind { continue }
+            taken.push(i)
+        }
+    }
+    let out: Vec<Candidate> = []
+    for i in taken { out.push(ranked[i].clone()) }
+    out
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ComboPick {
+    pub legs: Vec<Candidate>,
+    pub fair: sl.model.Num,
+    @std.Json(rename: "impliedPrice") pub implied_price: sl.model.Num,
+    @std.Json(rename: "worthItUnder") pub worth_it_under: sl.model.Num,
+    pub edge: sl.model.Num,
+}
+
+/// The day's combo: two or three likely legs from different Games, the
+/// biggest edges (nudged by form) first.
+pub fn select_combo(pool: Vec<Candidate>, legs: u64) -> Option<ComboPick> {
+    let ranked: Vec<Candidate> = []
+    for c in pool { if c.fair.v >= 0.45 { ranked.push(c.clone()) } }
+    ranked.sort_by { a, b =>
+        let d: f64 = (b.edge.v + FORM_WEIGHT * form_lean(b)) - (a.edge.v + FORM_WEIGHT * form_lean(a))
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let chosen: Vec<Candidate> = []
+    for c in ranked {
+        if chosen.len() >= legs { break }
+        let dup: bool = chosen.any { p => p.key.game_id == c.key.game_id }
+        if dup { continue }
+        chosen.push(c.clone())
+    }
+    if chosen.len() < 2 { return .None }
+    let fair: f64 = 1.0
+    let implied: f64 = 1.0
+    for c in chosen { fair = fair * c.fair.v; implied = implied * c.price.v }
+    .Some(ComboPick {
+        legs: chosen,
+        fair: sl.model.Num { v: fair },
+        implied_price: sl.model.Num { v: implied },
+        worth_it_under: sl.model.Num { v: std.num.max(0.0, fair - kalshi_fee(fair)) },
+        edge: sl.model.Num { v: fair - implied - kalshi_fee(implied) },
+    })
+}
+
+/// Closing line value: how far the price moved toward the pick by the start.
+pub fn closing_line_value(price: f64, closing: f64) -> f64 { closing - price }
+
+/// Profit per contract once settled.
+pub fn profit_per_contract(price: f64, won: bool) -> f64 {
+    let fee: f64 = kalshi_fee(price)
+    if won { 1.0 - price - fee } else { 0.0 - (price + fee) }
+}
+
+// ---- form.ts ----
+
+const FORM_DAYS: i64 = 7
+const FORM_MIN_GAMES: u64 = 3
+pub const FORM_LOOKBACK_DAYS: i64 = 28
+
+@derive(Eq, Show, std.Json)
+pub struct Final {
+    @std.Json(rename: "homeTeamId") pub home_team_id: str,
+    @std.Json(rename: "awayTeamId") pub away_team_id: str,
+    @std.Json(rename: "homeScore") pub home_score: f64,
+    @std.Json(rename: "awayScore") pub away_score: f64,
+    @std.Json(rename: "startsAt") pub starts_at: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamForm {
+    pub games: i64,
+    pub wins: i64,
+    pub losses: i64,
+    @std.Json(rename: "avgMargin") pub avg_margin: sl.model.Num,
+    @std.Json(rename: "avgTotal") pub avg_total: sl.model.Num,
+}
+
+priv struct Played { at: i64, scored: f64, allowed: f64 }
+
+/// Each Team's form from its recent finals (in first-seen order).
+pub fn team_forms(finals: Vec<Final>, now: i64) -> Vec<(str, TeamForm)> {
+    let teams: Vec<str> = []
+    let games: Vec<Vec<Played>> = []
+    for f in finals {
+        let .Some(at) = sl.time.parse_opt(f.starts_at) else { continue }
+        if !(at < now) || now - at > FORM_LOOKBACK_DAYS * 86_400_000 { continue }
+        for (team, scored, allowed) in [(f.home_team_id.clone(), f.home_score, f.away_score), (f.away_team_id.clone(), f.away_score, f.home_score)] {
+            match (teams.find_index { t => t == team }) {
+                .Some(i) => games[i].push(Played { at, scored, allowed }),
+                .None => { teams.push(team.clone()); games.push([Played { at, scored, allowed }]) },
+            }
+        }
+    }
+    let out: Vec<(str, TeamForm)> = []
+    for i in 0..teams.len() {
+        let latest: Vec<Played> = games[i].clone()
+        latest.sort_by { a, b => if b.at > a.at { std.Ordering.Greater } else if b.at < a.at { std.Ordering.Less } else { std.Ordering.Equal } }
+        let week: Vec<Played> = []
+        for g in latest { if now - g.at <= FORM_DAYS * 86_400_000 { week.push(g.clone()) } }
+        let picked: Vec<Played> = if week.len() >= FORM_MIN_GAMES { week } else { latest.slice(0, std.num.min(FORM_MIN_GAMES, latest.len())) }
+        let wins: i64 = 0
+        let losses: i64 = 0
+        let margin: f64 = 0.0
+        let total: f64 = 0.0
+        for g in picked {
+            if g.scored > g.allowed { wins += 1 }
+            if g.scored < g.allowed { losses += 1 }
+            margin = margin + g.scored - g.allowed
+            total = total + g.scored + g.allowed
+        }
+        let n: f64 = picked.len().to_f64()
+        out.push((teams[i].clone(), TeamForm { games: picked.len().to_i64(), wins, losses, avg_margin: sl.model.Num { v: margin / n }, avg_total: sl.model.Num { v: total / n } }))
+    }
+    out
+}
+
+priv fn margin_scale(l: sl.model.League) -> f64 { match l { .Nfl => 13.0, .Nba => 12.0, .Mlb => 3.5, .Nhl => 2.2, .Cfb => 16.0, .Cbb => 11.0 } }
+priv fn total_scale(l: sl.model.League) -> f64 { match l { .Nfl => 10.0, .Nba => 15.0, .Mlb => 3.0, .Nhl => 1.6, .Cfb => 12.0, .Cbb => 14.0 } }
+priv fn unit_of(l: sl.model.League) -> str { match l { .Mlb => "runs", .Nhl => "goals", _ => "pts" } }
+
+const MIN_GAMES: i64 = 2
+
+@derive(Eq, Show, std.Json)
+pub struct FormTeam {
+    pub id: str,
+    pub abbreviation: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FormGame {
+    pub league: sl.model.League,
+    pub home: FormTeam,
+    pub away: FormTeam,
+    @std.Json(rename: "gameId", omit_empty: true) pub game_id: Option<str>,
+}
+
+priv fn form_of_team(forms: Vec<(str, TeamForm)>, id: str) -> Option<TeamForm> {
+    for (k, f) in forms { if k == id { return .Some(f.clone()) } }
+    .None
+}
+
+priv fn signed1(n: f64) -> str { "${if n >= 0.0 { "+" } else { "−" }}${sl.format.to_fixed(n.abs(), 1)}" }
+
+priv fn clamp1(n: f64) -> f64 { std.num.max(-1.0, std.num.min(1.0, n)) }
+
+/// What the two Teams' form says about one side of one market.
+pub fn form_of(key: LineKey, side: str, game: FormGame, forms: Vec<(str, TeamForm)>) -> Option<PickForm> {
+    let .Some(home) = form_of_team(forms, game.home.id) else { return .None }
+    let .Some(away) = form_of_team(forms, game.away.id) else { return .None }
+    if home.games < MIN_GAMES || away.games < MIN_GAMES { return .None }
+    let flip: f64 = if side == "yes" { 1.0 } else { -1.0 }
+    let unit: str = unit_of(game.league)
+    if key.kind == "total" {
+        let recent: f64 = (home.avg_total.v + away.avg_total.v) / 2.0
+        let line: f64 = match key.line { .Some(l) => l.v, .None => recent }
+        return .Some(PickForm {
+            lean: sl.model.Num { v: clamp1(((recent - line) / total_scale(game.league)) * flip) },
+            note: "Recent games average ${sl.format.to_fixed(recent, 1)} $unit (line ${sl.model.js_string(line)})",
+        })
+    }
+    let away_backed: bool = key.team_id == .Some(game.away.id.clone())
+    let (t, tf, o, of) = if away_backed { (game.away.clone(), away, game.home.clone(), home) } else { (game.home.clone(), home, game.away.clone(), away) }
+    let dt: str = "${t.abbreviation} ${tf.wins}-${tf.losses}, ${signed1(tf.avg_margin.v)} a game"
+    let dotr: str = "${o.abbreviation} ${of.wins}-${of.losses}, ${signed1(of.avg_margin.v)} a game"
+    .Some(PickForm {
+        lean: sl.model.Num { v: clamp1(((tf.avg_margin.v - of.avg_margin.v) / margin_scale(game.league)) * flip) },
+        note: "$dt · $dotr ($unit, recent form)",
+    })
+}
+
+// ---- trends.ts ----
+
+pub const TREND_WEIGHT: f64 = 0.35
+const SHRINK_GAMES: f64 = 6.0
+const MIN_TREND_GAMES: i64 = 3
+
+priv fn margin_sd(l: sl.model.League) -> f64 { match l { .Nfl => 13.5, .Nba => 12.5, .Mlb => 4.2, .Nhl => 2.4, .Cfb => 16.0, .Cbb => 11.0 } }
+priv fn total_sd(l: sl.model.League) -> f64 { match l { .Nfl => 13.5, .Nba => 18.0, .Mlb => 4.4, .Nhl => 2.3, .Cfb => 16.0, .Cbb => 16.0 } }
+priv fn home_edge(l: sl.model.League) -> f64 { match l { .Nfl => 1.5, .Nba => 2.3, .Mlb => 0.2, .Nhl => 0.15, .Cfb => 2.5, .Cbb => 3.5 } }
+pub fn typical_total(l: sl.model.League) -> f64 { match l { .Nfl => 45.0, .Nba => 228.0, .Mlb => 8.8, .Nhl => 6.1, .Cfb => 55.0, .Cbb => 143.0 } }
+
+@derive(Eq, Show, std.Json)
+pub struct Expectation {
+    pub margin: sl.model.Num,
+    pub total: sl.model.Num,
+}
+
+priv fn shrink(n: f64) -> f64 { n / (n + SHRINK_GAMES) }
+
+/// What our trends expect of a Game, or `None` if a Team has too few Games.
+pub fn expectation(game: FormGame, forms: Vec<(str, TeamForm)>, league_total: Option<f64>) -> Option<Expectation> {
+    let lt: f64 = league_total ?? typical_total(game.league)
+    let .Some(home) = form_of_team(forms, game.home.id) else { return .None }
+    let .Some(away) = form_of_team(forms, game.away.id) else { return .None }
+    if home.games < MIN_TREND_GAMES || away.games < MIN_TREND_GAMES { return .None }
+    let rh: f64 = shrink(home.games.to_f64()) * home.avg_margin.v
+    let ra: f64 = shrink(away.games.to_f64()) * away.avg_margin.v
+    let th: f64 = lt + shrink(home.games.to_f64()) * (home.avg_total.v - lt)
+    let ta: f64 = lt + shrink(away.games.to_f64()) * (away.avg_total.v - lt)
+    .Some(Expectation { margin: sl.model.Num { v: rh - ra + home_edge(game.league) }, total: sl.model.Num { v: (th + ta) / 2.0 } })
+}
+
+/// The standard normal CDF (Abramowitz and Stegun 7.1.26).
+pub fn normal_cdf(z: f64) -> f64 {
+    let t: f64 = 1.0 / (1.0 + 0.3275911 * (z.abs() / 2.0f64.sqrt()))
+    let y: f64 = 1.0 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * sl.math.exp(0.0 - (z * z) / 2.0)
+    if z >= 0.0 { (1.0 + y) / 2.0 } else { (1.0 - y) / 2.0 }
+}
+
+/// Our trends' chance that a Line's YES wins.
+pub fn trend_chance(key: LineKey, game: FormGame, e: Expectation) -> f64 {
+    if key.kind == "total" {
+        let line: f64 = match key.line { .Some(l) => l.v, .None => e.total.v }
+        return 1.0 - normal_cdf((line - e.total.v) / total_sd(game.league))
+    }
+    let mine: f64 = if key.team_id == .Some(game.away.id.clone()) { 0.0 - e.margin.v } else { e.margin.v }
+    let line: f64 = if key.kind == "spread" { match key.line { .Some(l) => l.v, .None => 0.0 } } else { 0.0 }
+    1.0 - normal_cdf((line - mine) / margin_sd(game.league))
+}
+
+/// Fair prices for Kalshi's Lines from our trends, blended with Kalshi's own.
+pub fn trend_fair(offers: Vec<KalshiOffer>, games: Vec<FormGame>, forms: Vec<(str, TeamForm)>, totals: Vec<(sl.model.League, f64)>) -> (Vec<(str, Fair)>, Vec<(str, f64)>) {
+    let fair: Vec<(str, Fair)> = []
+    let model: Vec<(str, f64)> = []
+    let expected: Vec<(str, Option<Expectation>)> = []
+    for o in offers {
+        if o.side != "yes" { continue }
+        let .Some(gi) = (games.find_index { g => g.game_id == .Some(o.key.game_id.clone()) }) else { continue }
+        let game = games[gi]
+        let gid: str = game.game_id ?? ""
+        let e: Option<Expectation> = match (expected.find_index { x => x.0 == gid }) {
+            .Some(i) => expected[i].1.clone(),
+            .None => {
+                let lt: Option<f64> = match (totals.find_index { t => t.0 == game.league }) { .Some(i) => .Some(totals[i].1), .None => .None }
+                let x = expectation(game, forms, lt)
+                expected.push((gid.clone(), x.clone()))
+                x
+            },
+        }
+        let .Some(ex) = e else { continue }
+        let p: f64 = trend_chance(o.key, game, ex)
+        let market: f64 = match o.bid { .Some(b) => (o.price.v + b.v) / 2.0, .None => o.price.v }
+        let id: str = line_id(o.key)
+        let f = Fair { prob: sl.model.Num { v: TREND_WEIGHT * p + (1.0 - TREND_WEIGHT) * market }, sources: [] }
+        match (model.find_index { x => x.0 == id }) {
+            .Some(i) => { model[i] = (id.clone(), p); fair[i] = (id, f) },
+            .None => { model.push((id.clone(), p)); fair.push((id, f)) },
+        }
+    }
+    (fair, model)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueFinal {
+    pub league: sl.model.League,
+    pub total: f64,
+}
+
+/// Each League's average total in these finals, where there are enough.
+pub fn league_totals(finals: Vec<LeagueFinal>, min_games: i64) -> Vec<(sl.model.League, f64)> {
+    let sums: Vec<(sl.model.League, i64, f64)> = []
+    for f in finals {
+        match (sums.find_index { s => s.0 == f.league }) {
+            .Some(i) => { sums[i] = (f.league, sums[i].1 + 1, sums[i].2 + f.total) },
+            .None => sums.push((f.league, 1, f.total)),
+        }
+    }
+    let out: Vec<(sl.model.League, f64)> = []
+    for (l, n, s) in sums { if n >= min_games { out.push((l, s / n.to_f64())) } }
+    out
+}
+
+// ---- record.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct PickOutcome {
+    pub kind: str,
+    pub grade: str,
+    pub price: f64,
+    pub fair: f64,
+    @std.Json(rename: "closingPrice") pub closing_price: Option<f64>,
+    pub result: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PickLine {
+    pub label: str,
+    pub picks: i64,
+    pub closed: i64,
+    @std.Json(rename: "beatClose") pub beat_close: i64,
+    @std.Json(rename: "avgClv") pub avg_clv: Option<sl.model.Num>,
+    pub won: i64,
+    pub lost: i64,
+    pub roi: Option<sl.model.Num>,
+}
+
+priv fn line_of(label: str, picks: Vec<PickOutcome>) -> PickLine {
+    let clvs: Vec<f64> = []
+    for p in picks { if p.closing_price is .Some(c) { clvs.push(closing_line_value(p.price, c)) } }
+    let cost: f64 = 0.0
+    let won: i64 = 0
+    let lost: i64 = 0
+    let profit: f64 = 0.0
+    for p in picks {
+        let w: bool = p.result == .Some("won")
+        let l: bool = p.result == .Some("lost")
+        if !(w || l) { continue }
+        cost = cost + p.price
+        if w { won += 1 } else { lost += 1 }
+    }
+    for p in picks { if p.result == .Some("won") || p.result == .Some("lost") { profit = profit + profit_per_contract(p.price, p.result == .Some("won")) } }
+    let sum: f64 = 0.0
+    let beat: i64 = 0
+    for c in clvs { sum = sum + c; if c > 0.0 { beat += 1 } }
+    PickLine {
+        label: label.clone(), picks: picks.len().to_i64(), closed: clvs.len().to_i64(), beat_close: beat,
+        avg_clv: if clvs.len() > 0 { .Some(sl.model.Num { v: sum / clvs.len().to_f64() }) } else { .None },
+        won, lost,
+        roi: if cost > 0.0 { .Some(sl.model.Num { v: profit / cost }) } else { .None },
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PicksRecord {
+    pub all: PickLine,
+    pub singles: PickLine,
+    pub combos: PickLine,
+    @std.Json(rename: "byGrade") pub by_grade: Vec<PickLine>,
+}
+
+pub fn picks_record(picks: Vec<PickOutcome>) -> PicksRecord {
+    let singles: Vec<PickOutcome> = []
+    let combos: Vec<PickOutcome> = []
+    for p in picks { if p.kind == "single" { singles.push(p.clone()) } else if p.kind == "combo" { combos.push(p.clone()) } }
+    let by_grade: Vec<PickLine> = []
+    for (g, label) in [("strong", "Strong"), ("edge", "Edge"), ("thin", "Thin")] {
+        let these: Vec<PickOutcome> = []
+        for p in singles { if p.grade == g { these.push(p.clone()) } }
+        by_grade.push(line_of(label, these))
+    }
+    PicksRecord { all: line_of("All picks", picks), singles: line_of("Singles", singles), combos: line_of("Combos", combos), by_grade }
+}
+
+// ---- view.ts ----
+
+/// "Morehead St. vs Dayton" → "morehead-st-vs-dayton".
+pub fn kalshi_slug(title: str) -> str {
+    let t = sl.time.strip_marks(std.text.lower(title))
+    let t2 = sl.re.replace_all(t, r"[^a-z0-9\s-]", "")
+    sl.re.replace_all(sl.model.js_trim(t2), r"[\s-]+", "-")
+}
+
+/// The Kalshi page for a market's Game (its winner event).
+pub fn kalshi_event_url(market_ticker: str, game_title: Option<str>) -> str {
+    let parts = std.text.upper(market_ticker).split("-")
+    let series: str = parts[0].clone()
+    let date: Option<str> = if parts.len() > 1 { .Some(parts[1].clone()) } else { .None }
+    let game: str = sl.re.replace(series, r"(SPREAD|TOTAL)$", "GAME", false)
+    let event: str = match date { .Some(d) if d != "" => "$game-$d", _ => game.clone() }
+    let slug0: str = match game_title { .Some(t) if t != "" => kalshi_slug(t), _ => "" }
+    let slug: str = if slug0 == "" { "game" } else { slug0 }
+    "https://kalshi.com/markets/${std.text.lower(game)}/$slug/$event"
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BannerPick {
+    pub kind: str,
+    pub grade: str,
+    pub title: str,
+    pub edge: f64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BestPick {
+    pub title: str,
+    pub edge: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SlateSummary {
+    pub singles: i64,
+    pub strong: i64,
+    @std.Json(rename: "hasCombo") pub has_combo: bool,
+    pub best: Option<BestPick>,
+}
+
+pub fn slate_summary(picks: Vec<BannerPick>) -> SlateSummary {
+    let singles: i64 = 0
+    let strong: i64 = 0
+    let has_combo: bool = false
+    let best: Option<BestPick> = .None
+    for p in picks {
+        if p.kind == "combo" { has_combo = true }
+        if p.kind != "single" { continue }
+        singles += 1
+        if p.grade == "strong" { strong += 1 }
+        let better: bool = match best { .Some(b) => p.edge > b.edge.v, .None => true }
+        if better { best = .Some(BestPick { title: p.title.clone(), edge: sl.model.Num { v: p.edge } }) }
+    }
+    SlateSummary { singles, strong, has_combo, best }
+}
+
+/// The banner shows for a slate until it's dismissed for that day.
+pub fn banner_visible(slate_day: Option<str>, dismissed_day: Option<str>) -> bool {
+    slate_day is .Some(_) && slate_day != dismissed_day
+}

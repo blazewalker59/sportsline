@@ -1,0 +1,53 @@
+/// HTTPS GETs over Blood's TLS 1.2 client, framed by Blood's own `http.Reader`.
+namespace slnet
+
+pub struct Url { pub host: str, pub port: u16, pub path: str }
+
+pub fn parse_url(url: str) -> Url fails { TlsError } {
+    if !url.starts_with("https://") { fail TlsError.Protocol { why: "https only: $url" } }
+    let rest: str = url["https://".len()..].clone()
+    let slash: u64 = rest.find("/") catch { NotFound => rest.len() }
+    let authority: str = rest[0..slash].clone()
+    let path: str = if slash < rest.len() { rest[slash..].clone() } else { "/" }
+    let colon: u64 = authority.find(":") catch { NotFound => authority.len() }
+    let host: str = authority[0..colon].clone()
+    let port: u16 = if colon < authority.len() { (std.num.parse_u64(authority[colon + 1..]) ?? 443).to_u16() } else { 443 }
+    Url { host, port, path }
+}
+
+pub fn connect(host: str, port: u16) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { TlsError } {
+    let ips = std.sys.Dns.resolve(host) catch { e => fail TlsError.Io { why: "dns: ${std.text.show(e)}" } }
+    let addrs = std.sys.SocketAddr.from_dns(ips, port) catch { _ => fail TlsError.Io { why: "bad address" } }
+    // IPv4 first, as Blood's own dialer does.
+    let pick: u64 = addrs.find_index { a => a.is_v4() } ?? 0
+    if addrs.len() == 0 { fail TlsError.Io { why: "no address for $host" } }
+    std.sys.Net.connect(addrs[pick], .Some(std.os.Timespec { sec: 10, nsec: 0 })) catch { e => fail TlsError.Io { why: std.text.show(e) } }
+}
+
+/// GET `url` over TLS 1.2. `headers` are extra request lines ("Name: value").
+pub fn get_tls12(url: str, headers: Vec<str>) -> http.Reply needs { std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } fails { TlsError } {
+    let u = parse_url(url)?
+    let fd = connect(u.host, u.port)?
+    let c = Tls12.connect(move fd, u.host)?
+    let req = std.bytes.Bytes.new()
+    req.push_str("GET ${u.path} HTTP/1.1\r\nHost: ${u.host}\r\nAccept-Encoding: identity\r\nConnection: close\r\n")
+    for h in headers { req.push_str("$h\r\n") }
+    req.push_str("\r\n")
+    let result: Result<http.Reply, TlsError> = try {
+        c.write(req.view_of())?
+        let reader = http.Reader.new(64 * 1024 * 1024, false)
+        loop {
+            let chunk = std.bytes.Bytes.new()
+            let more: bool = c.read(mut chunk)?
+            reader.feed(chunk.view_of())
+            reader.process() catch { e => fail TlsError.Protocol { why: std.text.show(e) } }
+            if reader.whole() || !more { break }
+        }
+        reader.reply() catch { e => fail TlsError.Protocol { why: std.text.show(e) } }
+    }
+    c.close()
+    match move result {
+        .Ok(r) => r,
+        .Err(e) => fail e,
+    }
+}

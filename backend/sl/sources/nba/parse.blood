@@ -1,0 +1,408 @@
+/// ESPN NBA → shared model. Pure: no fetching, no clock. A port of
+/// `src/lib/sources/nba/parse.ts`.
+///
+/// ESPN names participants without roles, so each player's role comes from
+/// how the sentence names them ("X makes … (Y assists)", "X blocks …",
+/// "A enters the game for B"). The TypeScript does this with regular
+/// expressions; these are the same tests written out, with JavaScript's
+/// ASCII-only `\b` (a name ending in "ć" has no word boundary after it).
+namespace sl.sources.nba
+
+const BOX_COLUMNS: [str; 11] = ["MIN", "PTS", "REB", "AST", "FG", "3PT", "FT", "STL", "BLK", "TO", "+/-"]
+
+/// `/block|steal|flagrant|technical|ejection|challenge|review|goaltending|jumpball|jump ball/i`
+const NOTABLE: [str; 10] = ["block", "steal", "flagrant", "technical", "ejection", "challenge", "review", "goaltending", "jumpball", "jump ball"]
+
+/// JavaScript's `\w`: ASCII letters, digits and `_` only.
+priv fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// JavaScript's `\b` between byte `at - 1` and byte `at` of `s`.
+priv fn boundary(s: view str, at: u64) -> bool {
+    let before: bool = at > 0 && is_word(s.byte(at - 1))
+    let after: bool = at < s.len() && is_word(s.byte(at))
+    before != after
+}
+
+/// Does `needle` occur in `hay` with a `\b` right after it?
+priv fn contains_then_boundary(hay: str, needle: str) -> bool {
+    let from: u64 = 0
+    while from <= hay.len() {
+        let at: u64 = hay.find_from(needle, from) catch { NotFound => return false }
+        if boundary(hay, at + needle.len()) { return true }
+        from = at + 1
+    }
+    false
+}
+
+/// What the sentence says each named player did (`roleOf`).
+pub fn role_of(text: str, name: str, index: u64, shooting: bool) -> str {
+    if text.contains("($name assists)") { return "assist" }
+    if text.contains("($name steals)") { return "steal" }
+    let blocks: str = "$name blocks"
+    if text.starts_with(blocks) && boundary(text, blocks.len()) { return "blocker" }
+    // /^${n} (?:offensive |defensive )?rebound\b/i
+    let lower = sl.sources.espn.ascii_lower(text)
+    let lname = sl.sources.espn.ascii_lower(name)
+    let head: str = "$lname "
+    if lower.starts_with(head) {
+        let rest: str = lower[head.len()..].clone()
+        let skip: u64 = if rest.starts_with("offensive ") || rest.starts_with("defensive ") { 10 } else { 0 }
+        let after: str = rest[skip..].clone()
+        if after.starts_with("rebound") && boundary(after, 7) { return "rebounder" }
+    }
+    if contains_then_boundary(text, "enters the game for $name") { return "sub out" }
+    if text.starts_with("$name enters the game") { return "sub in" }
+    if contains_then_boundary(text, "blocks $name") { return "shooter" }
+    if index == 0 { return if shooting { "shooter" } else { "player" } }
+    "player"
+}
+
+priv fn notable(s: str) -> bool {
+    let lower = sl.sources.espn.ascii_lower(s)
+    for word in NOTABLE { if lower.contains(word) { return true } }
+    false
+}
+
+priv fn significance(go_ahead: bool, kind: str, text: str) -> sl.model.Significance {
+    if go_ahead { return .Scoring }
+    if notable(kind) || notable(text) { return .Notable }
+    .Routine
+}
+
+/// JavaScript's `Number(s)`: "" is 0, and text that isn't a number is NaN (None).
+priv fn js_number(s: str) -> Option<i64> {
+    let t = s.trim()
+    if t == "" { return .Some(0) }
+    .Some(std.num.parse_i64(t) catch { _ => return .None })
+}
+
+@derive(Eq, Show, std.Json)
+priv struct PlayDetail {
+    @std.Json(rename: "type") kind: str,
+    points: i64,
+    shot: bool,
+    @std.Json(raw: true) x: str,
+    @std.Json(raw: true) y: str,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct OnCourt {
+    @std.Json(rename_all: "camelCase") on_court: Vec<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Empty {}
+
+/// The Players on the court, by Source id: ESPN marks each team's five
+/// `active`. A team with more marked (a glitch) is left out.
+pub fn on_court(summary: NbaSummary) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(b) = summary.boxscore else { return out }
+    for t in b.players {
+        let .Some(group) = t.statistics.get_view(0) else { continue }
+        let active: Vec<str> = []
+        for a in group.athletes ?? [] {
+            if (a.active ?? false) && !(a.did_not_play ?? false) { active.push(a.athlete.id.clone()) }
+        }
+        if active.len() <= 5 { out.append_move(move active) }
+    }
+    out
+}
+
+priv fn competitor(comp: sl.sources.espn.EspnCompetition, home_away: str) -> sl.sources.espn.EspnCompetitor {
+    for c in comp.competitors {
+        if c.home_away == home_away { return c.clone() }
+    }
+    // The TypeScript's `find(...)!`: ESPN always lists both sides.
+    comp.competitors[0].clone()
+}
+
+/// A Game's snapshot from ESPN's summary. College basketball reads the same
+/// shapes with halves for quarters (`format`), and its own `league`.
+pub fn parse_game(summary: NbaSummary, format: sl.sources.espn.PeriodFormat, league: sl.sources.espn.EspnLeague) -> sl.model.GameSnapshot {
+    let competition = summary.header.competitions[0]
+    let status = sl.sources.espn.map_status(.Some(competition.status.clone()))
+    let away_c = competitor(competition, "away")
+    let home_c = competitor(competition, "home")
+    let away = sl.sources.espn.competitor_team(.Nba, away_c)
+    let home = sl.sources.espn.competitor_team(.Nba, home_c)
+
+    let names: Map<str, str> = Map.new()
+    if summary.boxscore is .Some(b) {
+        for t in b.players {
+            for cat in t.statistics {
+                for a in cat.athletes ?? [] {
+                    if a.athlete.display_name is .Some(n) && n != "" { names.insert(a.athlete.id.clone(), n.clone()) }
+                }
+            }
+        }
+    }
+
+    // Stable sort by Number(sequenceNumber).
+    let order: Vec<(i64, u64)> = []
+    for i in 0..summary.plays.len() {
+        order.push((js_number(summary.plays[i].sequence_number.clone() ?? "") ?? 0, i))
+    }
+    order.sort()
+
+    let plays: Vec<sl.model.SourceItem> = []
+    let milestones: Vec<sl.model.SourceItem> = []
+    let player_stats: Map<str, sl.fantasy.BasketballStats> = Map.new()
+    let previous = sl.model.Score.zero()
+    let saw_game_end: bool = false
+
+    for o in order {
+        let row = summary.plays[o.1]
+        let kind: str = match row.kind {
+            .Some(t) => t.text.clone() ?? "",
+            .None => "",
+        }
+        let sequence: i64 = js_number(row.sequence_number.clone() ?? "0") ?? 0
+        let period: i64 = match row.period {
+            .Some(p) => p.number ?? 1,
+            .None => 1,
+        }
+        let score = sl.model.Score { away: row.away_score ?? previous.away, home: row.home_score ?? previous.home }
+        let occurred_at: str = row.wallclock.clone() ?? competition.date.clone()
+
+        if kind == "End Period" || kind == "End Game" {
+            let is_final: bool = kind == "End Game"
+            saw_game_end = saw_game_end || is_final
+            milestones.push(sl.sources.espn.period_end_milestone(
+                away, home, period, is_final, period == format.halftime_after(), sequence, occurred_at, score, format,
+            ))
+            previous = score
+            continue
+        }
+
+        let text: str = (row.text.clone() ?? kind.clone()).trim()
+        let shooting: bool = row.shooting_play ?? false
+        let involved: Vec<sl.model.InvolvedPlayer> = []
+        for i in 0..row.participants.len() {
+            let id: str = match row.participants[i].athlete {
+                .Some(a) => a.id.clone() ?? "",
+                .None => "",
+            }
+            if id == "" { continue }
+            if (involved.any { x => x.source_id == id }) { continue }
+            let name: str = match names.get_view(id) {
+                .Some(n) => n.to_owned(),
+                .None => "#$id",
+            }
+            let role = role_of(text, name, i, shooting)
+            involved.push(sl.model.InvolvedPlayer { source_id: id, name, role })
+        }
+
+        let credits: Vec<sl.model.Credit> = []
+        for player in involved {
+            let before: sl.fantasy.BasketballStats = player_stats.lookup(player.source_id) ?? sl.fantasy.BasketballStats.default()
+            let after = before
+            if player.role == "shooter" { after.points += row.score_value ?? 0 }
+            if player.role == "rebounder" { after.rebounds += 1 }
+            if player.role == "assist" { after.assists += 1 }
+            if player.role == "steal" { after.steals += 1 }
+            if player.role == "blocker" { after.blocks += 1 }
+            for m in sl.fantasy.basketball_milestones(before, after) {
+                credits.push(sl.model.Credit {
+                    source_id: player.source_id.clone(),
+                    name: player.name.clone(),
+                    credit: "${sl.fantasy.BASKETBALL_MILESTONE_CREDIT}$m",
+                })
+            }
+            player_stats.insert(player.source_id.clone(), after)
+        }
+
+        let scored: bool = score.away > previous.away || score.home > previous.home
+        // Baskets come ~100 a game, so in the NBA only a go-ahead one (giving a
+        // team the lead, from behind or from a tie) is Scoring (CONTEXT.md).
+        let go_ahead: bool = scored && sl.sources.takes_lead(previous, score)
+        previous = score
+        let team_id: str = match row.team {
+            .Some(t) => t.id.clone() ?? "",
+            .None => "",
+        }
+        let side: Option<sl.model.Side> = if team_id != "" && team_id == home.source_id {
+            .Some(.Home)
+        } else if team_id != "" && team_id == away.source_id {
+            .Some(.Away)
+        } else { .None }
+        let clock: str = match row.clock {
+            .Some(c) => c.display_value.clone() ?? "",
+            .None => "",
+        }
+        let (x, y): (str, str) = match row.coordinate {
+            .Some(c) => (if c.x == "" { "null" } else { c.x.clone() }, if c.y == "" { "null" } else { c.y.clone() }),
+            .None => ("null", "null"),
+        }
+        plays.push(.Play {
+            key: "play:${row.id}",
+            sequence,
+            occurred_at,
+            time_estimated: .None,
+            segment_label: "${format.label(period)} $clock".trim(),
+            score,
+            description: text.clone(),
+            play_type: kind.clone(),
+            significance: significance(go_ahead, kind, text),
+            side,
+            involved,
+            credits,
+            detail: std.json.encode(PlayDetail { kind: kind.clone(), points: row.score_value ?? 0, shot: shooting, x, y }),
+        })
+    }
+
+    let final_score = sl.model.Score {
+        away: match away_c.score { .Some(s) => js_number(s.clone()) ?? 0, .None => previous.away },
+        home: match home_c.score { .Some(s) => js_number(s.clone()) ?? 0, .None => previous.home },
+    }
+    let first_play: Option<(i64, str)> = match plays.get_view(0) {
+        .Some(p) => .Some((p.sequence(), p.occurred_at())),
+        .None => .None,
+    }
+    let last_play: Option<(i64, str)> = if plays.len() > 0 {
+        let p = plays[plays.len() - 1]
+        .Some((p.sequence(), p.occurred_at()))
+    } else { .None }
+    let ends = sl.sources.GameEnds {
+        status,
+        starts_at: competition.date.clone(),
+        score: final_score,
+        start_label: format.label(1),
+        start_verb: "Tip-off",
+        final_label: if saw_game_end { .None } else { .Some("Final") },
+        final_at: .None,
+        time_estimated: false,
+    }
+    let more = sl.sources.game_milestones(away, home, ends, first_play, last_play)
+    milestones.append_move(move more)
+
+    let box_score = box_of(summary, away_c, home_c, format)
+    let items: Vec<sl.model.SourceItem> = []
+    items.append_move(move plays)
+    items.append_move(move milestones)
+
+    let live: bool = status is .Live | .Delayed
+    let period: i64 = competition.status.period ?? 1
+    let halftime: bool = match competition.status.kind {
+        .Some(t) => (t.name ?? "") == "STATUS_HALFTIME",
+        .None => false,
+    }
+    let situation: Option<sl.model.Situation> = if live {
+        let clock: str = competition.status.display_clock.clone() ?? ""
+        .Some(sl.model.Situation {
+            segment_label: if halftime { "Halftime" } else { "${format.label(period)} $clock".trim() },
+            detail: if halftime { std.json.encode(Empty {}) } else { std.json.encode(OnCourt { on_court: on_court(summary) }) },
+        })
+    } else { .None }
+
+    sl.model.GameSnapshot {
+        league: league.league(),
+        source_game_id: summary.header.id.clone(),
+        status,
+        starts_at: competition.date.clone(),
+        sports_day: sl.sportsday.sports_day_of_iso(competition.date),
+        away,
+        home,
+        score: final_score,
+        situation,
+        items,
+        box_score,
+        poll_hint_seconds: .None,
+        pause: sl.sources.espn.espn_pause(.Some(competition.status.clone())),
+        fallback: .None,
+        box_partial: .None,
+    }
+}
+
+priv fn line(c: sl.sources.espn.EspnCompetitor, quarters: u64) -> Vec<Option<i64>> {
+    let out: Vec<Option<i64>> = []
+    let ls: Vec<sl.sources.espn.EspnLinescore> = c.linescores.clone() ?? []
+    for i in 0..quarters {
+        let v: Option<str> = match ls.get_view(i) {
+            .Some(l) => l.display_value.clone(),
+            .None => .None,
+        }
+        out.push(match v {
+            .Some(s) => js_number(s),
+            .None => .None,
+        })
+    }
+    out
+}
+
+priv fn box_of(
+    summary: NbaSummary,
+    away_c: sl.sources.espn.EspnCompetitor,
+    home_c: sl.sources.espn.EspnCompetitor,
+    format: sl.sources.espn.PeriodFormat,
+) -> Option<sl.model.SourceBox> {
+    let a_len: u64 = match away_c.linescores { .Some(l) => l.len(), .None => 0 }
+    let h_len: u64 = match home_c.linescores { .Some(l) => l.len(), .None => 0 }
+    let quarters: u64 = std.num.max(a_len, h_len)
+    let teams: Vec<NbaBoxPlayers> = match summary.boxscore {
+        .Some(b) => b.players.clone(),
+        .None => [],
+    }
+    if quarters == 0 && teams.len() == 0 { return .None }
+    let tables: Vec<sl.model.BoxTable> = []
+    for side in [sl.model.Side.Away, sl.model.Side.Home] {
+        let c = if side is .Away { away_c } else { home_c }
+        let .Some(ti) = teams.find_index { t => t.team.id == c.team.id } else { continue }
+        let .Some(stats) = teams[ti].statistics.get_view(0) else { continue }
+        let athletes: Vec<NbaBoxAthlete> = stats.athletes.clone() ?? []
+        if athletes.len() == 0 { continue }
+        let names: Vec<str> = stats.names.clone() ?? []
+        let columns: Vec<str> = []
+        let at: Vec<u64> = []
+        for col in BOX_COLUMNS {
+            if (names.find_index { n => n == col }) is .Some(i) {
+                columns.push(col.clone())
+                at.push(i)
+            }
+        }
+        let rows: Vec<sl.model.BoxRow> = []
+        for a in athletes {
+            if a.did_not_play ?? false { continue }
+            let stats_row: Vec<str> = a.stats.clone() ?? []
+            let values: Vec<sl.model.Cell> = []
+            for i in at {
+                values.push(sl.model.Cell.text(match stats_row.get_view(i) { .Some(v) => v.to_owned(), .None => "" }))
+            }
+            rows.push(sl.model.BoxRow {
+                player: sl.model.SourceRef { source_id: a.athlete.id.clone(), name: a.athlete.display_name.clone() ?? "#${a.athlete.id}" },
+                note: match a.athlete.position { .Some(p) => p.abbreviation.clone(), .None => .None },
+                sub: !(a.starter ?? false),
+                values,
+            })
+        }
+        tables.push(sl.model.BoxTable {
+            side,
+            title: "${c.team.abbreviation.clone() ?? c.team.id.clone()} Players",
+            columns,
+            rows,
+        })
+    }
+    let segments: Vec<str> = []
+    for i in 0..quarters {
+        let n: i64 = i.to_i64()
+        segments.push(if n < format.regulation() { "${n + 1}" } else { format.label(n + 1) })
+    }
+    let team_totals: Option<Vec<TeamTotals>> = match summary.boxscore {
+        .Some(b) => b.teams.clone(),
+        .None => .None,
+    }
+    .Some(sl.model.SourceBox {
+        linescore: sl.model.Linescore {
+            segments,
+            away: line(away_c, quarters),
+            home: line(home_c, quarters),
+            total_columns: ["T"],
+            away_totals: [sl.sources.espn.number(away_c.score.clone())],
+            home_totals: [sl.sources.espn.number(home_c.score.clone())],
+        },
+        tables,
+        team_stats: sl.teamstats.espn_team_stats(team_totals, away_c.team.id, home_c.team.id, sl.teamstats.basketball()),
+    })
+}

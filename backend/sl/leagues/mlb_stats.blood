@@ -1,0 +1,200 @@
+/// MLB in-game stat lines as of a given Play (CONTEXT.md, "Play Detail"),
+/// computed from the Game's stored Plays. A port of
+/// `src/lib/leagues/mlb/stats.ts`. Pure.
+namespace sl.leagues
+
+@derive(Eq, Show, std.Json)
+pub struct StatPlayer {
+    pub id: str,
+    pub role: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StatPlay {
+    pub sequence: f64,
+    @std.Json(rename: "playType") pub play_type: Option<str>,
+    @std.Json(rename: "segmentLabel") pub segment_label: str,
+    pub score: sl.model.Score,
+    pub players: Vec<StatPlayer>,
+    @std.Json(rename: "plateAppearance") pub plate_appearance: bool,
+    /// The stored detail, as JSON (`null` when none).
+    @std.Json(omit_empty: true) pub detail: Option<sl.model.RawJson>,
+}
+
+/// A batting or pitching line.
+@derive(Eq, Show)
+pub enum StatLine {
+    Batting { pa: f64, ab: f64, h: f64, hr: f64, rbi: f64, bb: f64, k: f64 },
+    Pitching { outs: f64, h: f64, r: f64, er: f64, bb: f64, k: f64, pitches: f64 },
+}
+
+priv fn jn(v: f64) -> str { sl.model.js_number(v) }
+priv fn js(v: f64) -> str { sl.model.js_string(v) }
+
+impl std.Json for StatLine {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let t: str = match x {
+            .Batting { pa, ab, h, hr, rbi, bb, k } => "{\"kind\":\"batting\",\"pa\":${jn(pa)},\"ab\":${jn(ab)},\"h\":${jn(h)},\"hr\":${jn(hr)},\"rbi\":${jn(rbi)},\"bb\":${jn(bb)},\"k\":${jn(k)}}",
+            .Pitching { outs, h, r, er, bb, k, pitches } => "{\"kind\":\"pitching\",\"outs\":${jn(outs)},\"h\":${jn(h)},\"r\":${jn(r)},\"er\":${jn(er)},\"bb\":${jn(bb)},\"k\":${jn(k)},\"pitches\":${jn(pitches)}}",
+        }
+        std.json.put_raw_or_null(mut out, mut at, t)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> StatLine fails { std.json.Bad } {
+        let w: StatLineWire = std.Json.from_json(bytes, mut at)?
+        of_stat_wire(w)
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> StatLine fails { std.json.Bad } {
+        let w: StatLineWire = std.Json.from_json_at(bytes, mut at, depth)?
+        of_stat_wire(w)
+    }
+    fn absent() -> StatLine fails { std.json.Bad } { fail std.json.Bad { at: 0u64, field: .None, expected: "StatLine", found: std.json.Token.Missing } }
+}
+
+@derive(std.Json)
+priv struct StatLineWire {
+    kind: str,
+    @std.Json(default: true) pa: f64, @std.Json(default: true) ab: f64, @std.Json(default: true) h: f64,
+    @std.Json(default: true) hr: f64, @std.Json(default: true) rbi: f64, @std.Json(default: true) bb: f64,
+    @std.Json(default: true) k: f64, @std.Json(default: true) outs: f64, @std.Json(default: true) r: f64,
+    @std.Json(default: true) er: f64, @std.Json(default: true) pitches: f64,
+}
+
+priv fn of_stat_wire(w: StatLineWire) -> StatLine {
+    if w.kind == "pitching" { StatLine.Pitching { outs: w.outs, h: w.h, r: w.r, er: w.er, bb: w.bb, k: w.k, pitches: w.pitches } }
+    else { StatLine.Batting { pa: w.pa, ab: w.ab, h: w.h, hr: w.hr, rbi: w.rbi, bb: w.bb, k: w.k } }
+}
+
+priv fn is_hit(t: str) -> bool { t == "single" || t == "double" || t == "triple" || t == "home_run" }
+priv fn is_walk(t: str) -> bool { t == "walk" || t == "intent_walk" }
+priv fn not_at_bat(t: str) -> bool {
+    t == "walk" || t == "intent_walk" || t == "hit_by_pitch" || t == "sac_fly" || t == "sac_bunt"
+        || t == "sac_fly_double_play" || t == "sac_bunt_double_play" || t == "catcher_interf"
+}
+priv fn is_strikeout(t: str) -> bool { t == "strikeout" || t == "strikeout_double_play" || t == "strikeout_triple_play" }
+
+/// A detail's numeric field (0 unless it's a number).
+priv fn detail_number(detail: str, key: str) -> f64 {
+    let doc = std.json.Doc.parse(detail) catch { _ => return 0.0 }
+    let root = doc.root()
+    if !root.is_object() { return 0.0 }
+    match root.get(key) { .Some(v) if v.is_number() => v.as_f64() ?? 0.0, _ => 0.0 }
+}
+
+priv fn pitch_count(detail: str) -> f64 {
+    let doc = std.json.Doc.parse(detail) catch { _ => return 0.0 }
+    let root = doc.root()
+    if !root.is_object() { return 0.0 }
+    match root.get("pitches") { .Some(v) if v.is_array() => v.len().to_f64(), _ => 0.0 }
+}
+
+/// The credits (`{ id, credit }` with string fields) a detail lists.
+priv fn credits(detail: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let doc = std.json.Doc.parse(detail) catch { _ => return out }
+    let root = doc.root()
+    if !root.is_object() { return out }
+    let .Some(cs) = root.get("credits") else { return out }
+    if !cs.is_array() { return out }
+    for i in 0..cs.len() {
+        let .Some(c) = cs.at(i) else { continue }
+        if !c.is_object() { continue }
+        let id: Option<str> = match c.get("id") { .Some(v) => v.as_str(), .None => .None }
+        let credit: Option<str> = match c.get("credit") { .Some(v) => v.as_str(), .None => .None }
+        if id is .Some(x) && credit is .Some(y) { out.push((x, y)) }
+    }
+    out
+}
+
+priv fn role_id(play: StatPlay, role: str) -> Option<str> {
+    match (play.players.find_index { p => p.role == role }) { .Some(i) => .Some(play.players[i].id.clone()), .None => .None }
+}
+
+/// Stat lines for a Player through a sequence (inclusive): batting if
+/// they've batted, pitching if they've pitched.
+pub fn mlb_lines_as_of(plays: Vec<StatPlay>, player_id: str, through: f64) -> Vec<StatLine> {
+    let sorted: Vec<StatPlay> = plays.clone()
+    sorted.sort_by { a, b => if a.sequence < b.sequence { std.Ordering.Less } else if a.sequence > b.sequence { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let pa: f64 = 0.0
+    let ab: f64 = 0.0
+    let bh: f64 = 0.0
+    let hr: f64 = 0.0
+    let rbi: f64 = 0.0
+    let bbb: f64 = 0.0
+    let bk: f64 = 0.0
+    let outs: f64 = 0.0
+    let ph: f64 = 0.0
+    let r: f64 = 0.0
+    let er: f64 = 0.0
+    let pbb: f64 = 0.0
+    let pk: f64 = 0.0
+    let pitches: f64 = 0.0
+    let pitched: bool = false
+    let half: str = ""
+    let outs_before: f64 = 0.0
+    let current: Option<str> = .None
+    let me: Option<str> = .Some(player_id.clone())
+    for play in sorted {
+        if play.sequence > through { break }
+        if play.segment_label != half { half = play.segment_label.clone(); outs_before = 0.0 }
+        let t: str = play.play_type.clone() ?? ""
+        let detail: str = match play.detail { .Some(d) => d.json.clone(), .None => "null" }
+        if play.plate_appearance {
+            let batter = role_id(play, "batter")
+            let pitcher = role_id(play, "pitcher")
+            current = pitcher.clone()
+            let after: f64 = detail_number(detail, "outs")
+            let made: f64 = std.num.max(0.0, after - outs_before)
+            outs_before = after
+            if batter == me {
+                pa = pa + 1.0
+                if !not_at_bat(t) { ab = ab + 1.0 }
+                if is_hit(t) { bh = bh + 1.0 }
+                if t == "home_run" { hr = hr + 1.0 }
+                if is_walk(t) { bbb = bbb + 1.0 }
+                if is_strikeout(t) { bk = bk + 1.0 }
+                rbi = rbi + detail_number(detail, "rbi")
+            }
+            if pitcher == me {
+                pitched = true
+                outs = outs + made
+                pitches = pitches + pitch_count(detail)
+                if is_hit(t) { ph = ph + 1.0 }
+                if is_walk(t) { pbb = pbb + 1.0 }
+                if is_strikeout(t) { pk = pk + 1.0 }
+            }
+        } else if t == "pitching_substitution" {
+            let p = role_id(play, "pitcher")
+            if p is .Some(_) { current = p }
+            if current == me { pitched = true }
+        }
+        for (id, credit) in credits(detail) {
+            if id != player_id { continue }
+            if credit == "run_charged" { r = r + 1.0 }
+            if credit == "earned_run" { er = er + 1.0 }
+        }
+    }
+    let lines: Vec<StatLine> = []
+    if pa > 0.0 { lines.push(StatLine.Batting { pa, ab, h: bh, hr, rbi, bb: bbb, k: bk }) }
+    if pitched { lines.push(StatLine.Pitching { outs, h: ph, r, er, bb: pbb, k: pk, pitches }) }
+    lines
+}
+
+/// "4.2" style innings pitched from outs recorded.
+pub fn innings_pitched(outs: f64) -> str {
+    "${sl.model.js_string((outs / 3.0).floor())}.${sl.model.js_string(sl.fantasy.js_mod(outs, 3.0))}"
+}
+
+/// "2-4, HR, 3 RBI" or "4.2 IP, 3 H, 1 R, 6 K, 78 P".
+pub fn format_line(line: StatLine) -> str {
+    match line {
+        .Batting { pa, ab, h, hr, rbi, bb, k } => {
+            let parts: Vec<str> = ["${js(h)}-${js(ab)}"]
+            if hr != 0.0 && hr == hr { parts.push(if hr > 1.0 { "${js(hr)} HR" } else { "HR" }) }
+            if rbi != 0.0 && rbi == rbi { parts.push("${js(rbi)} RBI") }
+            if bb != 0.0 && bb == bb { parts.push(if bb > 1.0 { "${js(bb)} BB" } else { "BB" }) }
+            if k != 0.0 && k == k { parts.push(if k > 1.0 { "${js(k)} K" } else { "K" }) }
+            std.text.join(parts, ", ")
+        },
+        .Pitching { outs, h, r, er, bb, k, pitches } => std.text.join(["${innings_pitched(outs)} IP", "${js(h)} H", "${js(r)} R", "${js(bb)} BB", "${js(k)} K", "${js(pitches)} P"], ", "),
+    }
+}

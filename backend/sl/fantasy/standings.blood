@@ -1,0 +1,286 @@
+/// A Fantasy league's Standings, the race on the Matchup sheet, the
+/// Matchup's window of days, Sleeper's live projection and ESPN's position
+/// names: ports of `standings.ts`, `race.ts`, `matchupWindow.ts`,
+/// `liveProjection.ts` and `positions.ts`. Pure.
+namespace sl.fantasy
+
+// ---- standings.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct StandingsRow {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+    pub logo: Option<str>,
+    pub wins: i64,
+    pub losses: i64,
+    pub ties: i64,
+    @std.Json(rename: "pointsFor") pub points_for: Option<sl.model.Num>,
+    @std.Json(rename: "pointsAgainst") pub points_against: Option<sl.model.Num>,
+    pub streak: Option<str>,
+    pub mine: bool,
+    /// Appended last, as `{ ...r, rank }` places it.
+    pub rank: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Standings {
+    pub rows: Vec<StandingsRow>,
+    @std.Json(rename: "playoffTeams") pub playoff_teams: Option<i64>,
+}
+
+priv fn win_pct(r: StandingsRow) -> f64 {
+    let games: i64 = r.wins + r.losses + r.ties
+    if games == 0 { 0.0 } else { (r.wins.to_f64() + r.ties.to_f64() / 2.0) / games.to_f64() }
+}
+
+priv fn pf(r: StandingsRow) -> f64 { match r.points_for { .Some(n) => n.v, .None => 0.0 } }
+
+/// Places by win percentage, then points for, then team id.
+pub fn ranked(rows: Vec<StandingsRow>) -> Vec<StandingsRow> {
+    let out: Vec<StandingsRow> = rows.clone()
+    out.sort_by { a, b =>
+        let d1: f64 = win_pct(b) - win_pct(a)
+        let d2: f64 = pf(b) - pf(a)
+        let d: f64 = if d1 != 0.0 && d1 == d1 { d1 } else if d2 != 0.0 && d2 == d2 { d2 } else { (a.team_id - b.team_id).to_f64() }
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    for i in 0..out.len() { out[i].rank = i.to_i64() + 1 }
+    out
+}
+
+priv fn streak_letter(t: str) -> Option<str> {
+    if t == "WIN" { return .Some("W") }
+    if t == "LOSS" { return .Some("L") }
+    if t == "TIE" { return .Some("T") }
+    .None
+}
+
+priv fn place_of(t: WireTeam) -> i64 {
+    match t.playoff_seed { .Some(s) if s != 0 => s, _ => match t.rank_calculated_final { .Some(r) if r != 0 => r, _ => 0 } }
+}
+
+/// ESPN's Standings in ESPN's order: playoff seed, else final place, else by record.
+pub fn read_standings(league: WireLeague, mine: Option<i64>) -> Option<Standings> {
+    let teams: Vec<WireTeam> = league.teams.clone() ?? []
+    if teams.len() == 0 { return .None }
+    let st: str = match scoring_of(league) { .Some(s) => s.scoring_type.clone() ?? "", .None => "" }
+    let points: bool = !(st.contains("CATEGOR") || st.contains("ROTO"))
+    let rows: Vec<StandingsRow> = []
+    for t in teams {
+        let o: Option<WireOverall> = match t.record { .Some(r) => r.overall.clone(), .None => .None }
+        let name: str = team_name(t)
+        let streak: Option<str> = match o {
+            .Some(x) => match (x.streak_length, x.streak_type) {
+                (.Some(n), .Some(ty)) if n != 0 => match streak_letter(ty) { .Some(l) => .Some("$l$n"), .None => .None },
+                _ => .None,
+            },
+            .None => .None,
+        }
+        rows.push(StandingsRow {
+            team_id: t.id,
+            name: name.clone(),
+            abbrev: match t.abbrev { .Some(a) => a.clone(), .None => std.text.upper(js_slice16(name, 4)) },
+            logo: t.logo.clone(),
+            wins: match o { .Some(x) => x.wins ?? 0, .None => 0 },
+            losses: match o { .Some(x) => x.losses ?? 0, .None => 0 },
+            ties: match o { .Some(x) => x.ties ?? 0, .None => 0 },
+            points_for: match o { .Some(x) if points => match x.points_for { .Some(v) => .Some(sl.model.Num { v: round2(v) }), .None => .None }, _ => .None },
+            points_against: match o { .Some(x) if points => match x.points_against { .Some(v) => .Some(sl.model.Num { v: round2(v) }), .None => .None }, _ => .None },
+            streak,
+            mine: mine == .Some(t.id),
+            rank: 0,
+        })
+    }
+    let placed: bool = teams.all { t => place_of(t) > 0 }
+    let playoff_teams: Option<i64> = match league.settings { .Some(s) => match s.schedule_settings { .Some(ss) => ss.playoff_team_count, .None => .None }, .None => .None }
+    if !placed { return .Some(Standings { rows: ranked(rows), playoff_teams }) }
+    // `new Map(teams.map(t => [t.id, t]))`: the last team per id.
+    for i in 0..rows.len() {
+        let id: i64 = rows[i].team_id
+        let at: u64 = 0
+        for j in 0..teams.len() { if teams[j].id == id { at = j } }
+        rows[i].rank = place_of(teams[at])
+    }
+    rows.sort_by { a, b => if a.rank < b.rank { std.Ordering.Less } else if a.rank > b.rank { std.Ordering.Greater } else { std.Ordering.Equal } }
+    .Some(Standings { rows, playoff_teams })
+}
+
+// ---- race.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct RacePoint {
+    pub at: str,
+    pub mine: sl.model.Num,
+    pub opponent: sl.model.Num,
+}
+
+pub const RACE_POINT_EVERY_MS: i64 = 600000
+
+pub fn should_record(last: Option<RacePoint>, mine: f64, opponent: f64, now: f64) -> bool {
+    let .Some(l) = last else { return true }
+    if l.mine.v != mine || l.opponent.v != opponent { return true }
+    match sl.time.parse_opt(l.at) { .Some(ms) => now - ms.to_f64() >= RACE_POINT_EVERY_MS.to_f64(), .None => false }
+}
+
+priv fn sign(x: f64) -> i64 { if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 } }
+
+/// How many times the lead changed hands (a tie on the way doesn't count).
+pub fn lead_changes(points: Vec<RacePoint>) -> i64 {
+    let changes: i64 = 0
+    let last: i64 = 0
+    for p in points {
+        let now: i64 = sign(p.mine.v - p.opponent.v)
+        if now == 0 { continue }
+        if last != 0 && now != last { changes += 1 }
+        last = now
+    }
+    changes
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RaceStep {
+    pub t: Option<sl.model.Num>,
+    pub side: str,
+    pub score: sl.model.Num,
+    pub point: RacePoint,
+    pub corner: bool,
+}
+
+/// Each side as a step line: before each change a corner repeats the previous score.
+pub fn race_steps(points: Vec<RacePoint>, side: str) -> Vec<RaceStep> {
+    let out: Vec<RaceStep> = []
+    let mine_side: bool = side == "mine"
+    for i in 0..points.len() {
+        let p = points[i]
+        let t: Option<sl.model.Num> = match sl.time.parse_opt(p.at) { .Some(ms) => .Some(sl.model.Num { v: ms.to_f64() }), .None => .None }
+        let score: f64 = if mine_side { p.mine.v } else { p.opponent.v }
+        if i > 0 {
+            let prev = points[i - 1]
+            let before: f64 = if mine_side { prev.mine.v } else { prev.opponent.v }
+            if before != score { out.push(RaceStep { t, side: side.clone(), score: sl.model.Num { v: before }, point: prev.clone(), corner: true }) }
+        }
+        out.push(RaceStep { t, side: side.clone(), score: sl.model.Num { v: score }, point: p.clone(), corner: false })
+    }
+    out
+}
+
+// ---- matchupWindow.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct DayWindow {
+    pub from: str,
+    pub to: str,
+}
+
+/// Days of the window: football's NFL week (Tuesday on), else today and four ahead.
+pub fn matchup_window(league: sl.model.League, today: str) -> DayWindow {
+    if league is .Nfl {
+        let weekday: i64 = sl.time.zoned_parts(sl.time.parse_ms("${today}T12:00:00Z") ?? 0, sl.time.Zone.utc()).weekday
+        let since: i64 = (weekday + 5) % 7
+        let from: str = sl.sportsday.shift(today, -since)
+        return DayWindow { from: from.clone(), to: sl.sportsday.shift(from, 6) }
+    }
+    DayWindow { from: today.clone(), to: sl.sportsday.shift(today, 4) }
+}
+
+/// Fails where the TypeScript throws: formatting an invalid kickoff's day.
+pub fn counts_in_matchup_window(sports_day: str, starts_at: str, w: DayWindow) -> bool fails { sl.time.BadInstant } {
+    if sports_day >= w.from && sports_day <= w.to { return true }
+    let .Some(ms) = sl.time.parse_opt(starts_at) else { fail sl.time.BadInstant { at: 0 } }
+    let day: str = sl.sportsday.sports_day_of(ms)
+    day >= w.from && day <= w.to
+}
+
+pub fn current_matchup_games(league: sl.model.League, games: Vec<sl.timeline.GameSummary>, now_ms: i64) -> Vec<sl.timeline.GameSummary> fails { sl.time.BadInstant } {
+    let w = matchup_window(league, sl.sportsday.sports_day_of(now_ms))
+    let out: Vec<sl.timeline.GameSummary> = []
+    for g in games { if g.league == league && counts_in_matchup_window(g.sports_day, g.starts_at, w)? { out.push(g.clone()) } }
+    out
+}
+
+// ---- liveProjection.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct StarterGame {
+    pub status: str,
+    @std.Json(rename: "segmentLabel") pub segment_label: Option<str>,
+}
+
+/// How much of an NFL Game is played (0–1) from its clock.
+pub fn played_share(g: StarterGame) -> f64 {
+    if g.status == "final" { return 1.0 }
+    if g.status != "live" && g.status != "delayed" { return 0.0 }
+    let label: str = g.segment_label.clone() ?? ""
+    if std.text.lower(label).contains("half") { return 0.5 }
+    if label.contains("OT") { return 1.0 }
+    // /Q(\d)\s+(\d{1,2}):(\d{2})/
+    let .Some(m) = sl.re.compile("Q(\\d)\\s+(\\d{1,2}):(\\d{2})") else { return 0.5 }
+    let found = sl.re.all_groups(m, label)
+    if found.len() == 0 { return 0.5 }
+    let g = found[0]
+    let quarter: f64 = sl.model.js_to_number(sl.re.group(g, label, 1))
+    let left: f64 = sl.model.js_to_number(sl.re.group(g, label, 2)) + sl.model.js_to_number(sl.re.group(g, label, 3)) / 60.0
+    std.num.min(1.0, std.num.max(0.0, ((quarter - 1.0) * 15.0 + (15.0 - left)) / 60.0))
+}
+
+/// A Starter's points and projection, with their Game when known.
+@derive(Eq, Show, std.Json)
+pub struct ProjectedStarter {
+    pub points: Option<f64>,
+    pub projected: Option<f64>,
+    pub game: Option<StarterGame>,
+}
+
+pub fn live_projected(starters: Vec<ProjectedStarter>) -> Option<f64> {
+    if !(starters.any { p => p.projected is .Some(_) || p.points is .Some(_) }) { return .None }
+    let total: f64 = 0.0
+    for p in starters {
+        let points: f64 = p.points ?? 0.0
+        let projected: f64 = p.projected ?? 0.0
+        let .Some(g) = p.game else {
+            total = total + (if p.points is .Some(_) { points } else { projected })
+            continue
+        }
+        let played: f64 = played_share(g)
+        total = total + (if played >= 1.0 { points } else { points + projected * (1.0 - played) })
+    }
+    .Some(round2(total))
+}
+
+// ---- positions.ts ----
+
+/// ESPN's default position name for an id, per sport.
+pub fn position_name(sport: FantasySport, id: i64) -> Option<str> {
+    match sport {
+        .Football => {
+            if id == 1 { return .Some("QB") }
+            if id == 2 { return .Some("RB") }
+            if id == 3 { return .Some("WR") }
+            if id == 4 { return .Some("TE") }
+            if id == 5 { return .Some("K") }
+            if id == 16 { return .Some("D/ST") }
+            .None
+        },
+        .Basketball => {
+            if id == 1 { return .Some("PG") }
+            if id == 2 { return .Some("SG") }
+            if id == 3 { return .Some("SF") }
+            if id == 4 { return .Some("PF") }
+            if id == 5 { return .Some("C") }
+            .None
+        },
+        .Baseball => {
+            if id == 1 { return .Some("SP") }
+            if id == 2 { return .Some("C") }
+            if id == 3 { return .Some("1B") }
+            if id == 4 { return .Some("2B") }
+            if id == 5 { return .Some("3B") }
+            if id == 6 { return .Some("SS") }
+            if id >= 7 && id <= 9 { return .Some("OF") }
+            if id == 10 { return .Some("DH") }
+            if id == 11 { return .Some("RP") }
+            .None
+        },
+    }
+}

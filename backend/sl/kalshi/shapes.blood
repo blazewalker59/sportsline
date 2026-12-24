@@ -1,0 +1,119 @@
+/// Kalshi's Trade API shapes (loose: every field may be absent), from
+/// `src/lib/kalshi/client.ts`. Prices are dollar strings ("0.3400"), counts
+/// fixed-point strings ("10.00"); wire names are Kalshi's own snake_case.
+namespace sl.kalshi
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiApiKey {
+    pub api_key_id: str,
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(omit_empty: true) pub scopes: Option<Vec<str>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiMarketPosition {
+    pub ticker: str,
+    /// Positive: YES contracts; negative: NO.
+    @std.Json(omit_empty: true) pub position_fp: Option<str>,
+    @std.Json(omit_empty: true) pub market_exposure_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub total_traded_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub realized_pnl_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub fees_paid_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub last_updated_ts: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiSettlement {
+    pub ticker: str,
+    @std.Json(omit_empty: true) pub event_ticker: Option<str>,
+    @std.Json(omit_empty: true) pub market_result: Option<str>,
+    @std.Json(omit_empty: true) pub yes_count_fp: Option<str>,
+    @std.Json(omit_empty: true) pub yes_total_cost_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub no_count_fp: Option<str>,
+    @std.Json(omit_empty: true) pub no_total_cost_dollars: Option<str>,
+    /// Integer cents.
+    @std.Json(omit_empty: true) pub revenue: Option<i64>,
+    /// Payout of one YES contract, in cents (null for most binary markets).
+    @std.Json(omit_empty: true) pub value: Option<sl.model.Nullable<i64>>,
+    @std.Json(omit_empty: true) pub fee_cost: Option<str>,
+    @std.Json(omit_empty: true) pub settled_time: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiLeg {
+    pub event_ticker: str,
+    pub market_ticker: str,
+    /// "yes" or "no".
+    pub side: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiMarket {
+    pub ticker: str,
+    pub event_ticker: str,
+    @std.Json(omit_empty: true) pub title: Option<str>,
+    @std.Json(omit_empty: true) pub yes_sub_title: Option<str>,
+    @std.Json(omit_empty: true) pub no_sub_title: Option<str>,
+    @std.Json(omit_empty: true) pub status: Option<str>,
+    @std.Json(omit_empty: true) pub result: Option<str>,
+    @std.Json(omit_empty: true) pub yes_bid_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub yes_ask_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub no_bid_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub no_ask_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub last_price_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub custom_strike: Option<Map<str, str>>,
+    @std.Json(omit_empty: true) pub floor_strike: Option<f64>,
+    @std.Json(omit_empty: true) pub strike_type: Option<str>,
+    @std.Json(omit_empty: true) pub mve_collection_ticker: Option<str>,
+    @std.Json(omit_empty: true) pub mve_selected_legs: Option<Vec<KalshiLeg>>,
+    @std.Json(omit_empty: true) pub close_time: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiMilestoneDetails {
+    @std.Json(omit_empty: true) pub league: Option<str>,
+    @std.Json(omit_empty: true) pub home_team_id: Option<str>,
+    @std.Json(omit_empty: true) pub away_team_id: Option<str>,
+    @std.Json(omit_empty: true) pub status: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiMilestone {
+    pub id: str,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<str>,
+    @std.Json(omit_empty: true) pub title: Option<str>,
+    @std.Json(omit_empty: true) pub start_date: Option<str>,
+    @std.Json(omit_empty: true) pub details: Option<KalshiMilestoneDetails>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiTargetDetails {
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+    @std.Json(omit_empty: true) pub team_name: Option<str>,
+    @std.Json(omit_empty: true) pub first_name: Option<str>,
+    @std.Json(omit_empty: true) pub last_name: Option<str>,
+    @std.Json(omit_empty: true) pub team_id: Option<str>,
+    @std.Json(omit_empty: true) pub league: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiTarget {
+    pub id: str,
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<str>,
+    @std.Json(omit_empty: true) pub details: Option<KalshiTargetDetails>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiEvent {
+    pub event_ticker: str,
+    @std.Json(omit_empty: true) pub series_ticker: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiFill {
+    @std.Json(omit_empty: true) pub ticker: Option<str>,
+    @std.Json(omit_empty: true) pub market_ticker: Option<str>,
+    @std.Json(omit_empty: true) pub action: Option<str>,
+    @std.Json(omit_empty: true) pub created_time: Option<str>,
+}

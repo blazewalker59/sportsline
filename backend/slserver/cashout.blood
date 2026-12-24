@@ -1,0 +1,564 @@
+/// Cashing out a Prediction (docs/adr/0012): a single sells into the book
+/// with a reduce-only order; a Combo asks market makers for a quote and
+/// accepts one. A port of `kalshi/cashOutQuote.ts` and `cashOutRun.ts`
+/// (preview, quote, sell, request, read, accept, settle, drop, the guard).
+/// Writes go through `slsources.KalshiWrites` (refused in the server).
+namespace slserver
+
+/// How a cash-out step ends short of an answer (production's error classes).
+@derive(Eq, Show)
+pub enum CashFail {
+    /// `UserError`: a 400 (or 404), kept as the key's answer.
+    User { message: str, status: i64 },
+    /// `PriceConflict`: a 409 with its code.
+    Price { message: str, code: str },
+    /// `TryAgain`: a 400 that hands the key back.
+    Again { message: str },
+    /// Anything else (Kalshi, the network, the database): the guard's to report.
+    Other { message: str, status: i64 },
+}
+
+priv fn user(m: str) -> CashFail { CashFail.User { message: m.clone(), status: 400 } }
+priv fn of_kalshi_c(e: slsources.KalshiError) -> CashFail { CashFail.Other { message: e.message.clone(), status: e.status.to_i64() } }
+priv fn of_step(e: KalshiStepError) -> CashFail { CashFail.Other { message: e.message.clone(), status: e.status } }
+priv fn of_db_c(e: sql.Error) -> CashFail { CashFail.Other { message: "D1_ERROR: ${std.text.show(e)}", status: -1 } }
+
+priv const QUOTE_TTL_MS: i64 = 300_000
+priv const SINGLE_QUOTE_TTL_MS: i64 = 30_000
+priv const EXECUTE_WAIT_MS: i64 = 8_000
+priv const POLL_MS: i64 = 750
+pub const ALREADY_SENT: str = "This cash out was already sent."
+
+@derive(sql.Row, Eq, Show)
+pub struct CashOutRow {
+    pub id: str, pub viewer_id: str, pub prediction_id: str, pub market_ticker: str, pub title: str, pub kind: str, pub side: str,
+    pub count: f64, pub method: str, pub limit_cents: Option<i64>, pub quote_price: Option<f64>, pub expected_dollars: Option<f64>,
+    pub status: str, pub rfq_id: Option<str>, pub quote_id: Option<str>, pub order_id: Option<str>, pub filled_count: Option<f64>,
+    pub avg_price_dollars: Option<f64>, pub fees_dollars: Option<f64>, pub error: Option<str>, pub created_at: str, pub sent_at: Option<str>,
+    pub updated_at: str, pub device_token_id: Option<str>, pub device_name: Option<str>,
+}
+
+pub const CASH_OUT_COLUMNS: str = "id, viewer_id, prediction_id, market_ticker, title, kind, side, count, method, limit_cents, quote_price, expected_dollars, status, rfq_id, quote_id, order_id, filled_count, avg_price_dollars, fees_dollars, error, created_at, sent_at, updated_at, device_token_id, device_name"
+
+priv fn n_or_null(x: Option<f64>) -> str { match x { .Some(v) => sl.model.js_string(v), .None => "null" } }
+
+/// A cash out as the API writes it, with a Combo's best quote when it has one.
+pub fn cash_out_view(r: CashOutRow, quote: Option<str>) -> str {
+    "{\"id\":${std.json.encode(r.id)},\"status\":${std.json.encode(r.status)},\"kind\":${std.json.encode(r.kind)},\"side\":${std.json.encode(r.side)},\"count\":${sl.model.js_string(r.count)},\"filledCount\":${n_or_null(r.filled_count)},\"avgPriceDollars\":${n_or_null(r.avg_price_dollars)},\"feesDollars\":${n_or_null(r.fees_dollars)},\"quote\":${quote ?? "null"},\"error\":${std.json.encode(r.error)}}"
+}
+
+@derive(sql.Row)
+priv struct OpenPrediction { id: str, market_ticker: str, kind: str, side: str, title: str, contracts: f64, status: str }
+
+priv fn open_prediction(viewer_id: str, id: str) -> OpenPrediction needs { sql.Db } fails { CashFail } {
+    let p = sql"SELECT id, market_ticker, kind, side, title, contracts, status FROM predictions WHERE id = $id AND viewer_id = $viewer_id".query_opt<OpenPrediction>() catch { e => fail of_db_c(e) }
+    let .Some(x) = p else { fail user("No such Prediction.") }
+    if x.status != "open" { fail user("This Prediction has settled: there’s nothing to cash out.") }
+    x
+}
+
+priv fn trader(viewer_id: str, secret: str) -> slsources.KalshiAccount needs { sql.Db, std.sys.Random } fails { CashFail } {
+    let key = trade_key_row(viewer_id) catch { e => fail of_db_c(e) }
+    let .Some(k) = key else { fail user("Cashing out sells with a Kalshi trade key. Connect one on the Agents page.") }
+    trade_account(k, secret) catch { e => fail of_step(e) }
+}
+
+/// `Number(v)`, or `None` when it isn't finite (`Number(undefined)` is NaN).
+priv fn dollars_or_none(v: Option<str>) -> Option<f64> {
+    let .Some(s) = v else { return .None }
+    let n: f64 = sl.model.js_to_number(s)
+    if n.is_finite() { .Some(n) } else { .None }
+}
+
+priv fn market_cents(side: str, m: sl.kalshi.KalshiMarket) -> Option<f64> {
+    sl.kalshi.sell_cents(side, sl.kalshi.SideBids { yes_bid: dollars_or_none(m.yes_bid_dollars), no_bid: dollars_or_none(m.no_bid_dollars) })
+}
+
+pub fn update_cash_out(id: str, set: str, now_ms: i64, from: Vec<str>) -> Option<CashOutRow> needs { sql.Db } fails { CashFail } {
+    let now: str = sl.time.iso_ms(now_ms)
+    let rows: Vec<CashOutRow> = if from.len() == 0 {
+        sql"UPDATE cash_outs SET ${sql.frag(set)}, updated_at = $now WHERE id = $id RETURNING ${sql.frag(CASH_OUT_COLUMNS)}".returning_all<CashOutRow>() catch { e => fail of_db_c(e) }
+    } else {
+        sql"UPDATE cash_outs SET ${sql.frag(set)}, updated_at = $now WHERE id = $id AND status IN ${sql.list(from)} RETURNING ${sql.frag(CASH_OUT_COLUMNS)}".returning_all<CashOutRow>() catch { e => fail of_db_c(e) }
+    }
+    if rows.len() == 0 { .None } else { .Some(rows[0].clone()) }
+}
+
+/// A SQL literal for a value written into a `SET` (strings quoted, `NULL`).
+pub fn lit_s(v: Option<str>) -> str { match v { .Some(s) => "'${s.replace("'", "''")}'", .None => "NULL" } }
+pub fn lit_n(v: Option<f64>) -> str { match v { .Some(n) => sl.model.js_string(n), .None => "NULL" } }
+
+@derive(sql.Row)
+priv struct InsertedId { id: str }
+
+/// Keep the cash out before anything is sent; a second with its id is refused.
+priv fn record_cash_out(r: CashOutRow, now_ms: i64) needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } fails { CashFail } {
+    let ins: Result<Vec<InsertedId>, sql.Error> = try sql"INSERT INTO cash_outs (id, viewer_id, prediction_id, market_ticker, title, kind, side, count, method, limit_cents, quote_price, expected_dollars, status, rfq_id, quote_id, order_id, filled_count, avg_price_dollars, fees_dollars, error, created_at, sent_at, updated_at, device_token_id, device_name) VALUES (${r.id}, ${r.viewer_id}, ${r.prediction_id}, ${r.market_ticker}, ${r.title}, ${r.kind}, ${r.side}, ${r.count}, ${r.method}, ${r.limit_cents}, ${r.quote_price}, ${r.expected_dollars}, ${r.status}, ${r.rfq_id}, ${r.quote_id}, ${r.order_id}, ${r.filled_count}, ${r.avg_price_dollars}, ${r.fees_dollars}, ${r.error}, ${r.created_at}, ${r.sent_at}, ${r.created_at}, ${r.device_token_id}, ${r.device_name}) ON CONFLICT (id) DO NOTHING RETURNING id".returning_all<InsertedId>()
+    match ins {
+        .Ok(rows) => if rows.len() == 0 { fail user(ALREADY_SENT) },
+        .Err(e) => {
+            report_error("cash-out", "D1_ERROR: ${std.text.show(e)}", [("step", std.json.encode("record")), ("id", std.json.encode(r.id))], now_ms)
+            fail CashFail.Again { message: "Couldn’t save this cash out, so nothing was sent. Try again." }
+        },
+    }
+}
+
+priv fn refused_status(status: i64) -> bool { status >= 400 && status < 500 }
+
+// ---- Quote ----
+
+@derive(Eq, Show)
+pub struct Preview { pub kind: str, pub side: str, pub held: f64, pub trading: bool, pub open: bool, pub cents: Option<f64>, pub limit_cents: Option<f64>, pub title: str = "", pub single: bool = true }
+
+pub fn preview_cash_out(viewer_id: str, prediction_id: str, secret: str) -> Preview needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { CashFail } {
+    let p = open_prediction(viewer_id, prediction_id)?
+    let key = trade_key_row(viewer_id) catch { e => fail of_db_c(e) }
+    let base = Preview { kind: p.kind.clone(), side: p.side.clone(), held: p.contracts, trading: key is .Some(_), open: false, cents: .None, limit_cents: .None, title: p.title.clone() }
+    if p.kind == "combo" { let c = base.clone(); c.single = false; return c }
+    let reader: Option<slsources.KalshiAccount> = match key {
+        .Some(k) => .Some(trade_account(k, secret) catch { e => fail of_step(e) }),
+        .None => load_kalshi_account(viewer_id, secret) catch { e => fail of_step(e) },
+    }
+    let .Some(a) = reader else { return base }
+    let pacer = slsources.KalshiPacer {}
+    let read: Result<Option<sl.kalshi.KalshiMarket>, slsources.KalshiError> = try slsources.kalshi_market(a, mut pacer, p.market_ticker)
+    a.close()
+    let m = match read { .Ok(x) => x, .Err(e) => fail of_kalshi_c(e) }
+    let cents: Option<f64> = match m { .Some(x) => market_cents(p.side, x), .None => .None }
+    let x = base.clone()
+    x.open = match m { .Some(mk) => mk.status == .Some("active"), .None => false }
+    x.cents = cents
+    x.limit_cents = match cents { .Some(c) => .Some(sl.kalshi.limit_for(c, .None)), .None => .None }
+    x
+}
+
+priv fn round2c(n: f64) -> f64 { sl.model.js_round(n * 100.0) / 100.0 }
+
+/// A price to sell at now: a single's from the book (kept 30 s), a Combo's
+/// asked of market makers (`quote: null` until one answers).
+pub fn quote_cash_out(viewer_id: str, prediction_id: str, count_in: Option<f64>, device: Option<Device>, now_ms: i64, mut state: ApiState) -> str needs { PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { CashFail } {
+    let preview = preview_cash_out(viewer_id, prediction_id, state.kalshi_secret)?
+    if !preview.trading { fail user("Cashing out sells with a Kalshi trade key. Connect one on the Agents page.") }
+    let count: f64 = count_in ?? preview.held
+    let cash_out_id: str = state.uuid()
+    let base: str = "\"kind\":${std.json.encode(preview.kind)},\"cashOutId\":${std.json.encode(cash_out_id)},\"predictionId\":${std.json.encode(prediction_id)},\"side\":${std.json.encode(preview.side)},\"count\":${sl.model.js_string(count)}"
+    if preview.kind == "combo" {
+        let view = request_quote(viewer_id, prediction_id, cash_out_id, count, device, now_ms, state.kalshi_secret)?
+        let error: str = if view.status == "failed" { std.json.encode(view.error) } else { "null" }
+        return "{$base,\"quote\":null,\"expiresAt\":${std.json.encode(sl.time.iso_ms(now_ms + QUOTE_TTL_MS))},\"error\":$error}"
+    }
+    if !sl.kalshi.valid_count(count, preview.held) { fail user("You can sell up to ${sl.timeline.pluralize(preview.held, "contract", .None)}.") }
+    if !preview.open { fail user("Kalshi isn’t trading this market right now.") }
+    let (.Some(cents), .Some(limit)) = (preview.cents, preview.limit_cents) else { fail user("No one’s buying this right now.") }
+    let quote_id: str = state.uuid()
+    let expires_at: str = sl.time.iso_ms(now_ms + SINGLE_QUOTE_TTL_MS)
+    let old: str = sl.time.iso_ms(now_ms - 86_400_000)
+    let now: str = sl.time.iso_ms(now_ms)
+    sql"DELETE FROM cash_out_quotes WHERE viewer_id = $viewer_id AND expires_at < $old".exec() catch { e => fail of_db_c(e) }
+    let c_i: i64 = cents.to_i64()
+    let l_i: i64 = limit.to_i64()
+    sql"INSERT INTO cash_out_quotes (id, viewer_id, prediction_id, cash_out_id, count, cents, limit_cents, created_at, expires_at) VALUES ($quote_id, $viewer_id, $prediction_id, $cash_out_id, $count, $c_i, $l_i, $now, $expires_at)".exec() catch { e => fail of_db_c(e) }
+    let pr = sl.kalshi.proceeds(count, cents / 100.0)
+    let quote: str = "{\"quoteId\":${std.json.encode(quote_id)},\"price\":${sl.model.js_string(cents / 100.0)},\"limitPrice\":${sl.model.js_string(limit / 100.0)},\"gross\":${std.json.encode(pr.gross)},\"fees\":${std.json.encode(pr.fees)},\"net\":${std.json.encode(pr.net)},\"minProceeds\":${sl.model.js_string(round2c(count * limit / 100.0))}}"
+    "{$base,\"quote\":$quote,\"expiresAt\":${std.json.encode(expires_at)},\"error\":null}"
+}
+
+// ---- Sell ----
+
+@derive(sql.Row)
+priv struct QuoteRow { prediction_id: str, cash_out_id: str, count: f64, expires_at: str }
+
+@derive(sql.Row)
+priv struct ComboRow { prediction_id: str, kind: str, count: f64 }
+
+/// Sell at a quote: a single's order at the worst price `min_proceeds`
+/// allows, or a Combo's maker quote accepted.
+pub fn cash_out(viewer_id: str, prediction_id: str, cash_out_id: str, quote_id: str, min_proceeds: f64, device: Option<Device>, now_ms: i64, secret: str) -> str needs { PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { CashFail } {
+    let single = sql"SELECT prediction_id, cash_out_id, count, expires_at FROM cash_out_quotes WHERE id = $quote_id AND viewer_id = $viewer_id".query_opt<QuoteRow>() catch { e => fail of_db_c(e) }
+    if single is .Some(q) {
+        if q.prediction_id != prediction_id || q.cash_out_id != cash_out_id { fail CashFail.User { message: "No such quote.", status: 404 } }
+        if now_ms > (sl.time.parse_opt(q.expires_at) ?? 0) { fail CashFail.Price { message: "That price ran out. Ask for a new one.", code: "quote_expired" } }
+        let limit: f64 = ((min_proceeds * 100.0) / q.count - 1e-9).ceil()
+        if limit > 99.0 { fail user("minProceeds is more than this can sell for.") }
+        return sell_single(viewer_id, prediction_id, cash_out_id, q.count, std.num.max(1.0, limit), .Some(limit), device, now_ms, secret)?
+    }
+    let combo = sql"SELECT prediction_id, kind, count FROM cash_outs WHERE id = $cash_out_id AND viewer_id = $viewer_id".query_opt<ComboRow>() catch { e => fail of_db_c(e) }
+    let .Some(c) = combo else { fail CashFail.User { message: "No such quote.", status: 404 } }
+    if c.kind != "combo" || c.prediction_id != prediction_id { fail CashFail.User { message: "No such quote.", status: 404 } }
+    let price: f64 = min_proceeds / c.count
+    if !(price > 0.0 && price < 1.0) { fail user("minProceeds is more than this can sell for.") }
+    accept_quote(viewer_id, cash_out_id, quote_id, price, device, now_ms, secret)?
+}
+
+pub fn sell_single(viewer_id: str, prediction_id: str, id: str, count: f64, limit_cents: f64, floor_cents: Option<f64>, device: Option<Device>, now_ms: i64, secret: str) -> str needs { PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { CashFail } {
+    let p = open_prediction(viewer_id, prediction_id)?
+    if p.kind != "single" { fail user("A Combo cashes out by quote.") }
+    if !sl.kalshi.valid_count(count, p.contracts) { fail user("You can sell up to ${sl.timeline.pluralize(p.contracts, "contract", .None)}.") }
+    let a = trader(viewer_id, secret)?
+    let pacer = slsources.KalshiPacer {}
+    let read: Result<Option<sl.kalshi.KalshiMarket>, slsources.KalshiError> = try slsources.kalshi_market(a, mut pacer, p.market_ticker)
+    let m = match read { .Ok(x) => x, .Err(e) => { a.close(); fail of_kalshi_c(e) } }
+    let active: bool = match m { .Some(mk) => mk.status == .Some("active"), .None => false }
+    if !active { a.close(); fail user("Kalshi isn’t trading this market right now.") }
+    let cents: Option<f64> = match m { .Some(mk) => market_cents(p.side, mk), .None => .None }
+    let .Some(c) = cents else { a.close(); fail user("No one’s buying this right now.") }
+    let moved = CashFail.Price { message: "The price moved before it sold. Nothing was sold.", code: "price_moved" }
+    if floor_cents is .Some(f) && c < f { a.close(); fail moved }
+    if limit_cents.floor() != limit_cents || limit_cents < 1.0 || limit_cents > 99.0 || limit_cents < c - sl.kalshi.MAX_ALLOWANCE_CENTS { a.close(); fail moved }
+    let now: str = sl.time.iso_ms(now_ms)
+    let row = CashOutRow {
+        id: id.clone(), viewer_id: viewer_id.clone(), prediction_id: p.id.clone(), market_ticker: p.market_ticker.clone(), title: p.title.clone(),
+        kind: "single", side: p.side.clone(), count, method: "order", limit_cents: .Some(limit_cents.to_i64()), quote_price: .None,
+        expected_dollars: .Some(sl.kalshi.proceeds(count, c / 100.0).gross.v), status: "placing", rfq_id: .None, quote_id: .None, order_id: .None,
+        filled_count: .None, avg_price_dollars: .None, fees_dollars: .None, error: .None, created_at: now.clone(), sent_at: .Some(now.clone()),
+        updated_at: now.clone(), device_token_id: match device { .Some(d) => .Some(d.token_id.clone()), .None => .None }, device_name: match device { .Some(d) => .Some(d.name.clone()), .None => .None },
+    }
+    let kept: Result<(), CashFail> = try record_cash_out(row, now_ms)
+    if kept is .Err(e) { a.close(); fail e }
+    let o = sl.kalshi.OrderIntent { side: p.side.clone(), action: "sell", count, limit_cents }
+    let body: str = std.json.encode(sl.kalshi.order_body(p.market_ticker, o, id))
+    let sent: Result<str, slsources.KalshiError> = try slsources.kalshi_write(a, mut pacer, "POST", "/portfolio/events/orders", .Some(body))
+    a.close()
+    let done: Option<CashOutRow> = match sent {
+        .Ok(text) => match decode_opt<sl.kalshi.OrderReply>(text) {
+            .Some(r) => {
+                let res = sl.kalshi.read_order_reply(p.side, r)
+                let status: str = if res.filled.v == 0.0 { "unfilled" } else if res.filled.v < count { "partial" } else { "filled" }
+                let avg: Option<f64> = match res.avg_price { .Some(n) => .Some(n.v), .None => .None }
+                update_cash_out(id, "status = ${lit_s(.Some(status))}, order_id = ${lit_s(.Some(res.order_id.clone()))}, filled_count = ${lit_n(.Some(res.filled.v))}, avg_price_dollars = ${lit_n(avg)}, fees_dollars = ${lit_n(.Some(res.fees.v))}", now_ms, [])?
+            },
+            .None => update_cash_out(id, "status = 'unknown', error = 'Unexpected order reply'", now_ms, [])?,
+        },
+        .Err(e) => {
+            report_error("cash-out", e.message, [("step", std.json.encode("order")), ("id", std.json.encode(id))], now_ms)
+            update_cash_out(id, "status = ${lit_s(.Some(if refused_status(e.status.to_i64()) { "failed" } else { "unknown" }))}, error = ${lit_s(.Some(e.message.clone()))}", now_ms, [])?
+        },
+    }
+    match done { .Some(r) => cash_out_view(r, .None), .None => fail of_db_c(sql.Error.NotFound) }
+}
+
+// ---- A Combo: market makers' quotes ----
+
+@derive(Eq, Show, std.Json)
+priv struct RfqId { id: str }
+
+@derive(Eq, Show, std.Json)
+priv struct Rfq { id: str, @std.Json(omit_empty: true) market_ticker: Option<str>, @std.Json(omit_empty: true) status: Option<str> }
+
+@derive(Eq, Show, std.Json)
+priv struct Rfqs { @std.Json(omit_empty: true) rfqs: Option<Vec<Rfq>> }
+
+@derive(Eq, Show, std.Json)
+priv struct Quotes { @std.Json(omit_empty: true) quotes: Option<Vec<sl.kalshi.KalshiQuote>> }
+
+priv fn held_now(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, ticker: str, side: str) -> f64 needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { CashFail } {
+    let pos = slsources.kalshi_position_in(a, mut p, ticker) catch { e => fail of_kalshi_c(e) }
+    sl.kalshi.held_on(side, pos)
+}
+
+priv fn post_rfq(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, body: str) -> str needs { slsources.KalshiWrites, slsources.Feed, std.sys.Clock, std.sys.Random } fails { slsources.KalshiError } {
+    let text = slsources.kalshi_write(a, mut p, "POST", "/communications/rfqs", .Some(body.clone()))?
+    match decode_opt<RfqId>(text) { .Some(r) => r.id.clone(), .None => fail slsources.KalshiError { status: 0, message: "Unexpected RFQ reply" } }
+}
+
+/// Ask market makers for a price on a Combo (its own open request replaced).
+pub fn request_quote(viewer_id: str, prediction_id: str, id: str, count: f64, device: Option<Device>, now_ms: i64, secret: str) -> CashOutRow needs { PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { CashFail } {
+    let p = open_prediction(viewer_id, prediction_id)?
+    if p.kind != "combo" { fail user("A single cashes out by order.") }
+    let a = trader(viewer_id, secret)?
+    let pacer = slsources.KalshiPacer {}
+    let held_r: Result<f64, CashFail> = try held_now(a, mut pacer, p.market_ticker, p.side)
+    let held: f64 = match held_r { .Ok(h) => h, .Err(e) => { a.close(); fail e } }
+    if !sl.kalshi.valid_count(count, held) {
+        a.close()
+        fail user(if held > 0.0 { "You can sell up to ${sl.timeline.pluralize(held, "contract", .None)}." } else { "Kalshi shows no position here to sell." })
+    }
+    let now: str = sl.time.iso_ms(now_ms)
+    let row = CashOutRow {
+        id: id.clone(), viewer_id: viewer_id.clone(), prediction_id: p.id.clone(), market_ticker: p.market_ticker.clone(), title: p.title.clone(),
+        kind: "combo", side: p.side.clone(), count, method: "quote", limit_cents: .None, quote_price: .None, expected_dollars: .None,
+        status: "quoting", rfq_id: .None, quote_id: .None, order_id: .None, filled_count: .None, avg_price_dollars: .None, fees_dollars: .None,
+        error: .None, created_at: now.clone(), sent_at: .None, updated_at: now.clone(),
+        device_token_id: match device { .Some(d) => .Some(d.token_id.clone()), .None => .None }, device_name: match device { .Some(d) => .Some(d.name.clone()), .None => .None },
+    }
+    let kept: Result<(), CashFail> = try record_cash_out(row, now_ms)
+    if kept is .Err(e) { a.close(); fail e }
+    let body: str = "{\"market_ticker\":${std.json.encode(p.market_ticker)},\"contracts_fp\":${std.json.encode(sl.format.to_fixed(count, 2))},\"rest_remainder\":false,\"obscure_creator_id\":true}"
+    let first: Result<str, slsources.KalshiError> = try post_rfq(a, mut pacer, body)
+    let asked: Result<str, slsources.KalshiError> = match first {
+        .Err(e) if e.status == 409 => {
+            // One open request per market: an earlier one of ours (left open) goes.
+            let listed: Result<Rfqs, slsources.KalshiError> = try slsources.kalshi_get<Rfqs>(a, mut pacer, "/communications/rfqs?user_filter=self&status=open&market_ticker=${sl.push.encode_uri_component(p.market_ticker)}")
+            match listed {
+                .Ok(rs) => {
+                    let all: Vec<Rfq> = rs.rfqs.clone() ?? []
+                    let found: Option<u64> = all.find_index { x => x.market_ticker == Option.Some(p.market_ticker.clone()) }
+                    match found {
+                    .Some(i) => {
+                        let old: str = all[i].id.clone()
+                        let dropped: Result<str, slsources.KalshiError> = try slsources.kalshi_write(a, mut pacer, "DELETE", "/communications/rfqs/${sl.push.encode_uri_component(old)}", .None)
+                        match dropped { .Ok(_) => try post_rfq(a, mut pacer, body), .Err(e2) => .Err(e2) }
+                    },
+                    .None => .Err(e),
+                    }
+                },
+                .Err(e2) => .Err(e2),
+            }
+        },
+        other => other,
+    }
+    a.close()
+    match asked {
+        .Ok(rfq) => {
+            let done = update_cash_out(id, "rfq_id = ${lit_s(.Some(rfq))}", now_ms, [])?
+            done ?? row
+        },
+        .Err(e) => {
+            report_error("cash-out", e.message, [("step", std.json.encode("rfq")), ("id", std.json.encode(id))], now_ms)
+            let why: str = if e.status == 400 { "Kalshi isn’t taking quote requests on this Combo right now." } else { e.message.clone() }
+            let done = update_cash_out(id, "status = 'failed', error = ${lit_s(.Some(why))}", now_ms, [])?
+            done ?? row
+        },
+    }
+}
+
+pub fn own_cash_out(viewer_id: str, id: str) -> CashOutRow needs { sql.Db } fails { CashFail } {
+    let r = sql"SELECT ${sql.frag(CASH_OUT_COLUMNS)} FROM cash_outs WHERE id = $id AND viewer_id = $viewer_id".query_opt<CashOutRow>() catch { e => fail of_db_c(e) }
+    let .Some(x) = r else { fail user("No such cash out.") }
+    x
+}
+
+priv fn quotes_for(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, rfq: str, open_only: bool) -> Vec<sl.kalshi.KalshiQuote> needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { slsources.KalshiError } {
+    let path: str = "/communications/quotes?rfq_id=${sl.push.encode_uri_component(rfq)}&rfq_user_filter=self${if open_only { "&status=open" } else { "" }}"
+    let r = slsources.kalshi_get<Quotes>(a, mut p, path)?
+    r.quotes ?? []
+}
+
+/// A cash out as it stands; a Combo's best quote while it's quoting.
+pub fn read_cash_out(viewer_id: str, id: str, now_ms: i64, secret: str) -> str needs { slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { CashFail } {
+    let row = own_cash_out(viewer_id, id)?
+    let .Some(rfq) = row.rfq_id else { return cash_out_view(row, .None) }
+    if row.status != "quoting" { return cash_out_view(row, .None) }
+    if now_ms - (sl.time.parse_opt(row.created_at) ?? 0) > QUOTE_TTL_MS { return drop_quote(viewer_id, id, now_ms, secret)? }
+    let a = trader(viewer_id, secret)?
+    let pacer = slsources.KalshiPacer {}
+    let read: Result<Vec<sl.kalshi.KalshiQuote>, slsources.KalshiError> = try quotes_for(a, mut pacer, rfq, true)
+    a.close()
+    let quotes = match read { .Ok(q) => q, .Err(e) => fail of_kalshi_c(e) }
+    let .Some((i, price)) = sl.kalshi.best_quote(row.side, quotes) else { return cash_out_view(row, .None) }
+    let pr = sl.kalshi.proceeds(row.count, price)
+    cash_out_view(row, .Some("{\"id\":${std.json.encode(quotes[i].id)},\"price\":${sl.model.js_string(price)},\"gross\":${std.json.encode(pr.gross)},\"fees\":${std.json.encode(pr.fees)},\"net\":${std.json.encode(pr.net)}}"))
+}
+
+/// Accept a maker's quote (one tap wins), then wait for it to execute.
+pub fn accept_quote(viewer_id: str, id: str, quote_id: str, price: f64, device: Option<Device>, now_ms: i64, secret: str) -> str needs { PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { CashFail } {
+    let row = own_cash_out(viewer_id, id)?
+    let .Some(rfq) = row.rfq_id else { fail user("This cash out has already been decided.") }
+    if row.status != "quoting" { fail user("This cash out has already been decided.") }
+    if now_ms - (sl.time.parse_opt(row.created_at) ?? 0) > QUOTE_TTL_MS {
+        let _ = drop_quote(viewer_id, id, now_ms, secret)?
+        fail CashFail.Price { message: "Those quotes ran out. Ask for a new price.", code: "quote_expired" }
+    }
+    let a = trader(viewer_id, secret)?
+    let pacer = slsources.KalshiPacer {}
+    let held_r: Result<f64, CashFail> = try held_now(a, mut pacer, row.market_ticker, row.side)
+    let held: f64 = match held_r { .Ok(h) => h, .Err(e) => { a.close(); fail e } }
+    if !sl.kalshi.valid_count(row.count, held) {
+        a.close()
+        let _ = update_cash_out(id, "status = 'failed', error = 'Kalshi shows fewer contracts held than this would sell.'", now_ms, ["quoting"])?
+        fail user("Kalshi shows fewer contracts than this would sell, so nothing was sent.")
+    }
+    let listed: Result<Vec<sl.kalshi.KalshiQuote>, slsources.KalshiError> = try quotes_for(a, mut pacer, rfq, true)
+    let quotes = match listed { .Ok(q) => q, .Err(e) => { a.close(); fail of_kalshi_c(e) } }
+    let best: Option<f64> = match (quotes.find_index { q => q.id == quote_id }) {
+        .Some(i) => match sl.kalshi.best_quote(row.side, [quotes[i].clone()]) { .Some((_, p)) => .Some(p), .None => .None },
+        .None => .None,
+    }
+    let .Some(bp) = best else { a.close(); fail CashFail.Price { message: "That price was withdrawn. Wait for the next one.", code: "price_moved" } }
+    if bp < price - 1e-9 { a.close(); fail CashFail.Price { message: "That price was withdrawn. Wait for the next one.", code: "price_moved" } }
+    let now: str = sl.time.iso_ms(now_ms)
+    let dev: str = match device { .Some(d) => ", device_token_id = ${lit_s(.Some(d.token_id.clone()))}, device_name = ${lit_s(.Some(d.name.clone()))}", .None => "" }
+    let claimed_r: Result<Option<CashOutRow>, CashFail> = try update_cash_out(id, "status = 'accepted', quote_id = ${lit_s(.Some(quote_id.clone()))}, quote_price = ${lit_n(.Some(bp))}, expected_dollars = ${lit_n(.Some(sl.kalshi.proceeds(row.count, bp).gross.v))}, sent_at = ${lit_s(.Some(now.clone()))}$dev", now_ms, ["quoting"])
+    let claimed = match claimed_r { .Ok(x) => x, .Err(e) => { a.close(); fail e } }
+    let .Some(c) = claimed else { a.close(); fail user("This cash out has already been decided.") }
+    let accepted: Result<str, slsources.KalshiError> = try slsources.kalshi_write(a, mut pacer, "PUT", "/communications/rfqs/${sl.push.encode_uri_component(rfq)}/quotes/${sl.push.encode_uri_component(quote_id)}/accept", .Some("{\"accepted_side\":${std.json.encode(sl.kalshi.accept_side(row.side))}}"))
+    if accepted is .Err(e) {
+        a.close()
+        report_error("cash-out", e.message, [("step", std.json.encode("accept")), ("id", std.json.encode(id))], now_ms)
+        let set: str = if refused_status(e.status.to_i64()) { "status = 'unfilled', error = 'That price was gone by the time it was accepted.'" } else { "status = 'unknown', error = ${lit_s(.Some(e.message.clone()))}" }
+        let done = update_cash_out(id, set, now_ms, ["accepted"])?
+        return cash_out_view(done ?? c, .None)
+    }
+    // The maker confirms, then it executes: looked at every 750 ms for 8 s.
+    let waited: i64 = 0
+    while waited < EXECUTE_WAIT_MS {
+        slsources.Feed.sleep_ms(POLL_MS)
+        waited += POLL_MS
+        let settled: Result<Option<CashOutRow>, CashFail> = try settle_quote(a, mut pacer, c, now_ms)
+        if settled is .Ok(.Some(s)) { a.close(); return cash_out_view(s, .None) }
+    }
+    a.close()
+    cash_out_view(own_cash_out(viewer_id, id)?, .None)
+}
+
+@derive(Eq, Show, std.Json)
+priv struct KalshiFill {
+    @std.Json(omit_empty: true) order_id: Option<str>,
+    @std.Json(omit_empty: true) count_fp: Option<str>,
+    @std.Json(omit_empty: true) count: Option<sl.model.Num>,
+    @std.Json(omit_empty: true) yes_price_dollars: Option<str>,
+    @std.Json(omit_empty: true) no_price_dollars: Option<str>,
+    @std.Json(omit_empty: true) fee_cost: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Fills { @std.Json(omit_empty: true) fills: Option<Vec<KalshiFill>> }
+
+/// What filled of an order (`fillsOf`): contracts, average price for the side, fees.
+pub fn fills_of(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, side: str, order_id: str) -> (f64, Option<f64>, f64) needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { slsources.KalshiError } {
+    let r = slsources.kalshi_get<Fills>(a, mut p, "/portfolio/fills?order_id=${sl.push.encode_uri_component(order_id)}&limit=200")?
+    let filled: f64 = 0.0
+    let paid: f64 = 0.0
+    let fees: f64 = 0.0
+    for f in r.fills ?? [] {
+        if f.order_id is .Some(o) && o != "" && o != order_id { continue }
+        let raw: f64 = match f.count_fp { .Some(s) => sl.model.js_to_number(s), .None => match f.count { .Some(n) => n.v, .None => 0.0 } }
+        let count: f64 = if raw != raw { 0.0 } else { raw }
+        let yes: f64 = match f.yes_price_dollars { .Some(s) => sl.model.js_to_number(s), .None => 0.0 / 0.0 }
+        let price: f64 = if side == "yes" { yes } else { match f.no_price_dollars { .Some(s) => sl.model.js_to_number(s), .None => 1.0 - yes } }
+        filled = filled + count
+        paid = paid + count * (if price.is_finite() { price } else { 0.0 })
+        let fee: f64 = match f.fee_cost { .Some(s) => sl.model.js_to_number(s), .None => 0.0 }
+        fees = fees + (if fee != fee { 0.0 } else { fee })
+    }
+    (filled, if filled > 0.0 { .Some(paid / filled) } else { .None }, fees)
+}
+
+/// An accepted quote's outcome, once Kalshi has one.
+pub fn settle_quote(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, row: CashOutRow, now_ms: i64) -> Option<CashOutRow> needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { CashFail } {
+    let (.Some(rfq), .Some(qid)) = (row.rfq_id.clone(), row.quote_id.clone()) else { return .None }
+    let read: Result<Vec<sl.kalshi.KalshiQuote>, slsources.KalshiError> = try quotes_for(a, mut p, rfq, false)
+    let .Ok(quotes) = read else { return .None }
+    let executed: Option<u64> = quotes.find_index { q => q.status == .Some("executed") || (match q.executed_ts { .Some(t) => t != "", .None => false }) }
+    if executed is .Some(i) {
+        let ex = quotes[i]
+        let .Some(order_id) = ex.rfq_creator_order_id else { return .None }
+        if order_id == "" { return .None }
+        let fills: Result<(f64, Option<f64>, f64), slsources.KalshiError> = try fills_of(a, mut p, row.side, order_id)
+        let (filled, avg, fees) = match fills { .Ok(x) => x, .Err(e) => fail of_kalshi_c(e) }
+        if filled == 0.0 { return .None }
+        let status: str = if filled < row.count { "partial" } else { "filled" }
+        return update_cash_out(row.id, "status = ${lit_s(.Some(status))}, quote_id = ${lit_s(.Some(ex.id.clone()))}, order_id = ${lit_s(.Some(order_id.clone()))}, filled_count = ${lit_n(.Some(filled))}, avg_price_dollars = ${lit_n(avg)}, fees_dollars = ${lit_n(.Some(fees))}, error = NULL", now_ms, ["accepted", "unknown"])?
+    }
+    let in_flight: bool = quotes.any { q => q.status == .Some("accepted") || q.status == .Some("confirmed") }
+    let gone: bool = match (quotes.find_index { q => q.id == qid }) {
+        .Some(i) => quotes[i].status == .Some("cancelled") || (match quotes[i].cancelled_ts { .Some(t) => t != "", .None => false }),
+        .None => false,
+    }
+    if in_flight || !gone { return .None }
+    update_cash_out(row.id, "status = 'unfilled', error = 'The market maker didn’t confirm, so nothing was sold.'", now_ms, ["accepted", "unknown"])?
+}
+
+/// Drop a Combo's open request (the Viewer cancelled, or it ran out).
+pub fn drop_quote(viewer_id: str, id: str, now_ms: i64, secret: str) -> str needs { slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { CashFail } {
+    let row = own_cash_out(viewer_id, id)?
+    if row.status != "quoting" { return cash_out_view(row, .None) }
+    let done = update_cash_out(id, "status = 'expired'", now_ms, ["quoting"])?
+    if row.rfq_id is .Some(rfq) {
+        let key = trade_key_row(viewer_id) catch { e => fail of_db_c(e) }
+        if key is .Some(k) {
+            let a = trade_account(k, secret) catch { e => fail of_step(e) }
+            let pacer = slsources.KalshiPacer {}
+            let _ = try slsources.kalshi_write(a, mut pacer, "DELETE", "/communications/rfqs/${sl.push.encode_uri_component(rfq)}", .None)
+            a.close()
+        }
+    }
+    cash_out_view(done ?? row, .None)
+}
+
+/// A cash out once sent (any status but quoting): the cash-out route's record.
+pub fn sent_cash_out(viewer_id: str, id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT ${sql.frag(CASH_OUT_COLUMNS)} FROM cash_outs WHERE id = $id AND viewer_id = $viewer_id".query_opt<CashOutRow>()?
+    match r { .Some(x) if x.status != "quoting" => .Some(cash_out_view(x, .None)), _ => .None }
+}
+
+/// `CashOutPreview` as the web's `getCashOutPreview` answers it.
+pub fn preview_json(p: Preview) -> str {
+    let single: str = if !p.single { "null" } else { "{\"open\":${p.open},\"cents\":${n_or_null(p.cents)},\"limitCents\":${n_or_null(p.limit_cents)}}" }
+    "{\"kind\":${std.json.encode(p.kind)},\"side\":${std.json.encode(p.side)},\"title\":${std.json.encode(p.title)},\"held\":${sl.model.js_string(p.held)},\"trading\":${p.trading},\"single\":$single}"
+}
+
+/// `findCashOut`: a cash out as recorded (any status), or none.
+pub fn find_cash_out(viewer_id: str, id: str) -> Option<CashOutRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CASH_OUT_COLUMNS)} FROM cash_outs WHERE id = $id AND viewer_id = $viewer_id".query_opt<CashOutRow>()?
+}
+
+@derive(sql.Row)
+priv struct LinkPrediction { id: str, kind: str }
+
+@derive(sql.Row)
+priv struct LinkLeg { event_ticker: str }
+
+@derive(sql.Row)
+priv struct LinkEvent { event_ticker: str, series_ticker: Option<str> }
+
+/// `kalshiLinks`: where a Prediction lives on Kalshi (an event's series read from Kalshi once
+/// and remembered).
+pub fn kalshi_links(viewer_id: str, prediction_id: str, secret: str) -> Option<str> needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let .Some(p) = sql"SELECT id, kind FROM predictions WHERE id = $prediction_id AND viewer_id = $viewer_id".query_opt<LinkPrediction>()? else { return .None }
+    let tickers: Vec<str> = []
+    for l in sql"SELECT event_ticker FROM prediction_legs WHERE prediction_id = ${p.id}".query_as<LinkLeg>()? { if !tickers.contains(l.event_ticker) { tickers.push(l.event_ticker.clone()) } }
+    let series: Vec<(str, str)> = []
+    if tickers.len() > 0 {
+        for k in sql"SELECT event_ticker, series_ticker FROM kalshi_events WHERE event_ticker IN ${sql.list(tickers)}".query_as<LinkEvent>()? {
+            let st: str = k.series_ticker.clone() ?? ""
+            if st != "" { series.push((k.event_ticker.clone(), st)) }
+        }
+    }
+    let missing: Vec<str> = []
+    for t in tickers { if !(series.any { s => s.0 == t }) { missing.push(t.clone()) } }
+    if missing.len() > 0 {
+        let first: Option<slsources.KalshiAccount> = load_kalshi_account(viewer_id, secret) catch { _ => .None }
+        let reader: Option<slsources.KalshiAccount> = match first {
+            .Some(a) => .Some(a),
+            .None => {
+                let key: Option<TradeKeyRow> = trade_key_row(viewer_id) catch { _ => .None }
+                match key { .Some(k) => .Some(trade_account(k, secret) catch { _ => return links_without(p, tickers, series) }), .None => .None }
+            },
+        }
+        match reader {
+          .None => {},
+          .Some(a) => {
+            let pacer = slsources.KalshiPacer {}
+            for t in missing {
+                let e: Option<sl.kalshi.KalshiEvent> = try { slsources.kalshi_event(a, mut pacer, t)? } catch { _ => .None }
+                let .Some(ev) = e else { continue }
+                let .Some(st) = ev.series_ticker.clone() else { continue }
+                if st == "" { continue }
+                series.push((t.clone(), st.clone()))
+                let epoch: str = "1970-01-01T00:00:00.000Z"
+                let _ = sql"INSERT INTO kalshi_events (event_ticker, series_ticker, checked_at) VALUES ($t, $st, $epoch) ON CONFLICT (event_ticker) DO UPDATE SET series_ticker = excluded.series_ticker".exec() catch { _ => 0 }
+            }
+            a.close()
+          },
+        }
+    }
+    .Some(links_without(p, tickers, series) ?? "")
+}
+
+priv fn links_without(p: LinkPrediction, tickers: Vec<str>, series: Vec<(str, str)>) -> Option<str> {
+    let legs: Vec<str> = []
+    let first_url: Option<str> = .None
+    for t in tickers {
+        for (e, st) in series {
+            if e == t {
+                let url: str = sl.kalshi.event_url(st, t)
+                legs.push("${std.json.encode(t)}:${std.json.encode(url)}")
+                if first_url is .None && t == tickers[0] { first_url = .Some(url) }
+                break
+            }
+        }
+    }
+    let market: str = if p.kind == "single" && tickers.len() > 0 { match first_url { .Some(u) => std.json.encode(u), .None => "null" } } else { "null" }
+    .Some("{\"market\":$market,\"portfolio\":\"https://kalshi.com/portfolio\",\"legs\":{${std.text.join(legs, ",")}}}")
+}

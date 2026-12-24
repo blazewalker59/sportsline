@@ -1,0 +1,96 @@
+/// Sleeper reads: its API is public and read-only, no credentials. A port of
+/// `src/lib/fantasy/sleeper/client.ts`. Numbers that can be fractional are
+/// `sl.model.Num`, so they read and write as JavaScript has them.
+namespace slsources
+
+const SLEEPER_API: str = "https://api.sleeper.app/v1"
+/// Weekly stats and projections (Sleeper's app API).
+const SLEEPER_APP: str = "https://api.sleeper.com"
+
+@derive(Eq, Show)
+pub struct SleeperError {
+    pub status: u16,
+    pub message: str,
+}
+
+priv fn sleeper_get<T: std.Json>(url: str) -> T needs { Feed } fails { SleeperError } {
+    let r = fetch_with_retry(url, MAX_ATTEMPTS) catch {
+        FeedError { why, .. } => fail SleeperError { status: 0, message: why.clone() },
+    }
+    if r.status < 200 || r.status > 299 { fail SleeperError { status: r.status, message: "Sleeper ${r.status}" } }
+    std.json.decode<T>(r.body) catch { e => fail SleeperError { status: r.status, message: "Sleeper sent JSON we can't read: ${e.format_in(r.body)}" } }
+}
+
+pub fn sleeper_user(username: str) -> Option<sl.fantasy.SleeperUser> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/user/${encode_uri_component(username)}")?
+}
+pub fn sleeper_state() -> sl.fantasy.SleeperState needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/state/nfl")?
+}
+pub fn sleeper_user_leagues(user_id: str, season: str) -> Vec<sl.fantasy.SleeperLeague> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/user/${encode_uri_component(user_id)}/leagues/nfl/$season")?
+}
+pub fn sleeper_league(id: str) -> sl.fantasy.SleeperLeague needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/league/${encode_uri_component(id)}")?
+}
+pub fn sleeper_rosters(id: str) -> Vec<sl.fantasy.SleeperRoster> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/league/${encode_uri_component(id)}/rosters")?
+}
+pub fn sleeper_league_users(id: str) -> Vec<sl.fantasy.SleeperUser> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/league/${encode_uri_component(id)}/users")?
+}
+/// A league's playoff bracket: its winners' side.
+pub fn sleeper_winners_bracket(id: str) -> Vec<sl.fantasy.SleeperBracketGame> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/league/${encode_uri_component(id)}/winners_bracket")?
+}
+pub fn sleeper_matchups(id: str, week: i64) -> Vec<sl.fantasy.SleeperMatchup> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/league/${encode_uri_component(id)}/matchups/$week")?
+}
+
+const SLEEPER_POSITIONS: str = "position%5B%5D=QB&position%5B%5D=RB&position%5B%5D=WR&position%5B%5D=TE&position%5B%5D=K&position%5B%5D=DEF"
+
+/// Every fantasy-relevant player's stats this week (with who they are).
+pub fn sleeper_week_stats(season: str, week: i64) -> Vec<sl.fantasy.SleeperWeekEntry> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_APP/stats/nfl/$season/$week?season_type=regular&$SLEEPER_POSITIONS")?
+}
+/// …and their projections (pts_ppr, pts_half_ppr, pts_std).
+pub fn sleeper_week_projections(season: str, week: i64) -> Vec<sl.fantasy.SleeperWeekEntry> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_APP/projections/nfl/$season/$week?season_type=regular&$SLEEPER_POSITIONS")?
+}
+/// Every fantasy-relevant player's season so far (games played as `gp`).
+pub fn sleeper_season_stats(season: str) -> Vec<sl.fantasy.SleeperWeekEntry> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_APP/stats/nfl/$season?season_type=regular&$SLEEPER_POSITIONS")?
+}
+/// One player, for one the weekly feeds don't carry.
+pub fn sleeper_player(id: str) -> Option<sl.fantasy.SleeperPlayerInfo> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_APP/players/nfl/${encode_uri_component(id)}")?
+}
+/// A league's moves in one week ("round"), newest first.
+pub fn sleeper_transactions(id: str, week: i64) -> Vec<sl.fantasy.SleeperTransaction> needs { Feed } fails { SleeperError } {
+    sleeper_get("$SLEEPER_API/league/${encode_uri_component(id)}/transactions/$week")?
+}
+
+/// One Sleeper read by name, as JSON (parity with `oracle/emit.ts`'s `sleeper` case).
+pub fn run_sleeper_op(op: str, a: str, b: str) -> str needs { Feed } {
+    let week: i64 = std.num.parse_i64(b) ?? 0
+    let out: Result<str, SleeperError> = try {
+        if op == "sleeperUser" { std.json.encode(sleeper_user(a)?) }
+        else if op == "sleeperState" { std.json.encode(sleeper_state()?) }
+        else if op == "userLeagues" { std.json.encode(sleeper_user_leagues(a, b)?) }
+        else if op == "league" { std.json.encode(sleeper_league(a)?) }
+        else if op == "rosters" { std.json.encode(sleeper_rosters(a)?) }
+        else if op == "leagueUsers" { std.json.encode(sleeper_league_users(a)?) }
+        else if op == "winnersBracket" { std.json.encode(sleeper_winners_bracket(a)?) }
+        else if op == "matchups" { std.json.encode(sleeper_matchups(a, week)?) }
+        else if op == "weekStats" { std.json.encode(sleeper_week_stats(a, week)?) }
+        else if op == "weekProjections" { std.json.encode(sleeper_week_projections(a, week)?) }
+        else if op == "seasonStats" { std.json.encode(sleeper_season_stats(a)?) }
+        else if op == "sleeperPlayer" { std.json.encode(sleeper_player(a)?) }
+        else if op == "transactions" { std.json.encode(sleeper_transactions(a, week)?) }
+        else { fail SleeperError { status: 0, message: "unknown op $op" } }
+    }
+    match move out {
+        .Ok(s) => s,
+        .Err(e) => "{\"error\":${std.json.encode(e.message)},\"status\":${e.status}}",
+    }
+}

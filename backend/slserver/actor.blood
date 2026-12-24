@@ -1,0 +1,131 @@
+/// Durable Object storage, for Blood's actors (Scheduler, LiveGame,
+/// ViewerSync): each actor (class, name) has its own keys,
+/// values JSON-encoded as `storage.put` keeps them, and at most one alarm.
+/// Kept in the same SQLite file as the D1 schema, in `_do_*` tables that no
+/// Sportsline query reads.
+namespace slserver
+
+pub fn actor_schema() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS _do_kv (cls TEXT NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (cls, name, key));
+CREATE TABLE IF NOT EXISTS _do_alarm (cls TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (cls, name));
+CREATE TABLE IF NOT EXISTS _do_hub_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, events TEXT NOT NULL);")?
+}
+
+@derive(Eq, Show)
+pub struct Actor {
+    pub cls: str,
+    pub name: str,
+}
+
+@derive(sql.Row)
+priv struct KvRow { key: str, value: str }
+
+@derive(sql.Row)
+priv struct AlarmRow { at: i64 }
+
+@derive(sql.Row)
+priv struct DueRow { name: str, at: i64 }
+
+/// Where actors keep their storage and alarm: natively the `_do_*` tables beside the D1
+/// schema (`ActorStore.Sql`); on the Worker, each Durable Object's own storage (slworker's
+/// layer, H-ACTORS). Values are JSON texts, as production's `storage.put` values serialize.
+pub service ActorStore {
+    fn raw(cls: str, name: str, key: str) -> Option<str> fails { sql.Error };
+    fn put_raw(cls: str, name: str, key: str, json: str) fails { sql.Error };
+    fn delete(cls: str, name: str, key: str) fails { sql.Error };
+    /// Keys under `prefix`, in key order, with their JSON.
+    fn list(cls: str, name: str, prefix: str) -> Vec<(str, str)> fails { sql.Error };
+    fn alarm(cls: str, name: str) -> Option<i64> fails { sql.Error };
+    fn set_alarm(cls: str, name: str, at: i64) fails { sql.Error };
+    fn delete_alarm(cls: str, name: str) fails { sql.Error };
+}
+
+pub layer ActorStore.Sql: ActorStore needs { sql.Db } {
+    fn raw(cls: str, name: str, key: str) -> Option<str> fails { sql.Error } {
+        let r = sql"SELECT key, value FROM _do_kv WHERE cls = $cls AND name = $name AND key = $key".query_opt<KvRow>()?
+        match r { .Some(x) => .Some(x.value), .None => .None }
+    }
+    fn put_raw(cls: str, name: str, key: str, json: str) fails { sql.Error } {
+        let _ = sql"INSERT INTO _do_kv (cls, name, key, value) VALUES ($cls, $name, $key, $json) ON CONFLICT (cls, name, key) DO UPDATE SET value = excluded.value".exec()?
+    }
+    fn delete(cls: str, name: str, key: str) fails { sql.Error } {
+        let _ = sql"DELETE FROM _do_kv WHERE cls = $cls AND name = $name AND key = $key".exec()?
+    }
+    fn list(cls: str, name: str, prefix: str) -> Vec<(str, str)> fails { sql.Error } {
+        let pattern: str = "${prefix.replace("\\\\", "\\\\\\\\").replace("%", "\\\\%").replace("_", "\\\\_")}%"
+        let rows = sql"SELECT key, value FROM _do_kv WHERE cls = $cls AND name = $name AND key LIKE $pattern ESCAPE '\\' ORDER BY key".query_as<KvRow>()?
+        let out: Vec<(str, str)> = []
+        for r in rows { out.push((r.key.clone(), r.value.clone())) }
+        out
+    }
+    fn alarm(cls: str, name: str) -> Option<i64> fails { sql.Error } {
+        let r = sql"SELECT at FROM _do_alarm WHERE cls = $cls AND name = $name".query_opt<AlarmRow>()?
+        match r { .Some(x) => .Some(x.at), .None => .None }
+    }
+    /// `seq` orders alarms due at the same instant as they were set.
+    fn set_alarm(cls: str, name: str, at: i64) fails { sql.Error } {
+        // bsqlite takes no scalar subquery in VALUES (C-BSQLITE-SQL): read, then write.
+        let last = sql"SELECT coalesce(max(seq), 0) AS at FROM _do_alarm".query_opt<AlarmRow>()?
+        let seq: i64 = match last { .Some(r) => r.at + 1, .None => 1 }
+        let _ = sql"INSERT INTO _do_alarm (cls, name, at, seq) VALUES ($cls, $name, $at, $seq) ON CONFLICT (cls, name) DO UPDATE SET at = excluded.at, seq = excluded.seq".exec()?
+    }
+    fn delete_alarm(cls: str, name: str) fails { sql.Error } {
+        let _ = sql"DELETE FROM _do_alarm WHERE cls = $cls AND name = $name".exec()?
+    }
+}
+
+pub fn Actor.raw(a: Actor, key: str) -> Option<str> needs { ActorStore } fails { sql.Error } { ActorStore.raw(a.cls, a.name, key)? }
+
+pub fn Actor.get<T: std.Json>(a: Actor, key: str) -> Option<T> needs { ActorStore } fails { sql.Error } {
+    let .Some(text) = a.raw(key)? else { return .None }
+    let v: T = std.json.decode<T>(text) catch { _ => return .None }
+    .Some(v)
+}
+
+pub fn Actor.put_raw(a: Actor, key: str, json: str) needs { ActorStore } fails { sql.Error } { ActorStore.put_raw(a.cls, a.name, key, json)? }
+
+pub fn Actor.put<T: std.Json>(a: Actor, key: str, v: T) needs { ActorStore } fails { sql.Error } {
+    a.put_raw(key, std.json.encode(v))?
+}
+
+pub fn Actor.delete(a: Actor, key: str) needs { ActorStore } fails { sql.Error } { ActorStore.delete(a.cls, a.name, key)? }
+
+/// Keys under `prefix`, in key order, with their JSON.
+pub fn Actor.list(a: Actor, prefix: str) -> Vec<(str, str)> needs { ActorStore } fails { sql.Error } { ActorStore.list(a.cls, a.name, prefix)? }
+
+pub fn Actor.alarm(a: Actor) -> Option<i64> needs { ActorStore } fails { sql.Error } { ActorStore.alarm(a.cls, a.name)? }
+
+pub fn Actor.set_alarm(a: Actor, at: i64) needs { ActorStore } fails { sql.Error } { ActorStore.set_alarm(a.cls, a.name, at)? }
+
+pub fn Actor.delete_alarm(a: Actor) needs { ActorStore } fails { sql.Error } { ActorStore.delete_alarm(a.cls, a.name)? }
+
+/// A class's actors whose alarm is due by `now`, soonest (then first set) first.
+pub fn due_actors(cls: str, now: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT name, at FROM _do_alarm WHERE cls = $cls AND at <= $now ORDER BY at, seq".query_as<DueRow>()?
+    let out: Vec<str> = []
+    for r in rows { out.push(r.name.clone()) }
+    out
+}
+
+@derive(sql.Row)
+priv struct DumpKv { cls: str, name: str, key: str, value: str }
+
+@derive(sql.Row)
+priv struct DumpAlarm { cls: str, name: str, at: i64 }
+
+/// Every actor's storage then alarm, by class and name (parity/api/job.ts's
+/// `scheduler` form: `cls|name|key|json`, `cls|name|@alarm|at`).
+pub fn actor_dump() -> str needs { sql.Db } fails { sql.Error } {
+    let kv = sql"SELECT cls, name, key, value FROM _do_kv ORDER BY cls, name, key".query_as<DumpKv>()?
+    let alarms = sql"SELECT cls, name, at, 0 AS seq FROM _do_alarm ORDER BY cls, name".query_as<DumpAlarm>()?
+    let names: Vec<(str, str)> = []
+    for r in kv { if !(names.any { n => n.0 == r.cls && n.1 == r.name }) { names.push((r.cls.clone(), r.name.clone())) } }
+    for r in alarms { if !(names.any { n => n.0 == r.cls && n.1 == r.name }) { names.push((r.cls.clone(), r.name.clone())) } }
+    names.sort_by { a, b => let c: i64 = sl.time.text_compare("${a.0}|${a.1}", "${b.0}|${b.1}"); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let lines: Vec<str> = []
+    for (cls, name) in names {
+        for r in kv { if r.cls == cls && r.name == name { lines.push("$cls|$name|${r.key}|${r.value}") } }
+        for r in alarms { if r.cls == cls && r.name == name { lines.push("$cls|$name|@alarm|${r.at}") } }
+    }
+    std.text.join(lines, "\n")
+}

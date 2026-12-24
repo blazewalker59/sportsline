@@ -1,0 +1,50 @@
+namespace sl.model
+
+test "a Play encodes in the TypeScript adapter's key order" {
+    let p: SourceItem = .Play {
+        key: "ev:51", sequence: 11, occurred_at: "2026-10-01T23:08:00.000Z", time_estimated: .Some(true),
+        segment_label: "1st 20:00", score: Score.zero(), description: "d", play_type: "faceoff",
+        significance: .Routine, side: .Some(.Away), involved: [], credits: [], detail: "{\"x\":0}",
+    }
+    assert std.json.encode(p) == "{\"kind\":\"play\",\"key\":\"ev:51\",\"sequence\":11,\"occurredAt\":\"2026-10-01T23:08:00.000Z\",\"timeEstimated\":true,\"segmentLabel\":\"1st 20:00\",\"score\":{\"away\":0,\"home\":0},\"description\":\"d\",\"playType\":\"faceoff\",\"significance\":\"routine\",\"side\":\"away\",\"involved\":[],\"credits\":[],\"detail\":{\"x\":0}}"
+}
+
+test "a Milestone leaves out an absent estimate" {
+    let m: SourceItem = .Milestone {
+        milestone: .SegmentEnd, key: "end:1", sequence: 5, occurred_at: "t", time_estimated: .None,
+        segment_label: "1st", score: Score.zero(), description: "End",
+    }
+    assert std.json.encode(m) == "{\"kind\":\"milestone\",\"milestone\":\"segment_end\",\"key\":\"end:1\",\"sequence\":5,\"occurredAt\":\"t\",\"segmentLabel\":\"1st\",\"score\":{\"away\":0,\"home\":0},\"description\":\"End\"}"
+}
+
+test "a team's rank is absent, null or a number" {
+    let t = SourceTeam { source_id: "1", name: "A", abbreviation: "A", logo_url: .None, rank: .None, conference: .Some(Nullable { value: .None }) }
+    assert std.json.encode(t) == "{\"sourceId\":\"1\",\"name\":\"A\",\"abbreviation\":\"A\",\"logoUrl\":null,\"conference\":null}"
+    let r = SourceTeam { source_id: "1", name: "A", abbreviation: "A", logo_url: .None, rank: .Some(Nullable { value: .Some(7) }), conference: .None }
+    assert std.json.encode(r) == "{\"sourceId\":\"1\",\"name\":\"A\",\"abbreviation\":\"A\",\"logoUrl\":null,\"rank\":7}"
+}
+
+test "box cells hold numbers and strings" {
+    let cells: Vec<Cell> = [Cell.int(3), Cell.text("12:34"), Cell.text("a\"b")]
+    assert std.json.encode(cells) == "[3,\"12:34\",\"a\\\"b\"]"
+}
+
+test "Num encodes as JavaScript's JSON.stringify" {
+    let xs: Vec<sl.model.Num> = [
+        sl.model.Num { v: 23.0 }, sl.model.Num { v: 95.3 }, sl.model.Num { v: -0.5321784 }, sl.model.Num { v: 0.1 + 0.2 },
+        sl.model.Num { v: 1e21 }, sl.model.Num { v: 1.5e-7 }, sl.model.Num { v: -0.0 }, sl.model.Num { v: -12.0 },
+    ]
+    assert std.json.encode(xs) == "[23,95.3,-0.5321784,0.30000000000000004,1e+21,1.5e-7,0,-12]"
+    let back: Vec<sl.model.Num> = std.json.decode<Vec<sl.model.Num>>("[1, 2.5, -3e2]")?
+    assert back[2].v == -300.0
+}
+
+test "js_number lays digits out as Number::toString" {
+    assert sl.model.js_number(0.00000464784389802802) == "0.00000464784389802802"
+    assert sl.model.js_number(1.5e-7) == "1.5e-7"
+    assert sl.model.js_number(1e21) == "1e+21"
+    assert sl.model.js_number(123456789012345680000.0) == "123456789012345680000"
+    assert sl.model.js_number(0.1 + 0.2) == "0.30000000000000004"
+    assert sl.model.js_number(-2.5e-10) == "-2.5e-10"
+    assert sl.model.js_number(9007199254740993.0) == "9007199254740992"
+}

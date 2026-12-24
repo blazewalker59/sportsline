@@ -1,0 +1,11 @@
+/// `slsources`: Sportsline's Source adapters in Blood (one per League), over a
+/// `Feed` service that is the network, the network recorded, or a recording.
+Package {
+    name: "slsources"
+    deps: [
+        Dep { name: "sl", source: .Path { path: "../sl" } }
+        Dep { name: "slnet", source: .Path { path: "../slnet" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Path { path: "../vendor/pkg/tls" }, caps: [.Fs] }
+        Dep { name: "http", source: .Path { path: "../vendor/pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,614 @@
+/// Sign-in: the part of Better Auth (1.7) Sportsline uses (`lib/auth/server.ts`).
+/// Google only, users, accounts, sessions and verifications in D1's tables,
+/// account linking for Google, and a five-minute signed session cache:
+///   POST /api/auth/sign-in/social   Google's authorization URL, its state saved
+///   GET  /api/auth/callback/google  the code exchanged, the user found or made, a session
+///   POST /api/auth/sign-out         the session ended
+///   GET  /api/auth/get-session      the session, as the browser client reads it
+/// and the session read every request makes (`auth.api.getSession`).
+///
+/// Byte for byte with Better Auth: its random strings (rejection sampling
+/// over its alphabets), signed cookies (`value.base64(HMAC-SHA256)`), the
+/// compact cookie cache, its redirects and errors. Google's token endpoint
+/// is a service (`slsources.GoogleTokens`): a parity run answers from a mock.
+namespace slserver
+
+@derive(Eq, Show)
+pub struct AuthConfig {
+    /// The site's origin (`BETTER_AUTH_URL`, or the request's): `https://…`
+    /// cookies get the `__Secure-` prefix and `Secure`.
+    pub base_url: str = "",
+    pub secret: str = "",
+    pub client_id: str = "",
+    pub client_secret: str = "",
+    /// Better Auth's rate limiter (on in production builds: `NODE_ENV=production`).
+    pub rate_limit: bool = false,
+}
+
+/// One rate-limit bucket (`ip|path`), as Better Auth's memory store keeps it.
+@derive(Eq, Show)
+pub struct AuthRate { pub key: str, pub count: i64, pub last: i64, pub expires: i64 }
+
+pub const AUTH_PREFIX: str = "/api/auth"
+priv const RAND_CHARS: str = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+priv const ID_CHARS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+priv const SESSION_EXPIRES_S: i64 = 604800
+priv const CACHE_MAX_AGE_S: i64 = 300
+priv const UPDATE_AGE_S: i64 = 86400
+
+// ---- Randomness and signing ----
+
+/// Better Auth's `createRandomStringGenerator`: bytes drawn `2 × len` at a
+/// time, each under the largest multiple of the alphabet's size kept.
+pub fn auth_random(mut st: ApiState, len: u64, chars: str) -> str needs { std.sys.Random } {
+    let n: u64 = chars.len()
+    let max_valid: u64 = (256 / n) * n
+    let out: Vec<u8> = []
+    let buf: Vec<u8> = []
+    let at: u64 = 0
+    while out.len() < len {
+        if at >= buf.len() { buf = st.random_bytes(len * 2); at = 0 }
+        let r: u64 = buf[at].to_u64()
+        at += 1
+        if r < max_valid { out.push(chars.byte(r % n)) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// `generateId()`: 32 of a–z, A–Z, 0–9.
+pub fn auth_id(mut st: ApiState) -> str needs { std.sys.Random } { auth_random(mut st, 32, ID_CHARS) }
+
+priv fn hmac(secret: str, value: str) -> [u8; 32] { std.crypto.hmac_sha256(std.bytes.of_str(secret).view_of(), std.bytes.of_str(value).view_of()) }
+
+/// better-call's cookie signature: standard base64 of HMAC-SHA256.
+priv fn cookie_signature(secret: str, value: str) -> str { std.enc.base64_str(hmac(secret, value), std.enc.Base64.Standard) }
+
+// ---- Cookies ----
+
+priv fn secure(cfg: AuthConfig) -> bool { cfg.base_url.starts_with("https://") }
+
+pub fn auth_cookie(cfg: AuthConfig, name: str) -> str { "${if secure(cfg) { "__Secure-" } else { "" }}better-auth.$name" }
+
+/// better-call's `_serialize`: `name=value; Max-Age; Path=/; HttpOnly; Secure; SameSite=Lax`.
+priv fn set_cookie(cfg: AuthConfig, name: str, value: str, max_age: Option<i64>) -> str {
+    let age: str = match max_age { .Some(a) => "; Max-Age=$a", .None => "" }
+    "$name=$value$age; Path=/; HttpOnly${if secure(cfg) { "; Secure" } else { "" }}; SameSite=Lax"
+}
+
+priv fn signed_cookie(cfg: AuthConfig, name: str, value: str, max_age: Option<i64>) -> str {
+    set_cookie(cfg, name, sl.push.encode_uri_component("$value.${cookie_signature(cfg.secret, value)}"), max_age)
+}
+
+priv fn expire_cookie(cfg: AuthConfig, name: str) -> str { set_cookie(cfg, name, "", .Some(0)) }
+
+/// better-call's `parseCookies`: the first of each name, quotes dropped,
+/// decoded where it decodes.
+pub fn parse_cookie_header(header: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for part in header.split(";") {
+        let eq: u64 = part.find("=") catch { NotFound => continue }
+        let k: str = sl.model.js_trim(part[0..eq])
+        if (out.any { c => c.0 == k }) { continue }
+        let v: str = sl.model.js_trim(part[eq + 1..])
+        if v.starts_with("\"") && v.len() >= 2 { v = v[1..v.len() - 1].clone() }
+        let decoded: str = percent_decode(v, false, false) ?? v.clone()
+        out.push((k, decoded))
+    }
+    out
+}
+
+priv fn cookie_of(cookies: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in cookies { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// `getSignedCookie`: the value, when its signature (44 base64 characters) checks out.
+priv fn signed_value(cfg: AuthConfig, cookies: Vec<(str, str)>, name: str) -> Option<str> {
+    let .Some(v) = cookie_of(cookies, name) else { return .None }
+    let dot: u64 = v.rfind(".") catch { NotFound => return .None }
+    if dot < 1 { return .None }
+    let value: str = v[0..dot].clone()
+    let sig: str = v[dot + 1..].clone()
+    if sig.len() != 44 || !sig.ends_with("=") { return .None }
+    if cookie_signature(cfg.secret, value) != sig { return .None }
+    .Some(value)
+}
+
+// ---- Users and sessions ----
+
+@derive(Eq, Show, sql.Row)
+pub struct AuthUser { pub id: str, pub name: str, pub email: str, pub email_verified: bool, pub image: Option<str>, pub created_at: i64, pub updated_at: i64 }
+
+@derive(Eq, Show, sql.Row)
+pub struct AuthSession { pub id: str, pub token: str, pub user_id: str, pub expires_at: i64, pub created_at: i64, pub updated_at: i64, pub ip_address: Option<str>, pub user_agent: Option<str> }
+
+priv fn iso(ms: i64) -> str { std.json.encode(sl.time.iso_ms(ms)) }
+
+/// A session as the adapter returns a new one (the cookie cache's order).
+priv fn session_json_created(s: AuthSession) -> str {
+    "{\"expiresAt\":${iso(s.expires_at)},\"token\":${std.json.encode(s.token)},\"createdAt\":${iso(s.created_at)},\"updatedAt\":${iso(s.updated_at)},\"ipAddress\":${std.json.encode(s.ip_address ?? "")},\"userAgent\":${std.json.encode(s.user_agent ?? "")},\"userId\":${std.json.encode(s.user_id)},\"id\":${std.json.encode(s.id)}}"
+}
+
+priv fn user_json_cached(u: AuthUser) -> str {
+    "{\"name\":${std.json.encode(u.name)},\"email\":${std.json.encode(u.email)},\"emailVerified\":${if u.email_verified { "true" } else { "false" }},\"image\":${std.json.encode(u.image)},\"createdAt\":${iso(u.created_at)},\"updatedAt\":${iso(u.updated_at)},\"id\":${std.json.encode(u.id)}}"
+}
+
+/// A session and user as `getSession` answers them (the schema's order).
+priv fn session_json_out(s: AuthSession) -> str {
+    "{\"id\":${std.json.encode(s.id)},\"createdAt\":${iso(s.created_at)},\"updatedAt\":${iso(s.updated_at)},\"userId\":${std.json.encode(s.user_id)},\"expiresAt\":${iso(s.expires_at)},\"token\":${std.json.encode(s.token)},\"ipAddress\":${std.json.encode(s.ip_address ?? "")},\"userAgent\":${std.json.encode(s.user_agent ?? "")}}"
+}
+
+priv fn user_json_out(u: AuthUser) -> str {
+    "{\"id\":${std.json.encode(u.id)},\"createdAt\":${iso(u.created_at)},\"updatedAt\":${iso(u.updated_at)},\"email\":${std.json.encode(u.email)},\"emailVerified\":${if u.email_verified { "true" } else { "false" }},\"name\":${std.json.encode(u.name)},\"image\":${std.json.encode(u.image)}}"
+}
+
+/// The compact cookie cache: base64url (no padding) of
+/// `{session: {session, user, updatedAt, version}, expiresAt, signature}`.
+priv fn cache_cookie(cfg: AuthConfig, s: AuthSession, u: AuthUser, now_ms: i64) -> str {
+    let data: str = "\"session\":${session_json_created(s)},\"user\":${user_json_cached(u)},\"updatedAt\":$now_ms,\"version\":\"1\""
+    let expires: i64 = now_ms + CACHE_MAX_AGE_S * 1000
+    let sig: str = std.enc.base64_str(hmac(cfg.secret, "{$data,\"expiresAt\":$expires}"), std.enc.Base64.UrlNoPad)
+    let json: str = "{\"session\":{$data},\"expiresAt\":$expires,\"signature\":${std.json.encode(sig)}}"
+    set_cookie(cfg, auth_cookie(cfg, "session_data"), sl.push.encode_uri_component(std.enc.base64_str(std.bytes.of_str(json).view_of(), std.enc.Base64.UrlNoPad)), .Some(CACHE_MAX_AGE_S))
+}
+
+/// A cache cookie whose signature checks out: the session and user it
+/// carries, and when it lapses.
+priv fn read_cache(cfg: AuthConfig, value: str) -> Option<(AuthSession, AuthUser, i64)> {
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(value).view_of(), std.enc.Base64.UrlNoPad) catch { _ => return .None }
+    let doc = std.json.Doc.parse(std.text.from_utf8_lossy(raw.view_of())) catch { _ => return .None }
+    let root = doc.root()
+    let .Some(data) = root.get("session") else { return .None }
+    let exp_opt: Option<i64> = match root.get("expiresAt") { .Some(x) => x.as_i64(), .None => .None }
+    let sig_opt: Option<str> = match root.get("signature") { .Some(x) => x.as_str(), .None => .None }
+    let .Some(exp) = exp_opt else { return .None }
+    let .Some(sig) = sig_opt else { return .None }
+    let body: str = sl.model.js_json(data)
+    let signed: str = "${body[0..body.len() - 1]},\"expiresAt\":$exp}"
+    if std.enc.base64_str(hmac(cfg.secret, signed), std.enc.Base64.UrlNoPad) != sig { return .None }
+    let .Some(s) = data.get("session") else { return .None }
+    let .Some(u) = data.get("user") else { return .None }
+    let user = AuthUser {
+        id: node_text(u.get("id")), name: node_text(u.get("name")), email: node_text(u.get("email")),
+        email_verified: match u.get("emailVerified") { .Some(x) => x.as_bool() ?? false, .None => false },
+        image: match u.get("image") { .Some(x) => x.as_str(), .None => .None },
+        created_at: sl.time.parse_opt(node_text(u.get("createdAt"))) ?? 0, updated_at: sl.time.parse_opt(node_text(u.get("updatedAt"))) ?? 0,
+    }
+    let session = AuthSession {
+        id: node_text(s.get("id")), token: node_text(s.get("token")), user_id: node_text(s.get("userId")),
+        expires_at: sl.time.parse_opt(node_text(s.get("expiresAt"))) ?? 0, created_at: sl.time.parse_opt(node_text(s.get("createdAt"))) ?? 0, updated_at: sl.time.parse_opt(node_text(s.get("updatedAt"))) ?? 0,
+        ip_address: .Some(node_text(s.get("ipAddress"))), user_agent: .Some(node_text(s.get("userAgent"))),
+    }
+    .Some((session, user, exp))
+}
+
+priv fn node_text(n: Option<std.json.DocNode>) -> str { match n { .Some(x) => x.as_str() ?? "", .None => "" } }
+
+@derive(sql.Row)
+priv struct SessionUserRow {
+    id: str, token: str, user_id: str, expires_at: i64, created_at: i64, updated_at: i64, ip_address: Option<str>, user_agent: Option<str>,
+    u_id: str, u_name: str, u_email: str, u_email_verified: bool, u_image: Option<str>, u_created_at: i64, u_updated_at: i64,
+}
+
+priv fn find_session(token: str) -> Option<(AuthSession, AuthUser)> needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT s.id AS id, s.token AS token, s.user_id AS user_id, s.expires_at AS expires_at, s.created_at AS created_at, s.updated_at AS updated_at, s.ip_address AS ip_address, s.user_agent AS user_agent, u.id AS u_id, u.name AS u_name, u.email AS u_email, u.email_verified AS u_email_verified, u.image AS u_image, u.created_at AS u_created_at, u.updated_at AS u_updated_at FROM session s INNER JOIN user u ON u.id = s.user_id WHERE s.token = $token".query_opt<SessionUserRow>()?
+    let .Some(x) = r else { return .None }
+    .Some((AuthSession { id: x.id.clone(), token: x.token.clone(), user_id: x.user_id.clone(), expires_at: x.expires_at, created_at: x.created_at, updated_at: x.updated_at, ip_address: x.ip_address.clone(), user_agent: x.user_agent.clone() }, AuthUser { id: x.u_id.clone(), name: x.u_name.clone(), email: x.u_email.clone(), email_verified: x.u_email_verified, image: x.u_image.clone(), created_at: x.u_created_at, updated_at: x.u_updated_at }))
+}
+
+/// Who a request is signed in as (`auth.api.getSession` from a server
+/// function or /api/v1): the cache cookie while it's good, else the
+/// session in D1, refreshed once a day, and dropped once expired.
+pub fn session_user(cfg: AuthConfig, cookie_header: Option<str>, now_ms: i64) -> Option<AuthUser> needs { sql.Db } {
+    if cfg.secret == "" { return .None }
+    let .Some(h) = cookie_header else { return .None }
+    let cookies = parse_cookie_header(h)
+    let .Some(token) = signed_value(cfg, cookies, auth_cookie(cfg, "session_token")) else { return .None }
+    if non_empty(cookie_of(cookies, auth_cookie(cfg, "session_data"))) is .Some(c) {
+        if read_cache(cfg, c) is .Some((s, user, expires)) {
+            if s.token == token && expires >= now_ms && s.expires_at >= now_ms { return .Some(user) }
+        }
+    }
+    let found: Result<Option<(AuthSession, AuthUser)>, sql.Error> = try find_session(token)
+    let .Ok(.Some((s, u))) = found else { return .None }
+    if s.expires_at < now_ms {
+        let _ = try sql"DELETE FROM session WHERE token = ${s.token}".exec()
+        return .None
+    }
+    if s.expires_at - SESSION_EXPIRES_S * 1000 + UPDATE_AGE_S * 1000 <= now_ms {
+        let exp: i64 = now_ms + SESSION_EXPIRES_S * 1000
+        let _ = try sql"UPDATE session SET expires_at = $exp, updated_at = $now_ms WHERE token = ${s.token}".exec()
+    }
+    .Some(u)
+}
+
+// ---- Client IPs and the rate limiter ----
+
+priv const IPV4: str = r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\z"
+priv const IPV6: str = r"^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\z"
+
+priv fn matches(pattern: str, s: str) -> bool { match sl.re.compile(pattern) { .Some(re) => sl.re.all_groups(re, s).len() > 0, .None => false } }
+
+/// An IPv6 address's eight groups, four hex digits each.
+priv fn expand_ipv6(ip: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if ip.contains("::") {
+        let sides: Vec<str> = ip.split("::")
+        let left: Vec<str> = if sides[0] != "" { sides[0].split(":") } else { [] }
+        let right: Vec<str> = if sides.len() > 1 && sides[1] != "" { sides[1].split(":") } else { [] }
+        for g in left { out.push(pad4(g)) }
+        let missing: i64 = 8 - left.len().to_i64() - right.len().to_i64()
+        for _ in 0..std.num.max(0i64, missing) { out.push("0000") }
+        for g in right { out.push(pad4(g)) }
+        return out
+    }
+    for g in ip.split(":") { out.push(pad4(g)) }
+    out
+}
+
+priv fn pad4(g: str) -> str { let p: str = ""; for _ in g.len()..4 { p = "${p}0" }; "$p$g" }
+
+/// `normalizeIP`: IPv4 as is; an IPv4-mapped IPv6 as its IPv4; other IPv6
+/// expanded and cut to its /64.
+priv fn normalize_ip(ip: str) -> str {
+    if matches(IPV4, ip) { return std.text.lower(ip) }
+    if !matches(IPV6, ip) { return std.text.lower(ip) }
+    let lower: str = std.text.lower(ip)
+    if lower.starts_with("::ffff:") && matches(IPV4, lower[7..]) { return lower[7..].clone() }
+    let groups = expand_ipv6(ip)
+    let parts: Vec<str> = []
+    for i in 0..groups.len() { parts.push(if i < 4 { groups[i].clone() } else { "0000" }) }
+    std.text.lower(std.text.join(parts, ":"))
+}
+
+/// `getIP`: `x-forwarded-for` when it names exactly one valid address.
+pub fn client_ip(req: ApiRequest) -> Option<str> {
+    let .Some(v) = req.header("x-forwarded-for") else { return .None }
+    let ips: Vec<str> = []
+    for p in v.split(",") { let t = sl.model.js_trim(p); if t != "" { ips.push(t) } }
+    if ips.len() != 1 { return .None }
+    if !matches(IPV4, ips[0]) && !matches(IPV6, ips[0]) { return .None }
+    .Some(normalize_ip(ips[0]))
+}
+
+/// `onRequestRateLimit` over the memory store: a 429 once a bucket is full.
+priv fn rate_limited(mut st: ApiState, req: ApiRequest, path: str, now_ms: i64) -> Option<ApiResponse> {
+    if !st.auth.rate_limit { return .None }
+    let special: bool = path.starts_with("/sign-in") || path.starts_with("/sign-up") || path.starts_with("/change-password") || path.starts_with("/change-email")
+    let window: i64 = if special { 10 } else { 10 }
+    let max: i64 = if special { 3 } else { 100 }
+    let key: str = "${client_ip(req) ?? "no-trusted-ip"}|$path"
+    let live: Vec<AuthRate> = []
+    for r in st.auth_rates { if now_ms < r.expires { live.push(r.clone()) } }
+    st.auth_rates = live
+    let at: Option<u64> = st.auth_rates.find_index { r => r.key == key }
+    let next: AuthRate = match at {
+        .None => AuthRate { key: key.clone(), count: 1, last: now_ms, expires: now_ms + window * 1000 },
+        .Some(i) => {
+            let d = st.auth_rates[i].clone()
+            if now_ms - d.last >= window * 1000 { AuthRate { key: key.clone(), count: 1, last: now_ms, expires: now_ms + window * 1000 } }
+            else if d.count >= max {
+                let retry: i64 = ((d.last + window * 1000 - now_ms).to_f64() / 1000.0).ceil().to_i64()
+                return .Some(ApiResponse { status: 429, headers: [("content-type", "application/json"), ("x-retry-after", "$retry")], body: .Some("{\"message\":\"Too many requests. Please try again later.\"}") })
+            }
+            else { AuthRate { key: key.clone(), count: d.count + 1, last: now_ms, expires: now_ms + window * 1000 } }
+        },
+    }
+    match at { .Some(i) => { st.auth_rates[i] = next }, .None => st.auth_rates.push(next) }
+    .None
+}
+
+// ---- The endpoints ----
+
+/// A Better Auth answer: JSON (or nothing), its Set-Cookies in order.
+priv fn auth_json(status: u16, body: str, cookies: Vec<str>, extra: Vec<(str, str)>) -> ApiResponse {
+    let h: Vec<(str, str)> = [("content-type", "application/json")]
+    for (k, v) in extra { h.push((k.clone(), v.clone())) }
+    for c in cookies { h.push(("set-cookie", c.clone())) }
+    ApiResponse { status, headers: h, body: .Some(body.clone()) }
+}
+
+priv fn auth_error(status: u16, code: str, message: str) -> ApiResponse { auth_json(status, "{\"message\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}", [], []) }
+
+/// better-call's redirect: a 302 with its Location (and a JSON type, empty).
+priv fn auth_redirect(to: str, cookies: Vec<str>) -> ApiResponse {
+    let h: Vec<(str, str)> = [("content-type", "application/json"), ("location", to.clone())]
+    for c in cookies { h.push(("set-cookie", c.clone())) }
+    ApiResponse { status: 302, headers: h, body: .Some("") }
+}
+
+/// The site's own origin, and whether a URL is it (or a path on it).
+priv fn trusted(cfg: AuthConfig, url: str, relative_ok: bool) -> bool {
+    if relative_ok && url.starts_with("/") && !url.starts_with("//") { return true }
+    url == cfg.base_url || url.starts_with("${cfg.base_url}/") || url.starts_with("${cfg.base_url}?")
+}
+
+/// The origin check every POST passes first (`originCheckMiddleware`): with
+/// cookies, the Origin (or Referer) must be the site's.
+priv fn origin_refusal(cfg: AuthConfig, req: ApiRequest) -> Option<ApiResponse> {
+    if req.header("cookie") is .None { return .None }
+    let origin: str = req.header("origin") ?? (req.header("referer") ?? "")
+    if origin == "" || origin == "null" { return .Some(auth_error(403, "MISSING_OR_NULL_ORIGIN", "Missing or null Origin")) }
+    let o: str = match sl.re.first_group(origin, "^([a-z][a-z0-9+.-]*://[^/?#]+)", 1) { .Some(x) => x, .None => origin.clone() }
+    if o != cfg.base_url { return .Some(auth_error(403, "INVALID_ORIGIN", "Invalid origin")) }
+    .None
+}
+
+/// Answer /api/auth/*.
+pub fn serve_auth(req: ApiRequest, mut st: ApiState, now_ms: i64) -> ApiResponse needs { slsources.GoogleTokens, sql.Db, std.sys.Random, std.sys.Stdio } {
+    let cfg = st.auth.clone()
+    // Without BETTER_AUTH_SECRET there's no sign-in to serve.
+    if cfg.secret == "" { return ApiResponse { status: 404, headers: [], body: .Some("") } }
+    let url = parse_url(req.target)
+    let path: str = url.path[AUTH_PREFIX.len()..].clone()
+    if rate_limited(mut st, req, path, now_ms) is .Some(r) { return r }
+    if req.method == "POST" && path == "/sign-in/social" { return sign_in_social(req, mut st, now_ms) }
+    if req.method == "GET" && path == "/callback/google" { return callback_google(req, mut st, now_ms) }
+    if req.method == "POST" && path == "/sign-out" { return sign_out(req, cfg, now_ms) }
+    if req.method == "GET" && path == "/get-session" { return get_session(req, cfg, now_ms) }
+    ApiResponse { status: 404, headers: [], body: .Some("") }
+}
+
+priv fn sign_in_social(req: ApiRequest, mut st: ApiState, now_ms: i64) -> ApiResponse needs { sql.Db, std.sys.Random } {
+    let cfg = st.auth.clone()
+    if origin_refusal(cfg, req) is .Some(r) { return r }
+    let doc = std.json.Doc.parse(req.body) catch { _ => return auth_error(400, "VALIDATION_ERROR", "Validation Error") }
+    let body = doc.root()
+    let callback: str = node_text(body.get("callbackURL"))
+    if callback != "" && !trusted(cfg, callback, true) { return auth_error(403, "INVALID_CALLBACK_URL", "Invalid callbackURL") }
+    if node_text(body.get("provider")) != "google" { return auth_error(404, "PROVIDER_NOT_FOUND", "Provider not found") }
+    let (to, cookie) = start_social(mut st, callback, .None, now_ms)
+    auth_json(200, "{\"url\":${std.json.encode(to)},\"redirect\":true}", [cookie], [("location", to)])
+}
+
+/// `signInSocial`'s work (`generateState` and the authorization URL): the
+/// PKCE verifier, the state, its verification row (with the error callback
+/// when given), and the signed state cookie. The URL and the cookie.
+pub fn start_social(mut st: ApiState, callback: str, error_callback: Option<str>, now_ms: i64) -> (str, str) needs { sql.Db, std.sys.Random } {
+    let cfg = st.auth.clone()
+    let verifier: str = auth_random(mut st, 128, RAND_CHARS)
+    let state: str = auth_random(mut st, 32, RAND_CHARS)
+    let back: str = if callback != "" { callback } else { cfg.base_url.clone() }
+    let err: str = match error_callback { .Some(e) => ",\"errorURL\":${std.json.encode(e)}", .None => "" }
+    let value: str = "{\"callbackURL\":${std.json.encode(back)},\"codeVerifier\":${std.json.encode(verifier)}$err,\"expiresAt\":${now_ms + 600_000},\"oauthState\":${std.json.encode(state)}}"
+    let id: str = auth_id(mut st)
+    let ident: str = "auth-state:$state"
+    let expires: i64 = now_ms + 600_000
+    let _ = try sql"INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at) VALUES ($id, $ident, $value, $expires, $now_ms, $now_ms)".exec()
+    let challenge: str = std.enc.base64_str(std.crypto.sha256(verifier), std.enc.Base64.UrlNoPad)
+    let redirect: str = "${cfg.base_url}$AUTH_PREFIX/callback/google"
+    let to: str = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=${form_encode(cfg.client_id)}&state=${form_encode(state)}&scope=email+profile+openid&redirect_uri=${form_encode(redirect)}&code_challenge_method=S256&code_challenge=${form_encode(challenge)}&include_granted_scopes=true"
+    (to, signed_cookie(cfg, auth_cookie(cfg, "state"), state, .Some(300)))
+}
+
+/// `appendQueryParams`: `rest` after the URL's query (or as it).
+priv fn err_url(base: str, rest: str) -> str { if base.contains("?") { "$base&$rest" } else { "$base?$rest" } }
+
+/// `URLSearchParams`' encoding (space as `+`).
+pub fn form_encode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(s).view_of() {
+        let c: u8 = b
+        // a–z A–Z 0–9 * - . _ as they are; a space as +; the rest %XX.
+        if (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 42u8 || c == 45u8 || c == 46u8 || c == 95u8 { out.push_byte(c) }
+        else if c == 32u8 { out.push_byte(43u8) }
+        else { out.push_byte(37u8); out.push_hex(c.to_u64(), 2, .Upper) }
+    }
+    out.to_str() ?? ""
+}
+
+@derive(sql.Row)
+priv struct VerificationRow { id: str, value: str, expires_at: i64 }
+
+priv fn callback_google(req: ApiRequest, mut st: ApiState, now_ms: i64) -> ApiResponse needs { slsources.GoogleTokens, sql.Db, std.sys.Random, std.sys.Stdio } {
+    let cfg = st.auth.clone()
+    let url = parse_url(req.target)
+    let error_page: str = "${cfg.base_url}$AUTH_PREFIX/error"
+    let .Some(state) = url.param("state") else { return auth_redirect("$error_page?error=state_not_found", []) }
+    // `parseState`: the verification row, the signed state cookie.
+    let ident: str = "auth-state:$state"
+    let row = sql"SELECT id, value, expires_at FROM verification WHERE identifier = $ident ORDER BY created_at DESC LIMIT 1".query_opt<VerificationRow>() catch { _ => Option<VerificationRow>.None }
+    let .Some(v) = row else { return auth_redirect("$error_page?error=state_mismatch", []) }
+    let data = std.json.Doc.parse(v.value) catch { _ => return auth_redirect("$error_page?error=state_mismatch", []) }
+    // `parseState`: the flow's own error callback, if it gave one.
+    let on_error: str = { let e: str = node_text(data.root().get("errorURL")); if e != "" { e } else { error_page.clone() } }
+    let cookies = parse_cookie_header(req.header("cookie") ?? "")
+    if signed_value(cfg, cookies, auth_cookie(cfg, "state")) != .Some(state.clone()) { return auth_redirect(err_url(on_error, "error=state_mismatch"), []) }
+    let cleared: Vec<str> = [expire_cookie(cfg, auth_cookie(cfg, "state"))]
+    let _ = try sql"DELETE FROM verification WHERE identifier = $ident".exec()
+    let callback: str = node_text(data.root().get("callbackURL"))
+    let verifier: str = node_text(data.root().get("codeVerifier"))
+    let state_expires: i64 = match data.root().get("expiresAt") { .Some(x) => x.as_i64() ?? 0, .None => 0 }
+    if state_expires < now_ms { return auth_redirect(err_url(on_error, "error=state_mismatch"), cleared) }
+    if url.param("error") is .Some(e) {
+        let d: str = match url.param("error_description") { .Some(x) => "&error_description=${form_encode(x)}", .None => "" }
+        return auth_redirect(err_url(on_error, "error=${form_encode(e)}$d"), cleared)
+    }
+    let .Some(code) = url.param("code") else { return auth_redirect(err_url(on_error, "error=no_code"), cleared) }
+    // The code, exchanged.
+    let redirect_uri: str = "${cfg.base_url}$AUTH_PREFIX/callback/google"
+    let form: str = "grant_type=authorization_code&code=${form_encode(code)}&code_verifier=${form_encode(verifier)}&redirect_uri=${form_encode(redirect_uri)}&client_id=${form_encode(cfg.client_id)}&client_secret=${form_encode(cfg.client_secret)}"
+    let reply = slsources.GoogleTokens.exchange(form) catch { _ => return auth_redirect(err_url(on_error, "error=invalid_code"), cleared) }
+    if reply.status < 200 || reply.status > 299 { return auth_redirect(err_url(on_error, "error=invalid_code"), cleared) }
+    let tokens = std.json.Doc.parse(reply.body) catch { _ => return auth_redirect(err_url(on_error, "error=invalid_code"), cleared) }
+    let t = tokens.root()
+    let id_token: str = node_text(t.get("id_token"))
+    let .Some(claims) = jwt_claims(id_token) else { return auth_redirect(err_url(on_error, "error=unable_to_get_user_info"), cleared) }
+    let c = std.json.Doc.parse(claims) catch { _ => return auth_redirect(err_url(on_error, "error=unable_to_get_user_info"), cleared) }
+    let sub: str = node_text(c.root().get("sub"))
+    let email: str = std.text.lower(node_text(c.root().get("email")))
+    if email == "" { return auth_redirect(err_url(on_error, "error=email_not_found"), cleared) }
+    let name: str = node_text(c.root().get("name"))
+    let picture: Option<str> = match c.root().get("picture") { .Some(x) => x.as_str(), .None => .None }
+    let verified: bool = match c.root().get("email_verified") { .Some(x) => x.as_bool() ?? false, .None => false }
+    let access: Option<str> = match t.get("access_token") { .Some(x) => x.as_str(), .None => .None }
+    let refresh: Option<str> = match t.get("refresh_token") { .Some(x) => x.as_str(), .None => .None }
+    let access_expires: Option<i64> = match t.get("expires_in") { .Some(x) => match x.as_i64() { .Some(s) => .Some(now_ms + s * 1000), .None => .None }, .None => .None }
+    let scope: Option<str> = match t.get("scope") { .Some(x) => match x.as_str() { .Some(s) => .Some(std.text.join(s.split(" "), ",")), .None => .None }, .None => .None }
+    // The user: by this Google account, else by email (linking, Google being
+    // trusted), else new.
+    let r: Result<(AuthUser, bool), sql.Error> = try {
+        let owned = sql"SELECT u.id AS id, u.name AS name, u.email AS email, u.email_verified AS email_verified, u.image AS image, u.created_at AS created_at, u.updated_at AS updated_at FROM account a INNER JOIN user u ON u.id = a.user_id WHERE a.provider_id = 'google' AND a.account_id = $sub".query_opt<AuthUser>()?
+        match owned {
+            .Some(u) => {
+                let _ = sql"UPDATE account SET access_token = $access, refresh_token = $refresh, id_token = $id_token, access_token_expires_at = $access_expires, scope = $scope, updated_at = $now_ms WHERE provider_id = 'google' AND account_id = $sub".exec()?
+                (u, false)
+            },
+            .None => {
+                let by_email = sql"SELECT id, name, email, email_verified, image, created_at, updated_at FROM user WHERE email = $email".query_opt<AuthUser>()?
+                match by_email {
+                    .Some(u) => {
+                        let account_id: str = auth_id(mut st)
+                        let _ = sql"INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, id_token, access_token_expires_at, refresh_token_expires_at, scope, password, created_at, updated_at) VALUES ($account_id, $sub, 'google', ${u.id}, $access, $refresh, $id_token, $access_expires, NULL, $scope, NULL, $now_ms, $now_ms)".exec()?
+                        (u, false)
+                    },
+                    .None => {
+                        let user_id: str = auth_id(mut st)
+                        let u = AuthUser { id: user_id.clone(), name: name.clone(), email: email.clone(), email_verified: verified, image: picture.clone(), created_at: now_ms, updated_at: now_ms }
+                        let _ = sql"INSERT INTO user (id, name, email, email_verified, image, created_at, updated_at) VALUES (${u.id}, ${u.name}, ${u.email}, ${u.email_verified}, ${u.image}, $now_ms, $now_ms)".exec()?
+                        let account_id: str = auth_id(mut st)
+                        let _ = sql"INSERT INTO account (id, account_id, provider_id, user_id, access_token, refresh_token, id_token, access_token_expires_at, refresh_token_expires_at, scope, password, created_at, updated_at) VALUES ($account_id, $sub, 'google', $user_id, $access, $refresh, $id_token, $access_expires, NULL, $scope, NULL, $now_ms, $now_ms)".exec()?
+                        (u, true)
+                    },
+                }
+            },
+        }
+    }
+    let .Ok((user, _new)) = r else { return auth_redirect(err_url(on_error, "error=internal_server_error"), cleared) }
+    let s = create_session(mut st, user.id, req, now_ms)
+    let _ = try sql"INSERT INTO session (id, expires_at, token, created_at, updated_at, ip_address, user_agent, user_id) VALUES (${s.id}, ${s.expires_at}, ${s.token}, $now_ms, $now_ms, ${s.ip_address}, ${s.user_agent}, ${s.user_id})".exec()
+    let set: Vec<str> = cleared.clone()
+    set.push(signed_cookie(cfg, auth_cookie(cfg, "session_token"), s.token, .Some(SESSION_EXPIRES_S)))
+    set.push(cache_cookie(cfg, s, user, now_ms))
+    auth_redirect(if callback != "" { callback } else { "/" }, set)
+}
+
+/// `createSession`: its token, then the adapter's id; the request's IP and agent.
+priv fn create_session(mut st: ApiState, user_id: str, req: ApiRequest, now_ms: i64) -> AuthSession needs { std.sys.Random } {
+    let token: str = auth_id(mut st)
+    let id: str = auth_id(mut st)
+    let ip: str = client_ip(req) ?? ""
+    AuthSession { id, token, user_id: user_id.clone(), expires_at: now_ms + SESSION_EXPIRES_S * 1000, created_at: now_ms, updated_at: now_ms, ip_address: .Some(ip), user_agent: .Some(req.header("user-agent") ?? "") }
+}
+
+/// An id token's claims (its payload, decoded; not verified, as Better Auth
+/// reads Google's on this path).
+priv fn jwt_claims(token: str) -> Option<str> {
+    let parts: Vec<str> = token.split(".")
+    if parts.len() != 3 { return .None }
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(parts[1]).view_of(), std.enc.Base64.UrlNoPad) catch { _ => return .None }
+    .Some(std.text.from_utf8_lossy(raw.view_of()))
+}
+
+priv fn session_cookies_cleared(cfg: AuthConfig) -> Vec<str> {
+    [expire_cookie(cfg, auth_cookie(cfg, "session_token")), expire_cookie(cfg, auth_cookie(cfg, "session_data")), expire_cookie(cfg, auth_cookie(cfg, "session_data")), expire_cookie(cfg, auth_cookie(cfg, "dont_remember"))]
+}
+
+priv fn sign_out(req: ApiRequest, cfg: AuthConfig, now_ms: i64) -> ApiResponse needs { sql.Db } {
+    if origin_refusal(cfg, req) is .Some(r) { return r }
+    let cookies = parse_cookie_header(req.header("cookie") ?? "")
+    if signed_value(cfg, cookies, auth_cookie(cfg, "session_token")) is .Some(token) { let _ = try sql"DELETE FROM session WHERE token = $token".exec() }
+    auth_json(200, "{\"success\":true}", session_cookies_cleared(cfg), [])
+}
+
+/// `getSession` as an endpoint: the cache while it's good; else D1 (a
+/// stale cache expired, a fresh one set; refreshed once a day; cleared once
+/// the session is gone).
+/// `auth.api.getSession` (server side): the session's user and when it was
+/// made, with get-session's own effects (a refresh, an expired one deleted).
+pub fn api_get_session(req: ApiRequest, cfg: AuthConfig, now_ms: i64) -> Option<(str, str)> needs { sql.Db } {
+    let r = get_session(req, cfg, now_ms)
+    let doc = std.json.Doc.parse(r.body ?? "null") catch { _ => return .None }
+    let root = doc.root()
+    let .Some(session) = root.get("session") else { return .None }
+    let .Some(user) = root.get("user") else { return .None }
+    .Some((node_text(user.get("id")), node_text(session.get("createdAt"))))
+}
+
+priv fn get_session(req: ApiRequest, cfg: AuthConfig, now_ms: i64) -> ApiResponse needs { sql.Db } { get_session_user(req, cfg, now_ms).0 }
+
+/// get-session's answer, and the user it found.
+priv fn get_session_user(req: ApiRequest, cfg: AuthConfig, now_ms: i64) -> (ApiResponse, Option<AuthUser>) needs { sql.Db } {
+    let nocache: Vec<(str, str)> = [("cache-control", "no-store"), ("pragma", "no-cache")]
+    let cookies = parse_cookie_header(req.header("cookie") ?? "")
+    let .Some(token) = signed_value(cfg, cookies, auth_cookie(cfg, "session_token")) else { return (auth_json(200, "null", [], nocache), .None) }
+    let set: Vec<str> = []
+    // An empty cache cookie is no cache cookie (better-auth reads a falsy value as absent).
+    if non_empty(cookie_of(cookies, auth_cookie(cfg, "session_data"))) is .Some(c) {
+        match read_cache(cfg, c) {
+            .Some((s, u, expires)) => {
+                if s.token == token && expires >= now_ms && s.expires_at >= now_ms {
+                    return (auth_json(200, "{\"session\":${session_json_out(s)},\"user\":${user_json_out(u)}}", [], nocache), .Some(u))
+                }
+                set.push(expire_cookie(cfg, auth_cookie(cfg, "session_data")))
+            },
+            .None => set.push(expire_cookie(cfg, auth_cookie(cfg, "session_data"))),
+        }
+    }
+    let found: Result<Option<(AuthSession, AuthUser)>, sql.Error> = try find_session(token)
+    let session_user_found: Option<(AuthSession, AuthUser)> = match found { .Ok(x) => x, .Err(_) => .None }
+    let .Some((s, u)) = session_user_found else {
+        set = with_cleared(cfg, set)
+        return (auth_json(200, "null", set, nocache), .None)
+    }
+    if s.expires_at < now_ms {
+        let _ = try sql"DELETE FROM session WHERE token = ${s.token}".exec()
+        set = with_cleared(cfg, set)
+        return (auth_json(200, "null", set, nocache), .None)
+    }
+    // From D1, a session and user keep the adapter's order (as created).
+    if s.expires_at - SESSION_EXPIRES_S * 1000 + UPDATE_AGE_S * 1000 <= now_ms {
+        let exp: i64 = now_ms + SESSION_EXPIRES_S * 1000
+        let _ = try sql"UPDATE session SET expires_at = $exp, updated_at = $now_ms WHERE token = ${s.token}".exec()
+        let updated = AuthSession { id: s.id.clone(), token: s.token.clone(), user_id: s.user_id.clone(), expires_at: exp, created_at: s.created_at, updated_at: now_ms, ip_address: s.ip_address.clone(), user_agent: s.user_agent.clone() }
+        set.push(signed_cookie(cfg, auth_cookie(cfg, "session_token"), updated.token, .Some(SESSION_EXPIRES_S)))
+        set.push(cache_cookie(cfg, updated, u, now_ms))
+        return (auth_json(200, "{\"session\":${session_json_created(updated)},\"user\":${user_json_cached(u)}}", set, nocache), .Some(u))
+    }
+    set.push(cache_cookie(cfg, s, u, now_ms))
+    (auth_json(200, "{\"session\":${session_json_created(s)},\"user\":${user_json_cached(u)}}", set, nocache), .Some(u))
+}
+
+priv fn non_empty(v: Option<str>) -> Option<str> { match v { .Some(x) => if x == "" { .None } else { .Some(x.clone()) }, .None => .None } }
+
+/// `getSession` from a page or a server function (production's `sessionViewer`, once a
+/// request): the Viewer, and the Set-Cookies better-auth's `tanstackStartCookies` plugin copies
+/// onto that response. The plugin reads them into a Map by name (first place, last value; no
+/// nameless one) and sets each with TanStack's `setCookie`, whose serialization (value
+/// re-encoded, attributes in Max-Age, Domain, Path, Expires, HttpOnly, Secure, SameSite order)
+/// gives back better-auth's own strings. So the cache cookie is re-issued once it lapses.
+pub fn session_viewer(req: ApiRequest, cfg: AuthConfig, now_ms: i64) -> (Option<AuthUser>, Vec<(str, str)>) needs { sql.Db } {
+    if cfg.secret == "" { return (.None, []) }
+    let (r, user) = get_session_user(req, cfg, now_ms)
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    for (k, v) in r.headers {
+        if k != "set-cookie" { continue }
+        let eq: u64 = v.find("=") catch { NotFound => v.len() }
+        let name: str = sl.model.js_trim(v[0..eq])
+        if name == "" { continue }
+        let at: Option<u64> = .None
+        for i in 0..names.len() { if names[i] == name { at = .Some(i) } }
+        match at { .Some(i) => { values[i] = v.clone() }, .None => { names.push(name); values.push(v.clone()) } }
+    }
+    let out: Vec<(str, str)> = []
+    for v in values { out.push(("set-cookie", v.clone())) }
+    (user, out)
+}
+
+/// `deleteSessionCookie` after what's pending: each `expireCookie` drops an
+/// earlier Set-Cookie of its name first (the cache's chunk clean-up doesn't).
+priv fn with_cleared(cfg: AuthConfig, pending: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = pending.clone()
+    let names: Vec<str> = [auth_cookie(cfg, "session_token"), auth_cookie(cfg, "session_data"), "", auth_cookie(cfg, "dont_remember")]
+    let all = session_cookies_cleared(cfg)
+    for i in 0..all.len() {
+        if names[i] != "" {
+            let kept: Vec<str> = []
+            for c in out { if !c.starts_with("${names[i]}=") { kept.push(c.clone()) } }
+            out = kept
+        }
+        out.push(all[i].clone())
+    }
+    out
+}

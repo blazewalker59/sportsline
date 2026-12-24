@@ -1,0 +1,156 @@
+/// A Game's team totals side by side (the box score's Teams view): a port of
+/// `src/lib/games/teamStats.ts` beyond the ESPN picks (`sl/teamstats.blood`).
+namespace sl.games
+
+@derive(Eq, Show, std.Json)
+pub struct BoxPlayer {
+    pub id: Option<str>,
+    pub name: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BoxRow {
+    pub player: BoxPlayer,
+    pub note: Option<str>,
+    pub sub: bool,
+    pub values: Vec<sl.model.Cell>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BoxTable {
+    pub side: sl.model.Side,
+    pub title: str,
+    pub columns: Vec<str>,
+    pub rows: Vec<BoxRow>,
+}
+
+/// A box score as the API has it (players by Sportsline id).
+@derive(Eq, Show, std.Json)
+pub struct GameBox {
+    pub linescore: sl.model.Linescore,
+    pub tables: Vec<BoxTable>,
+    @std.Json(rename: "teamStats", omit_empty: true) pub team_stats: Option<Vec<sl.model.TeamStat>>,
+}
+
+priv fn compare_code(c: Option<sl.model.Compare>) -> str {
+    match c { .Some(.Rate) => "rate", .Some(.First) => "first", .Some(.Clock) => "clock", .None => "" }
+}
+
+priv fn js_num(s: str) -> Option<f64> { sl.model.js_finite(s) }
+
+/// A total as the number it compares by (`None` when it has none).
+pub fn team_stat_value(shown: str, compare: Option<sl.model.Compare>) -> Option<f64> {
+    let s: str = sl.model.js_trim(shown)
+    let c: str = compare_code(compare)
+    if c == "clock" {
+        let m = sl.re.first_group(s, r"^(\d+):(\d{2})$", 1)
+        let sec = sl.re.first_group(s, r"^(\d+):(\d{2})$", 2)
+        return match (m, sec) { (.Some(a), .Some(b)) => .Some((js_num(a) ?? 0.0) * 60.0 + (js_num(b) ?? 0.0)), _ => .None }
+    }
+    if c == "rate" || c == "first" {
+        let pat: str = r"^(\d+(?:\.\d+)?)\s*[-/]\s*(\d+(?:\.\d+)?)$"
+        let .Some(made) = sl.re.first_group(s, pat, 1) else { return .None }
+        let of: str = sl.re.first_group(s, pat, 2) ?? "0"
+        if c == "first" { return js_num(made) }
+        let attempts: f64 = js_num(of) ?? 0.0
+        return if attempts == 0.0 { .None } else { .Some((js_num(made) ?? 0.0) / attempts) }
+    }
+    if s == "" { return .None }
+    let t: str = if s.ends_with("%") { s[0..s.len() - 1].clone() } else { s.clone() }
+    // `Number` of text: blank (after the %) is 0, junk is NaN.
+    js_num(t)
+}
+
+/// Who's ahead in a total: `away`, `home`, `tie`, or `None`.
+pub fn team_stat_leader(stat: sl.model.TeamStat) -> Option<str> {
+    let .Some(a) = team_stat_value(stat.away, stat.compare) else { return .None }
+    let .Some(h) = team_stat_value(stat.home, stat.compare) else { return .None }
+    if a == h { return .Some("tie") }
+    .Some(if (a > h) != (stat.lower ?? false) { "away" } else { "home" })
+}
+
+/// How far a total leans (1 the away team's, −1 the home team's).
+pub fn team_stat_lean(stat: sl.model.TeamStat) -> f64 {
+    let leader: Option<str> = match team_stat_leader(stat) {
+        .Some(l) => .Some(if l == "away" { "mine" } else if l == "home" { "opponent" } else { l }),
+        .None => .None,
+    }
+    sl.fantasy.category_lean(leader, team_stat_value(stat.away, stat.compare), team_stat_value(stat.home, stat.compare))
+}
+
+const UNSUMMED: [str; 10] = ["LONG", "AVG", "RTG", "QBR", "+/-", "TOI", "MIN", "SV%", "IP", "NP"]
+const FEWER: [str; 5] = ["INT", "TO", "PIM", "FUM", "LOST"]
+
+priv fn cell_text(c: Option<sl.model.Cell>) -> str {
+    let .Some(cell) = c else { return "" }
+    let t: str = cell.json.trim().clone()
+    if t == "null" { return "" }
+    if t.starts_with("\"") { return std.json.decode<str>(t) ?? "" }
+    sl.model.js_string(sl.model.js_to_number(t))
+}
+
+priv fn all_digits(v: str) -> bool { v != "" && sl.re.matches(v, r"^\d+$") }
+
+/// (shown, made-of-attempted?) for one column of a table, or `None`.
+priv fn sum_column(table: BoxTable, i: u64) -> Option<(str, bool)> {
+    let values: Vec<str> = []
+    for r in table.rows { values.push(cell_text(match r.values.get_view(i) { .Some(c) => .Some(c.to_owned()), .None => .None }).trim().clone()) }
+    let digits: bool = values.all { v => all_digits(v) }
+    if digits {
+        let n: f64 = 0.0
+        for v in values { n += js_num(v) ?? 0.0 }
+        return .Some((sl.model.js_string(n), false))
+    }
+    if values.len() == 0 { return .None }
+    let made: f64 = 0.0
+    let of: f64 = 0.0
+    let sep: str = ""
+    for v in values {
+        let .Some(m) = sl.re.first_group(v, r"^(\d+)([-/])(\d+)$", 1) else { return .None }
+        if sep == "" { sep = sl.re.first_group(v, r"^(\d+)([-/])(\d+)$", 2) ?? "-" }
+        made += js_num(m) ?? 0.0
+        of += js_num(sl.re.first_group(v, r"^(\d+)([-/])(\d+)$", 3) ?? "0") ?? 0.0
+    }
+    .Some(("${sl.model.js_string(made)}$sep${sl.model.js_string(of)}", true))
+}
+
+/// Totals summed from the box's tables, for a box stored before its Source
+/// gave team totals.
+pub fn table_team_stats(box_score: GameBox, away_abbr: str, home_abbr: str) -> Vec<sl.model.TeamStat> {
+    let stats: Vec<sl.model.TeamStat> = []
+    for away in box_score.tables {
+        if !(away.side is .Away) { continue }
+        let name: str = sl.timeline.category_name(away.title, away_abbr, home_abbr)
+        if sl.re.matches(name, r"(?i)pitching|goalies|goaltending|receiving") { continue }
+        let cols: str = std.text.join(away.columns, ",")
+        let home_at: Option<u64> = box_score.tables.find_index { t => t.side is .Home && sl.timeline.category_name(t.title, away_abbr, home_abbr) == name && std.text.join(t.columns, ",") == cols }
+        let .Some(hi) = home_at else { continue }
+        let home = box_score.tables[hi]
+        for i in 0..away.columns.len() {
+            let column: str = away.columns[i].clone()
+            let upper: str = std.text.upper(column)
+            let skip: bool = UNSUMMED.any { u => u == upper }
+            if skip { continue }
+            let .Some((a_shown, a_made)) = sum_column(away, i) else { continue }
+            let .Some((h_shown, _)) = sum_column(home, i) else { continue }
+            let compare: Option<sl.model.Compare> = if a_made && upper != "SACKS" { .Some(.Rate) } else if a_made && upper == "SACKS" { .Some(.First) } else { .None }
+            let lower: bool = FEWER.any { f => f == upper } || (upper == "SACKS" && name == "Passing")
+            stats.push(sl.model.TeamStat {
+                label: if name == "Players" { column.clone() } else { "$name $column" },
+                away: a_shown,
+                home: h_shown,
+                compare,
+                lower: if lower { .Some(true) } else { .None },
+            })
+        }
+    }
+    stats
+}
+
+/// The totals the Teams view shows: the Source's, else summed from tables.
+pub fn team_stats_of(box_score: GameBox, away_abbr: str, home_abbr: str) -> Vec<sl.model.TeamStat> {
+    match box_score.team_stats {
+        .Some(ts) if ts.len() > 0 => ts.clone(),
+        _ => table_team_stats(box_score, away_abbr, home_abbr),
+    }
+}

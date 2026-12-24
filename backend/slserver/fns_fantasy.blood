@@ -1,0 +1,402 @@
+/// The web's Fantasy server functions (`lib/fantasy/server.ts`): connecting ESPN and Sleeper,
+/// the Viewer's leagues and their reads from the providers, roster moves.
+namespace slserver
+
+priv fn fantasy_user_error(message: str) -> str { fn_user_error(message, 400) }
+
+/// A provider's read failed (`fromProvider`): reported, and a `UserError` saying what.
+priv fn provider_refused(viewer_id: str, provider: str, e: FantasyStepError, step: str, failed: str, now_ms: i64) -> str needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    report_error(provider, e.message, [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode(step))], now_ms)
+    fn_user_error(failed, 400)
+}
+
+/// What `name` returns among the Fantasy functions (none: not one of them).
+pub fn fantasy_fn(name: str, post: bool, input: str, ctx: Ctx, mut state: ApiState) -> Option<str> needs { Objects, PushTransport, std.sys.Random, slsources.Feed, slsources.FantasyWrites, std.sys.Clock, std.sys.Stdio, sql.Db } fails { sql.Error } {
+    let viewer_id: str = ctx.viewer.id.clone()
+    let league_field = ZField { name: "leagueId", kind: .Str { min: .None, max: .Some(300), datetime_offset: false } }
+    if !post {
+        if name == "getMatchupGames" { return .Some(matchup_games(input, ctx.now_ms)?) }
+        if name == "getFantasyLeague" {
+            if refused([league_field], input) is .Some(r) { return .Some(r) }
+            return .Some(read_fantasy_league(viewer_id, input_str(input, "leagueId") ?? "")? ?? "null")
+        }
+        if name == "getMatchupRace" {
+            if refused([league_field], input) is .Some(r) { return .Some(r) }
+            return .Some(read_matchup_race(viewer_id, input_str(input, "leagueId") ?? "")? ?? "[]")
+        }
+        if name == "getMatchupDay" {
+            if refused([league_field, ZField { name: "scoringPeriod", kind: .Int { min: .Some(0.0), max: .Some(400.0) } }, ZField { name: "teamId", kind: .Int { min: .None, max: .None }, optional: true }], input) is .Some(r) { return .Some(r) }
+            let .Some(row) = viewer_league_row(viewer_id, input_str(input, "leagueId") ?? "")? else { return .Some("null") }
+            let period: i64 = (input_num(input, "scoringPeriod") ?? 0.0).to_i64()
+            let team: Option<i64> = match input_num(input, "teamId") { .Some(t) => .Some(t.to_i64()), .None => .None }
+            let read: Result<Option<sl.fantasy.MatchupDay>, FantasyStepError> = try read_espn_day(row, period, team, state.espn_secret)
+            return .Some(match read { .Ok(.Some(d)) => std.json.encode(d), .Ok(.None) => "null", .Err(e) => provider_refused(viewer_id, row.provider, e, "day", "Couldn’t read that day from ESPN.", ctx.now_ms) })
+        }
+        if name == "getLeagueMatchup" {
+            if refused([league_field, ZField { name: "teamId", kind: .Int { min: .None, max: .None } }], input) is .Some(r) { return .Some(r) }
+            let .Some(row) = viewer_league_row(viewer_id, input_str(input, "leagueId") ?? "")? else { return .Some("null") }
+            let tid: i64 = (input_num(input, "teamId") ?? 0.0).to_i64()
+            let read: Result<Option<sl.fantasy.MatchupView>, FantasyStepError> = if row.provider == "sleeper" { try read_sleeper_other_matchup(row, tid, ctx.now_ms) } else { try read_espn_other_matchup(row, tid, ctx.now_ms, state.espn_secret) }
+            return .Some(match read { .Ok(.Some(v)) => std.json.encode(v), .Ok(.None) => "null", .Err(e) => provider_refused(viewer_id, row.provider, e, "league-matchup", "Couldn’t read that matchup from ${provider_name(row.provider)}.", ctx.now_ms) })
+        }
+        if name == "getLeagueActivity" {
+            if refused([league_field], input) is .Some(r) { return .Some(r) }
+            let .Some(row) = viewer_league_row(viewer_id, input_str(input, "leagueId") ?? "")? else { return .Some("null") }
+            let read: Result<Option<sl.fantasy.LeagueActivity>, FantasyStepError> = if row.provider == "sleeper" { try read_sleeper_league_activity(row) } else { try read_espn_league_activity(row, ctx.now_ms, state.espn_secret) }
+            return .Some(match read { .Ok(.Some(a)) => std.json.encode(a), .Ok(.None) => "null", .Err(e) => provider_refused(viewer_id, row.provider, e, "league-activity", "Couldn’t read the league’s activity from ${provider_name(row.provider)}.", ctx.now_ms) })
+        }
+        if name == "getAvailablePlayers" {
+            if refused([league_field], input) is .Some(r) { return .Some(r) }
+            let .Some(row) = viewer_league_row(viewer_id, input_str(input, "leagueId") ?? "")? else { return .Some("null") }
+            let read: Result<Option<sl.fantasy.AvailablePlayers>, FantasyStepError> = if row.provider == "sleeper" { try read_sleeper_available_players(row) } else { try read_espn_available_players(row, state.espn_secret) }
+            return .Some(match read {
+                .Ok(.Some(a)) => {
+                    // Each player's next game (`withNextGames`), as `readAvailable` adds it.
+                    let x = a.clone()
+                    attach_next_games(row.sport_of(), row.season, mut x, ctx.now_ms, mut state.pro_cache)
+                    std.json.encode(x)
+                },
+                .Ok(.None) => "null",
+                .Err(e) => provider_refused(viewer_id, row.provider, e, "available-players", "Couldn’t read the league’s available players from ${provider_name(row.provider)}.", ctx.now_ms) })
+        }
+        if name == "getMoveOptions" {
+            if refused([league_field], input) is .Some(r) { return .Some(r) }
+            let .Some(row) = viewer_league_row(viewer_id, input_str(input, "leagueId") ?? "")? else { return .Some("null") }
+            let read: Result<Option<str>, FantasyStepError> = try move_options(row, state.espn_secret)
+            return .Some(match read { .Ok(.Some(x)) => x, .Ok(.None) => "null", .Err(e) => kalshi_failed("getMoveOptions", e.message, ctx) })
+        }
+        if name == "getWhatIf" || name == "getLeagueHistory" {
+            if refused([league_field], input) is .Some(r) { return .Some(r) }
+            let .Some(row) = viewer_league_row(viewer_id, input_str(input, "leagueId") ?? "")? else { return .Some("null") }
+            let what_if: bool = name == "getWhatIf"
+            let read: Result<Option<str>, FantasyStepError> = if what_if { try read_what_if(row, ctx.now_ms, state.espn_secret) } else { try read_history(row, ctx.now_ms, state.espn_secret) }
+            return .Some(match read {
+                .Ok(.Some(x)) => x,
+                .Ok(.None) => "null",
+                .Err(e) => if what_if { provider_refused(viewer_id, row.provider, e, "what-if", "Couldn’t read past weeks from ${provider_name(row.provider)}.", ctx.now_ms) } else { provider_refused(viewer_id, row.provider, e, "league-history", "Couldn’t read the league’s history from ${provider_name(row.provider)}.", ctx.now_ms) },
+            })
+        }
+        return .None
+    }
+    if name == "makeMove" {
+        if refused([league_field], input) is .Some(r) { return .Some(r) }
+        let (issue, req) = move_input(input)
+        if issue is .Some(m) { return .Some(fn_user_error(sl.re.replace(m, "^[A-Za-z0-9_.]+: ", "", false), 400)) }
+        let .Some(row) = viewer_league_row(viewer_id, input_str(input, "leagueId") ?? "")? else { return .Some(fn_user_error("League not found.", 400)) }
+        let sent: Result<str, MoveFail> = try send_move(row, req, .None, ctx.now_ms, state.espn_secret)
+        return .Some(match sent {
+            .Ok(x) => x,
+            .Err(MoveFail.User { message, status }) => fn_user_error(message, status.to_u16()),
+            .Err(MoveFail.Again { message }) => fn_user_error(message, 400),
+            .Err(MoveFail.Other { message }) => kalshi_failed("makeMove", message, ctx),
+        })
+    }
+    if name == "connectEspn" {
+        if refused([ZField { name: "swid", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let swid_in: str = sl.model.js_trim(input_str(input, "swid") ?? "")
+        if !sl.re.matches(swid_in, "^\\{?[0-9A-Fa-f-]{36}\\}?$$") { return .Some(fantasy_user_error("That isn’t a SWID.")) }
+        if refused([ZField { name: "espnS2", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let s2_in: str = sl.model.js_trim(input_str(input, "espnS2") ?? "")
+        if sl.model.utf16_len(s2_in) < 40 { return .Some(fantasy_user_error("Too small: expected string to have >=40 characters")) }
+        if sl.model.utf16_len(s2_in) > 2000 { return .Some(fantasy_user_error("Too big: expected string to have <=2000 characters")) }
+        let swid: str = "{${std.text.upper(sl.re.replace(swid_in, "[{}]", "", true))}}"
+        let .Some(s2) = percent_decode(s2_in, false, true) else { return .Some(fantasy_user_error("That espn_s2 cookie looks cut off or mangled. Copy it again from espn.com.")) }
+        let session = slsources.EspnSession { swid: swid.clone(), espn_s2: s2.clone() }
+        let checked: Result<Option<sl.model.RawJson>, slsources.EspnError> = try slsources.fan_profile(session)
+        if checked is .Err(e) { if e.status == 401 || e.status == 403 { return .Some(fantasy_user_error("ESPN didn’t accept these cookies. Sign in on espn.com and copy them again.")) } }
+        let (swid_ct, swid_iv) = seal(state.espn_secret, swid, "espn-swid", viewer_id) catch { e => return .Some(kalshi_failed("connectEspn", e.message, ctx)) }
+        let (s2_ct, s2_iv) = seal(state.espn_secret, s2, "espn-s2", viewer_id) catch { e => return .Some(kalshi_failed("connectEspn", e.message, ctx)) }
+        let now: str = sl.time.iso_ms(ctx.now_ms)
+        let kept = sql"INSERT INTO espn_accounts (viewer_id, swid_ciphertext, swid_iv, s2_ciphertext, s2_iv, status, last_error, connected_at, synced_at, discovered_at) VALUES ($viewer_id, $swid_ct, $swid_iv, $s2_ct, $s2_iv, 'ok', NULL, $now, NULL, NULL) ON CONFLICT (viewer_id) DO UPDATE SET viewer_id = excluded.viewer_id, swid_ciphertext = excluded.swid_ciphertext, swid_iv = excluded.swid_iv, s2_ciphertext = excluded.s2_ciphertext, s2_iv = excluded.s2_iv, status = excluded.status, last_error = excluded.last_error, connected_at = excluded.connected_at, synced_at = excluded.synced_at, discovered_at = excluded.discovered_at RETURNING moves_enabled".query_opt<MovesEnabledRow>()?
+        let synced: Result<i64, FantasyStepError> = try sync_espn_account(viewer_id, state.espn_secret, ctx.now_ms)
+        if synced is .Err(e) { report_error("espn", fantasy_error_string(e), [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("connect"))], ctx.now_ms) }
+        start_viewer_sync(viewer_id, ctx.now_ms)
+        let moves: bool = match kept { .Some(k) => k.moves_enabled != 0, .None => false }
+        return .Some("{\"status\":\"ok\",\"lastError\":null,\"syncedAt\":${std.json.encode(now)},\"movesEnabled\":$moves}")
+    }
+    if name == "connectSleeper" {
+        if refused([ZField { name: "username", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let username: str = sl.model.js_trim(input_str(input, "username") ?? "")
+        if sl.model.utf16_len(username) < 2 { return .Some(fantasy_user_error("Too small: expected string to have >=2 characters")) }
+        if sl.model.utf16_len(username) > 40 { return .Some(fantasy_user_error("Too big: expected string to have <=40 characters")) }
+        if !sl.re.matches(username, "^[\\w.-]+$$") { return .Some(fantasy_user_error("That isn’t a Sleeper username.")) }
+        let user: Option<sl.fantasy.SleeperUser> = slsources.sleeper_user(username) catch { _ => .None }
+        let found_id: str = match user { .Some(u) => u.user_id.clone(), .None => "" }
+        if found_id == "" { return .Some(fantasy_user_error("Sleeper has no user by that name. Check the spelling.")) }
+        let name_kept: str = match user { .Some(u) => u.username.clone() ?? username.clone(), .None => username.clone() }
+        let now: str = sl.time.iso_ms(ctx.now_ms)
+        sql"INSERT INTO sleeper_accounts (viewer_id, username, user_id, status, last_error, connected_at, synced_at, discovered_at) VALUES ($viewer_id, $name_kept, $found_id, 'ok', NULL, $now, NULL, NULL) ON CONFLICT (viewer_id) DO UPDATE SET viewer_id = excluded.viewer_id, username = excluded.username, user_id = excluded.user_id, status = excluded.status, last_error = excluded.last_error, connected_at = excluded.connected_at, synced_at = excluded.synced_at, discovered_at = excluded.discovered_at".exec()?
+        let synced: Result<i64, FantasyStepError> = try sync_sleeper_account(viewer_id, ctx.now_ms)
+        if synced is .Err(e) { report_error("sleeper", fantasy_error_string(e), [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("connect"))], ctx.now_ms) }
+        start_viewer_sync(viewer_id, ctx.now_ms)
+        return .Some("{\"username\":${std.json.encode(name_kept)},\"status\":\"ok\",\"lastError\":null,\"syncedAt\":${std.json.encode(now)}}")
+    }
+    if name == "disconnectEspn" || name == "disconnectSleeper" {
+        let provider: str = if name == "disconnectEspn" { "espn" } else { "sleeper" }
+        // In one batch, as production's: a failure halfway can't leave the account behind.
+        sql.tx_write { tx =>
+            tx.exec(sql"DELETE FROM fantasy_leagues WHERE viewer_id = $viewer_id AND provider = $provider")?
+            if provider == "espn" { tx.exec(sql"DELETE FROM espn_accounts WHERE viewer_id = $viewer_id")? } else { tx.exec(sql"DELETE FROM sleeper_accounts WHERE viewer_id = $viewer_id")? }
+            ()
+        }?
+        return .Some("null")
+    }
+    if name == "setEspnMoves" {
+        if refused([ZField { name: "enabled", kind: .Bool }], input) is .Some(r) { return .Some(r) }
+        let on: i64 = if input_bool(input, "enabled") ?? false { 1 } else { 0 }
+        sql"UPDATE espn_accounts SET moves_enabled = $on WHERE viewer_id = $viewer_id".exec()?
+        return .Some("null")
+    }
+    if name == "setFantasyLeagueEnabled" || name == "setFantasyLeagueWhoHas" {
+        if refused([ZField { name: "id", kind: .Str { min: .None, max: .Some(300), datetime_offset: false } }, ZField { name: "enabled", kind: .Bool }], input) is .Some(r) { return .Some(r) }
+        let id: str = input_str(input, "id") ?? ""
+        let on: i64 = if input_bool(input, "enabled") ?? false { 1 } else { 0 }
+        if name == "setFantasyLeagueEnabled" { sql"UPDATE fantasy_leagues SET enabled = $on WHERE id = $id AND viewer_id = $viewer_id".exec()? }
+        else { sql"UPDATE fantasy_leagues SET who_has_enabled = $on WHERE id = $id AND viewer_id = $viewer_id".exec()? }
+        return .Some("null")
+    }
+    if name == "reorderFantasyLeagues" {
+        if refused([ZField { name: "ids", kind: .StrArr { item_max: .Some(300), max: .Some(60) } }], input) is .Some(r) { return .Some(r) }
+        let ids: Vec<str> = input_strs(input, "ids")
+        // All or nothing, as production's batch: half a reorder would leave positions colliding.
+        if ids.len() > 0 {
+            sql.tx_write { tx =>
+                for i in 0..ids.len() {
+                    let id: str = ids[i].clone()
+                    let position: i64 = i.to_i64()
+                    tx.exec(sql"UPDATE fantasy_leagues SET position = $position WHERE id = $id AND viewer_id = $viewer_id")?
+                }
+                ()
+            }?
+        }
+        return .Some("null")
+    }
+    if name == "syncFantasyNow" {
+        // `discoverConnectedLeagues`, then each connected provider's sync.
+        let session: Option<slsources.EspnSession> = load_espn_session(viewer_id, state.espn_secret) catch { _ => .None }
+        if session is .Some(sess) {
+            let found: Result<i64, FantasyStepError> = try espn_discover(viewer_id, sess.clone(), ctx.now_ms)
+            if found is .Err(e) { report_error("espn", fantasy_error_string(e), [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("discovery"))], ctx.now_ms) }
+        }
+        let sleeper = sql"SELECT user_id FROM sleeper_accounts WHERE viewer_id = $viewer_id".query_opt<SleeperUserIdRow>()?
+        if sleeper is .Some(s) {
+            let found: Result<i64, FantasyStepError> = try {
+                let st = slsources.sleeper_state() catch { e => fail sleeper_step(e) }
+                sleeper_discover(viewer_id, s.user_id, st, ctx.now_ms)?
+            }
+            if found is .Err(e) { report_error("sleeper", fantasy_error_string(e), [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("discovery"))], ctx.now_ms) }
+        }
+        let espn_n: i64 = if session is .Some(_) { sync_espn_account(viewer_id, state.espn_secret, ctx.now_ms) catch { e => return .Some(kalshi_failed("syncFantasyNow", e.message, ctx)) } } else { 0 }
+        let sleeper_n: i64 = if sleeper is .Some(_) { sync_sleeper_account(viewer_id, ctx.now_ms) catch { e => return .Some(kalshi_failed("syncFantasyNow", e.message, ctx)) } } else { 0 }
+        return .Some("${espn_n + sleeper_n}")
+    }
+    if name == "addFantasyLeague" {
+        if refused([ZField { name: "url", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let url: str = sl.model.js_trim(input_str(input, "url") ?? "")
+        if sl.model.utf16_len(url) > 500 { return .Some(fantasy_user_error("Too big: expected string to have <=500 characters")) }
+        return .Some(add_fantasy_league(viewer_id, url, ctx, mut state)?)
+    }
+    .None
+}
+
+@derive(sql.Row)
+priv struct MovesEnabledRow { moves_enabled: i64 }
+
+@derive(sql.Row)
+priv struct SleeperUserIdRow { user_id: str }
+
+/// `addFantasyLeague`: a Sleeper league by its URL (with Sleeper connected), else an ESPN one
+/// (with ESPN connected), saved, enabled and read now.
+priv fn add_fantasy_league(viewer_id: str, url: str, ctx: Ctx, mut state: ApiState) -> str needs { PushTransport, std.sys.Random, slsources.Feed, std.sys.Stdio, sql.Db } fails { sql.Error } {
+    let now: str = sl.time.iso_ms(ctx.now_ms)
+    let sleeper_id: Option<str> = sl.re.first_group(url, "sleeper\\.(?:com|app)\\/leagues\\/(\\d+)", 1)
+    if sleeper_id is .Some(sid) {
+        let account = sql"SELECT user_id FROM sleeper_accounts WHERE viewer_id = $viewer_id".query_opt<SleeperUserIdRow>()?
+        if account is .None { return fantasy_user_error("Connect Sleeper first.") }
+        let id: str = sleeper_league_row_id(viewer_id, sid)
+        let year: i64 = std.num.parse_i64(sl.time.iso_ms(ctx.now_ms)[0..4]) ?? 0
+        let label: str = "League $sid"
+        sql"INSERT INTO fantasy_leagues (id, viewer_id, sport, provider, league_id, season, name, updated_at) VALUES ($id, $viewer_id, 'football', 'sleeper', $sid, $year, $label, $now) ON CONFLICT (id) DO UPDATE SET enabled = 1".exec()?
+        let synced: Result<i64, FantasyStepError> = try sync_sleeper_account(viewer_id, ctx.now_ms)
+        return match synced { .Ok(_) => "null", .Err(e) => kalshi_failed("addFantasyLeague", e.message, ctx) }
+    }
+    let .Some(parsed) = sl.fantasy.league_from_url(url) else { return fantasy_user_error("Paste the league’s URL from fantasy.espn.com (with leagueId= in it) or sleeper.com/leagues/….") }
+    let session: Option<slsources.EspnSession> = load_espn_session(viewer_id, state.espn_secret) catch { _ => .None }
+    let .Some(sess) = session else { return fantasy_user_error("Connect ESPN first.") }
+    let sport: str = parsed.sport.name()
+    let id: str = espn_league_row_id(viewer_id, sport, parsed.league_id)
+    let season: i64 = sl.fantasy.season_of(parsed.sport, ctx.now_ms)
+    let label: str = "League ${parsed.league_id}"
+    let team: Option<i64> = match parsed.team_id { .Some(n) => .Some(n.v.to_i64()), .None => .None }
+    sql"INSERT INTO fantasy_leagues (id, viewer_id, sport, league_id, season, team_id, name, enabled, updated_at) VALUES ($id, $viewer_id, $sport, ${parsed.league_id}, $season, $team, $label, 1, $now) ON CONFLICT (id) DO UPDATE SET enabled = 1".exec()?
+    let .Some(row) = sql"SELECT ${sql.frag(LEAGUE_SYNC_COLUMNS)} FROM fantasy_leagues WHERE id = $id".query_opt<LeagueSyncRow>()? else { return "null" }
+    let read: Result<(), FantasyStepError> = try sync_espn_league(sess, row, ctx.now_ms)
+    match read {
+        .Ok(_) => "null",
+        .Err(e) => fantasy_user_error(if e.status == 404 { "ESPN has no such league this season." } else { "Couldn’t read that league from ESPN." }),
+    }
+}
+
+@derive(sql.Row)
+priv struct SideRefRow { source_id: str, id: str, league: str, name: str, abbreviation: str, logo_url: Option<str> }
+
+@derive(sql.Row)
+priv struct AbbrevRow { id: str, league: str, name: str, abbreviation: str, logo_url: Option<str> }
+
+priv fn ref_of(id: str, abbreviation: str, logo_url: Option<str>, name: str, league: sl.model.League) -> sl.timeline.TeamRef {
+    sl.timeline.TeamRef { id: id.clone(), abbreviation: abbreviation.clone(), logo_url: logo_url.clone(), name: .Some(name.clone()), colors: sl.brand.team_colors(league, name) }
+}
+
+/// `resolveSides`: each scheduled side as a card shows it: the stored Team (by Source id, else
+/// abbreviation), else a stand-in from the Source.
+priv fn resolve_sides(source: str, league: sl.model.League, sides: Vec<sl.model.SourceTeam>) -> Vec<(str, sl.timeline.TeamRef)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(str, sl.timeline.TeamRef)> = []
+    let unique: Vec<str> = []
+    for s in sides { if !unique.contains(s.source_id) { unique.push(s.source_id.clone()) } }
+    let code: str = league.code()
+    let i: u64 = 0
+    while i < unique.len() {
+        let part: Vec<str> = unique.slice(i, std.num.min(i + 80, unique.len()))
+        for r in sql"SELECT s.source_id AS source_id, t.id AS id, t.league AS league, t.name AS name, t.abbreviation AS abbreviation, t.logo_url AS logo_url FROM source_ids s INNER JOIN teams t ON t.id = s.internal_id WHERE s.entity = 'team' AND s.source = $source AND s.source_id IN ${sql.list(part)} AND t.league = $code".query_as<SideRefRow>()? {
+            let l = sl.model.League.parse(r.league) ?? league
+            let entry = (r.source_id.clone(), ref_of(r.id, r.abbreviation, r.logo_url, r.name, l))
+            match (out.find_index { o => o.0 == r.source_id }) { .Some(at) => { out[at] = entry }, .None => out.push(entry) }
+        }
+        i += 80
+    }
+    let abbrevs: Vec<str> = []
+    for s in sides { if !(out.any { o => o.0 == s.source_id }) && !abbrevs.contains(s.abbreviation) { abbrevs.push(s.abbreviation.clone()) } }
+    if abbrevs.len() > 0 {
+        let rows: Vec<AbbrevRow> = []
+        let k: u64 = 0
+        while k < abbrevs.len() {
+            let part: Vec<str> = abbrevs.slice(k, std.num.min(k + 80, abbrevs.len()))
+            for r in sql"SELECT id, league, name, abbreviation, logo_url FROM teams WHERE league = $code AND abbreviation IN ${sql.list(part)}".query_as<AbbrevRow>()? { rows.push(r.clone()) }
+            k += 80
+        }
+        for s in sides {
+            if (out.any { o => o.0 == s.source_id }) { continue }
+            let .Some(r) = rows.find { r => r.abbreviation == s.abbreviation } else { continue }
+            out.push((s.source_id.clone(), ref_of(r.id, r.abbreviation, r.logo_url, r.name, sl.model.League.parse(r.league) ?? league)))
+        }
+    }
+    for s in sides {
+        if (out.any { o => o.0 == s.source_id }) { continue }
+        out.push((s.source_id.clone(), ref_of("src:${s.source_id}", s.abbreviation, s.logo_url, s.name, league)))
+    }
+    out
+}
+
+priv fn ref_for(refs: Vec<(str, sl.timeline.TeamRef)>, source_id: str) -> Option<sl.timeline.TeamRef> {
+    match (refs.find { r => r.0 == source_id }) { .Some(r) => .Some(r.1.clone()), .None => .None }
+}
+
+priv fn has_id(g: sl.timeline.GameSummary, id: str) -> bool { g.away_team.id == id || g.home_team.id == id }
+priv fn has_abbrev(g: sl.timeline.GameSummary, abbr: str) -> bool { std.text.upper(g.away_team.abbreviation) == abbr || std.text.upper(g.home_team.abbreviation) == abbr }
+
+/// `pickGame`: one Game a Team: one live now, else the earliest.
+priv fn pick_game(candidates: Vec<sl.timeline.GameSummary>) -> Option<sl.timeline.GameSummary> {
+    for g in candidates { if g.status is .Live | .Delayed { return .Some(g.clone()) } }
+    let sorted = candidates.clone()
+    sorted.sort_by { a, b => let c: i64 = sl.time.compare_starts(a.starts_at, b.starts_at); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    if sorted.len() > 0 { .Some(sorted[0].clone()) } else { .None }
+}
+
+/// `getMatchupGames`: each Lineup Team's Game in the Matchup's window (football's NFL week, else
+/// today's or the next). Stored Games from the database; days not stored yet from the Source.
+pub fn matchup_games(input: str, now_ms: i64) -> str needs { slsources.Feed, sql.Db } fails { sql.Error } {
+    if refused([ZField { name: "league", kind: .Enum { options: ["mlb", "nba", "nfl", "cfb", "cbb", "nhl"] } }, ZField { name: "teamIds", kind: .StrArr { item_max: .Some(200), max: .Some(80) } }, ZField { name: "abbrevs", kind: .StrArr { item_max: .Some(8), max: .Some(80) }, optional: true }], input) is .Some(r) { return r }
+    let league = sl.model.League.parse(input_str(input, "league") ?? "") ?? .Nfl
+    let ids: Vec<str> = []
+    for x in input_strs(input, "teamIds") { if !ids.contains(x) { ids.push(x.clone()) } }
+    let abbrevs: Vec<str> = []
+    for x in input_strs(input, "abbrevs") { let u: str = std.text.upper(x); if !abbrevs.contains(u) { abbrevs.push(u) } }
+    if ids.len() == 0 && abbrevs.len() == 0 { return "[]" }
+    let today: str = sl.sportsday.sports_day_of(now_ms)
+    let window = sl.fantasy.matchup_window(league, today)
+    let football: bool = league is .Nfl
+    let through: str = if football { sl.sportsday.shift(window.to, 1) } else { window.to.clone() }
+    let code: str = league.code()
+    let loaded: Vec<GameJoin> = []
+    let i: u64 = 0
+    while i < ids.len() {
+        let part: Vec<str> = ids.slice(i, std.num.min(i + 40, ids.len()))
+        for r in sql"${sql.frag(GAME_JOIN)} WHERE g.league = $code AND g.sports_day >= ${window.from} AND g.sports_day <= $through AND (g.away_team_id IN ${sql.list(part)} OR g.home_team_id IN ${sql.list(part)})".query_as<GameJoin>()? { loaded.push(r.clone()) }
+        i += 40
+    }
+    let k: u64 = 0
+    while k < abbrevs.len() {
+        let part: Vec<str> = abbrevs.slice(k, std.num.min(k + 40, abbrevs.len()))
+        for r in sql"${sql.frag(GAME_JOIN)} WHERE g.league = $code AND g.sports_day >= ${window.from} AND g.sports_day <= $through AND (a.abbreviation IN ${sql.list(part)} OR h.abbreviation IN ${sql.list(part)})".query_as<GameJoin>()? { loaded.push(r.clone()) }
+        k += 40
+    }
+    let stored: Vec<sl.timeline.GameSummary> = []
+    let seen: Vec<str> = []
+    for r in loaded {
+        if seen.contains(r.id) { continue }
+        seen.push(r.id.clone())
+        let summary = to_game_summary(r)
+        let counts: bool = sl.fantasy.counts_in_matchup_window(summary.sports_day, summary.starts_at, window) catch { _ => false }
+        if counts { stored.push(summary) }
+    }
+    let missing_ids: Vec<str> = []
+    for id in ids { if !(stored.any { g => has_id(g, id) }) { missing_ids.push(id.clone()) } }
+    let missing_abbrevs: Vec<str> = []
+    for a in abbrevs { if !(stored.any { g => has_abbrev(g, a) }) { missing_abbrevs.push(a.clone()) } }
+    let ahead: Vec<sl.timeline.GameSummary> = []
+    if missing_ids.len() > 0 || missing_abbrevs.len() > 0 {
+        // Days not stored yet: read them from the Source.
+        let days: Vec<str> = []
+        if football {
+            let last: str = sl.sportsday.shift(window.to, 1)
+            let d: str = window.from.clone()
+            while d <= last { days.push(d.clone()); d = sl.sportsday.shift(d, 1) }
+        } else {
+            let d: str = sl.sportsday.shift(today, 1)
+            while d <= window.to { days.push(d.clone()); d = sl.sportsday.shift(d, 1) }
+        }
+        let raw: Vec<sl.model.ScheduledGame> = []
+        for d in days { for g in (slsources.schedule(league, d) catch { _ => [] }) { raw.push(g.clone()) } }
+        let seen_source: Vec<str> = []
+        let scheduled: Vec<sl.model.ScheduledGame> = []
+        for g in raw {
+            if seen_source.contains(g.source_game_id) { continue }
+            seen_source.push(g.source_game_id.clone())
+            let counts: bool = if football { sl.fantasy.counts_in_matchup_window(g.sports_day, g.starts_at, window) catch { _ => false } } else { true }
+            if counts { scheduled.push(g.clone()) }
+        }
+        let sides: Vec<sl.model.SourceTeam> = []
+        for g in scheduled { sides.push(g.away.clone()); sides.push(g.home.clone()) }
+        let refs = resolve_sides(slsources.source_name(league), league, sides)?
+        for g in scheduled {
+            let .Some(a) = ref_for(refs, g.away.source_id) else { continue }
+            let .Some(h) = ref_for(refs, g.home.source_id) else { continue }
+            let wanted: bool = missing_ids.any { id => id == a.id || id == h.id } || missing_abbrevs.any { abbr => abbr == std.text.upper(a.abbreviation) || abbr == std.text.upper(h.abbreviation) }
+            if !wanted { continue }
+            ahead.push(sl.timeline.GameSummary { id: "src:${g.source_game_id}", league: g.league, sports_day: g.sports_day.clone(), status: g.status, starts_at: g.starts_at.clone(), away_team: a, home_team: h, score: g.score.clone(), situation: .None })
+        }
+    }
+    let all: Vec<sl.timeline.GameSummary> = stored.clone()
+    for g in ahead { all.push(g.clone()) }
+    // Football: one Game a Team for the week. Elsewhere one a Team each day.
+    let groups: Vec<Vec<sl.timeline.GameSummary>> = []
+    if football { groups.push(all.clone()) } else {
+        let order: Vec<str> = []
+        for g in all { if !order.contains(g.sports_day) { order.push(g.sports_day.clone()) } }
+        for d in order { let grp: Vec<sl.timeline.GameSummary> = []; for g in all { if g.sports_day == d { grp.push(g.clone()) } }; groups.push(grp) }
+    }
+    let picked: Vec<sl.timeline.GameSummary> = []
+    for group in groups {
+        for id in ids {
+            let cands: Vec<sl.timeline.GameSummary> = []
+            for g in group { if has_id(g, id) { cands.push(g.clone()) } }
+            if pick_game(cands) is .Some(g) { if !(picked.any { p => p.id == g.id }) { picked.push(g) } }
+        }
+        for abbr in abbrevs {
+            let cands: Vec<sl.timeline.GameSummary> = []
+            for g in group { if has_abbrev(g, abbr) { cands.push(g.clone()) } }
+            if pick_game(cands) is .Some(g) { if !(picked.any { p => p.id == g.id }) { picked.push(g) } }
+        }
+    }
+    std.json.encode(picked)
+}

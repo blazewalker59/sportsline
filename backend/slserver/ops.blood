@@ -1,0 +1,62 @@
+/// Reporting errors (docs/adr/0005): grouped by kind in `error_events`
+/// (counts, first and last seen, the latest details). A port of
+/// `src/lib/ops/errors.ts`; pushing the admins comes with Web Push (phase 5).
+/// Reporting never fails: a broken reporter must not break the work.
+namespace slserver
+
+priv fn origin_of(url: str) -> str {
+    // `new URL(url).origin`: scheme and host (with port), lower-cased.
+    let at: u64 = url.find("://") catch { NotFound => return url.clone() }
+    let rest: str = url[at + 3..].clone()
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '?' && rest.byte(end) != '#' { end += 1 }
+    std.text.lower("${url[0..at]}://${rest[0..end]}")
+}
+
+/// What kind of error this is: scope and message with the varying parts out.
+pub fn fingerprint_of(scope: str, message: str) -> str {
+    let a: str = sl.re.replace_with(message, "https?:\\/\\/[^\\s\"'<>()]+", true) { g, hay => "${origin_of(sl.re.group(g, hay, 0))}/…" }
+    let b: str = sl.re.replace(a, "\"[^\"]*\"|'[^']*'", "\"…\"", true)
+    let c: str = sl.re.replace_with(b, "[A-Za-z0-9]*\\d[A-Za-z0-9]*", true) { g, hay => { let t: str = sl.re.group(g, hay, 0); if t.len() >= 8 { "#" } else { t } } }
+    let d: str = sl.re.replace(c, "\\d+", "#", true)
+    let e: str = sl.model.js_trim(sl.re.replace(d, "\\s+", " ", true))
+    "$scope:${js_slice_units(e, 160)}"
+}
+
+/// `s.slice(0, n)` by UTF-16 units (never splitting a character).
+pub fn js_slice_units(s: str, n: u64) -> str { sl.fantasy.js_slice16(s, n) }
+
+@derive(sql.Row)
+priv struct ErrorRow { count: i64, notified_at: Option<str> }
+
+/// Records one error of `scope`; `context` is a JSON object's members. A
+/// new or returning kind is marked notified (the admins' push: phase 5).
+pub fn report_error(scope: str, message0: str, context: Vec<(str, str)>, now_ms: i64) needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } {
+    report_error_with(scope, message0, context, now_ms, true, 1)
+}
+
+@derive(sql.Row)
+priv struct ReportedRow { count: i64, notified_at: Option<str> }
+
+pub fn report_error_with(scope: str, message0: str, context: Vec<(str, str)>, now_ms: i64, notify: bool, notify_after: i64) needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } {
+    let message: str = js_slice_units(message0, 500)
+    std.sys.Stdio.eprintln("[$scope] $message")
+    let fp: str = fingerprint_of(scope, message)
+    let now: str = sl.time.iso_ms(now_ms)
+    let parts: Vec<str> = []
+    for (k, v) in context { parts.push("${std.json.encode(k)}:$v") }
+    let ctx: str = "{${std.text.join(parts, ",")}}"
+    let rows = sql"INSERT INTO error_events (fingerprint, scope, message, count, first_at, last_at, context) VALUES ($fp, $scope, $message, 1, $now, $now, $ctx) ON CONFLICT (fingerprint) DO UPDATE SET count = count + 1, last_at = excluded.last_at, message = excluded.message, context = excluded.context RETURNING count, notified_at".returning_all<ReportedRow>() catch {
+        _ => { std.sys.Stdio.eprintln("[ops] reporting failed"); return },
+    }
+    if rows.len() == 0 { return }
+    let row = rows[0]
+    let recent: bool = match row.notified_at { .Some(t) => now_ms - (sl.time.parse_opt(t) ?? 0) < 21_600_000, .None => false }
+    let quiet: bool = !notify || row.count < notify_after || recent
+    if !quiet {
+        let _ = sql"UPDATE error_events SET notified_at = $now WHERE fingerprint = $fp".exec() catch { _ => { std.sys.Stdio.eprintln("[ops] reporting failed"); return } }
+        let title: str = "ERROR · $scope"
+        let body: str = if row.count > 1 { "×${row.count} · $message" } else { message.clone() }
+        notify_admins(title, body, now_ms) catch { _ => { std.sys.Stdio.eprintln("[ops] reporting failed"); return } }
+    }
+}

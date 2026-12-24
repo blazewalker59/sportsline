@@ -1,0 +1,489 @@
+/// A Fantasy league's pages and extras (`fantasy/read.ts`,
+/// `fantasy/extrasRead.ts`, and the reads `fantasy/sync.ts` and
+/// `fantasy/sleeper/sync.ts` make while the Viewer looks).
+namespace slserver
+
+@derive(sql.Row)
+pub struct LeagueFullRow {
+    pub id: str,
+    pub viewer_id: str,
+    pub sport: str,
+    pub provider: str,
+    pub league_id: str,
+    pub season: i64,
+    pub team_id: Option<i64>,
+    pub name: str,
+    pub team_name: Option<str>,
+    pub enabled: bool,
+    pub who_has_enabled: bool,
+    pub matchup: Option<str>,
+    pub standings: Option<str>,
+    pub leaders: Option<str>,
+    pub rosters: Option<str>,
+    pub last_error: Option<str>,
+    pub updated_at: str,
+}
+
+priv const LEAGUE_FULL: str = "id, viewer_id, sport, provider, league_id, season, team_id, name, team_name, enabled, who_has_enabled, matchup, standings, leaders, rosters, last_error, updated_at"
+
+pub fn LeagueFullRow.sync_row(r: LeagueFullRow) -> LeagueSyncRow {
+    LeagueSyncRow { id: r.id.clone(), viewer_id: r.viewer_id.clone(), sport: r.sport.clone(), provider: r.provider.clone(), league_id: r.league_id.clone(), season: r.season, name: r.name.clone(), team_name: r.team_name.clone(), rosters: r.rosters.clone(), team_id: r.team_id }
+}
+
+pub fn LeagueFullRow.sport_of(r: LeagueFullRow) -> sl.fantasy.FantasySport { sl.fantasy.FantasySport.parse(r.sport) ?? .Football }
+
+/// The Viewer's league (`viewerLeagueRow`; an over-long id is none).
+pub fn viewer_league_row(viewer_id: str, league_id: str) -> Option<LeagueFullRow> needs { sql.Db } fails { sql.Error } {
+    if sl.model.utf16_len(league_id) > 300 { return .None }
+    sql"SELECT ${sql.frag(LEAGUE_FULL)} FROM fantasy_leagues WHERE id = $league_id AND viewer_id = $viewer_id".query_opt<LeagueFullRow>()?
+}
+
+/// A JSON column as Drizzle hands it back: parsed and written again.
+priv fn json_or_null(x: Option<str>) -> str { match x { .Some(t) if t != "" => sl.model.js_json_text(t), _ => "null" } }
+
+/// `currentLeaders`: leaders kept before Categories ranked Players count as none.
+priv fn current_leaders_json(text: Option<str>) -> str {
+    let .Some(t) = text else { return "null" }
+    let doc = std.json.Doc.parse(t) catch { _ => return "null" }
+    let root = doc.root()
+    if root.is_null() { return "null" }
+    for key in ["categories", "matchupCategories"] {
+        let .Some(cs) = root.get(key) else { continue }
+        if !cs.is_array() { continue }
+        let it = cs.elems()
+        while it.next(cs) is .Some(c) {
+            let ok: bool = match c.get("players") { .Some(p) => p.is_array(), .None => false }
+            if !ok { return "null" }
+        }
+    }
+    sl.model.js_json(root)
+}
+
+priv fn league_view_json(r: LeagueFullRow) -> str {
+    std.json.encode(FantasyLeagueView {
+        id: r.id.clone(), sport: r.sport.clone(), provider: r.provider.clone(), name: r.name.clone(), team_name: r.team_name.clone(),
+        enabled: r.enabled, who_has_enabled: r.who_has_enabled, last_error: r.last_error.clone(), updated_at: r.updated_at.clone(),
+        matchup: json_or_null(r.matchup),
+    })
+}
+
+/// A league's page: the league, its Standings and Scoring leaders.
+pub fn read_fantasy_league(viewer_id: str, league_id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = viewer_league_row(viewer_id, league_id)? else { return .None }
+    .Some("{\"league\":${league_view_json(r)},\"standings\":${json_or_null(r.standings)},\"leaders\":${current_leaders_json(r.leaders)}}")
+}
+
+@derive(sql.Row)
+priv struct RacePointRow { at: str, mine: f64, opponent: f64 }
+
+priv fn matchup_period_of(m: Option<str>) -> Option<i64> {
+    let .Some(t) = m else { return .None }
+    let doc = std.json.Doc.parse(t) catch { _ => return .None }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    match root.get("matchupPeriod") { .Some(n) => n.as_i64(), .None => .None }
+}
+
+/// The race this matchup period: each point the score moved.
+pub fn read_matchup_race(viewer_id: str, league_id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = viewer_league_row(viewer_id, league_id)? else { return .None }
+    let .Some(period) = matchup_period_of(r.matchup) else { return .Some("[]") }
+    let parts: Vec<str> = []
+    for p in sql"SELECT at, mine, opponent FROM fantasy_score_points WHERE league_row_id = ${r.id} AND matchup_period = $period ORDER BY at ASC".query_as<RacePointRow>()? {
+        parts.push("{\"at\":${std.json.encode(p.at)},\"mine\":${sl.model.js_string(p.mine)},\"opponent\":${sl.model.js_string(p.opponent)}}")
+    }
+    .Some("[${std.text.join(parts, ",")}]")
+}
+
+pub fn provider_name(provider: str) -> str { if provider == "sleeper" { "Sleeper" } else { "ESPN" } }
+
+// ---- Another Matchup this week, read now (`readLeagueMatchup`) ----
+
+/// Whether `team_id` is the left team of one of the league's other Matchups.
+pub fn is_other_matchup(matchup: Option<str>, team_id: i64) -> bool {
+    let .Some(t) = matchup else { return false }
+    let doc = std.json.Doc.parse(t) catch { _ => return false }
+    let root = doc.root()
+    let .Some(others) = root.get("others") else { return false }
+    if !others.is_array() { return false }
+    let it = others.elems()
+    while it.next(others) is .Some(o) {
+        let left: Option<i64> = match o.get("left") { .Some(l) => match l.get("teamId") { .Some(n) => n.as_i64(), .None => .None }, .None => .None }
+        if left == .Some(team_id) { return true }
+    }
+    false
+}
+
+/// A Sleeper league's other Matchup, `team_id` on the left, read in full.
+pub fn read_sleeper_other_matchup(r: LeagueFullRow, team_id: i64, now_ms: i64) -> Option<sl.fantasy.MatchupView> needs { slsources.Feed, sql.Db } fails { FantasyStepError } {
+    if r.provider != "sleeper" { return .None }
+    if !is_other_matchup(r.matchup, team_id) { return .None }
+    let state = slsources.sleeper_state() catch { e => fail sleeper_step(e) }
+    let found: Map<str, sl.fantasy.SleeperPlayerInfo> = Map.new()
+    let w = sleeper_week_for(r.league_id, state, mut found)?
+    let .Some(i) = w.rosters.find_index { x => x.roster_id == team_id } else { return .None }
+    let view = sl.fantasy.read_sleeper_matchup(w.league, w.rosters, w.users, w.matchups, w.week, w.rosters[i].clone(), w.data)
+    attach_matchup(r.sport_of(), r.provider, r.id, mut view, now_ms) catch { e => fail FantasyStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}", network: false } }
+    .Some(view)
+}
+
+// ---- A league's Activity, read now (`readActivity`) ----
+
+/// A Sleeper league's moves this week and last, its players matched to ours.
+pub fn read_sleeper_league_activity(r: LeagueFullRow) -> Option<sl.fantasy.LeagueActivity> needs { slsources.Feed, sql.Db } fails { FantasyStepError } {
+    if r.provider != "sleeper" { return .None }
+    let state = slsources.sleeper_state() catch { e => fail sleeper_step(e) }
+    let weeks: Vec<i64> = []
+    for w in [state.week, state.week - 1] { let x: i64 = if w < 1 { 1 } else { w }; if !weeks.contains(x) { weeks.push(x) } }
+    let txs: Vec<sl.fantasy.SleeperTransaction> = []
+    for w in weeks { for t in slsources.sleeper_transactions(r.league_id, w) ?? [] { txs.push(t.clone()) } }
+    let rosters = slsources.sleeper_rosters(r.league_id) catch { e => fail sleeper_step(e) }
+    let users = slsources.sleeper_league_users(r.league_id) catch { e => fail sleeper_step(e) }
+    let projections: Vec<sl.fantasy.SleeperWeekEntry> = slsources.sleeper_week_projections(state.season, state.week) ?? []
+    let info: Map<str, sl.fantasy.SleeperPlayerInfo> = Map.new()
+    for e in projections { if e.player is .Some(p) { info.insert(e.player_id.clone(), sleeper_with_team(p, e.team)) } }
+    let unknown: Vec<str> = []
+    for t in txs {
+        for side in [t.adds.clone(), t.drops.clone()] {
+            let keys: Vec<str> = match side { .Some(n) => match n.value { .Some(s) => s.keys.clone(), .None => [] }, .None => [] }
+            for id in keys { if !sl.re.matches(id, "^[A-Z]{2,3}$$") && !info.contains(id) && !unknown.contains(id) { unknown.push(id.clone()) } }
+        }
+    }
+    for i in 0..std.num.min(unknown.len(), 25) {
+        let p: Option<sl.fantasy.SleeperPlayerInfo> = slsources.sleeper_player(unknown[i]) ?? .None
+        if p is .Some(x) { info.insert(unknown[i].clone(), x.clone()) }
+    }
+    let activity = sl.fantasy.read_sleeper_activity(txs, rosters, users, info) catch { _ => fail FantasyStepError { status: -1, message: "Invalid time value", network: false } }
+    attach_activity(r.sport_of(), r.id, mut activity) catch { e => fail FantasyStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}", network: false } }
+    .Some(activity)
+}
+
+/// Every Activity item's player matched to ours.
+pub fn attach_activity(sport: sl.fantasy.FantasySport, row_id: str, mut activity: sl.fantasy.LeagueActivity) needs { sql.Db } fails { sql.Error } {
+    let everyone: Vec<Attachable> = []
+    for e in activity.entries { for i in e.items { everyone.push(Attachable { espn_id: i.player.espn_id, source_player_id: i.player.source_player_id.clone(), name: i.player.name.clone(), pro_team_id: i.player.pro_team_id }) } }
+    let a = attach_ours(sport, row_id, everyone)?
+    for j in 0..activity.entries.len() {
+        for k in 0..activity.entries[j].items.len() {
+            let p = activity.entries[j].items[k].player.clone()
+            let (player_id, headshot, team_id, logo, abbrev) = attached_fields_of(sport, a, p.espn_id, p.source_player_id.clone(), p.pro_team_id)
+            p.player_id = player_id
+            if headshot is .Some(h) { p.headshot = h }
+            p.team_id = team_id
+            p.team_logo = logo
+            p.team_abbrev = abbrev
+            activity.entries[j].items[k].player = p
+        }
+    }
+}
+
+// ---- Available players, read now (`readAvailable`) ----
+
+/// Who no roster has in a Sleeper league, the most projected first, matched
+/// to ours (their next Games when ESPN's pro schedule reads).
+pub fn read_sleeper_available_players(r: LeagueFullRow) -> Option<sl.fantasy.AvailablePlayers> needs { slsources.Feed, sql.Db } fails { FantasyStepError } {
+    if r.provider != "sleeper" { return .None }
+    let state = slsources.sleeper_state() catch { e => fail sleeper_step(e) }
+    let league = slsources.sleeper_league(r.league_id) catch { e => fail sleeper_step(e) }
+    let rosters = slsources.sleeper_rosters(r.league_id) catch { e => fail sleeper_step(e) }
+    let week: i64 = if state.week < 1 { 1 } else { state.week }
+    let projections = slsources.sleeper_week_projections(state.season, week) catch { e => fail sleeper_step(e) }
+    let season: Vec<sl.fantasy.SleeperWeekEntry> = slsources.sleeper_season_stats(state.season) ?? []
+    let available = sl.fantasy.read_sleeper_available(league, rosters, projections, .Some(season))
+    let everyone: Vec<Attachable> = []
+    for p in available.players { everyone.push(Attachable { espn_id: p.espn_id, source_player_id: p.source_player_id.clone(), name: p.name.clone(), pro_team_id: p.pro_team_id }) }
+    let sport = r.sport_of()
+    let a = attach_ours(sport, r.id, everyone) catch { e => fail FantasyStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}", network: false } }
+    for i in 0..available.players.len() {
+        let p = available.players[i].clone()
+        let (player_id, headshot, team_id, logo, abbrev) = attached_fields_of(sport, a, p.espn_id, p.source_player_id.clone(), p.pro_team_id)
+        p.player_id = player_id
+        if headshot is .Some(h) { p.headshot = h }
+        p.team_id = team_id
+        p.team_logo = logo
+        p.team_abbrev = abbrev
+        available.players[i] = p
+    }
+    // Each one's next Game: ESPN's pro schedule (phase 4: the ESPN
+    // sandbox); unread, the list reads without it, as production's does.
+    .Some(available)
+}
+
+// ---- What-if (`fantasy/whatIfRead.ts`) ----
+
+@derive(sql.Row)
+priv struct WhatIfKept { week: i64, matchups: str, final: bool }
+
+priv fn has_categories(matchup: Option<str>) -> bool {
+    let .Some(t) = matchup else { return false }
+    let doc = std.json.Doc.parse(t) catch { _ => return false }
+    match doc.root().get("categories") { .Some(c) => !c.is_null(), .None => false }
+}
+
+/// How a provider reads one finished week (`espnWeeks`, `sleeperWeeks`).
+priv enum WeekReader {
+    Sleeper { league: sl.fantasy.SleeperLeague, rosters: Vec<sl.fantasy.SleeperRoster>, users: Vec<sl.fantasy.SleeperUser> },
+    Espn { session: Option<slsources.EspnSession> },
+}
+
+/// `info` and `lookups`: who Sleeper's players are, shared by the weeks.
+priv fn read_what_if_week(r: LeagueFullRow, reader: WeekReader, mut info: Map<str, sl.fantasy.SleeperPlayerInfo>, mut lookups: u64, w: i64) -> Option<sl.fantasy.WhatIfWeek> needs { slsources.Feed } fails { FantasyStepError } {
+    match reader {
+        WeekReader.Espn { session } => {
+            let raw = slsources.league_views(session.clone(), r.sport_of(), r.season, r.league_id, .Some(w)) catch { e => fail espn_fail(e) }
+            let .Some(wire) = decode_opt<sl.fantasy.WireLeague>(raw.json) else { return .None }
+            sl.fantasy.read_what_if_week(r.sport_of(), wire, w)
+        },
+        WeekReader.Sleeper { league, rosters, users } => {
+            let matchups = slsources.sleeper_matchups(r.league_id, w) catch { e => fail sleeper_step(e) }
+            // Positions decide who could have started where.
+            let unknown: Vec<str> = []
+            for m in matchups { let ps: Vec<str> = match m.players { .Some(n) => n.value.clone() ?? [], .None => [] }; for id in ps { if !sl.re.matches(id, "^[A-Z]{2,3}$$") && !info.contains(id) && !unknown.contains(id) { unknown.push(id.clone()) } } }
+            for id in unknown {
+                if lookups >= 25 { break }
+                lookups += 1
+                let p: Option<sl.fantasy.SleeperPlayerInfo> = slsources.sleeper_player(id) ?? .None
+                if p is .Some(x) { info.insert(id.clone(), x.clone()) }
+            }
+            sl.fantasy.read_sleeper_what_if_week(league, rosters, users, matchups, info, w)
+        },
+    }
+}
+
+priv fn espn_fail(e: slsources.EspnError) -> FantasyStepError { FantasyStepError { status: e.status.to_i64(), message: e.message.clone(), network: e.status == 0 } }
+
+/// Each team's record had it started its best Lineup every finished week
+/// (football points leagues); finished weeks kept, the last two read again.
+pub fn read_what_if(r: LeagueFullRow, now_ms: i64, secret: str) -> Option<str> needs { slsources.Feed, sql.Db, std.sys.Random } fails { FantasyStepError } {
+    if r.sport != "football" || has_categories(r.matchup) { return .None }
+    let sleeper_info: Map<str, sl.fantasy.SleeperPlayerInfo> = Map.new()
+    let lookups: u64 = 0
+    let (reader, current): (WeekReader, i64) = if r.provider == "sleeper" {
+        let state = slsources.sleeper_state() catch { e => fail sleeper_step(e) }
+        let league = slsources.sleeper_league(r.league_id) catch { e => fail sleeper_step(e) }
+        let rosters = slsources.sleeper_rosters(r.league_id) catch { e => fail sleeper_step(e) }
+        let users = slsources.sleeper_league_users(r.league_id) catch { e => fail sleeper_step(e) }
+        let projections: Vec<sl.fantasy.SleeperWeekEntry> = slsources.sleeper_week_projections(state.season, state.week) ?? []
+        let info: Map<str, sl.fantasy.SleeperPlayerInfo> = Map.new()
+        for e in projections { if e.player is .Some(p) { info.insert(e.player_id.clone(), p.clone()) } }
+        sleeper_info = info
+        (WeekReader.Sleeper { league, rosters, users }, state.week)
+    } else {
+        let .Some(current) = matchup_period_of(r.matchup) else { return .Some("null") }
+        if current == 0 { return .Some("null") }
+        let session = load_espn_session(r.viewer_id, secret) catch { e => fail FantasyStepError { status: e.status, message: e.message.clone(), network: false } }
+        (WeekReader.Espn { session }, current)
+    }
+    let by_week: Map<i64, (Vec<sl.fantasy.WhatIfMatchup>, bool)> = Map.new()
+    for k in sql"SELECT week, matchups, final FROM fantasy_what_if WHERE league_row_id = ${r.id} AND season = ${r.season}".query_as<WhatIfKept>() catch { e => fail db_step(e) } {
+        by_week.insert(k.week, (decode_opt<Vec<sl.fantasy.WhatIfMatchup>>(k.matchups) ?? [], k.final))
+    }
+    let finished: Vec<i64> = []
+    for w in 1..(if current - 1 > 0 { current } else { 1 }) { finished.push(w) }
+    let now: str = sl.time.iso_ms(now_ms)
+    // Three weeks at a time: all of a batch read before any is kept.
+    let due: Vec<i64> = []
+    for w in finished { if !(match by_week.lookup(w) { .Some((_, f)) => f, .None => false }) { due.push(w) } }
+    let i: u64 = 0
+    while i < due.len() {
+        let batch: Vec<i64> = due.slice(i, std.num.min(i + 3, due.len()))
+        let got: Vec<Option<sl.fantasy.WhatIfWeek>> = []
+        for w in batch { got.push(read_what_if_week(r, reader, mut sleeper_info, mut lookups, w)?) }
+        for j in 0..batch.len() {
+            let w: i64 = batch[j]
+            let analyzed: Vec<sl.fantasy.WhatIfMatchup> = []
+            if got[j] is .Some(g) { for m in g.matchups { analyzed.push(sl.fantasy.analyze_matchup(m, g.slots)) } }
+            let final: bool = w <= current - 2
+            let text: str = std.json.encode(analyzed)
+            sql"INSERT INTO fantasy_what_if (league_row_id, season, week, matchups, final, updated_at) VALUES (${r.id}, ${r.season}, $w, $text, $final, $now) ON CONFLICT (league_row_id, season, week) DO UPDATE SET matchups = excluded.matchups, final = excluded.final, updated_at = excluded.updated_at".exec() catch { e => fail db_step(e) }
+            by_week.insert(w, (analyzed, final))
+        }
+        i += 3
+    }
+    let all: Vec<sl.fantasy.WhatIfMatchup> = []
+    let weeks: i64 = 0
+    for w in finished {
+        let ms: Vec<sl.fantasy.WhatIfMatchup> = match by_week.lookup(w) { .Some((m, _)) => m, .None => [] }
+        if ms.len() > 0 { weeks += 1 }
+        for m in ms { all.push(m.clone()) }
+    }
+    .Some("{\"rows\":${std.json.encode(sl.fantasy.summarize_what_if(all))},\"weeks\":$weeks}")
+}
+
+priv fn db_step(e: sql.Error) -> FantasyStepError { FantasyStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}", network: false } }
+
+// ---- History (`fantasy/historyRead.ts`) ----
+
+priv const HISTORY_FRESH_MS: i64 = 3_600_000
+priv const HISTORY_SEASONS: u64 = 25
+priv const HISTORY_AT_ONCE: u64 = 4
+
+@derive(sql.Row)
+priv struct HistoryKept { data: str, complete: bool, updated_at: str }
+
+@derive(Eq, Show)
+priv struct Due { season: Option<i64>, ref: str }
+
+priv fn due_key(d: Due) -> str { match d.season { .Some(s) => "season:$s", .None => "ref:${d.ref}" } }
+
+/// One season of a Sleeper league: its league, rosters, managers, bracket
+/// and every scored week (public reads).
+priv fn read_sleeper_history_season(ref: str) -> Option<sl.fantasy.HistorySeason> needs { slsources.Feed } fails { FantasyStepError } {
+    let league = slsources.sleeper_league(ref) catch { e => fail sleeper_step(e) }
+    let rosters = slsources.sleeper_rosters(ref) catch { e => fail sleeper_step(e) }
+    let users = slsources.sleeper_league_users(ref) catch { e => fail sleeper_step(e) }
+    let winners: Vec<sl.fantasy.SleeperBracketGame> = slsources.sleeper_winners_bracket(ref) ?? []
+    let last: i64 = match league.settings { .Some(n) => match n.value { .Some(s) => s.last_scored_leg ?? 0, .None => 0 }, .None => 0 }
+    let weeks: Vec<sl.fantasy.SleeperWeekMatchups> = []
+    for w in 1..(last + 1) {
+        let ms = slsources.sleeper_matchups(ref, w) catch { e => fail sleeper_step(e) }
+        weeks.push(sl.fantasy.SleeperWeekMatchups { week: w, matchups: ms })
+    }
+    sl.fantasy.read_sleeper_season(league, rosters, users, weeks, winners)
+}
+
+priv fn keep_history(row_id: str, data: sl.fantasy.HistorySeason, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let now: str = sl.time.iso_ms(now_ms)
+    let text: str = std.json.encode(data)
+    sql"INSERT INTO fantasy_history (league_row_id, season, data, complete, updated_at) VALUES ($row_id, ${data.season}, $text, ${data.complete}, $now) ON CONFLICT (league_row_id, season) DO UPDATE SET data = excluded.data, complete = excluded.complete, updated_at = excluded.updated_at".exec()?
+    ()
+}
+
+@derive(sql.Row)
+priv struct UserIdRow { user_id: str }
+
+/// One season for History, as its provider reads it: ESPN by season (an
+/// earlier one marked past), Sleeper by its league.
+priv fn read_history_season(r: LeagueFullRow, session: Option<slsources.EspnSession>, due: Due) -> Option<sl.fantasy.HistorySeason> needs { slsources.Feed } fails { FantasyStepError } {
+    if r.provider == "sleeper" { return read_sleeper_history_season(due.ref)? }
+    let season: i64 = due.season ?? r.season
+    let raw = slsources.season_league(session, r.sport_of(), season, r.league_id) catch { e => fail espn_fail(e) }
+    let .Some(wire) = decode_opt<sl.fantasy.WireLeague>(raw.json) else { return .None }
+    sl.fantasy.read_espn_season(wire, season, r.league_id, season < r.season)
+}
+
+/// Every season of a league back from this one: champions, managers,
+/// rivals and records (seasons kept once complete, or for an hour).
+pub fn read_history(r: LeagueFullRow, now_ms: i64, secret: str) -> Option<str> needs { slsources.Feed, sql.Db, std.sys.Random } fails { FantasyStepError } {
+    let mine: Vec<str> = []
+    let session: Option<slsources.EspnSession> = if r.provider == "sleeper" {
+        let account = sql"SELECT user_id FROM sleeper_accounts WHERE viewer_id = ${r.viewer_id}".query_opt<UserIdRow>() catch { e => fail db_step(e) }
+        if account is .Some(u) { mine.push(u.user_id.clone()) }
+        .None
+    } else {
+        let s = load_espn_session(r.viewer_id, secret) catch { e => fail FantasyStepError { status: e.status, message: e.message.clone(), network: false } }
+        if s is .Some(x) { mine.push(slsources.braced_swid(x.swid)) }
+        s
+    }
+    // By the primary key: season.
+    let kept: Vec<(sl.fantasy.HistorySeason, bool, str)> = []
+    for k in sql"SELECT data, complete, updated_at FROM fantasy_history WHERE league_row_id = ${r.id} ORDER BY season".query_as<HistoryKept>() catch { e => fail db_step(e) } {
+        if decode_opt<sl.fantasy.HistorySeason>(k.data) is .Some(d) { kept.push((d, k.complete, k.updated_at.clone())) }
+    }
+    let seasons: Vec<sl.fantasy.HistorySeason> = []
+    let missing: Vec<i64> = []
+    let seen: Vec<str> = []
+    let first = Due { season: .Some(r.season), ref: r.league_id.clone() }
+    let kept_current: Option<sl.fantasy.HistorySeason> = usable_kept(kept, first, now_ms)
+    let current: sl.fantasy.HistorySeason = match kept_current {
+        .Some(c) => c,
+        .None => {
+            let .Some(c) = read_history_season(r, session.clone(), first)? else { return .Some(std.json.encode(sl.fantasy.summarize_history([], mine, []))) }
+            keep_history(r.id, c, now_ms) catch { e => fail db_step(e) }
+            c
+        },
+    }
+    seasons.push(current.clone())
+    seen.push("season:${current.season}")
+    seen.push("ref:${current.ref}")
+    let queue: Vec<Due> = []
+    for d in current.earlier { let x = Due { season: d.season, ref: d.ref.clone() }; if !seen.contains(due_key(x)) { queue.push(x) } }
+    while queue.len() > 0 && seasons.len() < HISTORY_SEASONS {
+        let n: u64 = std.num.min(HISTORY_AT_ONCE, HISTORY_SEASONS - seasons.len())
+        let batch: Vec<Due> = queue.slice(0, std.num.min(n, queue.len()))
+        queue = queue.slice(batch.len(), queue.len())
+        let results: Vec<Option<sl.fantasy.HistorySeason>> = []
+        for due in batch {
+            match usable_kept(kept, due, now_ms) {
+                .Some(hit) => results.push(.Some(hit)),
+                .None => {
+                    let read: Result<Option<sl.fantasy.HistorySeason>, FantasyStepError> = try read_history_season(r, session.clone(), due)
+                    match read {
+                        .Ok(.Some(s)) => {
+                            keep_history(r.id, s, now_ms) catch { _ => {} }
+                            results.push(.Some(s))
+                        },
+                        _ => results.push(.None),
+                    }
+                },
+            }
+        }
+        for i in 0..results.len() {
+            let .Some(s) = results[i] else {
+                let oldest: i64 = seasons.fold(9_007_199_254_740_991) { m, x => if x.season < m { x.season } else { m } }
+                missing.push(batch[i].season ?? oldest - 1)
+                continue
+            }
+            if seen.contains("season:${s.season}") { continue }
+            seasons.push(s.clone())
+            seen.push("season:${s.season}")
+            seen.push("ref:${s.ref}")
+            for d in s.earlier {
+                let x = Due { season: d.season, ref: d.ref.clone() }
+                if !seen.contains(due_key(x)) && !(queue.any { q => due_key(q) == due_key(x) }) { queue.push(x) }
+            }
+        }
+    }
+    let managers: Vec<str> = if mine.len() > 0 { mine } else {
+        match (current.teams.find_index { t => Option.Some(t.team_id) == r.team_id }) { .Some(i) => current.teams[i].managers.clone(), .None => [] }
+    }
+    .Some(std.json.encode(sl.fantasy.summarize_history(seasons, managers, missing)))
+}
+
+/// A kept season to use as is: complete, or read within the hour.
+priv fn usable_kept(kept: Vec<(sl.fantasy.HistorySeason, bool, str)>, due: Due, now_ms: i64) -> Option<sl.fantasy.HistorySeason> {
+    let i: Option<u64> = kept.find_index { k => match due.season { .Some(s) => k.0.season == s, .None => k.0.ref == due.ref } }
+    let .Some(at) = i else { return .None }
+    let k = kept[at]
+    if k.1 || now_ms - (sl.time.parse_opt(k.2) ?? 0) < HISTORY_FRESH_MS { .Some(k.0.clone()) } else { .None }
+}
+
+// ---- Who Has? (`fantasy/extrasRead.ts`) ----
+
+@derive(sql.Row)
+priv struct WhoHasOpen { id: str, sport: str, league_name: str, player: str, status: str, options: str }
+
+@derive(sql.Row)
+priv struct WhoHasTally { answered: i64, right: i64 }
+
+priv fn who_has_record(viewer_id: str) -> str needs { sql.Db } fails { sql.Error } {
+    let t = sql"SELECT count(guess_team_id) AS answered, coalesce(sum(guess_team_id = owner_team_id), 0) AS right FROM who_has WHERE viewer_id = $viewer_id".query_opt<WhoHasTally>()?
+    let (right, answered): (i64, i64) = match t { .Some(x) => (x.right, x.answered), .None => (0, 0) }
+    "{\"right\":$right,\"answered\":$answered}"
+}
+
+/// An open encounter, picked at `random` (0–1) among the Viewer's fresh,
+/// unanswered ones in leagues they show and opted in; and their record.
+pub fn read_who_has(viewer_id: str, now_ms: i64, random: f64) -> str needs { sql.Db } fails { sql.Error } {
+    let since: str = sl.time.iso_ms(now_ms - sl.fantasy.WHO_HAS_FOR_MS.to_i64())
+    // As `who_has_viewer_idx` walks them.
+    let open = sql"SELECT w.id AS id, f.sport AS sport, f.name AS league_name, w.player AS player, w.status AS status, w.options AS options FROM who_has w INNER JOIN fantasy_leagues f ON f.id = w.league_row_id WHERE w.viewer_id = $viewer_id AND w.answered_at IS NULL AND w.created_at >= $since AND f.enabled = 1 AND f.who_has_enabled = 1 ORDER BY w.created_at, w.rowid LIMIT 20".query_as<WhoHasOpen>()?
+    let encounter: str = if open.len() == 0 { "null" } else {
+        let e = open[(random * open.len().to_f64()).floor().to_u64()]
+        "{\"id\":${std.json.encode(e.id)},\"sport\":${std.json.encode(e.sport)},\"leagueName\":${std.json.encode(e.league_name)},\"player\":${sl.model.js_json_text(e.player)},\"status\":${std.json.encode(e.status)},\"options\":${sl.model.js_json_text(e.options)}}"
+    }
+    "{\"encounter\":$encounter,\"record\":${who_has_record(viewer_id)?}}"
+}
+
+@derive(sql.Row)
+priv struct WhoHasRow { id: str, owner_team_id: i64, answered_at: Option<str> }
+
+/// Answer an encounter (or pass, with no team); the first answer stays.
+pub fn answer_who_has(viewer_id: str, id: str, team_id: Option<i64>, now_ms: i64) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let .Some(row) = sql"SELECT id, owner_team_id, answered_at FROM who_has WHERE id = $id AND viewer_id = $viewer_id".query_opt<WhoHasRow>()? else { return .None }
+    if row.answered_at is .None {
+        let now: str = sl.time.iso_ms(now_ms)
+        sql"UPDATE who_has SET answered_at = $now, guess_team_id = $team_id WHERE id = ${row.id} AND answered_at IS NULL".exec()?
+    }
+    .Some("{\"ownerTeamId\":${row.owner_team_id},\"record\":${who_has_record(viewer_id)?}}")
+}

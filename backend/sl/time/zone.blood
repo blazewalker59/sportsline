@@ -1,0 +1,488 @@
+/// IANA time zones in Blood: a TZif (RFC 8536) reader with its POSIX TZ
+/// footer for instants past the table, and the en-US formats the app uses
+/// (`src/lib/time/format.ts`'s `Intl.DateTimeFormat` calls). Parsing is
+/// pure; reading `/usr/share/zoneinfo` is the caller's (`Zone.load` needs
+/// `std.sys.Fs`; exceptions.md P-TZDATA).
+namespace sl.time
+
+/// One local time type: its offset from UTC (seconds) and whether it's DST.
+@derive(Copy, Eq, Show)
+pub struct ZoneType {
+    pub offset: i64,
+    pub dst: bool,
+}
+
+/// A POSIX TZ rule date: month, week (1–5, 5 = last) and weekday (0 = Sunday),
+/// at `time` seconds after local midnight.
+@derive(Copy, Eq, Show)
+pub struct RuleDate {
+    pub month: i64,
+    pub week: i64,
+    pub weekday: i64,
+    pub time: i64,
+}
+
+/// The TZif footer: standard offset, and DST with its start and end, if any.
+@derive(Eq, Show)
+pub struct PosixRule {
+    pub std_offset: i64,
+    pub dst_offset: Option<i64>,
+    pub start: Option<RuleDate>,
+    pub end: Option<RuleDate>,
+}
+
+@derive(Eq, Show)
+pub struct Zone {
+    pub name: str,
+    /// Transition instants (seconds since the epoch), ascending.
+    pub transitions: Vec<i64>,
+    /// The type each transition switches to.
+    pub kinds: Vec<u64>,
+    pub types: Vec<ZoneType>,
+    pub rule: Option<PosixRule>,
+}
+
+pub fn Zone.utc() -> Zone {
+    Zone { name: "UTC", transitions: [], kinds: [], types: [ZoneType { offset: 0, dst: false }], rule: .None }
+}
+
+@derive(Eq, Show)
+pub struct BadZone { pub why: str }
+
+priv fn be32(b: [u8], at: u64) -> i64 {
+    let v: u64 = (b[at].to_u64() << 24) | (b[at + 1].to_u64() << 16) | (b[at + 2].to_u64() << 8) | b[at + 3].to_u64()
+    let x: i64 = v.to_i64()
+    if x >= 0x8000_0000 { x - 0x1_0000_0000 } else { x }
+}
+
+priv fn be64(b: [u8], at: u64) -> i64 {
+    let v: u64 = 0
+    for i in 0..8u64 { v = (v << 8) | b[at + i].to_u64() }
+    v.to_i64()
+}
+
+/// Reads a TZif file (versions 1 to 4): the 64-bit block when there is one.
+pub fn Zone.parse(name: str, b: [u8]) -> Zone fails { BadZone } {
+    if b.len() < 44 || b[0] != 'T' || b[1] != 'Z' || b[2] != 'i' || b[3] != 'f' { fail BadZone { why: "not TZif" } }
+    let version: u8 = b[4]
+    let isut: u64 = be32(b, 20).to_u64()
+    let isstd: u64 = be32(b, 24).to_u64()
+    let leap: u64 = be32(b, 28).to_u64()
+    let timecnt: u64 = be32(b, 32).to_u64()
+    let typecnt: u64 = be32(b, 36).to_u64()
+    let charcnt: u64 = be32(b, 40).to_u64()
+    let at: u64 = 44
+    let wide: bool = version >= '2'
+    if wide {
+        // Skip the 32-bit block, then read the second header.
+        at += timecnt * 5 + typecnt * 6 + charcnt + leap * 8 + isstd + isut
+        if at + 44 > b.len() { fail BadZone { why: "short" } }
+        let base: u64 = at
+        let isut2: u64 = be32(b, base + 20).to_u64()
+        let isstd2: u64 = be32(b, base + 24).to_u64()
+        let leap2: u64 = be32(b, base + 28).to_u64()
+        let timecnt2: u64 = be32(b, base + 32).to_u64()
+        let typecnt2: u64 = be32(b, base + 36).to_u64()
+        let charcnt2: u64 = be32(b, base + 40).to_u64()
+        at = base + 44
+        let need: u64 = at + timecnt2 * 9 + typecnt2 * 6 + charcnt2 + leap2 * 12 + isstd2 + isut2
+        if need > b.len() { fail BadZone { why: "short" } }
+        let transitions: Vec<i64> = []
+        for i in 0..timecnt2 { transitions.push(be64(b, at + i * 8)) }
+        at += timecnt2 * 8
+        let kinds: Vec<u64> = []
+        for i in 0..timecnt2 { kinds.push(b[at + i].to_u64()) }
+        at += timecnt2
+        let types: Vec<ZoneType> = []
+        for i in 0..typecnt2 { types.push(ZoneType { offset: be32(b, at + i * 6), dst: b[at + i * 6 + 4] != 0 }) }
+        at = need
+        // The footer: "\n<TZ>\n".
+        let rule: Option<PosixRule> = .None
+        if at < b.len() && b[at] == '\n' {
+            let end: u64 = at + 1
+            while end < b.len() && b[end] != '\n' { end += 1 }
+            let tz: str = std.text.from_utf8(b[at + 1..end].to_vec()) ?? ""
+            rule = parse_posix(tz)
+        }
+        return Zone { name: name.clone(), transitions, kinds, types, rule }
+    }
+    let transitions: Vec<i64> = []
+    for i in 0..timecnt { transitions.push(be32(b, at + i * 4)) }
+    at += timecnt * 4
+    let kinds: Vec<u64> = []
+    for i in 0..timecnt { kinds.push(b[at + i].to_u64()) }
+    at += timecnt
+    let types: Vec<ZoneType> = []
+    for i in 0..typecnt { types.push(ZoneType { offset: be32(b, at + i * 6), dst: b[at + i * 6 + 4] != 0 }) }
+    Zone { name: name.clone(), transitions, kinds, types, rule: .None }
+}
+
+/// The zone `name`: the embedded IANA rules (sl/time/tzdata.blood, H-TZ), the same on a Worker
+/// and natively; the system's zoneinfo only for a name not embedded (`UTC` built in).
+pub fn Zone.load(name: str) -> Zone needs { std.sys.Fs } fails { BadZone } {
+    if name == "UTC" || name == "Etc/UTC" { return Zone.utc() }
+    if !valid_zone_name(name) { fail BadZone { why: "bad name" } }
+    if embedded_tzif(name) is .Some(b64) {
+        let bytes: Vec<u8> = std.Vec.filled<u8>(b64.len() * 3 / 4 + 3, 0)
+        let n: u64 = std.enc.base64_decode_into(std.bytes.of_str(b64).view_of(), std.enc.Base64.Standard, mut bytes) catch { _ => fail BadZone { why: "bad embedded zone" } }
+        return Zone.parse(name, bytes.slice(0, n).view_of())?
+    }
+    let bytes = std.sys.Fs.read("/usr/share/zoneinfo/$name") catch { _ => fail BadZone { why: "unknown zone" } }
+    Zone.parse(name, bytes.view_of())?
+}
+
+/// A plausible IANA name: letters, digits, `_+-/`, no `..`, under 64 bytes.
+pub fn valid_zone_name(name: str) -> bool {
+    if name == "" || name.len() > 64 || name.contains("..") || name.starts_with("/") { return false }
+    for i in 0..name.len() {
+        let c: u8 = name.byte(i)
+        let ok: bool = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '+' || c == '-' || c == '/'
+        if !ok { return false }
+    }
+    true
+}
+
+// ---- POSIX TZ strings ("EST5EDT,M3.2.0,M11.1.0", "<+0545>-5:45") ----
+
+priv fn skip_name(s: str, mut at: u64) {
+    if at < s.len() && s.byte(at) == '<' {
+        while at < s.len() && s.byte(at) != '>' { at += 1 }
+        at += 1
+        return
+    }
+    while at < s.len() {
+        let c: u8 = s.byte(at)
+        if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) { break }
+        at += 1
+    }
+}
+
+priv fn read_num(s: str, mut at: u64) -> i64 {
+    let v: i64 = 0
+    while at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' {
+        v = v * 10 + (s.byte(at) - '0').to_i64()
+        at += 1
+    }
+    v
+}
+
+/// `[+-]hh[:mm[:ss]]` in seconds.
+priv fn read_hms(s: str, mut at: u64) -> i64 {
+    let sign: i64 = 1
+    if at < s.len() && (s.byte(at) == '+' || s.byte(at) == '-') {
+        if s.byte(at) == '-' { sign = -1 }
+        at += 1
+    }
+    let h: i64 = read_num(s, mut at)
+    let m: i64 = 0
+    let sec: i64 = 0
+    if at < s.len() && s.byte(at) == ':' { at += 1; m = read_num(s, mut at) }
+    if at < s.len() && s.byte(at) == ':' { at += 1; sec = read_num(s, mut at) }
+    sign * (h * 3600 + m * 60 + sec)
+}
+
+priv fn read_rule_date(s: str, mut at: u64) -> Option<RuleDate> {
+    if at >= s.len() || s.byte(at) != 'M' { return .None }
+    at += 1
+    let month: i64 = read_num(s, mut at)
+    at += 1
+    let week: i64 = read_num(s, mut at)
+    at += 1
+    let weekday: i64 = read_num(s, mut at)
+    let time: i64 = 7200
+    if at < s.len() && s.byte(at) == '/' { at += 1; time = read_hms(s, mut at) }
+    .Some(RuleDate { month, week, weekday, time })
+}
+
+/// A POSIX TZ string's rule; offsets are east of UTC (the string's are west).
+pub fn parse_posix(tz: str) -> Option<PosixRule> {
+    if tz == "" { return .None }
+    let at: u64 = 0
+    skip_name(tz, mut at)
+    let std_offset: i64 = 0 - read_hms(tz, mut at)
+    if at >= tz.len() { return .Some(PosixRule { std_offset, dst_offset: .None, start: .None, end: .None }) }
+    skip_name(tz, mut at)
+    let dst_offset: i64 = std_offset + 3600
+    if at < tz.len() && tz.byte(at) != ',' { dst_offset = 0 - read_hms(tz, mut at) }
+    if at >= tz.len() || tz.byte(at) != ',' { return .Some(PosixRule { std_offset, dst_offset: .Some(dst_offset), start: .None, end: .None }) }
+    at += 1
+    let start = read_rule_date(tz, mut at)
+    if at < tz.len() && tz.byte(at) == ',' { at += 1 }
+    let end = read_rule_date(tz, mut at)
+    .Some(PosixRule { std_offset, dst_offset: .Some(dst_offset), start, end })
+}
+
+/// Days from the epoch to a civil date.
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let yy: i64 = if m <= 2 { y - 1 } else { y }
+    let era: i64 = (if yy >= 0 { yy } else { yy - 399 }) / 400
+    let yoe: i64 = yy - era * 400
+    let mp: i64 = if m > 2 { m - 3 } else { m + 9 }
+    let doy: i64 = (153 * mp + 2) / 5 + d - 1
+    let doe: i64 = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+/// The civil date of a day number: (year, month, day).
+pub fn civil_from_days(z0: i64) -> (i64, i64, i64) {
+    let z: i64 = z0 + 719468
+    let era: i64 = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe: i64 = z - era * 146097
+    let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y: i64 = yoe + era * 400
+    let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp: i64 = (5 * doy + 2) / 153
+    let d: i64 = doy - (153 * mp + 2) / 5 + 1
+    let m: i64 = if mp < 10 { mp + 3 } else { mp - 9 }
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q: i64 = a / b
+    if (a % b != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
+}
+
+/// The local instant (seconds, as if UTC) a rule date falls on in `year`.
+priv fn rule_local(r: RuleDate, year: i64) -> i64 {
+    let first: i64 = days_from_civil(year, r.month, 1)
+    let dow_first: i64 = ((first % 7) + 11) % 7  // 1970-01-01 was a Thursday (4)
+    let day: i64 = 1 + ((r.weekday - dow_first + 7) % 7) + (r.week - 1) * 7
+    let dim: i64 = days_from_civil(if r.month == 12 { year + 1 } else { year }, if r.month == 12 { 1 } else { r.month + 1 }, 1) - first
+    while day > dim { day -= 7 }
+    (first + day - 1) * 86400 + r.time
+}
+
+priv fn rule_offset(r: PosixRule, t: i64) -> i64 {
+    let .Some(dst) = r.dst_offset else { return r.std_offset }
+    let (.Some(s), .Some(e)) = (r.start, r.end) else { return r.std_offset }
+    let (year, _, _) = civil_from_days(floor_div(t + r.std_offset, 86400))
+    // DST starts at local standard time, ends at local daylight time.
+    let start_utc: i64 = rule_local(s, year) - r.std_offset
+    let end_utc: i64 = rule_local(e, year) - dst
+    let in_dst: bool = if start_utc < end_utc { t >= start_utc && t < end_utc } else { !(t >= end_utc && t < start_utc) }
+    if in_dst { dst } else { r.std_offset }
+}
+
+/// How far the zone's wall clock runs ahead of UTC at `t` (seconds).
+pub fn Zone.offset_at(z: Zone, t: i64) -> i64 {
+    let n: u64 = z.transitions.len()
+    if n == 0 || t >= z.transitions[n - 1] {
+        if z.rule is .Some(r) { return rule_offset(r, t) }
+        if n == 0 { return if z.types.len() > 0 { z.types[0].offset } else { 0 } }
+        return z.types[z.kinds[n - 1]].offset
+    }
+    if t < z.transitions[0] {
+        // Before the first transition: the first standard type.
+        for ty in z.types { if !ty.dst { return ty.offset } }
+        return z.types[0].offset
+    }
+    let lo: u64 = 0
+    let hi: u64 = n - 1
+    while lo < hi {
+        let mid: u64 = (lo + hi + 1) / 2
+        if z.transitions[mid] <= t { lo = mid } else { hi = mid - 1 }
+    }
+    z.types[z.kinds[lo]].offset
+}
+
+/// An instant's wall-clock fields in a zone.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ZonedParts {
+    pub year: i64,
+    pub month: i64,
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+    pub second: i64,
+    /// 0 = Sunday.
+    pub weekday: i64,
+}
+
+pub fn zoned_parts(utc_ms: i64, z: Zone) -> ZonedParts {
+    let t: i64 = floor_div(utc_ms, 1000)
+    let local: i64 = t + z.offset_at(t)
+    let days: i64 = floor_div(local, 86400)
+    let secs: i64 = local - days * 86400
+    let (y, m, d) = civil_from_days(days)
+    ZonedParts { year: y, month: m, day: d, hour: secs / 3600, minute: (secs % 3600) / 60, second: secs % 60, weekday: ((days % 7) + 11) % 7 }
+}
+
+priv fn pad2(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The calendar day ("2026-10-04") an instant falls on in a zone.
+pub fn day_of(utc_ms: i64, z: Zone) -> str {
+    let p = zoned_parts(utc_ms, z)
+    "${p.year}-${pad2(p.month)}-${pad2(p.day)}"
+}
+
+/// The calendar day `days` before or after `day`.
+pub fn shift_day(day: str, days: i64) -> str {
+    let ms: i64 = parse_ms("${day}T12:00:00Z") ?? 0
+    iso_ms(ms + days * 86_400_000)[0..10].clone()
+}
+
+/// How far the wall clock runs ahead of UTC at an instant, in ms (whole seconds).
+priv fn offset_ms(t_ms: i64, z: Zone) -> i64 { z.offset_at(floor_div(t_ms, 1000)) * 1000 }
+
+/// The instant `day` starts (its midnight) in a zone, in ms.
+pub fn start_of_day(day: str, z: Zone) -> i64 {
+    let midnight: i64 = parse_ms("${day}T00:00:00Z") ?? 0
+    let guess: i64 = midnight - offset_ms(midnight, z)
+    midnight - offset_ms(guess, z)
+}
+
+// ---- en-US formats (Intl.DateTimeFormat, as format.ts asks for them) ----
+
+const WEEKDAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+priv fn short3(s: str) -> str { s[0..3].clone() }
+
+priv fn clock12(p: ZonedParts, seconds: bool) -> str {
+    let h: i64 = if p.hour % 12 == 0 { 12 } else { p.hour % 12 }
+    let ampm: str = if p.hour < 12 { "AM" } else { "PM" }
+    if seconds { "$h:${pad2(p.minute)}:${pad2(p.second)} $ampm" } else { "$h:${pad2(p.minute)} $ampm" }
+}
+
+/// The option sets `format.ts` uses (`Intl.DateTimeFormatOptions`).
+@derive(Copy, Eq, Show)
+pub enum DateStyle {
+    /// "7:42 PM".
+    Clock,
+    /// "Sun 4:25 PM".
+    WeekdayClock,
+    /// "10/4/2026, 7:42:05 PM".
+    DateTime,
+    /// "Sun, Oct 4".
+    WeekdayMonthDay,
+    /// "Sunday, October 4".
+    LongWeekdayMonthDay,
+    /// "Oct 4".
+    MonthDay,
+    /// "10/4".
+    NumericMonthDay,
+    /// "Sun".
+    Weekday,
+    /// "4".
+    Day,
+}
+
+pub fn format_parts(p: ZonedParts, style: DateStyle) -> str {
+    let wd: str = WEEKDAYS[p.weekday.to_u64()].clone()
+    let mo: str = MONTHS[(p.month - 1).to_u64()].clone()
+    match style {
+        .Clock => clock12(p, false),
+        .WeekdayClock => "${short3(wd)} ${clock12(p, false)}",
+        .DateTime => "${p.month}/${p.day}/${p.year}, ${clock12(p, true)}",
+        .WeekdayMonthDay => "${short3(wd)}, ${short3(mo)} ${p.day}",
+        .LongWeekdayMonthDay => "$wd, $mo ${p.day}",
+        .MonthDay => "${short3(mo)} ${p.day}",
+        .NumericMonthDay => "${p.month}/${p.day}",
+        .Weekday => short3(wd),
+        .Day => "${p.day}",
+    }
+}
+
+/// An instant in a zone (`formatInstant`); blank while the zone isn't known.
+pub fn format_instant(utc_ms: i64, z: Option<Zone>, style: DateStyle) -> str {
+    let .Some(zone) = z else { return "" }
+    format_parts(zoned_parts(utc_ms, zone), style)
+}
+
+/// A calendar day, the same in every zone: noon UTC formatted in UTC.
+pub fn format_day(day: str, style: DateStyle) -> str {
+    let ms: i64 = parse_ms("${day}T12:00:00Z") ?? 0
+    format_parts(zoned_parts(ms, Zone.utc()), style)
+}
+
+/// Is this a calendar day ("2026-10-04") rather than an instant?
+pub fn is_day(value: str) -> bool {
+    value.len() == 10 && value.byte(4) == '-' && value.byte(7) == '-' && sl.re.matches(value, r"^\d{4}-\d{2}-\d{2}$")
+}
+
+/// A calendar day or an instant (`formatDate`).
+pub fn format_date(value: str, z: Option<Zone>, style: DateStyle) -> str {
+    if is_day(value) { return format_day(value, style) }
+    let .Some(zone) = z else { return "" }
+    // `new Date(value)`: an unparsable value is "Invalid Date".
+    let ms: i64 = parse_ms(value) catch { _ => return "Invalid Date" }
+    format_parts(zoned_parts(ms, zone), style)
+}
+
+/// `n.toLocaleString('en-US', { minimumFractionDigits, maximumFractionDigits })`.
+pub fn format_number(n: f64, min_fraction: u64, max_fraction: u64) -> str {
+    // `-0` and negatives that round to zero keep their sign, as Intl does.
+    let neg: bool = (n.to_bits() >> 63) == 1
+    let fixed: str = sl.format.to_fixed(if neg { 0.0 - n } else { n }, max_fraction)
+    let dot: u64 = fixed.find(".") catch { NotFound => fixed.len() }
+    let whole: str = fixed[0..dot].clone()
+    let frac: str = if dot < fixed.len() { fixed[dot + 1..].clone() } else { "" }
+    // Trailing zeros past the minimum go.
+    let keep: u64 = frac.len()
+    while keep > min_fraction && frac.byte(keep - 1) == '0' { keep -= 1 }
+    let grouped = std.bytes.Bytes.new()
+    for i in 0..whole.len() {
+        if i > 0 && (whole.len() - i) % 3 == 0 { grouped.push_byte(',') }
+        grouped.push_byte(whole.byte(i))
+    }
+    let g: str = grouped.to_str() ?? whole
+    let body: str = if keep > 0 { "$g.${frac[0..keep]}" } else { g }
+    if neg { "-$body" } else { body }
+}
+
+/// `formatInstant` on an instant's text (`new Date(value)`): an unparsable
+/// value is "Invalid Date"; blank while the zone isn't known.
+pub fn format_date_instant(value: str, z: Option<Zone>, style: DateStyle) -> str {
+    let .Some(zone) = z else { return "" }
+    let ms: i64 = parse_ms(value) catch { _ => return "Invalid Date" }
+    format_parts(zoned_parts(ms, zone), style)
+}
+
+// ---- What Intl accepts (`timeZoneOrNull`) ----
+
+priv fn two_digits(s: str, at: u64) -> Option<i64> {
+    if at + 2 > s.len() { return .None }
+    let a: u8 = s.byte(at)
+    let b: u8 = s.byte(at + 1)
+    if a < '0' || a > '9' || b < '0' || b > '9' { return .None }
+    .Some(((a - '0').to_i64()) * 10 + (b - '0').to_i64())
+}
+
+/// An offset zone's seconds east of UTC: `±HH`, `±HHMM` or `±HH:MM`
+/// (hours to 23, minutes to 59), as ECMA-402 takes them.
+pub fn offset_zone_seconds(s: str) -> Option<i64> {
+    if s.len() < 3 { return .None }
+    let sign: i64 = if s.byte(0) == '+' { 1 } else if s.byte(0) == '-' { -1 } else { return .None }
+    let .Some(h) = two_digits(s, 1) else { return .None }
+    let m: i64 = if s.len() == 3 { 0 } else if s.len() == 5 { two_digits(s, 3) ?? 99 } else if s.len() == 6 && s.byte(3) == ':' { two_digits(s, 4) ?? 99 } else { return .None }
+    if h > 23 || m > 59 { return .None }
+    .Some(sign * (h * 3600 + m * 60))
+}
+
+/// A zone of one fixed offset (seconds east of UTC), named as Intl names it.
+pub fn Zone.fixed(offset: i64) -> Zone {
+    let a: i64 = if offset < 0 { -offset } else { offset }
+    let h: i64 = a / 3600
+    let m: i64 = (a % 3600) / 60
+    let name: str = "${if offset < 0 { "-" } else { "+" }}${if h < 10 { "0" } else { "" }}$h:${if m < 10 { "0" } else { "" }}$m"
+    Zone { name, transitions: [], kinds: [], types: [ZoneType { offset, dst: false }], rule: .None }
+}
+
+/// `timeZoneOrNull`: the zone's name as Intl resolves it, or `None` for one
+/// it doesn't take (any case of an IANA name; an offset).
+pub fn time_zone_or_null(raw: str) -> Option<str> {
+    if raw == "" || sl.model.utf16_len(raw) > 64 { return .None }
+    if offset_zone_seconds(raw) is .Some(s) { return .Some(Zone.fixed(if s == 0 { 0 } else { s }).name) }
+    let want: str = std.text.lower(raw)
+    if want == "utc" { return .Some("UTC") }
+    for n in ZONE_NAMES.split(" ") { if std.text.lower(n) == want { return .Some(n.clone()) } }
+    .None
+}
+
+/// The zone Intl means by a name it takes (`None` otherwise).
+pub fn zone_for(raw: str) -> Option<Zone> needs { std.sys.Fs } {
+    let .Some(name) = time_zone_or_null(raw) else { return .None }
+    if offset_zone_seconds(raw) is .Some(s) { return .Some(Zone.fixed(s)) }
+    let z = Zone.load(name) catch { _ => return .None }
+    .Some(z)
+}

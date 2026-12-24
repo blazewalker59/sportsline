@@ -1,0 +1,111 @@
+/// pkg/http's `Client` over workerd's `fetch` (H-FETCH): what Feed, Google token exchange, Web
+/// Push and the logo proxy send on the Worker. Each response body is fetched whole and kept by
+/// the host in a per-request slot that `read_body` hands out in pieces. Timeouts are workerd's.
+namespace slworker
+
+/// A ClientRequest in artery's request wire format.
+priv fn wire_request(req: ClientRequestView) -> std.bytes.Bytes {
+    artery.encode_request(artery.Request { method: req.method.clone(), url: req.url.clone(), headers: req.headers.clone(), body: req.body.clone() })
+}
+
+priv struct ClientRequestView { method: str, url: str, headers: artery.Headers, body: Vec<u8> }
+
+priv fn view_of(req: http.ClientRequest) -> ClientRequestView {
+    let hs = artery.Headers.new()
+    for h in req.headers.entries() { hs.add(h.name, std.text.from_utf8_lossy(h.value.view_of())) }
+    let body: Vec<u8> = match req.body {
+        http.ClientBody.Empty => [],
+        http.ClientBody.Bytes { data } => data.clone(),
+        http.ClientBody.Text { data } => std.bytes.of_str(data),
+        http.ClientBody.Json { data } => std.bytes.of_str(data),
+    }
+    match req.body {
+        http.ClientBody.Json { .. } => { if hs.get("content-type") is .None { hs.add("content-type", "application/json") } },
+        http.ClientBody.Text { .. } => { if hs.get("content-type") is .None { hs.add("content-type", "text/plain; charset=utf-8") } },
+        _ => (),
+    }
+    // A timeout the caller chose (Feed's FETCH_TIMEOUT_MS), for the host's AbortSignal.timeout.
+    if req.timeout.total_ms < 60000 { hs.add("x-sl-timeout-ms", "${req.timeout.total_ms}") }
+    ClientRequestView { method: http.method_name(req.method), url: req.url.clone(), headers: hs, body }
+}
+
+priv fn transport(req: http.ClientRequest, why: str) -> http.ClientError {
+    http.ClientError.Request { method: req.method, url: req.url.clone(), kind: http.RequestError.Transport { detail: why.clone() } }
+}
+
+priv fn client_headers(h: artery.Headers) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    for i in 0u64..h.len() {
+        let (k, v) = h.at(i)
+        let _ = try out.append(k, v)
+    }
+    out
+}
+
+pub layer slworker.WorkerClient: http.Client needs { slworker.Host } {
+    // The body-handle capability (immutable: no lock, which wasm32 can't link, H-FETCH). The
+    // bodies themselves stay with the host, per request.
+    let cap: http.BodyMintCap = http.next_client_issuer()
+
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let n: i32 = slworker.Host.fetch_open(wire_request(view_of(req)).view_of())
+        if n < 0 { fail transport(req, host_error()) }
+        let b: Vec<u8> = host_taken(n)
+        if b.len() < 4 { fail transport(req, "malformed fetch answer") }
+        let head: Vec<u8> = b.slice(0, b.len() - 4)
+        let at: u64 = b.len() - 4
+        let slot: u32 = (b[at].to_u64() | (b[at + 1].to_u64() << 8) | (b[at + 2].to_u64() << 16) | (b[at + 3].to_u64() << 24)).to_u32()
+        let res: artery.Response = try { artery.decode_response(head.view_of())? } catch { _ => fail transport(req, "malformed fetch answer") }
+        let artery.Response { status, headers, .. } = move res
+        http.OpenedResponse.new(status, client_headers(headers), http.BodyHandle.mint(cap, slot, 1u32))
+    }
+
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        let .Some((slot, _gen)) = http.BodyHandle.parts(cap, handle) else { fail http.invalid_body_handle_error(http.Method.Get, "", "not this client's body") }
+        let ask: u32 = if max_bytes > 1073741824 { 0u32 } else { max_bytes.to_u32() }
+        let n: i32 = slworker.Host.body_read(slot, ask)
+        if n < 1 { fail http.invalid_body_handle_error(http.Method.Get, "", "body already closed") }
+        let b: Vec<u8> = host_taken(n)
+        http.ClientBodyChunk { data: b.slice(1, b.len()), done: b[0] == 1u8 }
+    }
+
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        let .Some((slot, _gen)) = http.BodyHandle.unpack(cap, move handle) else { return }
+        let _ = slworker.Host.body_close(slot)
+    }
+
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let batch = std.bytes.Bytes.new()
+        batch.push_u32_le(reqs.len().to_u32())
+        for r in reqs {
+            let w = wire_request(view_of(r))
+            batch.push_u32_le(w.len().to_u32())
+            batch.push_bytes(w.view_of())
+        }
+        let out: Vec<Result<http.ClientResponse, http.ClientError>> = []
+        let n: i32 = slworker.Host.fetch_all(batch.view_of())
+        if n < 0 {
+            for r in reqs { out.push(.Err(transport(r, "fetch batch failed"))) }
+            return out
+        }
+        let b: Vec<u8> = host_taken(n)
+        let at: u64 = 4
+        for r in reqs {
+            if at + 5 > b.len() { out.push(.Err(transport(r, "short batch answer"))); continue }
+            let ok: bool = b[at] == 1u8
+            let len: u64 = b[at + 1].to_u64() | (b[at + 2].to_u64() << 8) | (b[at + 3].to_u64() << 16) | (b[at + 4].to_u64() << 24)
+            let part: Vec<u8> = b.slice(at + 5, std.num.min(b.len(), at + 5 + len))
+            at = at + 5 + len
+            if !ok { out.push(.Err(transport(r, std.text.from_utf8_lossy(part.view_of())))); continue }
+            let decoded: Result<artery.Response, std.Malformed> = try artery.decode_response(part.view_of())
+            match decoded {
+                .Ok(res) => {
+                    let artery.Response { status, headers, body, .. } = move res
+                    out.push(.Ok(http.ClientResponse { status, headers: client_headers(headers), body: body.into_vec(), method: r.method, url: r.url.clone() }))
+                },
+                .Err(_) => out.push(.Err(transport(r, "malformed fetch answer"))),
+            }
+        }
+        out
+    }
+}

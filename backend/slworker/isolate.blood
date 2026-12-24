@@ -1,0 +1,60 @@
+/// Per-isolate state (H-ISOLATE-STATE): the parts of slserver's `ApiState` that production keeps
+/// in an isolate's memory, carried across requests on the Worker, where each request gets a
+/// fresh Blood state on a pooled instance. Production keeps the /api/v1 rate windows in the
+/// ViewerSync object; until that object is ported (H-DO-STATELESS) they ride here too.
+namespace slworker
+
+@derive(std.Json)
+priv struct IsoAuth { key: str, count: i64, last: i64, expires: i64 }
+
+@derive(std.Json)
+priv struct IsoState {
+    rate_keys: Vec<str> = [], rate_starts: Vec<i64> = [], rate_counts: Vec<i64> = [],
+    sync_keys: Vec<str> = [], sync_at: Vec<i64> = [],
+    next_id: i64 = 0,
+    rng: u64 = 0,
+    auth: Vec<IsoAuth> = [],
+    pro_keys: Vec<str> = [], pro_at: Vec<i64> = [], pro_text: Vec<str> = [],
+}
+
+/// The isolate's saved state into a fresh `ApiState`.
+pub fn load_isolate(mut st: slserver.ApiState, mcp: bool) needs { slworker.Host } {
+    let n: i32 = slworker.Host.state_get()
+    if n <= 0 { return }
+    let text: str = std.text.from_utf8_lossy(host_taken(n).view_of())
+    let s: IsoState = std.json.decode<IsoState>(text) catch { _ => return }
+    // Interim (P-MCP-HARNESS): MCP's windows carry; /api/v1's start fresh. Both move to the
+    // ViewerSync object with H-DO-STATELESS, as production keeps them.
+    if mcp { st.rates = slserver.RateWindows { keys: s.rate_keys.clone(), starts: s.rate_starts.clone(), counts: s.rate_counts.clone() } }
+    let syncs: Vec<(str, i64)> = []
+    for i in 0u64..std.num.min(s.sync_keys.len(), s.sync_at.len()) { syncs.push((s.sync_keys[i].clone(), s.sync_at[i])) }
+    st.recent_syncs = syncs
+    st.next_id = s.next_id
+    if s.rng != 0 { st.rng = s.rng }
+    let auth: Vec<slserver.AuthRate> = []
+    for a in s.auth { auth.push(slserver.AuthRate { key: a.key.clone(), count: a.count, last: a.last, expires: a.expires }) }
+    st.auth_rates = auth
+    let kept: Map<str, (i64, str)> = Map.new()
+    for i in 0u64..std.num.min(s.pro_keys.len(), std.num.min(s.pro_at.len(), s.pro_text.len())) { kept.insert(s.pro_keys[i].clone(), (s.pro_at[i], s.pro_text[i].clone())) }
+    st.pro_cache = slsources.ProScheduleCache { kept }
+}
+
+/// The per-isolate parts of `st`, saved for the isolate's next request.
+pub fn save_isolate(st: slserver.ApiState, mcp: bool) needs { slworker.Host } {
+    let s = IsoState { next_id: st.next_id, rng: st.rng }
+    if mcp { s.rate_keys = st.rates.keys.clone(); s.rate_starts = st.rates.starts.clone(); s.rate_counts = st.rates.counts.clone() } else { keep_rates(mut s) }
+    for (k, t) in st.recent_syncs { s.sync_keys.push(k.clone()); s.sync_at.push(t) }
+    for a in st.auth_rates { s.auth.push(IsoAuth { key: a.key.clone(), count: a.count, last: a.last, expires: a.expires }) }
+    for k in st.pro_cache.kept.keys() {
+        if st.pro_cache.kept.lookup(k) is .Some(v) { s.pro_keys.push(k.clone()); s.pro_at.push(v.0); s.pro_text.push(v.1.clone()) }
+    }
+    let _ = slworker.Host.state_put(std.bytes.of_str(std.json.encode(s)).view_of())
+}
+
+/// The saved MCP windows, kept as they were when this request wasn't MCP's.
+priv fn keep_rates(mut s: IsoState) needs { slworker.Host } {
+    let n: i32 = slworker.Host.state_get()
+    if n <= 0 { return }
+    let old: IsoState = std.json.decode<IsoState>(std.text.from_utf8_lossy(host_taken(n).view_of())) catch { _ => return }
+    s.rate_keys = old.rate_keys.clone(); s.rate_starts = old.rate_starts.clone(); s.rate_counts = old.rate_counts.clone()
+}

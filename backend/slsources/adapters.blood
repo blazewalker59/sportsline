@@ -1,0 +1,354 @@
+/// The Source boundary (CONTEXT.md, "Source"): each League's adapter, as
+/// `src/lib/sources/{mlb,nba,nfl,cfb,cbb,nhl}/index.ts` have them. Every
+/// read goes through `Feed`, and the clock comes in as `now_ms`, so a
+/// recording replays to the same answer.
+namespace slsources
+
+/// A Team as an adapter needs it for its schedule.
+@derive(Eq, Show)
+pub struct TeamRef {
+    pub source_id: str,
+    pub abbreviation: str,
+}
+
+/// ESPN's core API refusing us (403), by its base URL: until when it's left
+/// alone, and the refusal it gave. The caller keeps one per process, as the
+/// TypeScript keeps one per isolate.
+@derive(Eq, Show)
+pub struct CoreRefusal {
+    pub until_ms: i64,
+    pub message: str,
+}
+
+pub struct CoreRefusals {
+    pub by_core: Map<str, CoreRefusal>,
+}
+
+pub fn CoreRefusals.new() -> CoreRefusals { CoreRefusals { by_core: Map.new() } }
+
+/// Once ESPN's core API refuses (403), it isn't asked again for this long.
+pub const CORE_REFUSED_MS: i64 = 30 * 60_000
+
+/// Each `source` name, as the identity mapping knows it.
+pub fn source_name(league: sl.model.League) -> str {
+    match league {
+        .Mlb => "mlb-statsapi",
+        .Nba => "espn-nba",
+        .Nfl => "espn",
+        .Cfb => "espn-cfb",
+        .Cbb => "espn-cbb",
+        .Nhl => "nhl-web",
+    }
+}
+
+const MLB: str = "https://statsapi.mlb.com/api"
+const NBA_SITE: str = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
+const NFL_SITE: str = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
+const NFL_CORE: str = "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl"
+const CFB_SITE: str = "https://site.api.espn.com/apis/site/v2/sports/football/college-football"
+const CFB_CORE: str = "https://sports.core.api.espn.com/v2/sports/football/leagues/college-football"
+const CFB_STANDINGS: str = "https://site.api.espn.com/apis/v2/sports/football/college-football/standings"
+const CBB_SITE: str = "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball"
+const NHL_WEB: str = "https://api-web.nhle.com/v1"
+const NHL_STATS: str = "https://api.nhle.com/stats/rest/en"
+/// ESPN's FBS group, for the scoreboard and the standings.
+const FBS: str = "80"
+/// ESPN's Division I group, for the scoreboard.
+const DIVISION_I: str = "50"
+/// Each NHL poll is two calls; 10s stays within docs/adr/0001's 5–10s behind.
+const NHL_LIVE_POLL_SECONDS: i64 = 10
+/// More NHL clubs than this share failing fails the roster sync.
+const NHL_MAX_FAILED_SHARE: f64 = 0.25
+
+priv fn compact(day: str) -> str { day.replace("-", "") }
+
+// ---- Schedules ----
+
+pub fn schedule(league: sl.model.League, day: str) -> Vec<sl.model.ScheduledGame> needs { Feed } fails { SourceError } {
+    match league {
+        .Mlb => {
+            let s: sl.sources.mlb.MlbSchedule = get_json("MLB StatsAPI", "$MLB/v1/schedule?sportId=1&date=$day&hydrate=team", MAX_ATTEMPTS)?
+            sl.sources.mlb.parse_schedule(s)
+        },
+        .Nba => {
+            let b: sl.sources.espn.EspnScoreboard = get_json("ESPN", "$NBA_SITE/scoreboard?dates=${compact(day)}", MAX_ATTEMPTS)?
+            sl.sources.espn.parse_scoreboard(b, .Nba)
+        },
+        .Nfl => {
+            let b: sl.sources.espn.EspnScoreboard = get_json("ESPN", "$NFL_SITE/scoreboard?dates=${compact(day)}", MAX_ATTEMPTS)?
+            sl.sources.espn.parse_scoreboard(b, .Nfl)
+        },
+        .Cfb => {
+            let b: sl.sources.espn.EspnScoreboard = get_json("ESPN", "$CFB_SITE/scoreboard?groups=$FBS&limit=300&dates=${compact(day)}", MAX_ATTEMPTS)?
+            sl.sources.espn.parse_scoreboard(b, .Cfb)
+        },
+        .Cbb => {
+            let b: sl.sources.espn.EspnScoreboard = get_json("ESPN", "$CBB_SITE/scoreboard?groups=$DIVISION_I&limit=400&dates=${compact(day)}", MAX_ATTEMPTS)?
+            sl.sources.espn.parse_scoreboard(b, .Cbb)
+        },
+        .Nhl => {
+            let s: sl.sources.nhl.NhlSchedule = get_json("NHL", "$NHL_WEB/schedule/$day", MAX_ATTEMPTS)?
+            sl.sources.nhl.parse_schedule(s, day)
+        },
+    }
+}
+
+// ---- Snapshots ----
+
+/// An NFL or college game: the summary, and the core API's plays for who
+/// was involved. When the core API refuses, the summary's drive plays stand
+/// in (nobody involved) and the snapshot says it fell back. A 403 isn't
+/// asked again for CORE_REFUSED_MS; other failures are retried next poll.
+pub fn football_snapshot(
+    site: str,
+    core: str,
+    source_game_id: str,
+    league: sl.sources.espn.EspnLeague,
+    mut refusals: CoreRefusals,
+    now_ms: i64,
+) -> sl.model.GameSnapshot needs { Feed } fails { SourceError } {
+    let id: str = encode_uri_component(source_game_id)
+    let fallback: Option<str> = .None
+    let skip_core: bool = false
+    if refusals.by_core.lookup(core) is .Some(r) && now_ms < r.until_ms {
+        skip_core = true
+        fallback = .Some("ESPN core plays unavailable: ${r.message}")
+    }
+    let summary: sl.sources.nfl.NflSummary = get_json("ESPN", "$site/summary?event=$id", LIVE_POLL)?
+    let plays: Option<sl.sources.nfl.CorePlays> = if skip_core { .None } else {
+        let url: str = "$core/events/$id/competitions/$id/plays?limit=500"
+        let got: Result<sl.sources.nfl.CorePlays, SourceError> = try get_json<sl.sources.nfl.CorePlays>("ESPN", url, LIVE_POLL)
+        match move got {
+            .Ok(p) => {
+                refusals.by_core.remove(core)
+                .Some(p)
+            },
+            .Err(e) => {
+                if is_refused(e) {
+                    refusals.by_core.insert(core.clone(), CoreRefusal { until_ms: now_ms + CORE_REFUSED_MS, message: e.message.clone() })
+                }
+                fallback = .Some("ESPN core plays unavailable: ${e.message}")
+                .None
+            },
+        }
+    }
+    let core_plays: sl.sources.nfl.CorePlays = match plays {
+        .Some(p) => p,
+        .None => sl.sources.nfl.drive_plays(summary),
+    }
+    let game = sl.sources.nfl.parse_game(summary, core_plays, league)
+    game.fallback = fallback
+    game
+}
+
+pub fn snapshot(league: sl.model.League, source_game_id: str, mut refusals: CoreRefusals, now_ms: i64) -> sl.model.GameSnapshot needs { Feed } fails { SourceError } {
+    let id: str = encode_uri_component(source_game_id)
+    match league {
+        .Mlb => {
+            let feed: sl.sources.mlb.MlbFeed = get_json("MLB StatsAPI", "$MLB/v1.1/game/$id/feed/live", LIVE_POLL)?
+            sl.sources.mlb.parse_feed(feed)
+        },
+        .Nba => {
+            let s: sl.sources.nba.NbaSummary = get_json("ESPN", "$NBA_SITE/summary?event=$id", LIVE_POLL)?
+            sl.sources.nba.parse_game(s, .Quarters, .Nba)
+        },
+        .Cbb => {
+            let s: sl.sources.nba.NbaSummary = get_json("ESPN", "$CBB_SITE/summary?event=$id", LIVE_POLL)?
+            // ORACLE FINDING (research/sportsline-blood/oracle-findings.md, F-1): the
+            // TypeScript's `parseGame` names every basketball snapshot 'nba' (and its
+            // teams' logos by the NBA's path), college included. Kept for parity.
+            sl.sources.nba.parse_game(s, .Halves, .Nba)
+        },
+        .Nfl => football_snapshot(NFL_SITE, NFL_CORE, source_game_id, .Nfl, mut refusals, now_ms)?,
+        .Cfb => football_snapshot(CFB_SITE, CFB_CORE, source_game_id, .Cfb, mut refusals, now_ms)?,
+        .Nhl => {
+            let pbp: sl.sources.nhl.NhlPlayByPlay = get_json("NHL", "$NHL_WEB/gamecenter/$id/play-by-play", LIVE_POLL)?
+            // The box score is a nicety: a failure must not stop the Plays. Without
+            // it the box is only goals from the Plays, so the snapshot says so.
+            let got: Result<sl.sources.nhl.NhlBoxscore, SourceError> = try get_json<sl.sources.nhl.NhlBoxscore>("NHL", "$NHL_WEB/gamecenter/$id/boxscore", LIVE_POLL)
+            let (box_, fallback): (Option<sl.sources.nhl.NhlBoxscore>, Option<str>) = match move got {
+                .Ok(b) => (.Some(b), .None),
+                .Err(e) => (.None, .Some("NHL boxscore unavailable: ${e.message}")),
+            }
+            let game = sl.sources.nhl.parse_game(pbp, box_)
+            game.poll_hint_seconds = .Some(NHL_LIVE_POLL_SECONDS)
+            if fallback is .Some(_) {
+                game.fallback = fallback
+                game.box_partial = .Some(true)
+            }
+            game
+        },
+    }
+}
+
+// ---- Rosters ----
+
+/// ESPN's team list and each team's roster (one at a time: politer than the
+/// TypeScript's six in flight, and the same answer).
+priv fn espn_rosters(site: str, league: sl.sources.espn.EspnLeague) -> sl.model.SourceRoster needs { Feed } fails { SourceError } {
+    let teams: sl.sources.espn.EspnTeams = get_json("ESPN", "$site/teams", MAX_ATTEMPTS)?
+    let nba: Vec<(str, sl.sources.espn.NbaRoster)> = []
+    let nfl: Vec<(str, sl.sources.espn.NflRoster)> = []
+    for t in teams.list() {
+        let url: str = "$site/teams/${t.id}/roster"
+        if league is .Nba {
+            let r: sl.sources.espn.NbaRoster = get_json("ESPN", url, MAX_ATTEMPTS)?
+            nba.push((t.id.clone(), r))
+        } else {
+            let r: sl.sources.espn.NflRoster = get_json("ESPN", url, MAX_ATTEMPTS)?
+            nfl.push((t.id.clone(), r))
+        }
+    }
+    sl.sources.espn.parse_roster(league, teams, nba, nfl)
+}
+
+@derive(Eq, Show, std.Json)
+priv struct StandingsTeam {
+    @std.Json(omit_empty: true) id: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct StandingsEntry {
+    @std.Json(omit_empty: true) team: Option<StandingsTeam>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct StandingsTable {
+    @std.Json(default: true) entries: Vec<StandingsEntry>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Standings {
+    @std.Json(omit_empty: true) standings: Option<StandingsTable>,
+    @std.Json(default: true) children: Vec<Standings>,
+}
+
+/// A conference with divisions lists its teams under each division.
+priv fn standings_ids(st: Standings, mut out: Vec<str>) {
+    if st.standings is .Some(t) {
+        for e in t.entries {
+            if e.team is .Some(tm) && tm.id is .Some(id) && id != "" { out.push(id.clone()) }
+        }
+    }
+    for c in st.children { standings_ids(c, mut out) }
+}
+
+/// FBS's teams: their ids from the season's standings, their names and
+/// logos from ESPN's team list (which ignores a group).
+priv fn fbs_teams(now_ms: i64) -> Vec<sl.model.SourceTeam> needs { Feed } fails { SourceError } {
+    let season: i64 = sl.sources.season_year(now_ms, 6)
+    let standings: Standings = get_json("ESPN", "$CFB_STANDINGS?group=$FBS&season=$season", MAX_ATTEMPTS)?
+    let list: sl.sources.espn.EspnTeams = get_json("ESPN", "$CFB_SITE/teams?limit=1000", MAX_ATTEMPTS)?
+    let fbs: Vec<str> = []
+    standings_ids(standings, mut fbs)
+    let out: Vec<sl.model.SourceTeam> = []
+    for t in list.list() {
+        if fbs.contains(t.id) { out.push(sl.sources.espn.list_team(.Cfb, t, true)) }
+    }
+    out
+}
+
+pub fn roster(league: sl.model.League, season: i64, now_ms: i64) -> sl.model.SourceRoster needs { Feed } fails { SourceError } {
+    match league {
+        .Mlb => {
+            let teams: sl.sources.mlb.MlbTeams = get_json("MLB StatsAPI", "$MLB/v1/teams?sportId=1&season=$season", MAX_ATTEMPTS)?
+            let people: sl.sources.mlb.MlbPeople = get_json("MLB StatsAPI", "$MLB/v1/sports/1/players?season=$season", MAX_ATTEMPTS)?
+            sl.sources.mlb.parse_roster(teams, people)
+        },
+        .Nba => espn_rosters(NBA_SITE, .Nba)?,
+        .Nfl => espn_rosters(NFL_SITE, .Nfl)?,
+        .Cfb => sl.model.SourceRoster { teams: fbs_teams(now_ms)?, players: [] },
+        .Cbb => {
+            let list: sl.sources.espn.EspnTeams = get_json("ESPN", "$CBB_SITE/teams?groups=$DIVISION_I&limit=500", MAX_ATTEMPTS)?
+            let teams: Vec<sl.model.SourceTeam> = []
+            for t in list.list() { teams.push(sl.sources.espn.list_team(.Cbb, t, true)) }
+            sl.model.SourceRoster { teams, players: [] }
+        },
+        .Nhl => {
+            // Each club's current roster, one at a time (NHL.com answers bursts
+            // with 429). A club that still fails keeps its Players' rows; only
+            // when many fail is the sync a failure.
+            let teams: sl.sources.nhl.NhlStatsTeams = get_json("NHL", "$NHL_STATS/team", MAX_ATTEMPTS)?
+            let standings: sl.sources.nhl.NhlStandings = get_json("NHL", "$NHL_WEB/standings/now", MAX_ATTEMPTS)?
+            let clubs = sl.sources.nhl.current_clubs(teams, standings)
+            let rosters: Map<str, sl.sources.nhl.NhlClubRoster> = Map.new()
+            let failed: u64 = 0
+            for c in clubs {
+                let url: str = "$NHL_WEB/roster/${encode_uri_component(c.tri_code)}/current"
+                let got: Result<sl.sources.nhl.NhlClubRoster, SourceError> = try get_json<sl.sources.nhl.NhlClubRoster>("NHL", url, MAX_ATTEMPTS)
+                match move got {
+                    .Ok(r) => { rosters.insert(c.tri_code.clone(), r) },
+                    .Err(_) => { failed += 1 },
+                }
+            }
+            if clubs.len() == 0 || failed.to_f64() > clubs.len().to_f64() * NHL_MAX_FAILED_SHARE {
+                fail SourceError { message: "NHL club rosters unavailable for $failed of ${clubs.len()} clubs" }
+            }
+            sl.sources.nhl.parse_roster(teams, standings, rosters)
+        },
+    }
+}
+
+// ---- Team schedules ----
+
+/// A Team's regular season and postseason from ESPN, merged. A season that
+/// can't be read counts as empty.
+priv fn espn_team_schedule(site: str, team_id: str, league: sl.sources.espn.EspnLeague) -> Vec<sl.model.ScheduledGame> needs { Feed } {
+    let games: Vec<sl.model.ScheduledGame> = []
+    for kind in [2i64, 3i64] {
+        let url: str = "$site/teams/${encode_uri_component(team_id)}/schedule?seasontype=$kind"
+        let got: Result<sl.sources.espn.EspnTeamSchedule, SourceError> = try get_json<sl.sources.espn.EspnTeamSchedule>("ESPN", url, MAX_ATTEMPTS)
+        if got is .Ok(s) { games.append_move(sl.sources.espn.parse_team_schedule(s, league)) }
+    }
+    sl.sources.espn.unique_games(move games)
+}
+
+pub fn team_schedule(league: sl.model.League, team: TeamRef, now_ms: i64) -> Vec<sl.model.ScheduledGame> needs { Feed } fails { SourceError } {
+    match league {
+        .Mlb => {
+            let season: i64 = sl.sources.season_year(now_ms, 2)
+            let s: sl.sources.mlb.MlbSchedule = get_json("MLB StatsAPI", "$MLB/v1/schedule?sportId=1&teamId=${encode_uri_component(team.source_id)}&season=$season&gameType=R,F,D,L,W&hydrate=team", MAX_ATTEMPTS)?
+            sl.sources.mlb.parse_schedule(s)
+        },
+        .Nba => espn_team_schedule(NBA_SITE, team.source_id, .Nba),
+        .Nfl => espn_team_schedule(NFL_SITE, team.source_id, .Nfl),
+        .Cfb => espn_team_schedule(CFB_SITE, team.source_id, .Cfb),
+        .Cbb => espn_team_schedule(CBB_SITE, team.source_id, .Cbb),
+        .Nhl => {
+            let s: sl.sources.nhl.NhlClubSchedule = get_json("NHL", "$NHL_WEB/club-schedule-season/${encode_uri_component(team.abbreviation)}/now", MAX_ATTEMPTS)?
+            sl.sources.nhl.parse_club_schedule(s)
+        },
+    }
+}
+
+// ---- Player overviews ----
+
+/// An ESPN athlete's overview: from site.api.espn.com and, failing that,
+/// site.web.api.espn.com (ESPN has refused each at different times).
+priv fn espn_athlete(sport_path: str, athlete_id: str, team_source_id: Option<str>) -> sl.model.PlayerOverview needs { Feed } fails { SourceError } {
+    let path: str = "/apis/common/v3/sports/$sport_path/athletes/${encode_uri_component(athlete_id)}/overview"
+    let first: Result<sl.sources.espn.AthleteOverview, SourceError> = try get_json<sl.sources.espn.AthleteOverview>("ESPN", "https://site.api.espn.com$path", MAX_ATTEMPTS)
+    let d: sl.sources.espn.AthleteOverview = match move first {
+        .Ok(x) => x,
+        .Err(_) => get_json("ESPN", "https://site.web.api.espn.com$path", MAX_ATTEMPTS)?,
+    }
+    sl.sources.espn.parse_athlete_overview(d, team_source_id)
+}
+
+pub fn player_overview(league: sl.model.League, source_id: str, team_source_id: Option<str>, now_ms: i64) -> Option<sl.model.PlayerOverview> needs { Feed } fails { SourceError } {
+    match league {
+        .Mlb => {
+            let year: i64 = std.num.parse_i64(sl.time.iso_ms(now_ms)[0..4]) ?? 0
+            let r: sl.sources.mlb.MlbPlayerStats = get_json("MLB StatsAPI", "$MLB/v1/people/${encode_uri_component(source_id)}?hydrate=stats(group=[hitting,pitching],type=[season,gameLog],season=$year)", MAX_ATTEMPTS)?
+            sl.sources.mlb.parse_player_overview(r, year)
+        },
+        .Nba => .Some(espn_athlete("basketball/nba", source_id, team_source_id)?),
+        .Nfl => .Some(espn_athlete("football/nfl", source_id, team_source_id)?),
+        .Cfb => .Some(espn_athlete("football/college-football", source_id, team_source_id)?),
+        .Cbb => .Some(espn_athlete("basketball/mens-college-basketball", source_id, team_source_id)?),
+        .Nhl => {
+            let d: sl.sources.nhl.NhlPlayerLanding = get_json("NHL", "$NHL_WEB/player/${encode_uri_component(source_id)}/landing", MAX_ATTEMPTS)?
+            .Some(sl.sources.nhl.parse_player_landing(d))
+        },
+    }
+}

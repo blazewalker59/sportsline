@@ -1,0 +1,74 @@
+/// Polite fetching: retries when a Source rate-limits or fails, and errors
+/// that name the Source. A port of `src/lib/sources/pool.ts`.
+namespace slsources
+
+/// A Source call that failed, with the TypeScript's message
+/// (`ESPN 429 for https://…`, `NHL timed out after 8000ms for https://…`).
+@derive(Eq, Show)
+pub struct SourceError {
+    pub message: str,
+    /// The fetch itself failed (`String(error)` is a `TypeError: …`).
+    pub network: bool = false,
+}
+
+pub const MAX_ATTEMPTS: u64 = 4
+const BASE_DELAY_MS: i64 = 1_000
+const MAX_DELAY_MS: i64 = 10_000
+/// A Source call that hasn't answered in this long is abandoned.
+pub const FETCH_TIMEOUT_MS: i64 = 8_000
+/// A live poll's reads: a single attempt, since LiveGame's pacing already
+/// backs off after a failed poll.
+pub const LIVE_POLL: u64 = 1
+
+/// `fetchWithRetry`: retries 429s and 5xxs with backoff (honoring Retry-After).
+/// Any other reply, or the last attempt's, is returned as it is.
+pub fn fetch_with_retry(url: str, attempts: u64) -> Reply needs { Feed } fails { FeedError } {
+    let attempt: u64 = 1
+    loop {
+        let r = Feed.get(url)?
+        let retryable: bool = r.status == 429 || r.status >= 500
+        if !retryable || attempt >= attempts { return r }
+        let ra: i64 = r.retry_after ?? 0
+        let backoff: i64 = BASE_DELAY_MS * (1i64 << (attempt - 1).to_i64())
+        let delay: i64 = std.num.min(MAX_DELAY_MS, if ra > 0 { ra * 1_000 } else { backoff })
+        Feed.sleep_ms(delay)
+        attempt += 1
+    }
+}
+
+/// `getJson(source, options)(url)`: GET JSON, retrying unless `attempts` is 1.
+pub fn get_json<T: std.Json>(source: str, url: str, attempts: u64) -> T needs { Feed } fails { SourceError } {
+    let r = fetch_with_retry(url, attempts) catch {
+        FeedError { timed_out, why, .. } => {
+            if timed_out { fail SourceError { message: "$source timed out after ${FETCH_TIMEOUT_MS}ms for $url" } }
+            // A failed fetch's own error, as `getJson` rethrows it.
+            fail SourceError { message: why.clone(), network: true }
+        },
+    }
+    if r.status < 200 || r.status > 299 { fail SourceError { message: "$source ${r.status} for $url" } }
+    std.json.decode<T>(r.body) catch {
+        e => fail SourceError { message: "$source sent JSON we can't read for $url: ${e.format_in(r.body)}" },
+    }
+}
+
+/// `encodeURIComponent`.
+pub fn encode_uri_component(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex: str = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let keep: bool = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+            || b == '-' || b == '_' || b == '.' || b == '!' || b == '~' || b == '*' || b == '\'' || b == '(' || b == ')'
+        if keep {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((b >> 4).to_u64()))
+            out.push_byte(hex.byte((b & 15).to_u64()))
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// `/\b403 for /.test(String(error))`: did a Source refuse us?
+pub fn is_refused(e: SourceError) -> bool { e.message.contains("403 for ") }

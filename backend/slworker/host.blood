@@ -1,0 +1,73 @@
+/// What the Worker gives Blood beyond Artery's imports (our shim fork, `// SPORTSLINE:`):
+/// the clock, and `getentropy` for std.sys.Random.Live.
+namespace slworker
+
+pub shareable extern service slworker.Host {
+    fn now_ms() -> f64 = "sl_now_ms";
+    /// A line for the Worker's log: 0 `console.log`, 1 `console.error`.
+    fn log(level: u32, line: [u8]) = "sl_log";
+    /// One outgoing fetch (artery's request wire format in; its response format pending).
+    fn fetch(req: [u8]) -> i32 = "sl_fetch";
+    /// A batch: u32 count, then each request length-prefixed; answers u32 count, then per
+    /// request a u8 ok and its (length-prefixed) response bytes or error text.
+    fn fetch_all(reqs: [u8]) -> i32 = "sl_fetch_all";
+    /// A fetch whose body stays with the host: status, header lines, empty body, then a u32 slot.
+    fn fetch_open(req: [u8]) -> i32 = "sl_fetch_open";
+    /// Up to `max` bytes of a slot's body (0: the rest): a done byte, then the bytes; -1 no slot.
+    fn body_read(slot: u32, max: u32) -> i32 = "sl_body_read";
+    fn body_close(slot: u32) -> i32 = "sl_body_close";
+    /// This isolate's saved state (pending; -1 none) and saving it.
+    fn state_get() -> i32 = "sl_state_get";
+    fn state_put(bytes: [u8]) -> i32 = "sl_state_put";
+    /// D1 transactions as batches (H-D1-TX).
+    fn d1_begin() -> i32 = "sl_d1_begin";
+    fn d1_commit(binding: [u8]) -> i32 = "sl_d1_commit";
+    fn d1_rollback() -> i32 = "sl_d1_rollback";
+    /// The pending answer's length (a failed call's message: it returned -2).
+    fn pending() -> i32 = "sl_pending";
+    /// Copies the pending answer of the last call into `out`.
+    fn take(mut out: [u8]) -> i32 = "sl_take";
+    /// Waits `ms` (Sources' retry backoff).
+    fn sleep(ms: f64) -> i32 = "sl_sleep";
+}
+
+/// Why the last call failed (it returned a negative code; the message is pending).
+pub fn host_error() -> str needs { slworker.Host } {
+    std.text.from_utf8_lossy(host_taken(slworker.Host.pending()).view_of())
+}
+
+/// The pending answer of a call that returned `n` bytes.
+pub fn host_taken(n: i32) -> Vec<u8> needs { slworker.Host } {
+    if n <= 0 { return [] }
+    let out: Vec<u8> = std.Vec.filled<u8>(n.to_u64(), 0)
+    let _ = slworker.Host.take(mut out)
+    out
+}
+
+/// Standard output and error as the Worker's log, the way production's `console.log` /
+/// `console.error` lines land in Workers Logs. Nothing reads standard input.
+pub layer slworker.Stdio: std.sys.Stdio needs { slworker.Host } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { let _ = into; 0u64 }
+    fn read_in_max(mut _into: std.bytes.Bytes, _max_bytes: u64) -> u64 fails { std.sys.IoError } { 0u64 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { slworker.Host.log(0, bytes) }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { slworker.Host.log(1, bytes) }
+    fn eprintln(s: str) { slworker.Host.log(1, std.bytes.of_str(s).view_of()) }
+    fn is_tty(fd: i32) -> bool { let _ = fd; false }
+}
+
+/// The Worker's clock: `Date.now()` (which on Cloudflare moves only across I/O, as production's
+/// JavaScript sees it). UTC: a Worker has no local zone. Nothing in a Worker sleeps.
+pub layer slworker.Clock: std.sys.Clock needs { slworker.Host } {
+    fn now() -> u64 { (slworker.Host.now_ms() * 1000000.0).to_u64() }
+    fn wall() -> std.time.Timestamp {
+        let ms: i64 = slworker.Host.now_ms().to_i64()
+        let epoch = std.time.parse_rfc3339("1970-01-01T00:00:00Z") catch { _ => std.time.parse_rfc3339("1970-01-01T00:00:00Z") ?? epoch_fallback() }
+        std.time.add(epoch, std.time.millis(ms)) catch { _ => epoch }
+    }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { if d.ns > 0 { let _ = slworker.Host.sleep(d.ns.to_f64() / 1000000.0) } }
+}
+
+priv fn epoch_fallback() -> std.time.Timestamp { std.time.parse_rfc3339("1970-01-01T00:00:00Z") ?? epoch_fallback() }
+
+pub fn now_ms() -> i64 needs { slworker.Host } { slworker.Host.now_ms().to_i64() }

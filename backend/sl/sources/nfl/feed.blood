@@ -1,0 +1,99 @@
+/// The slice of ESPN's NFL responses the adapter reads: the site API summary
+/// and the core API plays list. A port of `src/lib/sources/nfl/feed.ts`.
+namespace sl.sources.nfl
+
+@derive(Eq, Show, std.Json)
+pub struct Ref {
+    @std.Json(rename: "$$ref", omit_empty: true) pub href: Option<str>,
+    @std.Json(omit_empty: true) pub id: Option<str>,
+    @std.Json(rename: "displayName", omit_empty: true) pub display_name: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DownDistance {
+    @std.Json(omit_empty: true) pub down: Option<i64>,
+    @std.Json(omit_empty: true) pub distance: Option<i64>,
+    @std.Json(rename: "downDistanceText", omit_empty: true) pub down_distance_text: Option<str>,
+    @std.Json(omit_empty: true) pub team: Option<Ref>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Participant {
+    @std.Json(omit_empty: true) pub athlete: Option<Ref>,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<str>,
+    @std.Json(omit_empty: true) pub order: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CorePlay {
+    pub id: str,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub sequence_number: Option<str>,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<sl.sources.nba.PlayType>,
+    @std.Json(omit_empty: true) pub text: Option<str>,
+    @std.Json(omit_empty: true) pub away_score: Option<i64>,
+    @std.Json(omit_empty: true) pub home_score: Option<i64>,
+    @std.Json(omit_empty: true) pub period: Option<sl.sources.nba.PeriodRef>,
+    @std.Json(omit_empty: true) pub clock: Option<sl.sources.nba.ClockRef>,
+    @std.Json(omit_empty: true) pub scoring_play: Option<bool>,
+    @std.Json(omit_empty: true) pub is_turnover: Option<bool>,
+    @std.Json(omit_empty: true) pub is_penalty: Option<bool>,
+    @std.Json(omit_empty: true) pub stat_yardage: Option<i64>,
+    @std.Json(omit_empty: true) pub modified: Option<str>,
+    @std.Json(omit_empty: true) pub team: Option<Ref>,
+    @std.Json(omit_empty: true) pub start: Option<DownDistance>,
+    @std.Json(omit_empty: true) pub end: Option<DownDistance>,
+    @std.Json(default: true) pub participants: Vec<Participant>,
+    /// Drive plays only.
+    @std.Json(omit_empty: true) pub wallclock: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CorePlays {
+    @std.Json(default: true) pub items: Vec<CorePlay>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Drive {
+    pub id: str,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub description: Option<str>,
+    @std.Json(omit_empty: true) pub display_result: Option<str>,
+    @std.Json(default: true) pub plays: Vec<CorePlay>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Drives {
+    @std.Json(default: true) pub previous: Vec<Drive>,
+    @std.Json(omit_empty: true) pub current: Option<Drive>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BoxAthlete {
+    pub athlete: sl.sources.nba.BoxAthleteRef,
+    @std.Json(omit_empty: true) pub stats: Option<Vec<str>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BoxStatistics {
+    pub name: str,
+    @std.Json(omit_empty: true) pub labels: Option<Vec<str>>,
+    @std.Json(omit_empty: true) pub athletes: Option<Vec<BoxAthlete>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BoxPlayers {
+    pub team: sl.sources.nba.BoxTeamRef,
+    @std.Json(default: true) pub statistics: Vec<BoxStatistics>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Boxscore {
+    @std.Json(default: true) pub players: Vec<BoxPlayers>,
+    @std.Json(omit_empty: true) pub teams: Option<Vec<sl.sources.nba.TeamTotals>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NflSummary {
+    pub header: sl.sources.espn.EspnSummaryHeader,
+    @std.Json(omit_empty: true) pub drives: Option<Drives>,
+    @std.Json(omit_empty: true) pub boxscore: Option<Boxscore>,
+}

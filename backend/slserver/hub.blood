@@ -1,0 +1,203 @@
+/// The LiveHub (`live/LiveHub.ts`): one relay for every /live socket. Each
+/// socket keeps the filter it connected with (its Follows, Routine Plays,
+/// a pinned Game); a publish sends each socket the events its filter
+/// covers, as a JSON array, computed once per filter. "ping" is answered
+/// "pong" (production's auto-response); a close is answered and the socket
+/// closed. Never a store: a socket that missed something catches up
+/// through /api/v1/timeline/changes.
+///
+/// Runs on its own task: new sockets and publishes arrive on a channel,
+/// sockets are watched with the system poller.
+namespace slserver
+
+/// A message to the hub's task.
+@derive(Eq, Show)
+pub enum HubMsg {
+    /// An upgraded /live socket: its descriptor, bytes read past the
+    /// handshake, and its filter (`TimelineFilter` JSON).
+    Connect { fd: i32, buffered: Vec<u8>, filter: str },
+    /// A LiveGame's events (`TimelineEvent` JSON each).
+    Publish { events: Vec<str> },
+}
+
+/// LiveGames' publishes, left in the hub's outbox (`_do_hub_outbox`, a
+/// runtime table like the actors' own) for its task to relay. The alarm
+/// task and the hub's share nothing in memory: SQLite is the hand-off.
+pub layer Hub.Outbox: Hub needs { sql.Db } {
+    fn publish(events: Vec<str>) {
+        let text: str = "[${std.text.join(events, ",")}]"
+        let _ = try sql"INSERT INTO _do_hub_outbox (events) VALUES ($text)".exec()
+    }
+}
+
+@derive(sql.Row)
+priv struct OutboxRow { seq: i64, events: str }
+
+/// What's waiting in the outbox, oldest first, taken out of it.
+priv fn take_outbox() -> Vec<Vec<str>> needs { sql.Db } {
+    let rows: Result<Vec<OutboxRow>, sql.Error> = try sql"SELECT seq, events FROM _do_hub_outbox ORDER BY seq LIMIT 100".query_as<OutboxRow>()
+    let .Ok(rs) = rows else { return [] }
+    if rs.len() == 0 { return [] }
+    let last: i64 = rs[rs.len() - 1].seq
+    let _ = try sql"DELETE FROM _do_hub_outbox WHERE seq <= $last".exec()
+    let out: Vec<Vec<str>> = []
+    for r in rs {
+        let d: Result<std.json.Doc, std.json.Bad> = try std.json.Doc.parse(r.events)
+        let .Ok(doc) = d else { continue }
+        let evs: Vec<str> = []
+        let it = doc.root().elems()
+        while it.next(doc.root()) is .Some(e) { evs.push(raw_of(e)) }
+        out.push(evs)
+    }
+    out
+}
+
+@derive(Eq, Show)
+priv struct WsClient { fd: i32, rx: Vec<u8>, filter: sl.timeline.TimelineFilter, key: str }
+
+priv const WS_TEXT: u8 = 1u8
+priv const WS_CLOSE: u8 = 8u8
+priv const WS_PING: u8 = 9u8
+priv const WS_PONG: u8 = 10u8
+priv const MAX_FRAME: u64 = 65536
+
+/// Send one unmasked server frame (false: the socket is gone).
+priv fn ws_send(fd: i32, opcode: u8, payload: [u8]) -> bool needs { std.sys.Net } {
+    let frame = http.ws_encode_frame(true, opcode, payload, Option.None)
+    let f = std.os.from_raw(fd)
+    let r: Result<(), std.sys.IoError> = try std.sys.Net.send(f, frame.view_of())
+    let _ = std.os.into_raw(move f)
+    r is .Ok(_)
+}
+
+priv fn ws_close(fd: i32) needs { std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(fd)) }
+
+/// The hub's loop, until its channel closes.
+pub fn hub_loop(ch: std.sync.Channel<HubMsg>) needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let opened: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    let .Ok(poller) = opened else { std.sys.Stdio.eprintln("[live-hub] no poller"); return }
+    let clients: Vec<WsClient> = []
+    let events: Vec<std.sys.PollEvent> = []
+    loop {
+        // A message, or 20ms; then every socket with something to read.
+        match ch.recv_timeout(20_000_000u64) {
+            .Ok(msg) => { hub_message(msg, mut clients, mut poller) },
+            .Err(std.sync.RecvTimeoutError.Timeout) => {},
+            .Err(_) => break,
+        }
+        for evs in take_outbox() { hub_message(HubMsg.Publish { events: evs.clone() }, mut clients, mut poller) }
+        events.clear()
+        let n: Result<u64, std.sys.IoError> = try std.sys.Poll.wait(mut poller, mut events, Option.Some(0u64))
+        if n is .Err(_) { continue }
+        for ev in events {
+            let fd: i32 = ev.token.raw.to_i32()
+            if !hub_read(fd, mut clients) {
+                let _ = try std.sys.Poll.deregister(mut poller, fd)
+                let kept: Vec<WsClient> = []
+                for c in clients { if c.fd != fd { kept.push(c.clone()) } }
+                clients = kept
+                ws_close(fd)
+            }
+        }
+    }
+    for c in clients { ws_close(c.fd) }
+    let _ = try std.sys.Poll.close(mut poller)
+}
+
+priv fn hub_message(msg: HubMsg, mut clients: Vec<WsClient>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    match msg {
+        HubMsg.Connect { fd, buffered, filter } => {
+            let f: sl.timeline.TimelineFilter = std.json.decode<sl.timeline.TimelineFilter>(filter) catch { _ => { ws_close(fd); return } }
+            let sock = std.os.from_raw(fd)
+            // Blocking writes; reads only when the poller says there's something.
+            let _ = try std.sys.Net.set_nonblocking(sock, false)
+            let _ = std.os.into_raw(move sock)
+            let reg: Result<(), std.sys.IoError> = try std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: fd.to_u64() }, std.sys.Interest.of(.Readable))
+            if reg is .Err(_) { ws_close(fd); return }
+            clients.push(WsClient { fd, rx: buffered.clone(), filter: f, key: filter.clone() })
+        },
+        HubMsg.Publish { events } => {
+            let filters: Vec<(str, sl.timeline.TimelineFilter)> = []
+            for c in clients { filters.push((c.key.clone(), c.filter.clone())) }
+            let payloads = hub_payloads(events, filters)
+            let gone: Vec<i32> = []
+            for i in 0..clients.len() {
+                if payloads[i] is .Some(text) { if !ws_send(clients[i].fd, WS_TEXT, std.bytes.of_str(text).view_of()) { gone.push(clients[i].fd) } }
+            }
+            for fd in gone {
+                let _ = try std.sys.Poll.deregister(mut poller, fd)
+                ws_close(fd)
+            }
+            if gone.len() > 0 {
+                let kept: Vec<WsClient> = []
+                for c in clients { if !gone.contains(c.fd) { kept.push(c.clone()) } }
+                clients = kept
+            }
+        },
+    }
+}
+
+/// Read what a socket sent and answer its frames: false once it's closed.
+priv fn hub_read(fd: i32, mut clients: Vec<WsClient>) -> bool needs { std.sys.Net } {
+    let .Some(ci) = (clients.find_index { c => c.fd == fd }) else { return false }
+    let buf = std.bytes.Bytes.new()
+    let f = std.os.from_raw(fd)
+    let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(f, mut buf, 16384u64)
+    let _ = std.os.into_raw(move f)
+    let n: u64 = match got { .Ok(x) => x, .Err(_) => 0 }
+    if n == 0 { return false }
+    for b in buf.view_of() { clients[ci].rx.push(b) }
+    loop {
+        match http.ws_decode_frame(clients[ci].rx.view_of(), MAX_FRAME) {
+            http.WsDecoded.Incomplete => return true,
+            http.WsDecoded.Frame { frame, consumed } => {
+                let rest: Vec<u8> = []
+                let i: u64 = consumed
+                while i < clients[ci].rx.len() { rest.push(clients[ci].rx[i]); i += 1 }
+                clients[ci].rx = rest
+                if frame.opcode == WS_TEXT && std.text.from_utf8_lossy(frame.payload.view_of()) == "ping" {
+                    if !ws_send(fd, WS_TEXT, std.bytes.of_str("pong").view_of()) { return false }
+                } else if frame.opcode == WS_PING {
+                    if !ws_send(fd, WS_PONG, frame.payload.view_of()) { return false }
+                } else if frame.opcode == WS_CLOSE {
+                    // 1005/1006/1015 are reserved and may not be sent back.
+                    let code: u64 = if frame.payload.len() >= 2 { frame.payload[0].to_u64() * 256 + frame.payload[1].to_u64() } else { 1005 }
+                    let back: u64 = if code == 1005 || code == 1006 || code == 1015 { 1000 } else { code }
+                    let reply: Vec<u8> = [(back / 256).to_u8(), (back % 256).to_u8()]
+                    for b in std.bytes.of_str("closing").view_of() { reply.push(b) }
+                    let _ = ws_send(fd, WS_CLOSE, reply.view_of())
+                    return false
+                }
+            },
+            _ => return false,
+        }
+    }
+}
+
+/// `LiveHub.publish`'s fan-out: for each socket's filter (keyed: equal
+/// filters share their payload, computed once), the events it covers as a
+/// JSON array, or nothing when it covers none. Pure.
+pub fn hub_payloads(events: Vec<str>, filters: Vec<(str, sl.timeline.TimelineFilter)>) -> Vec<Option<str>> {
+    let parsed: Vec<(str, sl.timeline.TimelineEvent)> = []
+    for e in events {
+        let d: Result<sl.timeline.TimelineEvent, std.json.Bad> = try std.json.decode<sl.timeline.TimelineEvent>(e)
+        if d is .Ok(x) { parsed.push((e.clone(), x)) }
+    }
+    let cache: Vec<(str, Option<str>)> = []
+    let out: Vec<Option<str>> = []
+    for (key, filter) in filters {
+        let at: Option<u64> = cache.find_index { p => p.0 == key }
+        let payload: Option<str> = match at {
+            .Some(i) => cache[i].1.clone(),
+            .None => {
+                let visible: Vec<str> = []
+                for (raw, ev) in parsed { if sl.timeline.covers_event(ev, filter) { visible.push(raw.clone()) } }
+                let p: Option<str> = if visible.len() > 0 { .Some("[${std.text.join(visible, ",")}]") } else { .None }
+                cache.push((key.clone(), p.clone()))
+                p
+            },
+        }
+        out.push(payload)
+    }
+    out
+}

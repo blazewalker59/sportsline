@@ -1,0 +1,481 @@
+/// Head-to-head category leagues (CONTEXT.md, "Category"): which stats a
+/// league plays, how each is computed and shown, and who leads each one. A
+/// port of `src/lib/fantasy/categories.ts`. Pure.
+namespace sl.fantasy
+
+/// A stat line, by ESPN stat id: `Record<string, number>`, kept in
+/// JavaScript's key order (integer-like keys ascending, then the rest in
+/// insertion order), so it reads and writes exactly as the TypeScript's.
+@derive(Eq, Show)
+pub struct Stats {
+    pub keys: Vec<str>,
+    pub vals: Vec<f64>,
+}
+
+/// An array index key, as JavaScript orders them first: "0", "17", not "017".
+pub fn is_index_key(k: str) -> bool {
+    if k == "" || k.len() > 10 { return false }
+    if k.len() > 1 && k.byte(0) == '0' { return false }
+    for i in 0..k.len() { if k.byte(i) < '0' || k.byte(i) > '9' { return false } }
+    let n: i64 = std.num.parse_i64(k) ?? -1
+    n >= 0 && n <= 4294967294
+}
+
+pub fn Stats.empty() -> Stats { Stats { keys: [], vals: [] } }
+
+pub fn Stats.get(s: Stats, k: str) -> Option<f64> {
+    match (s.keys.find_index { x => x == k }) { .Some(i) => .Some(s.vals[i]), .None => .None }
+}
+
+pub fn Stats.has(s: Stats, k: str) -> bool { s.keys.contains(k) }
+
+pub fn Stats.set(mut s: Stats, k: str, v: f64) {
+    if (s.keys.find_index { x => x == k }) is .Some(i) { s.vals[i] = v; return }
+    if is_index_key(k) {
+        let n: i64 = std.num.parse_i64(k) ?? 0
+        let at: u64 = 0
+        while at < s.keys.len() && is_index_key(s.keys[at]) && (std.num.parse_i64(s.keys[at]) ?? 0) < n { at += 1 }
+        s.keys.insert(at, k.clone()) ?? ()
+        s.vals.insert(at, v) ?? ()
+        return
+    }
+    s.keys.push(k.clone())
+    s.vals.push(v)
+}
+
+/// `s[id] ?? 0`.
+pub fn sv(s: Stats, id: i64) -> f64 { s.get("$id") ?? 0.0 }
+pub fn sh(s: Stats, id: i64) -> bool { s.has("$id") }
+
+pub fn Stats.text(s: Stats) -> str {
+    let parts: Vec<str> = []
+    for i in 0..s.keys.len() {
+        let v: f64 = s.vals[i]
+        let val: str = if v != v || !v.is_finite() { "null" } else { sl.model.js_number(v) }
+        parts.push("${std.json.encode(s.keys[i])}:$val")
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+
+impl std.Json for Stats {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_raw_or_null(mut out, mut at, x.text()) }
+    fn from_json(bytes: [u8], mut at: u64) -> Stats fails { std.json.Bad } {
+        let raw: sl.model.RawJson = std.Json.from_json(bytes, mut at)?
+        stats_in_order(raw.json)
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Stats fails { std.json.Bad } {
+        let raw: sl.model.RawJson = std.Json.from_json_at(bytes, mut at, depth)?
+        stats_in_order(raw.json)
+    }
+    fn absent() -> Stats fails { std.json.Bad } { Stats.empty() }
+}
+
+/// An object's numbers in document order, as `JSON.parse` keeps them (null
+/// and other non-numbers are left out).
+priv fn stats_in_order(text: str) -> Stats {
+    let out = Stats.empty()
+    let doc = std.json.Doc.parse(text) catch { _ => return out }
+    let root = doc.root()
+    if !root.is_object() { return out }
+    let it = root.fields()
+    loop {
+        let .Some(f) = it.next(root) else { break }
+        if f.value.is_number() { if f.value.as_f64() is .Some(v) { out.set(f.key_str(), v) } }
+    }
+    out
+}
+
+/// ESPN numbers may arrive as text ("Infinity") or as `{ score }`; anything
+/// else (null, booleans) is left out, as `Number.isNaN` drops it.
+pub fn to_stats(raw: Option<Map<str, sl.model.RawJson>>) -> Stats {
+    let out = Stats.empty()
+    let .Some(m) = raw else { return out }
+    for k in m.keys() {
+        let .Some(r) = m.lookup(k) else { continue }
+        let t: str = r.json.trim().clone()
+        let n: f64 = if t.starts_with("\"") {
+            sl.model.js_to_number(std.json.decode<str>(t) ?? "x")
+        } else if t.starts_with("{") {
+            score_field(t)
+        } else if t == "true" || t == "false" || t == "null" || t.starts_with("[") {
+            0.0 / 0.0
+        } else {
+            sl.model.js_to_number(t)
+        }
+        if n == n { out.set(k, n) }
+    }
+    out
+}
+
+/// `Number(value.score)` of an object (NaN without one).
+priv fn score_field(t: str) -> f64 {
+    let doc = std.json.Doc.parse(t) catch { _ => return 0.0 / 0.0 }
+    let .Some(node) = doc.root().get("score") else { return 0.0 / 0.0 }
+    if node.as_f64() is .Some(f) { return f }
+    if node.as_str() is .Some(st) { return sl.model.js_to_number(st) }
+    if node.as_bool() is .Some(b) { return if b { 1.0 } else { 0.0 } }
+    // null is 0; arrays and objects are NaN (or their single value: rare).
+    if node.is_null() { 0.0 } else { 0.0 / 0.0 }
+}
+
+/// Counting stats added (finite values only).
+pub fn add_stats(all: Vec<Stats>) -> Stats {
+    let out = Stats.empty()
+    for s in all {
+        for i in 0..s.keys.len() {
+            let n: f64 = s.vals[i]
+            if n.is_finite() { out.set(s.keys[i], (out.get(s.keys[i]) ?? 0.0) + n) }
+        }
+    }
+    out
+}
+
+/// A category's definition.
+priv struct Def {
+    label: str,
+    reverse: bool,
+    computed: bool,
+    innings: bool,
+    /// `whole`, `avg`, `two`, `innings`.
+    format: str,
+    /// Volume: unit, day minimum, matchup minimum (none: a count).
+    volume: Option<(str, i64, i64)>,
+}
+
+priv fn d(label: str, format: str) -> Option<Def> { .Some(Def { label: label.clone(), reverse: false, computed: false, innings: false, format: format.clone(), volume: .None }) }
+priv fn rev(label: str) -> Option<Def> { .Some(Def { label: label.clone(), reverse: true, computed: false, innings: false, format: "whole", volume: .None }) }
+priv fn rate(label: str, format: str, reverse: bool, innings: bool, volume: Option<(str, i64, i64)>) -> Option<Def> {
+    .Some(Def { label: label.clone(), reverse, computed: true, innings, format: format.clone(), volume: volume.clone() })
+}
+
+priv fn def_of(sport: FantasySport, id: i64) -> Option<Def> {
+    match sport {
+        .Football => .None,
+        .Basketball => {
+            if id == 0 { return d("PTS", "whole") }
+            if id == 1 { return d("BLK", "whole") }
+            if id == 2 { return d("STL", "whole") }
+            if id == 3 { return d("AST", "whole") }
+            if id == 4 { return d("OREB", "whole") }
+            if id == 5 { return d("DREB", "whole") }
+            if id == 6 { return d("REB", "whole") }
+            if id == 9 { return rev("PF") }
+            if id == 11 { return rev("TO") }
+            if id == 13 { return d("FGM", "whole") }
+            if id == 14 { return d("FGA", "whole") }
+            if id == 15 { return d("FTM", "whole") }
+            if id == 16 { return d("FTA", "whole") }
+            if id == 17 { return d("3PM", "whole") }
+            if id == 18 { return d("3PA", "whole") }
+            if id == 19 { return rate("FG%", "avg", false, false, .Some(("FGA", 5, 20))) }
+            if id == 20 { return rate("FT%", "avg", false, false, .Some(("FTA", 3, 10))) }
+            if id == 21 { return rate("3P%", "avg", false, false, .Some(("3PA", 3, 10))) }
+            if id == 36 { return rate("A/TO", "two", false, false, .Some(("AST", 4, 15))) }
+            if id == 37 { return d("DD", "whole") }
+            if id == 38 { return d("TD", "whole") }
+            if id == 40 { return d("MIN", "whole") }
+            .None
+        },
+        .Baseball => {
+            if id == 0 { return d("AB", "whole") }
+            if id == 1 { return d("H", "whole") }
+            if id == 2 { return rate("AVG", "avg", false, false, .Some(("AB", 3, 10))) }
+            if id == 3 { return d("2B", "whole") }
+            if id == 4 { return d("3B", "whole") }
+            if id == 5 { return d("HR", "whole") }
+            if id == 8 { return d("TB", "whole") }
+            if id == 9 { return rate("SLG", "avg", false, false, .Some(("AB", 3, 10))) }
+            if id == 10 { return d("BB", "whole") }
+            if id == 17 { return rate("OBP", "avg", false, false, .Some(("PA", 3, 10))) }
+            if id == 18 { return rate("OPS", "avg", false, false, .Some(("PA", 3, 10))) }
+            if id == 20 { return d("R", "whole") }
+            if id == 21 { return d("RBI", "whole") }
+            if id == 23 { return d("SB", "whole") }
+            if id == 24 { return rev("CS") }
+            if id == 25 { return rate("SBN", "whole", false, false, .None) }
+            if id == 27 { return rev("SO") }
+            if id == 34 { return d("IP", "innings") }
+            if id == 37 { return rev("H") }
+            if id == 39 { return rev("BB") }
+            if id == 41 { return rate("WHIP", "two", true, true, .Some(("IP", 3, 5))) }
+            if id == 45 { return rev("ER") }
+            if id == 47 { return rate("ERA", "two", true, true, .Some(("IP", 3, 5))) }
+            if id == 48 { return d("K", "whole") }
+            if id == 49 { return rate("K/9", "two", false, true, .Some(("IP", 3, 5))) }
+            if id == 53 { return d("W", "whole") }
+            if id == 54 { return rev("L") }
+            if id == 57 { return d("SV", "whole") }
+            if id == 60 { return d("HD", "whole") }
+            if id == 63 { return d("QS", "whole") }
+            if id == 83 { return rate("SVHD", "whole", false, false, .None) }
+            .None
+        },
+    }
+}
+
+priv fn ratio(num: f64, den: f64) -> Option<f64> { if den > 0.0 { .Some(num / den) } else { .None } }
+
+priv fn obp(s: Stats) -> Option<f64> {
+    if !sh(s, 0) { return .None }
+    ratio(sv(s, 1) + sv(s, 10) + sv(s, 12), sv(s, 0) + sv(s, 10) + sv(s, 12) + sv(s, 13))
+}
+
+/// A computed category's value from components (`None`: not enough).
+priv fn compute(sport: FantasySport, id: i64, s: Stats) -> Option<f64> {
+    match sport {
+        .Basketball => {
+            if id == 19 { return if sh(s, 14) { ratio(sv(s, 13), sv(s, 14)) } else { .None } }
+            if id == 20 { return if sh(s, 16) { ratio(sv(s, 15), sv(s, 16)) } else { .None } }
+            if id == 21 { return if sh(s, 18) { ratio(sv(s, 17), sv(s, 18)) } else { .None } }
+            if id == 36 { return if sh(s, 3) { ratio(sv(s, 3), sv(s, 11)) } else { .None } }
+            .None
+        },
+        .Baseball => {
+            if id == 2 { return if sh(s, 0) { ratio(sv(s, 1), sv(s, 0)) } else { .None } }
+            if id == 9 { return if sh(s, 0) { ratio(sv(s, 8), sv(s, 0)) } else { .None } }
+            if id == 17 { return obp(s) }
+            if id == 18 {
+                let o = obp(s)
+                let slg: Option<f64> = if sh(s, 0) { ratio(sv(s, 8), sv(s, 0)) } else { .None }
+                return match (o, slg) { (.Some(a), .Some(b)) => .Some(a + b), _ => .None }
+            }
+            if id == 25 { return if sh(s, 23) { .Some(sv(s, 23) - sv(s, 24)) } else { .None } }
+            if id == 41 { return ratio(3.0 * (sv(s, 37) + sv(s, 39)), sv(s, 34)) }
+            if id == 47 { return ratio(27.0 * sv(s, 45), sv(s, 34)) }
+            if id == 49 { return ratio(27.0 * sv(s, 48), sv(s, 34)) }
+            if id == 83 { return if sv(s, 83) > 0.0 { .Some(sv(s, 83)) } else if sh(s, 57) { .Some(sv(s, 57) + sv(s, 60)) } else { .None } }
+            .None
+        },
+        .Football => .None,
+    }
+}
+
+/// Innings from outs: 16 outs → "5.1".
+pub fn innings(outs: f64) -> str {
+    "${sl.model.js_string((outs / 3.0).floor())}.${sl.model.js_string(sl.model.js_round(js_mod(outs, 3.0)))}"
+}
+
+/// JavaScript's `%` on doubles.
+pub fn js_mod(a: f64, b: f64) -> f64 {
+    if b == 0.0 || a != a || b != b || !a.is_finite() { return 0.0 / 0.0 }
+    if !b.is_finite() { return a }
+    let r: f64 = a - b * (a / b).trunc()
+    // `trunc` can be off by one ulp of the quotient: keep |r| < |b| with a's sign.
+    if r.abs() >= b.abs() { a - b * ((a / b).trunc() + (if (a < 0.0) == (b < 0.0) { 1.0 } else { -1.0 })) } else { r }
+}
+
+priv fn format_with(kind: str, v: f64) -> str {
+    if kind == "avg" {
+        let t: str = sl.format.to_fixed(v, 3)
+        return if t.starts_with("0.") { t[1..].clone() } else { t }
+    }
+    if kind == "two" { return sl.format.to_fixed(v, 2) }
+    if kind == "innings" { return innings(v) }
+    sl.model.js_string(sl.model.js_round(v))
+}
+
+pub fn is_category_scoring(scoring_type: Option<str>) -> bool {
+    let .Some(t) = scoring_type else { return false }
+    t.contains("CATEGOR") && !t.contains("ROTO")
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueCategory {
+    @std.Json(rename: "statId") pub stat_id: i64,
+    pub label: str,
+    pub reverse: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScoringItem {
+    @std.Json(rename: "statId", omit_empty: true) pub stat_id: Option<i64>,
+    @std.Json(rename: "isReverseItem", omit_empty: true) pub is_reverse_item: Option<bool>,
+}
+
+priv fn default_categories(sport: FantasySport) -> Vec<i64> {
+    match sport { .Football => [], .Basketball => [19, 20, 17, 6, 3, 2, 1, 11, 0], .Baseball => [20, 5, 21, 23, 2, 53, 57, 48, 47, 41] }
+}
+
+/// A league's categories from its scoring settings, in display order.
+pub fn league_categories(sport: FantasySport, items: Vec<ScoringItem>) -> Vec<LeagueCategory> {
+    let ids: Vec<(i64, Option<bool>)> = []
+    for i in items { if i.stat_id is .Some(id) { ids.push((id, i.is_reverse_item)) } }
+    if ids.len() == 0 { for id in default_categories(sport) { ids.push((id, .None)) } }
+    let order: Vec<i64> = if sport is .Basketball { [19, 20, 21, 17, 6, 3, 2, 1, 11, 0] } else { [] }
+    let ranked: Vec<(u64, i64, Option<bool>)> = []
+    for (id, r) in ids {
+        let rk: u64 = (order.find_index { x => x == id }) ?? order.len()
+        ranked.push((rk, id, r))
+    }
+    ranked.sort_by { a, b => if a.0 < b.0 { std.Ordering.Less } else if a.0 > b.0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let out: Vec<LeagueCategory> = []
+    for (_, id, r) in ranked {
+        let def = def_of(sport, id)
+        out.push(LeagueCategory {
+            stat_id: id,
+            label: match def { .Some(x) => x.label.clone(), .None => "Stat $id" },
+            reverse: r ?? (match def { .Some(x) => x.reverse, .None => false }),
+        })
+    }
+    out
+}
+
+/// A category's value from a stat line (`None`: nothing to show yet).
+pub fn category_value(sport: FantasySport, id: i64, s: Stats, fallback: Option<Stats>) -> Option<f64> {
+    if def_of(sport, id) is .Some(x) && x.computed {
+        if compute(sport, id, s) is .Some(c) { return .Some(c) }
+        return match fallback { .Some(f) => match f.get("$id") { .Some(g) if g.is_finite() => .Some(g), _ => .None }, .None => .None }
+    }
+    s.get("$id")
+}
+
+/// A category computed from others (AVG, ERA, FG%), not counted.
+pub fn is_rate(sport: FantasySport, id: i64) -> bool { match def_of(sport, id) { .Some(x) => x.computed, .None => false } }
+
+pub fn format_category(sport: FantasySport, id: i64, value: Option<f64>) -> str {
+    let .Some(v) = value else { return "—" }
+    if !v.is_finite() { return "—" }
+    format_with(match def_of(sport, id) { .Some(x) => x.format.clone(), .None => "whole" }, v)
+}
+
+/// A rate's volume: what a Player needs to rank in its Scoring leaders.
+pub fn rate_volume_of(sport: FantasySport, id: i64, s: Stats) -> f64 {
+    let .Some(x) = def_of(sport, id) else { return 0.0 }
+    let .Some((unit, _, _)) = x.volume else { return 0.0 }
+    if unit == "AB" { return sv(s, 0) }
+    if unit == "PA" { return sv(s, 0) + sv(s, 10) + sv(s, 12) + sv(s, 13) }
+    if unit == "IP" { return sv(s, 34) / 3.0 }
+    if unit == "FGA" { return sv(s, 14) }
+    if unit == "FTA" { return sv(s, 16) }
+    if unit == "3PA" { return sv(s, 18) }
+    if unit == "AST" { return sv(s, 3) }
+    0.0
+}
+
+/// The minimum and label of a rate's volume over a span (`None`: a count).
+pub fn rate_volume(sport: FantasySport, id: i64, matchup: bool) -> Option<(i64, str)> {
+    let .Some(x) = def_of(sport, id) else { return .None }
+    let .Some((unit, day, whole_matchup)) = x.volume else { return .None }
+    let minimum: i64 = if matchup { whole_matchup } else { day }
+    .Some((minimum, "$minimum+ $unit"))
+}
+
+/// A rate's parts on a line: "8-15", "5.1 IP".
+pub fn rate_parts(sport: FantasySport, id: i64, s: Stats) -> Option<str> {
+    let .Some(x) = def_of(sport, id) else { return .None }
+    if x.volume is .None { return .None }
+    match sport {
+        .Basketball => {
+            if id == 19 { return .Some("${sl.model.js_string(sv(s, 13))}-${sl.model.js_string(sv(s, 14))}") }
+            if id == 20 { return .Some("${sl.model.js_string(sv(s, 15))}-${sl.model.js_string(sv(s, 16))}") }
+            if id == 21 { return .Some("${sl.model.js_string(sv(s, 17))}-${sl.model.js_string(sv(s, 18))}") }
+            if id == 36 { return .Some("${sl.model.js_string(sv(s, 3))}-${sl.model.js_string(sv(s, 11))}") }
+            .None
+        },
+        .Baseball => {
+            if id == 41 || id == 47 || id == 49 { return .Some("${innings(sv(s, 34))} IP") }
+            .Some("${sl.model.js_string(sv(s, 1))}-${sl.model.js_string(sv(s, 0))}")
+        },
+        .Football => .None,
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CategoryResult {
+    @std.Json(rename: "statId") pub stat_id: i64,
+    pub label: str,
+    pub reverse: bool,
+    pub mine: str,
+    pub opponent: str,
+    @std.Json(rename: "mineValue", raw: true, omit_empty: true) pub mine_value: str = "",
+    @std.Json(rename: "opponentValue", raw: true, omit_empty: true) pub opponent_value: str = "",
+    pub leader: Option<str>,
+}
+
+pub fn CategoryResult.mine_num(c: CategoryResult) -> Option<f64> { sl.model.tri_get<f64>(c.mine_value) }
+pub fn CategoryResult.opponent_num(c: CategoryResult) -> Option<f64> { sl.model.tri_get<f64>(c.opponent_value) }
+
+/// Totals and ESPN's own values (for a ratio whose components are missing).
+@derive(Eq, Show)
+pub struct SideTotals {
+    pub totals: Stats,
+    pub given: Stats,
+}
+
+priv fn finite_num(n: Option<f64>) -> str {
+    match n { .Some(v) if v.is_finite() => sl.model.js_number(v), _ => "null" }
+}
+
+/// Each category's values and who leads it.
+pub fn score_categories(sport: FantasySport, categories: Vec<LeagueCategory>, mine: SideTotals, opponent: Option<SideTotals>, minimum_outs: Option<f64>) -> Vec<CategoryResult> {
+    let out: Vec<CategoryResult> = []
+    for c in categories {
+        let a: Option<f64> = category_value(sport, c.stat_id, mine.totals, .Some(mine.given.clone()))
+        let b: Option<f64> = match opponent { .Some(o) => category_value(sport, c.stat_id, o.totals, .Some(o.given.clone())), .None => .None }
+        let leader: Option<str> = .None
+        if opponent is .Some(o) {
+            let qa: bool = match minimum_outs { .Some(m) => sv(mine.totals, 34) >= m, .None => true }
+            let qb: bool = match minimum_outs { .Some(m) => sv(o.totals, 34) >= m, .None => true }
+            let is_innings: bool = match def_of(sport, c.stat_id) { .Some(x) => x.innings, .None => false }
+            if is_innings && minimum_outs is .Some(_) && (!qa || !qb) {
+                leader = .Some(if qa { "mine" } else if qb { "opponent" } else { "tie" })
+            } else if a is .None && b is .None {
+                leader = .None
+            } else {
+                let inf: f64 = if c.reverse { 1.0 / 0.0 } else { -1.0 / 0.0 }
+                let x: f64 = a ?? inf
+                let y: f64 = b ?? inf
+                leader = .Some(if x == y { "tie" } else if (x > y) != c.reverse { "mine" } else { "opponent" })
+            }
+        }
+        out.push(CategoryResult {
+            stat_id: c.stat_id, label: c.label.clone(), reverse: c.reverse,
+            mine: format_category(sport, c.stat_id, a),
+            opponent: format_category(sport, c.stat_id, b),
+            mine_value: finite_num(a),
+            opponent_value: finite_num(b),
+            leader,
+        })
+    }
+    out
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Tally {
+    pub wins: i64,
+    pub losses: i64,
+    pub ties: i64,
+}
+
+/// "6-3-1": categories won, lost and tied, from the Viewer's side.
+pub fn tally(results: Vec<CategoryResult>) -> Tally {
+    let t = Tally { wins: 0, losses: 0, ties: 0 }
+    for r in results {
+        if r.leader == .Some("mine") { t.wins += 1 } else if r.leader == .Some("opponent") { t.losses += 1 } else if r.leader == .Some("tie") { t.ties += 1 }
+    }
+    t
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LabelValue {
+    pub label: str,
+    pub value: str,
+}
+
+/// A Player's day in a category league, short: "2-4, HR, 2 RBI".
+pub fn player_day_line(sport: FantasySport, categories: Vec<LeagueCategory>, s: Stats) -> Vec<LabelValue> {
+    let out: Vec<LabelValue> = []
+    if sport is .Baseball {
+        if sv(s, 34) > 0.0 { out.push(LabelValue { label: "IP", value: innings(sv(s, 34)) }) }
+        else if sv(s, 0) > 0.0 || sv(s, 10) > 0.0 { out.push(LabelValue { label: "H/AB", value: "${sl.model.js_string(sv(s, 1))}-${sl.model.js_string(sv(s, 0))}" }) }
+    }
+    if sport is .Basketball && sv(s, 14) > 0.0 { out.push(LabelValue { label: "FG", value: "${sl.model.js_string(sv(s, 13))}-${sl.model.js_string(sv(s, 14))}" }) }
+    if sport is .Basketball && sv(s, 16) > 0.0 { out.push(LabelValue { label: "FT", value: "${sl.model.js_string(sv(s, 15))}-${sl.model.js_string(sv(s, 16))}" }) }
+    for c in categories {
+        if is_rate(sport, c.stat_id) { continue }
+        let .Some(n) = s.get("${c.stat_id}") else { continue }
+        if n == 0.0 { continue }
+        out.push(LabelValue { label: c.label.clone(), value: format_category(sport, c.stat_id, .Some(n)) })
+    }
+    out
+}

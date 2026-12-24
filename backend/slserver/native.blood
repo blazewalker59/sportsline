@@ -1,0 +1,283 @@
+/// The Mac app's browser sign-in (`lib/native/connect.ts`, docs/adr/0013):
+///
+///   1. The app opens `GET /native/connect?redirect=http://127.0.0.1:<port>/callback&state=<s>`.
+///   2. Sign-in starts with Google (always the account chooser), the request
+///      sealed in a cookie for five minutes.
+///   3. Google returns through Better Auth to `/native/connect/complete`,
+///      which makes a device token for the session's Viewer and redirects to
+///      the app's loopback listener with it.
+namespace slserver
+
+pub const CONNECT_PATH: str = "/native/connect"
+pub const COMPLETE_PATH: str = "/native/connect/complete"
+pub const PENDING_MS: i64 = 300000
+pub const MAX_DEVICES: u64 = 10
+priv const CONNECT_COOKIE: str = "sl_native_connect"
+priv const DEFAULT_DEVICE_NAME: str = "Mac"
+
+/// What the sealed cookie carries.
+priv struct NativePending { id: str, redirect: str, state: str, name: str, at: i64 }
+
+/// A pattern's groups over `s` (as text), when it matches.
+priv fn re_match(pattern: str, s: str) -> Option<Vec<str>> {
+    let .Some(re) = sl.re.compile(pattern) else { return .None }
+    let all = sl.re.all_groups(re, s)
+    if all.len() == 0 { return .None }
+    let out: Vec<str> = []
+    for i in 0..all[0].len() { out.push(sl.re.group(all[0], s, i)) }
+    .Some(out)
+}
+
+/// `validRedirect`: the app's loopback callback, a real port.
+pub fn valid_redirect(value: Option<str>) -> Option<str> {
+    let .Some(v) = value else { return .None }
+    let .Some(groups) = re_match("^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):([1-9]\\d{0,4})\\/callback\\z", v) else { return .None }
+    let port: i64 = if groups.len() > 1 { sl.model.js_to_number(groups[1]).to_i64() } else { 0 }
+    if port <= 65535 { .Some(v.clone()) } else { .None }
+}
+
+priv fn valid_state(s: str) -> bool { re_match("^[\\w.~-]{8,256}\\z", s) is .Some(_) }
+
+/// `deviceName`: no control characters, trimmed, 60 UTF-16 units, or "Mac".
+priv fn device_name(value: Option<str>) -> str {
+    let clean = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(value ?? "").view_of() { if b >= 32u8 && b != 127u8 { clean.push_byte(b) } }
+    let name: str = js_slice_units(sl.model.js_trim(clean.to_str() ?? ""), 60)
+    if name == "" { DEFAULT_DEVICE_NAME } else { name }
+}
+
+// ---- The signed cookie ----
+
+priv fn connect_cookie(secure: bool, value: str, max_age: i64) -> str {
+    "$CONNECT_COOKIE=$value; Path=$CONNECT_PATH; Max-Age=$max_age; HttpOnly; SameSite=Lax${if secure { "; Secure" } else { "" }}"
+}
+
+/// `readCookie`: the first pair with this name.
+priv fn read_cookie(header: Option<str>, name: str) -> Option<str> {
+    for part in (header ?? "").split(";") {
+        let at: u64 = part.find("=") ?? 0
+        if at > 0 && sl.model.js_trim(part[0..at]) == name { return .Some(sl.model.js_trim(part[at + 1..])) }
+    }
+    .None
+}
+
+priv fn connect_key(secret: str) -> Vec<u8> { std.bytes.of_str("native-connect:$secret") }
+
+priv fn pending_json(p: NativePending) -> str {
+    "{\"id\":${std.json.encode(p.id)},\"redirect\":${std.json.encode(p.redirect)},\"state\":${std.json.encode(p.state)},\"name\":${std.json.encode(p.name)},\"at\":${p.at}}"
+}
+
+priv fn seal_pending(secret: str, p: NativePending) -> str {
+    let body: Vec<u8> = std.bytes.of_str(pending_json(p))
+    let sig = std.crypto.hmac_sha256(connect_key(secret).view_of(), body.view_of())
+    "${b64url(body.view_of())}.${b64url(sig)}"
+}
+
+/// `atob` over base64url: none of `=`-free text's other characters allowed.
+priv fn from_b64url(text: str) -> Option<Vec<u8>> {
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        if !((c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 45u8 || c == 95u8) { return .None }
+    }
+    if text.len() % 4 == 1 { return .None }
+    .Some(b64url_decode(text))
+}
+
+priv fn unseal_pending(secret: str, value: Option<str>) -> Option<NativePending> {
+    let .Some(v) = value else { return .None }
+    let parts: Vec<str> = v.split(".")
+    if parts.len() != 2 || parts[0] == "" || parts[1] == "" { return .None }
+    let .Some(bytes) = from_b64url(parts[0]) else { return .None }
+    let .Some(sig) = from_b64url(parts[1]) else { return .None }
+    let want = std.crypto.hmac_sha256(connect_key(secret).view_of(), bytes.view_of())
+    if sig.len() != 32 { return .None }
+    let diff: u8 = 0u8
+    for i in 0..32u64 { diff = diff | (sig[i] ^ want[i]) }
+    if diff != 0u8 { return .None }
+    let text: str = std.text.from_utf8_lossy(bytes.view_of())
+    let doc = std.json.Doc.parse(text) catch { _ => return .None }
+    let r = doc.root()
+    // Signed by us, but checked again as if it weren't.
+    let id_opt: Option<str> = match r.get("id") { .Some(x) => x.as_str(), .None => .None }
+    let .Some(id) = id_opt else { return .None }
+    let .Some(at_node) = r.get("at") else { return .None }
+    if !at_node.is_number() { return .None }
+    let redirect: str = match r.get("redirect") { .Some(x) => x.as_str() ?? "", .None => "" }
+    let state: str = match r.get("state") { .Some(x) => x.as_str() ?? "", .None => "" }
+    if valid_redirect(.Some(redirect.clone())) is .None || !valid_state(state) { return .None }
+    .Some(NativePending { id, redirect, state, name: match r.get("name") { .Some(x) => x.as_str() ?? "", .None => "" }, at: at_node.as_i64() ?? 0 })
+}
+
+// ---- The only page: when something's wrong ----
+
+priv fn escape_html(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+priv fn connect_page(status: u16, message: str, extra: Vec<(str, str)>) -> ApiResponse {
+    let html: str = "<!doctype html>
+<html lang=\"en\"><head><meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+<meta name=\"color-scheme\" content=\"light dark\">
+<title>Sportsline for Mac</title>
+<style>
+:root{--bg:#e9e8e3;--surface:#f5f4ef;--fg:#121212;--muted:#64635d;--signal:#ff4f00}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--surface:#1a1a1a;--fg:#ededed;--muted:#8a8a84}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 Inter,system-ui,sans-serif}
+main{max-width:22rem;margin:1rem;padding:1.5rem;border-radius:14px;background:var(--surface);box-shadow:inset 0 1px 0 rgb(255 255 255 / .08)}
+h1{margin:0 0 .5rem;font-size:1.05rem;display:flex;align-items:center;gap:.5rem}
+h1 i{width:.5rem;height:.5rem;border-radius:50%;background:var(--signal)}
+p{margin:0;color:var(--muted)}
+</style></head>
+<body><main><h1><i></i>Sportsline for Mac</h1><p>${escape_html(message)}</p></main></body></html>"
+    let headers: Vec<(str, str)> = [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")]
+    for h in extra { headers.push(h.clone()) }
+    ApiResponse { status, headers, body: .Some(html) }
+}
+
+// ---- URLs ----
+
+/// `new URL(u)` then `searchParams.set(k, v)` for each: the query re-serialized
+/// (`application/x-www-form-urlencoded`), a set key replaced in place.
+priv fn url_with_params(u: str, set: Vec<(str, str)>) -> str {
+    let hash_at: u64 = u.find("#") ?? u.len()
+    let base_q: str = u[0..hash_at].clone()
+    let frag: str = u[hash_at..].clone()
+    let q_at: Option<u64> = if base_q.contains("?") { .Some(base_q.find("?") ?? 0) } else { .None }
+    let path: str = match q_at { .Some(i) => base_q[0..i].clone(), .None => base_q.clone() }
+    let pairs: Vec<(str, str)> = []
+    if q_at is .Some(i) {
+        let query: str = base_q[i + 1..].clone()
+        let parts: Vec<str> = query.split("&")
+        for part in parts {
+            if part == "" { continue }
+            let eq: Option<u64> = if part.contains("=") { .Some(part.find("=") ?? 0) } else { .None }
+            let (k, v) = match eq { .Some(x) => (part[0..x].clone(), part[x + 1..].clone()), .None => (part.clone(), "") }
+            pairs.push((form_decode(k), form_decode(v)))
+        }
+    }
+    for (k, v) in set {
+        let first: Option<u64> = pairs.find_index { p => p.0 == k }
+        match first {
+            .Some(i) => {
+                let kept: Vec<(str, str)> = []
+                for j in 0..pairs.len() { if j == i { kept.push((k.clone(), v.clone())) } else if pairs[j].0 != k { kept.push(pairs[j].clone()) } }
+                pairs = kept
+            },
+            .None => pairs.push((k.clone(), v.clone())),
+        }
+    }
+    let enc: Vec<str> = []
+    for (k, v) in pairs { enc.push("${form_encode(k)}=${form_encode(v)}") }
+    // A URL with a path-less origin gains its `/`.
+    let at: u64 = path.find("://") catch { NotFound => 0 }
+    let shown: str = if at > 0 && !path[at + 3..].contains("/") { "$path/" } else { path }
+    "$shown${if enc.len() > 0 { "?${std.text.join(enc, "&")}" } else { "" }}$frag"
+}
+
+/// `application/x-www-form-urlencoded` decoding: `+` a space, `%XX` a byte.
+priv fn form_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c == 43u8 { out.push_byte(32u8); i += 1; continue }
+        if c == 37u8 && i + 2 < s.len() {
+            let h = hex_val(s.byte(i + 1))
+            let l = hex_val(s.byte(i + 2))
+            if h is .Some(a) && l is .Some(b) { out.push_byte(a * 16u8 + b); i += 3; continue }
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn hex_val(c: u8) -> Option<u8> {
+    if c >= 48u8 && c <= 57u8 { return .Some(c - 48u8) }
+    if c >= 97u8 && c <= 102u8 { return .Some(c - 87u8) }
+    if c >= 65u8 && c <= 70u8 { return .Some(c - 55u8) }
+    .None
+}
+
+// ---- The two steps ----
+
+/// `serveNativeConnect`.
+pub fn serve_native_connect(req: ApiRequest, mut st: ApiState, now_ms: i64) -> ApiResponse needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } {
+    if req.method != "GET" { return connect_page(405, "This page only opens from the Mac app.", [("allow", "GET")]) }
+    let url = parse_url(req.target)
+    let r: Result<ApiResponse, sql.Error> = try {
+        if url.path == COMPLETE_PATH { connect_complete(req, mut st, now_ms)? } else { connect_start(req, mut st, now_ms) }
+    }
+    match r {
+        .Ok(x) => x,
+        .Err(e) => {
+            report_error("native-connect", "Error: ${std.text.show(e)}", [("path", std.json.encode(url.path))], now_ms)
+            connect_page(500, "Something went wrong. Try signing in from the app again.", [])
+        },
+    }
+}
+
+priv fn connect_start(req: ApiRequest, mut st: ApiState, now_ms: i64) -> ApiResponse needs { sql.Db, std.sys.Random } {
+    let url = parse_url(req.target)
+    let redirect = valid_redirect(url.param("redirect"))
+    let state: str = url.param("state") ?? ""
+    // A bad request never redirects anywhere: it can't be trusted to.
+    let .Some(back) = redirect else { return connect_page(400, "This sign-in link isn’t valid. Start again from the Sportsline app.", []) }
+    if !valid_state(state) { return connect_page(400, "This sign-in link isn’t valid. Start again from the Sportsline app.", []) }
+    let pending = NativePending { id: st.uuid(), redirect: back, state, name: device_name(url.param("name")), at: now_ms }
+    let (to, state_cookie) = start_social(mut st, COMPLETE_PATH, .Some(COMPLETE_PATH), now_ms)
+    // Google's account chooser every time.
+    let google: str = url_with_params(to, [("prompt", "select_account")])
+    let secure: bool = st.auth.base_url.starts_with("https://")
+    ApiResponse { status: 302, headers: [("location", google), ("cache-control", "no-store"), ("set-cookie", state_cookie), ("set-cookie", connect_cookie(secure, seal_pending(st.auth.secret, pending), PENDING_MS / 1000))], body: .None }
+}
+
+@derive(sql.Row)
+priv struct TokenIdRow { id: str }
+
+priv fn connect_complete(req: ApiRequest, mut st: ApiState, now_ms: i64) -> ApiResponse needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let url = parse_url(req.target)
+    let secure: bool = st.auth.base_url.starts_with("https://")
+    let pending = unseal_pending(st.auth.secret, read_cookie(req.header("cookie"), CONNECT_COOKIE))
+    let clear: str = connect_cookie(secure, "", 0)
+    let .Some(p) = pending else { return connect_page(400, "This sign-in has expired. Start again from the Sportsline app.", [("set-cookie", clear)]) }
+    if now_ms - p.at > PENDING_MS { return connect_page(400, "This sign-in has expired. Start again from the Sportsline app.", [("set-cookie", clear)]) }
+    // Better Auth sends a failed or cancelled Google sign-in here as ?error=.
+    if url.param("error") is .Some(_) { return back_to_app(p, [("error", "access_denied")], clear) }
+    let session = api_get_session(req, st.auth, now_ms)
+    // Only a session this sign-in made: an older one never stands in.
+    let .Some((user_id, created)) = session else { return back_to_app(p, [("error", "access_denied")], clear) }
+    let made: Option<i64> = sl.time.parse_opt(created)
+    if user_id == "" || !(match made { .Some(m) => m >= p.at - 1000, .None => false }) { return back_to_app(p, [("error", "access_denied")], clear) }
+    // The pending id is the token's id: a second complete of the same request fails here.
+    let exists = sql"SELECT id FROM api_tokens WHERE id = ${p.id}".query_opt<TokenIdRow>()?
+    if exists is .Some(_) { return connect_page(400, "This sign-in was already used. Start again from the Sportsline app.", [("set-cookie", clear)]) }
+    let token: str = "sl_${b64url(st.random_bytes(32).view_of())}"
+    let hash: str = hash_token(token)
+    let prefix: str = token[0..10].clone()
+    let created_at: str = sl.time.iso_ms(now_ms)
+    let _ = sql"INSERT INTO api_tokens (id, viewer_id, name, token_hash, prefix, scopes, kind, created_at) VALUES (${p.id}, $user_id, ${p.name}, $hash, $prefix, '[\"read\",\"account\"]', 'device', $created_at)".exec()?
+    retire_old_devices(user_id, p.id, now_ms)?
+    back_to_app(p, [("token", token)], clear)
+}
+
+/// The app's loopback listener, with the outcome and its state.
+priv fn back_to_app(p: NativePending, params: Vec<(str, str)>, clear: str) -> ApiResponse {
+    let all: Vec<(str, str)> = params.clone()
+    all.push(("state", p.state.clone()))
+    ApiResponse { status: 302, headers: [("location", url_with_params(p.redirect, all)), ("set-cookie", clear.clone()), ("cache-control", "no-store")], body: .None }
+}
+
+@derive(sql.Row)
+priv struct ActiveDevice { id: str }
+
+/// `retireOldDevices`: the least recently used past ten, revoked.
+priv fn retire_old_devices(viewer_id: str, keep_id: str, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let active = sql"SELECT id FROM api_tokens WHERE viewer_id = $viewer_id AND kind = 'device' AND revoked_at IS NULL AND id <> $keep_id ORDER BY coalesce(last_used_at, created_at) ASC, created_at ASC".query_as<ActiveDevice>()?
+    let over: i64 = active.len().to_i64() + 1 - MAX_DEVICES.to_i64()
+    if over <= 0 { return }
+    let at: str = sl.time.iso_ms(now_ms)
+    for i in 0..over.to_u64() {
+        let id: str = active[i].id.clone()
+        let _ = sql"UPDATE api_tokens SET revoked_at = $at WHERE id = $id AND viewer_id = $viewer_id".exec()?
+    }
+}

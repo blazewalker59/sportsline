@@ -1,0 +1,980 @@
+/// The Viewer's reads, as `/api/v1` serves them: who they are and their
+/// Follows (`viewer/read.ts`), their tabs (`timeline/scopes.ts`), their
+/// Kalshi and Fantasy links and leagues (`kalshi/read.ts`, `fantasy/read.ts`),
+/// a Sports Day's Games and Timeline (`timeline/read.ts`, `games/read.ts`)
+/// with Stakes and Reactions. Every shape is production's, key for key.
+namespace slserver
+
+/// A JSON value decoded, or `None` (null, absent, or not that shape).
+pub fn decode_opt<T: std.Json>(text: str) -> Option<T> {
+    if text == "" || text == "null" { return .None }
+    let v: T = std.json.decode<T>(text) catch { _ => return .None }
+    .Some(v)
+}
+
+priv fn parse_league_opt(code: Option<str>) -> Option<sl.model.League> {
+    match code { .Some(c) => sl.model.League.parse(c), .None => .None }
+}
+
+// ---- Rows ----
+
+@derive(sql.Row)
+pub struct ViewerRow {
+    pub id: str,
+    pub name: str,
+    pub image: Option<str>,
+    pub email: str,
+}
+
+/// `{ id, name, image, email }`.
+@derive(Eq, Show, std.Json)
+pub struct ViewerProfile {
+    pub id: str,
+    pub name: str,
+    pub image: Option<str>,
+    pub email: str,
+}
+
+pub fn ViewerProfile.of(r: ViewerRow) -> ViewerProfile { ViewerProfile { id: r.id.clone(), name: r.name.clone(), image: r.image.clone(), email: r.email.clone() } }
+
+@derive(sql.Row)
+priv struct FollowRow {
+    kind: str,
+    target: str,
+    team_name: Option<str>,
+    team_league: Option<str>,
+    team_logo: Option<str>,
+    player_name: Option<str>,
+    player_league: Option<str>,
+    player_position: Option<str>,
+    player_headshot: Option<str>,
+    player_team: Option<str>,
+    player_team_logo: Option<str>,
+}
+
+/// A Follow with what the UI shows of it.
+@derive(Eq, Show, std.Json)
+pub struct FollowEntry {
+    pub follow: sl.model.Follow,
+    pub label: str,
+    pub detail: Option<str>,
+    pub league: sl.model.League,
+    @std.Json(rename: "logoUrl") pub logo_url: Option<str>,
+    /// Players only: present, maybe null.
+    @std.Json(rename: "headshotUrl", raw: true, omit_empty: true) pub headshot_url: str = "",
+}
+
+priv fn league_label_full(l: sl.model.League) -> str {
+    match l { .Mlb => "MLB", .Nba => "NBA", .Nfl => "NFL", .Cfb => "College Football", .Cbb => "College Basketball", .Nhl => "NHL" }
+}
+
+/// `LEAGUE_LABELS` (model/leagues): the row's short names.
+pub fn league_label(l: sl.model.League) -> str {
+    match l { .Mlb => "MLB", .Nba => "NBA", .Nfl => "NFL", .Cfb => "CFB", .Cbb => "CBB", .Nhl => "NHL" }
+}
+
+pub fn follow_entries(viewer_id: str) -> Vec<FollowEntry> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT f.kind AS kind, f.target AS target, t.name AS team_name, t.league AS team_league, t.logo_url AS team_logo, p.name AS player_name, p.league AS player_league, p.position AS player_position, p.headshot_url AS player_headshot, (SELECT abbreviation FROM teams tt WHERE tt.id = p.team_id) AS player_team, (SELECT logo_url FROM teams tt WHERE tt.id = p.team_id) AS player_team_logo FROM follows f LEFT JOIN teams t ON f.kind = 'team' AND t.id = f.target LEFT JOIN players p ON f.kind = 'player' AND p.id = f.target WHERE f.viewer_id = $viewer_id ORDER BY f.created_at, f.kind, f.target".query_as<FollowRow>()?
+    let out: Vec<FollowEntry> = []
+    for r in rows {
+        if r.kind == "league" {
+            let .Some(l) = sl.model.League.parse(r.target) else { continue }
+            if l.is_college() { continue }
+            out.push(FollowEntry { follow: .League { league: l }, label: league_label_full(l), detail: .None, league: l, logo_url: .None })
+        } else if r.kind == "team" {
+            let .Some(name) = r.team_name else { continue }
+            if name == "" { continue }
+            let .Some(l) = parse_league_opt(r.team_league) else { continue }
+            out.push(FollowEntry { follow: .Team { team_id: r.target.clone() }, label: name.clone(), detail: .None, league: l, logo_url: r.team_logo.clone() })
+        } else if r.kind == "player" {
+            let .Some(name) = r.player_name else { continue }
+            if name == "" { continue }
+            let .Some(l) = parse_league_opt(r.player_league) else { continue }
+            let parts: Vec<str> = []
+            if r.player_team is .Some(t) && t != "" { parts.push(t.clone()) }
+            if r.player_position is .Some(p) && p != "" { parts.push(p.clone()) }
+            let detail: str = std.text.join(parts, " · ")
+            out.push(FollowEntry {
+                follow: .Player { player_id: r.target.clone() }, label: name.clone(),
+                detail: if detail == "" { .None } else { .Some(detail) }, league: l,
+                logo_url: r.player_team_logo.clone(), headshot_url: sl.model.tri_nullable(r.player_headshot.clone()),
+            })
+        }
+    }
+    out
+}
+
+@derive(sql.Row)
+priv struct LeagueSettingsRow { league_order: Option<str>, hidden_leagues: Option<str> }
+
+pub fn read_league_settings(viewer_id: str) -> sl.model.LeagueSettings needs { sql.Db } fails { sql.Error } {
+    let row = sql"SELECT league_order, hidden_leagues FROM league_settings WHERE viewer_id = $viewer_id".query_opt<LeagueSettingsRow>()?
+    let stored: Option<sl.model.StoredLeagueSettings> = match row {
+        .Some(r) => .Some(sl.model.StoredLeagueSettings {
+            order: match r.league_order { .Some(t) => decode_opt<Vec<sl.model.RawJson>>(t), .None => .None },
+            hidden: match r.hidden_leagues { .Some(t) => decode_opt<Vec<sl.model.RawJson>>(t), .None => .None },
+        }),
+        .None => .None,
+    }
+    sl.model.normalize_league_settings(stored)
+}
+
+@derive(sql.Row)
+priv struct PrefRow { price_display: Option<str>, first_run_done_at: Option<str> }
+
+pub fn price_display_of(viewer_id: str) -> str needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT price_display, first_run_done_at FROM viewer_settings WHERE viewer_id = $viewer_id".query_opt<PrefRow>()?
+    match r { .Some(x) => x.price_display.clone() ?? "cents", .None => "cents" }
+}
+
+pub fn first_run_done_of(viewer_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT price_display, first_run_done_at FROM viewer_settings WHERE viewer_id = $viewer_id".query_opt<PrefRow>()?
+    match r { .Some(x) => match x.first_run_done_at { .Some(t) => t != "", .None => false }, .None => false }
+}
+
+@derive(sql.Row)
+priv struct ReadAtRow { read_at: str }
+
+/// Admins: `ADMIN_EMAILS` (comma-separated), lower-cased.
+pub fn is_admin(admins: str, email: str) -> bool {
+    if email == "" { return false }
+    let want: str = std.text.lower(email)
+    for e in admins.split(",") { if std.text.lower(sl.model.js_trim(e)) == want && sl.model.js_trim(e) != "" { return true } }
+    false
+}
+
+/// `/me`: the Viewer's state.
+@derive(Eq, Show, std.Json)
+pub struct ViewerState {
+    pub viewer: ViewerProfile,
+    pub follows: Vec<FollowEntry>,
+    @std.Json(rename: "readAt") pub read_at: Option<str>,
+    pub leagues: sl.model.LeagueSettings,
+    @std.Json(rename: "isAdmin") pub is_admin: bool,
+    @std.Json(rename: "priceDisplay") pub price_display: str,
+    @std.Json(rename: "firstRunDone") pub first_run_done: bool,
+}
+
+pub fn read_viewer_state(ctx: Ctx) -> ViewerState needs { Objects, sql.Db } fails { sql.Error } {
+    keep_syncing(ctx.viewer.id, ctx.now_ms)?
+    let read_at: Option<str> = match sql"SELECT read_at FROM read_markers WHERE viewer_id = ${ctx.viewer.id}".query_opt<ReadAtRow>()? { .Some(r) => .Some(r.read_at.clone()), .None => .None }
+    ViewerState {
+        viewer: ctx.viewer.clone(),
+        follows: follow_entries(ctx.viewer.id)?,
+        read_at,
+        leagues: read_league_settings(ctx.viewer.id)?,
+        is_admin: is_admin(ctx.admin_emails, ctx.viewer.email),
+        price_display: price_display_of(ctx.viewer.id)?,
+        first_run_done: first_run_done_of(ctx.viewer.id)?,
+    }
+}
+
+/// Opening the app keeps the Viewer's own syncing running (ViewerSync.start).
+priv fn keep_syncing(viewer_id: str, now_ms: i64) needs { Objects } fails { sql.Error } {
+    Objects.start_viewer_sync(viewer_id, now_ms)?
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeTabRow {
+    pub tab: str,
+    pub scope: str,
+    pub label: str,
+    pub setup: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeLeague {
+    pub scope: str,
+    pub league: sl.model.League,
+    pub label: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeTabs {
+    pub default: str,
+    pub tabs: Vec<ScopeTabRow>,
+    pub leagues: Vec<ScopeLeague>,
+}
+
+/// `/api/v1/viewer`.
+@derive(Eq, Show, std.Json)
+pub struct ViewerView {
+    pub viewer: ViewerProfile,
+    pub follows: Vec<FollowEntry>,
+    @std.Json(rename: "readAt") pub read_at: Option<str>,
+    pub leagues: sl.model.LeagueSettings,
+    @std.Json(rename: "priceDisplay") pub price_display: str,
+    pub scopes: ScopeTabs,
+}
+
+pub fn viewer_view(s: ViewerState, scopes: ScopeTabs) -> ViewerView {
+    ViewerView { viewer: s.viewer.clone(), follows: s.follows.clone(), read_at: s.read_at.clone(), leagues: s.leagues.clone(), price_display: s.price_display.clone(), scopes: scopes.clone() }
+}
+
+priv fn followed_of(entries: Vec<FollowEntry>) -> Vec<sl.model.Followed> {
+    let out: Vec<sl.model.Followed> = []
+    for e in entries { out.push(sl.model.Followed { follow: e.follow.clone(), league: e.league }) }
+    out
+}
+
+pub fn read_scope_tabs(ctx: Ctx) -> ScopeTabs needs { sql.Db } fails { sql.Error } {
+    let followed = follow_entries(ctx.viewer.id)?
+    let settings = read_league_settings(ctx.viewer.id)?
+    let kalshi = read_kalshi_connection(ctx.viewer.id)?
+    let leagues = read_fantasy_leagues(ctx.viewer.id)?
+    let linked: bool = read_espn_connection(ctx.viewer.id)? is .Some(_) || read_sleeper_connection(ctx.viewer.id)? is .Some(_)
+    let starters = fantasy_starters_of_views(leagues)
+    let fs = followed_of(followed)
+    let tabs: Vec<ScopeTabRow> = []
+    for tab in ["following", "all", "predictions", "fantasy"] {
+        tabs.push(ScopeTabRow { tab: tab.clone(), scope: tab.clone(), label: sl.model.scope_tab_label(tab), setup: sl.model.scope_setup(tab, fs, kalshi is .Some(_), linked, starters) })
+    }
+    let row: Vec<ScopeLeague> = []
+    for l in sl.model.visible_leagues(settings) { row.push(ScopeLeague { scope: "league:${l.code()}", league: l, label: league_label(l) }) }
+    let follows: Vec<sl.model.Follow> = []
+    for e in followed { follows.push(e.follow.clone()) }
+    ScopeTabs { default: sl.model.default_scope(follows), tabs, leagues: row }
+}
+
+// ---- Connections ----
+
+@derive(sql.Row)
+priv struct KalshiConnRow { key_id: str, status: str, last_error: Option<str>, synced_at: Option<str>, change_display: str }
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiConnection {
+    @std.Json(rename: "keyId") pub key_id: str,
+    pub status: str,
+    @std.Json(rename: "lastError") pub last_error: Option<str>,
+    @std.Json(rename: "syncedAt") pub synced_at: Option<str>,
+    @std.Json(rename: "changeDisplay") pub change_display: str,
+}
+
+pub fn read_kalshi_connection(viewer_id: str) -> Option<KalshiConnection> needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT key_id, status, last_error, synced_at, change_display FROM kalshi_accounts WHERE viewer_id = $viewer_id".query_opt<KalshiConnRow>()?
+    match r { .Some(x) => .Some(KalshiConnection { key_id: x.key_id.clone(), status: x.status.clone(), last_error: x.last_error.clone(), synced_at: x.synced_at.clone(), change_display: x.change_display.clone() }), .None => .None }
+}
+
+@derive(sql.Row)
+priv struct EspnConnRow { status: str, last_error: Option<str>, synced_at: Option<str>, moves_enabled: bool }
+
+@derive(Eq, Show, std.Json)
+pub struct EspnConnection {
+    pub status: str,
+    @std.Json(rename: "lastError") pub last_error: Option<str>,
+    @std.Json(rename: "syncedAt") pub synced_at: Option<str>,
+    @std.Json(rename: "movesEnabled") pub moves_enabled: bool,
+}
+
+pub fn read_espn_connection(viewer_id: str) -> Option<EspnConnection> needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT status, last_error, synced_at, moves_enabled FROM espn_accounts WHERE viewer_id = $viewer_id".query_opt<EspnConnRow>()?
+    match r { .Some(x) => .Some(EspnConnection { status: x.status.clone(), last_error: x.last_error.clone(), synced_at: x.synced_at.clone(), moves_enabled: x.moves_enabled }), .None => .None }
+}
+
+@derive(sql.Row)
+priv struct SleeperConnRow { username: str, status: str, last_error: Option<str>, synced_at: Option<str> }
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperConnection {
+    pub username: str,
+    pub status: str,
+    @std.Json(rename: "lastError") pub last_error: Option<str>,
+    @std.Json(rename: "syncedAt") pub synced_at: Option<str>,
+}
+
+pub fn read_sleeper_connection(viewer_id: str) -> Option<SleeperConnection> needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT username, status, last_error, synced_at FROM sleeper_accounts WHERE viewer_id = $viewer_id".query_opt<SleeperConnRow>()?
+    match r { .Some(x) => .Some(SleeperConnection { username: x.username.clone(), status: x.status.clone(), last_error: x.last_error.clone(), synced_at: x.synced_at.clone() }), .None => .None }
+}
+
+// ---- Fantasy leagues ----
+
+@derive(sql.Row)
+pub struct LeagueViewRow {
+    pub id: str,
+    pub sport: str,
+    pub provider: str,
+    pub name: str,
+    pub team_name: Option<str>,
+    pub enabled: bool,
+    pub who_has_enabled: bool,
+    pub last_error: Option<str>,
+    pub updated_at: str,
+    pub matchup: Option<str>,
+}
+
+/// A league with its Matchup (`leagueView`); the Matchup is passed through.
+@derive(Eq, Show, std.Json)
+pub struct FantasyLeagueView {
+    pub id: str,
+    pub sport: str,
+    pub provider: str,
+    pub name: str,
+    @std.Json(rename: "teamName") pub team_name: Option<str>,
+    pub enabled: bool,
+    @std.Json(rename: "whoHasEnabled") pub who_has_enabled: bool,
+    @std.Json(rename: "lastError") pub last_error: Option<str>,
+    @std.Json(rename: "updatedAt") pub updated_at: str,
+    @std.Json(raw: true) pub matchup: str,
+}
+
+pub fn league_view(r: LeagueViewRow) -> FantasyLeagueView {
+    FantasyLeagueView {
+        id: r.id.clone(), sport: r.sport.clone(), provider: r.provider.clone(), name: r.name.clone(), team_name: r.team_name.clone(),
+        enabled: r.enabled, who_has_enabled: r.who_has_enabled, last_error: r.last_error.clone(), updated_at: r.updated_at.clone(),
+        matchup: match r.matchup { .Some(m) if m != "" => m.clone(), _ => "null" },
+    }
+}
+
+pub const LEAGUE_VIEW_COLUMNS: str = "id, sport, provider, name, team_name, enabled, who_has_enabled, last_error, updated_at, matchup"
+
+/// Every league of the Viewer's, in their order, each with its Matchup.
+pub fn read_fantasy_leagues(viewer_id: str) -> Vec<FantasyLeagueView> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id, sport, provider, name, team_name, enabled, who_has_enabled, last_error, updated_at, matchup FROM fantasy_leagues WHERE viewer_id = $viewer_id ORDER BY position IS NULL, position, enabled DESC, sport, name".query_as<LeagueViewRow>()?
+    let out: Vec<FantasyLeagueView> = []
+    for r in rows { out.push(league_view(r)) }
+    out
+}
+
+/// What Scopes and Stakes read of the leagues: on or off, each side's Lineup.
+pub fn fantasy_starters_of_views(views: Vec<FantasyLeagueView>) -> Vec<sl.model.FantasyStarters> {
+    let out: Vec<sl.model.FantasyStarters> = []
+    for v in views {
+        let m: Option<sl.model.StarterMatchup> = decode_opt<sl.model.StarterMatchup>(v.matchup)
+        out.push(sl.model.FantasyStarters { enabled: v.enabled, matchup: m })
+    }
+    out
+}
+
+pub fn stake_leagues_of(views: Vec<FantasyLeagueView>) -> Vec<sl.timeline.StakeLeague> {
+    let out: Vec<sl.timeline.StakeLeague> = []
+    for v in views {
+        let m: Option<sl.timeline.StakeMatchup> = decode_opt<sl.timeline.StakeMatchup>(v.matchup)
+        out.push(sl.timeline.StakeLeague { enabled: v.enabled, matchup: m })
+    }
+    out
+}
+
+// ---- Games and items ----
+
+@derive(sql.Row)
+pub struct GameJoin {
+    pub id: str,
+    pub league: str,
+    pub sports_day: str,
+    pub starts_at: str,
+    pub status: str,
+    pub away_score: i64,
+    pub home_score: i64,
+    pub away_rank: Option<i64>,
+    pub home_rank: Option<i64>,
+    pub away_conference: Option<str>,
+    pub home_conference: Option<str>,
+    pub situation: Option<str>,
+    pub box: Option<str>,
+    pub a_id: str,
+    pub a_league: str,
+    pub a_name: str,
+    pub a_abbreviation: str,
+    pub a_logo_url: Option<str>,
+    pub h_id: str,
+    pub h_league: str,
+    pub h_name: str,
+    pub h_abbreviation: str,
+    pub h_logo_url: Option<str>,
+}
+
+pub const GAME_JOIN: str = "SELECT g.id AS id, g.league AS league, g.sports_day AS sports_day, g.starts_at AS starts_at, g.status AS status, g.away_score AS away_score, g.home_score AS home_score, g.away_rank AS away_rank, g.home_rank AS home_rank, g.away_conference AS away_conference, g.home_conference AS home_conference, g.situation AS situation, g.box AS box, a.id AS a_id, a.league AS a_league, a.name AS a_name, a.abbreviation AS a_abbreviation, a.logo_url AS a_logo_url, h.id AS h_id, h.league AS h_league, h.name AS h_name, h.abbreviation AS h_abbreviation, h.logo_url AS h_logo_url FROM games g INNER JOIN teams a ON a.id = g.away_team_id INNER JOIN teams h ON h.id = g.home_team_id"
+
+priv fn league_of_code(code: str) -> sl.model.League { sl.model.League.parse(code) ?? .Nhl }
+
+priv fn game_status_of(code: str) -> sl.model.GameStatus {
+    if code == "live" { .Live } else if code == "delayed" { .Delayed } else if code == "final" { .Final } else if code == "postponed" { .Postponed } else { .Scheduled }
+}
+
+/// A Team as a Game summary carries it: with its name, rank and conference.
+priv fn summary_team(league: str, id: str, name: str, abbr: str, logo: Option<str>, rank: Option<i64>, conference: Option<str>) -> sl.timeline.TeamRef {
+    sl.timeline.TeamRef {
+        id: id.clone(), abbreviation: abbr.clone(), logo_url: logo.clone(), name: .Some(name.clone()),
+        colors: sl.brand.team_colors(league_of_code(league), name),
+        rank: sl.model.tri_nullable(rank), conference: sl.model.tri_nullable(conference.clone()),
+    }
+}
+
+/// `apiSituation`: a stored Situation, its detail tagged by League.
+pub fn api_situation(league: sl.model.League, stored: Option<str>) -> Option<sl.timeline.ApiSituation> {
+    let .Some(text) = stored else { return .None }
+    let doc = std.json.Doc.parse(text) catch { _ => return .None }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let seg: str = match root.get("segmentLabel") { .Some(n) => n.as_str() ?? "", .None => "" }
+    let detail: Option<str> = match root.get("detail") { .Some(n) => .Some(raw_of(n)), .None => .None }
+    .Some(sl.timeline.ApiSituation { segment_label: seg, detail: sl.timeline.with_league(league, detail) ?? "{\"league\":\"${league.code()}\"}" })
+}
+
+pub fn to_game_summary(r: GameJoin) -> sl.timeline.GameSummary {
+    let league = league_of_code(r.league)
+    sl.timeline.GameSummary {
+        id: r.id.clone(), league, sports_day: r.sports_day.clone(), status: game_status_of(r.status),
+        starts_at: sl.time.canonical_start(r.starts_at),
+        away_team: summary_team(r.a_league, r.a_id, r.a_name, r.a_abbreviation, r.a_logo_url.clone(), r.away_rank, r.away_conference.clone()),
+        home_team: summary_team(r.h_league, r.h_id, r.h_name, r.h_abbreviation, r.h_logo_url.clone(), r.home_rank, r.home_conference.clone()),
+        score: sl.model.Score { away: r.away_score, home: r.home_score },
+        situation: api_situation(league, r.situation.clone()),
+    }
+}
+
+@derive(sql.Row)
+pub struct ItemJoin {
+    pub id: str,
+    pub game_id: str,
+    pub league: str,
+    pub sports_day: str,
+    pub kind: str,
+    pub side: Option<str>,
+    pub sequence: i64,
+    pub occurred_at: str,
+    pub segment_label: str,
+    pub away_score: i64,
+    pub home_score: i64,
+    pub description: str,
+    pub play_type: Option<str>,
+    pub significance: Option<str>,
+    pub milestone: Option<str>,
+    pub status: str,
+    pub revised_at: Option<str>,
+    pub overturn_of: Option<str>,
+    pub players: str,
+    pub detail: Option<str>,
+    pub away_rank: Option<i64>,
+    pub home_rank: Option<i64>,
+    pub away_conference: Option<str>,
+    pub home_conference: Option<str>,
+    pub a_id: str,
+    pub a_abbreviation: str,
+    pub a_logo_url: Option<str>,
+    pub a_name: str,
+    pub a_league: str,
+    pub h_id: str,
+    pub h_abbreviation: str,
+    pub h_logo_url: Option<str>,
+    pub h_name: str,
+    pub h_league: str,
+}
+
+pub const ITEM_JOIN: str = "SELECT t.id AS id, t.game_id AS game_id, t.league AS league, t.sports_day AS sports_day, t.kind AS kind, t.side AS side, t.sequence AS sequence, t.occurred_at AS occurred_at, t.segment_label AS segment_label, t.away_score AS away_score, t.home_score AS home_score, t.description AS description, t.play_type AS play_type, t.significance AS significance, t.milestone AS milestone, t.status AS status, t.revised_at AS revised_at, t.overturn_of AS overturn_of, t.players AS players, t.detail AS detail, g.away_rank AS away_rank, g.home_rank AS home_rank, g.away_conference AS away_conference, g.home_conference AS home_conference, a.id AS a_id, a.abbreviation AS a_abbreviation, a.logo_url AS a_logo_url, a.name AS a_name, a.league AS a_league, h.id AS h_id, h.abbreviation AS h_abbreviation, h.logo_url AS h_logo_url, h.name AS h_name, h.league AS h_league FROM timeline_items t INNER JOIN games g ON g.id = t.game_id INNER JOIN teams a ON a.id = t.away_team_id INNER JOIN teams h ON h.id = t.home_team_id"
+
+/// A Team as an item carries it: colors, rank and conference, no name.
+priv fn item_team(league: str, id: str, name: str, abbr: str, logo: Option<str>, rank: Option<i64>, conference: Option<str>) -> sl.timeline.TeamRef {
+    sl.timeline.TeamRef {
+        id: id.clone(), abbreviation: abbr.clone(), logo_url: logo.clone(), name: .None,
+        colors: sl.brand.team_colors(league_of_code(league), name),
+        rank: sl.model.tri_nullable(rank), conference: sl.model.tri_nullable(conference.clone()),
+    }
+}
+
+@derive(sql.Row)
+pub struct ItemRowDb {
+    pub id: str,
+    pub game_id: str,
+    pub league: str,
+    pub sports_day: str,
+    pub kind: str,
+    pub side: Option<str>,
+    pub sequence: i64,
+    pub occurred_at: str,
+    pub segment_label: str,
+    pub away_score: i64,
+    pub home_score: i64,
+    pub description: str,
+    pub play_type: Option<str>,
+    pub significance: Option<str>,
+    pub milestone: Option<str>,
+    pub status: str,
+    pub revised_at: Option<str>,
+    pub overturn_of: Option<str>,
+    pub players: str,
+    pub detail: Option<str>,
+}
+
+pub const ITEM_COLUMNS_ALL: str = "id, game_id, league, sports_day, kind, side, sequence, occurred_at, segment_label, away_score, home_score, description, play_type, significance, milestone, status, revised_at, overturn_of, players, detail"
+
+/// `toTimelineItem`: a stored row as Viewers receive it.
+pub fn to_timeline_item(r: ItemRowDb, away: sl.timeline.TeamRef, home: sl.timeline.TeamRef) -> sl.timeline.TimelineItem {
+    let league = league_of_code(r.league)
+    let players: Vec<sl.timeline.TimelinePlayer> = std.json.decode<Vec<sl.timeline.TimelinePlayer>>(r.players) ?? []
+    let item = sl.timeline.TimelineItem {
+        id: r.id.clone(), game_id: r.game_id.clone(), league, sports_day: r.sports_day.clone(), kind: r.kind.clone(),
+        side: match r.side { .Some(s) => if s == "home" { .Some(.Home) } else { .Some(.Away) }, .None => .None },
+        sequence: r.sequence, occurred_at: r.occurred_at.clone(), segment_label: r.segment_label.clone(),
+        score: sl.model.Score { away: r.away_score, home: r.home_score },
+        away_team: away.clone(), home_team: home.clone(), description: r.description.clone(), play_type: r.play_type.clone(),
+        significance: match r.significance { .Some(x) => decode_opt<sl.model.Significance>(std.json.encode(x)), .None => .None },
+        milestone: match r.milestone { .Some(x) => decode_opt<sl.model.MilestoneKind>(std.json.encode(x)), .None => .None },
+        status: r.status.clone(), revised_at: r.revised_at.clone(), overturn_of: r.overturn_of.clone(), players,
+        detail: sl.timeline.with_league(league, r.detail.clone()) ?? "null",
+        headline: .None, summary: .None,
+    }
+    let h = sl.timeline.item_headline(item)
+    let s = sl.timeline.item_summary(item)
+    item.headline = h
+    item.summary = s
+    item
+}
+
+priv fn row_of_join(r: ItemJoin) -> ItemRowDb {
+    ItemRowDb {
+        id: r.id.clone(), game_id: r.game_id.clone(), league: r.league.clone(), sports_day: r.sports_day.clone(), kind: r.kind.clone(),
+        side: r.side.clone(), sequence: r.sequence, occurred_at: r.occurred_at.clone(), segment_label: r.segment_label.clone(),
+        away_score: r.away_score, home_score: r.home_score, description: r.description.clone(), play_type: r.play_type.clone(),
+        significance: r.significance.clone(), milestone: r.milestone.clone(), status: r.status.clone(), revised_at: r.revised_at.clone(),
+        overturn_of: r.overturn_of.clone(), players: r.players.clone(), detail: r.detail.clone(),
+    }
+}
+
+pub fn item_of_join(r: ItemJoin) -> sl.timeline.TimelineItem {
+    to_timeline_item(row_of_join(r),
+        item_team(r.a_league, r.a_id, r.a_name, r.a_abbreviation, r.a_logo_url.clone(), r.away_rank, r.away_conference.clone()),
+        item_team(r.h_league, r.h_id, r.h_name, r.h_abbreviation, r.h_logo_url.clone(), r.home_rank, r.home_conference.clone()))
+}
+
+// ---- Reactions ----
+
+@derive(sql.Row)
+priv struct ReactionRow { item_id: str, viewer_id: str, emoji: str }
+
+/// Tallies of the items `where` picks, for this Viewer, by item id.
+priv fn tallies_where(viewer_id: Option<str>, clause: sql.Query) -> Map<str, sl.timeline.ItemReactions> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT r.item_id AS item_id, r.viewer_id AS viewer_id, r.emoji AS emoji FROM reactions r INNER JOIN timeline_items t ON t.id = r.item_id WHERE $clause".query_as<ReactionRow>()?
+    let raw: Vec<sl.timeline.ReactionRow> = []
+    for r in rows { raw.push(sl.timeline.ReactionRow { item_id: r.item_id.clone(), viewer_id: r.viewer_id.clone(), emoji: r.emoji.clone() }) }
+    let out: Map<str, sl.timeline.ItemReactions> = Map.new()
+    for (id, t) in sl.timeline.tally(raw, viewer_id) { out.insert(id.clone(), t.clone()) }
+    out
+}
+
+pub fn tallies_for_item(viewer_id: str, item_id: str) -> sl.timeline.ItemReactions needs { sql.Db } fails { sql.Error } {
+    let t = tallies_where(.Some(viewer_id.clone()), sql"r.item_id = $item_id")?
+    t.lookup(item_id) ?? no_reactions()
+}
+
+pub fn no_reactions() -> sl.timeline.ItemReactions { sl.timeline.ItemReactions { counts: [], mine: .None } }
+
+/// These items, each with its `reactions` for this Viewer.
+pub fn with_reactions(viewer_id: Option<str>, items: Vec<sl.timeline.TimelineItem>, game: Option<str>) -> Vec<sl.timeline.TimelineItem> needs { sql.Db } fails { sql.Error } {
+    if items.len() == 0 { return [] }
+    let tallies: Map<str, sl.timeline.ItemReactions> = match game {
+        .Some(g) => tallies_where(viewer_id, sql"t.game_id = $g")?,
+        .None => {
+            let all: Map<str, sl.timeline.ItemReactions> = Map.new()
+            let ids: Vec<str> = []
+            for i in items { ids.push(i.id.clone()) }
+            let k: u64 = 0
+            while k < ids.len() {
+                let part: Vec<str> = ids.slice(k, std.num.min(k + 80, ids.len()))
+                let t = tallies_where(viewer_id, sql"r.item_id IN ${sql.list(part)}")?
+                for key in t.keys() { all.insert(key.clone(), t.lookup(key) ?? no_reactions()) }
+                k += 80
+            }
+            all
+        },
+    }
+    let out: Vec<sl.timeline.TimelineItem> = []
+    for i in items {
+        let x = i.clone()
+        x.reactions = .Some(tallies.lookup(i.id) ?? no_reactions())
+        out.push(x)
+    }
+    out
+}
+
+// ---- Timeline (`timeline/read.ts`, `coverage.ts`, `stakesRead.ts`) ----
+
+/// Who is asking, and when.
+@derive(Eq, Show)
+pub struct Ctx {
+    pub viewer: ViewerProfile,
+    pub now_ms: i64,
+    pub admin_emails: str,
+}
+
+@derive(sql.Row)
+priv struct MaxSeq { seq: Option<i64> }
+
+pub fn current_cursor() -> i64 needs { sql.Db } fails { sql.Error } {
+    let r = sql"SELECT max(seq) AS seq FROM timeline_changes".query_opt<MaxSeq>()?
+    match r { .Some(x) => x.seq ?? 0, .None => 0 }
+}
+
+/// What a Scope's Follows cover, as SQL over `timeline_items t` (none: nothing).
+pub fn coverage_where(follows: Vec<sl.model.Follow>, include_routine: bool, viewer_id: Option<str>) -> Option<sql.Query> {
+    let not_routine: Option<sql.Query> = if include_routine { .None } else { .Some(sql"(t.kind <> 'play' OR t.significance <> 'routine')") }
+    let parts: Vec<sql.Query> = []
+    let leagues: Vec<str> = []
+    let games: Vec<str> = []
+    let teams: Vec<str> = []
+    let players: Vec<str> = []
+    let fantasy: bool = false
+    for f in follows {
+        match f {
+            .League { league } => { let c: str = league.code(); if !leagues.contains(c) { leagues.push(c) } },
+            .Game { game_id } => if !games.contains(game_id) { games.push(game_id.clone()) },
+            .Team { team_id } => if !teams.contains(team_id) { teams.push(team_id.clone()) },
+            .Player { player_id } => if !players.contains(player_id) { players.push(player_id.clone()) },
+            .Fantasy { .. } => { fantasy = true },
+        }
+    }
+    if leagues.len() > 0 {
+        parts.push(match not_routine { .Some(n) => sql"(t.league IN ${sql.list(leagues)} AND $n)", .None => sql"(t.league IN ${sql.list(leagues)})" })
+    }
+    if games.len() > 0 {
+        // `json_each` in production (C-BSQLITE-SQL: an IN list, the same rows).
+        parts.push(match not_routine { .Some(n) => sql"(t.game_id IN ${sql.list(games)} AND $n)", .None => sql"(t.game_id IN ${sql.list(games)})" })
+    }
+    if fantasy {
+        if viewer_id is .Some(v) {
+            parts.push(sql"(t.kind <> 'milestone' AND t.id IN (SELECT ip.item_id FROM item_players ip WHERE ip.player_id IN (SELECT fp.player_id FROM fantasy_players fp INNER JOIN fantasy_leagues fl ON fl.id = fp.league_row_id WHERE fl.viewer_id = $v AND fl.enabled = 1 AND fp.starter = 1)))")
+        }
+    }
+    if teams.len() > 0 {
+        parts.push(sql"(t.away_team_id IN ${sql.list(teams.clone())} OR t.home_team_id IN ${sql.list(teams)})")
+    }
+    if players.len() > 0 {
+        parts.push(sql"(t.kind <> 'milestone' AND t.id IN (SELECT ip.item_id FROM item_players ip WHERE ip.player_id IN ${sql.list(players)}))")
+    }
+    if parts.len() == 0 { return .None }
+    .Some(sql"(${sql.or_all(parts.view_of())})")
+}
+
+/// The Viewer's Stakes: Matchups once a Fantasy provider is linked, open
+/// Predictions once Kalshi is.
+pub fn read_stake_index(ctx: Ctx) -> sl.timeline.StakeIndex needs { sql.Db } fails { sql.Error } {
+    let kalshi = read_kalshi_connection(ctx.viewer.id)?
+    let fantasy: bool = read_espn_connection(ctx.viewer.id)? is .Some(_) || read_sleeper_connection(ctx.viewer.id)? is .Some(_)
+    let leagues: Vec<FantasyLeagueView> = if fantasy { read_fantasy_leagues(ctx.viewer.id)? } else { [] }
+    let preds: Vec<PredictionView> = if kalshi is .Some(_) { read_predictions(ctx.viewer.id, true, ctx.now_ms)? } else { [] }
+    sl.timeline.stake_index(stake_leagues_of(leagues), stake_predictions_of(preds))
+}
+
+priv fn stake_players(i: sl.timeline.TimelineItem) -> Vec<sl.timeline.StakePlayer> {
+    let out: Vec<sl.timeline.StakePlayer> = []
+    for p in i.players { out.push(sl.timeline.StakePlayer { id: p.id.clone(), name: p.name.clone() }) }
+    out
+}
+
+/// Items, each with what it did for the Viewer.
+pub fn with_item_stakes(items: Vec<sl.timeline.TimelineItem>, ix: sl.timeline.StakeIndex) -> Vec<sl.timeline.TimelineItem> {
+    let out: Vec<sl.timeline.TimelineItem> = []
+    for i in items {
+        let x = i.clone()
+        x.stakes = match sl.timeline.item_stakes(i.kind, stake_players(i), ix) { .Some(s) => std.json.encode(s), .None => "null" }
+        out.push(x)
+    }
+    out
+}
+
+/// The Open-Prediction Games, in the Predictions screen's order.
+@derive(sql.Row)
+priv struct OpenLegRow { prediction_id: str, game_id: str, league: str }
+
+pub fn read_open_prediction_games(viewer_id: str) -> Vec<sl.model.PredictionLegs> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT p.id AS prediction_id, g.id AS game_id, g.league AS league FROM predictions p INNER JOIN prediction_legs l ON l.prediction_id = p.id INNER JOIN games g ON g.id = l.game_id WHERE p.viewer_id = $viewer_id AND p.status = 'open' ORDER BY p.opened_at DESC, l.prediction_id, l.position".query_as<OpenLegRow>()?
+    let order: Vec<str> = []
+    let by: Map<str, Vec<sl.model.LegRef>> = Map.new()
+    for r in rows {
+        if !by.contains(r.prediction_id) { order.push(r.prediction_id.clone()) }
+        let legs: Vec<sl.model.LegRef> = by.lookup(r.prediction_id) ?? []
+        legs.push(sl.model.LegRef { player_id: .None, game: .Some(sl.model.GameRef { id: r.game_id.clone(), league: sl.model.League.parse(r.league) }) })
+        by.insert(r.prediction_id.clone(), legs)
+    }
+    let out: Vec<sl.model.PredictionLegs> = []
+    for id in order { out.push(sl.model.PredictionLegs { legs: by.lookup(id) ?? [] }) }
+    out
+}
+
+@derive(sql.Row)
+priv struct PredLegRow { prediction_id: str, player_id: Option<str>, game_id: Option<str> }
+
+pub fn read_prediction_legs(viewer_id: str, id: str) -> Option<sl.model.PredictionLegs> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT p.id AS prediction_id, l.player_id AS player_id, l.game_id AS game_id FROM predictions p LEFT JOIN prediction_legs l ON l.prediction_id = p.id WHERE p.viewer_id = $viewer_id AND p.id = $id ORDER BY l.position".query_as<PredLegRow>()?
+    if rows.len() == 0 { return .None }
+    let legs: Vec<sl.model.LegRef> = []
+    for r in rows { legs.push(sl.model.LegRef { player_id: r.player_id.clone(), game: match r.game_id { .Some(g) => .Some(sl.model.GameRef { id: g.clone(), league: .None }), .None => .None } }) }
+    .Some(sl.model.PredictionLegs { legs })
+}
+
+/// What a Scope covers for this Viewer (`resolveScope`).
+pub fn resolve_scope(ctx: Ctx, scope: str) -> sl.model.ScopeCover needs { sql.Db } fails { sql.Error } {
+    let college: bool = match sl.model.League.parse(scope) { .Some(l) => l.is_college(), .None => false }
+    let narrowed = sl.model.narrowed_to(scope)
+    let nkind: str = match narrowed { .Some((k, _)) => k, .None => "" }
+    let followed: Vec<FollowEntry> = if scope == "all" || scope == "following" || college { follow_entries(ctx.viewer.id)? } else { [] }
+    let leagues: sl.model.LeagueSettings = if scope == "all" || scope == "following" { read_league_settings(ctx.viewer.id)? } else { sl.model.LeagueSettings { order: [], hidden: [] } }
+    let open: Vec<sl.model.PredictionLegs> = if scope == "all" || scope == "predictions" || college { read_open_prediction_games(ctx.viewer.id)? } else { [] }
+    let kalshi: bool = if scope == "predictions" || nkind == "prediction" { read_kalshi_connection(ctx.viewer.id)? is .Some(_) } else { false }
+    let need_fantasy: bool = scope == "fantasy" || nkind == "matchup"
+    let views: Vec<FantasyLeagueView> = if need_fantasy { read_fantasy_leagues(ctx.viewer.id)? } else { [] }
+    let linked: bool = if need_fantasy { read_espn_connection(ctx.viewer.id)? is .Some(_) || read_sleeper_connection(ctx.viewer.id)? is .Some(_) } else { false }
+    let starters = fantasy_starters_of_views(views)
+    let prediction: Option<sl.model.PredictionLegs> = match narrowed { .Some((k, id)) if k == "prediction" => read_prediction_legs(ctx.viewer.id, id)?, _ => .None }
+    let matchup: Option<sl.model.FantasyStarters> = match narrowed {
+        .Some((k, id)) if k == "matchup" => {
+            let found: Option<sl.model.FantasyStarters> = .None
+            let on = sl.model.matchup_leagues(starters.clone())
+            // `matchupLeagues(...).find(l => l.id === narrowed.id)`, by the views' ids.
+            let vi: u64 = 0
+            for v in views {
+                let s = fantasy_starters_of_views([v.clone()])[0].clone()
+                if v.id == id && s.enabled && s.matchup is .Some(_) && found is .None { found = .Some(s) }
+                vi += 1
+            }
+            found
+        },
+        _ => .None,
+    }
+    sl.model.cover_scope(scope, sl.model.ScopeBasis {
+        followed: followed_of(followed), leagues, open_predictions: open, fantasy_leagues: starters,
+        kalshi_linked: kalshi, fantasy_linked: linked, prediction, matchup,
+    })
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TimelinePage {
+    @std.Json(rename: "sportsDay") pub sports_day: str,
+    pub follows: str,
+    pub scope: str,
+    pub setup: Option<str>,
+    pub cursor: i64,
+    @std.Json(rename: "hasStakes") pub has_stakes: bool,
+    pub items: Vec<sl.timeline.TimelineItem>,
+    @std.Json(rename: "nextBefore") pub next_before: Option<str>,
+}
+
+priv const PAGE_SIZE: u64 = 100
+
+/// One page of a Sports Day's Timeline for a Scope, newest first.
+pub fn read_timeline(ctx: Ctx, sports_day: Option<str>, scope_text: str, include_routine: bool, before: Option<str>, with_reactions_on: bool) -> TimelinePage needs { sql.Db } fails { sql.Error } {
+    let day: str = sports_day ?? sl.sportsday.sports_day_of(ctx.now_ms)
+    let scope: str = sl.model.parse_timeline_scope(scope_text) ?? scope_text.clone()
+    let cursor: i64 = current_cursor()?
+    let cover = resolve_scope(ctx, scope)?
+    let stakes = read_stake_index(ctx)?
+    let page = TimelinePage {
+        sports_day: day.clone(), follows: sl.model.follows_to_param(cover.follows), scope: sl.model.timeline_scope_param(scope),
+        setup: cover.setup.clone(), cursor, has_stakes: sl.timeline.has_stakes(stakes), items: [], next_before: .None,
+    }
+    let .Some(covered) = coverage_where(cover.follows, include_routine, .Some(ctx.viewer.id.clone())) else { return page }
+    let limit: i64 = (PAGE_SIZE + 1).to_i64()
+    let rows: Vec<ItemJoin> = match before {
+        .Some(b) if b != "" => sql"${sql.frag(ITEM_JOIN)} WHERE t.sports_day = $day AND $covered AND t.occurred_at < $b ORDER BY t.occurred_at DESC, t.sequence DESC, t.rowid DESC LIMIT $limit".query_as<ItemJoin>()?,
+        _ => sql"${sql.frag(ITEM_JOIN)} WHERE t.sports_day = $day AND $covered ORDER BY t.occurred_at DESC, t.sequence DESC, t.rowid DESC LIMIT $limit".query_as<ItemJoin>()?,
+    }
+    let items: Vec<sl.timeline.TimelineItem> = []
+    for i in 0..std.num.min(rows.len(), PAGE_SIZE) { items.push(item_of_join(rows[i])) }
+    page.next_before = if rows.len() > PAGE_SIZE { .Some(rows[PAGE_SIZE - 1].occurred_at.clone()) } else { .None }
+    let staked = with_item_stakes(items, stakes)
+    page.items = if with_reactions_on { with_reactions(.Some(ctx.viewer.id.clone()), staked, .None)? } else { staked }
+    page
+}
+
+/// Every Game on a Sports Day, by start time.
+pub fn read_day_games(day: str) -> Vec<sl.timeline.GameSummary> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"${sql.frag(GAME_JOIN)} WHERE g.sports_day = $day ORDER BY g.starts_at, g.id".query_as<GameJoin>()?
+    let games: Vec<sl.timeline.GameSummary> = []
+    for r in rows { games.push(to_game_summary(r)) }
+    games.sort_by { a, b => let c: i64 = sl.time.compare_starts(a.starts_at, b.starts_at); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    games
+}
+
+/// The day's Games, each with what the Viewer has riding on it.
+pub fn read_games(ctx: Ctx, sports_day: Option<str>) -> Vec<sl.timeline.GameSummary> needs { sql.Db } fails { sql.Error } {
+    let games = read_day_games(sports_day ?? sl.sportsday.sports_day_of(ctx.now_ms))?
+    if games.len() == 0 { return [] }
+    let ix = read_stake_index(ctx)?
+    let follows: Vec<sl.model.Follow> = []
+    for e in follow_entries(ctx.viewer.id)? { follows.push(e.follow.clone()) }
+    let out: Vec<sl.timeline.GameSummary> = []
+    for g in games {
+        let x = g.clone()
+        x.stakes = .Some(sl.timeline.game_stakes(g.id, g.away_team.id, g.home_team.id, ix, sl.timeline.follows_game(g, follows)))
+        out.push(x)
+    }
+    out
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GameDetail {
+    pub game: sl.timeline.GameSummary,
+    @std.Json(raw: true) pub box: str,
+    pub items: Vec<sl.timeline.TimelineItem>,
+}
+
+/// One Game's scoreboard, box score and every item; `None` if unknown.
+pub fn read_game_detail(ctx: Ctx, game_id: str) -> Option<GameDetail> needs { Objects, sql.Db } fails { sql.Error } {
+    let .Some(g0) = sql"${sql.frag(GAME_JOIN)} WHERE g.id = $game_id".query_opt<GameJoin>()? else { return .None }
+    // A finished Game with no box score: ask its LiveGame to read it (it throttles these and
+    // skips one while its own alarm is due); only a refresh that polled is worth a reload.
+    let g: GameJoin = if (g0.box is .None || g0.box == .Some("")) && to_game_summary(g0.clone()).status is .Final && Objects.refresh_game(game_id, ctx.now_ms) {
+        sql"${sql.frag(GAME_JOIN)} WHERE g.id = $game_id".query_opt<GameJoin>()? ?? g0
+    } else { g0 }
+    let summary = to_game_summary(g)
+    let rows = sql"SELECT id, game_id, league, sports_day, kind, side, sequence, occurred_at, segment_label, away_score, home_score, description, play_type, significance, milestone, status, revised_at, overturn_of, players, detail FROM timeline_items WHERE game_id = $game_id ORDER BY sequence ASC".query_as<ItemRowDb>()?
+    let items: Vec<sl.timeline.TimelineItem> = []
+    for r in rows { items.push(to_timeline_item(r, summary.away_team, summary.home_team)) }
+    .Some(GameDetail {
+        game: summary.clone(),
+        box: match g.box { .Some(b) if b != "" => b.clone(), _ => "null" },
+        items: with_reactions(.Some(ctx.viewer.id.clone()), items, .Some(game_id.clone()))?,
+    })
+}
+
+// ---- Catch-up (`timeline/changes.ts`), Stakes for upserts, my Reactions ----
+
+@derive(sql.Row)
+priv struct ChangeRow { seq: i64, kind: str, target_id: str, game_id: str, sports_day: str, changed_at: str }
+
+@derive(sql.Row)
+priv struct MinSeq { seq: Option<i64> }
+
+/// These items as Viewers receive them (any missing left out), by id.
+pub fn read_items(ids: Vec<str>) -> Map<str, sl.timeline.TimelineItem> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, sl.timeline.TimelineItem> = Map.new()
+    let i: u64 = 0
+    while i < ids.len() {
+        let part: Vec<str> = ids.slice(i, std.num.min(i + 90, ids.len()))
+        for r in sql"${sql.frag(ITEM_JOIN)} WHERE t.id IN ${sql.list(part)}".query_as<ItemJoin>()? { out.insert(r.id.clone(), item_of_join(r)) }
+        i += 90
+    }
+    out
+}
+
+pub fn read_game_summaries(ids: Vec<str>) -> Map<str, sl.timeline.GameSummary> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, sl.timeline.GameSummary> = Map.new()
+    let i: u64 = 0
+    while i < ids.len() {
+        let part: Vec<str> = ids.slice(i, std.num.min(i + 90, ids.len()))
+        for r in sql"${sql.frag(GAME_JOIN)} WHERE g.id IN ${sql.list(part)}".query_as<GameJoin>()? { out.insert(r.id.clone(), to_game_summary(r)) }
+        i += 90
+    }
+    out
+}
+
+/// Every change after `since` (each item or Game once, at its latest), as
+/// this Viewer sees it, narrowed to a Scope when one's given.
+pub fn read_timeline_changes(ctx: Ctx, since: i64, scope: Option<str>, include_routine: Option<bool>, sports_day: Option<str>, limit: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let lim: i64 = limit + 1
+    let rows: Vec<ChangeRow> = match sports_day {
+        .Some(d) => sql"SELECT seq, kind, target_id, game_id, sports_day, changed_at FROM timeline_changes WHERE seq > $since AND sports_day = $d ORDER BY seq LIMIT $lim".query_as<ChangeRow>()?,
+        .None => sql"SELECT seq, kind, target_id, game_id, sports_day, changed_at FROM timeline_changes WHERE seq > $since ORDER BY seq LIMIT $lim".query_as<ChangeRow>()?,
+    }
+    let floor: Option<i64> = match sql"SELECT min(seq) AS seq FROM timeline_changes".query_opt<MinSeq>()? { .Some(r) => r.seq, .None => .None }
+    if since > 0 && (match floor { .None => true, .Some(o) => since < o - 1 }) {
+        return "{\"changes\":[],\"cursor\":$since,\"more\":false,\"reset\":true}"
+    }
+    let n: u64 = std.num.min(rows.len(), limit.to_u64())
+    let more: bool = rows.len().to_i64() > limit
+    let cursor: i64 = if n > 0 { rows[n - 1].seq } else { since }
+    // Each item or Game once, at its latest change (a Map: first place, last value).
+    let keys: Vec<str> = []
+    let latest: Map<str, ChangeRow> = Map.new()
+    for i in 0..n {
+        let r = rows[i]
+        let k: str = "${if r.kind == "game" { "game" } else { "item" }}:${r.target_id}"
+        if !latest.contains(k) { keys.push(k.clone()) }
+        latest.insert(k, r.clone())
+    }
+    let kept: Vec<ChangeRow> = []
+    for k in keys { if latest.lookup(k) is .Some(r) { kept.push(r) } }
+    kept.sort_by { a, b => if a.seq < b.seq { std.Ordering.Less } else if a.seq > b.seq { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let item_ids: Vec<str> = []
+    let game_ids: Vec<str> = []
+    for r in kept { if r.kind == "upsert" { item_ids.push(r.target_id.clone()) } else if r.kind == "game" { game_ids.push(r.target_id.clone()) } }
+    let items = read_items(item_ids)?
+    let games = read_game_summaries(game_ids)?
+    let staked: bool = items.len() + games.len() > 0
+    let ix: sl.timeline.StakeIndex = if staked { read_stake_index(ctx)? } else { sl.timeline.StakeIndex.empty() }
+    let follows: Vec<sl.model.Follow> = []
+    if staked && games.len() > 0 { for e in follow_entries(ctx.viewer.id)? { follows.push(e.follow.clone()) } }
+    let filter: Option<sl.timeline.TimelineFilter> = match scope {
+        .Some(s) if s != "" => match sl.model.parse_timeline_scope(s) {
+            .Some(sc) => .Some(sl.timeline.TimelineFilter { follows: resolve_scope(ctx, sc)?.follows, game_id: .None, include_routine: include_routine }),
+            .None => .None,
+        },
+        _ => .None,
+    }
+    let out: Vec<str> = []
+    for r in kept {
+        let event: Option<(sl.timeline.TimelineEvent, str)> = if r.kind == "remove" {
+            .Some((sl.timeline.TimelineEvent.Remove { id: r.target_id.clone(), game_id: r.game_id.clone(), seq: .Some(r.seq) },
+                "{\"type\":\"remove\",\"seq\":${r.seq},\"id\":${std.json.encode(r.target_id)},\"gameId\":${std.json.encode(r.game_id)}}"))
+        } else if r.kind == "game" {
+            match games.lookup(r.target_id) {
+                .Some(g) => {
+                    let x = g.clone()
+                    x.stakes = .Some(sl.timeline.game_stakes(g.id, g.away_team.id, g.home_team.id, ix, sl.timeline.follows_game(g, follows)))
+                    .Some((sl.timeline.TimelineEvent.Game { game: x.clone(), seq: .Some(r.seq) }, "{\"type\":\"game\",\"seq\":${r.seq},\"game\":${std.json.encode(x)}}"))
+                },
+                .None => .None,
+            }
+        } else {
+            match items.lookup(r.target_id) {
+                .Some(i) => {
+                    let x = i.clone()
+                    x.stakes = match sl.timeline.item_stakes(i.kind, stake_players(i), ix) { .Some(st) => std.json.encode(st), .None => "null" }
+                    .Some((sl.timeline.TimelineEvent.Upsert { item: x.clone(), seq: .Some(r.seq) }, "{\"type\":\"upsert\",\"seq\":${r.seq},\"item\":${std.json.encode(x)}}"))
+                },
+                .None => .None,
+            }
+        }
+        let .Some((ev, text)) = event else { continue }
+        if filter is .Some(f) && !sl.timeline.covers_event(ev, f) { continue }
+        out.push(text)
+    }
+    "{\"changes\":[${std.text.join(out, ",")}],\"cursor\":$cursor,\"more\":$more,\"reset\":false}"
+}
+
+/// What these items did for the Viewer (for `/live` upserts).
+pub fn read_timeline_stakes(ctx: Ctx, ids: Vec<str>) -> str needs { sql.Db } fails { sql.Error } {
+    let ix = read_stake_index(ctx)?
+    let items = read_items(ids)?
+    // `readItems` keeps the database's order: `id IN (…)` walks the key.
+    let found: Vec<str> = []
+    for id in items.keys() { found.push(id.clone()) }
+    found.sort()
+    let parts: Vec<str> = []
+    for id in found {
+        let .Some(i) = items.lookup(id) else { continue }
+        let st: str = match sl.timeline.item_stakes(i.kind, stake_players(i), ix) { .Some(s) => std.json.encode(s), .None => "null" }
+        parts.push("{\"id\":${std.json.encode(i.id)},\"stakes\":$st}")
+    }
+    "{\"hasStakes\":${sl.timeline.has_stakes(ix)},\"items\":[${std.text.join(parts, ",")}]}"
+}
+
+@derive(sql.Row)
+priv struct MyReactionRow {
+    emoji: str,
+    reacted_at: str,
+}
+
+/// The Viewer's own Reactions, newest first, with their Plays.
+pub fn read_my_reactions(ctx: Ctx, before: Option<str>) -> str needs { sql.Db } fails { sql.Error } {
+    let rows: Vec<ItemJoin> = match before {
+        .Some(b) if b != "" => sql"${sql.frag(ITEM_JOIN)} INNER JOIN reactions r ON r.item_id = t.id WHERE r.viewer_id = ${ctx.viewer.id} AND r.created_at < $b ORDER BY r.created_at DESC, r.rowid DESC LIMIT 51".query_as<ItemJoin>()?,
+        _ => sql"${sql.frag(ITEM_JOIN)} INNER JOIN reactions r ON r.item_id = t.id WHERE r.viewer_id = ${ctx.viewer.id} ORDER BY r.created_at DESC, r.rowid DESC LIMIT 51".query_as<ItemJoin>()?,
+    }
+    let meta: Vec<MyReactionRow> = match before {
+        .Some(b) if b != "" => sql"SELECT r.emoji AS emoji, r.created_at AS reacted_at FROM reactions r INNER JOIN timeline_items t ON t.id = r.item_id INNER JOIN games g ON g.id = t.game_id WHERE r.viewer_id = ${ctx.viewer.id} AND r.created_at < $b ORDER BY r.created_at DESC, r.rowid DESC LIMIT 51".query_as<MyReactionRow>()?,
+        _ => sql"SELECT r.emoji AS emoji, r.created_at AS reacted_at FROM reactions r INNER JOIN timeline_items t ON t.id = r.item_id INNER JOIN games g ON g.id = t.game_id WHERE r.viewer_id = ${ctx.viewer.id} ORDER BY r.created_at DESC, r.rowid DESC LIMIT 51".query_as<MyReactionRow>()?,
+    }
+    let n: u64 = std.num.min(rows.len(), 50)
+    let parts: Vec<str> = []
+    for i in 0..n {
+        let item = item_of_join(rows[i])
+        // `ref(t, rank)`: a rank, no conference.
+        item.away_team.conference = ""
+        item.home_team.conference = ""
+        parts.push("{\"item\":${std.json.encode(item)},\"emoji\":${std.json.encode(meta[i].emoji)},\"reactedAt\":${std.json.encode(meta[i].reacted_at)}}")
+    }
+    let next: str = if rows.len() > 50 { std.json.encode(meta[49].reacted_at) } else { "null" }
+    "{\"reactions\":[${std.text.join(parts, ",")}],\"nextBefore\":$next}"
+}

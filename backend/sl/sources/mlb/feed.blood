@@ -1,0 +1,436 @@
+/// The slice of MLB StatsAPI's `/api/v1.1/game/{gamePk}/feed/live`, `/schedule`,
+/// `/teams`, `/sports/1/players` and `/people/{id}?hydrate=stats(…)` responses
+/// the adapter reads: a port of `src/lib/sources/mlb/feed.ts`. Every optional
+/// TypeScript field is an `Option`; unknown keys are skipped. Measurements
+/// (pitch speeds, coordinates, launch data) are `f64`, since the feed mixes
+/// integers and decimals there.
+namespace sl.sources.mlb
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPerson {
+    pub id: i64,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub full_name: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbCount {
+    @std.Json(default: true) pub balls: i64,
+    @std.Json(default: true) pub strikes: i64,
+    @std.Json(default: true) pub outs: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbCode {
+    @std.Json(omit_empty: true) pub code: Option<str>,
+    @std.Json(omit_empty: true) pub description: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbEventDetails {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub event: Option<str>,
+    @std.Json(omit_empty: true) pub event_type: Option<str>,
+    @std.Json(omit_empty: true) pub description: Option<str>,
+    @std.Json(omit_empty: true) pub away_score: Option<i64>,
+    @std.Json(omit_empty: true) pub home_score: Option<i64>,
+    @std.Json(omit_empty: true) pub is_in_play: Option<bool>,
+    @std.Json(omit_empty: true) pub is_strike: Option<bool>,
+    @std.Json(omit_empty: true) pub is_ball: Option<bool>,
+    @std.Json(omit_empty: true) pub call: Option<MlbCode>,
+    @std.Json(rename: "type", omit_empty: true) pub pitch_type: Option<MlbCode>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbCoordinates {
+    @std.Json(rename: "pX", omit_empty: true) pub px: Option<f64>,
+    @std.Json(rename: "pZ", omit_empty: true) pub pz: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPitchData {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub start_speed: Option<f64>,
+    @std.Json(omit_empty: true) pub strike_zone_top: Option<f64>,
+    @std.Json(omit_empty: true) pub strike_zone_bottom: Option<f64>,
+    @std.Json(omit_empty: true) pub zone: Option<f64>,
+    @std.Json(omit_empty: true) pub coordinates: Option<MlbCoordinates>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbHitData {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub launch_speed: Option<f64>,
+    @std.Json(omit_empty: true) pub launch_angle: Option<f64>,
+    @std.Json(omit_empty: true) pub total_distance: Option<f64>,
+    @std.Json(omit_empty: true) pub trajectory: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPlayEvent {
+    pub index: i64,
+    @std.Json(rename: "type", omit_empty: true) pub event_kind: Option<str>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub is_pitch: Option<bool>,
+    @std.Json(omit_empty: true) pub start_time: Option<str>,
+    @std.Json(omit_empty: true) pub end_time: Option<str>,
+    @std.Json(omit_empty: true) pub pitch_number: Option<i64>,
+    @std.Json(omit_empty: true) pub player: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub count: Option<MlbCount>,
+    @std.Json(omit_empty: true) pub details: Option<MlbEventDetails>,
+    @std.Json(omit_empty: true) pub pitch_data: Option<MlbPitchData>,
+    @std.Json(omit_empty: true) pub hit_data: Option<MlbHitData>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbMovement {
+    @std.Json(omit_empty: true) pub start: Option<str>,
+    @std.Json(omit_empty: true) pub end: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbRunnerDetails {
+    @std.Json(omit_empty: true) pub runner: Option<MlbPerson>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub play_index: Option<i64>,
+    @std.Json(omit_empty: true) pub responsible_pitcher: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub earned: Option<bool>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbRunnerCredit {
+    @std.Json(omit_empty: true) pub player: Option<MlbPerson>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbRunner {
+    @std.Json(omit_empty: true) pub movement: Option<MlbMovement>,
+    @std.Json(omit_empty: true) pub details: Option<MlbRunnerDetails>,
+    @std.Json(default: true) pub credits: Vec<MlbRunnerCredit>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbResult {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub event_type: Option<str>,
+    @std.Json(omit_empty: true) pub event: Option<str>,
+    @std.Json(omit_empty: true) pub description: Option<str>,
+    @std.Json(omit_empty: true) pub away_score: Option<i64>,
+    @std.Json(omit_empty: true) pub home_score: Option<i64>,
+    @std.Json(omit_empty: true) pub rbi: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbAbout {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub half_inning: Option<str>,
+    @std.Json(omit_empty: true) pub inning: Option<i64>,
+    @std.Json(omit_empty: true) pub start_time: Option<str>,
+    @std.Json(omit_empty: true) pub end_time: Option<str>,
+    @std.Json(omit_empty: true) pub is_complete: Option<bool>,
+    @std.Json(omit_empty: true) pub has_review: Option<bool>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbSplits {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub men_on_base: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbMatchup {
+    @std.Json(omit_empty: true) pub batter: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub pitcher: Option<MlbPerson>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub bat_side: Option<MlbCode>,
+    @std.Json(omit_empty: true) pub pitch_hand: Option<MlbCode>,
+    @std.Json(omit_empty: true) pub splits: Option<MlbSplits>,
+    @std.Json(omit_empty: true) pub post_on_first: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub post_on_second: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub post_on_third: Option<MlbPerson>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPlay {
+    @std.Json(rename_all: "camelCase") pub at_bat_index: i64,
+    @std.Json(omit_empty: true) pub result: Option<MlbResult>,
+    @std.Json(omit_empty: true) pub about: Option<MlbAbout>,
+    @std.Json(omit_empty: true) pub count: Option<MlbCount>,
+    @std.Json(omit_empty: true) pub matchup: Option<MlbMatchup>,
+    @std.Json(default: true) pub runners: Vec<MlbRunner>,
+    @std.Json(default: true) pub play_events: Vec<MlbPlayEvent>,
+    @std.Json(omit_empty: true) pub play_end_time: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbTeam {
+    pub id: i64,
+    pub name: str,
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub team_name: Option<str>,
+    @std.Json(omit_empty: true) pub active: Option<bool>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbStatus {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub abstract_game_state: Option<str>,
+    @std.Json(omit_empty: true) pub detailed_state: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbMeta {
+    @std.Json(omit_empty: true) pub wait: Option<i64>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub time_stamp: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbDateTime {
+    @std.Json(rename_all: "camelCase") pub date_time: str,
+    pub official_date: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbTeamPair {
+    pub away: MlbTeam,
+    pub home: MlbTeam,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbGameData {
+    pub status: MlbStatus,
+    pub datetime: MlbDateTime,
+    pub teams: MlbTeamPair,
+    @std.Json(default: true) pub players: Map<str, MlbPerson>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPlays {
+    @std.Json(rename_all: "camelCase", default: true) pub all_plays: Vec<MlbPlay>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbBatting {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub at_bats: Option<i64>,
+    @std.Json(omit_empty: true) pub runs: Option<i64>,
+    @std.Json(omit_empty: true) pub hits: Option<i64>,
+    @std.Json(omit_empty: true) pub rbi: Option<i64>,
+    @std.Json(omit_empty: true) pub base_on_balls: Option<i64>,
+    @std.Json(omit_empty: true) pub strike_outs: Option<i64>,
+    @std.Json(omit_empty: true) pub doubles: Option<i64>,
+    @std.Json(omit_empty: true) pub home_runs: Option<i64>,
+    @std.Json(omit_empty: true) pub left_on_base: Option<i64>,
+    @std.Json(omit_empty: true) pub stolen_bases: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPitching {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub innings_pitched: Option<str>,
+    @std.Json(omit_empty: true) pub hits: Option<i64>,
+    @std.Json(omit_empty: true) pub runs: Option<i64>,
+    @std.Json(omit_empty: true) pub earned_runs: Option<i64>,
+    @std.Json(omit_empty: true) pub base_on_balls: Option<i64>,
+    @std.Json(omit_empty: true) pub strike_outs: Option<i64>,
+    @std.Json(omit_empty: true) pub number_of_pitches: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbFielding {
+    @std.Json(omit_empty: true) pub errors: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPlayerLine {
+    @std.Json(omit_empty: true) pub batting: Option<MlbBatting>,
+    @std.Json(omit_empty: true) pub pitching: Option<MlbPitching>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbAbbr {
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbBoxPlayer {
+    pub person: MlbPerson,
+    @std.Json(omit_empty: true) pub position: Option<MlbAbbr>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub batting_order: Option<str>,
+    @std.Json(omit_empty: true) pub stats: Option<MlbPlayerLine>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbTeamTotals {
+    @std.Json(omit_empty: true) pub batting: Option<MlbBatting>,
+    @std.Json(omit_empty: true) pub pitching: Option<MlbPitching>,
+    @std.Json(omit_empty: true) pub fielding: Option<MlbFielding>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbBoxTeam {
+    @std.Json(default: true) pub batters: Vec<i64>,
+    @std.Json(default: true) pub pitchers: Vec<i64>,
+    @std.Json(default: true) pub players: Map<str, MlbBoxPlayer>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub team_stats: Option<MlbTeamTotals>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbBoxTeams {
+    @std.Json(omit_empty: true) pub away: Option<MlbBoxTeam>,
+    @std.Json(omit_empty: true) pub home: Option<MlbBoxTeam>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbBoxscore {
+    @std.Json(omit_empty: true) pub teams: Option<MlbBoxTeams>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbLineTotals {
+    @std.Json(omit_empty: true) pub runs: Option<i64>,
+    @std.Json(omit_empty: true) pub hits: Option<i64>,
+    @std.Json(omit_empty: true) pub errors: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbLineTeams {
+    @std.Json(omit_empty: true) pub away: Option<MlbLineTotals>,
+    @std.Json(omit_empty: true) pub home: Option<MlbLineTotals>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbInning {
+    pub num: i64,
+    @std.Json(omit_empty: true) pub away: Option<MlbLineTotals>,
+    @std.Json(omit_empty: true) pub home: Option<MlbLineTotals>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbOffense {
+    @std.Json(omit_empty: true) pub batter: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub first: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub second: Option<MlbPerson>,
+    @std.Json(omit_empty: true) pub third: Option<MlbPerson>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbDefense {
+    @std.Json(omit_empty: true) pub pitcher: Option<MlbPerson>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbLinescore {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub current_inning: Option<i64>,
+    @std.Json(omit_empty: true) pub inning_half: Option<str>,
+    @std.Json(omit_empty: true) pub inning_state: Option<str>,
+    @std.Json(omit_empty: true) pub outs: Option<i64>,
+    @std.Json(omit_empty: true) pub balls: Option<i64>,
+    @std.Json(omit_empty: true) pub strikes: Option<i64>,
+    @std.Json(omit_empty: true) pub teams: Option<MlbLineTeams>,
+    @std.Json(omit_empty: true) pub innings: Option<Vec<MlbInning>>,
+    @std.Json(omit_empty: true) pub offense: Option<MlbOffense>,
+    @std.Json(omit_empty: true) pub defense: Option<MlbDefense>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbLiveData {
+    pub plays: MlbPlays,
+    @std.Json(omit_empty: true) pub boxscore: Option<MlbBoxscore>,
+    @std.Json(omit_empty: true) pub linescore: Option<MlbLinescore>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbFeed {
+    @std.Json(rename_all: "camelCase") pub game_pk: i64,
+    @std.Json(omit_empty: true) pub meta_data: Option<MlbMeta>,
+    pub game_data: MlbGameData,
+    pub live_data: MlbLiveData,
+}
+
+// ---- /schedule ----
+
+@derive(Eq, Show, std.Json)
+pub struct MlbScheduleSide {
+    pub team: MlbTeam,
+    @std.Json(omit_empty: true) pub score: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbScheduleSides {
+    pub away: MlbScheduleSide,
+    pub home: MlbScheduleSide,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbScheduleGame {
+    @std.Json(rename_all: "camelCase") pub game_pk: i64,
+    pub game_date: str,
+    pub official_date: str,
+    pub status: MlbStatus,
+    pub teams: MlbScheduleSides,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbScheduleDate {
+    @std.Json(default: true) pub games: Vec<MlbScheduleGame>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbSchedule {
+    @std.Json(default: true) pub dates: Vec<MlbScheduleDate>,
+}
+
+// ---- /teams, /sports/1/players ----
+
+@derive(Eq, Show, std.Json)
+pub struct MlbTeams {
+    @std.Json(default: true) pub teams: Vec<MlbTeam>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbTeamId {
+    pub id: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPeoplePerson {
+    pub id: i64,
+    @std.Json(rename_all: "camelCase") pub full_name: str,
+    @std.Json(omit_empty: true) pub active: Option<bool>,
+    @std.Json(omit_empty: true) pub current_team: Option<MlbTeamId>,
+    @std.Json(omit_empty: true) pub primary_position: Option<MlbAbbr>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPeople {
+    @std.Json(default: true) pub people: Vec<MlbPeoplePerson>,
+}
+
+// ---- /people/{id}?hydrate=stats(…) ----
+
+@derive(Eq, Show, std.Json)
+pub struct MlbDisplayName {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_name: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbOpponent {
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbStatSplit {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub date: Option<str>,
+    @std.Json(omit_empty: true) pub is_home: Option<bool>,
+    @std.Json(omit_empty: true) pub is_win: Option<bool>,
+    @std.Json(omit_empty: true) pub opponent: Option<MlbOpponent>,
+    /// `Record<string, string | number>`, each value kept as its JSON text.
+    @std.Json(omit_empty: true) pub stat: Option<Map<str, sl.model.RawJson>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbStatGroup {
+    @std.Json(rename: "type", omit_empty: true) pub stat_type: Option<MlbDisplayName>,
+    @std.Json(omit_empty: true) pub group: Option<MlbDisplayName>,
+    @std.Json(default: true) pub splits: Vec<MlbStatSplit>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbStatsPerson {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub primary_position: Option<MlbAbbr>,
+    @std.Json(default: true) pub stats: Vec<MlbStatGroup>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MlbPlayerStats {
+    @std.Json(default: true) pub people: Vec<MlbStatsPerson>,
+}

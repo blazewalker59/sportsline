@@ -1,0 +1,15 @@
+namespace sl.time
+
+test "embedded IANA zones (H-TZ) equal the system's zoneinfo, aliases included" {
+    for name in ["America/New_York", "Europe/London", "Australia/Lord_Howe", "Asia/Kolkata", "US/Eastern", "America/Argentina/Buenos_Aires", "Pacific/Chatham"] {
+        // No filesystem at all: the rules must come from the embedded table.
+        let embedded: Option<Zone> = provide { std.sys.Fs.Empty } { (try Zone.load(name)).ok() }
+        let file: Option<Zone> = provide { std.sys.Host } {
+            let bytes = std.sys.Fs.read("/usr/share/zoneinfo/$name") catch { _ => return }
+            (try Zone.parse(name, bytes.view_of())).ok()
+        }
+        assert embedded is .Some(_)
+        assert embedded == file
+    }
+    assert embedded_tzif("Not/AZone") is .None
+}

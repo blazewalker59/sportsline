@@ -1,0 +1,208 @@
+/// The Worker's entry points (what `artery build` would write, by hand: Sportsline routes
+/// everything through slserver's edge rather than Artery's typed routes).
+namespace slworker
+
+/// Production's Web Push keys and who hears (SL_PUSH: `all` in production's config at cutover,
+/// Viewer Alerts on; unset is admin-only).
+priv fn push_config() -> (Option<slserver.VapidKeys>, str, slserver.PushMode) needs { artery.Vars } {
+    let vapid: Option<slserver.VapidKeys> = match (artery.Vars.get("VAPID_PUBLIC_KEY"), artery.Vars.get("VAPID_PRIVATE_JWK")) {
+        (.Some(public_key), .Some(private_jwk)) => .Some(slserver.VapidKeys { public_key, private_jwk, subject: artery.Vars.get("VAPID_SUBJECT") ?? "https://sportsline.dev" }),
+        _ => .None,
+    }
+    (vapid, artery.Vars.get("ADMIN_EMAILS") ?? "", slserver.push_mode_of(artery.Vars.get("SL_PUSH"), slserver.PushMode.AdminOnly))
+}
+
+@export("artery_handle")
+pub fn artery_handle(req: [u8]) -> u32 {
+    provide { artery.host.Worker, slworker.Host, std.sys.Random.Live, slworker.Scheduler.Stub, slworker.ViewerSync.Stub, slworker.LiveGame.Stub, slworker.LiveHub.Stub } {
+        let r: artery.Request = artery.host.request(req)
+        let (vapid, admins, mode) = push_config()
+        provide { slworker.Clock, std.sys.Fs.Empty, slworker.Stdio, slworker.D1Db("DB"), slworker.WorkerClient, slworker.ObjectsRpc } {
+            provide { slserver.PushTransport.Live(vapid, admins, mode), slserver.LogoFetch.Live, slsources.GoogleTokens.Live, slsources.FantasyWrites.Worker, slsources.KalshiWrites.Worker, slsources.Feed.Client } {
+                artery.host.respond(serve(r))
+            }
+        }
+    }
+    0
+}
+
+/// Production's cron (`scheduled`, `*/5`): `ensureScheduler(env)`, a failure reported.
+@export("sl_scheduled")
+pub fn sl_scheduled() -> u32 {
+    provide { artery.host.Worker, slworker.Host, std.sys.Random.Live, slworker.Scheduler.Stub, slworker.ViewerSync.Stub, slworker.LiveGame.Stub } {
+        let (vapid, admins, mode) = push_config()
+        provide { slworker.Clock, slworker.Stdio, slworker.D1Db("DB"), slworker.WorkerClient, slworker.ObjectsRpc } {
+            provide { slserver.PushTransport.Live(vapid, admins, mode) } {
+                let now: i64 = now_ms()
+                let r: Result<(), sql.Error> = try slserver.Objects.ensure_scheduler(now)
+                if r is .Err(e) { slserver.report_error("scheduler", "Error: ${std.text.show(e)}", [], now) }
+            }
+        }
+    }
+    0
+}
+
+/// Every request reads its body (route 1, low bit set): slserver decides per path.
+@export("artery_route")
+pub fn artery_route(req: [u8]) -> u32 { 3 }
+
+/// A call to one of production's Durable Object classes, inside the object: its own layer,
+/// the other classes' stubs, the object's storage as the actors' store.
+@export("artery_object")
+pub fn artery_object(req: [u8]) -> u32 {
+    let call: artery.host.ObjectCall = artery.host.object_call(req)
+    let b: str = call.object.binding.clone()
+    provide { artery.host.Worker, slworker.Host, slworker.ObjectStorage, std.sys.Random.Live } {
+        let (vapid, admins, mode) = push_config()
+        provide { slworker.Clock, std.sys.Fs.Empty, slworker.Stdio, slworker.D1Db("DB"), slworker.WorkerClient, slworker.ObjectActorStore } {
+            provide { slserver.PushTransport.Live(vapid, admins, mode), slserver.LogoFetch.Live, slsources.GoogleTokens.Live, slsources.FantasyWrites.Worker, slsources.KalshiWrites.Worker, slsources.Feed.Client } {
+                if b == "SCHEDULER" {
+                    provide { slworker.Scheduler.Stub, slworker.ViewerSync.Stub, slworker.LiveGame.Stub, slworker.LiveHub.Stub } { provide { slworker.ObjectsRpc, slworker.HubRpc } { provide { slworker.Scheduler.Live } {
+                        try { artery.host.object_reply(slworker.Scheduler.dispatch(call.object, call.op, call.args)?) } catch { e => artery.host.object_fail(e) }
+                    } } }
+                } else if b == "VIEWER_SYNC" {
+                    provide { slworker.Scheduler.Stub, slworker.ViewerSync.Stub, slworker.LiveGame.Stub, slworker.LiveHub.Stub } { provide { slworker.ObjectsRpc, slworker.HubRpc } { provide { slworker.ViewerSync.Live } {
+                        try { artery.host.object_reply(slworker.ViewerSync.dispatch(call.object, call.op, call.args)?) } catch { e => artery.host.object_fail(e) }
+                    } } }
+                } else if b == "LIVE_GAME" {
+                    provide { slworker.Scheduler.Stub, slworker.ViewerSync.Stub, slworker.LiveGame.Stub, slworker.LiveHub.Stub } { provide { slworker.ObjectsRpc, slworker.HubRpc } { provide { slworker.LiveGame.Live } {
+                        try { artery.host.object_reply(slworker.LiveGame.dispatch(call.object, call.op, call.args)?) } catch { e => artery.host.object_fail(e) }
+                    } } }
+                } else if b == "LIVE_HUB" {
+                    provide { slworker.LiveHub.Live } {
+                        try { artery.host.object_reply(slworker.LiveHub.dispatch(call.object, call.op, call.args)?) } catch { e => artery.host.object_fail(e) }
+                    }
+                } else {
+                    artery.host.object_fail(artery.BindingError { binding: b.clone(), reason: "no Durable Object class is bound as \"$b\"" })
+                }
+            }
+        }
+    }
+    0
+}
+
+pub fn serve(r: artery.Request) -> artery.Response needs { artery.RequestData, artery.Vars, slworker.Host, slworker.LiveHub, slserver.LogoFetch, slserver.PushTransport, slsources.GoogleTokens, slsources.FantasyWrites, slsources.KalshiWrites, slsources.Feed, slserver.Objects, sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let hs = r.all_headers()
+    let headers: Vec<(str, str)> = []
+    for i in 0u64..hs.len() { let (k, v) = hs.at(i); headers.push((std.text.lower(k), v.clone())) }
+    let scheme_end: u64 = r.url.find("://") catch { NotFound => 0 }
+    let after: str = r.url[scheme_end + 3..].clone()
+    let slash: u64 = after.find("/") catch { NotFound => after.len() }
+    let target: str = if slash < after.len() { after[slash..].clone() } else { "/" }
+    // A request with no Host header (another Worker's, over a service binding: the split's web
+    // Worker) is for the host its URL names, as the edge would have set it; else the canonical-host
+    // redirect would answer it (in a loop, as fetch follows it).
+    if !(headers.any { h => h.0 == "host" }) { headers.push(("host", after[0..slash].clone())) }
+    let https: bool = r.url.starts_with("https:")
+    let body: str = std.bytes.to_str(r.body.view_of()) ?? ""
+    let req = slserver.ApiRequest { method: r.method.clone(), target, headers, body }
+    // Parity runs only (SL_PARITY_ALARMS=manual): the world's schedule sync for yesterday and
+    // today (parity/worker/world.sh; build_world's first half, its polls driven by the shim).
+    if artery.Vars.get("SL_PARITY_ALARMS") == .Some("manual") && req.target.starts_with("/__parity-blood/world-build") {
+        let today: str = sl.sportsday.sports_day_of(now_ms())
+        for day in [sl.sportsday.shift(today, -1), today] { slserver.sync_day(day, now_ms()) }
+        return artery.Response.text(200, "ok\n")
+    }
+    // Parity: a transaction's writes land together or not at all (H-D1-TX): two inserts, the
+    // second violating the primary key; answers how many of the first's rows exist after.
+    if artery.Vars.get("SL_PARITY_ALARMS") == .Some("manual") && req.target.starts_with("/__parity-blood/tx-test") {
+        let _ = try sql.exec_script("CREATE TABLE IF NOT EXISTS sl_tx_test (id TEXT PRIMARY KEY)")
+        let _ = try sql"INSERT INTO sl_tx_test (id) VALUES ('taken')".exec()
+        let r: Result<(), sql.Error> = try {
+            sql.tx_write { tx =>
+                let _ = tx.exec(sql"INSERT INTO sl_tx_test (id) VALUES ('first')")?
+                let _ = tx.exec(sql"INSERT INTO sl_tx_test (id) VALUES ('taken')")?
+            }?
+        }
+        let n: Result<Vec<slworker.TxTestRow>, sql.Error> = try sql"SELECT id FROM sl_tx_test WHERE id = 'first'".query_as<slworker.TxTestRow>()
+        let count: u64 = match n { .Ok(v) => v.len(), .Err(_) => 99 }
+        return artery.Response.text(200, "commit=${if r is .Ok(_) { "ok" } else { "failed" }} first_rows=$count\n")
+    }
+    // Parity's job suites (parity/worker/jobs.sh): one of a Viewer's jobs for v1, answered as
+    // the native commands answer (`kalshi-sync`, `kalshi-prices`, `job … sleeper-sync|espn-sync`).
+    if artery.Vars.get("SL_PARITY_ALARMS") == .Some("manual") && req.target.starts_with("/__parity-blood/job") {
+        let u = slserver.parse_url(req.target)
+        let name: str = u.param("name") ?? ""
+        let at: i64 = std.num.parse_i64(u.param("now") ?? "0") ?? now_ms()
+        let c = job_config()
+        let text: str = if name == "kalshi-sync" {
+            let r: Result<slserver.KalshiSynced, slserver.KalshiStepError> = try slserver.sync_kalshi_account("v1", c.secret, at)
+            match r { .Ok(x) => "{\"open\":${x.open},\"settled\":${x.settled}}", .Err(e) => "failed: ${e.message}" }
+        } else if name == "kalshi-prices" {
+            let r: Result<i64, sql.Error> = try slserver.refresh_prices(.Some("v1"), c.secret, at)
+            match r { .Ok(n) => "$n", .Err(_) => "" }
+        } else if name == "sleeper-sync" {
+            let r: Result<i64, slserver.FantasyStepError> = try slserver.sync_sleeper_account("v1", at)
+            match r { .Ok(n) => "$n", .Err(e) => "failed: ${e.message}" }
+        } else if name == "espn-sync" {
+            let r: Result<i64, slserver.FantasyStepError> = try slserver.sync_espn_account("v1", c.espn_secret, at)
+            match r { .Ok(n) => "$n", .Err(e) => "failed: ${e.message}" }
+        } else { "failed: no job $name" }
+        return artery.Response.text(200, text)
+    }
+    // Parity's alerts run: its audience (the request's body: {"audience":…, "devices":…}).
+    if artery.Vars.get("SL_PARITY_ALARMS") == .Some("manual") && req.target.starts_with("/__parity-blood/alerts-setup") {
+        let d = std.json.Doc.parse(req.body) catch { _ => return artery.Response.text(400, "bad body\n") }
+        let aud: str = match d.root().get("audience") { .Some(x) => x.as_str() ?? "{}", .None => "{}" }
+        let devs: str = match d.root().get("devices") { .Some(x) => x.as_str() ?? "[]", .None => "[]" }
+        let r: Result<(), sql.Error> = try slserver.alerts_setup(aud, devs)
+        return artery.Response.text(if r is .Ok(_) { 200 } else { 500 }, "ok\n")
+    }
+    // /live (`connectLive`): the canonical host, then signed in, then a WebSocket upgrade; an
+    // accepted one goes to the LiveHub object ('global'), which accepts the socket.
+    let q0: u64 = req.target.find("?") catch { NotFound => req.target.len() }
+    if req.target[0..q0] == slserver.LIVE_PATH {
+        let st = worker_state(.None)
+        let host: str = req.header("host") ?? "localhost"
+        if slserver.canonical_redirect(host, req.target, req.method, st.canonical_host) is .Some(x) { return to_artery(slserver.with_security_headers(x, https, host)) }
+        match slserver.live_gate(req, st.auth, now_ms()) {
+            .Err(x) => return to_artery(slserver.with_security_headers(x, https, host)),
+            .Ok(_) => return artery.websocket(slworker.LiveHub.named("global")),
+        }
+    }
+    // Parity runs only (the spike's local wrangler vars): the world's clock and a pinned
+    // `Math.random`, as parity/api/compare.sh runs the native server.
+    let fixed_random: Option<f64> = match artery.Vars.get("SL_FIXED_RANDOM") { .Some(x) => (try std.num.parse_f64(x)).ok(), .None => .None }
+    let state = worker_state(fixed_random)
+    let mcp: bool = false // rate windows live in ViewerSync (H-DO-STATELESS)
+    load_isolate(mut state, mcp)
+    let now: i64 = now_ms()
+    let out: slserver.ApiResponse = slserver.serve_edge(req, mut state, https, now)
+    save_isolate(state, mcp)
+    to_artery(out)
+}
+
+/// slserver's answer as the Worker's.
+priv fn to_artery(out: slserver.ApiResponse) -> artery.Response {
+    let res = artery.Response { status: out.status }
+    for (k, v) in out.headers { res.headers.add(k, v) }
+    match out.raw {
+        .Some(b) => { res.body = std.bytes.Bytes.from_vec(b.clone()) },
+        .None => { if out.body is .Some(_) { res.body = std.bytes.Bytes.from_vec(std.bytes.of_str(out.body ?? "")) } },
+    }
+    res
+}
+
+
+/// The request's server state from the Worker's vars and secrets (production's env): the
+/// same names production's Worker reads.
+priv fn worker_state(fixed_random: Option<f64>) -> slserver.ApiState needs { artery.Vars } {
+    let base: str = artery.Vars.get("BETTER_AUTH_URL") ?? ""
+    slserver.ApiState {
+        rates: slserver.RateWindows.new(),
+        admin_emails: artery.Vars.get("ADMIN_EMAILS") ?? "",
+        fixed_random,
+        kalshi_secret: artery.Vars.get("KALSHI_ENCRYPTION_KEY") ?? "",
+        espn_secret: artery.Vars.get("ESPN_ENCRYPTION_KEY") ?? "",
+        auth: slserver.AuthConfig { base_url: base.clone(), secret: artery.Vars.get("BETTER_AUTH_SECRET") ?? "", client_id: artery.Vars.get("GOOGLE_CLIENT_ID") ?? "", client_secret: artery.Vars.get("GOOGLE_CLIENT_SECRET") ?? "", rate_limit: artery.Vars.get("SL_AUTH_RATE_LIMIT") != .Some("0") },
+        origin: if base != "" { base.clone() } else { "http://localhost" },
+        canonical_host: artery.Vars.get("CANONICAL_HOST") ?? "",
+        web_gate: artery.Vars.get("SL_WEB_GATE") ?? "",
+        live_writes: artery.Vars.get("SL_LIVE_WRITES") == .Some("1"),
+        version: artery.Vars.get("SPORTSLINE_VERSION") ?? "",
+        // Parity runs only (worker/.dev.vars): new ids numbered, as the oracle's are.
+        fixed_ids: artery.Vars.get("SL_FIXED_IDS") == .Some("1"),
+        // Parity flows only: one seeded random stream (the oracle's), carried across requests.
+        rng: match artery.Vars.get("SL_RNG_SEED") { .Some(x) => (std.num.parse_u64(x) ?? 0), .None => 0 },
+    }
+}

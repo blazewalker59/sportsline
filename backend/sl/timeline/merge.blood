@@ -1,0 +1,156 @@
+/// The client's Timeline state: the HTTP backlog plus what the LiveHub socket has brought
+/// since, newest first (`src/lib/timeline/merge.ts`, `liveStakes.ts`, and `applyGameEvents`
+/// of `src/lib/games/queries.ts`). Pure.
+namespace sl.timeline
+
+priv fn ord_of(x: i64) -> std.Ordering {
+    if x < 0 { std.Ordering.Less } else if x > 0 { std.Ordering.Greater } else { std.Ordering.Equal }
+}
+
+/// `orderedItems(withItems(emptyState(day), items))`: the day's items, one per id (the last
+/// wins, where the first stood), newest first, ties by in-Game order (latest first).
+pub fn ordered_items(sports_day: str, items: Vec<TimelineItem>) -> Vec<TimelineItem> {
+    let out: Vec<TimelineItem> = []
+    for item in items {
+        if item.sports_day != sports_day { continue }
+        let held: Option<u64> = out.find_index { i => i.id == item.id }
+        match held { .Some(at) => { out[at] = item.clone() }, .None => out.push(item.clone()) }
+    }
+    out.sort_by { a, b =>
+        let c: i64 = sl.time.text_compare(b.occurred_at, a.occurred_at)
+        if c != 0 { ord_of(c) } else { ord_of(b.sequence - a.sequence) }
+    }
+    out
+}
+
+priv fn status_rank(s: sl.model.GameStatus) -> i64 {
+    match s { .Live => 0, .Delayed => 0, .Scheduled => 1, .Final => 2, .Postponed => 3 }
+}
+
+/// `orderedGames(withGames(emptyState(day), games))`: live first, then upcoming by start,
+/// then finished.
+pub fn ordered_games(sports_day: str, games: Vec<GameSummary>) -> Vec<GameSummary> {
+    let out: Vec<GameSummary> = []
+    for g in games {
+        if g.sports_day != sports_day { continue }
+        let held: Option<u64> = out.find_index { x => x.id == g.id }
+        match held { .Some(at) => { out[at] = g.clone() }, .None => out.push(g.clone()) }
+    }
+    out.sort_by { a, b =>
+        let r: i64 = status_rank(a.status) - status_rank(b.status)
+        if r != 0 { ord_of(r) } else { ord_of(sl.time.compare_starts(a.starts_at, b.starts_at)) }
+    }
+    out
+}
+
+/// `keepStakes`: `/live` carries no Viewer's Stakes, so an upsert of an item held keeps them.
+pub fn keep_stakes(held: TimelineItem, move incoming: TimelineItem) -> TimelineItem {
+    if incoming.stakes == "" && held.stakes != "" {
+        let next = incoming.clone()
+        next.stakes = held.stakes.clone()
+        return next
+    }
+    incoming
+}
+
+/// `applyLiveEvents`' part for a Scope's pages (newest page's items first): the upserts its
+/// Follows cover (with Routine Plays), and every removal. An upsert of a new item goes first.
+pub fn apply_events_to_items(items: Vec<TimelineItem>, events: Vec<TimelineEvent>, follows: Vec<sl.model.Follow>) -> Vec<TimelineItem> {
+    let filter = TimelineFilter { follows: follows.clone(), game_id: .None, include_routine: .Some(true) }
+    let next: Vec<TimelineItem> = items.clone()
+    for e in events {
+        match e {
+            .Upsert { item, .. } => {
+                if !matches_filter(item, filter) { continue }
+                let held: Option<u64> = next.find_index { i => i.id == item.id }
+                match held {
+                    .Some(at) => { next[at] = keep_stakes(next[at].clone(), item.clone()) },
+                    .None => { try { next.insert(0, item.clone())? } catch { _ => {} } },
+                }
+            },
+            .Remove { id, .. } => { next.retain { i => i.id != id } },
+            .Game { .. } => {},
+        }
+    }
+    next
+}
+
+/// `applyLiveEvents`' part for the day's Games: each Game update of that day replaces its
+/// Game (a new one goes last), keeping the Stakes read.
+pub fn apply_events_to_games(games: Vec<GameSummary>, events: Vec<TimelineEvent>, sports_day: str) -> Vec<GameSummary> {
+    let next: Vec<GameSummary> = games.clone()
+    for e in events {
+        let .Game { game, .. } = e else { continue }
+        if game.sports_day != sports_day { continue }
+        let held: Option<u64> = next.find_index { g => g.id == game.id }
+        let g = game.clone()
+        match held {
+            .Some(at) => {
+                if g.stakes is .None { g.stakes = next[at].stakes.clone() }
+                next[at] = g
+            },
+            .None => next.push(g),
+        }
+    }
+    next
+}
+
+/// `applyGameEvents`: a Game's detail (its Game and Plays) with its own events applied. Game
+/// updates alone: the latest wins. Otherwise Plays are replaced or added and kept by sequence.
+pub fn apply_game_events(game: GameSummary, items: Vec<TimelineItem>, events: Vec<TimelineEvent>) -> (GameSummary, Vec<TimelineItem>) {
+    let mine: Vec<TimelineEvent> = []
+    for e in events {
+        let id: str = match e { .Upsert { item, .. } => item.game_id.clone(), .Remove { game_id, .. } => game_id.clone(), .Game { game: g, .. } => g.id.clone() }
+        if id == game.id { mine.push(e.clone()) }
+    }
+    if mine.len() == 0 { return (game.clone(), items.clone()) }
+    let g = game.clone()
+    let next: Vec<TimelineItem> = items.clone()
+    let only_games: bool = mine.all { e => e is .Game { .. } }
+    for e in mine {
+        match e {
+            .Upsert { item, .. } => {
+                let held: Option<u64> = next.find_index { i => i.id == item.id }
+                match held { .Some(at) => { next[at] = item.clone() }, .None => next.push(item.clone()) }
+            },
+            .Remove { id, .. } => { next.retain { i => i.id != id } },
+            .Game { game: x, .. } => { g = x.clone() },
+        }
+    }
+    if !only_games { next.sort_by { a, b => ord_of(a.sequence - b.sequence) } }
+    (g, next)
+}
+
+/// The highest cursor among events (`highestSeq`).
+pub fn highest_seq(events: Vec<TimelineEvent>) -> Option<i64> {
+    let top: Option<i64> = .None
+    for e in events {
+        let s: Option<i64> = match e { .Upsert { seq, .. } => seq, .Remove { seq, .. } => seq, .Game { seq, .. } => seq }
+        if s is .Some(v) { if top is .None || v > (top ?? 0) { top = .Some(v) } }
+    }
+    top
+}
+
+/// `untagged`: upserts (already applied) that name a Player and are held without Stakes,
+/// while the Viewer has Stakes at all.
+pub fn untagged(items: Vec<TimelineItem>, events: Vec<TimelineEvent>, has_stakes: bool) -> Vec<str> {
+    if !has_stakes { return [] }
+    let ids: Vec<str> = []
+    for e in events {
+        let .Upsert { item, .. } = e else { continue }
+        if item.stakes == "" && item.kind != "milestone" && item.players.len() > 0 && !ids.contains(item.id) { ids.push(item.id.clone()) }
+    }
+    let wanted: Vec<str> = []
+    for i in items { if ids.contains(i.id) && i.stakes == "" && !wanted.contains(i.id) { wanted.push(i.id.clone()) } }
+    wanted
+}
+
+/// `applyStakes`: these items' Stakes (raw JSON by id) put into the items held without them.
+pub fn apply_stakes(items: Vec<TimelineItem>, stakes: Vec<(str, str)>) -> Vec<TimelineItem> {
+    let next: Vec<TimelineItem> = items.clone()
+    for i in 0..next.len() {
+        if next[i].stakes != "" { continue }
+        for (id, s) in stakes { if id == next[i].id { next[i].stakes = s.clone() } }
+    }
+    next
+}

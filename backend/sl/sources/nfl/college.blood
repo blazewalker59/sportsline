@@ -1,0 +1,59 @@
+/// College football's differences from the NFL's ESPN feed: play text that
+/// needs cleaning, and the summary's drive plays as a stand-in when the core
+/// API refuses. Ports of `collegeDescription` and `drivePlays`.
+namespace sl.sources.nfl
+
+priv fn describe(league: sl.sources.espn.EspnLeague, text: str) -> str {
+    if league is .Cfb { college_description(text) } else { text.clone() }
+}
+
+priv fn is_space(b: u8) -> bool { sl.re.is_js_space_byte(b) }
+
+/// College football's play text, cleaned up for display: review boilerplate
+/// becomes "Call upheld.", and clock stamps, formations, jersey numbers,
+/// holder and long-snapper credits and repeated kicks go; "MICH25" is
+/// "MICH 25".
+pub fn college_description(text: str) -> str {
+    let t = sl.re.replace_with(
+        text,
+        r"(?is)\.?\s*The previous play is under (?:automatic )?review.*?CALL (UPHELD|OVERTURNED|STANDS|CONFIRMED).*$",
+        false,
+        |c, hay| -> str { ". Call ${std.text.lower(sl.re.group(c, hay, 1))}." },
+    )
+    let t = sl.re.replace_all(t, r"^\(\d{1,2}:\d{2}\)\s*", "")
+    let t = sl.re.replace_all(t, r"(?i)^(?:No Huddle-Shotgun|No Huddle|Shotgun|Under Center|Pistol)\s+", "")
+    let t = sl.re.replace_all(t, r"#\d{1,2}\s+", "")
+    let t = sl.re.replace_all(t, r"\s*\((?:H|LS): [^)]*\)", "")
+    let t = sl.re.replace_all(t, r",\s*clock \d{1,2}:\d{2}", "")
+    // ESPN sometimes repeats the extra point (a back-reference: the PCRE engine).
+    let t = sl.re.replace_with(t, r"( \S+ kick attempt [a-z]+)(?:\1)+", true, |g, hay| -> str { sl.re.group(g, hay, 1) })
+    let t = sl.re.replace_all(t, r"\bthe ([A-Z][A-Z&]+)00\b", "the end zone")
+    let t = sl.re.replace_with(
+        t,
+        r"\b([A-Z][A-Z&]+)(\d{2})\b",
+        true,
+        |c, hay| -> str { "${sl.re.group(c, hay, 1)} ${std.num.parse_i64(sl.re.group(c, hay, 2)) ?? 0}" },
+    )
+    let t = sl.re.replace_all(t, r"\s{2,}", " ")
+    t.trim()
+}
+
+/// The summary's drive plays, as the core API would list them (`drivePlays`):
+/// a play's team, when it has none, is the one with the ball at its end.
+pub fn drive_plays(summary: NflSummary) -> CorePlays {
+    let items: Vec<CorePlay> = []
+    let .Some(d) = summary.drives else { return CorePlays { items } }
+    let drives: Vec<Drive> = d.previous.clone()
+    if d.current is .Some(c) { drives.push(c.clone()) }
+    for drive in drives {
+        for p in drive.plays {
+            let q: CorePlay = p.clone()
+            q.wallclock = .None
+            if q.team is .None {
+                q.team = match p.end { .Some(e) => e.team.clone(), .None => .None }
+            }
+            items.push(q)
+        }
+    }
+    CorePlays { items }
+}

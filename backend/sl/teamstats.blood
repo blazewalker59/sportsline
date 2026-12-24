@@ -1,0 +1,87 @@
+/// The teams' totals side by side, as ESPN counts them: a port of the
+/// ESPN half of `src/lib/games/teamStats.ts`.
+namespace sl.teamstats
+
+pub struct Pick {
+    pub name: str,
+    pub label: str,
+    pub compare: Option<sl.model.Compare>,
+    pub lower: bool,
+}
+
+/// ESPN football's team statistics (NFL and college) worth comparing.
+pub fn football() -> Vec<Pick> {
+    [
+        Pick { name: "totalYards", label: "Total yards", compare: .None, lower: false },
+        Pick { name: "netPassingYards", label: "Passing yards", compare: .None, lower: false },
+        Pick { name: "rushingYards", label: "Rushing yards", compare: .None, lower: false },
+        Pick { name: "yardsPerPlay", label: "Yards per play", compare: .None, lower: false },
+        Pick { name: "firstDowns", label: "1st downs", compare: .None, lower: false },
+        Pick { name: "thirdDownEff", label: "3rd down", compare: .Some(.Rate), lower: false },
+        Pick { name: "fourthDownEff", label: "4th down", compare: .Some(.Rate), lower: false },
+        Pick { name: "redZoneAttempts", label: "Red zone", compare: .Some(.Rate), lower: false },
+        Pick { name: "turnovers", label: "Turnovers", compare: .None, lower: true },
+        Pick { name: "sacksYardsLost", label: "Sacked", compare: .Some(.First), lower: true },
+        Pick { name: "totalPenaltiesYards", label: "Penalties", compare: .Some(.First), lower: true },
+        Pick { name: "possessionTime", label: "Possession", compare: .Some(.Clock), lower: false },
+    ]
+}
+
+pub fn basketball() -> Vec<Pick> {
+    [
+        Pick { name: "fieldGoalsMade-fieldGoalsAttempted", label: "Field goals", compare: .Some(.Rate), lower: false },
+        Pick { name: "threePointFieldGoalsMade-threePointFieldGoalsAttempted", label: "3-pointers", compare: .Some(.Rate), lower: false },
+        Pick { name: "freeThrowsMade-freeThrowsAttempted", label: "Free throws", compare: .Some(.Rate), lower: false },
+        Pick { name: "totalRebounds", label: "Rebounds", compare: .None, lower: false },
+        Pick { name: "offensiveRebounds", label: "Offensive rebounds", compare: .None, lower: false },
+        Pick { name: "assists", label: "Assists", compare: .None, lower: false },
+        Pick { name: "steals", label: "Steals", compare: .None, lower: false },
+        Pick { name: "blocks", label: "Blocks", compare: .None, lower: false },
+        Pick { name: "totalTurnovers", label: "Turnovers", compare: .None, lower: true },
+        Pick { name: "pointsInPaint", label: "Points in the paint", compare: .None, lower: false },
+        Pick { name: "fastBreakPoints", label: "Fast break points", compare: .None, lower: false },
+        Pick { name: "fouls", label: "Fouls", compare: .None, lower: true },
+        Pick { name: "largestLead", label: "Largest lead", compare: .None, lower: false },
+    ]
+}
+
+priv fn stats_of(teams: Vec<sl.sources.nba.TeamTotals>, id: str) -> Option<Vec<sl.sources.nba.NamedStat>> {
+    for t in teams {
+        if t.team.id == id { return t.statistics.clone() }
+    }
+    .None
+}
+
+priv fn shown(stats: Vec<sl.sources.nba.NamedStat>, name: str) -> Option<str> {
+    for s in stats {
+        if s.name == name { return s.display_value.clone() }
+    }
+    .None
+}
+
+/// The picked statistics both teams have, in the picks' order.
+pub fn espn_team_stats(
+    teams: Option<Vec<sl.sources.nba.TeamTotals>>,
+    away_id: str,
+    home_id: str,
+    picks: Vec<Pick>,
+) -> Option<Vec<sl.model.TeamStat>> {
+    let .Some(all) = teams else { return .None }
+    let .Some(away) = stats_of(all, away_id) else { return .None }
+    let .Some(home) = stats_of(all, home_id) else { return .None }
+    if away.len() == 0 || home.len() == 0 { return .None }
+    let out: Vec<sl.model.TeamStat> = []
+    for p in picks {
+        let .Some(a) = shown(away, p.name) else { continue }
+        let .Some(h) = shown(home, p.name) else { continue }
+        if a == "" || h == "" { continue }
+        out.push(sl.model.TeamStat {
+            label: p.label.clone(),
+            away: a,
+            home: h,
+            compare: p.compare,
+            lower: if p.lower { .Some(true) } else { .None },
+        })
+    }
+    if out.len() > 0 { .Some(out) } else { .None }
+}

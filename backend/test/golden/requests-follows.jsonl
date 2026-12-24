@@ -1,0 +1,33 @@
+{"path": "/api/v1/follows/search"}
+{"path": "/api/v1/follows/search?q=a"}
+{"path": "/api/v1/follows/search?q=%20%20ab%20%20"}
+{"path": "/api/v1/follows/search?q=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+{"path": "/api/v1/follows/search?q=an"}
+{"path": "/api/v1/follows/search?q=AN"}
+{"path": "/api/v1/follows/search?q=bos"}
+{"path": "/api/v1/follows/search?q=Jo"}
+{"path": "/api/v1/follows/search?q=%25%25"}
+{"path": "/api/v1/follows/search?q=a_"}
+{"path": "/api/v1/follows/search?q=%C2%A0ja%C2%A0"}
+{"path": "/api/v1/follows/search?q=%C3%A9"}
+{"path": "/api/v1/follows/search?q=Mc"}
+{"path": "/api/v1/follows/search?q=son"}
+{"path": "/api/v1/follows/search?q=%20%20"}
+{"path": "/api/v1/follows/teams?leagues="}
+{"path": "/api/v1/follows/teams?leagues=nhl"}
+{"path": "/api/v1/follows/teams?leagues=nba%2Cnhl"}
+{"path": "/api/v1/follows/teams?leagues=%20nfl%20%2C%20nba%20"}
+{"path": "/api/v1/follows/teams?leagues=nhl%2Cxx"}
+{"path": "/api/v1/follows/teams?leagues=nhl%2Cnhl%2Cnhl%2Cnhl%2Cnhl%2Cnhl%2Cnhl"}
+{"path": "/api/v1/follows/teams?leagues=xx%2Cnhl%2Cnhl%2Cnhl%2Cnhl%2Cnhl%2Cnhl"}
+{"path": "/api/v1/follows/teams?leagues=cfb"}
+{"path": "/api/v1/follows/teams"}
+{"path": "/api/v1/alerts"}
+{"method": "POST", "path": "/api/v1/alerts", "headers": {"idempotency-key": "k-alerts-0001"}, "body": {}}
+{"method": "POST", "path": "/api/v1/alerts", "headers": {"idempotency-key": "k-alerts-0002"}, "body": []}
+{"method": "POST", "path": "/api/v1/alerts", "headers": {"idempotency-key": "k-alerts-0003"}, "body": {"following": "x", "predictions": "key", "fantasy": "key"}}
+{"method": "POST", "path": "/api/v1/alerts", "headers": {"idempotency-key": "k-alerts-0004"}, "body": {"following": "off", "predictions": "scores", "fantasy": "mine", "extra": 1}}
+{"method": "POST", "path": "/api/v1/alerts", "headers": {"idempotency-key": "k-alerts-0004"}, "body": {"following": "off", "predictions": "scores", "fantasy": "mine", "extra": 1}}
+{"path": "/api/v1/alerts"}
+{"method": "POST", "path": "/api/v1/alerts", "headers": {"idempotency-key": "k-alerts-0005"}, "body": {"following": "finals", "predictions": "off", "fantasy": "key"}}
+{"path": "/api/v1/alerts"}

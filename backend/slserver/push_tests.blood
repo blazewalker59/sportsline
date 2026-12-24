@@ -1,0 +1,118 @@
+/// Web Push against its specifications' own vectors: RFC 8291 §5 and
+/// Appendix A (aes128gcm, ECDH P-256, HKDF), and VAPID tokens (RFC 8292)
+/// verified with the vendored ECDSA.
+namespace slserver
+
+priv fn arr32(v: Vec<u8>) -> [u8; 32] {
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 { out[i] = v[i] }
+    out
+}
+
+priv const RFC_AS_PRIVATE: str = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"
+priv const RFC_UA_PUBLIC: str = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
+priv const RFC_AUTH: str = "BTBZMqHH6r4Tts7J_aSIgg"
+priv const RFC_SALT: str = "DGv6ra1nlYgDCS1FRnbzlw"
+priv const RFC_BODY: str = "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+
+test "RFC 8291 §5: the example push message, byte for byte" {
+    let sub = PushSub { endpoint: "https://push.example.net/push/JzLQ3raZJfFBR0aqvOMsLrt54w4rJUsV", p256dh: RFC_UA_PUBLIC, auth: RFC_AUTH }
+    let body = encrypt_payload(sub, "When I grow up, I want to be a watermelon", b64url_decode(RFC_SALT).view_of(), arr32(b64url_decode(RFC_AS_PRIVATE)))
+    assert b64url(body.view_of()) == RFC_BODY
+}
+
+test "RFC 8291 Appendix A: the content key and nonce" {
+    let shared = b64url_decode("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs")
+    let as_public = b64url_decode("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8")
+    let (cek, nonce) = push_keys(shared.view_of(), b64url_decode(RFC_AUTH).view_of(), b64url_decode(RFC_UA_PUBLIC).view_of(), as_public.view_of(), b64url_decode(RFC_SALT).view_of())
+    assert b64url(cek.view_of()) == "oIhVW04MRdy2XN9CiKLxTg"
+    assert b64url(nonce.view_of()) == "4h_95klXJ5E_qnoN"
+}
+
+test "VAPID: an ES256 token the vendored verifier accepts, for the push service's origin" {
+    // The RFC's sender key as a VAPID key (any P-256 key will do).
+    let d = arr32(b64url_decode(RFC_AS_PRIVATE))
+    let public: [u8; 65] = [0u8; 65]
+    tls.p256_public_into(d, mut public)
+    let keys = VapidKeys { public_key: b64url(public), private_jwk: "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"$RFC_AS_PRIVATE\"}", subject: "mailto:ops@example.test" }
+    let h: str = vapid_authorization("https://fcm.googleapis.com/fcm/send/abc", keys, 1_798_000_000_123)
+    assert h.starts_with("vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.")
+    assert h.ends_with(", k=${b64url(public)}")
+    let token: str = h[8..h.find(", k=") ?? 0].clone()
+    let parts: Vec<str> = token.split(".")
+    assert parts.len() == 3
+    assert std.text.from_utf8_lossy(b64url_decode(parts[1]).view_of()) == "{\"aud\":\"https://fcm.googleapis.com\",\"exp\":1798043200,\"sub\":\"mailto:ops@example.test\"}"
+    let raw = b64url_decode(parts[2])
+    assert raw.len() == 64
+    // Raw r‖s back to DER for the verifier.
+    let der: Vec<u8> = [0x30u8, 0u8]
+    for half in 0..2u64 {
+        let v: Vec<u8> = raw[half * 32..half * 32 + 32].to_vec()
+        while v.len() > 1 && v[0] == 0u8 && v[1] < 0x80u8 { let _ = v.remove(0)? }
+        if v[0] >= 0x80u8 { v.insert(0, 0u8)? }
+        der.push(0x02u8)
+        der.push(v.len().to_u8())
+        for b in v { der.push(b) }
+    }
+    der[1] = (der.len() - 2).to_u8()
+    let ok: Result<(), tls.BadSignature> = try tls.ecdsa_verify(tls.Curve.P256, public, std.crypto.sha256("${parts[0]}.${parts[1]}"), der.view_of())
+    assert ok is .Ok(_)
+}
+
+test "isPushEndpoint: push services' hosts only, https, no port or credentials" {
+    assert is_push_endpoint("https://fcm.googleapis.com/fcm/send/x")
+    assert is_push_endpoint("https://web.push.apple.com/Q1")
+    assert is_push_endpoint("https://updates.push.services.mozilla.com/wpush/v2/x")
+    assert is_push_endpoint("https://wns2-par02p.notify.windows.com/w/?token=x")
+    assert is_push_endpoint("HTTPS://FCM.googleapis.com:443/x")
+    assert !is_push_endpoint("http://fcm.googleapis.com/x")
+    assert !is_push_endpoint("https://fcm.googleapis.com:8443/x")
+    assert !is_push_endpoint("https://user@fcm.googleapis.com/x")
+    assert !is_push_endpoint("https://evil.example/fcm.googleapis.com")
+    assert !is_push_endpoint("https://push.apple.com.evil.example/x")
+    assert !is_push_endpoint("not a url")
+    assert push_service("https://wns2-par02p.notify.windows.com/w/?token=x") == "wns2-par02p.notify.windows.com"
+}
+
+test "an Alert's JSON in alertMessage's key order" {
+    assert alert_json(sl.push.AlertMessage { title: "T", body: "B", url: "/u", tag: "g", is_final: false }) == "{\"url\":\"/u\",\"tag\":\"g\",\"final\":false,\"title\":\"T\",\"body\":\"B\"}"
+    assert alert_json(sl.push.AlertMessage { title: "T", body: "B", url: "/u", tag: "g", is_final: true }) == "{\"title\":\"T\",\"body\":\"B\",\"url\":\"/u\",\"tag\":\"g\",\"final\":true}"
+}
+
+// ---- Push mode (SL_PUSH; the user's decision 3: admin-only by default) ----
+
+test "SL_PUSH: off, admin, all; unset is the default; anything else is admin-only" {
+    assert push_mode_of(.None, PushMode.AdminOnly) == PushMode.AdminOnly
+    assert push_mode_of(.None, PushMode.All) == PushMode.All
+    assert push_mode_of(.Some("off"), PushMode.All) == PushMode.Off
+    assert push_mode_of(.Some(" ALL "), PushMode.AdminOnly) == PushMode.All
+    assert push_mode_of(.Some("admin"), PushMode.All) == PushMode.AdminOnly
+    assert push_mode_of(.Some("everyone"), PushMode.All) == PushMode.AdminOnly
+    assert push_mode_of(.Some(""), PushMode.AdminOnly) == PushMode.AdminOnly
+}
+
+priv layer PushTransport.ModeOnly(mode: PushMode): PushTransport {
+    fn mode() -> PushMode { mode }
+    fn vapid() -> Option<VapidKeys> { .Some(VapidKeys { public_key: "k", private_jwk: "{}", subject: "mailto:x@example.test" }) }
+    fn admin_emails() -> Vec<str> { ["admin@example.test"] }
+    fn post(endpoint: str, headers: Vec<(str, str)>, body: Vec<u8>) -> u16 fails { slsources.FeedError } { 201u16 }
+}
+
+test "admin-only: ops pushes keep their keys, Viewer-facing pushes get none" {
+    provide { PushTransport.ModeOnly(PushMode.AdminOnly) } {
+        assert admin_push_keys() is .Some(_)
+        assert viewer_push_keys() is .None
+    }
+    provide { PushTransport.ModeOnly(PushMode.All) } {
+        assert admin_push_keys() is .Some(_)
+        assert viewer_push_keys() is .Some(_)
+    }
+    provide { PushTransport.ModeOnly(PushMode.Off) } {
+        assert admin_push_keys() is .None
+        assert viewer_push_keys() is .None
+    }
+    provide { PushTransport.Off } {
+        assert admin_push_keys() is .None
+        assert viewer_push_keys() is .None
+    }
+}

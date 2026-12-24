@@ -1,0 +1,272 @@
+/// The server (`src/server.ts` and the Durable Objects' runtime): HTTP on
+/// Blood's own `pkg/http` reactor, answering /api/v1 and /mcp (the web app
+/// is phase 6); the actors' alarms fired by their own loop; and /live, the
+/// LiveHub's WebSockets, fed by what LiveGames publish.
+///
+/// Writes to Kalshi and ESPN are refused here (S-KALSHI-WRITES,
+/// S-FANTASY-WRITES): this port never trades or moves a roster.
+namespace slserver
+
+/// How the server runs.
+@derive(Eq, Show)
+pub struct ServeConfig {
+    pub db: str,
+    pub port: u16,
+    /// `KALSHI_ENCRYPTION_KEY`: opens the Viewers' sealed Kalshi keys.
+    pub secret: str,
+    /// `ESPN_ENCRYPTION_KEY`: opens the Viewers' sealed ESPN cookies (production keeps a
+    /// separate key; `fantasy/server.ts`).
+    pub espn_secret: str = "",
+    pub admins: str,
+    pub odds_key: str,
+    /// Answer every outside read from these fixture directories (colon-separated)
+    /// instead of the network: the parity world, offline.
+    pub fixtures: str,
+    /// Fire actors' alarms (off: a read-only API over a database).
+    pub alarms: bool,
+    /// Sign-in: Better Auth's configuration (no secret: sign-in is off).
+    pub auth: AuthConfig = AuthConfig {},
+    /// A mock Google for sign-in (its replies' directory); "": Google itself.
+    pub google_mock: str = "",
+}
+
+/// The headers the handlers read, lower-cased (pkg/http reads them by name).
+priv const READ_HEADERS: [str; 16] = ["authorization", "idempotency-key", "origin", "prefer", "content-type", "upgrade", "connection", "sec-websocket-key", "cookie", "referer", "user-agent", "x-forwarded-for", "host", "x-forwarded-proto", "if-none-match", "content-length"]
+
+priv fn bytes_str(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+
+/// One request as the handlers take it.
+priv fn api_request(req: http.Request) -> ApiRequest {
+    let path: str = bytes_str(req.path())
+    let query: str = bytes_str(req.query())
+    let headers: Vec<(str, str)> = []
+    for name in READ_HEADERS { if req.header(name) is .Some(v) { headers.push((name.clone(), v.clone())) } }
+    ApiRequest { method: http.method_name(req.method()), target: if query == "" { path } else { "$path?$query" }, headers, body: bytes_str(req.body_bytes()) }
+}
+
+/// A handler's answer on the wire. A text body without a type gets the
+/// runtime's default (`text/plain;charset=UTF-8`), as Workers sends it.
+priv fn wire_response(r: ApiResponse) -> http.Response {
+    let body: str = r.body.clone() ?? ""
+    let out: http.Response = match r.raw { .Some(b) => http.Response.bytes(r.status, b.clone()), .None => http.Response.bytes(r.status, std.bytes.of_str(body)) }
+    let typed: bool = r.headers.any { h => h.0 == "content-type" }
+    if !typed && r.body is .Some(_) { out = http.Response.with_header(move out, "content-type", "text/plain;charset=UTF-8") }
+    if !typed && r.body is .None { out = http.Response.with_header(move out, "content-length", "0") }
+    // Several Set-Cookies each keep their own header line.
+    for (k, v) in r.headers { out = if k == "set-cookie" { http.Response.with_added_header(move out, k, v) } else { http.Response.with_header(move out, k, v) } }
+    out
+}
+
+/// Route one request: /api/v1, /mcp; the rest isn't served yet (phase 6).
+pub fn serve_request(req: ApiRequest, mut state: ApiState, now_ms: i64) -> ApiResponse needs { Objects, PushTransport, slsources.GoogleTokens, slsources.FantasyWrites, std.sys.Fs, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let q: u64 = req.target.find("?") catch { NotFound => req.target.len() }
+    let path: str = req.target[0..q].clone()
+    // Any request keeps the global loop running (production's ensureScheduler).
+    let _ = try Objects.ensure_scheduler(now_ms)
+    // The web app's server functions (`/api/v1/fn/<name>`, the split), behind the web Worker's gate.
+    if path.starts_with(API_FN_PREFIX) || path.starts_with(FN_PREFIX) {
+        if web_gate_refused(req, state) { return ApiResponse { status: 404, headers: [("content-type", "application/json")], body: .Some("{\"error\":{\"message\":\"Not found\",\"user\":\"\",\"status\":404}}") } }
+        return serve_fn(req, mut state, now_ms)
+    }
+    if path == "/api/v1" || path.starts_with("/api/v1/") { return serve_api_v1(req, mut state, now_ms) }
+    if path == MCP_PATH { return serve_mcp(req, mut state, now_ms) }
+    // The Mac app's browser sign-in (before /api/auth, as production routes it).
+    if path == CONNECT_PATH || path == COMPLETE_PATH { return serve_native_connect(req, mut state, now_ms) }
+    if path.starts_with(AUTH_PREFIX) { return serve_auth(req, mut state, now_ms) }
+    // Everything else is the web app's: in production the web Worker answers it (the Blood Worker,
+    // the front door, hands it over the WEB service binding before it gets here).
+    ApiResponse { status: 404, headers: [("content-type", "application/json")], body: .Some("{\"error\":{\"code\":\"not_found\",\"message\":\"Not found\"}}") }
+}
+
+pub const LIVE_PATH: str = "/live"
+
+/// A /live socket's filter from its URL (`LiveHub.fetch`): its Follows,
+/// Routine Plays with `routine=1`, a pinned `game`.
+pub fn live_filter(target: str) -> sl.timeline.TimelineFilter {
+    let url = parse_url(target)
+    sl.timeline.TimelineFilter { follows: sl.model.follows_from_param(url.param("follows")), game_id: url.param("game"), include_routine: .Some(url.param("routine") == .Some("1")) }
+}
+
+/// /live before the hub (`connectLive`, then `LiveHub.fetch`): signed in
+/// (a token), a WebSocket upgrade; the filter its query asks for
+/// (`follows`, `routine=1`, `game`) and the handshake's accept key.
+pub fn live_gate(req: ApiRequest, auth_cfg: AuthConfig, now_ms: i64) -> Result<(str, str), ApiResponse> needs { sql.Db } {
+    let auth: Option<str> = match req.header("authorization") { .Some(h) => { let t = sl.model.js_trim(h); if t == "" { .None } else { .Some(t) } }, .None => .None }
+    let .Some(h) = auth else {
+        // The web app's session cookie.
+        if session_user(auth_cfg, req.header("cookie"), now_ms) is .None { return .Err(ApiResponse { status: 401, headers: [("www-authenticate", "Bearer realm=\"sportsline\"")], body: .Some("Sign in required") }) }
+        return live_upgrade(req)
+    }
+    let token: Option<str> = bearer_token(h)
+    let caller: Option<Caller> = match token { .Some(t) => verify_token(t, now_ms) catch { _ => Option.None }, .None => .None }
+    let known: bool = match caller {
+        .Some(c) => { let r: Result<Option<ViewerRow>, sql.Error> = try sql"SELECT id, name, image, email FROM user WHERE id = ${c.viewer_id}".query_opt<ViewerRow>(); r is .Ok(.Some(_)) },
+        .None => false,
+    }
+    if !known { return .Err(ApiResponse { status: 401, headers: [("www-authenticate", "Bearer realm=\"sportsline\"")], body: .Some("Unknown or revoked API token") }) }
+    live_upgrade(req)
+}
+
+/// The hub's own check (`LiveHub.fetch`): a WebSocket upgrade, its filter, its accept key.
+priv fn live_upgrade(req: ApiRequest) -> Result<(str, str), ApiResponse> {
+    if req.header("upgrade") != .Some("websocket") { return .Err(ApiResponse { status: 426, headers: [], body: .Some("Expected WebSocket") }) }
+    let filter = live_filter(req.target)
+    let accept: str = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
+    if accept == "" { return .Err(ApiResponse { status: 400, headers: [], body: .Some("Bad WebSocket key") }) }
+    .Ok((std.json.encode(filter), accept))
+}
+
+priv fn conn_key(m: http.RequestMeta) -> str { "${m.conn_id.slot}:${m.conn_id.gen}" }
+
+/// The reactor's exchange: every path, every method, to `serve_request`;
+/// /live upgraded and handed to the hub.
+priv layer SlExchange(st: view std.sync.Mutex<ApiState>, hub: view std.sync.Channel<HubMsg>): http.Exchange needs { Objects, LogoFetch, PushTransport, slsources.GoogleTokens, slsources.FantasyWrites, std.sys.Fs, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let id: u32 = 1u32
+        for m in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Patch, http.Method.Delete] {
+            b.add(m, "/", id)?
+            id += 1u32
+            b.add(m, "/*path", id)?
+            id += 1u32
+        }
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let request = api_request(req)
+        let now: i64 = now_ms()
+        // Behind a TLS-terminating proxy, the client's scheme.
+        let https: bool = request.header("x-forwarded-proto") == .Some("https")
+        let host: str = request.header("host") ?? "localhost"
+        if bytes_str(req.path()) == LIVE_PATH {
+            let canonical: str = st.with { s => s.canonical_host.clone() }
+            if canonical_redirect(host, request.target, request.method, canonical) is .Some(r) { return http.Outcome.Reply(wire_response(with_security_headers(r, https, host))) }
+            let auth_cfg: AuthConfig = st.with { s => s.auth.clone() }
+            match live_gate(request, auth_cfg, now) {
+                .Err(res) => return http.Outcome.Reply(wire_response(with_security_headers(res, https, host))),
+                .Ok((filter, accept)) => {
+                    let key: str = conn_key(meta)
+                    st.with { s => s.pending_live.push((key.clone(), filter.clone())) }
+                    let head: Result<http.ResponseHead, http.InvalidHeader> = try {
+                        http.ResponseHead.new(101u16).with_header("Upgrade", "websocket")?.with_header("Connection", "Upgrade")?.with_header("Sec-WebSocket-Accept", accept)?
+                    }
+                    match move head {
+                        .Ok(h) => return http.Outcome.Upgrade { head: h },
+                        .Err(_) => return http.Outcome.Reply(http.Response.text(500u16, "Internal error")),
+                    }
+                },
+            }
+        }
+        let res: ApiResponse = st.with { s => serve_edge(request, mut s, https, now) }
+        http.Outcome.Reply(wire_response(res))
+    }
+    fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        let key: str = conn_key(meta)
+        let filter: str = st.with { s => {
+            let found: str = ""
+            let kept: Vec<(str, str)> = []
+            for p in s.pending_live { if p.0 == key && found == "" { found = p.1.clone() } else { kept.push(p.clone()) } }
+            s.pending_live = kept
+            found
+        } }
+        if filter == "" { return Option.Some(move detached) }
+        let (_id, fd, buffered): (http.ConnId, i32, std.bytes.Bytes) = http.DetachedConn.into_raw(move detached)
+        let bytes: Vec<u8> = []
+        for b in buffered.view_of() { bytes.push(b) }
+        let _ = hub.send(HubMsg.Connect { fd, buffered: bytes, filter })
+        Option.None
+    }
+}
+
+/// Fire every actor alarm that's due, oldest first, until none is (the
+/// Durable Objects' runtime): LiveGame, Scheduler, ViewerSync. Live
+/// Activity's loop: phase 5. Each alarm is spent before it fires.
+pub fn fire_due_alarms(cfg: JobConfig, mut refusals: slsources.CoreRefusals, now_ms: i64) -> i64 needs { ActorStore, Objects, PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, Hub } {
+    let fired: i64 = 0
+    loop {
+        let due: Result<Option<DueAlarm>, sql.Error> = try sql"SELECT cls, name, at FROM _do_alarm WHERE at <= $now_ms ORDER BY at, seq LIMIT 1".query_opt<DueAlarm>()
+        let .Ok(.Some(d)) = due else { break }
+        let a = Actor { cls: d.cls.clone(), name: d.name.clone() }
+        let _ = try a.delete_alarm()
+        let r: Result<(), sql.Error> = try {
+            if d.cls == "LiveGame" { live_game_alarm(d.name, mut refusals, now_ms)? }
+            else if d.cls == "Scheduler" { scheduler_alarm(now_ms, cfg)? }
+            else if d.cls == "ViewerSync" { viewer_sync_alarm(d.name, cfg.secret, cfg.espn_secret, now_ms)? }
+        }
+        if r is .Err(e) {
+            // A failed alarm is retried, as the runtime retries one that throws.
+            std.sys.Stdio.eprintln("[alarm] ${d.cls} ${d.name}: ${std.text.show(e)}")
+            let _ = try a.set_alarm(now_ms + 10_000)
+        }
+        fired += 1
+        if fired >= 200 { break }
+    }
+    fired
+}
+
+@derive(sql.Row)
+priv struct DueAlarm { cls: str, name: str, at: i64 }
+
+/// The next alarm's time, if any.
+priv fn next_alarm() -> Option<i64> needs { sql.Db } {
+    let r: Result<Option<NextAt>, sql.Error> = try sql"SELECT min(at) AS at FROM _do_alarm".query_opt<NextAt>()
+    match r { .Ok(.Some(n)) => n.at, _ => .None }
+}
+
+@derive(sql.Row)
+priv struct NextAt { at: Option<i64> }
+
+/// The actors' runtime: fire what's due, then wait until the next alarm
+/// (at most a second, so new ones are seen) or a word on `stop`. (A
+/// channel, not an atomic flag: blood 0.0.19 can't lower an atomic load
+/// through a view parameter; see upstream-drafts.)
+pub fn alarm_loop(cfg: JobConfig, stop: std.sync.Channel<u8>) needs { ActorStore, Objects, PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, Hub } {
+    let refusals = slsources.CoreRefusals { by_core: Map.new() }
+    loop {
+        let now: i64 = now_ms()
+        let _ = fire_due_alarms(cfg, mut refusals, now)
+        let wait: i64 = match next_alarm() { .Some(at) => std.num.max(10i64, std.num.min(1_000i64, at - now_ms())), .None => 1_000 }
+        match stop.recv_timeout((wait * 1_000_000).to_u64()) {
+            .Err(std.sync.RecvTimeoutError.Timeout) => {},
+            _ => break,
+        }
+    }
+}
+
+/// Serve until the process ends: one database pool (a single writer and
+/// WAL readers) for every task; the alarm loop and the live hub on their
+/// own tasks, HTTP on this one. The Feed in scope answers outside reads.
+pub fn run_server(cfg: ServeConfig, job: JobConfig) needs { std.sys.Env, LogoFetch, PushTransport, slsources.GoogleTokens, slsources.Feed, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let opened: Result<(), sql.Error> = try { provide { sql.sqlite.Open(cfg.db, readers: 2u64), ActorStore.Sql, Objects.Inline } { serve_tasks(cfg, job) } }
+    if opened is .Err(e) { std.sys.Stdio.eprintln("slserver: ${std.text.show(e)}") }
+}
+
+priv fn serve_tasks(cfg: ServeConfig, job: JobConfig) needs { ActorStore, Objects, std.sys.Env, LogoFetch, PushTransport, slsources.GoogleTokens, sql.Db, slsources.Feed, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let stop = std.sync.Channel.new<u8>(1u64)
+    let hub = std.sync.Channel.new<HubMsg>(0u64)
+    let ok: bool = scope {
+        let relay = fork { hub_loop(hub) }
+        let alarms = fork {
+            if cfg.alarms { provide { slsources.KalshiWrites.Refuse, Hub.Outbox } { alarm_loop(job, stop) } }
+        }
+        let served: bool = provide { slsources.KalshiWrites.Refuse, slsources.FantasyWrites.Refuse } {
+            let st = std.sync.Mutex.new(ApiState { rates: RateWindows.new(), admin_emails: job.admins.clone(), kalshi_secret: job.secret.clone(), espn_secret: job.espn_secret.clone(), auth: cfg.auth.clone(), origin: if cfg.auth.base_url != "" { cfg.auth.base_url.clone() } else { "http://localhost" }, canonical_host: std.sys.Env.var("CANONICAL_HOST") ?? "", version: std.sys.Env.var("SPORTSLINE_VERSION") ?? "" })
+            let failed: str = try {
+                let (srv, h): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig { port: cfg.port })?
+                std.sys.Stdio.eprintln("slserver: listening on http://127.0.0.1:${h.port()} (${if cfg.fixtures != "" { "fixtures" } else { "live sources" }}; alarms ${if cfg.alarms { "on" } else { "off" }})")
+                h.release()
+                provide { SlExchange(st, hub), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } { srv.run()? }
+                ""
+            } catch { std.sys.IoError { .. } => "I/O error (is the port free?)", _ => "route conflict" }
+            let _ = std.sync.Mutex.into_inner(move st)
+            if failed != "" { std.sys.Stdio.eprintln("slserver: $failed") }
+            failed == ""
+        }
+        let _ = stop.send(1u8)
+        let _ = std.tasks.Task.join(move alarms)
+        hub.close()
+        let _ = std.tasks.Task.join(move relay)
+        served
+    }
+    stop.release()
+    hub.release()
+    if !ok { std.sys.Stdio.eprintln("slserver: stopped") }
+}

@@ -1,0 +1,62 @@
+/// What a Prediction's market is worth now (CONTEXT.md, "Odds"): a port of
+/// `src/lib/kalshi/pricing.ts`. Pure.
+namespace sl.kalshi
+
+@derive(Eq, Show, std.Json)
+pub struct Book {
+    @std.Json(rename: "yesBid") pub yes_bid: Option<f64>,
+    @std.Json(rename: "yesAsk") pub yes_ask: Option<f64>,
+    @std.Json(rename: "lastPrice") pub last_price: Option<f64>,
+}
+
+/// No resting orders on either side: Kalshi's $0 bid / $1 ask.
+priv fn is_empty_book(b: Book) -> bool { (b.yes_bid ?? 0.0) <= 0.0 && (b.yes_ask ?? 1.0) >= 1.0 }
+
+/// A market's YES chance (0–1) from its book, else its last trade.
+pub fn book_chance(b: Book) -> Option<f64> {
+    if !is_empty_book(b) && b.yes_bid is .Some(bid) && b.yes_ask is .Some(ask) && ask > 0.0 { return .Some((bid + ask) / 2.0) }
+    b.last_price
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PricedLeg {
+    /// `yes` or `no`.
+    pub side: str,
+    @std.Json(rename: "yesChance") pub yes_chance: Option<f64>,
+    /// `yes` or `no` once the Leg market settles.
+    @std.Json(omit_empty: true) pub result: Option<str>,
+}
+
+/// A Combo's YES chance: every Leg going its way, multiplied.
+pub fn combo_chance(legs: Vec<PricedLeg>) -> Option<f64> {
+    if legs.len() == 0 { return .None }
+    let chance: f64 = 1.0
+    for l in legs {
+        if l.result is .Some(r) && (r == "yes" || r == "no") {
+            if r != l.side { return .Some(0.0) }
+            continue
+        }
+        let .Some(y) = l.yes_chance else { return .None }
+        chance = chance * (if l.side == "yes" { y } else { 1.0 - y })
+    }
+    .Some(chance)
+}
+
+/// A Prediction's YES chance: a Combo's from its Legs, else its last trade; a single's from its book.
+pub fn prediction_yes_chance(kind: str, own: Option<Book>, legs: Vec<PricedLeg>) -> Option<f64> {
+    if kind == "combo" {
+        if combo_chance(legs) is .Some(c) { return .Some(c) }
+        return match own { .Some(b) => b.last_price, .None => .None }
+    }
+    match own { .Some(b) => book_chance(b), .None => .None }
+}
+
+/// What the position would sell for now (dollars).
+pub fn position_value(kind: str, side: str, contracts: f64, own: Option<Book>, yes_chance: Option<f64>) -> Option<f64> {
+    if kind == "single" && own is .Some(b) && !is_empty_book(b) {
+        let sell: Option<f64> = if side == "yes" { b.yes_bid } else { match b.yes_ask { .Some(a) => .Some(1.0 - a), .None => .None } }
+        if sell is .Some(s) { return .Some(contracts * s) }
+    }
+    let .Some(y) = yes_chance else { return .None }
+    .Some(contracts * (if side == "yes" { y } else { 1.0 - y }))
+}

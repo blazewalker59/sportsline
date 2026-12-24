@@ -1,0 +1,529 @@
+/// The Viewer's Prediction record over a range (CONTEXT.md, "Record"),
+/// settlement math, key scopes and the Record's ranges: ports of
+/// `src/lib/kalshi/{record,settlement,scopes,recordRange}.ts`. Pure.
+namespace sl.kalshi
+
+@derive(Eq, Show, std.Json)
+pub struct RecordLeg {
+    pub series: str,
+    @std.Json(rename: "playerProp") pub player_prop: bool,
+    pub status: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RecordEntry {
+    pub id: str,
+    pub kind: str,
+    pub title: str,
+    pub cost: sl.model.Num,
+    pub status: str,
+    pub result: Option<str>,
+    pub pnl: Option<sl.model.Num>,
+    @std.Json(rename: "madeAt") pub made_at: str,
+    @std.Json(rename: "settledAt") pub settled_at: Option<str>,
+    /// Tri-state (`nullish`): absent, null, or the chance.
+    @std.Json(rename: "entryChance", raw: true, omit_empty: true) pub entry_chance: str = "",
+    pub legs: Vec<RecordLeg>,
+}
+
+pub fn RecordEntry.chance(e: RecordEntry) -> Option<f64> {
+    let t: str = e.entry_chance.trim().clone()
+    if t == "" || t == "null" { return .None }
+    sl.model.js_finite(t)
+}
+
+/// `from` inclusive, `to` exclusive, epoch ms (`None`: open).
+@derive(Copy, Eq, Show)
+pub struct Range {
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+}
+
+pub fn sport_of(series: str) -> str {
+    if series.starts_with("KXNCAAF") { return "College football" }
+    if series.starts_with("KXNFL") { return "NFL" }
+    if series.starts_with("KXMLB") { return "MLB" }
+    if series.starts_with("KXNBA") { return "NBA" }
+    if series.starts_with("KXNHL") { return "NHL" }
+    "Other"
+}
+
+pub fn market_of(leg: RecordLeg) -> str {
+    let s: str = sl.re.replace(leg.series, r"^KX(NCAAF|NFL|MLB|NBA|NHL|NPB)", "", false)
+    if sl.re.matches(s, r"RFI$") { return "First inning" }
+    if s.contains("SPREAD") { return "Spread" }
+    if s.contains("TOTAL") { return "Total" }
+    if sl.re.matches(s, r"^(GAME|MATCH)$") || leg.series.ends_with("MATCH") { return "Winner" }
+    if leg.player_prop || sl.re.matches(s, r"(TD|TDS|YDS|REC|KS|GOAL|HR|HITS|PTS)$") { return "Player prop" }
+    "Other"
+}
+
+priv fn in_range(e: RecordEntry, r: Range) -> bool {
+    // `Date.parse` of junk is NaN: every comparison false.
+    let .Some(t) = sl.time.parse_opt(e.made_at) else { return r.from is .None && r.to is .None }
+    (match r.from { .Some(f) => t >= f, .None => true }) && (match r.to { .Some(x) => t < x, .None => true })
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CalibrationBucket {
+    pub from: sl.model.Num,
+    pub to: sl.model.Num,
+    pub implied: sl.model.Num,
+    pub actual: sl.model.Num,
+    pub won: i64,
+    pub count: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Calibration {
+    pub buckets: Vec<CalibrationBucket>,
+    pub edge: Option<sl.model.Num>,
+    pub count: i64,
+}
+
+const MIN_BUCKET: u64 = 3
+const BUCKET_WIDTH: f64 = 0.1
+
+priv struct Bucket { from: f64, to: f64, entries: Vec<RecordEntry> }
+
+/// "Are you beating the odds?": decided Predictions bucketed by entry chance.
+pub fn calibration_of(all: Vec<RecordEntry>, range: Range) -> Calibration {
+    let decided: Vec<RecordEntry> = []
+    for e in all {
+        if !in_range(e, range) { continue }
+        if !(e.result == .Some("won") || e.result == .Some("lost")) { continue }
+        let .Some(c) = e.chance() else { continue }
+        if c > 0.0 && c < 1.0 { decided.push(e.clone()) }
+    }
+    if decided.len() == 0 { return Calibration { buckets: [], edge: .None, count: 0 } }
+    let tenths: Vec<Bucket> = []
+    for i in 0..10u64 { tenths.push(Bucket { from: i.to_f64() * BUCKET_WIDTH, to: (i + 1).to_f64() * BUCKET_WIDTH, entries: [] }) }
+    for e in decided {
+        let at: u64 = std.num.min(9.0f64, ((e.chance() ?? 0.0) / BUCKET_WIDTH).floor()).to_u64()
+        tenths[at].entries.push(e.clone())
+    }
+    let merged: Vec<Bucket> = []
+    let open: Option<Bucket> = .None
+    for t in move tenths {
+        if t.entries.len() == 0 && open is .None { continue }
+        let next: Bucket = match move open {
+            .Some(o) => {
+                let es: Vec<RecordEntry> = o.entries
+                es.append_move(t.entries)
+                Bucket { from: o.from, to: t.to, entries: es }
+            },
+            .None => t,
+        }
+        if next.entries.len() >= MIN_BUCKET {
+            merged.push(next)
+            open = .None
+        } else {
+            open = .Some(next)
+        }
+    }
+    if open is .Some(o) && o.entries.len() > 0 {
+        let popped: Option<Bucket> = .None
+        if merged.len() > 0 { popped = .Some(merged.pop() catch { _ => Bucket { from: 0.0, to: 0.0, entries: [] } }) }
+        match move popped {
+            .Some(last) => {
+                let es: Vec<RecordEntry> = last.entries
+                es.append_move(o.entries.clone())
+                merged.push(Bucket { from: last.from, to: o.to, entries: es })
+            },
+            .None => merged.push(Bucket { from: o.from, to: o.to, entries: o.entries.clone() }),
+        }
+    }
+    let buckets: Vec<CalibrationBucket> = []
+    for b in merged {
+        let won: i64 = 0
+        let sum: f64 = 0.0
+        for e in b.entries {
+            if e.result == .Some("won") { won += 1 }
+            sum = sum + (e.chance() ?? 0.0)
+        }
+        let n: f64 = b.entries.len().to_f64()
+        buckets.push(CalibrationBucket {
+            from: sl.model.Num { v: b.from }, to: sl.model.Num { v: b.to },
+            implied: sl.model.Num { v: sum / n }, actual: sl.model.Num { v: won.to_f64() / n },
+            won, count: b.entries.len().to_i64(),
+        })
+    }
+    let edge_sum: f64 = 0.0
+    for e in decided { edge_sum = edge_sum + (if e.result == .Some("won") { 1.0 } else { 0.0 }) - (e.chance() ?? 0.0) }
+    Calibration { buckets, edge: .Some(sl.model.Num { v: edge_sum / decided.len().to_f64() }), count: decided.len().to_i64() }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Line {
+    pub label: str,
+    pub count: i64,
+    pub staked: sl.model.Num,
+    pub pnl: sl.model.Num,
+    pub won: i64,
+    pub lost: i64,
+}
+
+priv fn empty_line(label: str) -> Line {
+    Line { label: label.clone(), count: 0, staked: sl.model.Num { v: 0.0 }, pnl: sl.model.Num { v: 0.0 }, won: 0, lost: 0 }
+}
+
+priv fn add(mut line: Line, e: RecordEntry) {
+    line.count += 1
+    line.staked = sl.model.Num { v: line.staked.v + e.cost.v }
+    if e.status != "open" { line.pnl = sl.model.Num { v: line.pnl.v + (match e.pnl { .Some(p) => p.v, .None => 0.0 }) } }
+    if e.result == .Some("won") { line.won += 1 }
+    if e.result == .Some("lost") { line.lost += 1 }
+}
+
+pub fn win_rate(won: i64, lost: i64) -> Option<f64> {
+    if won + lost > 0 { .Some(won.to_f64() / (won + lost).to_f64()) } else { .None }
+}
+
+/// Lines by key, in first-seen order, then by stake (most first, stable).
+priv fn group(entries: Vec<RecordEntry>, keys: Vec<str>) -> Vec<Line> {
+    let order: Vec<str> = []
+    let lines: Vec<Line> = []
+    for i in 0..entries.len() {
+        let k: str = keys[i].clone()
+        let at: u64 = match (order.find_index { x => x == k }) {
+            .Some(j) => j,
+            .None => { order.push(k.clone()); lines.push(empty_line(k)); lines.len() - 1 },
+        }
+        add(mut lines[at], entries[i])
+    }
+    lines.sort_by { a, b => if b.staked.v > a.staked.v { std.Ordering.Greater } else if b.staked.v < a.staked.v { std.Ordering.Less } else { std.Ordering.Equal } }
+    lines
+}
+
+priv fn market_key(e: RecordEntry) -> str {
+    if e.kind == "combo" { return "Combo" }
+    match e.legs.get_view(0) { .Some(l) => market_of(l.to_owned()), .None => "Other" }
+}
+
+priv fn sport_key(e: RecordEntry) -> str {
+    let sports: Vec<str> = []
+    for l in e.legs { let s = sport_of(l.series); if !sports.contains(s) { sports.push(s) } }
+    if sports.len() == 1 { sports[0].clone() } else if sports.len() > 0 { "Mixed" } else { "Other" }
+}
+
+priv fn combo_size_key(e: RecordEntry) -> str {
+    let n: u64 = e.legs.len()
+    if n >= 6 { "6+ legs" } else { sl.timeline.pluralize(n.to_f64(), "leg", .None) }
+}
+
+/// `a.localeCompare(b, 'en-US', { numeric: true })`: digit runs as numbers.
+pub fn numeric_compare(a: str, b: str) -> i64 {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        let ca: u8 = a.byte(i)
+        let cb: u8 = b.byte(j)
+        let da: bool = ca >= '0' && ca <= '9'
+        let db: bool = cb >= '0' && cb <= '9'
+        if da && db {
+            let si: u64 = i
+            while i < a.len() && a.byte(i) >= '0' && a.byte(i) <= '9' { i += 1 }
+            let sj: u64 = j
+            while j < b.len() && b.byte(j) >= '0' && b.byte(j) <= '9' { j += 1 }
+            let na: f64 = sl.model.js_to_number(a[si..i].clone())
+            let nb: f64 = sl.model.js_to_number(b[sj..j].clone())
+            if na != nb { return if na < nb { -1 } else { 1 } }
+            continue
+        }
+        let c: i64 = sl.time.text_compare(a[i..i + 1].clone(), b[j..j + 1].clone())
+        if c != 0 { return c }
+        i += 1
+        j += 1
+    }
+    if i < a.len() { 1 } else if j < b.len() { -1 } else { 0 }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Streak {
+    pub kind: str,
+    pub length: i64,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DayPoint {
+    pub day: str,
+    pub staked: sl.model.Num,
+    pub pnl: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Insight {
+    pub tone: str,
+    pub text: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Totals {
+    pub label: str,
+    pub count: i64,
+    pub staked: sl.model.Num,
+    pub pnl: sl.model.Num,
+    pub won: i64,
+    pub lost: i64,
+    pub open: i64,
+    @std.Json(rename: "openStaked") pub open_staked: sl.model.Num,
+    pub settled: i64,
+    @std.Json(rename: "avgStake") pub avg_stake: sl.model.Num,
+    pub roi: Option<sl.model.Num>,
+    pub best: Option<RecordEntry>,
+    pub worst: Option<RecordEntry>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LegTotals {
+    pub won: i64,
+    pub lost: i64,
+    @std.Json(rename: "byMarket") pub by_market: Vec<Line>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PredictionRecord {
+    pub totals: Totals,
+    pub streak: Option<Streak>,
+    @std.Json(rename: "longestWin") pub longest_win: i64,
+    @std.Json(rename: "bySport") pub by_sport: Vec<Line>,
+    @std.Json(rename: "byMarket") pub by_market: Vec<Line>,
+    @std.Json(rename: "byComboSize") pub by_combo_size: Vec<Line>,
+    pub legs: LegTotals,
+    @std.Json(rename: "nearMisses") pub near_misses: i64,
+    pub days: Vec<DayPoint>,
+    pub insights: Vec<Insight>,
+}
+
+priv fn money(n: f64) -> str {
+    let a: f64 = n.abs()
+    "${if n < 0.0 { "−" } else { "+" }}$$${sl.format.to_fixed(a, if a >= 100.0 { 0 } else { 2 })}"
+}
+
+priv fn pct(n: f64) -> str { "${sl.model.js_string(sl.model.js_round(n * 100.0))}%" }
+
+priv fn pnl_of(e: RecordEntry) -> Option<f64> { match e.pnl { .Some(p) => .Some(p.v), .None => .None } }
+
+/// The Record over `range`; `zone` is the Viewer's (the trend's days).
+pub fn build_record(all: Vec<RecordEntry>, range: Range, zone: sl.time.Zone) -> PredictionRecord {
+    let entries: Vec<RecordEntry> = []
+    for e in all { if in_range(e, range) { entries.push(e.clone()) } }
+    let totals = empty_line("All")
+    for e in entries { add(mut totals, e) }
+    let settled: Vec<RecordEntry> = []
+    let open: Vec<RecordEntry> = []
+    for e in entries { if e.status != "open" { settled.push(e.clone()) } else { open.push(e.clone()) } }
+    let settled_staked: f64 = 0.0
+    for e in settled { settled_staked = settled_staked + e.cost.v }
+    let best: Option<RecordEntry> = .None
+    let worst: Option<RecordEntry> = .None
+    for e in settled {
+        let .Some(p) = pnl_of(e) else { continue }
+        if p > 0.0 && (match best { .Some(b) => p > (pnl_of(b) ?? 0.0), .None => true }) { best = .Some(e.clone()) }
+        if p < 0.0 && (match worst { .Some(w) => p < (pnl_of(w) ?? 0.0), .None => true }) { worst = .Some(e.clone()) }
+    }
+    // Streaks, in the order results came in.
+    let decided: Vec<RecordEntry> = []
+    for e in settled { if e.result == .Some("won") || e.result == .Some("lost") { decided.push(e.clone()) } }
+    decided.sort_by { a, b =>
+        let c: i64 = sl.time.text_compare(a.settled_at ?? a.made_at.clone(), b.settled_at ?? b.made_at.clone())
+        if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let streak: Option<Streak> = .None
+    let longest: i64 = 0
+    let run: i64 = 0
+    for e in decided {
+        let kind: str = e.result ?? ""
+        let length: i64 = match streak { .Some(s) if s.kind == kind => s.length + 1, _ => 1 }
+        streak = .Some(Streak { kind: kind.clone(), length })
+        run = if kind == "won" { run + 1 } else { 0 }
+        longest = std.num.max(longest, run)
+    }
+    let combos: Vec<RecordEntry> = []
+    for e in entries { if e.kind == "combo" { combos.push(e.clone()) } }
+    let legs: Vec<RecordLeg> = []
+    for e in entries { for l in e.legs { legs.push(l.clone()) } }
+    let leg_order: Vec<str> = []
+    let leg_lines: Vec<Line> = []
+    for l in legs {
+        let k: str = market_of(l)
+        let at: u64 = match (leg_order.find_index { x => x == k }) {
+            .Some(j) => j,
+            .None => { leg_order.push(k.clone()); leg_lines.push(empty_line(k)); leg_lines.len() - 1 },
+        }
+        leg_lines[at].count += 1
+        if l.status == "won" { leg_lines[at].won += 1 }
+        if l.status == "lost" { leg_lines[at].lost += 1 }
+    }
+    let near_misses: i64 = 0
+    for e in combos {
+        let lost_legs: u64 = 0
+        for l in e.legs { if l.status == "lost" { lost_legs += 1 } }
+        if e.result == .Some("lost") && lost_legs == 1 { near_misses += 1 }
+    }
+    // Volume by the day it was made; P&L by the day it settled.
+    let day_order: Vec<str> = []
+    let day_points: Vec<DayPoint> = []
+    for e in entries {
+        let d: str = sl.time.day_of(sl.time.parse_ms(e.made_at) ?? 0, zone)
+        let at: u64 = match (day_order.find_index { x => x == d }) {
+            .Some(j) => j,
+            .None => { day_order.push(d.clone()); day_points.push(DayPoint { day: d.clone(), staked: sl.model.Num { v: 0.0 }, pnl: sl.model.Num { v: 0.0 } }); day_points.len() - 1 },
+        }
+        day_points[at].staked = sl.model.Num { v: day_points[at].staked.v + e.cost.v }
+        if e.status != "open" && pnl_of(e) is .Some(p) {
+            let sd: str = sl.time.day_of(sl.time.parse_ms(e.settled_at ?? e.made_at.clone()) ?? 0, zone)
+            let si: u64 = match (day_order.find_index { x => x == sd }) {
+                .Some(j) => j,
+                .None => { day_order.push(sd.clone()); day_points.push(DayPoint { day: sd.clone(), staked: sl.model.Num { v: 0.0 }, pnl: sl.model.Num { v: 0.0 } }); day_points.len() - 1 },
+            }
+            day_points[si].pnl = sl.model.Num { v: day_points[si].pnl.v + p }
+        }
+    }
+    day_points.sort_by { a, b =>
+        let c: i64 = sl.time.text_compare(a.day, b.day)
+        if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let sport_keys: Vec<str> = []
+    let market_keys: Vec<str> = []
+    for e in entries { sport_keys.push(sport_key(e)); market_keys.push(market_key(e)) }
+    let size_keys: Vec<str> = []
+    for e in combos { size_keys.push(combo_size_key(e)) }
+    let by_combo_size = group(combos, size_keys)
+    by_combo_size.sort_by { a, b =>
+        let c: i64 = numeric_compare(a.label, b.label)
+        if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let legs_won: i64 = 0
+    let legs_lost: i64 = 0
+    for l in legs { if l.status == "won" { legs_won += 1 } else if l.status == "lost" { legs_lost += 1 } }
+    leg_lines.sort_by { a, b => if b.count > a.count { std.Ordering.Greater } else if b.count < a.count { std.Ordering.Less } else { std.Ordering.Equal } }
+    let open_staked: f64 = 0.0
+    for e in open { open_staked = open_staked + e.cost.v }
+    let r = PredictionRecord {
+        totals: Totals {
+            label: totals.label.clone(), count: totals.count, staked: totals.staked, pnl: totals.pnl, won: totals.won, lost: totals.lost,
+            open: open.len().to_i64(),
+            open_staked: sl.model.Num { v: open_staked },
+            settled: settled.len().to_i64(),
+            avg_stake: sl.model.Num { v: if entries.len() > 0 { totals.staked.v / entries.len().to_f64() } else { 0.0 } },
+            roi: if settled_staked > 0.0 { .Some(sl.model.Num { v: totals.pnl.v / settled_staked }) } else { .None },
+            best,
+            worst,
+        },
+        streak,
+        longest_win: longest,
+        by_sport: group(entries, sport_keys),
+        by_market: group(entries, market_keys),
+        by_combo_size,
+        legs: LegTotals { won: legs_won, lost: legs_lost, by_market: leg_lines },
+        near_misses,
+        days: day_points,
+        insights: [],
+    }
+    r.insights = insights_of(r)
+    r
+}
+
+priv fn decided_line(l: Line) -> bool { l.won + l.lost >= 3 }
+
+/// The few things worth saying about a record, strongest first.
+priv fn insights_of(r: PredictionRecord) -> Vec<Insight> {
+    let out: Vec<Insight> = []
+    let single = empty_line("Singles")
+    for l in r.by_market {
+        if l.label == "Combo" { continue }
+        single.won += l.won
+        single.lost += l.lost
+        single.pnl = sl.model.Num { v: single.pnl.v + l.pnl.v }
+    }
+    let combo: Option<Line> = match (r.by_market.find_index { l => l.label == "Combo" }) { .Some(i) => .Some(r.by_market[i].clone()), .None => .None }
+    if combo is .Some(c) && decided_line(c) && decided_line(single) {
+        let better: str = if c.pnl.v > single.pnl.v { "Combos" } else { "Singles" }
+        let verdict: str = if std.num.max(c.pnl.v, single.pnl.v) > 0.0 { "$better are doing more for you." } else { "$better are costing you less." }
+        out.push(Insight { tone: "neutral", text: "Singles hit ${pct(win_rate(single.won, single.lost) ?? 0.0)} (${money(single.pnl.v)}); combos ${pct(win_rate(c.won, c.lost) ?? 0.0)} (${money(c.pnl.v)}). $verdict" })
+    }
+    let sports: Vec<Line> = []
+    for l in r.by_sport { if decided_line(l) && l.label != "Other" && l.label != "Mixed" { sports.push(l.clone()) } }
+    if sports.len() > 1 {
+        let bi: u64 = 0
+        let wi: u64 = 0
+        for i in 1..sports.len() {
+            if sports[i].pnl.v > sports[bi].pnl.v { bi = i }
+            if sports[i].pnl.v < sports[wi].pnl.v { wi = i }
+        }
+        let best = sports[bi]
+        let worst = sports[wi]
+        if best.pnl.v > 0.0 { out.push(Insight { tone: "good", text: "${best.label} is your best: ${money(best.pnl.v)} on ${sl.timeline.pluralize(best.count.to_f64(), "prediction", .None)}." }) }
+        if worst.pnl.v < 0.0 && wi != bi { out.push(Insight { tone: "bad", text: "${worst.label} is costing you: ${money(worst.pnl.v)} on ${worst.count}." }) }
+    }
+    if r.near_misses >= 2 {
+        let lost: i64 = match combo { .Some(c) => c.lost, .None => 0 }
+        out.push(Insight { tone: "neutral", text: "${r.near_misses} of $lost lost combos missed by a single leg." })
+    }
+    let leg_markets: Vec<Line> = []
+    for l in r.legs.by_market { if decided_line(l) { leg_markets.push(l.clone()) } }
+    if leg_markets.len() > 1 {
+        let wi: u64 = 0
+        for i in 1..leg_markets.len() {
+            if (win_rate(leg_markets[i].won, leg_markets[i].lost) ?? 0.0) < (win_rate(leg_markets[wi].won, leg_markets[wi].lost) ?? 0.0) { wi = i }
+        }
+        let w = leg_markets[wi]
+        out.push(Insight { tone: "bad", text: "${w.label} legs hit least often: ${pct(win_rate(w.won, w.lost) ?? 0.0)} of ${w.won + w.lost}." })
+    }
+    let sizes: Vec<Line> = []
+    for l in r.by_combo_size { if l.count >= 3 { sizes.push(l.clone()) } }
+    if sizes.len() > 1 {
+        let si: u64 = 0
+        for i in 1..sizes.len() { if sizes[i].pnl.v > sizes[si].pnl.v { si = i } }
+        let s = sizes[si]
+        out.push(Insight { tone: if s.pnl.v >= 0.0 { "good" } else { "neutral" }, text: "Your best combo size is ${s.label}: ${s.won} of ${s.won + s.lost} won, ${money(s.pnl.v)}." })
+    }
+    if out.len() > 5 { out.slice(0, 5) } else { out }
+}
+
+// ---- settlement.ts ----
+
+/// What a settlement paid, in dollars: Kalshi's revenue when it reports one;
+/// a win with none pays its winning contracts at $1 (or the per-contract value).
+pub fn payout_of(revenue: Option<f64>, value: Option<f64>, yes_count_fp: Option<str>, no_count_fp: Option<str>, side: str, result: str) -> f64 {
+    let rev: f64 = (revenue ?? 0.0) / 100.0
+    if rev > 0.0 || result != "won" { return rev }
+    let winning: f64 = dollars(if side == "yes" { yes_count_fp } else { no_count_fp })
+    let per: f64 = match value { .Some(v) if v > 0.0 => v / 100.0, _ => 1.0 }
+    winning * per
+}
+
+// ---- scopes.ts ----
+
+/// Read-only: every scope reads (an unscoped key has full access).
+pub fn is_read_only(scopes: Option<Vec<str>>) -> bool {
+    let .Some(s) = scopes else { return false }
+    s.len() > 0 && s.all { x => x == "read" || x.starts_with("read::") }
+}
+
+/// Can trade but never move money: `write::trade`, plus any reads.
+pub fn is_trade_only(scopes: Option<Vec<str>>) -> bool {
+    let .Some(s) = scopes else { return false }
+    s.contains("write::trade") && s.all { x => x == "write::trade" || x == "read" || x.starts_with("read::") }
+}
+
+// ---- recordRange.ts ----
+
+const DAY_MS: i64 = 86_400_000
+
+/// The instants a range counts (`7d`, `30d`, `all`, `custom`).
+pub fn record_range(key: str, custom_from: str, custom_to: str, zone: sl.time.Zone, now: i64) -> Range {
+    if key == "7d" { return Range { from: .Some(now - 7 * DAY_MS), to: .None } }
+    if key == "30d" { return Range { from: .Some(now - 30 * DAY_MS), to: .None } }
+    if key == "custom" {
+        return Range { from: .Some(sl.time.start_of_day(custom_from, zone)), to: .Some(sl.time.start_of_day(sl.time.shift_day(custom_to, 1), zone)) }
+    }
+    Range { from: .None, to: .None }
+}
+
+/// A custom range's days when none were picked: the last two weeks.
+pub fn default_custom_days(zone: sl.time.Zone, now: i64) -> (str, str) {
+    let to: str = sl.time.day_of(now, zone)
+    (sl.time.shift_day(to, -13), to)
+}

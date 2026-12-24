@@ -1,0 +1,21 @@
+{"path":"/api/v1/nope"}
+{"method":"DELETE","path":"/api/v1/viewer"}
+{"path":"/api/v1/viewer","headers":{"authorization":"Bearer sl_wrong"}}
+{"path":"/api/v1/viewer","headers":{"authorization":null}}
+{"path":"/api/v1/viewer"}
+{"path":"/api/v1/me"}
+{"path":"/api/v1/timeline/scopes"}
+{"path":"/api/v1/games"}
+{"path":"/api/v1/games?sportsDay=2026-12-21"}
+{"path":"/api/v1/games?sportsDay=nope"}
+{"path":"/api/v1/games/gm_doesnotexist0000000"}
+{"path":"/api/v1/timeline"}
+{"path":"/api/v1/timeline?scope=all"}
+{"path":"/api/v1/timeline?scope=all&sportsDay=2026-12-21"}
+{"path":"/api/v1/timeline?scope=league:nba&includeRoutine=true"}
+{"path":"/api/v1/timeline?scope=following"}
+{"path":"/api/v1/timeline?scope=all&follows=x"}
+{"path":"/api/v1/timeline?scope=bogus"}
+{"path":"/api/v1/predictions"}
+{"path":"/api/v1/fantasy"}
+{"method":"POST","path":"/api/v1/follows","body":{"kind":"league","league":"nba"}}

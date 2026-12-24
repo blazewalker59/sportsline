@@ -1,0 +1,466 @@
+/// A Fantasy league's History (CONTEXT.md, "League history"): each season
+/// as one shape for ESPN and Sleeper, and what they add up to. A port of
+/// `src/lib/fantasy/history.ts`. Pure.
+namespace sl.fantasy
+
+/// A `Record<string, string>` in JavaScript's key order (integer-like keys
+/// ascending, then insertion order; a re-set key keeps its place).
+@derive(Eq, Show)
+pub struct JsStrMap {
+    pub keys: Vec<str>,
+    pub vals: Vec<str>,
+}
+
+pub fn JsStrMap.empty() -> JsStrMap { JsStrMap { keys: [], vals: [] } }
+
+pub fn JsStrMap.get(m: JsStrMap, k: str) -> Option<str> {
+    match (m.keys.find_index { x => x == k }) { .Some(i) => .Some(m.vals[i].clone()), .None => .None }
+}
+
+pub fn JsStrMap.set(mut m: JsStrMap, k: str, v: str) {
+    if (m.keys.find_index { x => x == k }) is .Some(i) { m.vals[i] = v.clone(); return }
+    if is_index_key(k) {
+        let n: i64 = std.num.parse_i64(k) ?? 0
+        let at: u64 = 0
+        while at < m.keys.len() && is_index_key(m.keys[at]) && (std.num.parse_i64(m.keys[at]) ?? 0) < n { at += 1 }
+        m.keys.insert(at, k.clone()) ?? ()
+        m.vals.insert(at, v.clone()) ?? ()
+        return
+    }
+    m.keys.push(k.clone())
+    m.vals.push(v.clone())
+}
+
+impl std.Json for JsStrMap {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let parts: Vec<str> = []
+        for i in 0..x.keys.len() { parts.push("${std.json.encode(x.keys[i])}:${std.json.encode(x.vals[i])}") }
+        std.json.put_raw_or_null(mut out, mut at, "{${std.text.join(parts, ",")}}")
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> JsStrMap fails { std.json.Bad } {
+        let raw: sl.model.RawJson = std.Json.from_json(bytes, mut at)?
+        js_str_map_of(raw.json)
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> JsStrMap fails { std.json.Bad } {
+        let raw: sl.model.RawJson = std.Json.from_json_at(bytes, mut at, depth)?
+        js_str_map_of(raw.json)
+    }
+    fn absent() -> JsStrMap fails { std.json.Bad } { JsStrMap.empty() }
+}
+
+/// Reads an object's string values in document order (`std.json.Doc`
+/// keeps it; a `Map` wouldn't).
+priv fn js_str_map_of(text: str) -> JsStrMap {
+    let m = JsStrMap.empty()
+    let doc = std.json.Doc.parse(text) catch { _ => return m }
+    let root = doc.root()
+    if !root.is_object() { return m }
+    let it = root.fields()
+    loop {
+        let .Some(f) = it.next(root) else { break }
+        if f.value.as_str() is .Some(s) { m.set(f.key_str(), s) }
+    }
+    m
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HistoryTeam {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub managers: Vec<str>,
+    pub place: Option<i64>,
+    pub playoffs: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HistorySide {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub score: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HistoryGame {
+    pub period: i64,
+    pub bracket: str,
+    pub home: HistorySide,
+    pub away: HistorySide,
+    pub winner: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EarlierSeason {
+    pub season: Option<i64>,
+    pub ref: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HistorySeason {
+    pub season: i64,
+    pub ref: str,
+    pub name: str,
+    pub points: bool,
+    pub complete: bool,
+    pub teams: Vec<HistoryTeam>,
+    pub managers: JsStrMap,
+    pub games: Vec<HistoryGame>,
+    pub champion: Option<i64>,
+    @std.Json(rename: "runnerUp") pub runner_up: Option<i64>,
+    pub earlier: Vec<EarlierSeason>,
+}
+
+priv fn swid_of(id: str) -> str { std.text.upper(sl.model.js_trim(id)) }
+
+/// One ESPN season as History keeps it, from `seasonLeague`'s views.
+pub fn read_espn_season(wire: WireLeague, season: i64, league_id: str, past: bool) -> Option<HistorySeason> {
+    let teams: Vec<WireTeam> = wire.teams.clone() ?? []
+    if teams.len() == 0 { return .None }
+    let st: str = match scoring_of(wire) { .Some(s) => s.scoring_type.clone() ?? "", .None => "" }
+    let points: bool = !(st.contains("CATEGOR") || st.contains("ROTO"))
+    let status = status_of(wire)
+    let complete: bool = past || match (status.latest_scoring_period, status.final_scoring_period) { (.Some(l), .Some(f)) => l > f, _ => false }
+    let managers = JsStrMap.empty()
+    for m in wire.members.clone() ?? [] {
+        let parts: Vec<str> = []
+        if m.first_name is .Some(f) && f != "" { parts.push(f.clone()) }
+        if m.last_name is .Some(l) && l != "" { parts.push(l.clone()) }
+        let full: str = sl.model.js_trim(std.text.join(parts, " "))
+        let name: str = if full != "" { full } else { match m.display_name { .Some(d) if d != "" => d.clone(), _ => "Manager" } }
+        managers.set(swid_of(m.id), name)
+    }
+    let schedule: Vec<WireGame> = wire.schedule.clone() ?? []
+    let tiered: bool = schedule.any { e => match e.playoff_tier_type { .Some(t) => t != "", .None => false } }
+    let sched: Option<WireSchedule> = match wire.settings { .Some(s) => s.schedule_settings.clone(), .None => .None }
+    let regular_periods: Option<i64> = match sched { .Some(s) => s.matchup_period_count, .None => .None }
+    let playoff_count: Option<i64> = match sched { .Some(s) => s.playoff_team_count, .None => .None }
+    // `new Map(teams.map(t => [t.id, t.playoffSeed ?? 0]))`: the last per id.
+    let seeds_ids: Vec<i64> = []
+    let seeds: Vec<i64> = []
+    for t in teams {
+        match (seeds_ids.find_index { x => x == t.id }) { .Some(i) => { seeds[i] = t.playoff_seed ?? 0 }, .None => { seeds_ids.push(t.id); seeds.push(t.playoff_seed ?? 0) } }
+    }
+    let games: Vec<HistoryGame> = []
+    let in_bracket: Vec<i64> = []
+    for e in schedule {
+        let home_id: Option<i64> = match e.home { .Some(h) => h.team_id, .None => .None }
+        let away_id: Option<i64> = match e.away { .Some(a) => a.team_id, .None => .None }
+        let bracket: str = if tiered {
+            match e.playoff_tier_type {
+                .Some(t) if t != "" && t != "NONE" => if t == "WINNERS_BRACKET" { "playoff" } else { "consolation" },
+                _ => "regular",
+            }
+        } else {
+            let period: i64 = e.matchup_period_id ?? 0
+            match regular_periods {
+                .Some(r) if period > r => if seeded(seeds_ids, seeds, playoff_count, home_id) && seeded(seeds_ids, seeds, playoff_count, away_id) { "playoff" } else { "consolation" },
+                _ => "regular",
+            }
+        }
+        if bracket == "playoff" {
+            for id in [home_id, away_id] { if id is .Some(x) { if !in_bracket.contains(x) { in_bracket.push(x) } } }
+        }
+        let .Some(home) = home_id else { continue }
+        let .Some(away) = away_id else { continue }
+        let .Some(hs) = e.home else { continue }
+        let .Some(aw) = e.away else { continue }
+        let w: str = e.winner.clone() ?? ""
+        if w != "HOME" && w != "AWAY" && w != "TIE" { continue }
+        games.push(HistoryGame {
+            period: e.matchup_period_id ?? 0,
+            bracket,
+            home: HistorySide { team_id: home, score: sl.model.Num { v: history_score(hs, points) } },
+            away: HistorySide { team_id: away, score: sl.model.Num { v: history_score(aw, points) } },
+            winner: if w == "HOME" { .Some(home) } else if w == "AWAY" { .Some(away) } else { .None },
+        })
+    }
+    let champion: Option<i64> = .None
+    let runner_up: Option<i64> = .None
+    if complete {
+        let last: i64 = -9_223_372_036_854_775_807
+        let any_final: bool = false
+        for g in games { if g.bracket == "playoff" { any_final = true; if g.period > last { last = g.period } } }
+        let finals: Vec<HistoryGame> = []
+        if any_final { for g in games { if g.bracket == "playoff" && g.period == last { finals.push(g.clone()) } } }
+        if finals.len() == 1 && finals[0].winner is .Some(w) {
+            champion = .Some(w)
+            runner_up = .Some(if w == finals[0].home.team_id { finals[0].away.team_id } else { finals[0].home.team_id })
+        } else {
+            champion = match (teams.find_index { t => place_of_team(t, complete) == .Some(1) }) { .Some(i) => .Some(teams[i].id), .None => .None }
+            runner_up = match (teams.find_index { t => place_of_team(t, complete) == .Some(2) }) { .Some(i) => .Some(teams[i].id), .None => .None }
+        }
+    }
+    let out_teams: Vec<HistoryTeam> = []
+    for t in teams {
+        let owners: Vec<str> = t.owners.clone() ?? []
+        let from: Vec<str> = if owners.len() > 0 { owners } else { match t.primary_owner { .Some(p) if p != "" => [p.clone()], _ => [] } }
+        let ms: Vec<str> = []
+        for o in from { if o == "" { continue }; let s: str = swid_of(o); if !ms.contains(s) { ms.push(s) } }
+        out_teams.push(HistoryTeam {
+            team_id: t.id, name: team_name(t), managers: ms,
+            place: place_of_team(t, complete),
+            playoffs: if tiered { in_bracket.contains(t.id) } else { complete && seeded(seeds_ids, seeds, playoff_count, .Some(t.id)) },
+        })
+    }
+    let prev: Vec<i64> = []
+    for s in status.previous_seasons.clone() ?? [] { if !prev.contains(s) && s < season { prev.push(s) } }
+    prev.sort_by { a, b => if b < a { std.Ordering.Less } else if b > a { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let earlier: Vec<EarlierSeason> = []
+    for s in prev { earlier.push(EarlierSeason { season: .Some(s), ref: league_id.clone() }) }
+    .Some(HistorySeason {
+        season, ref: league_id.clone(),
+        name: match wire.settings { .Some(s) => s.name.clone() ?? "League $league_id", .None => "League $league_id" },
+        points, complete, teams: out_teams, managers, games, champion, runner_up, earlier,
+    })
+}
+
+priv fn seeded(ids: Vec<i64>, seeds: Vec<i64>, playoff_count: Option<i64>, team: Option<i64>) -> bool {
+    let .Some(t) = team else { return false }
+    let .Some(n) = playoff_count else { return false }
+    let s: i64 = match (ids.find_index { x => x == t }) { .Some(i) => seeds[i], .None => 0 }
+    s > 0 && s <= n
+}
+
+priv fn place_of_team(t: WireTeam, complete: bool) -> Option<i64> {
+    match t.rank_calculated_final { .Some(r) if complete && r > 0 => .Some(r), _ => .None }
+}
+
+priv fn history_score(side: WireSide, points: bool) -> f64 {
+    round2(if points { side.total_points ?? 0.0 } else { match side.cumulative_score { .Some(c) => (c.wins ?? 0).to_f64(), .None => 0.0 } })
+}
+
+// ---- What the seasons add up to ----
+
+@derive(Eq, Show, std.Json)
+pub struct TeamManager {
+    pub team: str,
+    pub manager: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ChampionRow {
+    pub season: i64,
+    pub complete: bool,
+    pub champion: Option<TeamManager>,
+    @std.Json(rename: "runnerUp") pub runner_up: Option<TeamManager>,
+    pub mine: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ManagerRow {
+    pub id: str,
+    pub name: str,
+    pub seasons: i64,
+    pub wins: i64,
+    pub losses: i64,
+    pub ties: i64,
+    @std.Json(rename: "playoffWins") pub playoff_wins: i64,
+    @std.Json(rename: "playoffLosses") pub playoff_losses: i64,
+    pub playoffs: i64,
+    pub titles: i64,
+    pub finals: i64,
+    pub mine: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LastMeeting {
+    pub season: i64,
+    pub period: i64,
+    pub bracket: str,
+    pub points: bool,
+    pub mine: sl.model.Num,
+    pub theirs: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RivalRow {
+    pub id: str,
+    pub name: str,
+    pub wins: i64,
+    pub losses: i64,
+    pub ties: i64,
+    @std.Json(rename: "playoffWins") pub playoff_wins: i64,
+    @std.Json(rename: "playoffLosses") pub playoff_losses: i64,
+    pub last: LastMeeting,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScoreRecord {
+    pub season: i64,
+    pub period: i64,
+    pub bracket: str,
+    pub team: str,
+    pub manager: str,
+    pub score: sl.model.Num,
+    pub opponent: str,
+    @std.Json(rename: "opponentManager") pub opponent_manager: str,
+    @std.Json(rename: "opponentScore") pub opponent_score: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScoreRecords {
+    pub highest: ScoreRecord,
+    pub lowest: ScoreRecord,
+    pub blowout: ScoreRecord,
+    pub closest: ScoreRecord,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueHistory {
+    pub seasons: Vec<i64>,
+    pub champions: Vec<ChampionRow>,
+    pub managers: Vec<ManagerRow>,
+    pub rivals: Vec<RivalRow>,
+    pub records: Option<ScoreRecords>,
+    pub missing: Vec<i64>,
+}
+
+priv fn win_pct3(w: i64, l: i64, t: i64) -> f64 {
+    let n: i64 = w + l + t
+    if n == 0 { 0.0 } else { (w.to_f64() + t.to_f64() / 2.0) / n.to_f64() }
+}
+
+priv fn find_hteam(s: HistorySeason, id: Option<i64>) -> Option<HistoryTeam> {
+    let .Some(x) = id else { return .None }
+    // `new Map(...)`: the last team per id.
+    let found: Option<HistoryTeam> = .None
+    for t in s.teams { if t.team_id == x { found = .Some(t.clone()) } }
+    found
+}
+
+priv fn name_of(names: JsStrMap, id: str) -> str { names.get(id) ?? "Manager" }
+
+priv fn managers_of(names: JsStrMap, team: Option<HistoryTeam>) -> str {
+    let .Some(t) = team else { return "Unknown" }
+    if t.managers.len() == 0 { return t.name.clone() }
+    let ns: Vec<str> = []
+    for m in t.managers { ns.push(name_of(names, m)) }
+    std.text.join(ns, " & ")
+}
+
+priv fn row_at(mut rows: Vec<ManagerRow>, names: JsStrMap, me: Vec<str>, id: str) -> u64 {
+    if (rows.find_index { r => r.id == id }) is .Some(i) { return i }
+    rows.push(ManagerRow { id: id.clone(), name: name_of(names, id), seasons: 0, wins: 0, losses: 0, ties: 0, playoff_wins: 0, playoff_losses: 0, playoffs: 0, titles: 0, finals: 0, mine: me.contains(id) })
+    rows.len() - 1
+}
+
+priv fn mark(s: HistorySeason, names: JsStrMap, g: HistoryGame, us: HistorySide, them: HistorySide) -> ScoreRecord {
+    let ut = find_hteam(s, .Some(us.team_id))
+    let tt = find_hteam(s, .Some(them.team_id))
+    ScoreRecord {
+        season: s.season, period: g.period, bracket: g.bracket.clone(),
+        team: match ut { .Some(t) => t.name.clone(), .None => "Unknown" },
+        manager: managers_of(names, ut),
+        score: us.score,
+        opponent: match tt { .Some(t) => t.name.clone(), .None => "Unknown" },
+        opponent_manager: managers_of(names, tt),
+        opponent_score: them.score,
+    }
+}
+
+priv fn gap(r: ScoreRecord) -> f64 { round2(r.score.v - r.opponent_score.v) }
+
+priv fn cmp_num(d: f64) -> std.Ordering { if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+
+/// What the seasons add up to. `mine` is the Viewer's manager ids.
+pub fn summarize_history(input: Vec<HistorySeason>, mine: Vec<str>, missing: Vec<i64>) -> LeagueHistory {
+    let seasons: Vec<HistorySeason> = input.clone()
+    seasons.sort_by { a, b => if b.season < a.season { std.Ordering.Less } else if b.season > a.season { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let names = JsStrMap.empty()
+    for s in seasons {
+        for i in 0..s.managers.keys.len() {
+            if names.get(s.managers.keys[i]) is .None { names.set(s.managers.keys[i], s.managers.vals[i]) }
+        }
+    }
+    let rows: Vec<ManagerRow> = []
+    let rivals: Vec<RivalRow> = []
+    let records: Option<ScoreRecords> = .None
+    let champions: Vec<ChampionRow> = []
+    for s in seasons {
+        let champ = find_hteam(s, s.champion)
+        let runner = find_hteam(s, s.runner_up)
+        champions.push(ChampionRow {
+            season: s.season, complete: s.complete,
+            champion: match champ { .Some(t) => .Some(TeamManager { team: t.name.clone(), manager: managers_of(names, champ) }), .None => .None },
+            runner_up: match runner { .Some(t) => .Some(TeamManager { team: t.name.clone(), manager: managers_of(names, runner) }), .None => .None },
+            mine: match champ { .Some(t) => t.managers.any { m => mine.contains(m) }, .None => false },
+        })
+        for t in s.teams {
+            for id in t.managers {
+                let i: u64 = row_at(mut rows, names, mine, id)
+                rows[i].seasons += 1
+                if t.playoffs { rows[i].playoffs += 1 }
+                if s.champion == .Some(t.team_id) { rows[i].titles += 1 }
+                if s.runner_up == .Some(t.team_id) { rows[i].finals += 1 }
+            }
+        }
+        for g in s.games {
+            if g.bracket == "consolation" { continue }
+            let playoff: bool = g.bracket == "playoff"
+            let home = find_hteam(s, .Some(g.home.team_id))
+            let away = find_hteam(s, .Some(g.away.team_id))
+            for k in 0..2u64 {
+                let t: Option<HistoryTeam> = if k == 0 { home.clone() } else { away.clone() }
+                let us: HistorySide = if k == 0 { g.home.clone() } else { g.away.clone() }
+                let them: HistorySide = if k == 0 { g.away.clone() } else { g.home.clone() }
+                let other: Option<HistoryTeam> = if k == 0 { away.clone() } else { home.clone() }
+                let result: str = match g.winner { .None => "T", .Some(w) => if w == us.team_id { "W" } else { "L" } }
+                let t_managers: Vec<str> = match t { .Some(x) => x.managers.clone(), .None => [] }
+                for id in t_managers {
+                    let i: u64 = row_at(mut rows, names, mine, id)
+                    if playoff {
+                        if result == "W" { rows[i].playoff_wins += 1 }
+                        if result == "L" { rows[i].playoff_losses += 1 }
+                    } else if result == "W" { rows[i].wins += 1 } else if result == "L" { rows[i].losses += 1 } else { rows[i].ties += 1 }
+                }
+                if !(t_managers.any { m => mine.contains(m) }) { continue }
+                for id in match other { .Some(x) => x.managers.clone(), .None => [] } {
+                    if mine.contains(id) { continue }
+                    let meeting = LastMeeting { season: s.season, period: g.period, bracket: g.bracket.clone(), points: s.points, mine: us.score, theirs: them.score }
+                    let ri: u64 = match (rivals.find_index { r => r.id == id }) {
+                        .Some(i) => i,
+                        .None => {
+                            rivals.push(RivalRow { id: id.clone(), name: name_of(names, id), wins: 0, losses: 0, ties: 0, playoff_wins: 0, playoff_losses: 0, last: meeting.clone() })
+                            rivals.len() - 1
+                        },
+                    }
+                    let last = rivals[ri].last
+                    if s.season > last.season || (s.season == last.season && g.period > last.period) { rivals[ri].last = meeting }
+                    if result == "W" { if playoff { rivals[ri].playoff_wins += 1 } else { rivals[ri].wins += 1 } }
+                    else if result == "L" { if playoff { rivals[ri].playoff_losses += 1 } else { rivals[ri].losses += 1 } }
+                    else { rivals[ri].ties += 1 }
+                }
+            }
+            if !s.points { continue }
+            let home_high: bool = g.home.score.v >= g.away.score.v
+            let hi: HistorySide = if home_high { g.home.clone() } else { g.away.clone() }
+            let lo: HistorySide = if home_high { g.away.clone() } else { g.home.clone() }
+            let margin: f64 = round2(hi.score.v - lo.score.v)
+            let .Some(rec) = records else {
+                records = .Some(ScoreRecords { highest: mark(s, names, g, hi, lo), lowest: mark(s, names, g, lo, hi), blowout: mark(s, names, g, hi, lo), closest: mark(s, names, g, hi, lo) })
+                continue
+            }
+            let r = rec.clone()
+            if hi.score.v > r.highest.score.v { r.highest = mark(s, names, g, hi, lo) }
+            if lo.score.v < r.lowest.score.v { r.lowest = mark(s, names, g, lo, hi) }
+            if margin > gap(r.blowout) { r.blowout = mark(s, names, g, hi, lo) }
+            if margin > 0.0 && (gap(r.closest) == 0.0 || margin < gap(r.closest)) { r.closest = mark(s, names, g, hi, lo) }
+            records = .Some(r)
+        }
+    }
+    rows.sort_by { a, b =>
+        let d: f64 = if b.titles != a.titles { (b.titles - a.titles).to_f64() } else {
+            let p: f64 = win_pct3(b.wins, b.losses, b.ties) - win_pct3(a.wins, a.losses, a.ties)
+            if p != 0.0 && p == p { p } else if b.wins != a.wins { (b.wins - a.wins).to_f64() } else { sl.time.text_compare(a.name, b.name).to_f64() }
+        }
+        cmp_num(d)
+    }
+    rivals.sort_by { a, b =>
+        let ga: i64 = a.wins + a.losses + a.ties + a.playoff_wins + a.playoff_losses
+        let gb: i64 = b.wins + b.losses + b.ties + b.playoff_wins + b.playoff_losses
+        cmp_num(if gb != ga { (gb - ga).to_f64() } else { sl.time.text_compare(a.name, b.name).to_f64() })
+    }
+    let miss: Vec<i64> = missing.clone()
+    miss.sort_by { a, b => if b < a { std.Ordering.Less } else if b > a { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let years: Vec<i64> = []
+    for s in seasons { years.push(s.season) }
+    LeagueHistory { seasons: years, champions, managers: rows, rivals, records, missing: miss }
+}

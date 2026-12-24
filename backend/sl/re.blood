@@ -1,0 +1,144 @@
+/// JavaScript's RegExp, as Sportsline's TypeScript uses it, on `pkg/regex`'s
+/// backtracking PCRE engine (lookaround, lazy quantifiers, back-references,
+/// leftmost-first alternation: JavaScript's semantics). Flags go inline
+/// (`(?i)`, `(?s)`). A pattern the engine refuses behaves as if it never
+/// matches; `sl/re_patterns_tests.blood` compiles every pattern in `sl` so a
+/// refusal fails the build's tests instead.
+namespace sl.re
+
+pub fn compile(pattern: str) -> Option<regex.PcreMatcher> {
+    let m = regex.compile_pcre(pattern) catch { _ => return .None }
+    .Some(m)
+}
+
+/// Whether the engine takes `pattern` (the patterns test).
+pub fn compiles(pattern: str) -> bool { compile(pattern) is .Some(_) }
+
+priv fn spans_at(m: regex.PcreMatcher, text: str, from: u64) -> Option<Vec<Option<regex.Span>>> {
+    m.captures_at(text, from)
+}
+
+/// Every match (`text.matchAll(/pattern/g)`): each match's groups (0 = whole).
+pub fn all_groups(m: regex.PcreMatcher, text: str) -> Vec<Vec<Option<regex.Span>>> {
+    let out: Vec<Vec<Option<regex.Span>>> = []
+    let at: u64 = 0
+    while at <= text.len() {
+        let .Some(g) = spans_at(m, text, at) else { break }
+        let .Some(whole) = g[0] else { break }
+        out.push(g)
+        at = if whole.hi > whole.lo { whole.hi } else { whole.hi + 1 }
+    }
+    out
+}
+
+/// Every match's span.
+pub fn all(m: regex.PcreMatcher, text: str) -> Vec<regex.Span> {
+    let out: Vec<regex.Span> = []
+    for g in all_groups(m, text) { if g[0] is .Some(s) { out.push(s) } }
+    out
+}
+
+pub fn all_of(text: str, pattern: str) -> Vec<regex.Span> {
+    let .Some(m) = compile(pattern) else { return [] }
+    all(m, text)
+}
+
+/// The text of a group, `""` when it didn't take part.
+pub fn group_text(groups: Vec<Option<regex.Span>>, text: str, idx: u64) -> str {
+    match groups.get_view(idx) {
+        .Some(g) => match g { .Some(s) => text[s.lo..s.hi].clone(), .None => "" },
+        .None => "",
+    }
+}
+
+/// `text.replace(/pattern/g, with)` (or the first match only, `global` false),
+/// for a literal replacement.
+pub fn replace(text: str, pattern: str, with: str, global: bool) -> str {
+    let .Some(m) = compile(pattern) else { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    let copied: u64 = 0
+    let at: u64 = 0
+    while at <= text.len() {
+        let .Some(g) = spans_at(m, text, at) else { break }
+        let .Some(s) = g[0] else { break }
+        out.push_bytes(bytes[copied..s.lo])
+        out.push_str(with)
+        copied = s.hi
+        if !global { break }
+        at = if s.hi > s.lo { s.hi } else { s.hi + 1 }
+    }
+    if copied < bytes.len() { out.push_bytes(bytes[copied..bytes.len()]) }
+    out.to_str() ?? text.clone()
+}
+
+pub fn replace_all(text: str, pattern: str, with: str) -> str { replace(text, pattern, with, true) }
+
+/// `text.replace(/pattern/g, (…groups) => f(groups))`: `f` gets the groups
+/// and the haystack and returns the replacement.
+pub fn replace_with(text: str, pattern: str, global: bool, f: |Vec<Option<regex.Span>>, str| -> str) -> str {
+    let .Some(m) = compile(pattern) else { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    let copied: u64 = 0
+    let at: u64 = 0
+    while at <= text.len() {
+        let .Some(g) = spans_at(m, text, at) else { break }
+        let .Some(s) = g[0] else { break }
+        out.push_bytes(bytes[copied..s.lo])
+        out.push_str(f(g, text))
+        copied = s.hi
+        if !global { break }
+        at = if s.hi > s.lo { s.hi } else { s.hi + 1 }
+    }
+    if copied < bytes.len() { out.push_bytes(bytes[copied..bytes.len()]) }
+    out.to_str() ?? text.clone()
+}
+
+/// The first match, whole.
+pub fn first_match(text: str, pattern: str) -> Option<str> {
+    let .Some(m) = compile(pattern) else { return .None }
+    let .Some(g) = spans_at(m, text, 0) else { return .None }
+    match g[0] { .Some(s) => .Some(text[s.lo..s.hi].clone()), .None => .None }
+}
+
+pub fn first_js(text: str, pattern: str) -> Option<str> { first_match(text, pattern) }
+
+/// Group `idx` of the first match (`text.match(re)?.[idx]`); `None` when
+/// there's no match or the group didn't take part.
+pub fn first_group(text: str, pattern: str, idx: u64) -> Option<str> {
+    let .Some(m) = compile(pattern) else { return .None }
+    let .Some(g) = spans_at(m, text, 0) else { return .None }
+    match g.get_view(idx) {
+        .Some(x) => match x { .Some(s) => .Some(text[s.lo..s.hi].clone()), .None => .None },
+        .None => .None,
+    }
+}
+
+/// `/pattern/.test(text)`.
+pub fn matches(text: str, pattern: str) -> bool {
+    let .Some(m) = compile(pattern) else { return false }
+    m.is_match(text)
+}
+
+/// The text of capture `idx` of a match, `""` when it didn't take part (the
+/// older call shape: `group(groups, hay, idx)`).
+pub fn group(groups: Vec<Option<regex.Span>>, hay: str, idx: u64) -> str { group_text(groups, hay, idx) }
+
+/// JavaScript's `\s` for an ASCII byte.
+pub fn is_js_space_byte(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0b || b == 0x0c
+}
+
+/// Escape a literal for a pattern (`text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')`).
+pub fn escape(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b: u8 = text.byte(i)
+        if b == '.' || b == '*' || b == '+' || b == '?' || b == '^' || b == '$' || b == '{' || b == '}' || b == '(' || b == ')' || b == '|' || b == '[' || b == ']' || b == '\\' {
+            out.push_byte('\\')
+        }
+        out.push_byte(b)
+    }
+    out.to_str() ?? text.clone()
+}

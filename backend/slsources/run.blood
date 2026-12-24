@@ -1,0 +1,36 @@
+/// One adapter call by name, as JSON: what `slserver adapter` records live and
+/// `slcli adapter` replays, and the twin of `oracle/emit.ts`'s `adapter` case.
+namespace slsources
+
+@derive(std.Json)
+priv struct ErrorOut {
+    error: str,
+}
+
+/// `op` is `schedule <day>`, `snapshot <id>`, `roster <season>`,
+/// `teamSchedule <sourceId> <abbreviation>` or `playerOverview <id> [teamId]`.
+pub fn run_op(league_code: str, op: str, args: Vec<str>, now_ms: i64) -> str needs { Feed } {
+    let .Some(league) = sl.model.League.parse(league_code) else { return std.json.encode(ErrorOut { error: "No Source for League $league_code" }) }
+    let a0: str = if args.len() > 0 { args[0].clone() } else { "" }
+    let a1: Option<str> = if args.len() > 1 && args[1] != "" && args[1] != "null" { .Some(args[1].clone()) } else { .None }
+    let out: Result<str, SourceError> = try {
+        if op == "schedule" {
+            std.json.encode(schedule(league, a0)?)
+        } else if op == "snapshot" {
+            let refusals = CoreRefusals.new()
+            std.json.encode(snapshot(league, a0, mut refusals, now_ms)?)
+        } else if op == "roster" {
+            std.json.encode(roster(league, std.num.parse_i64(a0) ?? 0, now_ms)?)
+        } else if op == "teamSchedule" {
+            std.json.encode(team_schedule(league, TeamRef { source_id: a0, abbreviation: a1 ?? "" }, now_ms)?)
+        } else if op == "playerOverview" {
+            std.json.encode(player_overview(league, a0, a1, now_ms)?)
+        } else {
+            fail SourceError { message: "unknown op $op" }
+        }
+    }
+    match move out {
+        .Ok(s) => s,
+        .Err(e) => std.json.encode(ErrorOut { error: e.message }),
+    }
+}

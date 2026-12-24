@@ -1,0 +1,308 @@
+/// What ESPN's site API looks like the same across Leagues (NFL, college
+/// football and basketball, NBA): a port of `src/lib/sources/espn/common.ts`.
+namespace sl.sources.espn
+
+@derive(Eq, Show, Default, std.Json)
+pub struct EspnStatusType {
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(omit_empty: true) pub state: Option<str>,
+    @std.Json(omit_empty: true) pub detail: Option<str>,
+}
+
+@derive(Eq, Show, Default, std.Json)
+pub struct EspnStatus {
+    @std.Json(omit_empty: true) pub period: Option<i64>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_clock: Option<str>,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<EspnStatusType>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnGroup {
+    @std.Json(omit_empty: true) pub id: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnTeamRef {
+    pub id: str,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub abbreviation: Option<str>,
+    @std.Json(omit_empty: true) pub display_name: Option<str>,
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(omit_empty: true) pub conference_id: Option<str>,
+    @std.Json(omit_empty: true) pub groups: Option<EspnGroup>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnLinescore {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub display_value: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnCuratedRank {
+    @std.Json(omit_empty: true) pub current: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnCompetitor {
+    pub id: str,
+    @std.Json(rename_all: "camelCase") pub home_away: str,
+    @std.Json(omit_empty: true) pub score: Option<str>,
+    pub team: EspnTeamRef,
+    @std.Json(omit_empty: true) pub linescores: Option<Vec<EspnLinescore>>,
+    @std.Json(omit_empty: true) pub rank: Option<i64>,
+    @std.Json(omit_empty: true) pub curated_rank: Option<EspnCuratedRank>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnCompetition {
+    pub date: str,
+    pub status: EspnStatus,
+    pub competitors: Vec<EspnCompetitor>,
+}
+
+/// A game summary's header (`/summary?event=`), the same for every ESPN League.
+@derive(Eq, Show, std.Json)
+pub struct EspnSummaryHeader {
+    pub id: str,
+    pub competitions: Vec<EspnCompetition>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnScoreboardCompetition {
+    @std.Json(default: true) pub competitors: Vec<EspnCompetitor>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnEvent {
+    pub id: str,
+    pub date: str,
+    @std.Json(omit_empty: true) pub status: Option<EspnStatus>,
+    @std.Json(default: true) pub competitions: Vec<EspnScoreboardCompetition>,
+}
+
+/// ESPN's site-API scoreboard, the same shape for every ESPN League.
+@derive(Eq, Show, std.Json)
+pub struct EspnScoreboard {
+    @std.Json(default: true) pub events: Vec<EspnEvent>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum EspnLeague { Nfl, Cfb, Nba, Cbb }
+
+pub fn EspnLeague.code(l: EspnLeague) -> str {
+    match l { .Nfl => "nfl", .Cfb => "cfb", .Nba => "nba", .Cbb => "cbb" }
+}
+
+pub fn EspnLeague.league(l: EspnLeague) -> sl.model.League {
+    match l { .Nfl => .Nfl, .Cfb => .Cfb, .Nba => .Nba, .Cbb => .Cbb }
+}
+
+priv fn status_name(status: Option<EspnStatus>) -> str {
+    match status {
+        .Some(s) => match s.kind {
+            .Some(t) => t.name.clone() ?? "",
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+priv fn status_state(status: Option<EspnStatus>) -> str {
+    match status {
+        .Some(s) => match s.kind {
+            .Some(t) => t.state.clone() ?? "",
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+/// A live Game's break in play: halftime is long; the end of a quarter
+/// (or of regulation, before overtime) is short.
+pub fn espn_pause(status: Option<EspnStatus>) -> Option<sl.model.Pause> {
+    if status_state(status.clone()) != "in" { return .None }
+    let name = status_name(status)
+    if name == "STATUS_HALFTIME" { return .Some(.Long) }
+    if name == "STATUS_END_PERIOD" { return .Some(.Short) }
+    .None
+}
+
+pub fn map_status(status: Option<EspnStatus>) -> sl.model.GameStatus {
+    let name = status_name(status.clone())
+    if name.contains("POSTPONED") || name.contains("CANCELED") || name.contains("CANCELLED") { return .Postponed }
+    if name.contains("DELAY") || name.contains("SUSPENDED") { return .Delayed }
+    let state = status_state(status)
+    if state == "in" { return .Live }
+    if state == "post" { return .Final }
+    .Scheduled
+}
+
+pub fn quarter_label(period: i64) -> str {
+    if period <= 4 { "Q$period" } else if period == 5 { "OT" } else { "${period - 4}OT" }
+}
+
+/// How a League's periods run: four quarters, or college basketball's halves.
+@derive(Copy, Eq, Show)
+pub enum PeriodFormat { Quarters, Halves }
+
+/// Periods in regulation; any after are overtime.
+pub fn PeriodFormat.regulation(f: PeriodFormat) -> i64 { if f is .Quarters { 4 } else { 2 } }
+
+/// The period that ends at halftime.
+pub fn PeriodFormat.halftime_after(f: PeriodFormat) -> i64 { if f is .Quarters { 2 } else { 1 } }
+
+/// The period's short name: "Q3", "H2", "OT", "2OT".
+pub fn PeriodFormat.label(f: PeriodFormat, p: i64) -> str {
+    match f {
+        .Quarters => quarter_label(p),
+        .Halves => if p <= 2 { "H$p" } else if p == 3 { "OT" } else { "${p - 2}OT" },
+    }
+}
+
+/// ESPN's end-of-period row as a Game Milestone: the end of a quarter
+/// ("End of Q1", or "Halftime"), or for the game's end, the Final.
+pub fn period_end_milestone(
+    away: sl.model.SourceTeam,
+    home: sl.model.SourceTeam,
+    period: i64,
+    is_final: bool,
+    halftime: bool,
+    sequence: i64,
+    occurred_at: str,
+    score: sl.model.Score,
+    format: PeriodFormat,
+) -> sl.model.SourceItem {
+    if is_final {
+        let label: str = if period > format.regulation() { "Final/OT" } else { "Final" }
+        return sl.sources.final_milestone(away, home, label, occurred_at, score, false)
+    }
+    let label: str = if halftime { "Halftime" } else { "End of ${format.label(period)}" }
+    .Milestone {
+        milestone: .SegmentEnd,
+        key: "end:$period",
+        sequence,
+        occurred_at: occurred_at.clone(),
+        time_estimated: .None,
+        segment_label: format.label(period),
+        score,
+        description: "$label: ${sl.sources.score_line(away, home, score)}",
+    }
+}
+
+/// ESPN's dark-background logo, resized: the originals are ~100 KB PNGs.
+priv fn espn_logo(path: str) -> str {
+    "https://a.espncdn.com/combiner/i?img=$path&w=80&h=80"
+}
+
+/// An ESPN headshot, resized for avatars.
+pub fn espn_headshot(href: Option<str>) -> Option<str> {
+    let .Some(h) = href else { return .None }
+    if h == "" { return .None }
+    let path: str = if h.starts_with("https://a.espncdn.com") {
+        h["https://a.espncdn.com".len()..].clone()
+    } else if h.starts_with("http://a.espncdn.com") {
+        h["http://a.espncdn.com".len()..].clone()
+    } else { h.clone() }
+    .Some("https://a.espncdn.com/combiner/i?img=$path&w=128&h=93")
+}
+
+/// ASCII lowercase, as `String.prototype.toLowerCase` is for abbreviations.
+pub fn ascii_lower(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    b.to_str() ?? s.clone()
+}
+
+pub fn team_logo(league: EspnLeague, abbreviation: str, team_id: str) -> str {
+    // College teams' logos go by ESPN's school id, shared across sports.
+    if league is .Cfb | .Cbb { return espn_logo("/i/teamlogos/ncaa/500-dark/$team_id.png") }
+    espn_logo("/i/teamlogos/${league.code()}/500-dark/${ascii_lower(abbreviation)}.png")
+}
+
+/// A college team's major conference, or null for any other.
+pub fn conference_of(c: EspnCompetitor) -> Option<str> {
+    let id: Option<str> = match c.team.conference_id {
+        .Some(x) => .Some(x.clone()),
+        .None => match c.team.groups {
+            .Some(g) => g.id.clone(),
+            .None => .None,
+        },
+    }
+    let .Some(i) = id else { return .None }
+    if i == "8" { return .Some("sec") }
+    if i == "5" { return .Some("big10") }
+    if i == "4" { return .Some("big12") }
+    if i == "1" { return .Some("acc") }
+    .None
+}
+
+/// A college team's AP Top 25 rank, or null when unranked.
+pub fn top25(c: EspnCompetitor) -> Option<i64> {
+    let curated: Option<i64> = match c.curated_rank {
+        .Some(r) => r.current,
+        .None => .None,
+    }
+    let rank: Option<i64> = if curated is .Some(_) { curated } else { c.rank }
+    match rank {
+        .Some(r) if r >= 1 && r <= 25 => .Some(r),
+        _ => .None,
+    }
+}
+
+pub fn competitor_team(league: EspnLeague, c: EspnCompetitor) -> sl.model.SourceTeam {
+    let abbreviation: str = c.team.abbreviation.clone() ?? c.team.id.clone()
+    let name: str = match c.team.display_name {
+        .Some(n) => n.clone(),
+        .None => c.team.name.clone() ?? c.team.id.clone(),
+    }
+    // Basketball's conference ids aren't football's (its 8 is the Big 12),
+    // so a college basketball team takes only its rank.
+    let (rank, conference): (Option<sl.model.Nullable<i64>>, Option<sl.model.Nullable<str>>) = match league {
+        .Cfb => (.Some(sl.model.Nullable { value: top25(c) }), .Some(sl.model.Nullable { value: conference_of(c) })),
+        .Cbb => (.Some(sl.model.Nullable { value: top25(c) }), .None),
+        _ => (.None, .None),
+    }
+    sl.model.SourceTeam {
+        source_id: c.team.id.clone(),
+        name,
+        abbreviation: abbreviation.clone(),
+        logo_url: .Some(team_logo(league, abbreviation, c.team.id)),
+        rank,
+        conference,
+    }
+}
+
+/// JavaScript's `Number(s ?? 0)` for a score string (0 for "", NaN never seen).
+pub fn number(s: Option<str>) -> i64 {
+    match s {
+        .Some(t) => std.num.parse_i64(t.trim()) ?? 0,
+        .None => 0,
+    }
+}
+
+pub fn parse_scoreboard(scoreboard: EspnScoreboard, league: EspnLeague) -> Vec<sl.model.ScheduledGame> {
+    let out: Vec<sl.model.ScheduledGame> = []
+    for e in scoreboard.events {
+        let .Some(comp) = e.competitions.get_view(0) else { continue }
+        let a_at = comp.competitors.find_index { c => c.home_away == "away" }
+        let h_at = comp.competitors.find_index { c => c.home_away == "home" }
+        let .Some(ai) = a_at else { continue }
+        let .Some(hi) = h_at else { continue }
+        let a = comp.competitors[ai]
+        let h = comp.competitors[hi]
+        out.push(sl.model.ScheduledGame {
+            league: league.league(),
+            source_game_id: e.id.clone(),
+            status: map_status(e.status.clone()),
+            starts_at: e.date.clone(),
+            sports_day: sl.sportsday.sports_day_of_iso(e.date),
+            away: competitor_team(league, a),
+            home: competitor_team(league, h),
+            score: sl.model.Score { away: number(a.score.clone()), home: number(h.score.clone()) },
+            overtime: .None,
+        })
+    }
+    out
+}

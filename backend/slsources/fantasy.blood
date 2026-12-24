@@ -1,0 +1,382 @@
+/// ESPN Fantasy reads (docs/adr/0004), always with the Viewer's own session
+/// cookies, and the roster moves a Viewer confirms (docs/adr/0010; refused
+/// here). A port of `src/lib/fantasy/client.ts`.
+///
+/// The league views come back as their JSON (`RawJson`): the fantasy core
+/// reads them into its wire shapes, as the TypeScript casts them.
+namespace slsources
+
+/// A Viewer's ESPN session (their `SWID` and `espn_s2` cookies).
+@derive(Eq, Show)
+pub struct EspnSession {
+    pub swid: str,
+    pub espn_s2: str,
+}
+
+@derive(Eq, Show)
+pub struct EspnError {
+    pub status: u16,
+    pub message: str,
+}
+
+/// SWID as ESPN expects it: an upper-case GUID in braces.
+pub fn braced_swid(swid: str) -> str {
+    let bare: str = swid.trim().replace("{", "").replace("}", "")
+    "{${std.text.upper(bare)}}"
+}
+
+priv const FANTASY_READS: str = "https://lm-api-reads.fantasy.espn.com/apis/v3/games"
+
+/// `get(url, session, filter)`: the filter is ESPN's `x-fantasy-filter` JSON.
+priv fn espn_get(url: str, session: Option<EspnSession>, filter: Option<str>) -> str needs { Feed } fails { EspnError } {
+    let headers: Vec<str> = []
+    if filter is .Some(f) { headers.push("x-fantasy-filter: $f") }
+    if session is .Some(s) { headers.push("cookie: espn_s2=${s.espn_s2}; SWID=${braced_swid(s.swid)}") }
+    let attempt: u64 = 1
+    let r: Reply = loop {
+        let got = Feed.get_with(url, headers) catch {
+            FeedError { why, .. } => fail EspnError { status: 0, message: why.clone() },
+        }
+        let retryable: bool = got.status == 429 || got.status >= 500
+        if !retryable || attempt >= MAX_ATTEMPTS { break got }
+        let ra: i64 = got.retry_after ?? 0
+        Feed.sleep_ms(std.num.min(10_000i64, if ra > 0 { ra * 1_000 } else { 1_000i64 * (1i64 << (attempt - 1).to_i64()) }))
+        attempt += 1
+    }
+    if r.status < 200 || r.status > 299 { fail EspnError { status: r.status, message: "ESPN ${r.status}" } }
+    r.body
+}
+
+priv fn espn_json<T: std.Json>(url: str, session: Option<EspnSession>, filter: Option<str>) -> T needs { Feed } fails { EspnError } {
+    let body = espn_get(url, session, filter)?
+    std.json.decode<T>(body) catch { e => fail EspnError { status: 200, message: "ESPN sent JSON we can't read: ${e.format_in(body)}" } }
+}
+
+/// The Viewer's fan profile, which lists their Fantasy leagues; `None` when
+/// ESPN has no profile under their SWID. ESPN's own site asks with the
+/// braced SWID, so that's tried first, then the bare GUID.
+pub fn fan_profile(session: EspnSession) -> Option<sl.model.RawJson> needs { Feed } fails { EspnError } {
+    let braced: str = braced_swid(session.swid)
+    for id in [encode_uri_component(braced), braced.replace("{", "").replace("}", "")] {
+        let url: str = "https://fan.api.espn.com/apis/v2/fans/$id?displayEvents=true&displayNow=true&context=fantasy&source=espn&lang=en&region=us"
+        let got: Result<str, EspnError> = try espn_get(url, .Some(session.clone()), .None)
+        match move got {
+            .Ok(body) => return .Some(sl.model.RawJson { json: body }),
+            .Err(e) => if e.status != 404 { fail e },
+        }
+    }
+    .None
+}
+
+priv fn league_url(sport: sl.fantasy.FantasySport, season: i64, league_id: str) -> str {
+    "$FANTASY_READS/${sport.code()}/seasons/$season/segments/0/leagues/${encode_uri_component(league_id)}"
+}
+
+/// ESPN's activity feed: these message types (who was added, dropped, traded).
+pub const ACTIVITY_LIMIT: i64 = 50
+pub const ESPN_ACTIVITY_TYPES: [i64; 6] = [178, 180, 179, 181, 239, 244]
+
+priv fn ints(xs: Vec<i64>) -> str {
+    let parts: Vec<str> = []
+    for x in xs { parts.push("$x") }
+    "[${std.text.join(parts, ",")}]"
+}
+
+priv fn slot_ids() -> str {
+    let all: Vec<i64> = []
+    for i in 0..26i64 { all.push(i) }
+    ints(all)
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Topics { @std.Json(default: true) topics: Vec<sl.model.RawJson> }
+
+/// A league's recent adds, drops and trades, newest first.
+pub fn league_activity(session: Option<EspnSession>, sport: sl.fantasy.FantasySport, season: i64, league_id: str) -> Vec<sl.model.RawJson> needs { Feed } fails { EspnError } {
+    let types: Vec<i64> = []
+    for t in ESPN_ACTIVITY_TYPES { types.push(t) }
+    let filter: str = "{\"topics\":{\"filterType\":{\"value\":[\"ACTIVITY_TRANSACTIONS\"]},\"limit\":$ACTIVITY_LIMIT,\"limitPerMessageSet\":{\"value\":$ACTIVITY_LIMIT},\"offset\":0,\"sortMessageDate\":{\"sortPriority\":1,\"sortAsc\":false},\"filterIncludeMessageTypeIds\":{\"value\":${ints(types)}}}}"
+    let r: Topics = espn_json("${league_url(sport, season, league_id)}/communication/?view=kona_league_communication", session, .Some(filter))?
+    r.topics
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Transactions { @std.Json(default: true) transactions: Vec<sl.model.RawJson> }
+
+/// A league's waiver claims, losing ones too. ESPN has served them at two
+/// paths; an empty list when neither does.
+pub fn waiver_claims(session: Option<EspnSession>, sport: sl.fantasy.FantasySport, season: i64, league_id: str) -> Vec<sl.model.RawJson> needs { Feed } {
+    let base: str = league_url(sport, season, league_id)
+    let filter: str = "{\"transactions\":{\"filterType\":{\"value\":[\"WAIVER\"]}}}"
+    for url in ["$base/transactions/?view=mTransactions2", "$base?view=mTransactions2"] {
+        let got: Result<Transactions, EspnError> = try espn_json<Transactions>(url, session.clone(), .Some(filter.clone()))
+        if got is .Ok(r) && r.transactions.len() > 0 { return r.transactions.clone() }
+    }
+    []
+}
+
+/// Who a Player is (name, pro team, position), by ESPN id.
+@derive(Eq, Show, std.Json)
+pub struct PlayerCard {
+    pub id: i64,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub full_name: Option<str>,
+    @std.Json(omit_empty: true) pub pro_team_id: Option<i64>,
+    @std.Json(omit_empty: true) pub default_position_id: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct CardPlayer {
+    @std.Json(omit_empty: true) id: Option<i64>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) full_name: Option<str>,
+    @std.Json(omit_empty: true) pro_team_id: Option<i64>,
+    @std.Json(omit_empty: true) default_position_id: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct CardEntry {
+    @std.Json(omit_empty: true) id: Option<i64>,
+    @std.Json(omit_empty: true) player: Option<CardPlayer>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct CardPlayers { @std.Json(default: true) players: Vec<CardEntry> }
+
+priv fn cards_of(entries: Vec<CardEntry>) -> Vec<PlayerCard> {
+    let out: Vec<PlayerCard> = []
+    for e in entries {
+        let inner: Option<i64> = match e.player { .Some(p) => p.id, .None => .None }
+        let pick: Option<i64> = match inner { .Some(i) => .Some(i), .None => e.id }
+        let .Some(id) = pick else { continue }
+        out.push(match e.player {
+            .Some(p) => PlayerCard { id, full_name: p.full_name.clone(), pro_team_id: p.pro_team_id, default_position_id: p.default_position_id },
+            .None => PlayerCard { id, full_name: .None, pro_team_id: .None, default_position_id: .None },
+        })
+    }
+    out
+}
+
+/// The league's most rostered Players at every slot, to name those a lookup
+/// by id didn't: ESPN honours this where it may not `filterIds`.
+pub fn player_pool(session: Option<EspnSession>, sport: sl.fantasy.FantasySport, season: i64, league_id: str) -> Vec<PlayerCard> needs { Feed } fails { EspnError } {
+    let filter: str = "{\"players\":{\"filterSlotIds\":{\"value\":${slot_ids()}},\"sortPercOwned\":{\"sortPriority\":1,\"sortAsc\":false},\"limit\":2000,\"offset\":0}}"
+    let r: CardPlayers = espn_json("${league_url(sport, season, league_id)}?view=kona_player_info", session, .Some(filter))?
+    cards_of(r.players)
+}
+
+@derive(Eq, Show, std.Json)
+priv struct RawPlayers { @std.Json(default: true) players: Vec<sl.model.RawJson> }
+
+/// The season lines a read asks ESPN for: this season's, and the last 15 days'.
+pub fn stat_ids(season: i64) -> Vec<str> { ["00$season", "02$season"] }
+
+/// The league's free agents and waiver Players, most rostered first: the first `limit`.
+pub fn available_players(session: Option<EspnSession>, sport: sl.fantasy.FantasySport, season: i64, league_id: str, limit: i64) -> Vec<sl.model.RawJson> needs { Feed } fails { EspnError } {
+    let ids: Vec<str> = []
+    for s in stat_ids(season) { ids.push("\"$s\"") }
+    let filter: str = "{\"players\":{\"filterStatus\":{\"value\":[\"FREEAGENT\",\"WAIVERS\"]},\"filterSlotIds\":{\"value\":${slot_ids()}},\"sortPercOwned\":{\"sortPriority\":1,\"sortAsc\":false},\"filterStatsForTopScoringPeriodIds\":{\"value\":2,\"additionalValue\":[${std.text.join(ids, ",")}]},\"limit\":$limit,\"offset\":0}}"
+    let r: RawPlayers = espn_json("${league_url(sport, season, league_id)}?view=kona_player_info", session, .Some(filter))?
+    r.players
+}
+
+/// The pro schedule changes rarely: kept an hour per sport and season.
+@derive(Eq, Show)
+pub struct ProScheduleCache {
+    pub kept: Map<str, (i64, str)> = Map.new(),
+}
+
+const SCHEDULE_TTL_MS: i64 = 60 * 60_000
+
+/// Every pro Team's Games this season (public: no session).
+pub fn pro_schedule(mut cache: ProScheduleCache, sport: sl.fantasy.FantasySport, season: i64, now_ms: i64) -> sl.model.RawJson needs { Feed } fails { EspnError } {
+    let key: str = "${sport.name()}:$season"
+    if cache.kept.lookup(key) is .Some((at, wire)) && now_ms - at < SCHEDULE_TTL_MS {
+        return sl.model.RawJson { json: wire.clone() }
+    }
+    let wire: str = espn_get("$FANTASY_READS/${sport.code()}/seasons/$season?view=proTeamSchedules_wl", .None, .None)?
+    cache.kept.insert(key, (now_ms, wire.clone()))
+    sl.model.RawJson { json: wire }
+}
+
+/// Who some Players are (name, pro team, position), by ESPN id.
+pub fn player_cards(session: Option<EspnSession>, sport: sl.fantasy.FantasySport, season: i64, league_id: str, ids: Vec<i64>) -> Vec<PlayerCard> needs { Feed } fails { EspnError } {
+    if ids.len() == 0 { return [] }
+    let filter: str = "{\"players\":{\"filterIds\":{\"value\":${ints(ids)}},\"limit\":${ids.len()}}}"
+    let r: CardPlayers = espn_json("${league_url(sport, season, league_id)}?view=kona_playercard", session, .Some(filter))?
+    cards_of(r.players)
+}
+
+/// A league's teams, Lineups, this period's Matchups and settings; with a
+/// scoring period, the Lineups and stat lines are that day's.
+pub fn league_views(session: Option<EspnSession>, sport: sl.fantasy.FantasySport, season: i64, league_id: str, scoring_period: Option<i64>) -> sl.model.RawJson needs { Feed } fails { EspnError } {
+    let q: str = "view=mTeam&view=mRoster&view=mMatchup&view=mMatchupScore&view=mSettings${match scoring_period { .Some(p) => "&scoringPeriodId=$p", .None => "" }}"
+    sl.model.RawJson { json: espn_get("${league_url(sport, season, league_id)}?$q", session, .None)? }
+}
+
+/// The first season ESPN serves at its current league address.
+pub const HISTORY_ADDRESS_FROM: i64 = 2018
+
+/// `(Array.isArray(res) ? res[0] : res) ?? {}`.
+priv fn one_league(body: str) -> sl.model.RawJson {
+    let t: str = body.trim().clone()
+    if !t.starts_with("[") { return sl.model.RawJson { json: body.clone() } }
+    let all: Vec<sl.model.RawJson> = std.json.decode<Vec<sl.model.RawJson>>(t) ?? []
+    match all.get_view(0) {
+        .Some(x) => if x.json.trim() == "null" { sl.model.RawJson { json: "{}" } } else { x.to_owned() },
+        .None => sl.model.RawJson { json: "{}" },
+    }
+}
+
+/// One season of a league for its History: teams and managers, every
+/// matchup's result with its playoff tier, settings and earlier seasons.
+/// ESPN keeps seasons before 2018 at leagueHistory (a one-league array);
+/// each address is tried if the other refuses (401, 404).
+pub fn season_league(session: Option<EspnSession>, sport: sl.fantasy.FantasySport, season: i64, league_id: str) -> sl.model.RawJson needs { Feed } fails { EspnError } {
+    let views: str = "view=mTeam&view=mMatchupScore&view=mSettings"
+    let current: str = "${league_url(sport, season, league_id)}?$views"
+    let older: str = "$FANTASY_READS/${sport.code()}/leagueHistory/${encode_uri_component(league_id)}?seasonId=$season&$views"
+    let (first, second): (str, str) = if season < HISTORY_ADDRESS_FROM { (older, current) } else { (current, older) }
+    let got: Result<str, EspnError> = try espn_get(first, session.clone(), .None)
+    match move got {
+        .Ok(b) => one_league(b),
+        .Err(e) => {
+            if e.status != 401 && e.status != 404 { fail e }
+            one_league(espn_get(second, session, .None)?)
+        },
+    }
+}
+
+/// A league's teams, rosters and settings as they are now: the check before a move.
+pub fn league_rosters(session: EspnSession, sport: sl.fantasy.FantasySport, season: i64, league_id: str) -> sl.model.RawJson needs { Feed } fails { EspnError } {
+    sl.model.RawJson { json: espn_get("${league_url(sport, season, league_id)}?view=mTeam&view=mRoster&view=mSettings", .Some(session.clone()), .None)? }
+}
+
+/// Where a confirmed roster move goes: it changes a real league. Only a Viewer's own confirmed
+/// move sends one. The deployed Worker sends through slworker's `FantasyWrites.Worker`; tests
+/// and local runs only ever get `Sandbox` or `Refuse` (exceptions.md S-WRITES-TEST-ONLY).
+pub shareable service FantasyWrites {
+    fn post(url: str, headers: Vec<str>, body: str) -> Reply fails { FeedError };
+}
+
+pub layer FantasyWrites.Refuse: FantasyWrites {
+    fn post(url: str, headers: Vec<str>, body: str) -> Reply fails { FeedError } {
+        fail FeedError { url: url.clone(), why: "ESPN Fantasy moves are disabled: Sportsline × Blood is a read-only experiment" }
+    }
+}
+
+/// Parity runs: a sandbox's recorded replies (`<dir>/<fnv1a(url + "\n" +
+/// body)>`, else by the URL), as the oracle's fetch answers the same move.
+/// It reads files only: nothing can reach ESPN.
+pub layer FantasyWrites.Sandbox(dir: str, log: str): FantasyWrites needs { std.sys.Fs } {
+    fn post(url: str, headers: Vec<str>, body: str) -> Reply fails { FeedError } {
+        log_write(log, "POST", url, headers, .Some(body.clone()))
+        for k in [record_key("$url\n$body"), record_key(url)] {
+            let meta: str = std.sys.Fs.read_text("$dir/$k.meta") catch { _ => continue }
+            let m: RecordMeta = std.json.decode<RecordMeta>(meta) catch { _ => fail FeedError { url: url.clone(), why: "bad recording" } }
+            return Reply { status: m.status, body: std.sys.Fs.read_text("$dir/$k.json") ?? "", retry_after: m.retry_after, requests_remaining: m.requests_remaining }
+        }
+        fail FeedError { url: url.clone(), why: "fetch failed (offline: $url)" }
+    }
+}
+
+/// The outcome of a move: its status (none when no answer came back) and body.
+@derive(Eq, Show)
+pub struct MoveOutcome {
+    pub status: Option<u16>,
+    pub body: Option<sl.model.RawJson>,
+}
+
+/// Send a roster move to ESPN, once: never retried, since a lost answer
+/// might mean it went through.
+pub fn post_move(session: EspnSession, sport: sl.fantasy.FantasySport, season: i64, league_id: str, move_json: str) -> MoveOutcome needs { FantasyWrites } {
+    let url: str = "https://lm-api-writes.fantasy.espn.com/apis/v3/games/${sport.code()}/seasons/$season/segments/0/leagues/${encode_uri_component(league_id)}/transactions/"
+    let headers: Vec<str> = [
+        "accept: application/json",
+        "content-type: application/json",
+        "user-agent: $USER_AGENT",
+        "origin: https://fantasy.espn.com",
+        "referer: https://fantasy.espn.com/",
+        "cookie: espn_s2=${session.espn_s2}; SWID=${braced_swid(session.swid)}",
+    ]
+    let r = FantasyWrites.post(url, headers, move_json) catch { _ => return MoveOutcome { status: .None, body: .None } }
+    // `res.json().catch(() => null)`: a body that isn't JSON reads as none.
+    let parsed: Result<std.json.Doc, std.json.Bad> = try std.json.Doc.parse(r.body)
+    let json_ok: bool = r.body.trim() != "" && parsed is .Ok(_)
+    MoveOutcome { status: .Some(r.status), body: if json_ok { .Some(sl.model.RawJson { json: r.body }) } else { .None } }
+}
+
+/// One ESPN Fantasy read by name, as JSON (parity with `oracle/emit.ts`'s
+/// `fantasy` case). `args`: sport, season, league id, then the op's own.
+/// No session: these are public leagues and the public pro schedule.
+pub fn run_fantasy_op(op: str, args: Vec<str>, now_ms: i64) -> str needs { Feed } {
+    let sport: sl.fantasy.FantasySport = sl.fantasy.FantasySport.parse(if args.len() > 0 { args[0] } else { "" }) ?? .Football
+    let season: i64 = if args.len() > 1 { std.num.parse_i64(args[1]) ?? 0 } else { 0 }
+    let league: str = if args.len() > 2 { args[2].clone() } else { "" }
+    let extra: str = if args.len() > 3 { args[3].clone() } else { "" }
+    let out: Result<str, EspnError> = try {
+        if op == "leagueActivity" { std.json.encode(league_activity(.None, sport, season, league)?) }
+        else if op == "waiverClaims" { std.json.encode(waiver_claims(.None, sport, season, league)) }
+        else if op == "playerPool" { std.json.encode(player_pool(.None, sport, season, league)?) }
+        else if op == "availablePlayers" { std.json.encode(available_players(.None, sport, season, league, std.num.parse_i64(extra) ?? 50)?) }
+        else if op == "proSchedule" {
+            let cache = ProScheduleCache {}
+            std.json.encode(pro_schedule(mut cache, sport, season, now_ms)?)
+        }
+        else if op == "playerCards" {
+            let ids: Vec<i64> = []
+            for p in extra.split(",") { let n: i64 = std.num.parse_i64(p) ?? -1; if n >= 0 { ids.push(n) } }
+            std.json.encode(player_cards(.None, sport, season, league, ids)?)
+        }
+        else if op == "leagueViews" { std.json.encode(league_views(.None, sport, season, league, if extra == "" { .None } else { .Some(std.num.parse_i64(extra) ?? 0) })?) }
+        else if op == "seasonLeague" { std.json.encode(season_league(.None, sport, season, league)?) }
+        else { fail EspnError { status: 0, message: "unknown op $op" } }
+    }
+    match move out {
+        .Ok(s) => s,
+        .Err(e) => "{\"error\":${std.json.encode(e.message)},\"status\":${e.status}}",
+    }
+}
+
+// ---- Google sign-in's token endpoint ----
+
+/// Google's OAuth token endpoint (sign-in's code exchange). A service so a
+/// parity run answers from a local mock: no real Google account is used.
+pub service GoogleTokens {
+    /// POST the form (`application/x-www-form-urlencoded`) and its reply.
+    fn exchange(form: str) -> Reply fails { FeedError };
+}
+
+pub const GOOGLE_TOKEN_URL: str = "https://oauth2.googleapis.com/token"
+
+/// Sign-in is off: no exchange is made.
+pub layer GoogleTokens.Refuse: GoogleTokens {
+    fn exchange(form: str) -> Reply fails { FeedError } { fail FeedError { url: GOOGLE_TOKEN_URL, why: "fetch failed (Google sign-in is not configured)" } }
+}
+
+/// A mock Google (parity/auth-sandbox/): the reply for the form's `code`
+/// (`<dir>/token-<code>.json`, its status in `.meta`). Files only.
+pub layer GoogleTokens.Mock(dir: str): GoogleTokens needs { std.sys.Fs } {
+    fn exchange(form: str) -> Reply fails { FeedError } {
+        let code: str = ""
+        for pair in form.split("&") {
+            if pair.starts_with("code=") { code = pair[5..].clone() }
+        }
+        let meta_text: str = std.sys.Fs.read_text("$dir/token-$code.meta") catch { _ => fail FeedError { url: GOOGLE_TOKEN_URL, why: "fetch failed (offline: $GOOGLE_TOKEN_URL)" } }
+        let meta: RecordMeta = std.json.decode<RecordMeta>(meta_text) catch { _ => fail FeedError { url: GOOGLE_TOKEN_URL, why: "bad recording" } }
+        Reply { status: meta.status, body: std.sys.Fs.read_text("$dir/token-$code.json") ?? "", retry_after: .None }
+    }
+}
+
+/// Google itself: the form POSTed over Blood's HTTP client (TLS 1.3).
+pub layer GoogleTokens.Live: GoogleTokens needs { http.Client } {
+    fn exchange(form: str) -> Reply fails { FeedError } {
+        let req = http.ClientRequest.post(GOOGLE_TOKEN_URL).with_text_body(form)
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_header("accept", "application/json") catch { _ => fail FeedError { url: GOOGLE_TOKEN_URL, why: "bad header" } }
+        let resp = http.Client.execute(req) catch {
+            http.ClientError.Request { kind, .. } => fail FeedError { url: GOOGLE_TOKEN_URL, why: std.text.show(kind) },
+            http.ClientError.Response { status, kind, .. } => fail FeedError { url: GOOGLE_TOKEN_URL, why: "$status ${std.text.show(kind)}" },
+        }
+        let body: str = resp.text() catch { _ => fail FeedError { url: GOOGLE_TOKEN_URL, why: "not UTF-8" } }
+        Reply { status: resp.status, body, retry_after: .None }
+    }
+}

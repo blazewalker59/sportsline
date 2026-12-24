@@ -1,0 +1,176 @@
+/// Matching Kalshi's games, teams and players to ours (Kalshi's
+/// abbreviations differ from our Sources': WAS vs WSH, so Teams match on
+/// names). A port of `src/lib/kalshi/match.ts`. Pure.
+namespace sl.kalshi
+
+/// Our League for Kalshi's league name, if we cover it.
+pub fn league_of(kalshi_league: Option<str>) -> Option<sl.model.League> {
+    let .Some(k) = kalshi_league else { return .None }
+    let u: str = std.text.upper(k)
+    if u == "NFL" { return .Some(.Nfl) }
+    if u == "NCAAFB" || u == "NCAAF" || u == "CFB" { return .Some(.Cfb) }
+    if u == "NCAAMB" || u == "NCAAB" { return .Some(.Cbb) }
+    if u == "NBA" { return .Some(.Nba) }
+    if u == "MLB" { return .Some(.Mlb) }
+    if u == "NHL" { return .Some(.Nhl) }
+    .None
+}
+
+/// A Kalshi team's names as one key: "Washington|WAS Commanders".
+pub fn kalshi_team_key(name: Option<str>, team_name: Option<str>) -> str {
+    "${name ?? ""}|${team_name ?? ""}"
+}
+
+priv fn plain(s: str) -> str { sl.re.replace_all(s, r"\([^)]*\)", " ") }
+
+/// Does our Team's name fit Kalshi's (location, nickname, or mascot)?
+pub fn team_matches(kalshi_key: str, our_name: str) -> bool {
+    let ours: str = " ${sl.brand.normalize_team_name(our_name)} "
+    let bar: u64 = kalshi_key.find("|") catch { NotFound => kalshi_key.len() }
+    let location: str = kalshi_key[0..bar].clone()
+    let rest: str = if bar < kalshi_key.len() { kalshi_key[bar + 1..].clone() } else { "" }
+    // `split('|')`: a second bar ends the team name.
+    let bar2: u64 = rest.find("|") catch { NotFound => rest.len() }
+    let team_name: str = rest[0..bar2].clone()
+    let words: Vec<str> = []
+    for w in sl.model.js_split_ws(sl.model.js_trim(plain(team_name))) { words.push(w.clone()) }
+    let candidates: Vec<str> = [
+        location.clone(),
+        plain(location),
+        plain(team_name),
+        std.text.join(words.slice(1, words.len()), " "),
+        words[words.len() - 1].clone(),
+    ]
+    for n in candidates {
+        let norm: str = sl.brand.normalize_team_name(n)
+        if sl.model.utf16_len(norm) >= 4 && ours.contains(" $norm ") { return true }
+    }
+    false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GameCandidate {
+    pub id: str,
+    @std.Json(rename: "startsAt") pub starts_at: str,
+    @std.Json(rename: "homeName") pub home_name: str,
+    @std.Json(rename: "awayName") pub away_name: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiGameKeys {
+    @std.Json(rename: "homeKey") pub home_key: str,
+    @std.Json(rename: "awayKey") pub away_key: str,
+    @std.Json(rename: "startsAt") pub starts_at: Option<str>,
+}
+
+/// The stored Game with both Kalshi teams, nearest the expected start.
+pub fn find_game(candidates: Vec<GameCandidate>, k: KalshiGameKeys) -> Option<str> {
+    let fits: Vec<GameCandidate> = []
+    for g in candidates {
+        let straight: bool = team_matches(k.home_key, g.home_name) && team_matches(k.away_key, g.away_name)
+        let crossed: bool = team_matches(k.home_key, g.away_name) && team_matches(k.away_key, g.home_name)
+        if straight || crossed { fits.push(g.clone()) }
+    }
+    if fits.len() == 0 { return .None }
+    let target: Option<i64> = match k.starts_at { .Some(s) if s != "" => sl.time.parse_opt(s), _ => .None }
+    let .Some(t) = target else { return .Some(fits[0].id.clone()) }
+    // `reduce`: keep the first unless one is strictly nearer. NaN distances never win.
+    let best: u64 = 0
+    for i in 1..fits.len() {
+        let d: Option<i64> = match sl.time.parse_opt(fits[i].starts_at) { .Some(x) => .Some((x - t).abs()), .None => .None }
+        let bd: Option<i64> = match sl.time.parse_opt(fits[best].starts_at) { .Some(x) => .Some((x - t).abs()), .None => .None }
+        if d is .Some(a) && bd is .Some(b) && a < b { best = i }
+    }
+    .Some(fits[best].id.clone())
+}
+
+/// The event ticker's team codes ("MINNE"), its date stripped.
+priv fn event_codes(event_ticker: str) -> Option<str> {
+    let parts = event_ticker.split("-")
+    if parts.len() < 2 { return .None }
+    .Some(sl.re.replace(parts[1], r"^\d{2}[A-Z]{3}\d{2}", "", false))
+}
+
+/// The team code a player market's ticker leads with ("MIN" from
+/// KXNFLRECYDS-26DEC10MINNE-MINJJEFFERSON18-80): the longest fit.
+pub fn ticker_team_code(event_ticker: str, market_ticker: str) -> Option<str> {
+    let .Some(codes) = event_codes(event_ticker) else { return .None }
+    let mparts = market_ticker.split("-")
+    if mparts.len() < 3 { return .None }
+    let subject: str = mparts[2].clone()
+    if codes == "" || subject == "" { return .None }
+    let best: Option<str> = .None
+    let i: u64 = 2
+    while i + 2 <= codes.len() {
+        for c in [codes[0..i].clone(), codes[i..].clone()] {
+            let longer: bool = match best { .Some(b) => c.len() > b.len(), .None => c.len() > 0 }
+            if subject.starts_with(c) && longer { best = .Some(c.clone()) }
+        }
+        i += 1
+    }
+    best
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamAbbr {
+    pub id: str,
+    pub abbreviation: str,
+}
+
+/// Which of a Game's teams a ticker's code is: by abbreviation, or by the other team's.
+pub fn team_of_code(code: Option<str>, event_ticker: str, game: Vec<TeamAbbr>) -> Option<str> {
+    let .Some(c) = code else { return .None }
+    if c == "" || game.len() != 2 { return .None }
+    let cu: str = std.text.upper(c)
+    let exact: Vec<TeamAbbr> = []
+    for t in game { if std.text.upper(t.abbreviation) == cu { exact.push(t.clone()) } }
+    if exact.len() == 1 { return .Some(exact[0].id.clone()) }
+    if exact.len() > 1 { return .None }
+    let .Some(codes) = event_codes(event_ticker) else { return .None }
+    let other: str = if codes.starts_with(c) { codes[c.len()..].clone() } else if codes.ends_with(c) { codes[0..codes.len() - c.len()].clone() } else { "" }
+    if other == "" { return .None }
+    let ou: str = std.text.upper(other)
+    let others: Vec<TeamAbbr> = []
+    for t in game { if std.text.upper(t.abbreviation) == ou { others.push(t.clone()) } }
+    if others.len() != 1 { return .None }
+    for t in game { if t.id != others[0].id { return .Some(t.id.clone()) } }
+    .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlayerCandidate {
+    pub id: str,
+    pub name: str,
+    @std.Json(rename: "teamId") pub team_id: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LegTeams {
+    pub team: Option<str>,
+    pub game: Vec<str>,
+}
+
+/// A person's name for comparison: no accents, punctuation or suffixes.
+pub fn normalize_player_name(name: str) -> str {
+    let t = sl.re.replace_all(sl.brand.normalize_team_name(name), r"\b(jr|sr|ii|iii|iv|v)\b", "")
+    sl.model.js_trim(sl.re.replace_all(t, r"\s+", " "))
+}
+
+/// The one Player a name means, or `None` while it stays shared.
+pub fn pick_player(candidates: Vec<PlayerCandidate>, name: str, teams: LegTeams) -> Option<str> {
+    let want: str = normalize_player_name(name)
+    let named: Vec<PlayerCandidate> = []
+    for p in candidates { if normalize_player_name(p.name) == want { named.push(p.clone()) } }
+    if named.len() <= 1 { return match named.get_view(0) { .Some(p) => .Some(p.id.clone()), .None => .None } }
+    if teams.team is .Some(t) && t != "" {
+        let hits: Vec<str> = []
+        for p in named { if p.team_id == .Some(t.clone()) { hits.push(p.id.clone()) } }
+        if hits.len() == 1 { return .Some(hits[0].clone()) }
+    }
+    if teams.game.len() > 0 {
+        let hits: Vec<str> = []
+        for p in named { if p.team_id is .Some(tid) && teams.game.contains(tid) { hits.push(p.id.clone()) } }
+        if hits.len() == 1 { return .Some(hits[0].clone()) }
+    }
+    .None
+}

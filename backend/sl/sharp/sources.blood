@@ -1,0 +1,215 @@
+/// The sharp books' quotes, read from The Odds API's and Polymarket's
+/// answers onto our Games: the pure parts of `src/lib/sharp/sources.ts`
+/// (the reads are `slsources.odds_api_quotes` / `polymarket_quotes`).
+namespace sl.sharp
+
+/// Our Game for a source's two team names and start time.
+pub fn match_game(refs: Vec<GameRef>, league: sl.model.League, home_name: str, away_name: str, starts_at: Option<str>) -> Option<GameRef> {
+    let pool: Vec<GameRef> = []
+    for g in refs { if g.league == league { pool.push(g.clone()) } }
+    let cands: Vec<sl.kalshi.GameCandidate> = []
+    for g in pool { cands.push(sl.kalshi.GameCandidate { id: g.game_id.clone(), starts_at: g.starts_at.clone(), home_name: g.home.name.clone(), away_name: g.away.name.clone() }) }
+    let .Some(id) = sl.kalshi.find_game(cands, sl.kalshi.KalshiGameKeys { home_key: "$home_name|", away_key: "$away_name|", starts_at: starts_at.clone() }) else { return .None }
+    match (pool.find_index { g => g.game_id == id }) { .Some(i) => .Some(pool[i].clone()), .None => .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OddsOutcome {
+    pub name: str,
+    pub price: f64,
+    @std.Json(omit_empty: true) pub point: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OddsMarket {
+    pub key: str,
+    @std.Json(omit_empty: true) pub outcomes: Option<Vec<OddsOutcome>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OddsBookmaker {
+    pub key: str,
+    @std.Json(omit_empty: true) pub markets: Option<Vec<OddsMarket>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OddsEvent {
+    pub home_team: str,
+    pub away_team: str,
+    pub commence_time: str,
+    @std.Json(omit_empty: true) pub bookmakers: Option<Vec<OddsBookmaker>>,
+}
+
+/// The Odds API's sport keys we read, and their Leagues.
+pub fn odds_sports() -> Vec<(str, sl.model.League)> {
+    [("americanfootball_nfl", .Nfl), ("basketball_nba", .Nba), ("baseball_mlb", .Mlb), ("icehockey_nhl", .Nhl)]
+}
+
+/// The bookmakers read, as our sources.
+pub fn odds_books() -> Vec<(str, str)> {
+    [("pinnacle", "pinnacle"), ("novig", "novig"), ("polymarket", "polymarket"), ("betonlineag", "betonline"), ("draftkings", "draftkings")]
+}
+
+priv fn quote_of(game: GameRef, source: str, kind: str, team_id: Option<str>, line: Option<f64>, prob: f64) -> Quote {
+    Quote {
+        key: LineKey { game_id: game.game_id.clone(), kind: kind.clone(), team_id: team_id.clone(), line: match line { .Some(v) => .Some(sl.model.Num { v }), .None => .None } },
+        source: source.clone(),
+        prob,
+    }
+}
+
+priv fn is_over(name: str) -> bool { std.text.lower(name) == "over" }
+
+/// One bookmaker's market, de-vigged, as Quotes on canonical Lines.
+pub fn odds_market_quotes(game: GameRef, source: str, market: str, outcomes: Vec<OddsOutcome>) -> Vec<Quote> {
+    if outcomes.len() != 2 { return [] }
+    let a = outcomes[0]
+    let b = outcomes[1]
+    let (pa, pb) = devig(implied_from_american(a.price), implied_from_american(b.price))
+    if market == "h2h" {
+        let .Some(ta) = team_of(game, a.name) else { return [] }
+        let .Some(tb) = team_of(game, b.name) else { return [] }
+        if ta == "" || tb == "" || ta == tb { return [] }
+        return [quote_of(game, source, "moneyline", .Some(ta), .None, pa), quote_of(game, source, "moneyline", .Some(tb), .None, pb)]
+    }
+    if market == "spreads" {
+        let fav: Option<(OddsOutcome, f64)> = if (a.point ?? 0.0) < 0.0 { .Some((a.clone(), pa)) } else if (b.point ?? 0.0) < 0.0 { .Some((b.clone(), pb)) } else { .None }
+        let .Some((o, p)) = fav else { return [] }
+        let .Some(team) = team_of(game, o.name) else { return [] }
+        if team == "" { return [] }
+        return [quote_of(game, source, "spread", .Some(team), .Some(0.0 - (o.point ?? 0.0)), p)]
+    }
+    if market == "totals" {
+        let over: Option<(OddsOutcome, f64)> = if is_over(a.name) { .Some((a.clone(), pa)) } else if is_over(b.name) { .Some((b.clone(), pb)) } else { .None }
+        let .Some((o, p)) = over else { return [] }
+        let .Some(point) = o.point else { return [] }
+        return [quote_of(game, source, "total", .None, .Some(point), p)]
+    }
+    []
+}
+
+/// One sport's events from The Odds API as Quotes on our Games.
+pub fn odds_events_quotes(league: sl.model.League, events: Vec<OddsEvent>, refs: Vec<GameRef>) -> Vec<Quote> {
+    let out: Vec<Quote> = []
+    let books = odds_books()
+    for e in events {
+        let .Some(game) = match_game(refs, league, e.home_team, e.away_team, .Some(e.commence_time.clone())) else { continue }
+        for b in e.bookmakers.clone() ?? [] {
+            let .Some(bi) = books.find_index { x => x.0 == b.key } else { continue }
+            let source: str = books[bi].1.clone()
+            for m in b.markets.clone() ?? [] {
+                for q in odds_market_quotes(game, source, m.key, m.outcomes.clone() ?? []) { out.push(q.clone()) }
+            }
+        }
+    }
+    out
+}
+
+// ---- Polymarket ----
+
+/// Polymarket's series per League (gamma-api /sports).
+pub fn poly_series(league: sl.model.League) -> Option<str> {
+    match league { .Nfl => .Some("12185"), .Nba => .Some("10345"), .Mlb => .Some("3"), .Nhl => .Some("10346"), _ => .None }
+}
+
+pub const POLY_MAX_SPREAD: f64 = 0.06
+
+@derive(Eq, Show, std.Json)
+pub struct PolyMarket {
+    @std.Json(rename: "sportsMarketType", omit_empty: true) pub sports_market_type: Option<str>,
+    @std.Json(omit_empty: true) pub line: Option<f64>,
+    @std.Json(omit_empty: true) pub outcomes: Option<str>,
+    @std.Json(rename: "bestBid", omit_empty: true) pub best_bid: Option<f64>,
+    @std.Json(rename: "bestAsk", omit_empty: true) pub best_ask: Option<f64>,
+    @std.Json(omit_empty: true) pub closed: Option<bool>,
+    @std.Json(rename: "acceptingOrders", omit_empty: true) pub accepting_orders: Option<bool>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PolyEvent {
+    @std.Json(omit_empty: true) pub title: Option<str>,
+    @std.Json(rename: "startTime", omit_empty: true) pub start_time: Option<str>,
+    @std.Json(omit_empty: true) pub closed: Option<bool>,
+    @std.Json(omit_empty: true) pub markets: Option<Vec<PolyMarket>>,
+}
+
+/// One Polymarket game market as Quotes (its book's midpoint).
+pub fn poly_market_quotes(game: GameRef, m: PolyMarket) -> Vec<Quote> {
+    if m.closed == .Some(true) || m.accepting_orders == .Some(false) { return [] }
+    let .Some(bid) = m.best_bid else { return [] }
+    let .Some(ask) = m.best_ask else { return [] }
+    if !(ask > 0.0) || ask - bid > POLY_MAX_SPREAD { return [] }
+    let prob: f64 = (bid + ask) / 2.0
+    let names: Vec<str> = std.json.decode<Vec<str>>(m.outcomes.clone() ?? "[]") catch { _ => return [] }
+    let kind: str = m.sports_market_type.clone() ?? ""
+    if kind == "moneyline" && names.len() == 2 {
+        let .Some(ta) = team_of(game, names[0]) else { return [] }
+        let .Some(tb) = team_of(game, names[1]) else { return [] }
+        if ta == "" || tb == "" || ta == tb { return [] }
+        return [quote_of(game, "polymarket", "moneyline", .Some(ta), .None, prob), quote_of(game, "polymarket", "moneyline", .Some(tb), .None, 1.0 - prob)]
+    }
+    if kind == "spreads" && m.line is .Some(l) && l < 0.0 {
+        let first: str = if names.len() > 0 { names[0].clone() } else { "" }
+        let .Some(team) = team_of(game, first) else { return [] }
+        if team == "" { return [] }
+        return [quote_of(game, "polymarket", "spread", .Some(team), .Some(0.0 - l), prob)]
+    }
+    if kind == "totals" && m.line is .Some(l) && names.len() > 0 && is_over(names[0]) {
+        return [quote_of(game, "polymarket", "total", .None, .Some(l), prob)]
+    }
+    []
+}
+
+/// One League's Polymarket events as Quotes on our Games, within the window.
+pub fn poly_events_quotes(league: sl.model.League, events: Vec<PolyEvent>, refs: Vec<GameRef>, from_ms: f64, to_ms: f64) -> Vec<Quote> {
+    let out: Vec<Quote> = []
+    for e in events {
+        let at: f64 = match sl.time.parse_opt(e.start_time.clone() ?? "") { .Some(ms) => ms.to_f64(), .None => 0.0 / 0.0 }
+        if !(at >= from_ms && at <= to_ms) { continue }
+        // "Away vs. Home": `title.split(/\s+vs\.?\s+/i)`.
+        let title: str = e.title.clone() ?? ""
+        let .Some(re) = sl.re.compile("(?i)\\s+vs\\.?\\s+") else { continue }
+        let spans = sl.re.all(re, title)
+        let away: str = if spans.len() > 0 { title[0..spans[0].lo].clone() } else { title.clone() }
+        let home: str = if spans.len() > 0 { title[spans[0].hi..(if spans.len() > 1 { spans[1].lo } else { title.len() })].clone() } else { "" }
+        if away == "" || home == "" { continue }
+        let .Some(game) = match_game(refs, league, sl.model.js_trim(home), sl.model.js_trim(away), e.start_time.clone()) else { continue }
+        for m in e.markets.clone() ?? [] { for q in poly_market_quotes(game, m) { out.push(q.clone()) } }
+    }
+    out
+}
+
+/// The Leagues the sharp books are read for, and the trend picks' (college football too).
+pub fn sharp_leagues() -> Vec<sl.model.League> { [.Nfl, .Nba, .Mlb, .Nhl] }
+pub fn trend_leagues() -> Vec<sl.model.League> { [.Nfl, .Nba, .Mlb, .Nhl, .Cfb] }
+
+/// The Odds API's events, by sport key, as Quotes (in the sports' order, a
+/// sport read only when some Game is in its League).
+pub fn odds_quotes(refs: Vec<GameRef>, by_sport: Map<str, Vec<OddsEvent>>) -> Vec<Quote> {
+    let out: Vec<Quote> = []
+    for (sport, league) in odds_sports() {
+        if !(refs.any { g => g.league == league }) { continue }
+        for q in odds_events_quotes(league, by_sport.lookup(sport) ?? [], refs) { out.push(q.clone()) }
+    }
+    out
+}
+
+/// Polymarket's events, by series, as Quotes within six hours of the Games.
+pub fn poly_quotes(refs: Vec<GameRef>, by_series: Map<str, Vec<PolyEvent>>) -> Vec<Quote> {
+    let lo: f64 = 1.0 / 0.0
+    let hi: f64 = -1.0 / 0.0
+    for g in refs {
+        let ms: f64 = match sl.time.parse_opt(g.starts_at) { .Some(x) => x.to_f64(), .None => 0.0 / 0.0 }
+        // `Math.min`/`Math.max` over NaN give NaN.
+        if ms != ms { lo = ms; hi = ms } else if lo == lo { lo = std.num.min(lo, ms); hi = std.num.max(hi, ms) }
+    }
+    let from: f64 = lo - 21600000.0
+    let to: f64 = hi + 21600000.0
+    let out: Vec<Quote> = []
+    for league in sharp_leagues() {
+        let .Some(series) = poly_series(league) else { continue }
+        if !(refs.any { g => g.league == league }) { continue }
+        for q in poly_events_quotes(league, by_series.lookup(series) ?? [], refs, from, to) { out.push(q.clone()) }
+    }
+    out
+}

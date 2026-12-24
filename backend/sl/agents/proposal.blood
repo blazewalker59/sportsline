@@ -1,0 +1,38 @@
+/// An Agent's proposed Kalshi order (docs/adr/0008): what it spends and
+/// how it reads. A port of `src/lib/agents/proposal.ts`. Pure.
+namespace sl.agents
+
+/// Sent, but not settled: counted in full toward the day's cap.
+pub fn is_unsettled(status: str) -> bool { status == "placing" || status == "unknown" }
+
+/// What counts toward the day's cap.
+pub fn is_spending(status: str) -> bool { is_unsettled(status) || status == "filled" || status == "partial" }
+
+/// What one proposal spent: an unsettled one its most; a filled buy its
+/// fills and fees; a sell its fees.
+pub fn spent_on(status: str, action: str, max_cost: f64, filled: Option<f64>, avg_price: Option<f64>, fees: Option<f64>) -> f64 {
+    if is_unsettled(status) { return max_cost }
+    let f: f64 = fees ?? 0.0
+    if action == "buy" { (filled ?? 0.0) * (avg_price ?? 0.0) + f } else { f }
+}
+
+priv fn money(n: f64) -> str { "$$${sl.format.to_fixed(n, 2)}" }
+
+/// Why an order of `cost` can't go, or `None`.
+pub fn cap_problem(cost: f64, max_order: f64, max_daily: f64, spent: f64) -> Option<str> {
+    if cost > max_order { return .Some("This order could cost ${money(cost)}, over the ${money(max_order)} limit per order.") }
+    if spent + cost > max_daily { return .Some("This order could cost ${money(cost)}, and ${money(spent)} has been spent today of the ${money(max_daily)} daily limit.") }
+    .None
+}
+
+/// A pending proposal past its time reads as expired.
+pub fn status_of(status: str, expires_at: str, now_ms: i64) -> str {
+    if status == "pending" && (match sl.time.parse_opt(expires_at) { .Some(t) => t <= now_ms, .None => false }) { "expired" } else { status.clone() }
+}
+
+/// "Buy 3 YES at up to 42¢" (or the multiplier, as the Viewer reads prices).
+pub fn describe_order(action: str, count: i64, side: str, limit_cents: i64, display: str) -> str {
+    let what: str = "$count ${std.text.upper(side)}"
+    if action == "sell" { return "Sell $what for at least ${limit_cents}¢" }
+    if display == "multiplier" { "Buy $what paying ${sl.price.format_price(limit_cents.to_f64() / 100.0, true)} or more" } else { "Buy $what at up to ${limit_cents}¢" }
+}

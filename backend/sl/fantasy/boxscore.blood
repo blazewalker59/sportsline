@@ -1,0 +1,270 @@
+/// ESPN Fantasy stat names and a category league's box score: ports of
+/// `stats.ts` and `boxScore.ts`. Pure.
+namespace sl.fantasy
+
+priv fn stat_label(sport: FantasySport, id: i64) -> Option<str> {
+    match sport {
+        .Football => {
+            if id == 0 { return .Some("Pass att") }
+            if id == 1 { return .Some("Completions") }
+            if id == 3 { return .Some("Pass yds") }
+            if id == 4 { return .Some("Pass TD") }
+            if id == 15 { return .Some("Pass 40+ yd TD") }
+            if id == 16 { return .Some("Pass 50+ yd TD") }
+            if id == 17 { return .Some("Pass 300-399 yds") }
+            if id == 18 { return .Some("Pass 400+ yds") }
+            if id == 19 { return .Some("Pass 2-pt") }
+            if id == 20 { return .Some("Interceptions thrown") }
+            if id == 23 { return .Some("Rush att") }
+            if id == 24 { return .Some("Rush yds") }
+            if id == 25 { return .Some("Rush TD") }
+            if id == 26 { return .Some("Rush 2-pt") }
+            if id == 35 { return .Some("Rush 40+ yd TD") }
+            if id == 36 { return .Some("Rush 50+ yd TD") }
+            if id == 37 { return .Some("Rush 100-199 yds") }
+            if id == 38 { return .Some("Rush 200+ yds") }
+            if id == 41 { return .Some("Receptions") }
+            if id == 42 { return .Some("Rec yds") }
+            if id == 43 { return .Some("Rec TD") }
+            if id == 44 { return .Some("Rec 2-pt") }
+            if id == 45 { return .Some("Rec 40+ yd TD") }
+            if id == 46 { return .Some("Rec 50+ yd TD") }
+            if id == 53 { return .Some("Receptions") }
+            if id == 56 { return .Some("Rec 100-199 yds") }
+            if id == 57 { return .Some("Rec 200+ yds") }
+            if id == 58 { return .Some("Targets") }
+            if id == 63 { return .Some("Fumble return TD") }
+            if id == 68 { return .Some("Fumbles") }
+            if id == 72 { return .Some("Fumbles lost") }
+            if id == 74 { return .Some("FG 50+") }
+            if id == 77 { return .Some("FG 40-49") }
+            if id == 80 { return .Some("FG 0-39") }
+            if id == 83 { return .Some("FG made") }
+            if id == 84 { return .Some("FG att") }
+            if id == 85 { return .Some("FG missed") }
+            if id == 86 { return .Some("PAT made") }
+            if id == 87 { return .Some("PAT att") }
+            if id == 88 { return .Some("PAT missed") }
+            if id == 89 { return .Some("0 pts allowed") }
+            if id == 90 { return .Some("1-6 pts allowed") }
+            if id == 91 { return .Some("7-13 pts allowed") }
+            if id == 92 { return .Some("14-17 pts allowed") }
+            if id == 93 { return .Some("Blocked kick TD") }
+            if id == 94 { return .Some("Defensive TD") }
+            if id == 95 { return .Some("Interceptions") }
+            if id == 96 { return .Some("Fumbles recovered") }
+            if id == 97 { return .Some("Blocked kicks") }
+            if id == 98 { return .Some("Safeties") }
+            if id == 99 { return .Some("Sacks") }
+            if id == 101 { return .Some("Kick return TD") }
+            if id == 102 { return .Some("Punt return TD") }
+            if id == 103 { return .Some("Fumble return TD") }
+            if id == 104 { return .Some("INT return TD") }
+            if id == 120 { return .Some("Pts allowed") }
+            if id == 121 { return .Some("18-20 pts allowed") }
+            if id == 122 { return .Some("21-27 pts allowed") }
+            if id == 123 { return .Some("28-34 pts allowed") }
+            if id == 124 { return .Some("35-45 pts allowed") }
+            if id == 125 { return .Some("46+ pts allowed") }
+            if id == 127 { return .Some("Yds allowed") }
+            if id == 128 { return .Some("0-99 yds allowed") }
+            if id == 129 { return .Some("100-199 yds allowed") }
+            if id == 130 { return .Some("200-299 yds allowed") }
+            if id == 131 { return .Some("300-349 yds allowed") }
+            if id == 132 { return .Some("350-399 yds allowed") }
+            if id == 133 { return .Some("400-449 yds allowed") }
+            if id == 134 { return .Some("450-499 yds allowed") }
+            if id == 135 { return .Some("500-549 yds allowed") }
+            if id == 136 { return .Some("550+ yds allowed") }
+            if id == 198 { return .Some("FG 50-59") }
+            if id == 201 { return .Some("FG 60+") }
+            if id == 206 { return .Some("Two-point return") }
+            .None
+        },
+        .Basketball => {
+            if id == 0 { return .Some("Points") }
+            if id == 1 { return .Some("Blocks") }
+            if id == 2 { return .Some("Steals") }
+            if id == 3 { return .Some("Assists") }
+            if id == 6 { return .Some("Rebounds") }
+            if id == 11 { return .Some("Turnovers") }
+            if id == 13 { return .Some("FG made") }
+            if id == 14 { return .Some("FG att") }
+            if id == 15 { return .Some("FT made") }
+            if id == 16 { return .Some("FT att") }
+            if id == 17 { return .Some("3PT made") }
+            if id == 18 { return .Some("3PT att") }
+            if id == 37 { return .Some("Double-double") }
+            if id == 38 { return .Some("Triple-double") }
+            .None
+        },
+        .Baseball => {
+            if id == 0 { return .Some("At bats") }
+            if id == 1 { return .Some("Hits") }
+            if id == 3 { return .Some("Doubles") }
+            if id == 4 { return .Some("Triples") }
+            if id == 5 { return .Some("Home runs") }
+            if id == 8 { return .Some("Total bases") }
+            if id == 10 { return .Some("Walks") }
+            if id == 12 { return .Some("Hit by pitch") }
+            if id == 20 { return .Some("Runs") }
+            if id == 21 { return .Some("RBI") }
+            if id == 23 { return .Some("Stolen bases") }
+            if id == 24 { return .Some("Caught stealing") }
+            if id == 27 { return .Some("Strikeouts (batting)") }
+            if id == 34 { return .Some("Outs pitched") }
+            if id == 37 { return .Some("Hits allowed") }
+            if id == 39 { return .Some("Walks allowed") }
+            if id == 45 { return .Some("Earned runs") }
+            if id == 48 { return .Some("Strikeouts") }
+            if id == 53 { return .Some("Wins") }
+            if id == 54 { return .Some("Losses") }
+            if id == 57 { return .Some("Saves") }
+            if id == 60 { return .Some("Holds") }
+            if id == 63 { return .Some("Quality starts") }
+            .None
+        },
+    }
+}
+
+pub fn stat_name(sport: FantasySport, stat_id: f64) -> str {
+    let id: i64 = stat_id.to_i64()
+    if id.to_f64() == stat_id { if stat_label(sport, id) is .Some(n) { return n } }
+    "Stat ${sl.model.js_string(stat_id)}"
+}
+
+/// A stat's value as read: whole numbers plain, else one decimal.
+pub fn stat_value(value: f64) -> str {
+    if value.is_finite() && value.floor() == value { sl.model.js_string(value) } else { sl.format.to_fixed(value, 1) }
+}
+
+// ---- boxScore.ts ----
+
+@derive(Eq, Show)
+pub struct BoxColumn {
+    pub stat_id: i64,
+    pub label: str,
+    pub reverse: bool,
+    /// A rate shown as makes/attempts: the two stat ids.
+    pub made: Option<i64>,
+    pub attempts: Option<i64>,
+}
+
+impl std.Json for BoxColumn {
+    /// `{ statId, reverse, ...ma }` puts the label after `reverse`.
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let t: str = match (x.made, x.attempts) {
+            (.Some(m), .Some(a)) => "{\"statId\":${x.stat_id},\"reverse\":${x.reverse},\"label\":${std.json.encode(x.label)},\"made\":$m,\"attempts\":$a}",
+            _ => "{\"statId\":${x.stat_id},\"label\":${std.json.encode(x.label)},\"reverse\":${x.reverse}}",
+        }
+        std.json.put_raw_or_null(mut out, mut at, t)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> BoxColumn fails { std.json.Bad } {
+        let w: BoxColumnWire = std.Json.from_json(bytes, mut at)?
+        BoxColumn { stat_id: w.stat_id, label: w.label, reverse: w.reverse, made: w.made, attempts: w.attempts }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> BoxColumn fails { std.json.Bad } {
+        let w: BoxColumnWire = std.Json.from_json_at(bytes, mut at, depth)?
+        BoxColumn { stat_id: w.stat_id, label: w.label, reverse: w.reverse, made: w.made, attempts: w.attempts }
+    }
+    fn absent() -> BoxColumn fails { std.json.Bad } { fail std.json.Bad { at: 0u64, field: .None, expected: "BoxColumn", found: std.json.Token.Missing } }
+}
+
+@derive(std.Json)
+priv struct BoxColumnWire {
+    @std.Json(rename: "statId") stat_id: i64,
+    label: str,
+    @std.Json(default: true) reverse: bool,
+    @std.Json(omit_empty: true) made: Option<i64>,
+    @std.Json(omit_empty: true) attempts: Option<i64>,
+}
+
+priv fn made_attempted(sport: FantasySport, id: i64) -> Option<(str, i64, i64)> {
+    match sport {
+        .Basketball => {
+            if id == 19 { return .Some(("FG", 13, 14)) }
+            if id == 20 { return .Some(("FT", 15, 16)) }
+            if id == 21 { return .Some(("3P", 17, 18)) }
+            .None
+        },
+        .Baseball => if id == 2 { .Some(("H/AB", 1, 0)) } else { .None },
+        .Football => .None,
+    }
+}
+
+/// Minutes are context for a Player's line, not another scoring category.
+pub fn player_columns(sport: FantasySport, categories: Vec<LeagueCategory>) -> Vec<LeagueCategory> {
+    if !(sport is .Basketball) { return categories.clone() }
+    let out: Vec<LeagueCategory> = []
+    match (categories.find_index { c => c.stat_id == 40 }) {
+        .Some(i) => out.push(categories[i].clone()),
+        .None => out.push(LeagueCategory { stat_id: 40, label: "MIN", reverse: false }),
+    }
+    for c in categories { if c.stat_id != 40 { out.push(c.clone()) } }
+    out
+}
+
+/// The box score's columns: shooting as makes/attempts.
+pub fn box_columns(sport: FantasySport, categories: Vec<LeagueCategory>) -> Vec<BoxColumn> {
+    let out: Vec<BoxColumn> = []
+    for c in categories {
+        match made_attempted(sport, c.stat_id) {
+            .Some((label, m, a)) => out.push(BoxColumn { stat_id: c.stat_id, label: label.clone(), reverse: c.reverse, made: .Some(m), attempts: .Some(a) }),
+            .None => out.push(BoxColumn { stat_id: c.stat_id, label: c.label.clone(), reverse: c.reverse, made: .None, attempts: .None }),
+        }
+    }
+    out
+}
+
+/// Whether a Player has a line that day.
+pub fn played(stats: Option<Stats>) -> bool {
+    match stats { .Some(s) => s.vals.any { n => n > 0.0 }, .None => false }
+}
+
+/// A column's number for a line, to compare (`None`: nothing to compare).
+pub fn box_value(sport: FantasySport, col: BoxColumn, stats: Stats) -> Option<f64> {
+    if col.made is .Some(m) && col.attempts is .Some(a) {
+        let attempts: f64 = sv(stats, a)
+        return if attempts > 0.0 { .Some(sv(stats, m) / attempts) } else { .None }
+    }
+    match category_value(sport, col.stat_id, stats, .None) {
+        .Some(v) => .Some(v),
+        .None => if is_rate(sport, col.stat_id) { .None } else { .Some(0.0) },
+    }
+}
+
+/// A cell: "9/17" for shooting, the category's own format otherwise.
+pub fn box_cell(sport: FantasySport, col: BoxColumn, stats: Option<Stats>) -> str {
+    if !played(stats) { return "–" }
+    let s: Stats = stats.clone() ?? Stats.empty()
+    if sport is .Basketball && col.stat_id == 40 && !sh(s, 40) { return "–" }
+    if col.made is .Some(m) && col.attempts is .Some(a) {
+        return "${sl.model.js_string(sv(s, m))}/${sl.model.js_string(sv(s, a))}"
+    }
+    format_category(sport, col.stat_id, box_value(sport, col, s))
+}
+
+/// Who leads a column among the Players who played (indexes into `rows`).
+pub fn box_leaders(sport: FantasySport, col: BoxColumn, rows: Vec<Option<Stats>>) -> Vec<u64> {
+    let idx: Vec<u64> = []
+    let vals: Vec<f64> = []
+    for i in 0..rows.len() {
+        if !played(rows[i]) { continue }
+        let s: Stats = rows[i].clone() ?? Stats.empty()
+        match box_value(sport, col, s) { .Some(n) if n.is_finite() => { idx.push(i); vals.push(n) }, _ => {} }
+    }
+    if vals.len() < 2 { return [] }
+    let best: f64 = vals[0]
+    for v in vals { if col.reverse { if v < best { best = v } } else if v > best { best = v } }
+    let out: Vec<u64> = []
+    for i in 0..vals.len() { if vals[i] == best { out.push(idx[i]) } }
+    if out.len() == vals.len() { return [] }
+    out
+}
+
+/// The Starters' line summed, for a totals row.
+pub fn box_totals(lines: Vec<Option<Stats>>) -> Stats {
+    let kept: Vec<Stats> = []
+    for l in lines { if played(l) { kept.push(l.clone() ?? Stats.empty()) } }
+    add_stats(kept)
+}

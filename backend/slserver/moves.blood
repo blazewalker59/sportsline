@@ -1,0 +1,183 @@
+/// A Viewer's ESPN roster moves (docs/adr/0010): what they can do in a
+/// league, and sending one move (`fantasy/rosterMoves.ts`). A move goes
+/// through `slsources.FantasyWrites` (refused in the server).
+namespace slserver
+
+@derive(sql.Row)
+priv struct MovesOn { moves_enabled: bool }
+
+priv fn moves_enabled(viewer_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT moves_enabled FROM espn_accounts WHERE viewer_id = $viewer_id".query_opt<MovesOn>()? { .Some(r) => r.moves_enabled, .None => false }
+}
+
+@derive(sql.Row, Eq, Show)
+pub struct FantasyMoveRow {
+    pub id: str, pub viewer_id: str, pub league_row_id: str, pub kind: str, pub add_json: Option<str>, pub drop_json: Option<str>,
+    pub bid: Option<i64>, pub status: str, pub reason: Option<str>, pub created_at: str, pub updated_at: str,
+}
+
+priv const MOVE_COLUMNS: str = "id, viewer_id, league_row_id, kind, \"add\" AS add_json, \"drop\" AS drop_json, bid, status, reason, created_at, updated_at"
+
+priv fn js_or_null(x: Option<str>) -> str { match x { .Some(t) => sl.model.js_json_text(t), .None => "null" } }
+
+/// A move as the API writes it (`moveOf`), with an outcome set over it.
+pub fn move_json(m: FantasyMoveRow, status: str, reason: Option<str>, updated_at: str) -> str {
+    "{\"id\":${std.json.encode(m.id)},\"kind\":${std.json.encode(m.kind)},\"add\":${js_or_null(m.add_json)},\"drop\":${js_or_null(m.drop_json)},\"bid\":${std.json.encode(m.bid)},\"status\":${std.json.encode(status)},\"reason\":${std.json.encode(reason)},\"createdAt\":${std.json.encode(m.created_at)},\"updatedAt\":${std.json.encode(updated_at)}}"
+}
+
+priv fn raw_field(node: Option<std.json.DocNode>) -> str { match node { .Some(n) => sl.model.js_json(n), .None => "null" } }
+
+/// What the Viewer can do in an ESPN league: moves on or off, their roster
+/// (Starters first), the claim budget, and the latest moves.
+pub fn move_options(r: LeagueFullRow, secret: str) -> Option<str> needs { slsources.Feed, sql.Db, std.sys.Random } fails { FantasyStepError } {
+    if r.provider != "espn" { return .None }
+    let enabled = moves_enabled(r.viewer_id) catch { e => fail of_db_f(e) }
+    let starters: Vec<str> = []
+    let bench: Vec<str> = []
+    if r.matchup is .Some(t) {
+        let doc = std.json.Doc.parse(t) catch { _ => fail FantasyStepError { status: -1, message: "bad matchup", network: false } }
+        let lineup: Option<std.json.DocNode> = match doc.root().get("mine") { .Some(m) => m.get("lineup"), .None => .None }
+        if lineup is .Some(l) {
+            let it = l.elems()
+            while it.next(l) is .Some(p) {
+                let starter: bool = match p.get("starter") { .Some(b) => b.as_bool() ?? false, .None => false }
+                let entry: str = "{\"espnId\":${raw_field(p.get("espnId"))},\"name\":${raw_field(p.get("name"))},\"positionId\":${raw_field(p.get("positionId"))},\"proTeamId\":${raw_field(p.get("proTeamId"))},\"headshot\":${raw_field(p.get("headshot"))},\"playerId\":${raw_field(p.get("playerId"))},\"teamId\":${raw_field(p.get("teamId"))},\"teamAbbrev\":${raw_field(p.get("teamAbbrev"))},\"teamLogo\":${raw_field(p.get("teamLogo"))},\"slot\":${raw_field(p.get("slot"))},\"starter\":$starter,\"injury\":${raw_field(p.get("injury"))}}"
+                if starter { starters.push(entry) } else { bench.push(entry) }
+            }
+        }
+    }
+    for b in bench { starters.push(b.clone()) }
+    let budget: str = if enabled && r.team_id is .Some(_) {
+        match load_espn_session(r.viewer_id, secret) catch { e => fail FantasyStepError { status: e.status, message: e.message.clone(), network: false } } {
+            .Some(session) => {
+                let read: Result<sl.model.RawJson, slsources.EspnError> = try slsources.league_rosters(session, r.sport_of(), r.season, r.league_id)
+                match read {
+                    .Ok(raw) => match decode_opt<sl.fantasy.WireLeague>(raw.json) {
+                        .Some(league) => match sl.fantasy.my_team_id(league, session.swid, r.team_id) {
+                            .Some(t) => std.json.encode(sl.fantasy.budget_of(league, t)),
+                            .None => "null",
+                        },
+                        .None => "null",
+                    },
+                    .Err(_) => "null",
+                }
+            },
+            .None => "null",
+        }
+    } else { "null" }
+    let moves: Vec<str> = []
+    // Ties as `fantasy_moves_league_idx` walks them (status, then rowid).
+    for m in sql"SELECT ${sql.frag(MOVE_COLUMNS)} FROM fantasy_moves WHERE league_row_id = ${r.id} ORDER BY created_at DESC, status, rowid LIMIT 8".query_as<FantasyMoveRow>() catch { e => fail of_db_f(e) } {
+        moves.push(move_json(m, m.status, m.reason, m.updated_at))
+    }
+    .Some("{\"enabled\":$enabled,\"roster\":[${std.text.join(starters, ",")}],\"budget\":$budget,\"moves\":[${std.text.join(moves, ",")}]}")
+}
+
+/// Why a move isn't sent (production's error classes).
+@derive(Eq, Show)
+pub enum MoveFail {
+    User { message: str, status: i64 },
+    Again { message: str },
+    Other { message: str },
+}
+
+priv fn mf_db(e: sql.Error) -> MoveFail { MoveFail.Other { message: "D1_ERROR: ${std.text.show(e)}" } }
+
+priv const OTHER_LEAGUE: str = "This moveId was used for a move in another league."
+
+@derive(sql.Row)
+priv struct RecentMove { league_row_id: str, status: str, updated_at: str }
+
+@derive(Eq, Show)
+pub struct MoveRequest {
+    pub move_id: str,
+    pub kind: str,
+    pub add: Option<sl.fantasy.MovePlayer>,
+    pub drop_id: Option<i64>,
+    pub bid: Option<f64>,
+}
+
+/// Send one move (once, by its id): checked against the league as ESPN has
+/// it now, recorded, then sent; ESPN's answer is its outcome.
+pub fn send_move(r: LeagueFullRow, req: MoveRequest, device: Option<Device>, now_ms: i64, secret: str) -> str needs { PushTransport, slsources.FantasyWrites, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } fails { MoveFail } {
+    if r.provider != "espn" { fail MoveFail.User { message: "Moves work only in ESPN leagues.", status: 400 } }
+    let existing = sql"SELECT ${sql.frag(MOVE_COLUMNS)} FROM fantasy_moves WHERE id = ${req.move_id} AND viewer_id = ${r.viewer_id}".query_opt<FantasyMoveRow>() catch { e => fail mf_db(e) }
+    if existing is .Some(m) {
+        if m.league_row_id != r.id { fail MoveFail.User { message: OTHER_LEAGUE, status: 422 } }
+        return move_json(m, m.status, m.reason, m.updated_at)
+    }
+    if !(moves_enabled(r.viewer_id) catch { e => fail mf_db(e) }) { fail MoveFail.User { message: "Turn on roster moves for ESPN on the Fantasy page.", status: 400 } }
+    let hour_ago: str = sl.time.iso_ms(now_ms - 3_600_000)
+    let recent = sql"SELECT league_row_id, status, updated_at FROM fantasy_moves WHERE viewer_id = ${r.viewer_id} AND created_at > $hour_ago".query_as<RecentMove>() catch { e => fail mf_db(e) }
+    if recent.len().to_i64() >= sl.fantasy.MOVES_PER_HOUR {
+        fail MoveFail.User { message: "That’s ${sl.fantasy.MOVES_PER_HOUR} moves this hour, the most Sportsline makes. Try again later, or make it on ESPN.", status: 400 }
+    }
+    let stuck: f64 = now_ms.to_f64() - sl.fantasy.STUCK_MS
+    if (recent.any { m => m.league_row_id == r.id && m.status == "sending" && (sl.time.parse_opt(m.updated_at) ?? 0).to_f64() > stuck }) {
+        fail MoveFail.Again { message: "Another move in this league is still on its way." }
+    }
+    let loaded = load_espn_session(r.viewer_id, secret) catch { e => fail MoveFail.Other { message: e.message.clone() } }
+    let .Some(session) = loaded else { fail MoveFail.User { message: "Connect ESPN again to make moves.", status: 400 } }
+    let read: Result<sl.model.RawJson, slsources.EspnError> = try slsources.league_rosters(session, r.sport_of(), r.season, r.league_id)
+    let .Ok(raw) = read else { fail MoveFail.Again { message: "Couldn’t read the league from ESPN. Nothing was sent." } }
+    let .Some(league) = decode_opt<sl.fantasy.WireLeague>(raw.json) else { fail MoveFail.Again { message: "Couldn’t read the league from ESPN. Nothing was sent." } }
+    let .Some(team_id) = sl.fantasy.my_team_id(league, session.swid, r.team_id) else { fail MoveFail.User { message: "Couldn’t find your team in this league.", status: 400 } }
+    let rosters = sl.fantasy.rostered_by(league)
+    let drop: Option<sl.fantasy.MovePlayer> = match req.drop_id {
+        .Some(d) => .Some(sl.fantasy.MovePlayer { espn_id: d, name: roster_name(league, d) }),
+        .None => .None,
+    }
+    let add: Option<sl.fantasy.MovePlayer> = if req.kind == "drop" { .None } else { req.add.clone() }
+    if sl.fantasy.check_move(req.kind, add, drop, team_id, rosters) is .Some(why) { fail MoveFail.User { message: why, status: 400 } }
+    let budget: Option<sl.fantasy.MoveBudget> = if req.kind == "claim" { sl.fantasy.budget_of(league, team_id) } else { .None }
+    let bid: Option<i64> = match budget { .Some(_) => .Some(sl.model.js_round(req.bid ?? 0.0).to_i64()), .None => .None }
+    if budget is .Some(b) && bid is .Some(x) && (x.to_f64() < b.minimum.v || x.to_f64() > b.left.v) {
+        fail MoveFail.User { message: "Bid between $$${sl.model.js_string(b.minimum.v)} and $$${sl.model.js_string(b.left.v)}, what’s left of your budget.", status: 400 }
+    }
+    let stamp: str = sl.time.iso_ms(now_ms)
+    let add_text: Option<str> = match add { .Some(a) => .Some(std.json.encode(a)), .None => .None }
+    let drop_text: Option<str> = match drop { .Some(d) => .Some(std.json.encode(d)), .None => .None }
+    let dev_id: Option<str> = match device { .Some(d) => .Some(d.token_id.clone()), .None => .None }
+    let dev_name: Option<str> = match device { .Some(d) => .Some(d.name.clone()), .None => .None }
+    let recorded = sql"INSERT INTO fantasy_moves (id, viewer_id, league_row_id, kind, \"add\", \"drop\", bid, status, reason, device_token_id, device_name, created_at, updated_at) VALUES (${req.move_id}, ${r.viewer_id}, ${r.id}, ${req.kind}, $add_text, $drop_text, $bid, 'sending', NULL, $dev_id, $dev_name, $stamp, $stamp) ON CONFLICT DO NOTHING RETURNING ${sql.frag(MOVE_COLUMNS)}".returning_all<FantasyMoveRow>() catch { e => fail mf_db(e) }
+    if recorded.len() == 0 {
+        // Recorded by a request alongside this one: that one sends it.
+        let other = sql"SELECT ${sql.frag(MOVE_COLUMNS)} FROM fantasy_moves WHERE id = ${req.move_id}".query_opt<FantasyMoveRow>() catch { e => fail mf_db(e) }
+        let .Some(o) = other else { fail MoveFail.User { message: "That move couldn’t be made.", status: 400 } }
+        if o.viewer_id != r.viewer_id { fail MoveFail.User { message: "That move couldn’t be made.", status: 400 } }
+        if o.league_row_id != r.id { fail MoveFail.User { message: OTHER_LEAGUE, status: 422 } }
+        return move_json(o, o.status, o.reason, o.updated_at)
+    }
+    let latest: Option<i64> = match league.status { .Some(s) => s.latest_scoring_period, .None => Option.None }
+    let body = sl.fantasy.move_body(sl.fantasy.MoveInput {
+        kind: req.kind.clone(), team_id: team_id.to_f64(), member_id: slsources.braced_swid(session.swid),
+        scoring_period: (league.scoring_period_id ?? latest ?? 1).to_f64(),
+        add: match add { .Some(a) => .Some(a.espn_id.to_f64()), .None => .None },
+        drop: match drop { .Some(d) => .Some(d.espn_id.to_f64()), .None => .None },
+        bid: match bid { .Some(x) => .Some(x.to_f64()), .None => .None },
+    })
+    let reply = slsources.post_move(session, r.sport_of(), r.season, r.league_id, std.json.encode(body))
+    let status: Option<f64> = match reply.status { .Some(s) => .Some(s.to_f64()), .None => .None }
+    let text: str = match reply.body { .Some(b) => b.json.clone(), .None => "null" }
+    let outcome = sl.fantasy.read_move_reply(req.kind, status, text) catch { _ => sl.fantasy.MoveOutcome { status: "unknown", reason: .None } }
+    let updated: str = sl.time.iso_ms(now_ms)
+    sql"UPDATE fantasy_moves SET status = ${outcome.status}, reason = ${outcome.reason}, updated_at = $updated WHERE id = ${req.move_id}".exec() catch { e => fail mf_db(e) }
+    if outcome.status == "unknown" || (status ?? 0.0) >= 500.0 {
+        report_error("espn", "ESPN move ${match reply.status { .Some(s) => "$s", .None => "no answer" }}", [("viewerId", std.json.encode(r.viewer_id)), ("step", std.json.encode("roster-move"))], now_ms)
+    }
+    move_json(recorded[0], outcome.status, outcome.reason, updated)
+}
+
+/// A rostered player's name as the league has them (`#id` when it doesn't).
+priv fn roster_name(league: sl.fantasy.WireLeague, id: i64) -> str {
+    for t in league.teams ?? [] {
+        let entries: Vec<sl.fantasy.WireEntry> = match t.roster { .Some(r) => r.entries.clone(), .None => [] }
+        for e in entries {
+            let p: Option<sl.fantasy.WirePlayer> = match e.player_pool_entry { .Some(pe) => pe.player.clone(), .None => Option.None }
+            let own: Option<i64> = match p { .Some(x) => x.id, .None => Option.None }
+            let pid: Option<i64> = match own { .Some(x) => .Some(x), .None => e.player_id }
+            if pid == .Some(id) { return match p { .Some(x) => x.full_name.clone() ?? "#$id", .None => "#$id" } }
+        }
+    }
+    "#$id"
+}

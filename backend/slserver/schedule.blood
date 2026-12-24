@@ -1,0 +1,256 @@
+/// The once-a-minute schedule sync (run by the Scheduler): upsert each
+/// League's Games for a Sports Day and wake a LiveGame for every Game that
+/// is live, about to start, or finished untracked. College Leagues store
+/// only what someone opted into. A port of `src/lib/live/schedule.ts`.
+namespace slserver
+
+/// Leagues with a Source wired up, in `ACTIVE_LEAGUES` order.
+pub fn active_leagues() -> Vec<sl.model.League> { [.Mlb, .Nba, .Nfl, .Cfb, .Cbb, .Nhl] }
+
+/// The Game a LiveGame tracks: Sportsline ids, and each Team as the
+/// schedule named it (`TrackRequest`).
+@derive(Eq, Show, std.Json)
+pub struct TrackedTeam {
+    pub id: str,
+    pub abbreviation: str,
+    @std.Json(rename: "logoUrl") pub logo_url: Option<str>,
+    pub name: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TrackRequest {
+    @std.Json(rename: "gameId") pub game_id: str,
+    pub league: sl.model.League,
+    @std.Json(rename: "sourceGameId") pub source_game_id: str,
+    @std.Json(rename: "sportsDay") pub sports_day: str,
+    @std.Json(rename: "awayTeam") pub away_team: TrackedTeam,
+    @std.Json(rename: "homeTeam") pub home_team: TrackedTeam,
+}
+
+/// Should a LiveGame be polling this Game right now?
+pub fn needs_tracking(status: sl.model.GameStatus, starts_at: str, stored: Option<str>, now_ms: i64) -> bool {
+    match status {
+        .Live => true,
+        .Delayed => true,
+        .Final => stored != .Some("final"),
+        .Postponed => stored != .Some("postponed"),
+        .Scheduled => match sl.time.parse_opt(starts_at) {
+            .Some(ms) => (ms - now_ms) <= sl.live.WARMUP_MINUTES * 60_000,
+            .None => false,
+        },
+    }
+}
+
+pub const BACKFILL_SPACING_MS: i64 = 3_000
+
+@derive(sql.Row)
+priv struct StoredGameRow {
+    id: str,
+    status: str,
+    starts_at: str,
+    away_rank: Option<i64>,
+    home_rank: Option<i64>,
+    away_conference: Option<str>,
+    home_conference: Option<str>,
+}
+
+@derive(sql.Row)
+priv struct LogoRow { id: str, logo_url: Option<str> }
+
+@derive(sql.Row)
+priv struct OneText { v: str }
+
+priv fn chunks(ids: Vec<str>, size: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let i: u64 = 0
+    while i < ids.len() { out.push(ids.slice(i, std.num.min(i + size, ids.len()))); i += size }
+    out
+}
+
+/// Which of a college League's Games to keep: a followed team's, or one
+/// already stored for the day. `None` with neither: nothing to ask for.
+pub fn college_keep(league: sl.model.League, source: str, sports_day: str) -> Option<(Vec<str>, Vec<str>)> needs { sql.Db } fails { sql.Error } {
+    let code: str = league.code()
+    let followed = sql"SELECT DISTINCT s.source_id AS v FROM follows f INNER JOIN teams t ON t.id = f.target INNER JOIN source_ids s ON s.internal_id = t.id AND s.entity = 'team' AND s.source = $source WHERE f.kind = 'team' AND t.league = $code".query_as<OneText>()?
+    let stored = sql"SELECT s.source_id AS v FROM games g INNER JOIN source_ids s ON s.internal_id = g.id AND s.entity = 'game' AND s.source = $source WHERE g.league = $code AND g.sports_day = $sports_day".query_as<OneText>()?
+    if followed.len() == 0 && stored.len() == 0 { return .None }
+    let teams: Vec<str> = []
+    for r in followed { teams.push(r.v.clone()) }
+    let games: Vec<str> = []
+    for r in stored { games.push(r.v.clone()) }
+    .Some((teams, games))
+}
+
+/// Which of these Games someone opted into: an open Prediction's Leg, or a
+/// Follow on either team.
+pub fn opted_in_games(scheduled: Vec<(str, str, str)>) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<str> = []
+    let ids: Vec<str> = []
+    for (id, _, _) in scheduled { ids.push(id.clone()) }
+    for part in chunks(ids, 90) {
+        let rows = sql"SELECT DISTINCT l.game_id AS v FROM prediction_legs l INNER JOIN predictions p ON p.id = l.prediction_id WHERE l.game_id IN ${sql.list(part)} AND p.status = 'open' AND l.game_id IS NOT NULL".query_as<OneText>()?
+        for r in rows { if !out.contains(r.v) { out.push(r.v.clone()) } }
+    }
+    let team_ids: Vec<str> = []
+    for (_, a, h) in scheduled {
+        if !team_ids.contains(a) { team_ids.push(a.clone()) }
+        if !team_ids.contains(h) { team_ids.push(h.clone()) }
+    }
+    let followed: Vec<str> = []
+    for part in chunks(team_ids, 90) {
+        let rows = sql"SELECT DISTINCT target AS v FROM follows WHERE kind = 'team' AND target IN ${sql.list(part)}".query_as<OneText>()?
+        for r in rows { followed.push(r.v.clone()) }
+    }
+    for (id, a, h) in scheduled {
+        if (followed.contains(a) || followed.contains(h)) && !out.contains(id) { out.push(id.clone()) }
+    }
+    out
+}
+
+/// One Sports Day's schedules for every League, each League on its own: a
+/// failure is reported and the others still sync.
+pub fn sync_day(sports_day: str, now_ms: i64) needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } {
+    for league in active_leagues() {
+        sync_league(league, sports_day, now_ms, .None, false) catch {
+            SyncError { message } => report_error("schedule", message, [("sportsDay", std.json.encode(sports_day))], now_ms),
+        }
+    }
+}
+
+@derive(Eq, Show)
+pub struct SyncError { pub message: str }
+
+priv fn status_code(s: sl.model.GameStatus) -> str {
+    match s { .Scheduled => "scheduled", .Live => "live", .Delayed => "delayed", .Final => "final", .Postponed => "postponed" }
+}
+
+priv fn nn_i64(x: Option<sl.model.Nullable<i64>>) -> Option<i64> { match x { .Some(n) => n.value, .None => .None } }
+priv fn nn_str(x: Option<sl.model.Nullable<str>>) -> Option<str> { match x { .Some(n) => n.value.clone(), .None => .None } }
+
+/// What a narrowed sync stores: these Source Games, or the Game between two
+/// Kalshi teams (either way round).
+@derive(Eq, Show)
+pub enum Keep {
+    Ids { ids: Vec<str> },
+    Teams { home_key: str, away_key: str },
+}
+
+/// One League's schedule for one Sports Day. `keep` narrows what's stored;
+/// `opt_in` counts what's kept as opted into.
+pub fn sync_league(league: sl.model.League, sports_day: str, now_ms: i64, keep: Option<Keep>, opt_in: bool) needs { Objects, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } fails { SyncError } {
+    let source: str = slsources.source_name(league)
+    // `keep ?? collegeKeep(...)`: (followed team ids, stored game ids).
+    let college: Option<(Vec<str>, Vec<str>)> = if keep is .None && league.is_college() {
+        let k = college_keep(league, source, sports_day) catch { e => fail SyncError { message: "D1: ${std.text.show(e)}" } }
+        if k is .None { return }
+        k
+    } else { .None }
+    let all = slsources.schedule(league, sports_day) catch { e => fail SyncError { message: e.message.clone() } }
+    let scheduled: Vec<sl.model.ScheduledGame> = []
+    for g in all {
+        if g.sports_day != sports_day { continue }
+        let kept: bool = match keep {
+            .Some(Keep.Ids { ids }) => ids.contains(g.source_game_id),
+            .Some(Keep.Teams { home_key, away_key }) =>
+                (sl.kalshi.team_matches(home_key, g.home.name) && sl.kalshi.team_matches(away_key, g.away.name))
+                || (sl.kalshi.team_matches(home_key, g.away.name) && sl.kalshi.team_matches(away_key, g.home.name)),
+            .None => match college {
+                .Some((teams, games)) => games.contains(g.source_game_id) || teams.contains(g.away.source_id) || teams.contains(g.home.source_id),
+                .None => true,
+            },
+        }
+        if kept { scheduled.push(g.clone()) }
+    }
+    if scheduled.len() == 0 { return }
+    sync_scheduled(league, source, scheduled, now_ms, opt_in) catch { e => fail SyncError { message: "D1: ${std.text.show(e)}" } }
+}
+
+priv fn sync_scheduled(league: sl.model.League, source: str, scheduled: Vec<sl.model.ScheduledGame>, now_ms: i64, opt_in: bool) needs { Objects, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let team_refs: Vec<IdRef> = []
+    for g in scheduled { team_refs.push(IdRef.of_team(g.away)); team_refs.push(IdRef.of_team(g.home)) }
+    let team_ids = resolve("team", source, league, team_refs)?
+    let game_refs: Vec<IdRef> = []
+    for g in scheduled { game_refs.push(IdRef.of_ref(g.source_game_id, g.source_game_id)) }
+    let game_ids = resolve("game", source, league, game_refs)?
+    let ids: Vec<str> = []
+    for g in scheduled { ids.push(game_ids.lookup(g.source_game_id) ?? "") }
+    let stored: Map<str, StoredGameRow> = Map.new()
+    for part in chunks(ids, 90) {
+        for r in sql"SELECT id, status, starts_at, away_rank, home_rank, away_conference, home_conference FROM games WHERE id IN ${sql.list(part)}".query_as<StoredGameRow>()? {
+            stored.insert(r.id.clone(), r.clone())
+        }
+    }
+    let tids: Vec<str> = []
+    for g in scheduled {
+        for s in [g.away.source_id.clone(), g.home.source_id.clone()] {
+            let t: str = team_ids.lookup(s) ?? ""
+            if !tids.contains(t) { tids.push(t) }
+        }
+    }
+    let logos: Map<str, Option<str>> = Map.new()
+    for part in chunks(tids, 90) {
+        for r in sql"SELECT id, logo_url FROM teams WHERE id IN ${sql.list(part)}".query_as<LogoRow>()? { logos.insert(r.id.clone(), r.logo_url.clone()) }
+    }
+    let now_iso: str = sl.time.iso_ms(now_ms)
+    let code: str = league.code()
+    sql.tx_write { tx =>
+        for g in scheduled {
+            let id: str = game_ids.lookup(g.source_game_id) ?? ""
+            let starts: str = sl.time.canonical_start(g.starts_at)
+            let status: str = status_code(g.status)
+            let away_id: str = team_ids.lookup(g.away.source_id) ?? ""
+            let home_id: str = team_ids.lookup(g.home.source_id) ?? ""
+            let ar: Option<i64> = nn_i64(g.away.rank)
+            let hr: Option<i64> = nn_i64(g.home.rank)
+            let ac: Option<str> = nn_str(g.away.conference.clone())
+            let hc: Option<str> = nn_str(g.home.conference.clone())
+            match stored.lookup(id) {
+                .None => {
+                    let _ = tx.exec(sql"INSERT INTO games (id, league, sports_day, starts_at, status, away_team_id, home_team_id, away_score, home_score, away_rank, home_rank, away_conference, home_conference, updated_at) VALUES ($id, $code, ${g.sports_day}, $starts, $status, $away_id, $home_id, ${g.score.away}, ${g.score.home}, $ar, $hr, $ac, $hc, $now_iso) ON CONFLICT DO NOTHING")?
+                },
+                .Some(prior) => {
+                    if prior.status == "live" || prior.status == "delayed" || prior.status == "final" { continue }
+                    let changed: bool = starts != prior.starts_at || status != prior.status || ar != prior.away_rank || hr != prior.home_rank || ac != prior.away_conference || hc != prior.home_conference
+                    if !changed { continue }
+                    let _ = tx.exec(sql"UPDATE games SET starts_at = $starts, status = $status, away_rank = $ar, home_rank = $hr, away_conference = $ac, home_conference = $hc, updated_at = $now_iso WHERE id = $id AND status NOT IN ('live', 'delayed', 'final')")?
+                },
+            }
+        }
+        // Each Team's logo, kept current (only those that changed).
+        let seen_teams: Vec<str> = []
+        let latest: Map<str, sl.model.SourceTeam> = Map.new()
+        for g in scheduled {
+            for t in [g.away.clone(), g.home.clone()] {
+                if !latest.contains(t.source_id) { seen_teams.push(t.source_id.clone()) }
+                latest.insert(t.source_id.clone(), t.clone())
+            }
+        }
+        for s in seen_teams {
+            let .Some(t) = latest.lookup(s) else { continue }
+            let id: str = team_ids.lookup(s) ?? ""
+            let .Some(old) = logos.lookup(id) else { continue }
+            if old == t.logo_url { continue }
+            let _ = tx.exec(sql"INSERT INTO teams (id, league, name, abbreviation, logo_url) VALUES ($id, $code, ${t.name}, ${t.abbreviation}, ${t.logo_url}) ON CONFLICT (id) DO UPDATE SET logo_url = excluded.logo_url WHERE teams.logo_url IS NOT excluded.logo_url")?
+        }
+    }?
+    // A college Game is tracked only when someone opted into it.
+    let opted: Option<Vec<str>> = if !league.is_college() { .None } else if opt_in { .Some(ids.clone()) } else {
+        let triples: Vec<(str, str, str)> = []
+        for g in scheduled { triples.push((game_ids.lookup(g.source_game_id) ?? "", team_ids.lookup(g.away.source_id) ?? "", team_ids.lookup(g.home.source_id) ?? "")) }
+        .Some(opted_in_games(triples) catch { e => { std.sys.Stdio.eprintln("opted: ${std.text.show(e)}"); fail e } })
+    }
+    let backfills: i64 = 0
+    for g in scheduled {
+        let game_id: str = game_ids.lookup(g.source_game_id) ?? ""
+        if opted is .Some(o) && !o.contains(game_id) { continue }
+        let prior_status: Option<str> = match stored.lookup(game_id) { .Some(p) => .Some(p.status.clone()), .None => .None }
+        if !needs_tracking(g.status, g.starts_at, prior_status, now_ms) { continue }
+        let delay: i64 = if g.status is .Final { let d: i64 = backfills * BACKFILL_SPACING_MS; backfills += 1; d } else { 0 }
+        let req = TrackRequest {
+            game_id: game_id.clone(), league, source_game_id: g.source_game_id.clone(), sports_day: g.sports_day.clone(),
+            away_team: TrackedTeam { id: team_ids.lookup(g.away.source_id) ?? "", abbreviation: g.away.abbreviation.clone(), logo_url: g.away.logo_url.clone(), name: g.away.name.clone() },
+            home_team: TrackedTeam { id: team_ids.lookup(g.home.source_id) ?? "", abbreviation: g.home.abbreviation.clone(), logo_url: g.home.logo_url.clone(), name: g.home.name.clone() },
+        }
+        Objects.track_game(req, delay, now_ms) catch { e => { std.sys.Stdio.eprintln("track: ${std.text.show(e)}"); fail e } }
+    }
+}

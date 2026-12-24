@@ -1,0 +1,72 @@
+/// The Viewer's own changes (`viewer/actions.ts`, `reactions/actions.ts`):
+/// Follows, the Read Marker, the League row, price display and Reactions.
+namespace slserver
+
+@derive(Eq, Show)
+pub struct FollowRefused { pub message: str }
+
+/// Follow or unfollow; gives back every Follow.
+pub fn set_follow(ctx: Ctx, kind: str, target: str, following: bool) -> Vec<FollowEntry> needs { sql.Db } fails { sql.Error, FollowRefused } {
+    let league: Option<sl.model.League> = sl.model.League.parse(target)
+    if kind == "league" && league is .None { fail FollowRefused { message: "Unknown League" } }
+    if following && kind == "league" && (match league { .Some(l) => l.is_college(), .None => false }) {
+        fail FollowRefused { message: "College is followed by Team, or by a Prediction on a Game." }
+    }
+    let now: str = sl.time.iso_ms(ctx.now_ms)
+    if following {
+        let _ = sql"INSERT INTO follows (viewer_id, kind, target, created_at) VALUES (${ctx.viewer.id}, $kind, $target, $now) ON CONFLICT DO NOTHING".exec()?
+        mark_first_run_done(ctx.viewer.id, now)?
+    } else {
+        let _ = sql"DELETE FROM follows WHERE viewer_id = ${ctx.viewer.id} AND kind = $kind AND target = $target".exec()?
+    }
+    follow_entries(ctx.viewer.id)?
+}
+
+/// The first-run Follow picker, behind the Viewer for good.
+pub fn mark_first_run_done(viewer_id: str, now: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO viewer_settings (viewer_id, first_run_done_at) VALUES ($viewer_id, $now) ON CONFLICT (viewer_id) DO UPDATE SET first_run_done_at = coalesce(viewer_settings.first_run_done_at, $now)".exec()?
+}
+
+/// Moves the Read Marker forward (never past now, never back).
+pub fn mark_read(ctx: Ctx, read_at: str) needs { sql.Db } fails { sql.Error } {
+    let now: str = sl.time.iso_ms(ctx.now_ms)
+    let sent: i64 = sl.time.parse_opt(read_at) ?? ctx.now_ms
+    let at: i64 = std.num.min(sent, ctx.now_ms)
+    let utc: str = sl.time.iso_ms(at)
+    // Whole seconds stay whole, as a Source's "…:05Z" occurredAt is.
+    let stored: str = if at == sent && !sl.re.matches(read_at, "\\.\\d") { utc.replace(".000Z", "Z") } else { utc }
+    let _ = sql"INSERT INTO read_markers (viewer_id, read_at, updated_at) VALUES (${ctx.viewer.id}, $stored, $now) ON CONFLICT (viewer_id) DO UPDATE SET read_at = max(CASE WHEN read_markers.read_at LIKE '%Z' AND read_markers.read_at <= $now THEN read_markers.read_at ELSE '' END, excluded.read_at), updated_at = $now".exec()?
+}
+
+/// The League row, made whole, kept.
+pub fn set_league_settings(ctx: Ctx, body: str) -> sl.model.LeagueSettings needs { sql.Db } fails { sql.Error } {
+    let input: sl.model.StoredLeagueSettings = std.json.decode<sl.model.StoredLeagueSettings>(body) ?? sl.model.StoredLeagueSettings { order: .None, hidden: .None }
+    let settings = sl.model.normalize_league_settings(.Some(input))
+    let now: str = sl.time.iso_ms(ctx.now_ms)
+    let order: str = std.json.encode(settings.order)
+    let hidden: str = std.json.encode(settings.hidden)
+    let _ = sql"INSERT INTO league_settings (viewer_id, league_order, hidden_leagues, updated_at) VALUES (${ctx.viewer.id}, $order, $hidden, $now) ON CONFLICT (viewer_id) DO UPDATE SET league_order = excluded.league_order, hidden_leagues = excluded.hidden_leagues, updated_at = excluded.updated_at".exec()?
+    settings
+}
+
+@derive(sql.Row)
+priv struct IdRow { id: str }
+
+/// Sets or clears a Reaction; false when the item isn't on the Timeline.
+pub fn set_reaction(ctx: Ctx, item_id: str, emoji: Option<str>) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(e) = emoji else {
+        let _ = sql"DELETE FROM reactions WHERE item_id = $item_id AND viewer_id = ${ctx.viewer.id}".exec()?
+        return true
+    }
+    if sql"SELECT id FROM timeline_items WHERE id = $item_id".query_opt<IdRow>()? is .None { return false }
+    let now: str = sl.time.iso_ms(ctx.now_ms)
+    let _ = sql"INSERT INTO reactions (item_id, viewer_id, emoji, created_at) VALUES ($item_id, ${ctx.viewer.id}, $e, $now) ON CONFLICT (item_id, viewer_id) DO UPDATE SET emoji = excluded.emoji".exec()?
+    true
+}
+
+/// One item's tally for this Viewer.
+pub fn read_item_reactions(viewer_id: str, item_id: str) -> sl.timeline.ItemReactions needs { sql.Db } fails { sql.Error } {
+    let items: Vec<sl.timeline.TimelineItem> = []
+    let t = tallies_for_item(viewer_id, item_id)?
+    t
+}

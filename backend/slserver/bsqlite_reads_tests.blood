@@ -1,0 +1,112 @@
+namespace slserver
+
+priv fn base2() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE t (a TEXT PRIMARY KEY, b INTEGER, c TEXT); CREATE TABLE m (id TEXT PRIMARY KEY); INSERT INTO m (id) VALUES ('x'); INSERT INTO t (a, b, c) VALUES ('2', 1, 'q')")?
+}
+
+// Pinned refusal (C-BSQLITE-JSON-EACH): bsqlite 0.0.19 has no json_each; the code spells the list
+// out as `IN (?, …)` instead. If this starts passing as "ok", the workaround can go.
+test "bsqlite refuses: json_each" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t WHERE a IN (SELECT value FROM json_each('[\"1\",\"2\"]'))")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "Error.Usage"
+    }
+}
+
+test "bsqlite read: in subquery" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t WHERE a IN (SELECT id FROM m WHERE id = 'x')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: nested in subquery" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t WHERE a IN (SELECT id FROM m WHERE id IN (SELECT c FROM t WHERE b = 1))")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: aliased self join" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT x.a, y.a FROM t x INNER JOIN t y ON y.a = x.a ORDER BY x.b DESC, x.a DESC LIMIT 101")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: max aggregate" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT max(b) AS m FROM t")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: correlated scalar subquery in select" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a, (SELECT id FROM m WHERE m.id = t.c) AS mc FROM t")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: left join and" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT t.a FROM t LEFT JOIN m ON t.b = 1 AND m.id = t.c WHERE t.a = '2' ORDER BY t.a")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: or and ne" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t WHERE (b <> 1 OR c <> 'q') AND a IN ('1','2')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: group by count" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT c, count(*) AS n FROM t GROUP BY c")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: lower in" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t WHERE lower(c) IN ('q')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: coalesce" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT coalesce(b, 0) AS b FROM t")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: exists correlated" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM m WHERE m.id = t.c)")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: union all" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t UNION ALL SELECT id FROM m")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: like lower" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT a FROM t WHERE lower(c) LIKE '%q%'")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite read: json_extract" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base2()?; sql.exec_script("SELECT json_extract('{\"a\":1}', '$.a') AS v")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}

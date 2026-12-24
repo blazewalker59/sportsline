@@ -1,0 +1,109 @@
+namespace slserver
+
+priv fn base() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE t (a TEXT PRIMARY KEY, b INTEGER, c TEXT); CREATE TABLE m (id TEXT PRIMARY KEY); INSERT INTO m (id) VALUES ('x'); INSERT INTO t (a, b, c) VALUES ('2', 1, 'q')")?
+}
+
+// Pinned refusal (C-BSQLITE-SQL): bsqlite 0.0.19 refuses a scalar subquery inside VALUES; the code
+// reads then writes instead. If this starts passing as "ok", the workaround can go.
+test "bsqlite refuses: scalar subquery in values" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("INSERT INTO t (a, b, c) VALUES ('1', (SELECT coalesce(max(b), 0) + 1 FROM t), 'z')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "Error.Usage"
+    }
+}
+
+test "bsqlite: insert select where exists" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("INSERT INTO t (a, b, c) SELECT '5', 2, 'y' WHERE EXISTS (SELECT 1 FROM m WHERE id = 'x')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: upsert excluded" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("INSERT INTO t (a, b, c) VALUES ('2', 3, 'q') ON CONFLICT (a) DO UPDATE SET b = excluded.b")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: upsert where is not" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("INSERT INTO t (a, b, c) VALUES ('2', 4, 'q') ON CONFLICT (a) DO UPDATE SET c = excluded.c WHERE t.c IS NOT excluded.c")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: do nothing" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("INSERT INTO t (a, b, c) VALUES ('3', 4, 'q') ON CONFLICT DO NOTHING")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: update not in" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("UPDATE t SET b = 5 WHERE a = '3' AND c NOT IN ('live', 'final')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: distinct join" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("SELECT DISTINCT t.a FROM t INNER JOIN m ON m.id = t.c AND t.b = 1 WHERE t.a IN ('1','2')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: like escape" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("SELECT a FROM t WHERE c LIKE 'q%' ESCAPE '\\' ORDER BY a")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: returning" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("INSERT INTO t (a, b, c) VALUES ('9', 1, 'r') RETURNING a, b")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+test "bsqlite: count update" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("UPDATE t SET b = b + 1 WHERE a = '9'")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+    }
+}
+
+// Production's single statements at the D1 batch sites that check, then claim (H-D1-TX): an
+// atomic batch can't hold a read whose answer decides the next write, so these must be one statement.
+test "bsqlite: update where correlated exists returning (trading.ts)" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; sql.exec_script("INSERT INTO m (id) VALUES ('q')")?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+        let rows = sql"UPDATE t SET b = 8 WHERE a = '2' AND EXISTS (SELECT 1 FROM m WHERE m.id = t.c) RETURNING a".query_as<ShapeRow>() ?? []
+        assert rows.len() == 1
+        let none = sql"UPDATE t SET b = 9 WHERE a = '2' AND EXISTS (SELECT 1 FROM m WHERE m.id = t.a) RETURNING a".query_as<ShapeRow>() ?? []
+        assert none.len() == 0
+    }
+}
+
+test "bsqlite: insert select where exists, bound, one row a statement (identity on both)" {
+    provide { sql.sqlite.Memory, ActorStore.Sql } {
+        let r: str = try { base()?; "ok" } catch { e => std.text.show(e) }
+        assert r == "ok"
+        let won: str = "x"
+        let lost: str = "nope"
+        let a = try sql"INSERT INTO t (a, b, c) SELECT $won, 7, ${"n1"} WHERE EXISTS (SELECT 1 FROM m WHERE id = $won)".exec()
+        let b = try sql"INSERT INTO t (a, b, c) SELECT $lost, 7, ${"n2"} WHERE EXISTS (SELECT 1 FROM m WHERE id = $lost)".exec()
+        assert a is .Ok(_)
+        assert b is .Ok(_)
+        let n = sql"SELECT a FROM t WHERE b = 7".query_as<ShapeRow>() ?? []
+        assert n.len() == 1
+        assert n[0].a == "x"
+    }
+}
+
+@derive(sql.Row)
+priv struct ShapeRow { a: str }

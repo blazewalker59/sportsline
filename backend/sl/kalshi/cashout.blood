@@ -1,0 +1,121 @@
+/// Cashing out a Prediction (CONTEXT.md, "Cash out"; docs/adr/0012): what it
+/// would bring, and the shapes of the two ways Kalshi takes it back. A port
+/// of `src/lib/kalshi/cashOut.ts`. Pure (placing the order is refused here).
+namespace sl.kalshi
+
+pub const ALLOWANCE_CENTS: f64 = 2.0
+pub const MAX_ALLOWANCE_CENTS: f64 = 5.0
+
+@derive(Eq, Show, std.Json)
+pub struct SideBids {
+    @std.Json(rename: "yesBid") pub yes_bid: Option<f64>,
+    @std.Json(rename: "noBid") pub no_bid: Option<f64>,
+}
+
+/// What one contract of the side held sells for now, in whole cents.
+pub fn sell_cents(side: str, book: SideBids) -> Option<f64> {
+    let .Some(bid) = (if side == "yes" { book.yes_bid } else { book.no_bid }) else { return .None }
+    if !bid.is_finite() || bid <= 0.0 { return .None }
+    .Some(sl.model.js_round(bid * 100.0))
+}
+
+/// The order's worst price: the price shown, less the allowance (≥ 1¢).
+pub fn limit_for(cents: f64, allowance: Option<f64>) -> f64 {
+    std.num.max(1.0, cents - (allowance ?? ALLOWANCE_CENTS))
+}
+
+priv fn round2(n: f64) -> f64 { sl.model.js_round(n * 100.0) / 100.0 }
+
+@derive(Eq, Show, std.Json)
+pub struct Proceeds {
+    pub gross: sl.model.Num,
+    pub fees: sl.model.Num,
+    pub net: sl.model.Num,
+}
+
+/// Fees and what's left, for `count` contracts sold at `price` (dollars):
+/// Kalshi's taker fee, 7% of count × price × (1 − price), rounded up once.
+pub fn proceeds(count: f64, price: f64) -> Proceeds {
+    let gross: f64 = round2(count * price)
+    let fees: f64 = (0.07 * count * price * (1.0 - price) * 100.0 - 1e-9).ceil() / 100.0
+    Proceeds { gross: sl.model.Num { v: gross }, fees: sl.model.Num { v: fees }, net: sl.model.Num { v: round2(gross - fees) } }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiQuote {
+    pub id: str,
+    @std.Json(omit_empty: true) pub rfq_id: Option<str>,
+    @std.Json(omit_empty: true) pub market_ticker: Option<str>,
+    @std.Json(omit_empty: true) pub contracts_fp: Option<str>,
+    @std.Json(omit_empty: true) pub yes_bid_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub no_bid_dollars: Option<str>,
+    @std.Json(omit_empty: true) pub status: Option<str>,
+    @std.Json(omit_empty: true) pub executed_ts: Option<str>,
+    @std.Json(omit_empty: true) pub cancelled_ts: Option<str>,
+    @std.Json(omit_empty: true) pub cancellation_reason: Option<str>,
+    @std.Json(omit_empty: true) pub rfq_creator_order_id: Option<str>,
+}
+
+/// A quote's price for selling the side held (`Number(undefined)` is NaN).
+pub fn quote_price(side: str, yes_bid_dollars: Option<str>, no_bid_dollars: Option<str>) -> Option<f64> {
+    let .Some(text) = (if side == "yes" { yes_bid_dollars } else { no_bid_dollars }) else { return .None }
+    let v: f64 = sl.model.js_to_number(text)
+    if v.is_finite() && v > 0.0 { .Some(v) } else { .None }
+}
+
+/// The side to accept to sell what's held.
+pub fn accept_side(held: str) -> str { if held == "yes" { "no" } else { "yes" } }
+
+/// The best open quote for selling the side held: its index and price.
+pub fn best_quote(side: str, quotes: Vec<KalshiQuote>) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for i in 0..quotes.len() {
+        let q = quotes[i]
+        if q.status is .Some(s) && s != "" && s != "open" { continue }
+        let .Some(p) = quote_price(side, q.yes_bid_dollars.clone(), q.no_bid_dollars.clone()) else { continue }
+        let better: bool = match best { .Some((_, bp)) => p > bp, .None => true }
+        if better { best = .Some((i, p)) }
+    }
+    best
+}
+
+/// Contracts held on the side, from Kalshi's signed position.
+pub fn held_on(side: str, position: f64) -> f64 {
+    let held: f64 = if side == "yes" { position } else { 0.0 - position }
+    if held > 0.0 { held } else { 0.0 }
+}
+
+/// A count Kalshi takes: positive, in hundredths, no more than held.
+pub fn valid_count(count: f64, held: f64) -> bool {
+    count.is_finite() && count > 0.0 && (count * 100.0 - sl.model.js_round(count * 100.0)).abs() < 1e-6 && count <= held + 1e-9
+}
+
+/// An event's page on Kalshi.
+pub fn event_url(series_ticker: str, event_ticker: str) -> str {
+    "https://kalshi.com/markets/${slsafe(std.text.lower(series_ticker))}/${slsafe(std.text.lower(event_ticker))}"
+}
+
+/// `encodeURIComponent`, for page paths.
+pub fn slsafe(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex: str = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let keep: bool = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '!' || b == '~' || b == '*' || b == '\'' || b == '(' || b == ')'
+        if keep { out.push_byte(b) } else { out.push_byte('%'); out.push_byte(hex.byte((b >> 4).to_u64())); out.push_byte(hex.byte((b & 15).to_u64())) }
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub const PORTFOLIO_URL: str = "https://kalshi.com/portfolio"
+
+/// `Number(v ?? 0) || 0`: a dollar string as a number.
+pub fn dollars(v: Option<str>) -> f64 {
+    let x: f64 = sl.model.js_to_number(v ?? "0")
+    if x != x || x == 0.0 { 0.0 } else { x }
+}
+
+/// A leg's readable title: a game winner reads as the team.
+pub fn leg_title(title: Option<str>, yes_sub_title: Option<str>, fallback: str) -> str {
+    match title { .Some(t) => t.clone(), .None => match yes_sub_title { .Some(y) => y.clone(), .None => fallback.clone() } }
+}

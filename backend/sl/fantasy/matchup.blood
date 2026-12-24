@@ -1,0 +1,820 @@
+/// The Viewer's Matchup in a Fantasy league, read from ESPN's league views:
+/// a port of `src/lib/fantasy/matchup.ts`. Points leagues score Starters'
+/// points (ESPN's live total once it has one); category leagues score the
+/// categories each side leads. Pure.
+namespace sl.fantasy
+
+// ---- ESPN's shapes (loose) ----
+
+@derive(Eq, Show, std.Json)
+pub struct WireStat {
+    @std.Json(rename: "scoringPeriodId", omit_empty: true) pub scoring_period_id: Option<i64>,
+    @std.Json(rename: "statSourceId", omit_empty: true) pub stat_source_id: Option<i64>,
+    @std.Json(rename: "statSplitTypeId", omit_empty: true) pub stat_split_type_id: Option<i64>,
+    @std.Json(rename: "appliedTotal", omit_empty: true) pub applied_total: Option<f64>,
+    @std.Json(rename: "appliedStats", omit_empty: true) pub applied_stats: Option<Stats>,
+    @std.Json(omit_empty: true) pub stats: Option<Map<str, sl.model.RawJson>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireOwnership {
+    @std.Json(rename: "percentOwned", omit_empty: true) pub percent_owned: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WirePlayer {
+    @std.Json(omit_empty: true) pub id: Option<i64>,
+    @std.Json(rename: "fullName", omit_empty: true) pub full_name: Option<str>,
+    @std.Json(rename: "proTeamId", omit_empty: true) pub pro_team_id: Option<i64>,
+    @std.Json(rename: "defaultPositionId", omit_empty: true) pub default_position_id: Option<i64>,
+    @std.Json(rename: "injuryStatus", omit_empty: true) pub injury_status: Option<str>,
+    @std.Json(omit_empty: true) pub stats: Option<Vec<WireStat>>,
+    @std.Json(omit_empty: true) pub ownership: Option<WireOwnership>,
+    @std.Json(rename: "eligibleSlots", omit_empty: true) pub eligible_slots: Option<Vec<i64>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WirePoolEntry {
+    @std.Json(rename: "appliedStatTotal", omit_empty: true) pub applied_stat_total: Option<f64>,
+    @std.Json(omit_empty: true) pub player: Option<WirePlayer>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireEntry {
+    @std.Json(rename: "lineupSlotId", omit_empty: true) pub lineup_slot_id: Option<i64>,
+    @std.Json(rename: "playerId", omit_empty: true) pub player_id: Option<i64>,
+    @std.Json(rename: "playerPoolEntry", omit_empty: true) pub player_pool_entry: Option<WirePoolEntry>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireEntries {
+    @std.Json(default: true) pub entries: Vec<WireEntry>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireCumulative {
+    @std.Json(omit_empty: true) pub wins: Option<i64>,
+    @std.Json(omit_empty: true) pub losses: Option<i64>,
+    @std.Json(omit_empty: true) pub ties: Option<i64>,
+    @std.Json(rename: "scoreByStat", omit_empty: true) pub score_by_stat: Option<Map<str, sl.model.RawJson>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireSide {
+    @std.Json(rename: "teamId", omit_empty: true) pub team_id: Option<i64>,
+    @std.Json(rename: "totalPoints", omit_empty: true) pub total_points: Option<f64>,
+    @std.Json(rename: "totalPointsLive", omit_empty: true) pub total_points_live: Option<f64>,
+    @std.Json(rename: "totalProjectedPointsLive", omit_empty: true) pub total_projected_points_live: Option<f64>,
+    @std.Json(rename: "cumulativeScore", omit_empty: true) pub cumulative_score: Option<WireCumulative>,
+    @std.Json(rename: "rosterForCurrentScoringPeriod", omit_empty: true) pub roster_current: Option<WireEntries>,
+    @std.Json(rename: "rosterForMatchupPeriod", omit_empty: true) pub roster_matchup: Option<WireEntries>,
+}
+
+pub fn WireSide.with_team(id: i64) -> WireSide {
+    WireSide { team_id: .Some(id), total_points: .None, total_points_live: .None, total_projected_points_live: .None, cumulative_score: .None, roster_current: .None, roster_matchup: .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireStatus {
+    @std.Json(rename: "currentMatchupPeriod", omit_empty: true) pub current_matchup_period: Option<i64>,
+    @std.Json(rename: "latestScoringPeriod", omit_empty: true) pub latest_scoring_period: Option<i64>,
+    @std.Json(rename: "finalScoringPeriod", omit_empty: true) pub final_scoring_period: Option<i64>,
+    @std.Json(rename: "previousSeasons", omit_empty: true) pub previous_seasons: Option<Vec<i64>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireMember {
+    pub id: str,
+    @std.Json(rename: "displayName", omit_empty: true) pub display_name: Option<str>,
+    @std.Json(rename: "firstName", omit_empty: true) pub first_name: Option<str>,
+    @std.Json(rename: "lastName", omit_empty: true) pub last_name: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireSchedule {
+    @std.Json(rename: "matchupPeriods", omit_empty: true) pub matchup_periods: Option<Map<str, Vec<i64>>>,
+    @std.Json(rename: "playoffTeamCount", omit_empty: true) pub playoff_team_count: Option<i64>,
+    @std.Json(rename: "matchupPeriodCount", omit_empty: true) pub matchup_period_count: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireRosterSettings {
+    @std.Json(rename: "lineupSlotCounts", omit_empty: true) pub lineup_slot_counts: Option<Map<str, i64>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireMinimum {
+    @std.Json(rename: "statId", omit_empty: true) pub stat_id: Option<i64>,
+    @std.Json(rename: "limitValue", omit_empty: true) pub limit_value: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireScoring {
+    @std.Json(rename: "scoringType", omit_empty: true) pub scoring_type: Option<str>,
+    @std.Json(rename: "scoringItems", omit_empty: true) pub scoring_items: Option<Vec<ScoringItem>>,
+    @std.Json(rename: "statQualificationMinimum", omit_empty: true) pub stat_qualification_minimum: Option<WireMinimum>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireAcquisition {
+    @std.Json(rename: "isUsingAcquisitionBudget", omit_empty: true) pub is_using_acquisition_budget: Option<bool>,
+    @std.Json(rename: "acquisitionBudget", omit_empty: true) pub acquisition_budget: Option<f64>,
+    @std.Json(rename: "minimumBid", omit_empty: true) pub minimum_bid: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireSettings {
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(rename: "scheduleSettings", omit_empty: true) pub schedule_settings: Option<WireSchedule>,
+    @std.Json(rename: "rosterSettings", omit_empty: true) pub roster_settings: Option<WireRosterSettings>,
+    @std.Json(rename: "scoringSettings", omit_empty: true) pub scoring_settings: Option<WireScoring>,
+    @std.Json(rename: "acquisitionSettings", omit_empty: true) pub acquisition_settings: Option<WireAcquisition>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireOverall {
+    @std.Json(omit_empty: true) pub wins: Option<i64>,
+    @std.Json(omit_empty: true) pub losses: Option<i64>,
+    @std.Json(omit_empty: true) pub ties: Option<i64>,
+    @std.Json(rename: "pointsFor", omit_empty: true) pub points_for: Option<f64>,
+    @std.Json(rename: "pointsAgainst", omit_empty: true) pub points_against: Option<f64>,
+    @std.Json(rename: "streakLength", omit_empty: true) pub streak_length: Option<i64>,
+    @std.Json(rename: "streakType", omit_empty: true) pub streak_type: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireRecord {
+    @std.Json(omit_empty: true) pub overall: Option<WireOverall>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireCounter {
+    @std.Json(rename: "acquisitionBudgetSpent", omit_empty: true) pub acquisition_budget_spent: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireTeam {
+    pub id: i64,
+    @std.Json(omit_empty: true) pub abbrev: Option<str>,
+    @std.Json(omit_empty: true) pub name: Option<str>,
+    @std.Json(omit_empty: true) pub location: Option<str>,
+    @std.Json(omit_empty: true) pub nickname: Option<str>,
+    @std.Json(omit_empty: true) pub owners: Option<Vec<str>>,
+    @std.Json(rename: "primaryOwner", omit_empty: true) pub primary_owner: Option<str>,
+    @std.Json(omit_empty: true) pub logo: Option<str>,
+    @std.Json(omit_empty: true) pub roster: Option<WireEntries>,
+    @std.Json(rename: "transactionCounter", omit_empty: true) pub transaction_counter: Option<WireCounter>,
+    @std.Json(omit_empty: true) pub record: Option<WireRecord>,
+    @std.Json(rename: "playoffSeed", omit_empty: true) pub playoff_seed: Option<i64>,
+    @std.Json(rename: "rankCalculatedFinal", omit_empty: true) pub rank_calculated_final: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireGame {
+    @std.Json(rename: "matchupPeriodId", omit_empty: true) pub matchup_period_id: Option<i64>,
+    @std.Json(omit_empty: true) pub home: Option<WireSide>,
+    @std.Json(omit_empty: true) pub away: Option<WireSide>,
+    @std.Json(omit_empty: true) pub winner: Option<str>,
+    @std.Json(rename: "playoffTierType", omit_empty: true) pub playoff_tier_type: Option<str>,
+}
+
+/// ESPN's league views (mTeam, mRoster, mMatchup, mMatchupScore, mSettings).
+@derive(Eq, Show, std.Json)
+pub struct WireLeague {
+    @std.Json(omit_empty: true) pub id: Option<i64>,
+    @std.Json(rename: "scoringPeriodId", omit_empty: true) pub scoring_period_id: Option<i64>,
+    @std.Json(rename: "seasonId", omit_empty: true) pub season_id: Option<i64>,
+    @std.Json(omit_empty: true) pub status: Option<WireStatus>,
+    @std.Json(omit_empty: true) pub members: Option<Vec<WireMember>>,
+    @std.Json(omit_empty: true) pub settings: Option<WireSettings>,
+    @std.Json(omit_empty: true) pub teams: Option<Vec<WireTeam>>,
+    @std.Json(omit_empty: true) pub schedule: Option<Vec<WireGame>>,
+}
+
+// ---- What Sportsline keeps ----
+
+@derive(Eq, Show, std.Json)
+pub struct Breakdown {
+    @std.Json(rename: "statId") pub stat_id: i64,
+    @std.Json(omit_empty: true) pub label: Option<str>,
+    pub value: sl.model.Num,
+    pub points: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LineupPlayer {
+    @std.Json(rename: "espnId") pub espn_id: i64,
+    @std.Json(rename: "sourcePlayerId", omit_empty: true) pub source_player_id: Option<str> = .None,
+    pub name: str,
+    pub slot: str,
+    @std.Json(rename: "slotId") pub slot_id: i64,
+    @std.Json(rename: "positionId") pub position_id: Option<i64>,
+    pub starter: bool,
+    pub points: Option<sl.model.Num>,
+    pub projected: Option<sl.model.Num>,
+    @std.Json(rename: "proTeamId") pub pro_team_id: Option<i64>,
+    pub injury: Option<str>,
+    @std.Json(omit_empty: true) pub owned: Option<sl.model.Num>,
+    pub breakdown: Vec<Breakdown>,
+    /// Tri-state (C-TRI): ESPN's lineups always write these (null in a
+    /// points league); Sleeper's leave them out.
+    @std.Json(rename: "dayLine", raw: true, omit_empty: true) pub day_line: str = "",
+    @std.Json(rename: "dayStats", raw: true, omit_empty: true) pub day_stats: str = "",
+    /// Set by the sync (`attachOurs`), so written after what the reader
+    /// built: our Player, a Sleeper player's headshot, the Team's id, logo
+    /// and abbreviation, in that order.
+    @std.Json(rename: "playerId", raw: true, omit_empty: true) pub player_id: str = "",
+    @std.Json(raw: true, omit_empty: true) pub headshot: str = "",
+    @std.Json(rename: "teamId", raw: true, omit_empty: true) pub team_id: str = "",
+    @std.Json(rename: "teamLogo", raw: true, omit_empty: true) pub team_logo: str = "",
+    @std.Json(rename: "teamAbbrev", raw: true, omit_empty: true) pub team_abbrev: str = "",
+}
+
+/// The day's stat line (`dayStats ?? {}`).
+pub fn LineupPlayer.day_stats_of(p: LineupPlayer) -> Stats { sl.model.tri_get<Stats>(p.day_stats) ?? Stats.empty() }
+
+@derive(Eq, Show, std.Json)
+pub struct MatchupSide {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+    pub logo: Option<str>,
+    pub record: Option<str>,
+    pub score: sl.model.Num,
+    pub projected: Option<sl.model.Num>,
+    pub lineup: Vec<LineupPlayer>,
+    @std.Json(omit_empty: true) pub summary: Option<Vec<LineupPlayer>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueMatchupSide {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+    pub logo: Option<str>,
+    pub record: Option<str>,
+    pub score: sl.model.Num,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueMatchup {
+    pub left: LeagueMatchupSide,
+    pub right: Option<LeagueMatchupSide>,
+    @std.Json(omit_empty: true) pub ties: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MatchupView {
+    pub sport: FantasySport,
+    @std.Json(rename: "leagueName") pub league_name: str,
+    @std.Json(rename: "scoringType") pub scoring_type: str,
+    @std.Json(rename: "matchupPeriod") pub matchup_period: i64,
+    @std.Json(rename: "scoringPeriod") pub scoring_period: i64,
+    pub mine: MatchupSide,
+    pub opponent: Option<MatchupSide>,
+    @std.Json(omit_empty: true) pub categories: Option<Vec<CategoryResult>>,
+    @std.Json(omit_empty: true) pub ties: Option<i64>,
+    @std.Json(omit_empty: true) pub today: Option<Vec<CategoryResult>>,
+    @std.Json(omit_empty: true) pub days: Option<Vec<i64>>,
+    @std.Json(omit_empty: true) pub others: Option<Vec<LeagueMatchup>> = .None,
+    @std.Json(rename: "asOf", omit_empty: true) pub as_of: Option<str> = .None,
+}
+
+priv fn side_of_view(s: MatchupSide) -> LeagueMatchupSide {
+    LeagueMatchupSide { team_id: s.team_id, name: s.name.clone(), abbrev: s.abbrev.clone(), logo: s.logo.clone(), record: s.record.clone(), score: s.score }
+}
+
+/// A Matchup read as if `left` were the Viewer's, down to its scores.
+pub fn as_league_matchup(view: MatchupView) -> LeagueMatchup {
+    LeagueMatchup {
+        left: side_of_view(view.mine),
+        right: match view.opponent { .Some(o) => .Some(side_of_view(o)), .None => .None },
+        ties: match view.ties { .Some(t) if t != 0 => .Some(t), _ => .None },
+    }
+}
+
+/// `Math.round(n * 100) / 100`.
+pub fn round2(n: f64) -> f64 { sl.model.js_round(n * 100.0) / 100.0 }
+
+pub fn js_slice16(s: str, n: u64) -> str {
+    let at: u64 = 0
+    let units: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        let w: u64 = if d.c >= 0x10000 { 2 } else { 1 }
+        if units + w > n { break }
+        units += w
+        at += d.len
+    }
+    s[0..at].clone()
+}
+
+pub fn team_name(t: WireTeam) -> str {
+    if t.name is .Some(n) { return n.clone() }
+    let parts: Vec<str> = []
+    if t.location is .Some(l) && l != "" { parts.push(l.clone()) }
+    if t.nickname is .Some(n) && n != "" { parts.push(n.clone()) }
+    let joined: str = std.text.join(parts, " ")
+    if joined == "" { "Team ${t.id}" } else { joined }
+}
+
+priv fn team_abbrev(t: WireTeam) -> str {
+    match t.abbrev { .Some(a) => a.clone(), .None => std.text.upper(js_slice16(team_name(t), 4)) }
+}
+
+/// This scoring period's stat lines (split 1 or 5; ESPN uses both).
+priv fn period_line(s: WireStat, scoring_period: i64, source: i64) -> bool {
+    s.scoring_period_id == .Some(scoring_period) && s.stat_source_id == .Some(source)
+        && (s.stat_split_type_id is .None || s.stat_split_type_id == .Some(1) || s.stat_split_type_id == .Some(5))
+}
+
+priv fn player_stats(e: WireEntry) -> Vec<WireStat> {
+    match e.player_pool_entry { .Some(pe) => match pe.player { .Some(p) => p.stats.clone() ?? [], .None => [] }, .None => [] }
+}
+
+/// A Player's raw stats in a scoring period, summed (a doubleheader has two lines).
+priv fn day_stats(e: WireEntry, scoring_period: i64) -> Stats {
+    let lines: Vec<Stats> = []
+    for s in player_stats(e) { if period_line(s, scoring_period, 0) { lines.push(to_stats(s.stats.clone())) } }
+    add_stats(lines)
+}
+
+priv fn lineup_of(sport: FantasySport, entries: Vec<WireEntry>, scoring_period: i64, categories: Option<Vec<LeagueCategory>>) -> Vec<LineupPlayer> {
+    let out: Vec<LineupPlayer> = []
+    for e in entries {
+        let p: Option<WirePlayer> = match e.player_pool_entry { .Some(pe) => pe.player.clone(), .None => .None }
+        let id_opt: Option<i64> = match p { .Some(x) if x.id is .Some(_) => x.id, _ => e.player_id }
+        let .Some(id) = id_opt else { continue }
+        let stats: Vec<WireStat> = player_stats(e)
+        let actual_line: Option<WireStat> = match (stats.find_index { s => period_line(s, scoring_period, 0) }) { .Some(i) => .Some(stats[i].clone()), .None => .None }
+        let proj_line: Option<WireStat> = match (stats.find_index { s => period_line(s, scoring_period, 1) }) { .Some(i) => .Some(stats[i].clone()), .None => .None }
+        let actual: Option<f64> = match actual_line { .Some(l) => l.applied_total, .None => .None }
+        let projected: Option<f64> = match proj_line { .Some(l) => l.applied_total, .None => .None }
+        let day = day_stats(e, scoring_period)
+        let slot_id: i64 = e.lineup_slot_id ?? 20
+        let breakdown: Vec<Breakdown> = []
+        if actual_line is .Some(al) && al.applied_stats is .Some(applied) {
+            let raw: Option<Map<str, sl.model.RawJson>> = al.stats.clone()
+            for i in 0..applied.keys.len() {
+                let pts: f64 = applied.vals[i]
+                if !(pts.abs() > 0.001) { continue }
+                let k: str = applied.keys[i].clone()
+                let value: f64 = match raw {
+                    .Some(m) => match m.lookup(k) {
+                        .Some(rj) => raw_number(rj),
+                        .None => 0.0,
+                    },
+                    .None => 0.0,
+                }
+                breakdown.push(Breakdown { stat_id: sl.model.js_to_number(k).to_i64(), label: .None, value: sl.model.Num { v: value }, points: sl.model.Num { v: round2(pts) } })
+            }
+            breakdown.sort_by { a, b =>
+                let d: f64 = b.points.v.abs() - a.points.v.abs()
+                if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+            }
+        }
+        let injury: Option<str> = match p { .Some(x) => match x.injury_status { .Some(s) if s != "" && s != "ACTIVE" => .Some(s.clone()), _ => .None }, .None => .None }
+        let owned: Option<sl.model.Num> = match p { .Some(x) => match x.ownership { .Some(o) => match o.percent_owned { .Some(v) => .Some(sl.model.Num { v: round2(v) }), .None => .None }, .None => .None }, .None => .None }
+        out.push(LineupPlayer {
+            espn_id: id,
+            name: match p { .Some(x) => x.full_name.clone() ?? "#$id", .None => "#$id" },
+            slot: slot_name(sport, slot_id),
+            slot_id,
+            position_id: match p { .Some(x) => x.default_position_id, .None => .None },
+            starter: !sport.not_starting(slot_id),
+            points: match actual { .Some(a) => .Some(sl.model.Num { v: round2(a) }), .None => .None },
+            projected: match projected { .Some(a) => .Some(sl.model.Num { v: round2(a) }), .None => .None },
+            pro_team_id: match p { .Some(x) => x.pro_team_id, .None => .None },
+            injury,
+            owned,
+            breakdown,
+            day_line: match categories { .Some(cs) => std.json.encode(player_day_line(sport, cs, day)), .None => "null" },
+            day_stats: match categories { .Some(_) => std.json.encode(day), .None => "null" },
+        })
+    }
+    out
+}
+
+/// `Number(x)` of a raw JSON stat value (`undefined` → 0 handled by the caller).
+priv fn raw_number(r: sl.model.RawJson) -> f64 {
+    let t: str = r.json.trim().clone()
+    if t.starts_with("\"") { return sl.model.js_to_number(std.json.decode<str>(t) ?? "x") }
+    if t == "null" || t == "false" { return 0.0 }
+    if t == "true" { return 1.0 }
+    sl.model.js_to_number(t)
+}
+
+/// Starters in the sport's slot order, then the bench, then injured reserve.
+priv fn sorted_lineup(sport: FantasySport, lineup: Vec<LineupPlayer>) -> Vec<LineupPlayer> {
+    let order: Vec<i64> = sport.slot_order()
+    let ranked: Vec<(i64, LineupPlayer)> = []
+    for p in lineup {
+        let r: i64 = if p.starter {
+            match (order.find_index { x => x == p.slot_id }) { .Some(i) => i.to_i64() + 1, .None => order.len().to_i64() + 1 }
+        } else { 100 + p.slot_id }
+        ranked.push((r, p.clone()))
+    }
+    ranked.sort_by { a, b => if a.0 < b.0 { std.Ordering.Less } else if a.0 > b.0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let out: Vec<LineupPlayer> = []
+    for (_, p) in ranked { out.push(p.clone()) }
+    out
+}
+
+priv fn current_entries(side: WireSide) -> Vec<WireEntry> {
+    match side.roster_current { .Some(r) => r.entries.clone(), .None => [] }
+}
+
+/// A side's Starters' stats in one scoring period, summed.
+priv fn starters_day(sport: FantasySport, side: WireSide, scoring_period: i64) -> Stats {
+    let lines: Vec<Stats> = []
+    for e in current_entries(side) {
+        if sport.not_starting(e.lineup_slot_id ?? -1) { continue }
+        lines.push(day_stats(e, scoring_period))
+    }
+    add_stats(lines)
+}
+
+priv fn given_of(side: WireSide) -> Stats {
+    to_stats(match side.cumulative_score { .Some(c) => c.score_by_stat.clone(), .None => .None })
+}
+
+/// A side's category totals: through yesterday from ESPN, plus today's Starters.
+priv fn category_totals(sport: FantasySport, side: WireSide, scoring_period: i64) -> SideTotals {
+    let given = given_of(side)
+    SideTotals { totals: add_stats([given.clone(), starters_day(sport, side, scoring_period)]), given }
+}
+
+/// Each category from one day's Starters alone (no innings minimum).
+priv fn day_categories(sport: FantasySport, categories: Vec<LeagueCategory>, mine: WireSide, theirs: Option<WireSide>, scoring_period: i64) -> Vec<CategoryResult> {
+    let m = SideTotals { totals: starters_day(sport, mine, scoring_period), given: Stats.empty() }
+    let t: Option<SideTotals> = match theirs { .Some(x) => .Some(SideTotals { totals: starters_day(sport, x, scoring_period), given: Stats.empty() }), .None => .None }
+    score_categories(sport, categories, m, t, .None)
+}
+
+priv fn find_team(league: WireLeague, id: Option<i64>) -> Option<WireTeam> {
+    let .Some(tid) = id else { return .None }
+    let teams: Vec<WireTeam> = league.teams.clone() ?? []
+    match (teams.find_index { t => t.id == tid }) { .Some(i) => .Some(teams[i].clone()), .None => .None }
+}
+
+priv fn side_of(sport: FantasySport, league: WireLeague, side: WireSide, scoring_period: i64, categories: Option<Vec<LeagueCategory>>) -> Option<MatchupSide> {
+    let .Some(team) = find_team(league, side.team_id) else { return .None }
+    let entries: Vec<WireEntry> = match side.roster_current {
+        .Some(r) => r.entries.clone(),
+        .None => match team.roster { .Some(r) => r.entries.clone(), .None => [] },
+    }
+    let lineup = sorted_lineup(sport, lineup_of(sport, entries, scoring_period, categories.clone()))
+    let summed: f64 = 0.0
+    let projected_sum: f64 = 0.0
+    let any_projected: bool = false
+    for p in lineup {
+        if !p.starter { continue }
+        let pts: f64 = match p.points { .Some(n) => n.v, .None => 0.0 }
+        let pr: f64 = match p.projected { .Some(n) => n.v, .None => 0.0 }
+        summed = summed + pts
+        projected_sum = projected_sum + std.num.max(pts, pr)
+        if p.projected is .Some(_) { any_projected = true }
+    }
+    let record: Option<str> = match team.record {
+        .Some(r) => match r.overall {
+            .Some(o) => .Some("${o.wins ?? 0}-${o.losses ?? 0}${match o.ties { .Some(t) if t != 0 => "-$t", _ => "" }}"),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let live: f64 = side.total_points_live ?? 0.0
+    let summary: Option<Vec<LineupPlayer>> = match categories { .Some(cs) => .Some(summary_of(sport, side, lineup, cs)), .None => .None }
+    .Some(MatchupSide {
+        team_id: team.id,
+        name: team_name(team),
+        abbrev: team_abbrev(team),
+        logo: team.logo.clone(),
+        record,
+        // ESPN's live total once it reports one; until then, the Starters'.
+        score: sl.model.Num { v: round2(if live != 0.0 && live == live { live } else { summed }) },
+        projected: match side.total_projected_points_live {
+            .Some(p) => .Some(sl.model.Num { v: round2(p) }),
+            .None => if any_projected { .Some(sl.model.Num { v: round2(projected_sum) }) } else { .None },
+        },
+        lineup,
+        summary,
+    })
+}
+
+/// A side's whole matchup by Player: ESPN's matchup line for each who counted,
+/// with today's Starters' lines on top when those lines stop at yesterday.
+priv fn summary_of(sport: FantasySport, side: WireSide, lineup: Vec<LineupPlayer>, categories: Vec<LeagueCategory>) -> Vec<LineupPlayer> {
+    let counted = lineup_of(sport, match side.roster_matchup { .Some(r) => r.entries.clone(), .None => [] }, 0, .Some(categories.clone()))
+    // `new Map(counted.map(p => [p.espnId, …]))`: the last line per id wins, at its first place.
+    let ids: Vec<i64> = []
+    let lines: Vec<Stats> = []
+    for p in counted {
+        let st: Stats = p.day_stats_of()
+        match (ids.find_index { x => x == p.espn_id }) { .Some(i) => { lines[i] = st }, .None => { ids.push(p.espn_id); lines.push(st) } }
+    }
+    let given = given_of(side)
+    let summed = add_stats(lines.clone())
+    let compared: u64 = 0
+    let all_close: bool = true
+    for i in 0..given.keys.len() {
+        let k: str = given.keys[i].clone()
+        if !summed.has(k) || is_rate(sport, sl.model.js_to_number(k).to_i64()) { continue }
+        compared += 1
+        if !(((summed.get(k) ?? 0.0) - given.vals[i]).abs() < 0.01) { all_close = false }
+    }
+    let through_yesterday: bool = compared > 0 && all_close
+    let out_on: Vec<LineupPlayer> = []
+    let out_off: Vec<LineupPlayer> = []
+    for p in lineup {
+        let before: Stats = match (ids.find_index { x => x == p.espn_id }) { .Some(i) => lines[i].clone(), .None => Stats.empty() }
+        let stats: Stats = if through_yesterday && p.starter { add_stats([before, p.day_stats_of()]) } else { before }
+        let q = p.clone()
+        q.starter = stats.vals.any { n => n > 0.0 }
+        q.day_line = std.json.encode(player_day_line(sport, categories, stats))
+        q.day_stats = std.json.encode(stats)
+        if q.starter { out_on.push(q) } else { out_off.push(q) }
+    }
+    // Dropped this matchup but counted before they went (starters, so first).
+    for p in counted {
+        let kept: bool = lineup.any { q => q.espn_id == p.espn_id }
+        if kept { continue }
+        let q = p.clone()
+        q.starter = true
+        out_on.push(q)
+    }
+    // A stable sort by starter first: rostered starters, then the dropped, then the rest.
+    out_on.append_move(out_off)
+    out_on
+}
+
+/// The Viewer's team in a league: the one their SWID owns, else `team_id`.
+pub fn my_team_id(league: WireLeague, swid: str, team_id: Option<i64>) -> Option<i64> {
+    let want: str = "{${std.text.upper(swid.replace("{", "").replace("}", ""))}}"
+    for t in league.teams.clone() ?? [] {
+        let owns: bool = (t.owners.clone() ?? []).any { o => std.text.upper(o) == want }
+        let primary: bool = match t.primary_owner { .Some(p) => std.text.upper(p) == want, .None => false }
+        if owns || primary { return .Some(t.id) }
+    }
+    team_id
+}
+
+/// The Viewer's side and their opponent's in one matchup period.
+priv fn sides_of(league: WireLeague, period: i64, team_id: i64) -> (WireSide, Option<WireSide>) {
+    let games: Vec<WireGame> = league.schedule.clone() ?? []
+    let at: Option<u64> = games.find_index { g =>
+        g.matchup_period_id == .Some(period) && ((match g.home { .Some(h) => h.team_id == .Some(team_id), .None => false }) || (match g.away { .Some(a) => a.team_id == .Some(team_id), .None => false }))
+    }
+    let .Some(i) = at else { return (WireSide.with_team(team_id), .None) }
+    let g = games[i]
+    let home_is_mine: bool = match g.home { .Some(h) => h.team_id == .Some(team_id), .None => false }
+    if home_is_mine { return (g.home.clone() ?? WireSide.with_team(team_id), g.away.clone()) }
+    (g.away.clone() ?? WireSide.with_team(team_id), g.home.clone())
+}
+
+priv fn scoring_of(league: WireLeague) -> Option<WireScoring> {
+    match league.settings { .Some(s) => s.scoring_settings.clone(), .None => .None }
+}
+
+priv fn categories_of(sport: FantasySport, league: WireLeague) -> Option<Vec<LeagueCategory>> {
+    let sc = scoring_of(league)
+    let st: Option<str> = match sc { .Some(x) => x.scoring_type.clone(), .None => .None }
+    if !is_category_scoring(st) { return .None }
+    .Some(league_categories(sport, match sc { .Some(x) => x.scoring_items.clone() ?? [], .None => [] }))
+}
+
+priv fn matchup_periods(league: WireLeague) -> Option<Map<str, Vec<i64>>> {
+    match league.settings { .Some(s) => match s.schedule_settings { .Some(ss) => ss.matchup_periods.clone(), .None => .None }, .None => .None }
+}
+
+priv fn status_of(league: WireLeague) -> WireStatus {
+    league.status.clone() ?? WireStatus { current_matchup_period: .None, latest_scoring_period: .None, final_scoring_period: .None, previous_seasons: .None }
+}
+
+/// A daily league's matchup period as scoring periods (days), counted out
+/// from today's (`today` is today's Sports Day).
+pub fn matchup_days(league: WireLeague, period: i64, today: str) -> Vec<i64> {
+    let status = status_of(league)
+    let current: i64 = league.scoring_period_id ?? status.latest_scoring_period ?? 1
+    let first: str = sl.sportsday.shift(today, 1 - current)
+    let dow: i64 = sl.time.zoned_parts(sl.time.parse_ms("${first}T12:00:00Z") ?? 0, sl.time.Zone.utc()).weekday
+    let monday: i64 = (dow + 6) % 7
+    let first_week: i64 = 7 - monday
+    let final_day: i64 = status.final_scoring_period ?? 9_000_000_000
+    let weeks: Vec<i64> = match matchup_periods(league) { .Some(m) => m.lookup("$period") ?? [period], .None => [period] }
+    let days: Vec<i64> = []
+    for w in weeks {
+        for d in week_days(w, first_week, final_day) { if !days.contains(d) { days.push(d) } }
+    }
+    days.sort()
+    let is_current: bool = status.current_matchup_period == .Some(period)
+    if is_current && current >= 1 && !days.contains(current) {
+        let week_of: i64 = if current <= first_week { 1 } else { 2 + (current - first_week - 1) / 7 }
+        return week_days(week_of, first_week, final_day)
+    }
+    days
+}
+
+priv fn week_days(week: i64, first_week: i64, final_day: i64) -> Vec<i64> {
+    let from: i64 = if week == 1 { 1 } else { first_week + 1 + 7 * (week - 2) }
+    let to: i64 = if week == 1 { first_week } else { from + 6 }
+    let out: Vec<i64> = []
+    let d: i64 = from
+    while d <= std.num.min(to, final_day) { out.push(d); d += 1 }
+    out
+}
+
+/// The matchup period a scoring period falls in, from the league's schedule.
+priv fn period_of(league: WireLeague, scoring_period: i64) -> Option<i64> {
+    let .Some(m) = matchup_periods(league) else { return .None }
+    for k in m.keys() {
+        if (m.lookup(k) ?? []).contains(scoring_period) { return .Some(sl.model.js_to_number(k).to_i64()) }
+    }
+    .None
+}
+
+pub fn read_matchup(sport: FantasySport, league: WireLeague, team_id: i64, today: str) -> Option<MatchupView> {
+    let status = status_of(league)
+    let period: i64 = status.current_matchup_period ?? 1
+    let scoring_period: i64 = league.scoring_period_id ?? status.latest_scoring_period ?? period
+    let (mine_wire, theirs_wire) = sides_of(league, period, team_id)
+    let scoring = scoring_of(league)
+    let scoring_type: str = match scoring { .Some(s) => s.scoring_type.clone() ?? "H2H_POINTS", .None => "H2H_POINTS" }
+    let categories = categories_of(sport, league)
+    let .Some(mine) = side_of(sport, league, mine_wire, scoring_period, categories.clone()) else { return .None }
+    let opponent: Option<MatchupSide> = match theirs_wire { .Some(t) => side_of(sport, league, t, scoring_period, categories.clone()), .None => .None }
+    let league_name: str = match league.settings { .Some(s) if s.name is .Some(_) => s.name.clone() ?? "", _ => sl.model.js_trim("League ${match league.id { .Some(i) => "$i", .None => "" }}") }
+    let view = MatchupView {
+        sport, league_name, scoring_type, matchup_period: period, scoring_period,
+        mine, opponent, categories: .None, ties: .None, today: .None, days: .None,
+    }
+    if categories is .Some(cs) {
+        let minimum: Option<f64> = match scoring { .Some(s) => match s.stat_qualification_minimum {
+            .Some(m) if m.stat_id == .Some(34) => match m.limit_value { .Some(v) if v != 0.0 && v == v => .Some(v), _ => .None },
+            _ => .None,
+        }, .None => .None }
+        let theirs_live: Option<WireSide> = if view.opponent is .Some(_) { theirs_wire.clone() } else { .None }
+        let results = score_categories(sport, cs, category_totals(sport, mine_wire, scoring_period),
+            match theirs_live { .Some(t) => .Some(category_totals(sport, t, scoring_period)), .None => .None }, minimum)
+        let t = tally(results)
+        view.categories = .Some(results)
+        view.ties = .Some(t.ties)
+        view.today = .Some(day_categories(sport, cs, mine_wire, theirs_live, scoring_period))
+        view.days = .Some(if sport is .Football {
+            match matchup_periods(league) { .Some(m) => m.lookup("$period") ?? [scoring_period], .None => [scoring_period] }
+        } else { matchup_days(league, period, today) })
+        view.mine.score = sl.model.Num { v: t.wins.to_f64() }
+        view.mine.projected = .None
+        if view.opponent is .Some(_) {
+            let o = view.opponent.clone() ?? view.mine.clone()
+            o.score = sl.model.Num { v: t.losses.to_f64() }
+            o.projected = .None
+            view.opponent = .Some(o)
+        }
+    }
+    .Some(view)
+}
+
+/// Every team's Matchup this period read as if it were the Viewer's.
+pub fn read_team_views(sport: FantasySport, league: WireLeague, today: str) -> Vec<MatchupView> {
+    let out: Vec<MatchupView> = []
+    for t in league.teams.clone() ?? [] {
+        if read_matchup(sport, league, t.id, today) is .Some(v) { out.push(v) }
+    }
+    out
+}
+
+/// Every team in the league as a Matchup side this period.
+pub fn read_team_sides(sport: FantasySport, league: WireLeague, today: str) -> Vec<MatchupSide> {
+    let out: Vec<MatchupSide> = []
+    for v in read_team_views(sport, league, today) { out.push(v.mine.clone()) }
+    out
+}
+
+/// Every other Matchup in the league this period, in ESPN's schedule order.
+pub fn read_league_matchups(sport: FantasySport, league: WireLeague, mine: i64, today: str) -> Vec<LeagueMatchup> {
+    let period: i64 = status_of(league).current_matchup_period ?? 1
+    let out: Vec<LeagueMatchup> = []
+    for g in league.schedule.clone() ?? [] {
+        if g.matchup_period_id != .Some(period) { continue }
+        let away: Option<i64> = match g.away { .Some(a) => a.team_id, .None => .None }
+        let home: Option<i64> = match g.home { .Some(h) => h.team_id, .None => .None }
+        if away == .Some(mine) || home == .Some(mine) { continue }
+        let left: Option<i64> = if away is .Some(_) { away } else { home }
+        let .Some(l) = left else { continue }
+        if read_matchup(sport, league, l, today) is .Some(v) { out.push(as_league_matchup(v)) }
+    }
+    out
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MatchupDay {
+    @std.Json(rename: "scoringPeriod") pub scoring_period: i64,
+    pub categories: Vec<CategoryResult>,
+    pub mine: Vec<LineupPlayer>,
+    pub opponent: Option<Vec<LineupPlayer>>,
+}
+
+/// One day of a category Matchup.
+pub fn read_matchup_day(sport: FantasySport, league: WireLeague, team_id: i64, scoring_period: i64, matchup_period: Option<i64>) -> Option<MatchupDay> {
+    let .Some(cs) = categories_of(sport, league) else { return .None }
+    let period: i64 = matchup_period ?? status_of(league).current_matchup_period ?? 1
+    let (mine_wire, theirs_wire) = sides_of(league, period, team_id)
+    let .Some(mine) = side_of(sport, league, mine_wire, scoring_period, .Some(cs.clone())) else { return .None }
+    let opponent: Option<MatchupSide> = match theirs_wire { .Some(t) => side_of(sport, league, t, scoring_period, .Some(cs.clone())), .None => .None }
+    .Some(MatchupDay {
+        scoring_period,
+        categories: day_categories(sport, cs, mine_wire, if opponent is .Some(_) { theirs_wire.clone() } else { .None }, scoring_period),
+        mine: mine.lineup.clone(),
+        opponent: match opponent { .Some(o) => .Some(o.lineup.clone()), .None => .None },
+    })
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WhatIfPlayer {
+    pub id: str,
+    pub name: str,
+    pub points: sl.model.Num,
+    pub slot: str,
+    pub starter: bool,
+    pub eligible: Vec<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WhatIfSideInput {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+    pub total: sl.model.Num,
+    pub roster: Vec<WhatIfPlayer>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WhatIfMatchupInput {
+    pub period: i64,
+    pub home: WhatIfSideInput,
+    pub away: WhatIfSideInput,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WhatIfWeek {
+    pub slots: Vec<str>,
+    pub matchups: Vec<WhatIfMatchupInput>,
+}
+
+const IR_SLOT: i64 = 21
+
+/// One finished week of a points league, as What-if input.
+pub fn read_what_if_week(sport: FantasySport, league: WireLeague, scoring_period: i64) -> Option<WhatIfWeek> {
+    let period: i64 = period_of(league, scoring_period) ?? scoring_period
+    if matchup_periods(league) is .Some(m) && (m.lookup("$period") ?? []).len() > 1 { return .None }
+    let counts: Option<Map<str, i64>> = match league.settings { .Some(s) => match s.roster_settings { .Some(r) => r.lineup_slot_counts.clone(), .None => .None }, .None => .None }
+    let slots: Vec<str> = []
+    if counts is .Some(c) {
+        // `Object.entries`: integer-like keys ascending.
+        let keys: Vec<str> = c.keys()
+        let ordered = Stats.empty()
+        for k in keys { ordered.set(k, (c.lookup(k) ?? 0).to_f64()) }
+        for i in 0..ordered.keys.len() {
+            let id: str = ordered.keys[i].clone()
+            if sport.not_starting(sl.model.js_to_number(id).to_i64()) { continue }
+            for _ in 0..ordered.vals[i].to_i64() { slots.push(id.clone()) }
+        }
+    }
+    if slots.len() == 0 { return .None }
+    let matchups: Vec<WhatIfMatchupInput> = []
+    for g in league.schedule.clone() ?? [] {
+        if g.matchup_period_id != .Some(period) { continue }
+        match g.winner { .Some(w) if w != "" && w != "UNDECIDED" => {}, _ => continue }
+        let .Some(home) = what_if_side(sport, league, g.home.clone(), scoring_period) else { continue }
+        let .Some(away) = what_if_side(sport, league, g.away.clone(), scoring_period) else { continue }
+        matchups.push(WhatIfMatchupInput { period, home, away })
+    }
+    if matchups.len() > 0 { .Some(WhatIfWeek { slots, matchups }) } else { .None }
+}
+
+priv fn what_if_side(sport: FantasySport, league: WireLeague, w: Option<WireSide>, scoring_period: i64) -> Option<WhatIfSideInput> {
+    let .Some(side) = w else { return .None }
+    let .Some(team) = find_team(league, side.team_id) else { return .None }
+    let roster: Vec<WhatIfPlayer> = []
+    for e in current_entries(side) {
+        let p: Option<WirePlayer> = match e.player_pool_entry { .Some(pe) => pe.player.clone(), .None => .None }
+        let id_opt: Option<i64> = match p { .Some(x) if x.id is .Some(_) => x.id, _ => e.player_id }
+        let slot: i64 = e.lineup_slot_id ?? 20
+        let .Some(id) = id_opt else { continue }
+        if slot == IR_SLOT { continue }
+        let stats: Vec<WireStat> = player_stats(e)
+        let line_total: Option<f64> = match (stats.find_index { s => period_line(s, scoring_period, 0) }) { .Some(i) => stats[i].applied_total, .None => .None }
+        let pool_total: Option<f64> = match e.player_pool_entry { .Some(pe) => pe.applied_stat_total, .None => .None }
+        let eligible: Vec<str> = []
+        for s in match p { .Some(x) => x.eligible_slots.clone() ?? [], .None => [] } { if !sport.not_starting(s) { eligible.push("$s") } }
+        roster.push(WhatIfPlayer {
+            id: "$id",
+            name: match p { .Some(x) => x.full_name.clone() ?? "#$id", .None => "#$id" },
+            points: sl.model.Num { v: round2(line_total ?? pool_total ?? 0.0) },
+            slot: "$slot",
+            starter: !sport.not_starting(slot),
+            eligible,
+        })
+    }
+    .Some(WhatIfSideInput { team_id: team.id, name: team_name(team), abbrev: team_abbrev(team), total: sl.model.Num { v: round2(side.total_points ?? 0.0) }, roster })
+}

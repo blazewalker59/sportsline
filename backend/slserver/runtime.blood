@@ -1,0 +1,366 @@
+/// Running the actors: the world builder (production's ingest, replayed, for
+/// storage parity) and the live loop.
+namespace slserver
+
+@derive(sql.Row)
+priv struct NameOnly { name: str }
+
+/// Every LiveGame with an alarm set, in the order their alarms were set.
+pub fn tracked_games() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT name FROM _do_alarm WHERE cls = 'LiveGame' ORDER BY seq".query_as<NameOnly>()?
+    let out: Vec<str> = []
+    for r in rows { out.push(r.name.clone()) }
+    out
+}
+
+/// The parity world (`parity/api/world.ts replay`'s twin): the schedule
+/// sync for yesterday and today, then one poll per tracked Game.
+pub fn build_world(now_ms: i64) needs { ActorStore, Objects, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio, Hub, PushTransport } fails { sql.Error } {
+    actor_schema()?
+    let today: str = sl.sportsday.sports_day_of(now_ms)
+    for day in [sl.sportsday.shift(today, -1), today] { sync_day(day, now_ms) }
+    let refusals = slsources.CoreRefusals.new()
+    let games = tracked_games()?
+    std.sys.Stdio.eprintln("tracked ${games.len()} games")
+    for g in games { live_game_alarm(g, mut refusals, now_ms)? }
+}
+
+/// The instant now, in ms since the epoch.
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// One parity request line: `{ method?, path, headers?, body? }` (a header
+/// set to null is left out; Authorization defaults to the world's token).
+@derive(std.Json)
+priv struct RequestLine {
+    @std.Json(omit_empty: true) method: Option<str>,
+    path: str = "",
+    /// A server function call (the browser client's `/_blood/fn/<name>`) with its input.
+    @std.Json(rename: "fn", omit_empty: true) fn_name: Option<str> = .None,
+    @std.Json(omit_empty: true) data: Option<sl.model.RawJson> = .None,
+    @std.Json(omit_empty: true) headers: Option<Map<str, sl.model.RawJson>>,
+    @std.Json(omit_empty: true) body: Option<sl.model.RawJson>,
+}
+
+/// Request files name other tokens by placeholder (`{{trader}}`: seed.ts's
+/// Mac with trade and roster on), read from `out/world-<name>-token.txt`.
+/// Request files name the seeded tokens by placeholder (`{{trader}}`, a
+/// Mac; `{{agent}}`, `{{old}}` (revoked), `{{reader}}`: Agents).
+priv fn fill_tokens(v: str) -> str needs { std.sys.Fs } {
+    let out: str = v.clone()
+    for name in ["trader", "agent", "old", "reader"] {
+        let tag: str = "{{$name}}"
+        if !out.contains(tag) { continue }
+        let t: str = sl.model.js_trim(std.sys.Fs.read_text("out/world-$name-token.txt") ?? "")
+        out = out.replace(tag, t)
+    }
+    out
+}
+
+priv fn compact_json(text: str) -> str {
+    let doc = std.json.Doc.parse(text) catch { _ => return text.clone() }
+    raw_of(doc.root())
+}
+
+priv const KEEP_HEADERS: [str; 9] = ["content-type", "cache-control", "allow", "www-authenticate", "retry-after", "deprecation", "sunset", "link", "idempotent-replayed"]
+
+/// `slserver api`: answers each request line as `parity/api/oracle.ts` does.
+pub fn answer_requests(lines: str, token: str, now_ms: i64, kalshi_secret: str, fixed_ids: bool) -> str needs { Objects, std.sys.Env, PushTransport, slsources.FantasyWrites, slsources.KalshiWrites, std.sys.Clock, std.sys.Fs, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } {
+    // `Math.random` pinned, as the oracle pins it.
+    let state = ApiState { rates: RateWindows.new(), admin_emails: std.sys.Env.var("ADMIN_EMAILS") ?? "", fixed_random: .Some(0.5), kalshi_secret: kalshi_secret.clone(), espn_secret: espn_parity_secret(), fixed_ids }
+    let out: Vec<str> = []
+    let mcp_rates: RateWindows = RateWindows.new()
+    for line in lines.split("\n") {
+        if sl.model.js_trim(line) == "" { continue }
+        let r: RequestLine = std.json.decode<RequestLine>(line) catch { _ => continue }
+        let headers: Vec<(str, str)> = [("authorization", "Bearer $token")]
+        if r.headers is .Some(hs) {
+            for k in hs.keys() {
+                let lk: str = std.text.lower(k)
+                let v = hs.lookup(k) ?? sl.model.RawJson { json: "null" }
+                let at: Option<u64> = headers.find_index { h => h.0 == lk }
+                if v.json.trim() == "null" {
+                    let kept: Vec<(str, str)> = []
+                    for h in headers { if h.0 != lk { kept.push(h.clone()) } }
+                    headers = kept
+                    continue
+                }
+                let text: str = fill_tokens(std.json.decode<str>(v.json) ?? "")
+                match at { .Some(i) => { headers[i] = (lk, text) }, .None => headers.push((lk, text)) }
+            }
+        }
+        // As the oracle sends it: a string as is, anything else `JSON.stringify`d.
+        let body: str = match r.body { .Some(b) => if b.json.trim().starts_with("\"") { std.json.decode<str>(b.json) ?? "" } else { compact_json(b.json) }, .None => "" }
+        let request = ApiRequest { method: r.method.clone() ?? "GET", target: r.path.clone(), headers, body }
+        let res: ApiResponse = if r.path.starts_with(MCP_PATH) {
+            // MCP's windows last the whole file, as the oracle's ViewerSync
+            // keeps them; /api/v1's are fresh each request, as it runs them.
+            state.rates = mcp_rates.clone()
+            let x = serve_mcp(request, mut state, now_ms)
+            mcp_rates = state.rates.clone()
+            x
+        } else {
+            state.rates = RateWindows.new()
+            serve_api_v1(request, mut state, now_ms)
+        }
+        let kept: Vec<str> = []
+        for name in KEEP_HEADERS {
+            for (k, v) in res.headers { if k == name { kept.push("${std.json.encode(k)}:${std.json.encode(v)}"); break } }
+        }
+        out.push("{\"status\":${res.status},\"headers\":{${std.text.join(kept, ",")}},\"body\":${std.json.encode(res.body ?? "")}}")
+    }
+    "${std.text.join(out, "\n")}\n"
+}
+
+// ---- Browser flows (parity/api/flow-oracle.ts's twin) ----
+
+@derive(Eq, Show, std.Json)
+priv struct FlowStep {
+    @std.Json(omit_empty: true) method: Option<str>,
+    path: str = "",
+    /// A server function call (the browser client's `/_blood/fn/<name>`) with its input.
+    @std.Json(rename: "fn", omit_empty: true) fn_name: Option<str> = .None,
+    @std.Json(omit_empty: true) data: Option<sl.model.RawJson> = .None,
+    @std.Json(omit_empty: true) headers: Option<Map<str, sl.model.RawJson>>,
+    @std.Json(omit_empty: true) body: Option<sl.model.RawJson>,
+    @std.Json(rename: "advanceMs", omit_empty: true) advance_ms: Option<i64>,
+    /// A cookie the browser has before this step (`name=value`), as a page's script sets one.
+    @std.Json(omit_empty: true) cookie: Option<str>,
+}
+
+priv const FLOW_KEEP: [str; 18] = ["content-type", "location", "cache-control", "www-authenticate", "allow", "etag", "last-modified", "access-control-allow-origin", "content-security-policy", "content-security-policy-report-only", "reporting-endpoints", "strict-transport-security", "x-content-type-options", "referrer-policy", "x-frame-options", "permissions-policy", "pragma", "x-retry-after"]
+
+/// The parity flows' sign-in configuration (flow-oracle.ts's `AUTH_ENV`).
+pub fn parity_auth() -> AuthConfig {
+    AuthConfig { base_url: "http://localhost", secret: "parity-better-auth-secret-0123456789abcdef", client_id: "parity-client.apps.googleusercontent.com", client_secret: "parity-google-client-secret" }
+}
+
+/// A browser's flow, step by step, with a cookie jar: each answer's line.
+pub fn run_flow(lines: str, now0: i64, kalshi_secret: str) -> str needs { Objects, LogoFetch, PushTransport, std.sys.Env, slsources.GoogleTokens, slsources.FantasyWrites, slsources.KalshiWrites, std.sys.Clock, std.sys.Fs, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } {
+    let cfg = parity_auth()
+    // A production build (FLOW_PRODUCTION=1): the rate limiter is on.
+    cfg.rate_limit = (std.sys.Env.var("FLOW_PRODUCTION") ?? "") != ""
+    let state = ApiState { rates: RateWindows.new(), admin_emails: std.sys.Env.var("FLOW_ADMINS") ?? "", kalshi_secret: kalshi_secret.clone(), espn_secret: espn_parity_secret(), auth: cfg, rng: 0x9e3779b97f4a7c15u64, canonical_host: std.sys.Env.var("CANONICAL_HOST") ?? "" }
+    let now: i64 = now0
+    let jar: Vec<(str, str)> = []
+    let last_state: str = ""
+    let last_token: str = ""
+    let out: Vec<str> = []
+    for line in lines.split("\n") {
+        if sl.model.js_trim(line) == "" { continue }
+        let step: FlowStep = std.json.decode<FlowStep>(line) catch { _ => continue }
+        now += step.advance_ms ?? 0
+        if step.cookie is .Some(c) {
+            let eq: u64 = c.find("=") catch { NotFound => c.len() }
+            let name: str = c[0..eq].clone()
+            let value: str = if eq < c.len() { c[eq + 1..].clone() } else { "" }
+            let rest: Vec<(str, str)> = []
+            for (k, v) in jar { if k != name { rest.push((k.clone(), v.clone())) } }
+            rest.push((name, value))
+            jar = rest
+        }
+        let headers: Vec<(str, str)> = []
+        if jar.len() > 0 {
+            let parts: Vec<str> = []
+            for (k, v) in jar { parts.push("$k=$v") }
+            headers.push(("cookie", std.text.join(parts, "; ")))
+        }
+        if step.headers is .Some(hs) {
+            for k in hs.keys() {
+                let lk: str = std.text.lower(k)
+                let v = hs.lookup(k) ?? sl.model.RawJson { json: "null" }
+                let kept: Vec<(str, str)> = []
+                for h in headers { if h.0 != lk { kept.push(h.clone()) } }
+                headers = kept
+                if v.json.trim() != "null" { headers.push((lk, fill_tokens(std.json.decode<str>(v.json) ?? "").replace("{{token}}", last_token))) }
+            }
+        }
+        if step.fn_name is .Some(name) {
+            // The answer as the oracle writes it: the JSON, or `{"error": message}`.
+            let data: Option<str> = match step.data { .Some(d) => .Some(compact_json(d.json)), .None => .None }
+            let post: bool = (step.method.clone() ?? "GET") == "POST"
+            headers.push(("host", "localhost"))
+            if post { headers.push(("content-type", "application/json")); headers.push(("origin", "http://localhost")) }
+            let target: str = if post || data is .None { "$FN_PREFIX$name" } else { "$FN_PREFIX$name?data=${sl.push.encode_uri_component(data ?? "")}" }
+            let r = serve_edge(ApiRequest { method: if post { "POST" } else { "GET" }, target, headers, body: if post { data ?? "" } else { "" } }, mut state, false, now)
+            let text: str = r.body.clone() ?? ""
+            let shown: str = if r.status < 400 { text } else { fn_flow_failure(text) }
+            // A `UserError` comes back in the answer (HTTP 200), as production's server functions send it.
+            let status: u16 = if r.status < 400 || text.contains("\"user\":") { 200 } else { r.status }
+            out.push("{\"status\":$status,\"headers\":{},\"body\":${std.json.encode(shown)}}")
+            continue
+        }
+        let body: str = match step.body { .Some(b) => if b.json.trim().starts_with("\"") { std.json.decode<str>(b.json) ?? "" } else { compact_json(b.json) }, .None => "" }
+        let path: str = step.path.replace("{{state}}", sl.push.encode_uri_component(last_state))
+        let req = ApiRequest { method: step.method.clone() ?? "GET", target: path.clone(), headers, body }
+        let res: ApiResponse = if path == LIVE_PATH || path.starts_with("$LIVE_PATH?") {
+            match canonical_redirect("localhost", req.target, req.method, state.canonical_host) {
+                .Some(r) => with_security_headers(r, false, "localhost"),
+                .None => match live_gate(req, state.auth, now) { .Err(r) => with_security_headers(r, false, "localhost"), .Ok(_) => ApiResponse { status: 101, headers: [], body: .None } },
+            }
+        } else { serve_edge(req, mut state, false, now) }
+        let kept: Vec<str> = []
+        for name in FLOW_KEEP {
+            for (k, v) in res.headers { if k == name { kept.push("${std.json.encode(k)}:${std.json.encode(v)}"); break } }
+        }
+        let cookies: Vec<str> = []
+        for (k, v) in res.headers { if k == "set-cookie" { cookies.push(v.clone()) } }
+        if cookies.len() > 0 { kept.push("\"set-cookie\":${std.json.encode(std.text.join(cookies, "\n"))}") }
+        for c in cookies {
+            let pair: str = c.split(";")[0].clone()
+            let eq: u64 = pair.find("=") catch { NotFound => continue }
+            let name: str = sl.model.js_trim(pair[0..eq])
+            let value: str = sl.model.js_trim(pair[eq + 1..])
+            let gone: bool = value == "" || (c.split(";").any { a => std.text.lower(sl.model.js_trim(a)) == "max-age=0" })
+            let rest: Vec<(str, str)> = []
+            let replaced: bool = false
+            for (k, v) in jar { if k == name { if !gone { rest.push((k.clone(), value.clone())) }; replaced = true } else { rest.push((k.clone(), v.clone())) } }
+            if !replaced && !gone { rest.push((name, value)) }
+            jar = rest
+        }
+        // An image's bytes as base64 (the oracle writes them the same way).
+        let text: str = match res.raw { .Some(b) => std.enc.base64_str(b.view_of(), std.enc.Base64.Standard), .None => res.body.clone() ?? "" }
+        let from: Option<str> = match (res.headers.find_index { h => h.0 == "location" }) {
+            .Some(i) => .Some(res.headers[i].1.clone()),
+            .None => json_url(text),
+        }
+        if from is .Some(f) {
+            if parse_url(f).param("state") is .Some(st) { last_state = st }
+            // A Mac app's token, handed back to its loopback listener.
+            if parse_url(f).param("token") is .Some(t) { last_token = t }
+        }
+        out.push("{\"status\":${res.status},\"headers\":{${std.text.join(kept, ",")}},\"body\":${std.json.encode(text)}}")
+    }
+    "${std.text.join(out, "\n")}\n"
+}
+
+/// A JSON body's `url`, if it has one.
+priv fn json_url(text: str) -> Option<str> {
+    let d = std.json.Doc.parse(text) catch { _ => return .None }
+    match d.root().get("url") { .Some(u) => u.as_str(), .None => .None }
+}
+
+@derive(sql.Row)
+priv struct AtOnly { at: str }
+
+priv fn id_of(rows: Vec<IdOnly>) -> str { if rows.len() > 0 { rows[0].id.clone() } else { "" } }
+
+priv fn jt(n: Option<std.json.DocNode>) -> str { match n { .Some(x) => x.as_str() ?? "", .None => "" } }
+priv fn jn(n: Option<std.json.DocNode>) -> f64 { match n { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 } }
+
+/// The alerts parity run (`parity/api/alerts.sh`), as `world.ts` does it:
+/// the audience of `parity/push-sandbox/audience.json`, then each Game
+/// still tracked has its plays of the last 14 minutes forgotten and is
+/// polled again, so they arrive as news and Alert their audience.
+/// The alerts run's audience (parity/push-sandbox/audience.json): users, devices, Follows,
+/// settings, Predictions, a Fantasy league; then each Game's last 14 minutes polled again.
+pub fn alerts_world(now_ms: i64) needs { ActorStore, slsources.Feed, sql.Db, std.sys.Fs, std.sys.Random, std.sys.Stdio, Hub, PushTransport } fails { sql.Error } {
+    alerts_setup(std.sys.Fs.read_text("parity/push-sandbox/audience.json") ?? "{}", std.sys.Fs.read_text("parity/push-sandbox/devices.json") ?? "[]")?
+    let games = tracked_games()?
+    std.sys.Stdio.eprintln("alerts: ${games.len()} games polled again")
+    let refusals = slsources.CoreRefusals.new()
+    for g in games {
+        forget_recent_seen(live_game(g), now_ms)?
+        live_game_alarm(g, mut refusals, now_ms)?
+    }
+}
+
+/// The alerts run's audience, written (the part before the polls).
+pub fn alerts_setup(audience: str, devices_json: str) needs { sql.Db } fails { sql.Error } {
+    let aud = std.json.Doc.parse(audience) catch { _ => return }
+    let devs = std.json.Doc.parse(devices_json) catch { _ => return }
+    let root = aud.root()
+    let at: str = jt(root.get("createdAt"))
+    // world.ts's Viewer (slserver's world has no users of its own).
+    let _ = sql"INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES ('v1', 'Test Viewer', 'viewer@example.test', 1, 0, 0) ON CONFLICT DO NOTHING".exec()?
+    for u_text in doc_list(root, "users") {
+        let u_doc = std.json.Doc.parse(u_text) catch { _ => continue }
+        let u = u_doc.root()
+        let _ = sql"INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (${jt(u.get("id"))}, ${jt(u.get("name"))}, ${jt(u.get("email"))}, 1, 0, 0)".exec()?
+    }
+    let devices: Vec<str> = []
+    let it = devs.root().elems()
+    while it.next(devs.root()) is .Some(d) { devices.push(raw_of(d)) }
+    for s_text in doc_list(root, "subscriptions") {
+        let s_doc = std.json.Doc.parse(s_text) catch { _ => continue }
+        let s = s_doc.root()
+        let d_doc = std.json.Doc.parse(devices[(match s.get("device") { .Some(x) => x.as_i64() ?? 0, .None => 0 }).to_u64()]) catch { _ => continue }
+        let d = d_doc.root()
+        let _ = sql"INSERT INTO push_subscriptions (endpoint, viewer_id, p256dh, auth, created_at) VALUES (${jt(d.get("endpoint"))}, ${jt(s.get("viewer"))}, ${jt(d.get("p256dh"))}, ${jt(d.get("auth"))}, $at)".exec()?
+    }
+    for f_text in doc_list(root, "teamFollows") {
+        let f_doc = std.json.Doc.parse(f_text) catch { _ => continue }
+        let f = f_doc.root()
+        let t: str = team_id(jt(f.get("league")), jt(f.get("abbreviation")))?
+        let _ = sql"INSERT INTO follows (viewer_id, kind, target, created_at) VALUES (${jt(f.get("viewer"))}, 'team', $t, $at)".exec()?
+    }
+    for f_text in doc_list(root, "playerFollows") {
+        let f_doc = std.json.Doc.parse(f_text) catch { _ => continue }
+        let f = f_doc.root()
+        let p: str = player_id(jt(f.get("league")), jt(f.get("name")))?
+        let _ = sql"INSERT INTO follows (viewer_id, kind, target, created_at) VALUES (${jt(f.get("viewer"))}, 'player', $p, $at)".exec()?
+    }
+    for s_text in doc_list(root, "settings") {
+        let s_doc = std.json.Doc.parse(s_text) catch { _ => continue }
+        let s = s_doc.root()
+        let _ = sql"INSERT INTO alert_settings (viewer_id, following, predictions, fantasy) VALUES (${jt(s.get("viewer"))}, ${jt(s.get("following"))}, ${jt(s.get("predictions"))}, ${jt(s.get("fantasy"))})".exec()?
+    }
+    for p_text in doc_list(root, "predictions") {
+        let p_doc = std.json.Doc.parse(p_text) catch { _ => continue }
+        let p = p_doc.root()
+        let league: str = jt(p.get("league"))
+        let away: str = team_id(league, jt(p.get("away")))?
+        let home: str = team_id(league, jt(p.get("home")))?
+        let game: str = id_of(sql"SELECT id FROM games WHERE league = $league AND away_team_id = $away AND home_team_id = $home".query_as<IdOnly>()?)
+        let (id, viewer, ticker, event, side, title) = (jt(p.get("id")), jt(p.get("viewer")), jt(p.get("ticker")), jt(p.get("event")), jt(p.get("side")), jt(p.get("title")))
+        let _ = sql"INSERT INTO kalshi_markets (ticker, event_ticker, title, yes_bid, yes_ask, updated_at) VALUES ($ticker, $event, $title, ${jn(p.get("yesBid"))}, ${jn(p.get("yesAsk"))}, $at)".exec()?
+        let _ = sql"INSERT INTO predictions (id, viewer_id, market_ticker, kind, side, title, contracts, cost, status, opened_at, updated_at) VALUES ($id, $viewer, $ticker, 'single', $side, $title, 10, 5, 'open', $at, $at)".exec()?
+        let _ = sql"INSERT INTO prediction_legs (prediction_id, position, market_ticker, event_ticker, side, title, game_id) VALUES ($id, 0, $ticker, $event, $side, $title, $game)".exec()?
+    }
+    for f_text in doc_list(root, "fantasy") {
+        let f_doc = std.json.Doc.parse(f_text) catch { _ => continue }
+        let f = f_doc.root()
+        let id: str = jt(f.get("id"))
+        let matchup: str = match f.get("matchup") { .Some(m) => raw_of(m), .None => "null" }
+        let _ = sql"INSERT INTO fantasy_leagues (id, viewer_id, sport, league_id, season, team_id, name, enabled, matchup, updated_at) VALUES ($id, ${jt(f.get("viewer"))}, ${jt(f.get("sport"))}, '1', 2027, 1, ${jt(f.get("name"))}, 1, $matchup, $at)".exec()?
+        for s_text in doc_list(f, "starters") {
+        let s_doc = std.json.Doc.parse(s_text) catch { _ => continue }
+        let s = s_doc.root()
+            let p: str = player_id(jt(s.get("league")), jt(s.get("name")))?
+            let espn: i64 = match s.get("espnId") { .Some(x) => x.as_i64() ?? 0, .None => 0 }
+            let _ = sql"INSERT INTO fantasy_players (league_row_id, espn_id, side, player_id, starter) VALUES ($id, $espn, ${jt(s.get("side"))}, $p, 1)".exec()?
+        }
+    }
+}
+
+/// A Game's items from its last 14 minutes forgotten as seen, so the next poll reports them
+/// again as news (the alerts run).
+pub fn forget_recent_seen(a: Actor, now_ms: i64) needs { ActorStore, sql.Db } fails { sql.Error } {
+    for (k, v) in a.list("seen:")? {
+        let doc = std.json.Doc.parse(v) catch { _ => continue }
+        let item: str = jt(doc.root().get("id"))
+        let rows = sql"SELECT occurred_at AS at FROM timeline_items WHERE id = $item".query_as<AtOnly>()?
+        if rows.len() > 0 && (sl.time.parse_opt(rows[0].at) ?? 0) >= now_ms - 14 * 60_000 { a.delete(k)? }
+    }
+}
+
+/// A JSON array member's elements, each as its own JSON text.
+priv fn doc_list(n: std.json.DocNode, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(arr) = n.get(name) else { return out }
+    let it = arr.elems()
+    while it.next(arr) is .Some(x) { out.push(raw_of(x)) }
+    out
+}
+
+priv fn team_id(league: str, abbr: str) -> str needs { sql.Db } fails { sql.Error } {
+    id_of(sql"SELECT id FROM teams WHERE league = $league AND abbreviation = $abbr".query_as<IdOnly>()?)
+}
+
+priv fn player_id(league: str, name: str) -> str needs { sql.Db } fails { sql.Error } {
+    id_of(sql"SELECT id FROM players WHERE league = $league AND name = $name".query_as<IdOnly>()?)
+}
+
+/// Parity runs' ESPN vault secret: the ESPN sandbox's, distinct from Kalshi's.
+priv fn espn_parity_secret() -> str needs { std.sys.Fs } {
+    sl.model.js_trim(std.sys.Fs.read_text("parity/fantasy-sandbox/test-espn-vault-secret.txt") ?? "")
+}

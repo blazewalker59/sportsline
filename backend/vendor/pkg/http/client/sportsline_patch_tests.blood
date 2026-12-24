@@ -1,0 +1,15 @@
+namespace http
+
+// SPORTSLINE PATCH E-HTTP-1: ESPN's reply head, byte for byte.
+test "a reply may name Transfer-Encoding in Connection (ESPN)" {
+    let head: str = "HTTP/1.1 200 OK\r\nContent-Type: application/json;charset=UTF-8\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: max-age=6\r\nTransfer-Encoding:  chunked\r\nConnection: keep-alive\r\nConnection: Transfer-Encoding\r\n\r\n"
+    let h = http.parse_reply_head(head, false)?
+    assert h.status == 200
+    assert h.framing == http.BodyFraming.Chunked
+}
+
+test "a reply's Connection still refuses a malformed token" {
+    let head: str = "HTTP/1.1 200 OK\r\nConnection: close, bad token\r\nContent-Length: 0\r\n\r\n"
+    let failed: bool = try { let _ = http.parse_reply_head(head, false)?; false } catch { http.BadReply { .. } => true }
+    assert failed
+}

@@ -1,0 +1,359 @@
+/// The request a Worker is given and the response it answers with, plus path routing. A
+/// handler is tested by building a `artery.Request` and reading the `artery.Response` it returns.
+///
+/// On the Worker the request's headers stay in JavaScript: the module gets the method, the URL
+/// and (for routes that read it) the body, and `req.header(name)` asks the shim for one header
+/// when it is called, through `artery.RequestData`. A request built in Blood (a test's, or one
+/// going out through `artery.Fetch`) keeps its headers in `headers`, and `req.header` reads
+/// those; `artery.Testing` provides `artery.RequestData` for that case.
+namespace artery
+
+/// Header names and values, in order, names matched ASCII case-insensitively.
+pub struct artery.Headers {
+    priv items: Vec<(str, str)>
+}
+
+pub fn artery.Headers.new() -> artery.Headers {
+    artery.Headers { items: [] }
+}
+
+/// The first value of `name`.
+pub fn artery.Headers.get(h: artery.Headers, name: str) -> Option<str> {
+    for kv in h.items {
+        if std.bytes.eq_ignore_ascii_case(kv.0, 0, kv.0.len(), name) && kv.0.len() == name.len() { return .Some(kv.1.clone()) }
+    }
+    .None
+}
+
+/// Adds `name: value`, keeping any earlier value. Refuses (drops) a name or value holding a
+/// line break, so a value cannot add a header of its own.
+pub fn artery.Headers.add(mut h: artery.Headers, name: str, value: str) {
+    if name.contains("\n") || name.contains("\r") || value.contains("\n") || value.contains("\r") || name.contains(":") { return }
+    h.items.push((name.clone(), value.clone()))
+}
+
+/// Sets `name` to `value`, replacing every earlier value.
+pub fn artery.Headers.set(mut h: artery.Headers, name: str, value: str) {
+    h.items.retain { kv => !(kv.0.len() == name.len() && std.bytes.eq_ignore_ascii_case(kv.0, 0, kv.0.len(), name)) }
+    h.add(name, value)
+}
+
+pub fn artery.Headers.len(h: artery.Headers) -> u64 {
+    h.items.len()
+}
+
+/// The `i`th header, for writing them out.
+pub fn artery.Headers.at(h: artery.Headers, i: u64) -> (str, str) {
+    h.items[i].clone()
+}
+
+pub struct artery.Request {
+    pub method: str = "GET"
+    /// The whole URL, as the Worker got it (`https://host/path?query`).
+    pub url: str = "http://localhost/"
+    /// Headers set in Blood (a test's request, one going out). The Worker's own request keeps
+    /// its headers in JavaScript, so read them with `header`, `cookie` or `all_headers`.
+    pub headers: artery.Headers = artery.Headers.new()
+    pub body: Vec<u8> = []
+    /// `request.cf` values set in Blood (a test's request). The Worker's own request keeps
+    /// them in JavaScript, so read them with `cf`.
+    pub cf_values: artery.CfValues = artery.CfValues.new()
+    /// Which JavaScript Request this is, on the Worker; none for a request built in Blood.
+    pub handle: artery.RequestHandle = artery.RequestHandle.none()
+}
+
+/// `request.cf` values by name (case-sensitive, as Cloudflare spells them), as text.
+pub struct artery.CfValues {
+    priv items: Vec<(str, str)>
+}
+
+pub fn artery.CfValues.new() -> artery.CfValues {
+    artery.CfValues { items: [] }
+}
+
+/// The value of `name`.
+pub fn artery.CfValues.get(c: artery.CfValues, name: str) -> Option<str> {
+    for kv in c.items {
+        if kv.0 == name { return .Some(kv.1.clone()) }
+    }
+    .None
+}
+
+/// Sets `name` to `value`, replacing any earlier value.
+pub fn artery.CfValues.set(mut c: artery.CfValues, name: str, value: str) {
+    c.items.retain { kv => kv.0 != name }
+    c.items.push((name.clone(), value.clone()))
+}
+
+/// The shim's number for the Worker's request, which `artery.RequestData` looks headers up by.
+/// Only the request being served answers to it: once it is done (the module's instances serve
+/// many requests), a lookup by it finds nothing. Only the shim's bytes make one.
+pub struct artery.RequestHandle {
+    priv id: u64
+}
+
+/// No JavaScript Request: a request built in Blood.
+pub fn artery.RequestHandle.none() -> artery.RequestHandle {
+    artery.RequestHandle { id: 0 }
+}
+
+/// Reads the Worker's own request, which stays in JavaScript: one header when it is asked for.
+/// `artery.RequestData.Live` (in `artery.host.Worker`) asks the shim synchronously (no JSPI);
+/// `artery.RequestData.Memory` (in `artery.Testing`) knows no such request, since a test's
+/// request carries its headers itself. Code that reads a request's headers names it in `needs`.
+pub service artery.RequestData {
+    /// The first value of header `name` on request `handle`.
+    fn header(handle: u64, name: str) -> Option<str>;
+    /// Every header of request `handle`, in order.
+    fn headers(handle: u64) -> artery.Headers;
+    /// `request.cf[name]` of request `handle`, as text (see `artery.Request.cf`).
+    fn cf(handle: u64, name: str) -> Option<str>;
+}
+
+/// For tests: requests built in Blood hold their headers, so there is nothing more to find.
+pub layer artery.RequestData.Memory: artery.RequestData {
+    fn header(handle: u64, name: str) -> Option<str> {
+        let _ = handle
+        let _ = name
+        .None
+    }
+    fn headers(handle: u64) -> artery.Headers {
+        let _ = handle
+        artery.Headers.new()
+    }
+    fn cf(handle: u64, name: str) -> Option<str> {
+        let _ = handle
+        let _ = name
+        .None
+    }
+}
+
+/// A request for tests: `method` and `path` (with any `?query`) on http://localhost.
+pub fn artery.Request.of(method: str, path: str) -> artery.Request {
+    artery.Request { method: method.clone(), url: "http://localhost$path" }
+}
+
+/// The path, still percent-encoded, without the query (`/hello/you`).
+pub fn artery.Request.path(r: artery.Request) -> str {
+    let u: str = r.url
+    let start: u64 = 0
+    let scheme: u64 = u.find("://") ?? u.len()
+    if scheme < u.len() {
+        start = u.find_from("/", scheme + 3) ?? u.len()
+    }
+    let end: u64 = u.find_from("?", start) ?? u.len()
+    let hash: u64 = u.find_from("#", start) ?? u.len()
+    if hash < end { end = hash }
+    if start >= end { return "/" }
+    u[start..end].clone()
+}
+
+/// The query string without its `?`, still encoded.
+pub fn artery.Request.query_string(r: artery.Request) -> str {
+    let q: u64 = r.url.find("?") ?? r.url.len()
+    if q >= r.url.len() { return "" }
+    let end: u64 = r.url.find_from("#", q) ?? r.url.len()
+    r.url[q + 1..end].clone()
+}
+
+/// The first query parameter `name`, decoded (`+` is a space).
+pub fn artery.Request.query(r: artery.Request, name: str) -> Option<str> {
+    artery.form_param(r.query_string(), name)
+}
+
+/// The first field `name` of an `application/x-www-form-urlencoded` body.
+pub fn artery.Request.form(r: artery.Request, name: str) -> Option<str> {
+    artery.form_param(r.text(), name)
+}
+
+/// The first `name=value` pair of urlencoded `text` named `name`, decoded.
+pub fn artery.form_param(text: str, name: str) -> Option<str> {
+    for pair in text.split("&") {
+        let eq: u64 = pair.find("=") ?? pair.len()
+        let k: str = artery.url_decode(pair[0..eq].clone(), true)
+        if k == name {
+            return .Some(if eq < pair.len() { artery.url_decode(pair[eq + 1..].clone(), true) } else { "" })
+        }
+    }
+    .None
+}
+
+/// The first value of header `name` (any case): one set in Blood, else, on the Worker, the
+/// request's own, fetched from JavaScript now.
+pub fn artery.Request.header(r: artery.Request, name: str) -> Option<str> needs { artery.RequestData } {
+    if r.headers.get(name) is .Some(v) { return .Some(v) }
+    if r.handle.id == 0 { return .None }
+    artery.RequestData.header(r.handle.id, name)
+}
+
+/// Cookie `name` from the `Cookie` header, unquoted and percent-decoded.
+pub fn artery.Request.cookie(r: artery.Request, name: str) -> Option<str> needs { artery.RequestData } {
+    match r.header("cookie") {
+        .Some(h) => artery.cookie_value(h, name),
+        .None => .None,
+    }
+}
+
+/// Cloudflare's `request.cf[name]` (`req.cf("tlsClientKeyExchangeGroup")`, `req.cf("country")`):
+/// one set in Blood (`req.cf_values.set(..)`, in tests), else, on the Worker, the request's own,
+/// fetched from JavaScript now. A string comes back exactly as Cloudflare gave it, so
+/// `"UNK"` stays `.Some("UNK")`; a number or boolean as JavaScript writes it (`"13335"`,
+/// `"true"`); a missing key, an object or array value, or a request with no `cf` at all
+/// (`wrangler dev` may give none, nor does a request built in Blood) is `.None`.
+pub fn artery.Request.cf(r: artery.Request, name: str) -> Option<str> needs { artery.RequestData } {
+    if r.cf_values.get(name) is .Some(v) { return .Some(v) }
+    if r.handle.id == 0 { return .None }
+    artery.RequestData.cf(r.handle.id, name)
+}
+
+/// Every header: the request's own (copied out of JavaScript on the Worker), then any set in
+/// Blood.
+pub fn artery.Request.all_headers(r: artery.Request) -> artery.Headers needs { artery.RequestData } {
+    let out: artery.Headers = if r.handle.id == 0 { artery.Headers.new() } else { artery.RequestData.headers(r.handle.id) }
+    for i in 0..r.headers.len() {
+        let (k, v) = r.headers.at(i)
+        out.add(k, v)
+    }
+    out
+}
+
+/// The body as text (invalid UTF-8 replaced).
+pub fn artery.Request.text(r: artery.Request) -> str {
+    std.text.from_utf8_lossy(r.body)
+}
+
+/// Path parameters a route captured: `{name}` segments, and `*` as `"*"`.
+pub struct artery.Params {
+    priv items: Vec<(str, str)>
+}
+
+/// The decoded value of `{name}`, or empty when the route has no such segment.
+pub fn artery.Params.get(p: artery.Params, name: str) -> str {
+    for kv in p.items {
+        if kv.0 == name { return kv.1.clone() }
+    }
+    ""
+}
+
+/// `r`'s parameters when its method is `method` (HEAD also matches GET) and its path matches
+/// `pattern`: literal segments, `{name}` for one segment, and a final `{*name}` (or `*`) for the
+/// rest.
+pub fn artery.Request.route(r: artery.Request, method: str, pattern: str) -> Option<artery.Params> {
+    let m_ok: bool = r.method == method || (method == "GET" && r.method == "HEAD")
+    if !m_ok { return .None }
+    artery.match_path(pattern, r.path())
+}
+
+/// `path`'s parameters when it matches `pattern`.
+pub fn artery.match_path(pattern: str, path: str) -> Option<artery.Params> {
+    let pat: Vec<str> = pattern.split("/")
+    let got: Vec<str> = path.split("/")
+    let items: Vec<(str, str)> = []
+    let n: u64 = pat.len()
+    for i in 0..n {
+        let seg: str = pat[i].clone()
+        let rest_name: str = if seg == "*" { "*" } else if seg.len() > 3 && seg.starts_with("{*") && seg.ends_with("}") { seg[2..seg.len() - 1].clone() } else { "" }
+        if rest_name.len() > 0 && i + 1 == n {
+            let rest: Vec<str> = got.slice(if i < got.len() { i } else { got.len() }, got.len())
+            items.push((rest_name, artery.url_decode(std.text.join(rest, "/"), false)))
+            return .Some(artery.Params { items })
+        }
+        if i >= got.len() { return .None }
+        if seg.len() > 2 && seg.starts_with("{") && seg.ends_with("}") {
+            if got[i].len() == 0 { return .None }
+            items.push((seg[1..seg.len() - 1].clone(), artery.url_decode(got[i].clone(), false)))
+        } else if seg != got[i] {
+            return .None
+        }
+    }
+    if got.len() != n { return .None }
+    .Some(artery.Params { items })
+}
+
+priv fn hex_val(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { c - '0' }
+    else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+    else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+    else { 255 }
+}
+
+/// `s` percent-decoded (and `+` as space when `plus`); bad escapes stay as written, and
+/// invalid UTF-8 is replaced.
+pub fn artery.url_decode(s: str, plus: bool) -> str {
+    if !s.contains("%") && !(plus && s.contains("+")) { return s.clone() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c == '%' && i + 2 < s.len() {
+            let hi: u8 = hex_val(s.byte(i + 1))
+            let lo: u8 = hex_val(s.byte(i + 2))
+            if hi < 16 && lo < 16 {
+                out.push_byte(hi * 16 + lo)
+                i += 3
+                continue
+            }
+        }
+        if c == '+' && plus { out.push_byte(' ') } else { out.push_byte(c) }
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+pub struct artery.Response {
+    pub status: u16 = 200
+    pub headers: artery.Headers = artery.Headers.new()
+    pub body: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// A line for the Worker's log (the host writes it with `console.error`), never sent.
+    pub log: str = ""
+}
+
+/// A 500 whose `reason` goes to the Worker's log, not to the client.
+pub fn artery.Response.server_error(reason: str) -> artery.Response {
+    let res: artery.Response = artery.Response.text(500, "Internal Server Error\n")
+    res.log = reason.clone()
+    res
+}
+
+/// An HTML page.
+pub fn artery.Response.html(status: u16, move page: artery.SafeHtml) -> artery.Response {
+    let h: artery.Headers = artery.Headers.new()
+    h.set("content-type", "text/html; charset=utf-8")
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str(page.as_str())
+    artery.Response { status, headers: h, body: b }
+}
+
+/// Plain text.
+pub fn artery.Response.text(status: u16, s: str) -> artery.Response {
+    let h: artery.Headers = artery.Headers.new()
+    h.set("content-type", "text/plain; charset=utf-8")
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str(s)
+    artery.Response { status, headers: h, body: b }
+}
+
+/// JSON text, as written.
+pub fn artery.Response.json(status: u16, s: str) -> artery.Response {
+    let h: artery.Headers = artery.Headers.new()
+    h.set("content-type", "application/json")
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str(s)
+    artery.Response { status, headers: h, body: b }
+}
+
+/// A 303 to `location`.
+pub fn artery.Response.redirect(location: str) -> artery.Response {
+    let h: artery.Headers = artery.Headers.new()
+    h.set("location", location)
+    artery.Response { status: 303, headers: h }
+}
+
+pub fn artery.Response.not_found() -> artery.Response {
+    artery.Response.text(404, "Not Found\n")
+}
+
+/// The body as text, for tests.
+pub fn artery.Response.text_body(r: artery.Response) -> str {
+    std.text.from_utf8_lossy(r.body.view_of())
+}

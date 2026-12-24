@@ -1,0 +1,111 @@
+/// Finding the Games an ask is about ("the Avs game", "NBA tonight", "the
+/// college noon slate"): a port of `src/lib/sharp/lookup.ts`. Pure.
+namespace sl.sharp
+
+@derive(Eq, Show, std.Json)
+pub struct RefTeam {
+    pub id: str,
+    pub name: str,
+    pub abbreviation: str,
+}
+
+/// One of our Games, for matching sources and asks to.
+@derive(Eq, Show, std.Json)
+pub struct GameRef {
+    @std.Json(rename: "gameId") pub game_id: str,
+    pub league: sl.model.League,
+    @std.Json(rename: "startsAt") pub starts_at: str,
+    pub status: str,
+    pub home: RefTeam,
+    pub away: RefTeam,
+}
+
+const SHORTHAND: [(str, str); 33] = [
+    ("avs", "avalanche"), ("habs", "canadiens"), ("caps", "capitals"), ("sens", "senators"), ("pens", "penguins"),
+    ("canes", "hurricanes"), ("bolts", "lightning"), ("jackets", "blue jackets"), ("cbj", "blue jackets"), ("isles", "islanders"),
+    ("preds", "predators"), ("nucks", "canucks"), ("leafs", "maple leafs"), ("cavs", "cavaliers"), ("mavs", "mavericks"),
+    ("sixers", "76ers"), ("wolves", "timberwolves"), ("pels", "pelicans"), ("blazers", "trail blazers"), ("dubs", "warriors"),
+    ("niners", "49ers"), ("pats", "patriots"), ("bucs", "buccaneers"), ("jags", "jaguars"), ("phins", "dolphins"),
+    ("barves", "braves"), ("d-backs", "diamondbacks"), ("dbacks", "diamondbacks"), ("yanks", "yankees"), ("cards", "cardinals"),
+    ("as", "athletics"), ("bama", "alabama"), ("noles", "seminoles"),
+]
+
+priv fn shorthand(q: str) -> str {
+    if q == "horns" { return "longhorns" }
+    for (k, v) in SHORTHAND { if k == q { return v.clone() } }
+    q.clone()
+}
+
+priv fn league_word(w: str) -> Option<sl.model.League> {
+    if w == "cfb" || w == "ncaaf" || w == "ncaa" || w == "college" { return .Some(.Cfb) }
+    if w == "nfl" || w == "football" { return .Some(.Nfl) }
+    if w == "nba" || w == "basketball" || w == "hoops" { return .Some(.Nba) }
+    if w == "mlb" || w == "baseball" { return .Some(.Mlb) }
+    if w == "nhl" || w == "hockey" { return .Some(.Nhl) }
+    .None
+}
+
+/// Lower case, accents off, only `a-z0-9& -`, single spaces, trimmed.
+pub fn words(s: str) -> str {
+    let t = sl.time.strip_marks(std.text.lower(s))
+    let t2 = sl.re.replace_all(t, r"[^a-z0-9& -]", " ")
+    sl.model.js_trim(sl.re.replace_all(t2, r"\s+", " "))
+}
+
+/// The League an ask names ("NBA", "hockey", "college football"), if any.
+pub fn league_from(text: str) -> Option<sl.model.League> {
+    let named: Vec<sl.model.League> = []
+    for w in words(text).split(" ") { if league_word(w) is .Some(l) { named.push(l) } }
+    if named.contains(sl.model.League.Cfb) { return .Some(.Cfb) }
+    match named.get_view(0) { .Some(l) => .Some(l.to_owned()), .None => .None }
+}
+
+/// The Slate a Game kicking off then is in (Eastern time); `""` for a time
+/// that doesn't parse (the TypeScript throws there: formatToParts of NaN).
+pub fn slate_of(starts_at: str, eastern: sl.time.Zone) -> str {
+    let .Some(ms) = sl.time.parse_opt(starts_at) else { return "" }
+    let p = sl.time.zoned_parts(ms, eastern)
+    let minutes: i64 = p.hour * 60 + p.minute
+    if minutes < 6 * 60 { return "late" }
+    if minutes < 11 * 60 { return "early" }
+    if minutes < 14 * 60 + 30 { return "noon" }
+    if minutes < 18 * 60 { return "afternoon" }
+    if minutes < 21 * 60 + 30 { return "evening" }
+    "late"
+}
+
+/// Does this Team answer to the name asked for?
+pub fn ref_team_matches(team: RefTeam, asked: str) -> bool {
+    let q: str = sl.re.replace(words(asked), r"^the ", "", false)
+    if q == "" { return false }
+    let name: str = " ${words(team.name)} "
+    if q == std.text.lower(team.abbreviation) { return true }
+    let wanted: str = shorthand(q)
+    sl.model.utf16_len(wanted) >= 3 && name.contains(" $wanted ")
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Ask {
+    @std.Json(omit_empty: true) pub team: Option<str>,
+    @std.Json(omit_empty: true) pub league: Option<sl.model.League>,
+    @std.Json(omit_empty: true) pub slate: Option<str>,
+}
+
+/// The Games an ask could mean, by Team, League and Slate.
+pub fn games_for(games: Vec<GameRef>, ask: Ask, eastern: sl.time.Zone) -> Vec<GameRef> {
+    let out: Vec<GameRef> = []
+    for g in games {
+        if ask.league is .Some(l) && g.league != l { continue }
+        if ask.slate is .Some(s) && s != "" && slate_of(g.starts_at, eastern) != s { continue }
+        if ask.team is .Some(t) && t != "" && !(ref_team_matches(g.home, t) || ref_team_matches(g.away, t)) { continue }
+        out.push(g.clone())
+    }
+    out
+}
+
+/// Which of the Game's Teams a source's team name means.
+pub fn team_of(game: GameRef, name: str) -> Option<str> {
+    if sl.kalshi.team_matches("$name|", game.home.name) { return .Some(game.home.id.clone()) }
+    if sl.kalshi.team_matches("$name|", game.away.name) { return .Some(game.away.id.clone()) }
+    .None
+}

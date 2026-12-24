@@ -1,0 +1,281 @@
+/// Roster moves a Viewer makes in an ESPN league (docs/adr/0010): what's
+/// sent, how ESPN's answer reads, the check before sending, and how a move
+/// with no answer settles from the rosters later. A port of
+/// `src/lib/fantasy/moves.ts`. Pure: nothing here sends anything (writes go
+/// through `FantasyWrites`, whose only layer refuses).
+namespace sl.fantasy
+
+pub const MOVES_PER_HOUR: i64 = 10
+pub const STUCK_MS: f64 = 120000.0
+pub const NOT_FOUND_MS: f64 = 900000.0
+
+@derive(Eq, Show, std.Json)
+pub struct MovePlayer {
+    @std.Json(rename: "espnId") pub espn_id: i64,
+    pub name: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FantasyMove {
+    pub id: str,
+    pub kind: str,
+    pub add: Option<MovePlayer>,
+    pub drop: Option<MovePlayer>,
+    pub bid: Option<sl.model.Num>,
+    pub status: str,
+    pub reason: Option<str>,
+    @std.Json(rename: "createdAt") pub created_at: str,
+    @std.Json(rename: "updatedAt") pub updated_at: str,
+}
+
+/// An item of a move: `{ playerId, type: 'ADD', toTeamId }` or a DROP's
+/// `fromTeamId`.
+@derive(Eq, Show)
+pub struct WireMoveItem {
+    pub player_id: f64,
+    pub add: bool,
+    pub team_id: f64,
+}
+
+impl std.Json for WireMoveItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let pid: str = std.json.encode(sl.model.Num { v: x.player_id })
+        let tid: str = std.json.encode(sl.model.Num { v: x.team_id })
+        let t: str = if x.add { "{\"playerId\":$pid,\"type\":\"ADD\",\"toTeamId\":$tid}" } else { "{\"playerId\":$pid,\"type\":\"DROP\",\"fromTeamId\":$tid}" }
+        std.json.put_raw_or_null(mut out, mut at, t)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> WireMoveItem fails { std.json.Bad } {
+        let w: WireMoveItemIn = std.Json.from_json(bytes, mut at)?
+        WireMoveItem { player_id: w.player_id, add: w.kind == "ADD", team_id: w.to_team_id ?? w.from_team_id ?? 0.0 }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> WireMoveItem fails { std.json.Bad } {
+        let w: WireMoveItemIn = std.Json.from_json_at(bytes, mut at, depth)?
+        WireMoveItem { player_id: w.player_id, add: w.kind == "ADD", team_id: w.to_team_id ?? w.from_team_id ?? 0.0 }
+    }
+    fn absent() -> WireMoveItem fails { std.json.Bad } { fail std.json.Bad { at: 0u64, field: .None, expected: "WireMoveItem", found: std.json.Token.Missing } }
+}
+
+@derive(std.Json)
+priv struct WireMoveItemIn {
+    @std.Json(rename: "playerId") player_id: f64,
+    @std.Json(rename: "type") kind: str,
+    @std.Json(rename: "toTeamId", omit_empty: true) to_team_id: Option<f64>,
+    @std.Json(rename: "fromTeamId", omit_empty: true) from_team_id: Option<f64>,
+}
+
+/// What ESPN's transactions endpoint takes.
+@derive(Eq, Show, std.Json)
+pub struct WireMove {
+    @std.Json(rename: "isLeagueManager") pub is_league_manager: bool,
+    @std.Json(rename: "teamId") pub team_id: sl.model.Num,
+    @std.Json(rename: "type") pub kind: str,
+    @std.Json(rename: "memberId") pub member_id: str,
+    @std.Json(rename: "scoringPeriodId") pub scoring_period_id: sl.model.Num,
+    @std.Json(rename: "executionType") pub execution_type: str,
+    @std.Json(rename: "bidAmount") pub bid_amount: sl.model.Num,
+    pub items: Vec<WireMoveItem>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MoveInput {
+    pub kind: str,
+    @std.Json(rename: "teamId") pub team_id: f64,
+    @std.Json(rename: "memberId") pub member_id: str,
+    @std.Json(rename: "scoringPeriod") pub scoring_period: f64,
+    pub add: Option<f64>,
+    pub drop: Option<f64>,
+    pub bid: Option<f64>,
+}
+
+pub fn move_body(input: MoveInput) -> WireMove {
+    let claim: bool = input.kind == "claim"
+    let items: Vec<WireMoveItem> = []
+    if input.add is .Some(a) { items.push(WireMoveItem { player_id: a, add: true, team_id: input.team_id }) }
+    if input.drop is .Some(d) { items.push(WireMoveItem { player_id: d, add: false, team_id: input.team_id }) }
+    WireMove {
+        is_league_manager: false,
+        team_id: sl.model.Num { v: input.team_id },
+        kind: if claim { "WAIVER" } else { "FREEAGENT" },
+        member_id: input.member_id.clone(),
+        scoring_period_id: sl.model.Num { v: input.scoring_period },
+        execution_type: "EXECUTE",
+        bid_amount: sl.model.Num { v: if claim { input.bid ?? 0.0 } else { 0.0 } },
+        items,
+    }
+}
+
+/// Where the TypeScript throws reading a reply: `.find` on a non-array, or
+/// a property of a null detail.
+pub struct BadReply {}
+
+priv fn truthy(n: std.json.DocNode) -> bool {
+    if n.is_null() { return false }
+    if n.as_bool() is .Some(b) { return b }
+    if n.is_number() { let f: f64 = n.as_f64() ?? 0.0; return f != 0.0 && f == f }
+    if n.as_str() is .Some(s) { return s != "" }
+    true
+}
+
+/// A property of a value, as `v.key` reads it (`None`: undefined or null).
+priv fn prop(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> fails { BadReply } {
+    if n.is_null() { fail BadReply {} }
+    if !n.is_object() { return .None }
+    match n.get(key) { .Some(x) if !x.is_null() => .Some(x), _ => .None }
+}
+
+/// ESPN's own words for a refusal, when it gives any.
+pub fn espn_reason(body: str) -> Option<str> fails { BadReply } {
+    let doc = std.json.Doc.parse(body) catch { _ => return .None }
+    let b = doc.root()
+    if !b.is_object() { return .None }
+    let text: Option<std.json.DocNode> = .None
+    if b.get("details") is .Some(details) && !details.is_null() {
+        if !details.is_array() { fail BadReply {} }
+        for i in 0..details.len() {
+            let .Some(d) = details.at(i) else { continue }
+            let m = prop(d, "message")?
+            let sm = prop(d, "shortMessage")?
+            let pick: Option<std.json.DocNode> = if m is .Some(_) { m } else { sm }
+            if pick is .Some(p) && truthy(p) { text = pick; break }
+        }
+    }
+    if text is .None {
+        if b.get("messages") is .Some(ms) && !ms.is_null() {
+            if !ms.is_array() { fail BadReply {} }
+            for i in 0..ms.len() {
+                if ms.at(i) is .Some(x) && x.is_str() { text = .Some(x); break }
+            }
+        }
+    }
+    if text is .None { text = match b.get("message") { .Some(x) if !x.is_null() => .Some(x), _ => .None } }
+    let .Some(t) = text else { return .None }
+    let .Some(s) = t.as_str() else { return .None }
+    let trimmed: str = sl.model.js_trim(s)
+    if trimmed == "" { .None } else { .Some(trimmed) }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MoveOutcome {
+    pub status: str,
+    pub reason: Option<str>,
+}
+
+/// A move's outcome from ESPN's answer (`status` `None`: no answer at all).
+pub fn read_move_reply(kind: str, status: Option<f64>, body: str) -> MoveOutcome fails { BadReply } {
+    if status is .Some(s) && s >= 200.0 && s < 300.0 {
+        let said: Option<str> = said_of(body)
+        return MoveOutcome { status: if kind == "claim" || said == .Some("PENDING") { "pending" } else { "done" }, reason: .None }
+    }
+    if status is .Some(s) && s >= 400.0 && s < 500.0 && s != 408.0 {
+        let reason: str = espn_reason(body)? ?? "ESPN refused it (${sl.model.js_string(s)})."
+        return MoveOutcome { status: "refused", reason: .Some(reason) }
+    }
+    MoveOutcome { status: "unknown", reason: .None }
+}
+
+/// `'status' in body ? String(body.status) : null` for an object body.
+priv fn said_of(body: str) -> Option<str> {
+    let doc = std.json.Doc.parse(body) catch { _ => return .None }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    if root.get("status") is .None { return .None }
+    .Some(said_status(body))
+}
+
+/// `String(body.status)`.
+priv fn said_status(body: str) -> str {
+    let m: Map<str, sl.model.RawJson> = std.json.decode<Map<str, sl.model.RawJson>>(body) catch { _ => return "undefined" }
+    match m.lookup("status") { .Some(r) => js_string_of(r), .None => "undefined" }
+}
+
+/// Every rostered Player in the league with the team that has them, in
+/// `Map` order.
+@derive(Eq, Show, std.Json)
+pub struct Rostered {
+    pub ids: Vec<i64>,
+    pub teams: Vec<i64>,
+}
+
+pub fn Rostered.get(r: Rostered, id: i64) -> Option<i64> {
+    match (r.ids.find_index { x => x == id }) { .Some(i) => .Some(r.teams[i]), .None => .None }
+}
+
+pub fn rostered_by(league: WireLeague) -> Rostered {
+    let out = Rostered { ids: [], teams: [] }
+    for t in league.teams.clone() ?? [] {
+        for e in match t.roster { .Some(r) => r.entries.clone(), .None => [] } {
+            let pid: Option<i64> = match e.player_pool_entry { .Some(pe) => match pe.player { .Some(p) => p.id, .None => .None }, .None => .None }
+            let .Some(id) = (if pid is .Some(_) { pid } else { e.player_id }) else { continue }
+            match (out.ids.find_index { x => x == id }) { .Some(i) => { out.teams[i] = t.id }, .None => { out.ids.push(id); out.teams.push(t.id) } }
+        }
+    }
+    out
+}
+
+/// The check just before sending: why the move can't go, or `None`.
+pub fn check_move(kind: str, add: Option<MovePlayer>, drop: Option<MovePlayer>, team_id: i64, rosters: Rostered) -> Option<str> {
+    if (if kind == "drop" { drop is .None } else { add is .None }) { return .Some("Pick a player first.") }
+    if add is .Some(a) {
+        let has = rosters.get(a.espn_id)
+        if has == .Some(team_id) { return .Some("${a.name} is already on your team.") }
+        if has is .Some(_) { return .Some("${a.name} is on another team now.") }
+    }
+    if drop is .Some(d) && rosters.get(d.espn_id) != .Some(team_id) { return .Some("${d.name} isn’t on your team any more.") }
+    .None
+}
+
+/// A move's outcome from the rosters once it's been waiting; `None` while
+/// it still is.
+pub fn settle_move(mv: FantasyMove, rosters: Rostered, team_id: i64, now_ms: f64) -> Option<MoveOutcome> {
+    let age: f64 = match sl.time.parse_opt(mv.updated_at) { .Some(ms) => now_ms - ms.to_f64(), .None => 0.0 / 0.0 }
+    let status: str = if mv.status == "sending" && age > STUCK_MS { "unknown" } else { mv.status.clone() }
+    if status != "unknown" && status != "pending" { return .None }
+    let added: Option<i64> = match mv.add { .Some(a) => rosters.get(a.espn_id), .None => .None }
+    let dropped: bool = match mv.drop { .Some(d) => rosters.get(d.espn_id) != .Some(team_id), .None => false }
+    if (if mv.add is .Some(_) { added == .Some(team_id) } else { dropped }) { return .Some(MoveOutcome { status: "done", reason: .None }) }
+    if mv.kind == "claim" {
+        if added is .Some(_) { return .Some(MoveOutcome { status: "lost", reason: .Some("Another team won the claim.") }) }
+        return if status == "pending" { .None } else {
+            .Some(MoveOutcome { status: "pending", reason: .Some("No answer from ESPN: if it went through, it waits for waivers.") })
+        }
+    }
+    if age < NOT_FOUND_MS { return if status == mv.status { .None } else { .Some(MoveOutcome { status, reason: .None }) } }
+    .Some(MoveOutcome { status: "refused", reason: .Some(if added is .Some(_) { "Another team got them first." } else { "ESPN has no record of it." }) })
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MoveBudget {
+    pub left: sl.model.Num,
+    pub total: sl.model.Num,
+    pub minimum: sl.model.Num,
+}
+
+pub fn budget_of(league: WireLeague, team_id: i64) -> Option<MoveBudget> {
+    let acq: Option<WireAcquisition> = match league.settings { .Some(s) => s.acquisition_settings.clone(), .None => .None }
+    let .Some(a) = acq else { return .None }
+    if a.is_using_acquisition_budget != .Some(true) { return .None }
+    let total: f64 = a.acquisition_budget ?? 0.0
+    let spent: f64 = match find_team(league, .Some(team_id)) { .Some(t) => match t.transaction_counter { .Some(c) => c.acquisition_budget_spent ?? 0.0, .None => 0.0 }, .None => 0.0 }
+    .Some(MoveBudget { left: sl.model.Num { v: std.num.max(0.0, total - spent) }, total: sl.model.Num { v: total }, minimum: sl.model.Num { v: a.minimum_bid ?? 0.0 } })
+}
+
+/// A move in words: "Claim Bub Carrington ($4), drop Jordan Clarkson".
+pub fn move_summary(kind: str, add: Option<MovePlayer>, drop: Option<MovePlayer>, bid: Option<f64>) -> str {
+    let dropping: str = match drop { .Some(d) => ", drop ${d.name}", .None => "" }
+    let .Some(a) = add else { return match drop { .Some(d) => "Drop ${d.name}", .None => "Drop" } }
+    if kind == "drop" { return match drop { .Some(d) => "Drop ${d.name}", .None => "Drop" } }
+    let verb: str = if kind == "claim" { "Claim" } else { "Add" }
+    let amount: str = match bid { .Some(b) if kind == "claim" => " ($$${sl.model.js_string(b)})", _ => "" }
+    "$verb ${a.name}$amount$dropping"
+}
+
+/// How a move's outcome reads beside it.
+pub fn move_status_label(status: str) -> Option<str> {
+    if status == "sending" { return .Some("Sending") }
+    if status == "done" { return .Some("Done") }
+    if status == "pending" { return .Some("Waiting for waivers") }
+    if status == "lost" { return .Some("Lost") }
+    if status == "refused" { return .Some("Refused") }
+    if status == "unknown" { return .Some("Checking") }
+    .None
+}

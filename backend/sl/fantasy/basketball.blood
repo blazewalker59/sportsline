@@ -1,0 +1,53 @@
+/// Running NBA box stats used to recognize one-time Fantasy milestones: a
+/// port of `src/lib/fantasy/basketballMilestones.ts`.
+namespace sl.fantasy
+
+@derive(Copy, Eq, Show, Default)
+pub struct BasketballStats {
+    pub points: i64,
+    pub rebounds: i64,
+    pub assists: i64,
+    pub steals: i64,
+    pub blocks: i64,
+}
+
+pub const BASKETBALL_MILESTONE_CREDIT: str = "fantasy:"
+
+priv fn double_figures(s: BasketballStats) -> i64 {
+    let n: i64 = 0
+    for v in [s.points, s.rebounds, s.assists, s.steals, s.blocks] {
+        if v >= 10 { n += 1 }
+    }
+    n
+}
+
+/// Milestones crossed between two consecutive plays, never ones already met.
+pub fn basketball_milestones(before: BasketballStats, after: BasketballStats) -> Vec<str> {
+    let found: Vec<str> = []
+    for threshold in [20i64, 30, 40] {
+        if before.points < threshold && after.points >= threshold { found.push("points-$threshold") }
+    }
+    if before.rebounds < 10 && after.rebounds >= 10 { found.push("rebounds-10") }
+    if before.assists < 10 && after.assists >= 10 { found.push("assists-10") }
+    if before.steals < 5 && after.steals >= 5 { found.push("steals-5") }
+    if before.blocks < 4 && after.blocks >= 4 { found.push("blocks-4") }
+    let b = double_figures(before)
+    let a = double_figures(after)
+    if b < 2 && a >= 2 { found.push("double-double") }
+    if b < 3 && a >= 3 { found.push("triple-double") }
+    found
+}
+
+/// The label a Fantasy Alert shows for a milestone (`BASKETBALL_MILESTONE_LABEL`).
+pub fn basketball_milestone_label(m: str) -> Option<str> {
+    if m == "points-20" { return .Some("20 points") }
+    if m == "points-30" { return .Some("30 points") }
+    if m == "points-40" { return .Some("40 points") }
+    if m == "rebounds-10" { return .Some("Boardman (10 REB)") }
+    if m == "assists-10" { return .Some("Feed machine (10 AST)") }
+    if m == "steals-5" { return .Some("Steal machine (5 STL)") }
+    if m == "blocks-4" { return .Some("Block monster (4 BLK)") }
+    if m == "double-double" { return .Some("Double-double") }
+    if m == "triple-double" { return .Some("Triple-double") }
+    .None
+}

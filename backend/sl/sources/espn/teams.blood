@@ -1,0 +1,229 @@
+/// ESPN's team list and team schedules, the same for every ESPN League: the
+/// rest of `src/lib/sources/espn/common.ts`.
+namespace sl.sources.espn
+
+@derive(Eq, Show, std.Json)
+pub struct EspnListTeam {
+    pub id: str,
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+    @std.Json(rename: "displayName", omit_empty: true) pub display_name: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnListEntry {
+    pub team: EspnListTeam,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnListLeague {
+    @std.Json(default: true) pub teams: Vec<EspnListEntry>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnListSport {
+    @std.Json(default: true) pub leagues: Vec<EspnListLeague>,
+}
+
+/// ESPN's site-API team list (`/teams`), the same shape for every League.
+@derive(Eq, Show, std.Json)
+pub struct EspnTeams {
+    @std.Json(default: true) pub sports: Vec<EspnListSport>,
+}
+
+/// `teams.sports?.[0]?.leagues?.[0]?.teams ?? []`.
+pub fn EspnTeams.list(t: EspnTeams) -> Vec<EspnListTeam> {
+    let out: Vec<EspnListTeam> = []
+    let .Some(s) = t.sports.get_view(0) else { return out }
+    let .Some(l) = s.leagues.get_view(0) else { return out }
+    for e in l.teams { out.push(e.team.clone()) }
+    out
+}
+
+/// A listed team as the shared model has it (`abbreviation ?? id`, `displayName ?? …`).
+/// `name_fallback_abbr` is the college adapters' `displayName ?? abbreviation`;
+/// the pros' is `displayName ?? id`.
+pub fn list_team(league: EspnLeague, t: EspnListTeam, name_fallback_abbr: bool) -> sl.model.SourceTeam {
+    let abbreviation: str = t.abbreviation.clone() ?? t.id.clone()
+    sl.model.SourceTeam {
+        source_id: t.id.clone(),
+        name: t.display_name.clone() ?? (if name_fallback_abbr { abbreviation.clone() } else { t.id.clone() }),
+        abbreviation: abbreviation.clone(),
+        logo_url: .Some(team_logo(league, abbreviation, t.id)),
+        rank: .None,
+        conference: .None,
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnScheduleCompetitor {
+    pub id: str,
+    @std.Json(rename_all: "camelCase") pub home_away: str,
+    /// A string, or `{ displayValue, value }`.
+    @std.Json(omit_empty: true) pub score: Option<sl.model.RawJson>,
+    pub team: EspnTeamRef,
+    @std.Json(omit_empty: true) pub linescores: Option<Vec<EspnLinescore>>,
+    @std.Json(omit_empty: true) pub rank: Option<i64>,
+    @std.Json(omit_empty: true) pub curated_rank: Option<EspnCuratedRank>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnScoreValue {
+    @std.Json(rename: "displayValue", omit_empty: true) pub display_value: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnScheduleCompetition {
+    @std.Json(omit_empty: true) pub status: Option<EspnStatus>,
+    @std.Json(default: true) pub competitors: Vec<EspnScheduleCompetitor>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnScheduleEvent {
+    pub id: str,
+    pub date: str,
+    @std.Json(default: true) pub competitions: Vec<EspnScheduleCompetition>,
+}
+
+/// ESPN's team schedule (`/teams/{id}/schedule`): scoreboard-like events, but
+/// scores are objects and the status sits on the competition.
+@derive(Eq, Show, std.Json)
+pub struct EspnTeamSchedule {
+    @std.Json(default: true) pub events: Vec<EspnScheduleEvent>,
+}
+
+/// A score as a scoreboard has it: the string, or an object's `displayValue`.
+priv fn score_text(raw: Option<sl.model.RawJson>) -> Option<str> {
+    let .Some(r) = raw else { return .None }
+    let t: str = r.json.trim().clone()
+    if t.starts_with("\"") {
+        let v: str = std.json.decode<str>(t) catch { _ => return .None }
+        return .Some(v)
+    }
+    if t.starts_with("{") {
+        let v: EspnScoreValue = std.json.decode<EspnScoreValue>(t) catch { _ => return .None }
+        return v.display_value.clone()
+    }
+    // A bare number: `Number(n)` reads the same text.
+    if t == "null" { .None } else { .Some(t) }
+}
+
+pub fn parse_team_schedule(schedule: EspnTeamSchedule, league: EspnLeague) -> Vec<sl.model.ScheduledGame> {
+    let events: Vec<EspnEvent> = []
+    for e in schedule.events {
+        let (status, competitors): (Option<EspnStatus>, Vec<EspnCompetitor>) = match e.competitions.get_view(0) {
+            .Some(c) => {
+                let cs: Vec<EspnCompetitor> = []
+                for t in c.competitors {
+                    cs.push(EspnCompetitor {
+                        id: t.id.clone(),
+                        home_away: t.home_away.clone(),
+                        score: score_text(t.score.clone()),
+                        team: t.team.clone(),
+                        linescores: t.linescores.clone(),
+                        rank: t.rank,
+                        curated_rank: t.curated_rank.clone(),
+                    })
+                }
+                (c.status.clone(), cs)
+            },
+            .None => (.None, []),
+        }
+        events.push(EspnEvent {
+            id: e.id.clone(),
+            date: e.date.clone(),
+            status,
+            competitions: [EspnScoreboardCompetition { competitors }],
+        })
+    }
+    parse_scoreboard(EspnScoreboard { events }, league)
+}
+
+/// `[...new Map(games.map((g) => [g.sourceGameId, g])).values()]`: one per
+/// Game, where it first appeared, holding its last version.
+pub fn unique_games(move games: Vec<sl.model.ScheduledGame>) -> Vec<sl.model.ScheduledGame> {
+    let at: Map<str, u64> = Map.new()
+    let out: Vec<Option<sl.model.ScheduledGame>> = []
+    for g in move games {
+        match at.lookup(g.source_game_id) {
+            .Some(i) => { out[i] = .Some(g) },
+            .None => {
+                at.insert(g.source_game_id.clone(), out.len())
+                out.push(.Some(g))
+            },
+        }
+    }
+    let result: Vec<sl.model.ScheduledGame> = []
+    for slot in move out {
+        if slot is .Some(g) { result.push(g) }
+    }
+    result
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnHref {
+    @std.Json(omit_empty: true) pub href: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EspnAbbr {
+    @std.Json(omit_empty: true) pub abbreviation: Option<str>,
+}
+
+/// One athlete on an ESPN team roster (NBA flat, NFL grouped by unit).
+@derive(Eq, Show, std.Json)
+pub struct EspnRosterAthlete {
+    pub id: str,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub full_name: Option<str>,
+    @std.Json(omit_empty: true) pub display_name: Option<str>,
+    @std.Json(omit_empty: true) pub position: Option<EspnAbbr>,
+    @std.Json(omit_empty: true) pub headshot: Option<EspnHref>,
+}
+
+pub fn roster_player(p: EspnRosterAthlete, team_id: str) -> sl.model.SourcePlayer {
+    sl.model.SourcePlayer {
+        source_id: p.id.clone(),
+        name: p.full_name.clone() ?? p.display_name.clone() ?? "#${p.id}",
+        team_source_id: .Some(team_id.clone()),
+        position: match p.position { .Some(a) => a.abbreviation.clone(), .None => .None },
+        headshot_url: .Some(sl.model.Nullable { value: espn_headshot(match p.headshot { .Some(h) => h.href.clone(), .None => .None }) }),
+    }
+}
+
+/// The NBA's roster (`/teams/{id}/roster`): its athletes, flat.
+@derive(Eq, Show, std.Json)
+pub struct NbaRoster {
+    @std.Json(default: true) pub athletes: Vec<EspnRosterAthlete>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NflRosterGroup {
+    @std.Json(default: true) pub items: Vec<EspnRosterAthlete>,
+}
+
+/// The NFL's roster: athletes by unit (offense, defense, special teams).
+@derive(Eq, Show, std.Json)
+pub struct NflRoster {
+    @std.Json(default: true) pub athletes: Vec<NflRosterGroup>,
+}
+
+/// `parseRoster` for the NBA (`grouped` false) or NFL (`grouped` true): every
+/// listed team, and each fetched roster's athletes.
+pub fn parse_roster(
+    league: EspnLeague,
+    teams: EspnTeams,
+    nba: Vec<(str, NbaRoster)>,
+    nfl: Vec<(str, NflRoster)>,
+) -> sl.model.SourceRoster {
+    let ts: Vec<sl.model.SourceTeam> = []
+    for t in teams.list() { ts.push(list_team(league, t, false)) }
+    let ps: Vec<sl.model.SourcePlayer> = []
+    for (team_id, r) in nba {
+        for p in r.athletes { ps.push(roster_player(p, team_id)) }
+    }
+    for (team_id, r) in nfl {
+        for g in r.athletes {
+            for p in g.items { ps.push(roster_player(p, team_id)) }
+        }
+    }
+    sl.model.SourceRoster { teams: ts, players: ps }
+}

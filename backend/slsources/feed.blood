@@ -1,0 +1,257 @@
+/// Where a Source's bytes come from, as a service so the adapters never know:
+/// the network (Blood's own HTTP/TLS 1.3 client, with `slnet`'s TLS 1.2 for
+/// servers that refuse 1.3), the network with every reply recorded, or a
+/// recording replayed (parity and tests).
+namespace slsources
+
+/// One HTTP reply, whatever its status.
+@derive(Eq, Show)
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+    /// `Retry-After`, in seconds, when the server sent one.
+    pub retry_after: Option<i64>,
+    /// The Odds API's `x-requests-remaining` (credits left), when sent.
+    pub requests_remaining: Option<i64> = .None,
+}
+
+/// The request never got a reply (DNS, TLS, timeout, a recording without it).
+@derive(Eq, Show)
+pub struct FeedError {
+    pub url: str,
+    pub why: str,
+    /// The server refused TLS 1.3 in its ServerHello: worth a TLS 1.2 try.
+    pub wants_tls12: bool = false,
+    pub timed_out: bool = false,
+}
+
+pub shareable service Feed {
+    fn get(url: str) -> Reply fails { FeedError };
+    /// A GET with extra request headers ("Name: value"), e.g. Kalshi's signature.
+    /// A recording keys by URL alone: headers carry timestamps and signatures.
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError };
+    /// A pause between retries (none when replaying).
+    fn sleep_ms(ms: i64);
+}
+
+/// Identifies this experiment to the Sources; no contact details.
+/// Production's `BROWSER_USER_AGENT` (sources/pool.ts): ESPN's edge refuses runtime defaults,
+/// and its Fantasy API refuses Workers' missing one, so Source calls pass as a browser.
+pub const USER_AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+
+priv fn fetch_native(url: str, headers: Vec<str>) -> Reply needs { http.Client } fails { FeedError } { fetch_via(url, headers, false)? }
+
+/// `raw_transport`: a transport failure's text as the host gave it (workerd's fetch message,
+/// as production's `String(error)` shows it), not Blood's error kind.
+priv fn fetch_via(url: str, headers: Vec<str>, raw_transport: bool) -> Reply needs { http.Client } fails { FeedError } {
+    // On the Worker (raw_transport), each attempt is abandoned after FETCH_TIMEOUT_MS, as
+    // production's fetchWithRetry does (`AbortSignal.timeout`).
+    let timeout = if raw_transport { http.ClientTimeout { connect_ms: FETCH_TIMEOUT_MS.to_u64(), headers_ms: FETCH_TIMEOUT_MS.to_u64(), total_ms: FETCH_TIMEOUT_MS.to_u64(), idle_ms: FETCH_TIMEOUT_MS.to_u64() } } else { http.ClientTimeout.default() }
+    let req = http.ClientRequest.get(url).with_timeout(timeout)
+        .with_header("User-Agent", USER_AGENT)
+        .with_header("Accept", "application/json") catch {
+        _ => fail FeedError { url: url.clone(), why: "bad header" },
+    }
+    for h in headers {
+        let colon: u64 = h.find(":") catch { NotFound => continue }
+        req = req.with_header(h[0..colon].trim(), h[colon + 1..].trim()) catch {
+            _ => fail FeedError { url: url.clone(), why: "bad header" },
+        }
+    }
+    let resp = http.execute_with_redirects(req, http.RedirectConfig {}) catch {
+        http.ClientError.Request { kind, .. } => {
+            let shown: str = match kind { http.RequestError.Transport { detail } if raw_transport => detail.clone(), _ => std.text.show(kind) }
+            let tls_hello: bool = kind is http.RequestError.Tls { .. } && shown.contains("Phase.ServerHello")
+            fail FeedError { url: url.clone(), why: shown.clone(), wants_tls12: tls_hello, timed_out: shown.contains("Timeout") }
+        },
+        http.ClientError.Response { status, kind, .. } => fail FeedError { url: url.clone(), why: "$status ${std.text.show(kind)}" },
+    }
+    let body: str = resp.text() catch { _ => fail FeedError { url: url.clone(), why: "not UTF-8" } }
+    Reply {
+        status: resp.status,
+        body,
+        retry_after: match resp.retry_after_secs() { .Some(s) => .Some(s.to_i64()), .None => .None },
+        requests_remaining: int_header_value(resp.header("x-requests-remaining")),
+    }
+}
+
+/// `Retry-After: <seconds>` from raw header lines.
+priv fn retry_after_of(headers: str) -> Option<i64> { int_header(headers, "retry-after") }
+
+priv fn int_header_value(v: Option<str>) -> Option<i64> {
+    let .Some(t) = v else { return .None }
+    let n: i64 = std.num.parse_i64(t.trim()) catch { _ => return .None }
+    .Some(n)
+}
+
+/// A whole-number header from raw header lines.
+priv fn int_header(headers: str, name: str) -> Option<i64> {
+    for line in headers.split("\r\n") {
+        let colon: u64 = line.find(":") catch { NotFound => continue }
+        if std.text.lower(line[0..colon].trim()) != name { continue }
+        let n: i64 = std.num.parse_i64(line[colon + 1..].trim()) catch { _ => return .None }
+        return .Some(n)
+    }
+    .None
+}
+
+priv fn fetch_tls12(url: str, headers: Vec<str>) -> Reply needs { std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } fails { FeedError } {
+    let all: Vec<str> = ["User-Agent: $USER_AGENT", "Accept: application/json"]
+    for h in headers { all.push(h.clone()) }
+    let r = slnet.get_tls12(url, all) catch {
+        e => fail FeedError { url: url.clone(), why: std.text.show(e) },
+    }
+    let body: str = std.text.from_utf8(r.body) catch { _ => fail FeedError { url: url.clone(), why: "not UTF-8" } }
+    Reply { status: r.status, body, retry_after: retry_after_of(r.headers), requests_remaining: int_header(r.headers, "x-requests-remaining") }
+}
+
+priv fn live_get(url: str, headers: Vec<str>) -> Reply needs { http.Client, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } fails { FeedError } {
+    // MLB's hydrate parameters carry brackets, which the TypeScript's fetch sends
+    // as they are; Blood's URL parser wants them escaped.
+    let wire: str = url.replace("[", "%5B").replace("]", "%5D")
+    try { fetch_native(wire, headers)? } catch {
+        FeedError { wants_tls12, .. } if wants_tls12 => fetch_tls12(wire, headers)?,
+        e => fail e,
+    }
+}
+
+/// The network, all in Blood.
+pub layer Feed.Live: Feed needs { http.Client, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
+    fn get(url: str) -> Reply fails { FeedError } { live_get(url, [])? }
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError } { live_get(url, headers)? }
+    fn sleep_ms(ms: i64) { std.sys.Clock.sleep(std.time.millis(ms)) }
+}
+
+/// The network through any `http.Client` alone: on a Cloudflare Worker, workerd's fetch
+/// (slworker's `http.Client` layer). workerd negotiates TLS itself, so there's no TLS 1.2
+/// fallback here (E-TLS12 and E-FALLBACK are native-only).
+pub layer Feed.Client: Feed needs { http.Client, std.sys.Clock } {
+    fn get(url: str) -> Reply fails { FeedError } { fetch_via(url.replace("[", "%5B").replace("]", "%5D"), [], true)? }
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError } { fetch_via(url.replace("[", "%5B").replace("]", "%5D"), headers, true)? }
+    fn sleep_ms(ms: i64) { std.sys.Clock.sleep(std.time.millis(ms)) }
+}
+
+/// A recording's file for `url`: 64-bit FNV-1a of its bytes, 16 hex digits,
+/// so any URL fits a file name (`oracle/emit.ts` computes the same).
+@overflow(wrap)
+pub fn record_key(url: str) -> str {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..url.len() {
+        h = (h ^ url.byte(i).to_u64()) * 0x100000001b3
+    }
+    let hex: str = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for k in 0..16u64 {
+        out.push_byte(hex.byte(((h >> (60 - 4 * k)) & 15)))
+    }
+    out.to_str() ?? ""
+}
+
+/// The recording key of a request: its URL, plus ESPN Fantasy's
+/// `x-fantasy-filter` when it has one (the same URL answers differently per
+/// filter). Timestamps, signatures and cookies stay out of the key.
+pub fn request_key(url0: str, headers: Vec<str>) -> str {
+    let url: str = redact_url(url0)
+    for h in headers {
+        if std.text.lower(h).starts_with("x-fantasy-filter:") {
+            let colon: u64 = h.find(":") catch { NotFound => 0 }
+            return record_key("$url\n${h[colon + 1..].trim()}")
+        }
+    }
+    record_key(url)
+}
+
+/// A URL as a recording keeps it: an `apiKey=` parameter's value (The Odds
+/// API's credential) replaced by `[redacted]`, so no key reaches the disk and
+/// a replay finds the same file whatever key it's given.
+pub fn redact_url(url: str) -> str {
+    let at: u64 = url.find("apiKey=") catch { NotFound => return url.clone() }
+    let from: u64 = at + 7
+    let to: u64 = from
+    while to < url.len() && url.byte(to) != '&' && url.byte(to) != '#' { to += 1 }
+    "${url[0..from]}[redacted]${url[to..]}"
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RecordMeta {
+    pub url: str,
+    pub status: u16,
+    @std.Json(rename: "retryAfter", omit_empty: true) pub retry_after: Option<i64>,
+    @std.Json(rename: "requestsRemaining", omit_empty: true) pub requests_remaining: Option<i64> = .None,
+}
+
+/// The network, with every reply kept under `dir` (`<key>.json` body, `<key>.meta` status).
+pub layer Feed.Recording(dir: str): Feed needs { http.Client, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Fs } {
+    fn get(url: str) -> Reply fails { FeedError } { record(dir, url, [])? }
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError } { record(dir, url, headers)? }
+    fn sleep_ms(ms: i64) { std.sys.Clock.sleep(std.time.millis(ms)) }
+}
+
+priv fn record(dir: str, url: str, headers: Vec<str>) -> Reply needs { http.Client, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Fs } fails { FeedError } {
+    record_as(dir, url, headers, request_key(url, headers))?
+}
+
+priv fn record_as(dir: str, url: str, headers: Vec<str>, key: str) -> Reply needs { http.Client, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Fs } fails { FeedError } {
+    let r = live_get(url, headers)?
+    let meta = RecordMeta { url: redact_url(url), status: r.status, retry_after: r.retry_after, requests_remaining: r.requests_remaining }
+    std.sys.Fs.write_atomic("$dir/$key.meta", std.json.encode(meta)) ?? ()
+    std.sys.Fs.write_atomic("$dir/$key.json", r.body) ?? ()
+    r
+}
+
+/// The network recorded, with request headers dropped: Kalshi's public market
+/// data read without a Viewer's key (the client still signs, with a throwaway
+/// test key; the signature never leaves the machine).
+pub layer Feed.RecordingPublic(dir: str): Feed needs { http.Client, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Fs } {
+    fn get(url: str) -> Reply fails { FeedError } { record(dir, url, [])? }
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError } { record_as(dir, url, [], request_key(url, headers))? }
+    fn sleep_ms(ms: i64) { std.sys.Clock.sleep(std.time.millis(ms)) }
+}
+
+/// A recording, replayed: a URL that wasn't recorded fails as a network error would.
+pub layer Feed.Replay(dir: str): Feed needs { std.sys.Fs } {
+    fn get(url: str) -> Reply fails { FeedError } { replay(dir, url, request_key(url, []))? }
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError } { replay(dir, url, request_key(url, headers))? }
+    fn sleep_ms(ms: i64) {}
+}
+
+priv fn replay(dir: str, url: str, key: str) -> Reply needs { std.sys.Fs } fails { FeedError } {
+    let meta_text: str = std.sys.Fs.read_text("$dir/$key.meta") catch {
+        _ => fail FeedError { url: url.clone(), why: "not recorded" },
+    }
+    let meta: RecordMeta = std.json.decode<RecordMeta>(meta_text) catch {
+        _ => fail FeedError { url: url.clone(), why: "bad recording" },
+    }
+    let body: str = std.sys.Fs.read_text("$dir/$key.json") ?? ""
+    Reply { status: meta.status, body, retry_after: meta.retry_after, requests_remaining: meta.requests_remaining }
+}
+
+/// No network: every request fails as the parity oracle's fetch does
+/// (`fetch failed (offline: <url>)`).
+pub layer Feed.Offline: Feed {
+    fn get(url: str) -> Reply fails { FeedError } { fail FeedError { url: url.clone(), why: "fetch failed (offline: $url)" } }
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError } { fail FeedError { url: url.clone(), why: "fetch failed (offline: $url)" } }
+    fn sleep_ms(ms: i64) {}
+}
+
+/// Replies from a fixture directory (recordings' format); a request it
+/// hasn't got fails as the parity oracle's fetch does when offline.
+pub layer Feed.Fixture(dir: str): Feed needs { std.sys.Fs } {
+    fn get(url: str) -> Reply fails { FeedError } { fixture(dir, url, request_key(url, []))? }
+    fn get_with(url: str, headers: Vec<str>) -> Reply fails { FeedError } { fixture(dir, url, request_key(url, headers))? }
+    fn sleep_ms(ms: i64) {}
+}
+
+/// The first of the directories (`a:b:c`) that has the reply.
+priv fn fixture(dirs: str, url: str, key: str) -> Reply needs { std.sys.Fs } fails { FeedError } {
+    for dir in dirs.split(":") {
+        if dir == "" { continue }
+        let r: Result<Reply, FeedError> = try replay(dir, url, key)
+        match r {
+            .Ok(reply) => return reply,
+            .Err(FeedError { why, .. }) if why == "not recorded" => continue,
+            .Err(e) => fail e,
+        }
+    }
+    fail FeedError { url: url.clone(), why: "fetch failed (offline: $url)" }
+}

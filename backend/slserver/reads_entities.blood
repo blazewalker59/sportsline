@@ -1,0 +1,394 @@
+/// The entity screens (docs/api-v1.md, "Entity screens"): a Play
+/// (`games/playDetail.ts`), a Player (`players/read.ts`, `cards.ts`), a Team
+/// (`teams/read.ts`, `games.ts`), with the Viewer's Predictions and Fantasy
+/// entries on them (`api/entityRoutes.ts`, `model/entityStakes.ts`).
+namespace slserver
+
+@derive(sql.Row)
+pub struct TeamRow {
+    pub id: str,
+    pub league: str,
+    pub name: str,
+    pub abbreviation: str,
+    pub logo_url: Option<str>,
+}
+
+/// `teamRef(t, rank)`: name and colors, a rank, no conference.
+pub fn card_team(t: TeamRow, rank: Option<i64>) -> sl.timeline.TeamRef {
+    sl.timeline.TeamRef {
+        id: t.id.clone(), abbreviation: t.abbreviation.clone(), logo_url: t.logo_url.clone(), name: .Some(t.name.clone()),
+        colors: sl.brand.team_colors(sl.model.League.parse(t.league) ?? .Nhl, t.name), rank: sl.model.tri_nullable(rank), conference: "",
+    }
+}
+
+@derive(sql.Row)
+priv struct CardRow { id: str, headshot_url: Option<str>, t_id: Option<str>, t_league: Option<str>, t_name: Option<str>, t_abbreviation: Option<str>, t_logo_url: Option<str> }
+
+priv fn team_of_card(r: CardRow) -> Option<sl.timeline.TeamRef> {
+    match (r.t_id, r.t_league, r.t_name, r.t_abbreviation) {
+        (.Some(id), .Some(l), .Some(n), .Some(a)) => .Some(card_team(TeamRow { id: id.clone(), league: l.clone(), name: n.clone(), abbreviation: a.clone(), logo_url: r.t_logo_url.clone() }, .None)),
+        _ => .None,
+    }
+}
+
+// ---- Play Detail ----
+
+@derive(Eq, Show, std.Json)
+pub struct PlayPlayer {
+    pub player: sl.timeline.TimelinePlayer,
+    pub lines: Vec<str>,
+    @std.Json(rename: "headshotUrl") pub headshot_url: Option<str>,
+    pub team: Option<sl.timeline.TeamRef>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlayDetail {
+    pub item: sl.timeline.TimelineItem,
+    pub game: sl.timeline.GameSummary,
+    pub players: Vec<PlayPlayer>,
+}
+
+@derive(sql.Row)
+priv struct StatPlayRow { sequence: i64, play_type: Option<str>, segment_label: str, away_score: i64, home_score: i64, players: str, detail: Option<str> }
+
+/// A Play, its Game and its Involved Players' lines; `None` if unknown.
+pub fn read_play_detail(play_id: str) -> Option<PlayDetail> needs { sql.Db } fails { sql.Error } {
+    let .Some(row) = sql"SELECT id, game_id, league, sports_day, kind, side, sequence, occurred_at, segment_label, away_score, home_score, description, play_type, significance, milestone, status, revised_at, overturn_of, players, detail FROM timeline_items WHERE id = $play_id".query_opt<ItemRowDb>()? else { return .None }
+    let .Some(g) = sql"${sql.frag(GAME_JOIN)} WHERE g.id = ${row.game_id}".query_opt<GameJoin>()? else { return .None }
+    let summary = to_game_summary(g)
+    let item = to_timeline_item(row, summary.away_team, summary.home_team)
+    let players: Vec<sl.timeline.TimelinePlayer> = std.json.decode<Vec<sl.timeline.TimelinePlayer>>(row.players) ?? []
+    let lines: Map<str, Vec<str>> = Map.new()
+    if row.league == "mlb" && row.kind == "play" {
+        let earlier = sql"SELECT sequence, play_type, segment_label, away_score, home_score, players, detail FROM timeline_items WHERE game_id = ${row.game_id} AND kind = 'play' AND sequence <= ${row.sequence}".query_as<StatPlayRow>()?
+        let plays: Vec<sl.leagues.StatPlay> = []
+        for p in earlier {
+            let ps: Vec<sl.leagues.StatPlayer> = std.json.decode<Vec<sl.leagues.StatPlayer>>(p.players) ?? []
+            plays.push(sl.leagues.StatPlay {
+                sequence: p.sequence.to_f64(), play_type: p.play_type.clone(), segment_label: p.segment_label.clone(),
+                score: sl.model.Score { away: p.away_score, home: p.home_score }, players: ps,
+                plate_appearance: is_plate_appearance(p.detail.clone()),
+                detail: match p.detail { .Some(d) => .Some(sl.model.RawJson { json: d.clone() }), .None => .None },
+            })
+        }
+        for pl in players {
+            let .Some(pid) = pl.id else { continue }
+            let ls: Vec<str> = []
+            for l in sl.leagues.mlb_lines_as_of(plays, pid, row.sequence.to_f64()) { ls.push(sl.leagues.format_line(l)) }
+            lines.insert(pid.clone(), ls)
+        }
+    }
+    let ids: Vec<str> = []
+    for pl in players { if pl.id is .Some(id) { ids.push(id.clone()) } }
+    let cards: Map<str, CardRow> = Map.new()
+    if ids.len() > 0 {
+        for c in sql"SELECT p.id AS id, p.headshot_url AS headshot_url, t.id AS t_id, t.league AS t_league, t.name AS t_name, t.abbreviation AS t_abbreviation, t.logo_url AS t_logo_url FROM players p LEFT JOIN teams t ON t.id = p.team_id WHERE p.id IN ${sql.list(ids)}".query_as<CardRow>()? { cards.insert(c.id.clone(), c.clone()) }
+    }
+    let out: Vec<PlayPlayer> = []
+    for pl in players {
+        let id: str = pl.id.clone() ?? ""
+        let card: Option<CardRow> = cards.lookup(id)
+        out.push(PlayPlayer {
+            player: pl.clone(), lines: lines.lookup(id) ?? [],
+            headshot_url: match card { .Some(c) => c.headshot_url.clone(), .None => .None },
+            team: match card { .Some(c) => team_of_card(c), .None => .None },
+        })
+    }
+    .Some(PlayDetail { item, game: summary, players: out })
+}
+
+/// MLB plate appearances carry their Pitches; in-PA actions don't.
+priv fn is_plate_appearance(detail: Option<str>) -> bool {
+    let .Some(d) = detail else { return false }
+    let doc = std.json.Doc.parse(d) catch { _ => return false }
+    let root = doc.root()
+    root.is_object() && match root.get("pitches") { .Some(p) => p.is_array(), .None => false }
+}
+
+// ---- Players ----
+
+@derive(sql.Row)
+priv struct PlayerTeamRow {
+    id: str, league: str, name: str, team_id: Option<str>, position: Option<str>, headshot_url: Option<str>,
+    t_id: Option<str>, t_league: Option<str>, t_name: Option<str>, t_abbreviation: Option<str>, t_logo_url: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlayerProfile {
+    pub id: str,
+    pub name: str,
+    pub league: str,
+    pub position: Option<str>,
+    @std.Json(rename: "headshotUrl") pub headshot_url: Option<str>,
+    pub team: Option<sl.timeline.TeamRef>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlayerPage {
+    pub player: PlayerProfile,
+    pub items: Vec<sl.timeline.TimelineItem>,
+    @std.Json(rename: "nextBefore") pub next_before: Option<str>,
+}
+
+/// An item with the Player page's Teams: name, colors and rank, no conference.
+priv fn card_item(r: ItemJoin) -> sl.timeline.TimelineItem {
+    let item = item_of_join(r)
+    item.away_team = card_team(TeamRow { id: r.a_id.clone(), league: r.a_league.clone(), name: r.a_name.clone(), abbreviation: r.a_abbreviation.clone(), logo_url: r.a_logo_url.clone() }, r.away_rank)
+    item.home_team = card_team(TeamRow { id: r.h_id.clone(), league: r.h_league.clone(), name: r.h_name.clone(), abbreviation: r.h_abbreviation.clone(), logo_url: r.h_logo_url.clone() }, r.home_rank)
+    item
+}
+
+pub fn read_player_page(player_id: str, before: Option<str>) -> Option<PlayerPage> needs { sql.Db } fails { sql.Error } {
+    let .Some(p) = sql"SELECT p.id AS id, p.league AS league, p.name AS name, p.team_id AS team_id, p.position AS position, p.headshot_url AS headshot_url, t.id AS t_id, t.league AS t_league, t.name AS t_name, t.abbreviation AS t_abbreviation, t.logo_url AS t_logo_url FROM players p LEFT JOIN teams t ON t.id = p.team_id WHERE p.id = $player_id".query_opt<PlayerTeamRow>()? else { return .None }
+    let rows: Vec<ItemJoin> = match before {
+        .Some(b) if b != "" => sql"${sql.frag(ITEM_JOIN)} WHERE t.id IN (SELECT item_id FROM item_players WHERE player_id = $player_id) AND t.occurred_at < $b ORDER BY t.occurred_at DESC, t.sequence DESC, t.rowid DESC LIMIT 51".query_as<ItemJoin>()?,
+        _ => sql"${sql.frag(ITEM_JOIN)} WHERE t.id IN (SELECT item_id FROM item_players WHERE player_id = $player_id) ORDER BY t.occurred_at DESC, t.sequence DESC, t.rowid DESC LIMIT 51".query_as<ItemJoin>()?,
+    }
+    let items: Vec<sl.timeline.TimelineItem> = []
+    for i in 0..std.num.min(rows.len(), 50) { items.push(card_item(rows[i])) }
+    let team: Option<sl.timeline.TeamRef> = match (p.t_id, p.t_league, p.t_name, p.t_abbreviation) {
+        (.Some(id), .Some(l), .Some(n), .Some(a)) => .Some(card_team(TeamRow { id: id.clone(), league: l.clone(), name: n.clone(), abbreviation: a.clone(), logo_url: p.t_logo_url.clone() }, .None)),
+        _ => .None,
+    }
+    .Some(PlayerPage {
+        player: PlayerProfile { id: p.id.clone(), name: p.name.clone(), league: p.league.clone(), position: p.position.clone(), headshot_url: p.headshot_url.clone(), team },
+        items,
+        next_before: if rows.len() > 50 { .Some(rows[49].occurred_at.clone()) } else { .None },
+    })
+}
+
+@derive(sql.Row)
+priv struct SourceIdRow { source_id: str }
+
+@derive(sql.Row)
+priv struct PlayerRow { id: str, league: str, name: str, team_id: Option<str>, position: Option<str>, headshot_url: Option<str> }
+
+@derive(sql.Row)
+priv struct NameAbbr { name: str, abbreviation: str }
+
+@derive(Eq, Show, std.Json)
+pub struct PlayerLine {
+    pub title: str,
+    pub columns: Vec<str>,
+    pub values: Vec<sl.model.Cell>,
+}
+
+/// The Source's overview of a Player, the current Game and their line in it.
+pub fn read_player_detail(player_id: str, now_ms: i64) -> Option<str> needs { PushTransport, std.sys.Random, slsources.Feed, sql.Db, std.sys.Stdio } fails { sql.Error } {
+    let .Some(p) = sql"SELECT id, league, name, team_id, position, headshot_url FROM players WHERE id = $player_id".query_opt<PlayerRow>()? else { return .None }
+    let league = sl.model.League.parse(p.league) ?? .Nhl
+    let source: str = slsources.source_name(league)
+    let pid_src: Option<str> = match sql"SELECT source_id FROM source_ids WHERE entity = 'player' AND source = $source AND internal_id = ${p.id}".query_opt<SourceIdRow>()? { .Some(r) => .Some(r.source_id.clone()), .None => .None }
+    let overview: Option<sl.model.PlayerOverview> = match pid_src {
+        .None => .None,
+        .Some(sid) => {
+            let team_src: Option<str> = match p.team_id {
+                .Some(t) => match sql"SELECT source_id FROM source_ids WHERE entity = 'team' AND source = $source AND internal_id = $t".query_opt<SourceIdRow>()? { .Some(r) => .Some(r.source_id.clone()), .None => .None },
+                .None => .None,
+            }
+            match player_overview_of(league, sid, team_src, now_ms) {
+                .Ok(o) => o,
+                .Err(message) => {
+                    report_error("source", message, [("step", std.json.encode("player-overview")), ("playerId", std.json.encode(p.id))], now_ms)
+                    .None
+                },
+            }
+        },
+    }
+    // The current Game: live, else next, else the latest final, within ten days.
+    let current: Option<(sl.timeline.GameSummary, Vec<PlayerLine>)> = match p.team_id {
+        .None => .None,
+        .Some(tid) => {
+            let today: str = sl.sportsday.sports_day_of(now_ms)
+            let until: str = sl.sportsday.shift(today, 10)
+            let rows = sql"${sql.frag(GAME_JOIN)} WHERE (g.away_team_id = $tid OR g.home_team_id = $tid) AND g.sports_day >= $today AND g.sports_day <= $until ORDER BY g.starts_at ASC".query_as<GameJoin>()?
+            let pick: Option<GameJoin> = .None
+            for r in rows { if pick is .None && (r.status == "live" || r.status == "delayed") { pick = .Some(r.clone()) } }
+            if pick is .None { for r in rows { if pick is .None && r.status == "scheduled" { pick = .Some(r.clone()) } } }
+            if pick is .None { for r in rows { if r.status == "final" { pick = .Some(r.clone()) } } }
+            match pick {
+                .None => .None,
+                .Some(g) => {
+                    let line: Vec<PlayerLine> = []
+                    if g.box is .Some(b) {
+                        if decode_opt<sl.games.GameBox>(b) is .Some(gb) {
+                            for t in gb.tables { for r in t.rows { if r.player.id == .Some(p.id.clone()) { line.push(PlayerLine { title: t.title.clone(), columns: t.columns.clone(), values: r.values.clone() }) } } }
+                        }
+                    }
+                    .Some((to_game_summary(g), line))
+                },
+            }
+        },
+    }
+    let o = overview
+    // Some Sources name opponents in full ("Minnesota Twins"): abbreviate.
+    if o is .Some(ov) && (ov.recent.any { g => sl.model.utf16_len(g.opponent) > 4 }) {
+        let names: Map<str, str> = Map.new()
+        for t in sql"SELECT name, abbreviation FROM teams WHERE league = ${p.league}".query_as<NameAbbr>()? { names.insert(t.name.clone(), t.abbreviation.clone()) }
+        let fixed = ov.clone()
+        for i in 0..fixed.recent.len() { fixed.recent[i].opponent = names.lookup(fixed.recent[i].opponent) ?? fixed.recent[i].opponent.clone() }
+        o = .Some(fixed)
+    }
+    let game: str = match current { .Some((g, _)) => std.json.encode(g), .None => "null" }
+    let line: str = match current { .Some((_, l)) => std.json.encode(l), .None => "[]" }
+    .Some("{\"overview\":${std.json.encode(o)},\"game\":$game,\"line\":$line}")
+}
+
+priv fn player_overview_of(league: sl.model.League, sid: str, team: Option<str>, now_ms: i64) -> Result<Option<sl.model.PlayerOverview>, str> needs { slsources.Feed } {
+    let o = slsources.player_overview(league, sid, team, now_ms) catch { e => return Result.Err(e.message.clone()) }
+    Result.Ok(o)
+}
+
+/// The Viewer's open Predictions, or none without a Kalshi link.
+priv fn open_predictions(ctx: Ctx) -> Vec<PredictionView> needs { sql.Db } fails { sql.Error } {
+    if read_kalshi_connection(ctx.viewer.id)? is .None { return [] }
+    read_predictions(ctx.viewer.id, false, ctx.now_ms)?
+}
+
+priv fn predictions_on(preds: Vec<PredictionView>, player_id: Option<str>, team_id: Option<str>) -> Vec<PredictionView> {
+    let out: Vec<PredictionView> = []
+    for p in preds {
+        if p.status != "open" { continue }
+        let hit: bool = p.legs.any { l => match player_id { .Some(pid) if pid != "" => l.player_id == .Some(pid.clone()), _ => match team_id { .Some(tid) if tid != "" => l.team_id == .Some(tid.clone()), _ => false } } }
+        if hit { out.push(p.clone()) }
+    }
+    out
+}
+
+/// A Player's Fantasy entries: each enabled league's side with them in its Lineup.
+priv fn fantasy_entries(views: Vec<FantasyLeagueView>, player_id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in views {
+        if !v.enabled || v.matchup == "null" { continue }
+        let doc = std.json.Doc.parse(v.matchup) catch { _ => continue }
+        let m = doc.root()
+        for side in ["mine", "opponent"] {
+            let .Some(team) = m.get(side) else { continue }
+            if team.is_null() { continue }
+            let .Some(lineup) = team.get("lineup") else { continue }
+            for i in 0..lineup.len() {
+                let .Some(pl) = lineup.at(i) else { continue }
+                let hit: bool = match pl.get("playerId") { .Some(x) => x.as_str() == .Some(player_id.clone()), .None => false }
+                if !hit { continue }
+                let name: str = match team.get("name") { .Some(n) => raw_of(n), .None => "null" }
+                out.push("{\"league\":{\"id\":${std.json.encode(v.id)},\"sport\":${std.json.encode(v.sport)},\"provider\":${std.json.encode(v.provider)},\"name\":${std.json.encode(v.name)},\"teamName\":${std.json.encode(v.team_name)}},\"side\":${std.json.encode(side)},\"team\":$name,\"player\":${raw_of(pl)}}")
+                break
+            }
+        }
+    }
+    out
+}
+
+/// The Player screen's first load: the page, with the Viewer's Predictions
+/// and Fantasy Matchups that have them.
+pub fn read_player_screen(ctx: Ctx, player_id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let .Some(page) = read_player_page(player_id, .None)? else { return .None }
+    let preds = open_predictions(ctx)?
+    let leagues = read_fantasy_leagues(ctx.viewer.id)?
+    let p: str = std.json.encode(page)
+    .Some("${p[0..p.len() - 1]},\"predictions\":${std.json.encode(predictions_on(preds, .Some(player_id.clone()), .None))},\"fantasy\":[${std.text.join(fantasy_entries(leagues, player_id), ",")}]}")
+}
+
+// ---- Teams ----
+
+@derive(sql.Row)
+priv struct RosterRow { id: str, name: str, position: Option<str>, headshot_url: Option<str> }
+
+@derive(sql.Row)
+priv struct ConfRow { home: str, home_conference: Option<str>, away_conference: Option<str> }
+
+priv fn result_of(g: sl.model.ScheduledGame, home: bool) -> Option<str> {
+    if !(g.status is .Final) { return .None }
+    let us: i64 = if home { g.score.home } else { g.score.away }
+    let them: i64 = if home { g.score.away } else { g.score.home }
+    if us > them { return .Some("W") }
+    if us == them { return .Some("T") }
+    .Some(if g.overtime == .Some(true) { "OTL" } else { "L" })
+}
+
+pub fn read_team_page(team_id: str, now_ms: i64) -> Option<str> needs { PushTransport, std.sys.Random, slsources.Feed, sql.Db, std.sys.Stdio } fails { sql.Error } {
+    let .Some(team) = sql"SELECT id, league, name, abbreviation, logo_url FROM teams WHERE id = $team_id".query_opt<TeamRow>()? else { return .None }
+    let league = sl.model.League.parse(team.league) ?? .Nhl
+    let source: str = slsources.source_name(league)
+    let src: Option<str> = match sql"SELECT source_id FROM source_ids WHERE entity = 'team' AND source = $source AND internal_id = ${team.id}".query_opt<SourceIdRow>()? { .Some(r) => .Some(r.source_id.clone()), .None => .None }
+    let roster = sql"SELECT id, name, position, headshot_url FROM players WHERE team_id = ${team.id} ORDER BY position ASC, name ASC, rowid ASC".query_as<RosterRow>()?
+    let latest: Option<ConfRow> = if league is .Cfb {
+        sql"SELECT home_team_id AS home, home_conference, away_conference FROM games WHERE (home_team_id = ${team.id} OR away_team_id = ${team.id}) AND (home_conference IS NOT NULL OR away_conference IS NOT NULL) ORDER BY starts_at DESC".query_opt<ConfRow>()?
+    } else { .None }
+    let schedule: Vec<sl.model.ScheduledGame> = []
+    let schedule_error: bool = false
+    if src is .Some(sid) {
+        match team_schedule_of(league, sid, team.abbreviation, now_ms) {
+            .Ok(s) => { schedule = s },
+            .Err(message) => {
+                report_error("source", message, [("step", std.json.encode("team-schedule")), ("teamId", std.json.encode(team.id))], now_ms)
+                schedule_error = true
+            },
+        }
+    }
+    schedule.sort_by { a, b => let c: i64 = sl.time.compare_starts(a.starts_at, b.starts_at); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let game_src: Vec<str> = []
+    let opp_src: Vec<str> = []
+    for g in schedule {
+        game_src.push(g.source_game_id.clone())
+        let home: bool = src == .Some(g.home.source_id.clone())
+        opp_src.push(if home { g.away.source_id.clone() } else { g.home.source_id.clone() })
+    }
+    let game_ids = lookup_ids("game", source, dedupe(game_src))?
+    let team_ids = lookup_ids("team", source, dedupe(opp_src))?
+    let games_out: Vec<str> = []
+    let results: Vec<Option<str>> = []
+    for g in schedule {
+        let home: bool = src == .Some(g.home.source_id.clone())
+        let opp = if home { g.away.clone() } else { g.home.clone() }
+        let result = result_of(g, home)
+        results.push(result.clone())
+        let rank: str = match opp.rank { .Some(n) => match n.value { .Some(r) => "$r", .None => "null" }, .None => "null" }
+        games_out.push("{\"sourceGameId\":${std.json.encode(g.source_game_id)},\"gameId\":${std.json.encode(game_ids.lookup(g.source_game_id))},\"sportsDay\":${std.json.encode(g.sports_day)},\"startsAt\":${std.json.encode(sl.time.canonical_start(g.starts_at))},\"status\":${std.json.encode(g.status)},\"home\":$home,\"opponent\":{\"id\":${std.json.encode(team_ids.lookup(opp.source_id))},\"name\":${std.json.encode(opp.name)},\"abbreviation\":${std.json.encode(opp.abbreviation)},\"logoUrl\":${std.json.encode(opp.logo_url)},\"rank\":$rank},\"score\":{\"team\":${if home { g.score.home } else { g.score.away }},\"opponent\":${if home { g.score.away } else { g.score.home }}},\"result\":${std.json.encode(result)}}")
+    }
+    // This week's rank: the next Game's, else the latest one's.
+    let upcoming: Option<sl.model.ScheduledGame> = match (schedule.find_index { g => !(g.status is .Final) }) { .Some(i) => .Some(schedule[i].clone()), .None => if schedule.len() > 0 { .Some(schedule[schedule.len() - 1].clone()) } else { .None } }
+    let rank: str = match upcoming {
+        .Some(g) => {
+            let us = if src == .Some(g.home.source_id.clone()) { g.home.clone() } else { g.away.clone() }
+            match us.rank { .Some(n) => match n.value { .Some(r) => "$r", .None => "null" }, .None => "null" }
+        },
+        .None => "null",
+    }
+    let conference: Option<str> = match latest { .Some(c) => if c.home == team.id { c.home_conference.clone() } else { c.away_conference.clone() }, .None => .None }
+    let roster_out: Vec<str> = []
+    for r in roster { roster_out.push("{\"id\":${std.json.encode(r.id)},\"name\":${std.json.encode(r.name)},\"position\":${std.json.encode(r.position)},\"headshotUrl\":${std.json.encode(r.headshot_url)}}") }
+    let colors = sl.brand.team_colors(league, team.name)
+    .Some("{\"team\":{\"id\":${std.json.encode(team.id)},\"name\":${std.json.encode(team.name)},\"abbreviation\":${std.json.encode(team.abbreviation)},\"logoUrl\":${std.json.encode(team.logo_url)},\"league\":${std.json.encode(team.league)},\"colors\":${std.json.encode(colors)},\"rank\":$rank,\"conference\":${std.json.encode(conference)},\"record\":${std.json.encode(record_of(league, results))}},\"games\":[${std.text.join(games_out, ",")}],\"roster\":[${std.text.join(roster_out, ",")}],\"scheduleError\":$schedule_error}")
+}
+
+priv fn dedupe(xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs { if !out.contains(x) { out.push(x.clone()) } }
+    out
+}
+
+priv fn record_of(league: sl.model.League, results: Vec<Option<str>>) -> Option<str> {
+    let w: i64 = 0
+    let l: i64 = 0
+    let t: i64 = 0
+    let otl: i64 = 0
+    for r in results {
+        match r { .Some(x) => if x == "W" { w += 1 } else if x == "L" { l += 1 } else if x == "T" { t += 1 } else if x == "OTL" { otl += 1 }, .None => {} }
+    }
+    if w + l + t + otl == 0 { return .None }
+    if league is .Nhl { return .Some("$w–$l–$otl") }
+    if t > 0 { .Some("$w–${l + otl}–$t") } else { .Some("$w–${l + otl}") }
+}
+
+priv fn team_schedule_of(league: sl.model.League, sid: str, abbreviation: str, now_ms: i64) -> Result<Vec<sl.model.ScheduledGame>, str> needs { slsources.Feed } {
+    let s = slsources.team_schedule(league, slsources.TeamRef { source_id: sid.clone(), abbreviation: abbreviation.clone() }, now_ms) catch { e => return Result.Err(e.message.clone()) }
+    Result.Ok(s)
+}
+
+/// The Team page and the Viewer's open Predictions on the Team.
+pub fn read_team_screen(ctx: Ctx, team_id: str) -> Option<str> needs { PushTransport, std.sys.Random, slsources.Feed, sql.Db, std.sys.Stdio } fails { sql.Error } {
+    let .Some(page) = read_team_page(team_id, ctx.now_ms)? else { return .None }
+    let preds = open_predictions(ctx)?
+    .Some("${page[0..page.len() - 1]},\"predictions\":${std.json.encode(predictions_on(preds, .None, .Some(team_id.clone())))}}")
+}

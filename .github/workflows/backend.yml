@@ -1,0 +1,49 @@
+name: Backend
+# The Blood backend (backend/): check every package, run its unit and property tests, build the
+# Worker, and run the golden /api/v1 regression against production's recorded answers. No deploy
+# here (deploys belong to the CI change for the split; see backend/docs/deploy.md).
+on:
+  pull_request:
+    paths: ['backend/**', 'drizzle/**', '.github/workflows/backend.yml']
+  push:
+    branches: [main]
+    paths: ['backend/**', 'drizzle/**', '.github/workflows/backend.yml']
+  workflow_dispatch:
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  backend:
+    # Blood 0.0.19's macOS arm64 release, and Homebrew's lld for the wasm32 link.
+    runs-on: macos-14
+    timeout-minutes: 45
+    env:
+      BLOOD_VERSION: 0.0.19
+      BLOOD_SHA256: 7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood (official release, checksum pinned)
+        run: |
+          d="$RUNNER_TEMP/blood"; mkdir -p "$d"
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-macos-arm64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$d"
+          echo "$d" >> "$GITHUB_PATH"
+          echo "BLOOD_HOME=$d" >> "$GITHUB_ENV"
+      - name: Install lld (wasm-ld)
+        run: |
+          brew install lld
+          echo "BLOOD_WASM_LD=$(brew --prefix lld)/bin/wasm-ld" >> "$GITHUB_ENV"
+      - name: Check
+        run: blood check
+      - name: Unit and property tests
+        run: blood test sl slnet slserver
+      - name: Build the Worker
+        run: ./worker/build.sh
+      - name: Golden /api/v1 regression
+        run: ./test/golden/run.sh

@@ -1,0 +1,38 @@
+/// `src/lib/players/nbaBenchmarks.json` (season 2025-26), generated: group,
+/// label, then the 25th, 50th and 75th percentiles.
+namespace sl.players
+
+pub fn benchmark_rows() -> Vec<(str, str, f64, f64, f64)> {
+    [
+        ("guards", "FG%", 42.5, 44.3, 46.1),
+        ("guards", "3P%", 34.1, 36.2, 38.2),
+        ("guards", "FT%", 77.9, 81.1, 83.7),
+        ("guards", "REB", 2.3, 2.9, 3.5),
+        ("guards", "AST", 1.8, 2.6, 3.6),
+        ("guards", "BLK", 0.2, 0.2, 0.3),
+        ("guards", "STL", 0.6, 0.8, 1.0),
+        ("guards", "PF", 1.5, 1.8, 2.0),
+        ("guards", "TO", 0.9, 1.2, 1.5),
+        ("guards", "PTS", 7.4, 9.4, 12.8),
+        ("forwards", "FG%", 45.3, 47.0, 49.2),
+        ("forwards", "3P%", 33.8, 35.2, 37.0),
+        ("forwards", "FT%", 72.5, 76.6, 79.5),
+        ("forwards", "REB", 3.4, 4.1, 5.1),
+        ("forwards", "AST", 1.2, 1.6, 2.3),
+        ("forwards", "BLK", 0.3, 0.4, 0.6),
+        ("forwards", "STL", 0.6, 0.8, 0.9),
+        ("forwards", "PF", 1.6, 1.9, 2.2),
+        ("forwards", "TO", 0.8, 1.0, 1.4),
+        ("forwards", "PTS", 7.4, 9.6, 13.0),
+        ("centers", "FG%", 51.5, 54.7, 59.5),
+        ("centers", "3P%", 33.3, 35.9, 36.2),
+        ("centers", "FT%", 65.3, 71.1, 75.7),
+        ("centers", "REB", 5.1, 6.7, 8.0),
+        ("centers", "AST", 1.1, 1.5, 2.0),
+        ("centers", "BLK", 0.7, 0.8, 1.1),
+        ("centers", "STL", 0.5, 0.6, 0.8),
+        ("centers", "PF", 1.9, 2.2, 2.4),
+        ("centers", "TO", 0.8, 1.1, 1.3),
+        ("centers", "PTS", 7.5, 9.5, 11.7),
+    ]
+}

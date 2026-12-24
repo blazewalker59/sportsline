@@ -1,0 +1,19 @@
+/// `slworker`: Sportsline as a Cloudflare Worker, over Artery (vendor/artery). The wasm module
+/// the JS shim (vendor/artery/js/shim.mjs, our fork) runs: requests go to slserver's edge with
+/// D1 as `sql.Db`; Durable Objects through Artery's stubs. Hosting spike: hosting.md.
+Package {
+    name: "slworker"
+    deps: [
+        Dep { name: "artery", source: .Path { path: "../vendor/artery/artery" } }
+        Dep { name: "artery_host", source: .Path { path: "../vendor/artery/artery_host" }, allow_ffi: true }
+        Dep { name: "sl", source: .Path { path: "../sl" } }
+        Dep { name: "slserver", source: .Path { path: "../slserver" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "slsources", source: .Path { path: "../slsources" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Path { path: "../vendor/pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Path { path: "../vendor/pkg/sql" }, caps: [.Clock] }
+    ]
+    ffi: Ffi {
+        symbols: ["artery_handle", "artery_route", "artery_object", "sl_scheduled", "sl_now_ms", "sl_log", "sl_fetch", "sl_fetch_all", "sl_take", "sl_sleep", "sl_fetch_open", "sl_body_read", "sl_body_close", "sl_state_get", "sl_state_put", "sl_pending", "sl_st_get", "sl_st_put", "sl_st_delete", "sl_st_list", "sl_st_alarm_get", "sl_st_alarm_set", "sl_st_alarm_delete", "sl_d1_begin", "sl_d1_commit", "sl_d1_rollback"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

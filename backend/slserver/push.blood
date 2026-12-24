@@ -1,0 +1,560 @@
+/// Web Push (`lib/push/webpush.ts`, `deliver.ts`, `failures.ts`): VAPID
+/// (RFC 8292, ES256 over P-256), payloads encrypted with `aes128gcm`
+/// (RFC 8291: ECDH P-256, HKDF-SHA-256, AES-128-GCM), sent to the push
+/// services' own hosts only; and Alerts delivered to the devices of each
+/// item's audience: a Starter's, a Prediction's, a Follow's.
+///
+/// The send is a service (`PushTransport`): `Live` POSTs over Blood's HTTP
+/// client; a parity run's `Mock` decrypts each push as the device would and
+/// logs it; `Refuse` sends nothing.
+namespace slserver
+
+@derive(Eq, Show)
+pub struct VapidKeys { pub public_key: str, pub private_jwk: str, pub subject: str }
+
+@derive(Eq, Show)
+pub struct PushSub { pub endpoint: str, pub p256dh: str, pub auth: str }
+
+// ---- Encoding ----
+
+pub fn b64url(bytes: [u8]) -> str { std.enc.base64_str(bytes, std.enc.Base64.UrlNoPad) }
+
+/// `b64urlDecode`: URL-safe base64, padding optional.
+pub fn b64url_decode(text: str) -> Vec<u8> {
+    let t: str = text.clone()
+    while t.ends_with("=") { t = t[0..t.len() - 1].clone() }
+    std.enc.base64_decode_vec(std.bytes.of_str(t).view_of(), std.enc.Base64.UrlNoPad) ?? []
+}
+
+/// A JWK's private scalar `d`.
+priv fn jwk_scalar(jwk: str) -> Option<[u8; 32]> {
+    let doc = std.json.Doc.parse(jwk) catch { _ => return .None }
+    let d: Vec<u8> = b64url_decode(match doc.root().get("d") { .Some(x) => x.as_str() ?? "", .None => "" })
+    if d.len() != 32 { return .None }
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 { out[i] = d[i] }
+    .Some(out)
+}
+
+priv fn push_text(n: Option<std.json.DocNode>) -> str { match n { .Some(x) => x.as_str() ?? "", .None => "" } }
+
+// ---- Endpoints ----
+
+
+/// An https URL's parts as WHATWG's `new URL` reads them: (userinfo, host
+/// lowercased, port with the default 443 dropped), or none when it isn't
+/// https. (Leading and trailing spaces and controls are dropped, tabs and
+/// newlines removed, `\\` taken as `/`.)
+pub fn https_parts(endpoint: str) -> Option<(str, str, str)> {
+    let clean = std.bytes.Bytes.new()
+    for i in 0..endpoint.len() { let b: u8 = endpoint.byte(i); if b != 9u8 && b != 10u8 && b != 13u8 { clean.push_byte(b) } }
+    let t: str = clean.to_str() ?? ""
+    let from: u64 = 0
+    let to: u64 = t.len()
+    while from < to && t.byte(from) <= 32u8 { from += 1 }
+    while to > from && t.byte(to - 1) <= 32u8 { to -= 1 }
+    let u: str = t[from..to].clone()
+    if !std.text.lower(u).starts_with("https:") { return .None }
+    let rest: str = u[6..].clone()
+    // Slashes (either way) before the authority.
+    let at: u64 = 0
+    while at < rest.len() && (rest.byte(at) == 47u8 || rest.byte(at) == 92u8) { at += 1 }
+    let end: u64 = rest.len()
+    for i in at..rest.len() { let b: u8 = rest.byte(i); if b == 47u8 || b == 92u8 || b == 63u8 || b == 35u8 { end = i; break } }
+    let authority: str = rest[at..end].clone()
+    let userinfo: str = ""
+    let hostport: str = authority.clone()
+    let last_at: Option<u64> = .None
+    for i in 0..authority.len() { if authority.byte(i) == 64u8 { last_at = .Some(i) } }
+    if last_at is .Some(i) { userinfo = authority[0..i].clone(); hostport = authority[i + 1..].clone() }
+    let host: str = hostport.clone()
+    let port: str = ""
+    let colon: Option<u64> = .None
+    for i in 0..hostport.len() { let b: u8 = hostport.byte(i); if b == 58u8 { colon = .Some(i) } else if b == 93u8 { colon = .None } }
+    if colon is .Some(i) {
+        host = hostport[0..i].clone()
+        let digits: str = hostport[i + 1..].clone()
+        for k in 0..digits.len() { let b: u8 = digits.byte(k); if b < 48u8 || b > 57u8 { return .None } }
+        let n: i64 = 0
+        for k in 0..digits.len() { n = n * 10 + (digits.byte(k) - 48u8).to_i64(); if n > 65535 { return .None } }
+        if digits != "" && n != 443 { port = "$n" }
+    }
+    if host == "" { return .None }
+    .Some((userinfo, std.text.lower(host), port))
+}
+
+/// `isPushEndpoint`: https, no port or credentials, on a known push service.
+pub fn is_push_endpoint(endpoint: str) -> bool {
+    let .Some((userinfo, host, port)) = https_parts(endpoint) else { return false }
+    if userinfo != "" || port != "" { return false }
+    let hosts: Vec<str> = ["fcm.googleapis.com", "web.push.apple.com"]
+    let domains: Vec<str> = [".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com"]
+    hosts.contains(host) || domains.any { d => host.ends_with(d) }
+}
+
+/// `pushService`: an endpoint's host (never the endpoint: a capability URL).
+/// Sent endpoints are https push services, the only ones reported.
+pub fn push_service(endpoint: str) -> str {
+    match https_parts(endpoint) { .Some((_, host, port)) => if port == "" { host } else { "$host:$port" }, .None => "unknown" }
+}
+
+// ---- RFC 8291 ----
+
+priv fn hkdf(salt: [u8], ikm: [u8], info: [u8], len: u64) -> Vec<u8> {
+    let prk = std.crypto.hkdf_sha256_extract(salt, ikm)
+    std.crypto.hkdf_sha256_expand(prk, info, len) ?? []
+}
+
+priv fn concat(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { for b in p { out.push(b) } }
+    out
+}
+
+priv fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// The content key and nonce (`deriveKeys`).
+pub fn push_keys(shared: [u8], auth_secret: [u8], ua_public: [u8], as_public: [u8], salt: [u8]) -> (Vec<u8>, Vec<u8>) {
+    let info: Vec<u8> = concat([bytes("WebPush: info"), [0u8], ua_public.to_vec(), as_public.to_vec()])
+    let ikm: Vec<u8> = hkdf(auth_secret, shared, info.view_of(), 32)
+    let cek: Vec<u8> = hkdf(salt, ikm.view_of(), concat([bytes("Content-Encoding: aes128gcm"), [0u8]]).view_of(), 16)
+    let nonce: Vec<u8> = hkdf(salt, ikm.view_of(), concat([bytes("Content-Encoding: nonce"), [0u8]]).view_of(), 12)
+    (cek, nonce)
+}
+
+/// One `aes128gcm` record for the subscription: salt, record size 4096,
+/// the sender's public key, then the payload with its 0x02 delimiter, sealed.
+/// `salt` and the sender's key `eph` are the caller's (fresh for every push).
+pub fn encrypt_payload(sub: PushSub, payload: str, salt: [u8], eph: [u8; 32]) -> Vec<u8> {
+    let ua_public: Vec<u8> = b64url_decode(sub.p256dh)
+    let auth_secret: Vec<u8> = b64url_decode(sub.auth)
+    let as_public: [u8; 65] = [0u8; 65]
+    tls.p256_public_into(eph, mut as_public)
+    let secret = tls.p256_shared(eph, ua_public.view_of()) catch { _ => return [] }
+    let shared: [u8; 32] = secret.expose()
+    secret.wipe()
+    let (cek, nonce) = push_keys(shared, auth_secret.view_of(), ua_public.view_of(), as_public, salt)
+    let plain: Vec<u8> = concat([bytes(payload), [2u8]])
+    let sealed = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_seal(cek.view_of(), nonce.view_of(), [], plain.view_of(), mut sealed) catch { _ => return [] }
+    let header: Vec<u8> = salt.to_vec()
+    for b in [0u8, 0u8, 16u8, 0u8] { header.push(b) }
+    header.push(65u8)
+    for b in as_public { header.push(b) }
+    for b in sealed.view_of() { header.push(b) }
+    header
+}
+
+/// A DER `Ecdsa-Sig-Value` as JOSE's raw `r‖s` (32 bytes each).
+priv fn der_to_raw(der: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 2
+    for _ in 0..2 {
+        let len: u64 = der[at + 1].to_u64()
+        let v: Vec<u8> = der[at + 2..at + 2 + len].to_vec()
+        while v.len() > 32 { v.remove(0) ?? 0u8 }
+        for _ in v.len()..32 { out.push(0u8) }
+        for b in v { out.push(b) }
+        at = at + 2 + len
+    }
+    out
+}
+
+/// `vapidAuthorization`: a 12-hour ES256 token for the push service's origin.
+pub fn vapid_authorization(endpoint: str, keys: VapidKeys, now_ms: i64) -> str {
+    let audience: str = "https://${push_service(endpoint)}"
+    let header: str = b64url(std.bytes.of_str("{\"typ\":\"JWT\",\"alg\":\"ES256\"}").view_of())
+    let exp: i64 = (now_ms.to_f64() / 1000.0).floor().to_i64() + 12 * 3600
+    let claims: str = b64url(std.bytes.of_str("{\"aud\":${std.json.encode(audience)},\"exp\":$exp,\"sub\":${std.json.encode(keys.subject)}}").view_of())
+    let unsigned: str = "$header.$claims"
+    let .Some(d) = jwk_scalar(keys.private_jwk) else { return "" }
+    let der: Vec<u8> = tls.ecdsa_p256_sign(d, std.crypto.sha256(unsigned))
+    "vapid t=$unsigned.${b64url(der_to_raw(der.view_of()).view_of())}, k=${keys.public_key}"
+}
+
+// ---- Sending ----
+
+/// Who hears pushes (`SL_PUSH`: `off`, `admin` or `all`). The Blood instance runs beside
+/// production at blood.sportsline.dev, so by the user's decision it defaults to `AdminOnly`:
+/// admins' ops pushes (`notify_admins`) only. Every Viewer-facing push is off: game and
+/// fantasy Alerts, Prediction Alerts, the Sharp slate and trade proposals. Viewers can still
+/// subscribe (an admin's device must, to hear of errors); nothing is sent to them.
+@derive(Eq, Show, Copy)
+pub enum PushMode { Off, AdminOnly, All }
+
+/// `SL_PUSH` read: `off`, `admin`, `all` (case-insensitive, trimmed); unset gives `default`;
+/// anything else is `AdminOnly`, the safe mode.
+pub fn push_mode_of(value: Option<str>, default: PushMode) -> PushMode {
+    match value {
+        .None => default,
+        .Some(v) => {
+            let x: str = std.text.lower(v.trim())
+            if x == "off" { PushMode.Off } else if x == "all" { PushMode.All } else if x == "" { default } else { PushMode.AdminOnly }
+        }
+    }
+}
+
+/// The keys for a Viewer-facing push, only when every push is on.
+pub fn viewer_push_keys() -> Option<VapidKeys> needs { PushTransport } {
+    if PushTransport.mode() == PushMode.All { PushTransport.vapid() } else { .None }
+}
+
+/// The keys for an admin's ops push, unless push is off.
+pub fn admin_push_keys() -> Option<VapidKeys> needs { PushTransport } {
+    if PushTransport.mode() == PushMode.Off { .None } else { PushTransport.vapid() }
+}
+
+/// The push services, and the VAPID keys to reach them with (none: Alerts
+/// are off, as production without `VAPID_PRIVATE_JWK`).
+pub service PushTransport {
+    /// Who hears pushes; production's behaviour (`All`) unless a layer says otherwise.
+    fn mode() -> PushMode { PushMode.All }
+    fn vapid() -> Option<VapidKeys>;
+    /// `ADMIN_EMAILS`, lowercased: whose devices hear of errors (`notifyAdmins`).
+    fn admin_emails() -> Vec<str>;
+    fn post(endpoint: str, headers: Vec<(str, str)>, body: Vec<u8>) -> u16 fails { slsources.FeedError };
+}
+
+/// No keys: no push is sent.
+pub layer PushTransport.Off: PushTransport {
+    fn mode() -> PushMode { PushMode.Off }
+    fn vapid() -> Option<VapidKeys> { .None }
+    fn admin_emails() -> Vec<str> { [] }
+    fn post(endpoint: str, headers: Vec<(str, str)>, body: Vec<u8>) -> u16 fails { slsources.FeedError } { fail slsources.FeedError { url: push_service(endpoint), why: "fetch failed (push is off)" } }
+}
+
+/// The push services themselves, over Blood's HTTP client.
+pub layer PushTransport.Live(keys: Option<VapidKeys>, admins: str, mode: PushMode): PushTransport needs { http.Client } {
+    fn mode() -> PushMode { mode }
+    fn vapid() -> Option<VapidKeys> { keys.clone() }
+    fn admin_emails() -> Vec<str> { admin_list(admins) }
+    fn post(endpoint: str, headers: Vec<(str, str)>, body: Vec<u8>) -> u16 fails { slsources.FeedError } {
+        let req = http.ClientRequest.post(endpoint).with_bytes_body(body.clone())
+        for (k, v) in headers { req = req.with_header(k, v) catch { _ => fail slsources.FeedError { url: push_service(endpoint), why: "bad header" } } }
+        let resp = http.Client.execute(req) catch {
+            http.ClientError.Request { kind, .. } => fail slsources.FeedError { url: push_service(endpoint), why: std.text.show(kind) },
+            http.ClientError.Response { status, .. } => return status,
+        }
+        resp.status
+    }
+}
+
+/// A parity run's push service (parity/push-sandbox/): the sandbox's VAPID
+/// key; each request appended to `log` as it went on the wire (endpoint,
+/// headers, body in base64url), for `parity/api/push-verify.ts` to decrypt
+/// and check as a device and a push service would; the status the sandbox
+/// gives the device answered. Files only.
+pub layer PushTransport.Mock(dir: str, log: str, admins: str, mode: PushMode): PushTransport needs { std.sys.Fs } {
+    fn mode() -> PushMode { mode }
+    fn admin_emails() -> Vec<str> { admin_list(admins) }
+    fn vapid() -> Option<VapidKeys> {
+        // No log: push is off (the oracle has no VAPID keys either).
+        if log == "" { return .None }
+        let doc = std.json.Doc.parse(std.sys.Fs.read_text("$dir/vapid.json") ?? "") catch { _ => return .None }
+        let r = doc.root()
+        .Some(VapidKeys { public_key: push_text(r.get("publicKey")), private_jwk: push_text(r.get("privateJwk")), subject: push_text(r.get("subject")) })
+    }
+    fn post(endpoint: str, headers: Vec<(str, str)>, body: Vec<u8>) -> u16 fails { slsources.FeedError } {
+        let devices = std.json.Doc.parse(std.sys.Fs.read_text("$dir/devices.json") ?? "[]") catch { _ => fail slsources.FeedError { url: endpoint.clone(), why: "bad sandbox" } }
+        let it = devices.root().elems()
+        let status: u16 = 404u16
+        while it.next(devices.root()) is .Some(d) {
+            if push_text(d.get("endpoint")) == endpoint { status = (match d.get("status") { .Some(x) => x.as_i64() ?? 201, .None => 201 }).to_u16() }
+        }
+        let hs: Vec<str> = []
+        for (k, v) in headers { hs.push("${std.json.encode(k)}:${std.json.encode(v)}") }
+        let line: str = "{\"endpoint\":${std.json.encode(endpoint)},\"headers\":{${std.text.join(hs, ",")}},\"body\":${std.json.encode(b64url(body.view_of()))}}"
+        let had: str = std.sys.Fs.read_text(log) ?? ""
+        let _ = try std.sys.Fs.write(log, std.bytes.of_str("$had$line\n"))
+        status
+    }
+}
+
+/// `adminEmails`: the comma-separated list, trimmed, lowercased, no blanks.
+pub fn admin_list(emails: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in emails.split(",") { let t = std.text.lower(sl.model.js_trim(e)); if t != "" { out.push(t) } }
+    out
+}
+
+@derive(sql.Row)
+priv struct DeviceRow { endpoint: str, p256dh: str, auth: str }
+
+/// `notifyAdmins`: an ops message to every admin's devices (topic `ops`),
+/// failures only logged.
+pub fn notify_admins(title: str, body: str, now_ms: i64) needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let emails = PushTransport.admin_emails()
+    let .Some(keys) = admin_push_keys() else { return }
+    if emails.len() == 0 { return }
+    let devices: Vec<DeviceRow> = sql"SELECT s.endpoint AS endpoint, s.p256dh AS p256dh, s.auth AS auth FROM push_subscriptions s INNER JOIN user u ON u.id = s.viewer_id WHERE lower(u.email) IN ${sql.list(emails)}".query_as<DeviceRow>()?
+    let payload: str = "{\"title\":${std.json.encode(title)},\"body\":${std.json.encode(body)},\"url\":\"/admin\",\"tag\":\"sportsline-ops\",\"final\":false}"
+    let ignored = PushFailures.new()
+    for d in devices {
+        let _ = send_push(PushSub { endpoint: d.endpoint.clone(), p256dh: d.p256dh.clone(), auth: d.auth.clone() }, payload, keys, 600, .Some("ops"), mut ignored, now_ms)
+    }
+}
+
+/// `notifyProposal`: the Viewer's devices told an Agent is waiting on them.
+pub fn notify_proposal(p: ProposalRow, now_ms: i64) needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let .Some(keys) = viewer_push_keys() else { return }
+    let viewer: str = p.viewer_id.clone()
+    let subs: Vec<DeviceRow> = sql"SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE viewer_id = $viewer".query_as<DeviceRow>()?
+    let display: str = price_display_of(viewer)?
+    let body: str = "${sl.agents.describe_order(p.action, p.count, p.side, p.limit_cents, display)}: ${p.market_title}. Up to $$${sl.format.to_fixed(p.max_cost_dollars, 2)}. Approve within 10 minutes."
+    let message: str = "{\"title\":${std.json.encode("${p.agent_name} wants to trade")},\"body\":${std.json.encode(body)},\"url\":\"/agents\",\"tag\":${std.json.encode("trade-${p.id}")}}"
+    let ignored = PushFailures.new()
+    for d in subs { let _ = send_push(PushSub { endpoint: d.endpoint.clone(), p256dh: d.p256dh.clone(), auth: d.auth.clone() }, message, keys, 600, .None, mut ignored, now_ms) }
+}
+
+/// What a send came to.
+@derive(Eq, Show)
+pub enum PushResult { Sent, Gone, Failed, Thrown { why: str } }
+
+/// `sendPush`: encrypted (a fresh salt and sender key), signed, POSTed. A
+/// refusal other than 404/410 is noted in `failures`.
+pub fn send_push(sub: PushSub, payload: str, keys: VapidKeys, ttl: i64, topic: Option<str>, mut failures: PushFailures, now_ms: i64) -> PushResult needs { PushTransport, std.sys.Random, std.sys.Stdio } {
+    if !is_push_endpoint(sub.endpoint) { return PushResult.Gone }
+    let salt: Vec<u8> = std.sys.Random.bytes(16) ?? []
+    let eph: [u8; 32] = [0u8; 32]
+    loop {
+        let b: Vec<u8> = std.sys.Random.bytes(32) ?? []
+        if b.len() != 32 { return PushResult.Thrown { why: "Error: no randomness" } }
+        for i in 0..32u64 { eph[i] = b[i] }
+        if tls.p256_scalar_valid(eph) { break }
+    }
+    let body: Vec<u8> = encrypt_payload(sub, payload, salt.view_of(), eph)
+    for i in 0..32u64 { eph[i] = 0u8 }
+    if body.len() == 0 { return PushResult.Thrown { why: "Error: bad subscription keys" } }
+    let headers: Vec<(str, str)> = [("Authorization", vapid_authorization(sub.endpoint, keys, now_ms)), ("Content-Encoding", "aes128gcm"), ("Content-Type", "application/octet-stream"), ("TTL", "$ttl"), ("Urgency", "high")]
+    if topic is .Some(t) { if t != "" { headers.push(("Topic", t.clone())) } }
+    let status: u16 = PushTransport.post(sub.endpoint, headers, body) catch { e => return PushResult.Thrown { why: "TypeError: ${e.why}" } }
+    if status == 404u16 || status == 410u16 { return PushResult.Gone }
+    if status >= 200u16 && status <= 299u16 { return PushResult.Sent }
+    let service: str = push_service(sub.endpoint)
+    std.sys.Stdio.eprintln("[push] not sent { status: $status, service: '$service' }")
+    failures.note(status, service)
+    PushResult.Failed
+}
+
+// ---- Failures (`PushFailures`) ----
+
+@derive(Eq, Show)
+pub struct PushFailures { pub kinds: Vec<(str, u16, str, i64)> }
+
+pub fn PushFailures.new() -> PushFailures { PushFailures { kinds: [] } }
+
+pub fn PushFailures.note(mut f: PushFailures, status: u16, service: str) {
+    let key: str = "$service $status"
+    match (f.kinds.find_index { k => k.0 == key }) {
+        .Some(i) => { f.kinds[i] = (f.kinds[i].0.clone(), status, service.clone(), f.kinds[i].3 + 1) },
+        .None => f.kinds.push((key, status, service.clone(), 1)),
+    }
+}
+
+/// Each kind reported (`push`), the admins pushed from the fifth.
+pub fn PushFailures.report(mut f: PushFailures, scope: str, context: Vec<(str, str)>, now_ms: i64) needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    for (_, status, service, count) in f.kinds {
+        let ctx: Vec<(str, str)> = context.clone()
+        ctx.push(("scope", std.json.encode(scope)))
+        ctx.push(("count", "$count"))
+        report_error_with("push", "Web Push ${if status == 0u16 { "network failure" } else { "$status" }} from $service", ctx, now_ms, true, 5)
+    }
+    f.kinds = []
+}
+
+// ---- Who gets an Alert (`deliver.ts`) ----
+
+@derive(sql.Row)
+priv struct LevelRow { viewer_id: str, following: str, predictions: str, fantasy: str }
+
+/// Alert levels per Viewer, read 80 at a time, the defaults for the rest.
+pub fn prime_alert_levels(mut cache: Vec<(str, sl.push.AlertLevels)>, ids: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    let missing: Vec<str> = []
+    for id in ids { if !missing.contains(id) && !(cache.any { c => c.0 == id }) { missing.push(id.clone()) } }
+    let i: u64 = 0
+    while i < missing.len() {
+        let part: Vec<str> = []
+        let j: u64 = i
+        while j < missing.len() && j < i + 80 { part.push(missing[j].clone()); j += 1 }
+        let rows: Vec<LevelRow> = sql"SELECT viewer_id, following, predictions, fantasy FROM alert_settings WHERE viewer_id IN ${sql.list(part)}".query_as<LevelRow>()?
+        { for r in rows { cache.push((r.viewer_id.clone(), sl.push.AlertLevels { following: r.following.clone(), predictions: r.predictions.clone(), fantasy: r.fantasy.clone() })) } }
+        i += 80
+    }
+    for id in missing { if !(cache.any { c => c.0 == id }) { cache.push((id.clone(), sl.push.default_levels())) } }
+}
+
+priv fn levels_of(mut cache: Vec<(str, sl.push.AlertLevels)>, viewer_id: str) -> sl.push.AlertLevels needs { sql.Db } fails { sql.Error } {
+    prime_alert_levels(mut cache, [viewer_id.clone()])?
+    match (cache.find_index { c => c.0 == viewer_id }) { .Some(i) => cache[i].1.clone(), .None => sl.push.default_levels() }
+}
+
+priv struct Recipient { endpoint: str, viewer_id: str, p256dh: str, auth: str, reason: sl.push.AlertReason }
+
+@derive(sql.Row)
+priv struct PredRecipientRow { endpoint: str, viewer_id: str, p256dh: str, auth: str, prediction_id: str, title: str, side: str, yes_bid: Option<f64>, yes_ask: Option<f64> }
+
+priv fn prediction_recipients(item: sl.timeline.TimelineItem) -> Vec<Recipient> needs { sql.Db } fails { sql.Error } {
+    let rows: Vec<PredRecipientRow> = sql"SELECT DISTINCT s.endpoint AS endpoint, s.viewer_id AS viewer_id, s.p256dh AS p256dh, s.auth AS auth, p.id AS prediction_id, p.title AS title, p.side AS side, m.yes_bid AS yes_bid, m.yes_ask AS yes_ask FROM push_subscriptions s INNER JOIN predictions p ON p.viewer_id = s.viewer_id AND p.status = 'open' INNER JOIN prediction_legs l ON l.prediction_id = p.id AND l.game_id = ${item.game_id} LEFT JOIN kalshi_markets m ON m.ticker = p.market_ticker".query_as<PredRecipientRow>()?
+    let out: Vec<Recipient> = []
+    for r in rows {
+        if (out.any { x => x.endpoint == r.endpoint }) { continue }
+        let yes: Option<f64> = match (r.yes_bid, r.yes_ask) { (.Some(b), .Some(a)) => .Some((b + a) / 2.0), _ => .None }
+        let chance: Option<f64> = match yes { .Some(y) => .Some(if r.side == "yes" { y } else { 1.0 - y }), .None => .None }
+        let label: str = match chance { .Some(c) => "${r.title}: ${sl.model.js_string(sl.model.js_round(c * 100.0))}%", .None => r.title.clone() }
+        out.push(Recipient { endpoint: r.endpoint.clone(), viewer_id: r.viewer_id.clone(), p256dh: r.p256dh.clone(), auth: r.auth.clone(), reason: sl.push.AlertReason.Prediction { prediction: label, prediction_id: .Some(r.prediction_id.clone()) } })
+    }
+    out
+}
+
+@derive(sql.Row)
+priv struct SubRow { endpoint: str, viewer_id: str, p256dh: str, auth: str }
+
+priv fn follow_recipients(item: sl.timeline.TimelineItem) -> Vec<SubRow> needs { sql.Db } fails { sql.Error } {
+    let teams: Vec<str> = [item.away_team.id.clone(), item.home_team.id.clone()]
+    let players: Vec<str> = []
+    for p in item.players { if p.id is .Some(id) { players.push(id.clone()) } }
+    let rows: Vec<SubRow> = if item.kind == "milestone" {
+        // A Final: any followed Player who took part in the Game.
+        sql"SELECT DISTINCT s.endpoint AS endpoint, s.viewer_id AS viewer_id, s.p256dh AS p256dh, s.auth AS auth FROM push_subscriptions s INNER JOIN follows f ON f.viewer_id = s.viewer_id WHERE (f.kind = 'team' AND f.target IN ${sql.list(teams)}) OR (f.kind = 'player' AND f.target IN (SELECT ip.player_id FROM item_players ip INNER JOIN timeline_items ti ON ti.id = ip.item_id WHERE ti.game_id = ${item.game_id}))".query_as<SubRow>()?
+    } else if players.len() > 0 {
+        sql"SELECT DISTINCT s.endpoint AS endpoint, s.viewer_id AS viewer_id, s.p256dh AS p256dh, s.auth AS auth FROM push_subscriptions s INNER JOIN follows f ON f.viewer_id = s.viewer_id WHERE (f.kind = 'team' AND f.target IN ${sql.list(teams)}) OR (f.kind = 'player' AND f.target IN ${sql.list(players)})".query_as<SubRow>()?
+    } else {
+        sql"SELECT DISTINCT s.endpoint AS endpoint, s.viewer_id AS viewer_id, s.p256dh AS p256dh, s.auth AS auth FROM push_subscriptions s INNER JOIN follows f ON f.viewer_id = s.viewer_id WHERE (f.kind = 'team' AND f.target IN ${sql.list(teams)}) OR (f.kind = 'player' AND 0)".query_as<SubRow>()?
+    }
+    rows
+}
+
+@derive(sql.Row)
+priv struct FantasyRecipientRow { endpoint: str, viewer_id: str, p256dh: str, auth: str, side: str, league_row_id: str, player_id: Option<str>, matchup: Option<str> }
+
+priv fn fantasy_recipients(item: sl.timeline.TimelineItem, mut cache: Vec<(str, sl.push.AlertLevels)>, now_ms: i64) -> Vec<Recipient> needs { sql.Db } fails { sql.Error } {
+    let ids: Vec<str> = []
+    for p in item.players { if p.id is .Some(id) { ids.push(id.clone()) } }
+    if ids.len() == 0 { return [] }
+    let rows: Vec<FantasyRecipientRow> = sql"SELECT s.endpoint AS endpoint, s.viewer_id AS viewer_id, s.p256dh AS p256dh, s.auth AS auth, fp.side AS side, fp.league_row_id AS league_row_id, fp.player_id AS player_id, fl.matchup AS matchup FROM fantasy_players fp INNER JOIN fantasy_leagues fl ON fl.id = fp.league_row_id AND fl.enabled = 1 INNER JOIN push_subscriptions s ON s.viewer_id = fl.viewer_id WHERE fp.starter = 1 AND fp.player_id IN ${sql.list(ids)}".query_as<FantasyRecipientRow>()?
+    let wanted: Vec<str> = []
+    for r in rows { if r.player_id is .Some(_) { wanted.push(r.viewer_id.clone()) } }
+    prime_alert_levels(mut cache, wanted)?
+    // The Viewer's own Starter wins over their opponent's in one play (a stable sort).
+    let sorted: Vec<FantasyRecipientRow> = []
+    for r in rows { if r.side == "mine" { sorted.push(r.clone()) } }
+    for r in rows { if r.side != "mine" { sorted.push(r.clone()) } }
+    let out: Vec<Recipient> = []
+    for r in sorted {
+        let .Some(pid) = r.player_id else { continue }
+        if (out.any { x => x.endpoint == r.endpoint }) { continue }
+        let level: str = levels_of(mut cache, r.viewer_id)?.fantasy
+        let .Some(event) = sl.push.fantasy_event(item, pid, r.side == "mine", level, now_ms) else { continue }
+        let name: str = match (item.players.find_index { p => p.id == .Some(pid.clone()) }) {
+            .Some(i) => { let parts: Vec<str> = item.players[i].name.split(" "); parts[parts.len() - 1].clone() },
+            .None => "player",
+        }
+        let matchup: Option<str> = match r.matchup { .Some(m) => matchup_line(m), .None => .None }
+        out.push(Recipient { endpoint: r.endpoint.clone(), viewer_id: r.viewer_id.clone(), p256dh: r.p256dh.clone(), auth: r.auth.clone(), reason: sl.push.AlertReason.Fantasy { side_mine: r.side == "mine", player: name, matchup, matchup_id: .Some(r.league_row_id.clone()), event: .Some(event) } })
+    }
+    out
+}
+
+/// `${leagueName} ${mine.score}–${opponent.score}` from a stored matchup, with an opponent.
+priv fn matchup_line(m: str) -> Option<str> {
+    let doc = std.json.Doc.parse(m) catch { _ => return .None }
+    let root = doc.root()
+    let .Some(opp) = root.get("opponent") else { return .None }
+    if opp.is_null() { return .None }
+    let mine_score: str = match root.get("mine") { .Some(x) => match x.get("score") { .Some(s) => sl.model.js_json(s), .None => "undefined" }, .None => "undefined" }
+    let opp_score: str = match opp.get("score") { .Some(s) => sl.model.js_json(s), .None => "undefined" }
+    .Some("${push_text(root.get("leagueName"))} $mine_score–$opp_score")
+}
+
+/// `deliverAlerts`: each item to its audience, one Alert a device (a
+/// Starter's first, then a Prediction's, then a Follow's), each Viewer let
+/// through `allow` (a Game's cap: `log` is its Alert times per Viewer),
+/// pushed, and what the push services say is gone pruned. The count sent
+/// and pruned.
+pub fn deliver_alerts(keys: VapidKeys, items: Vec<sl.timeline.TimelineItem>, mut log: Map<str, Vec<i64>>, mut failures: PushFailures, now_ms: i64) -> (i64, i64) needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let sent: i64 = 0
+    let gone: Vec<str> = []
+    let cache: Vec<(str, sl.push.AlertLevels)> = []
+    for item in items {
+        let targets: Vec<Recipient> = []
+        if item.kind == "play" && item.players.len() > 0 {
+            for r in fantasy_recipients(item, mut cache, now_ms)? { if !(targets.any { t => t.endpoint == r.endpoint }) { targets.push(r.clone()) } }
+        }
+        if item.kind == "play" && item.significance is .Some(.Scoring) {
+            let predicting = prediction_recipients(item)?
+            let ids: Vec<str> = []
+            for r in predicting { ids.push(r.viewer_id.clone()) }
+            prime_alert_levels(mut cache, ids)?
+            for r in predicting {
+                if sl.push.is_prediction_play_alertable(item, levels_of(mut cache, r.viewer_id)?.predictions, now_ms) && !(targets.any { t => t.endpoint == r.endpoint }) { targets.push(r.clone()) }
+            }
+        }
+        let following = follow_recipients(item)?
+        let ids: Vec<str> = []
+        for r in following { ids.push(r.viewer_id.clone()) }
+        prime_alert_levels(mut cache, ids)?
+        for r in following {
+            if sl.push.is_following_alertable(item, levels_of(mut cache, r.viewer_id)?.following, now_ms) && !(targets.any { t => t.endpoint == r.endpoint }) {
+                targets.push(Recipient { endpoint: r.endpoint.clone(), viewer_id: r.viewer_id.clone(), p256dh: r.p256dh.clone(), auth: r.auth.clone(), reason: sl.push.AlertReason.Following })
+            }
+        }
+        let allowed: Vec<Recipient> = []
+        for r in targets { if allow(mut log, r.viewer_id, item.kind == "milestone", now_ms) { allowed.push(r.clone()) } }
+        let topic: str = topic_of(item.game_id)
+        for r in allowed {
+            let payload: str = alert_json(sl.push.alert_message(item, r.reason))
+            match send_push(PushSub { endpoint: r.endpoint.clone(), p256dh: r.p256dh.clone(), auth: r.auth.clone() }, payload, keys, 600, .Some(topic.clone()), mut failures, now_ms) {
+                PushResult.Sent => { sent += 1 },
+                PushResult.Gone => { if !gone.contains(r.endpoint) { gone.push(r.endpoint.clone()) } },
+                PushResult.Failed => {},
+                PushResult.Thrown { why } => {
+                    std.sys.Stdio.eprintln("Alert push failed $why")
+                    failures.note(0u16, push_service(r.endpoint))
+                },
+            }
+        }
+    }
+    // Dead subscriptions, a hundred at a time (D1 binds at most 100).
+    let i: u64 = 0
+    while i < gone.len() {
+        let part: Vec<str> = []
+        let j: u64 = i
+        while j < gone.len() && j < i + 100 { part.push(gone[j].clone()); j += 1 }
+        let _ = sql"DELETE FROM push_subscriptions WHERE endpoint IN ${sql.list(part)}".exec()?
+        i += 100
+    }
+    (sent, gone.len().to_i64())
+}
+
+/// An Alert as the service worker gets it, in `alertMessage`'s key order:
+/// a Final's `{title, body, url, tag, final}`; a play's `{...base, title,
+/// body}` with `base = {url, tag, final}`.
+pub fn alert_json(m: sl.push.AlertMessage) -> str {
+    let (t, b, u, g) = (std.json.encode(m.title), std.json.encode(m.body), std.json.encode(m.url), std.json.encode(m.tag))
+    if m.is_final { "{\"title\":$t,\"body\":$b,\"url\":$u,\"tag\":$g,\"final\":true}" }
+    else { "{\"url\":$u,\"tag\":$g,\"final\":false,\"title\":$t,\"body\":$b}" }
+}
+
+/// At most this many Alerts a Viewer hears about one Game in a window
+/// (`LiveGame.sendAlerts`); a Final always goes through.
+priv const ALERT_WINDOW_MS: i64 = 15 * 60_000
+priv const ALERTS_PER_WINDOW: i64 = 6
+
+priv fn allow(mut log: Map<str, Vec<i64>>, viewer_id: str, is_final: bool, now_ms: i64) -> bool {
+    let recent: Vec<i64> = []
+    for t in log.lookup(viewer_id) ?? [] { if now_ms - t < ALERT_WINDOW_MS { recent.push(t) } }
+    if !is_final && recent.len().to_i64() >= ALERTS_PER_WINDOW { return false }
+    recent.push(now_ms)
+    log.insert(viewer_id.clone(), recent)
+    true
+}
+
+/// A push's Topic from an id: letters, digits, `_` and `-` only, 32 at most.
+pub fn topic_of(game_id: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..game_id.len() {
+        let c: u8 = game_id.byte(i)
+        if out.len() < 32 && ((c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 95u8 || c == 45u8) { out.push_byte(c) }
+    }
+    out.to_str() ?? ""
+}

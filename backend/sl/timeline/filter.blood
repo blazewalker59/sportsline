@@ -1,0 +1,90 @@
+/// Which items and Games a Viewer's Follows cover, and what a socket gets:
+/// the rules of `src/lib/model/timeline.ts`. Pure.
+namespace sl.timeline
+
+/// What a Viewer's socket receives as the Timeline changes (`seq` on catch-up).
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "type", rename_all: "lowercase")
+pub enum TimelineEvent {
+    Upsert { item: TimelineItem, @std.Json(omit_empty: true) seq: Option<i64> },
+    Remove { id: str, @std.Json(rename: "gameId") game_id: str, @std.Json(omit_empty: true) seq: Option<i64> },
+    Game { game: GameSummary, @std.Json(omit_empty: true) seq: Option<i64> },
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TimelineFilter {
+    pub follows: Vec<sl.model.Follow>,
+    /// Narrow to one Game (pinning a Game is a filter, not a Follow).
+    @std.Json(rename: "gameId", omit_empty: true) pub game_id: Option<str>,
+    /// Show Routine Plays even for League Follows.
+    @std.Json(rename: "includeRoutine", omit_empty: true) pub include_routine: Option<bool>,
+}
+
+priv fn names_player(item: TimelineItem, id: str) -> bool {
+    for p in item.players { if p.id == .Some(id.clone()) { return true } }
+    false
+}
+
+priv fn non_routine_or(item: TimelineItem, include: bool) -> bool {
+    item.kind != "play" || !(item.significance is .Some(.Routine)) || include
+}
+
+/// Does this item belong on a Timeline with these Follows?
+pub fn matches_filter(item: TimelineItem, filter: TimelineFilter) -> bool {
+    if filter.game_id is .Some(g) && g != "" { return item.game_id == g }
+    let routine: bool = filter.include_routine ?? false
+    for follow in filter.follows {
+        let hit: bool = match follow {
+            .Team { team_id } => item.away_team.id == team_id || item.home_team.id == team_id,
+            .Player { player_id } => item.kind != "milestone" && names_player(item, player_id),
+            .League { league } => item.league == league && non_routine_or(item, routine),
+            .Fantasy { player_ids } => item.kind != "milestone" && item.players.any { p => match p.id { .Some(id) => player_ids.contains(id), .None => false } },
+            .Game { game_id } => item.game_id == game_id && non_routine_or(item, routine),
+        }
+        if hit { return true }
+    }
+    false
+}
+
+/// Does a socket's filter cover this Game's scoreboard? Player and Fantasy
+/// Follows name no Game, so they get every scoreboard.
+priv fn game_covered(game: GameSummary, filter: TimelineFilter) -> bool {
+    if filter.game_id is .Some(g) && g != "" { return game.id == g }
+    for follow in filter.follows {
+        let hit: bool = match follow {
+            .Team { team_id } => game.away_team.id == team_id || game.home_team.id == team_id,
+            .League { league } => game.league == league,
+            .Game { game_id } => game.id == game_id,
+            .Player { .. } => true,
+            .Fantasy { .. } => true,
+        }
+        if hit { return true }
+    }
+    false
+}
+
+/// Does a socket (or a catch-up) with this filter get this event?
+pub fn covers_event(event: TimelineEvent, filter: TimelineFilter) -> bool {
+    match event {
+        .Upsert { item, .. } => matches_filter(item, filter),
+        .Game { game, .. } => game_covered(game, filter),
+        .Remove { game_id, .. } => match filter.game_id {
+            .Some(g) if g != "" => game_id == g,
+            _ => true,
+        },
+    }
+}
+
+/// Is this Game one these Follows cover as a whole (a League, either Team, or the Game)?
+pub fn follows_game(game: GameSummary, follows: Vec<sl.model.Follow>) -> bool {
+    for f in follows {
+        let hit: bool = match f {
+            .League { league } => league == game.league,
+            .Team { team_id } => team_id == game.away_team.id || team_id == game.home_team.id,
+            .Game { game_id } => game_id == game.id,
+            _ => false,
+        }
+        if hit { return true }
+    }
+    false
+}

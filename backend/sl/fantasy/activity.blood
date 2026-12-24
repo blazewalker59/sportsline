@@ -1,0 +1,300 @@
+/// A Fantasy league's Activity (CONTEXT.md, "League activity"): its recent
+/// adds, drops, waiver claims and trades, newest first. A port of
+/// `src/lib/fantasy/activity.ts`. Pure.
+namespace sl.fantasy
+
+/// A Player in a move, keys in the order they're written: what the
+/// provider's reader builds (ESPN: espnId, name, positionId, proTeamId;
+/// Sleeper puts sourcePlayerId second), then what `attachOurs` sets
+/// (playerId, headshot, teamId, teamLogo, teamAbbrev).
+@derive(Eq, Show, std.Json)
+pub struct ActivityPlayer {
+    @std.Json(rename: "espnId") pub espn_id: i64,
+    @std.Json(rename: "sourcePlayerId", omit_empty: true) pub source_player_id: Option<str> = .None,
+    pub name: str,
+    @std.Json(rename: "positionId") pub position_id: Option<i64>,
+    @std.Json(rename: "proTeamId") pub pro_team_id: Option<i64>,
+    @std.Json(rename: "playerId", raw: true, omit_empty: true) pub player_id: str = "",
+    @std.Json(raw: true, omit_empty: true) pub headshot: str = "",
+    @std.Json(rename: "teamId", raw: true, omit_empty: true) pub team_id: str = "",
+    @std.Json(rename: "teamLogo", raw: true, omit_empty: true) pub team_logo: str = "",
+    @std.Json(rename: "teamAbbrev", raw: true, omit_empty: true) pub team_abbrev: str = "",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ActivityItem {
+    pub action: str,
+    pub player: ActivityPlayer,
+    @std.Json(rename: "fromTeamId") pub from_team_id: Option<sl.model.Num>,
+    @std.Json(rename: "toTeamId") pub to_team_id: Option<sl.model.Num>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WaiverClaim {
+    @std.Json(rename: "teamId") pub team_id: sl.model.Num,
+    pub bid: Option<sl.model.Num>,
+    pub won: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ActivityEntry {
+    pub id: str,
+    pub kind: str,
+    pub at: str,
+    @std.Json(rename: "teamIds") pub team_ids: Vec<sl.model.Num>,
+    pub items: Vec<ActivityItem>,
+    pub bid: Option<sl.model.Num>,
+    @std.Json(omit_empty: true) pub claims: Option<Vec<WaiverClaim>> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ActivityTeam {
+    @std.Json(rename: "teamId") pub team_id: i64,
+    pub name: str,
+    pub abbrev: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueActivity {
+    pub teams: Vec<ActivityTeam>,
+    pub entries: Vec<ActivityEntry>,
+}
+
+pub const ACTIVITY_LIMIT: u64 = 50
+
+/// Whether a move added Players, dropped them, or both.
+pub fn kind_of(items: Vec<ActivityItem>, waiver: bool) -> str {
+    if waiver { return "waiver" }
+    let adds: bool = items.any { i => i.action == "add" }
+    let drops: bool = items.any { i => i.action == "drop" }
+    if adds && drops { "add_drop" } else if drops { "drop" } else { "add" }
+}
+
+// ---- ESPN ----
+
+@derive(Eq, Show, std.Json)
+pub struct WireMessage {
+    @std.Json(rename: "messageTypeId", omit_empty: true) pub message_type_id: Option<f64>,
+    @std.Json(rename: "targetId", omit_empty: true) pub target_id: Option<f64>,
+    @std.Json(omit_empty: true) pub to: Option<f64>,
+    @std.Json(omit_empty: true) pub from: Option<f64>,
+    @std.Json(rename: "for", omit_empty: true) pub for_team: Option<f64>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireTopic {
+    @std.Json(omit_empty: true) pub id: Option<sl.model.RawJson>,
+    @std.Json(omit_empty: true) pub date: Option<f64>,
+    @std.Json(omit_empty: true) pub messages: Option<Vec<WireMessage>>,
+}
+
+const FA_ADDED: f64 = 178.0
+const WAIVER_ADDED: f64 = 180.0
+const TRADED: f64 = 244.0
+
+priv fn is_dropped(t: Option<f64>) -> bool { t == .Some(179.0) || t == .Some(181.0) || t == .Some(239.0) }
+
+pub fn espn_activity_types() -> Vec<i64> { [178, 180, 179, 181, 239, 244] }
+
+/// Every Player a feed names, to look them up in one read.
+pub fn espn_activity_player_ids(topics: Vec<WireTopic>) -> Vec<sl.model.Num> {
+    let out: Vec<sl.model.Num> = []
+    for t in topics {
+        for m in t.messages.clone() ?? [] {
+            let .Some(id) = m.target_id else { continue }
+            if !(out.any { x => x.v == id || (x.v != x.v && id != id) }) { out.push(sl.model.Num { v: id }) }
+        }
+    }
+    out
+}
+
+/// `String(x)` of a raw JSON value.
+pub fn js_string_of(r: sl.model.RawJson) -> str {
+    let t: str = r.json.trim().clone()
+    if t.starts_with("\"") { return std.json.decode<str>(t) ?? "" }
+    if t.starts_with("{") { return "[object Object]" }
+    if t.starts_with("[") {
+        // `String([1, "a"])` joins the items; feeds don't send arrays here.
+        let xs: Vec<sl.model.RawJson> = std.json.decode<Vec<sl.model.RawJson>>(t) catch { _ => return "" }
+        let o: Vec<str> = []
+        for x in xs { o.push(if x.json.trim() == "null" { "" } else { js_string_of(x) }) }
+        return std.text.join(o, ",")
+    }
+    if t == "true" || t == "false" || t == "null" { return t }
+    sl.model.js_string(sl.model.js_to_number(t))
+}
+
+/// Raised where `new Date(ms).toISOString()` throws: an instant out of range.
+pub struct BadDate { pub ms: f64 }
+
+/// `new Date(ms).toISOString()`.
+pub fn iso_of_ms(ms: f64) -> str fails { BadDate } {
+    if ms != ms || ms.abs() > 8.64e15 { fail BadDate { ms } }
+    sl.time.iso_ms(ms.trunc().to_i64())
+}
+
+priv fn num_opt(x: Option<f64>) -> Option<sl.model.Num> { match x { .Some(v) => .Some(sl.model.Num { v }), .None => .None } }
+
+/// ESPN's feed as entries, newest first.
+pub fn read_espn_activity(topics: Vec<WireTopic>, player_of: |i64| -> ActivityPlayer) -> Vec<ActivityEntry> fails { BadDate } {
+    let entries: Vec<ActivityEntry> = []
+    for index in 0..topics.len() {
+        let topic = topics[index]
+        let messages: Vec<WireMessage> = topic.messages.clone() ?? []
+        let id: str = match topic.id {
+            .Some(r) if r.json.trim() != "null" => js_string_of(r),
+            _ => "${sl.model.js_string(topic.date ?? 0.0)}-$index",
+        }
+        let at: str = iso_of_ms(topic.date ?? 0.0)?
+        let traded_any: bool = messages.any { m => m.message_type_id == .Some(TRADED) }
+        if traded_any {
+            let items: Vec<ActivityItem> = []
+            for m in messages {
+                if m.message_type_id != .Some(TRADED) { continue }
+                let .Some(target) = m.target_id else { continue }
+                items.push(ActivityItem { action: "add", player: player_of(target.to_i64()), from_team_id: num_opt(m.from), to_team_id: num_opt(m.to) })
+            }
+            let ids: Vec<f64> = []
+            for i in items {
+                for t in [i.from_team_id, i.to_team_id] {
+                    if t is .Some(n) { if !ids.contains(n.v) { ids.push(n.v) } }
+                }
+            }
+            ids.sort_by { a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } }
+            let team_ids: Vec<sl.model.Num> = []
+            for t in ids { team_ids.push(sl.model.Num { v: t }) }
+            entries.push(ActivityEntry { id, kind: "trade", at, team_ids, items, bid: .None })
+            continue
+        }
+        let items: Vec<ActivityItem> = []
+        let team: Option<f64> = .None
+        let team_set: bool = false
+        let bid: Option<f64> = .None
+        for m in messages {
+            let .Some(target) = m.target_id else { continue }
+            if m.message_type_id == .Some(FA_ADDED) || m.message_type_id == .Some(WAIVER_ADDED) {
+                items.push(ActivityItem { action: "add", player: player_of(target.to_i64()), from_team_id: .None, to_team_id: num_opt(m.to) })
+                if !team_set && m.to is .Some(_) { team = m.to; team_set = true }
+                if m.message_type_id == .Some(WAIVER_ADDED) { bid = .Some(m.from ?? 0.0) }
+            } else if is_dropped(m.message_type_id) {
+                let from: Option<f64> = if m.message_type_id == .Some(239.0) { m.for_team } else { m.to }
+                items.push(ActivityItem { action: "drop", player: player_of(target.to_i64()), from_team_id: num_opt(from), to_team_id: .None })
+                if !team_set && from is .Some(_) { team = from; team_set = true }
+            }
+        }
+        if items.len() == 0 { continue }
+        entries.push(ActivityEntry {
+            id, kind: kind_of(items, bid is .Some(_)), at,
+            team_ids: match team { .Some(t) => [sl.model.Num { v: t }], .None => [] },
+            items, bid: num_opt(bid),
+        })
+    }
+    newest_first(entries)
+}
+
+/// Newest first (a stable sort), the first `ACTIVITY_LIMIT`.
+pub fn newest_first(entries: Vec<ActivityEntry>) -> Vec<ActivityEntry> {
+    let keyed: Vec<(f64, ActivityEntry)> = []
+    for e in entries {
+        let ms: f64 = match sl.time.parse_opt(e.at) { .Some(x) => x.to_f64(), .None => 0.0 / 0.0 }
+        keyed.push((ms, e.clone()))
+    }
+    // `Date.parse(b.at) - Date.parse(a.at)`: NaN compares as equal.
+    keyed.sort_by { a, b =>
+        let d: f64 = b.0 - a.0
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let out: Vec<ActivityEntry> = []
+    for (_, e) in keyed { if out.len() < ACTIVITY_LIMIT { out.push(e.clone()) } }
+    out
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireWaiverItem {
+    @std.Json(rename: "playerId", omit_empty: true) pub player_id: Option<f64>,
+    @std.Json(rename: "type", omit_empty: true) pub kind: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WireWaiver {
+    @std.Json(omit_empty: true) pub status: Option<str>,
+    @std.Json(rename: "scoringPeriodId", omit_empty: true) pub scoring_period_id: Option<f64>,
+    @std.Json(rename: "bidAmount", omit_empty: true) pub bid_amount: Option<f64>,
+    @std.Json(rename: "teamId", omit_empty: true) pub team_id: Option<f64>,
+    @std.Json(omit_empty: true) pub items: Option<Vec<WireWaiverItem>>,
+}
+
+/// A Player's waiver runs, each run's claims highest bid first.
+@derive(Eq, Show, std.Json)
+pub struct ClaimRuns {
+    pub id: sl.model.Num,
+    pub runs: Vec<Vec<WaiverClaim>>,
+}
+
+priv fn executed(s: Option<str>) -> bool {
+    match s { .Some(x) => x == "EXECUTED" || x == "SUCCESS" || x == "SUCCESSFUL", .None => false }
+}
+
+/// Each waiver run's claims on a Player, by Player (in `Map` order).
+pub fn espn_claims(waivers: Vec<WireWaiver>) -> Vec<ClaimRuns> {
+    let keys: Vec<str> = []
+    let pids: Vec<f64> = []
+    let groups: Vec<Vec<WireWaiver>> = []
+    for w in waivers {
+        let items: Vec<WireWaiverItem> = w.items.clone() ?? []
+        let pid_opt: Option<f64> = match (items.find_index { i => i.kind == .Some("ADD") || i.kind == .Some("WAIVER") }) { .Some(i) => items[i].player_id, .None => .None }
+        let .Some(pid) = pid_opt else { continue }
+        if w.team_id is .None { continue }
+        let key: str = "${sl.model.js_string(pid)}:${sl.model.js_string(w.scoring_period_id ?? 0.0)}"
+        match (keys.find_index { k => k == key }) {
+            .Some(i) => groups[i].push(w.clone()),
+            .None => { keys.push(key); pids.push(pid); groups.push([w.clone()]) },
+        }
+    }
+    let out: Vec<ClaimRuns> = []
+    for gi in 0..groups.len() {
+        let group = groups[gi]
+        // `Number(key.split(':')[0])`: the id as its text reads back.
+        let pid: f64 = sl.model.js_to_number(sl.model.js_string(pids[gi]))
+        let winner: u64 = (group.find_index { w => executed(w.status) }) ?? 0
+        let claims: Vec<WaiverClaim> = []
+        for i in 0..group.len() {
+            claims.push(WaiverClaim { team_id: sl.model.Num { v: group[i].team_id ?? 0.0 }, bid: num_opt(group[i].bid_amount), won: i == winner })
+        }
+        let sorted = by_bid(claims)
+        match (out.find_index { o => o.id.v == pid }) {
+            .Some(i) => out[i].runs.push(sorted),
+            .None => out.push(ClaimRuns { id: sl.model.Num { v: pid }, runs: [sorted] }),
+        }
+    }
+    out
+}
+
+/// Highest bid first, the winner first among equals.
+pub fn by_bid(claims: Vec<WaiverClaim>) -> Vec<WaiverClaim> {
+    let out = claims.clone()
+    out.sort_by { a, b =>
+        let d1: f64 = (match b.bid { .Some(n) => n.v, .None => 0.0 }) - (match a.bid { .Some(n) => n.v, .None => 0.0 })
+        let d: f64 = if d1 != 0.0 && d1 == d1 { d1 } else { (if b.won { 1.0 } else { 0.0 }) - (if a.won { 1.0 } else { 0.0 }) }
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    out
+}
+
+/// Give each waiver claim its competing claims, when there were any.
+pub fn attach_claims(mut entries: Vec<ActivityEntry>, claims_of: Vec<ClaimRuns>) {
+    for ei in 0..entries.len() {
+        let e = entries[ei]
+        if e.kind != "waiver" { continue }
+        let .Some(ai) = e.items.find_index { i => i.action == "add" } else { continue }
+        let espn: f64 = e.items[ai].player.espn_id.to_f64()
+        // `Map.get`: the first runs entry for the id (ids are unique there).
+        let runs: Vec<Vec<WaiverClaim>> = match (claims_of.find_index { c => c.id.v == espn }) { .Some(i) => claims_of[i].runs.clone(), .None => [] }
+        let first_team: Option<f64> = if e.team_ids.len() > 0 { .Some(e.team_ids[0].v) } else { .None }
+        let found: Option<u64> = runs.find_index { r =>
+            r.any { c => c.won && first_team == Option.Some(c.team_id.v) && (match e.bid { .None => true, .Some(b) => match c.bid { .Some(cb) => cb.v == b.v, .None => false } }) }
+        }
+        let run: Option<Vec<WaiverClaim>> = match found { .Some(i) => .Some(runs[i].clone()), .None => if runs.len() == 1 { .Some(runs[0].clone()) } else { .None } }
+        if run is .Some(r) && r.len() > 1 { entries[ei].claims = .Some(r.clone()) }
+    }
+}

@@ -1,0 +1,286 @@
+/// NHL.com beyond a Game: a club's season, the current clubs, their rosters,
+/// and a player's page. Ports of `parseClubSchedule`, `currentClubs`,
+/// `parseRoster` and `parsePlayerLanding`.
+namespace sl.sources.nhl
+
+@derive(Eq, Show, std.Json)
+pub struct NhlGameOutcome {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub last_period_type: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlClubGame {
+    pub id: i64,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub game_type: Option<i64>,
+    pub game_date: str,
+    @std.Json(rename: "startTimeUTC") pub start_time_utc: str,
+    @std.Json(omit_empty: true) pub game_state: Option<str>,
+    @std.Json(omit_empty: true) pub game_schedule_state: Option<str>,
+    pub away_team: NhlTeam,
+    pub home_team: NhlTeam,
+    @std.Json(omit_empty: true) pub game_outcome: Option<NhlGameOutcome>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlClubSchedule {
+    @std.Json(default: true) pub games: Vec<NhlClubGame>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlStatsTeam {
+    pub id: i64,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub full_name: Option<str>,
+    @std.Json(omit_empty: true) pub tri_code: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlStatsTeams {
+    @std.Json(default: true) pub data: Vec<NhlStatsTeam>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlStandingRow {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub team_abbrev: Option<Localized>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlStandings {
+    @std.Json(default: true) pub standings: Vec<NhlStandingRow>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlRosterPlayer {
+    pub id: i64,
+    @std.Json(omit_empty: true) pub headshot: Option<str>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub first_name: Option<Localized>,
+    @std.Json(omit_empty: true) pub last_name: Option<Localized>,
+    @std.Json(omit_empty: true) pub position_code: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlClubRoster {
+    @std.Json(default: true) pub forwards: Vec<NhlRosterPlayer>,
+    @std.Json(default: true) pub defensemen: Vec<NhlRosterPlayer>,
+    @std.Json(default: true) pub goalies: Vec<NhlRosterPlayer>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlSubSeason {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub sub_season: Option<Map<str, f64>>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlFeatured {
+    @std.Json(omit_empty: true) pub season: Option<i64>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub regular_season: Option<NhlSubSeason>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NhlLastGame {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub game_date: Option<str>,
+    @std.Json(omit_empty: true) pub opponent_abbrev: Option<str>,
+    @std.Json(omit_empty: true) pub home_road_flag: Option<str>,
+    @std.Json(omit_empty: true) pub goals: Option<f64>,
+    @std.Json(omit_empty: true) pub assists: Option<f64>,
+    @std.Json(omit_empty: true) pub points: Option<f64>,
+    @std.Json(omit_empty: true) pub shots: Option<f64>,
+    @std.Json(omit_empty: true) pub toi: Option<str>,
+    @std.Json(omit_empty: true) pub save_pctg: Option<f64>,
+    @std.Json(omit_empty: true) pub goals_against: Option<f64>,
+    @std.Json(omit_empty: true) pub decision: Option<str>,
+}
+
+/// A player's page (`/player/{id}/landing`): season and last five games.
+@derive(Eq, Show, std.Json)
+pub struct NhlPlayerLanding {
+    @std.Json(omit_empty: true) pub position: Option<str>,
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub featured_stats: Option<NhlFeatured>,
+    @std.Json(rename: "last5Games", omit_empty: true) pub last5_games: Option<Vec<NhlLastGame>>,
+}
+
+pub fn parse_club_schedule(schedule: NhlClubSchedule) -> Vec<sl.model.ScheduledGame> {
+    let out: Vec<sl.model.ScheduledGame> = []
+    for g in schedule.games {
+        let gt: i64 = g.game_type ?? 0
+        if gt != 2 && gt != 3 { continue }
+        let last: str = match g.game_outcome { .Some(o) => o.last_period_type.clone() ?? "", .None => "" }
+        out.push(sl.model.ScheduledGame {
+            league: .Nhl,
+            source_game_id: "${g.id}",
+            status: map_status(g.game_state.clone(), g.game_schedule_state.clone()),
+            starts_at: g.start_time_utc.clone(),
+            sports_day: g.game_date.clone(),
+            away: team(g.away_team),
+            home: team(g.home_team),
+            score: sl.model.Score { away: g.away_team.score ?? 0, home: g.home_team.score ?? 0 },
+            overtime: .Some(last == "OT" || last == "SO"),
+        })
+    }
+    out
+}
+
+@derive(Eq, Show)
+pub struct NhlClub {
+    pub id: i64,
+    pub full_name: Option<str>,
+    pub tri_code: str,
+}
+
+/// The current clubs, from the stats API and standings: the stats API keeps
+/// retired franchises and can list a code twice; the current one has the
+/// highest id. In the order each code first appears.
+pub fn current_clubs(teams: NhlStatsTeams, standings: NhlStandings) -> Vec<NhlClub> {
+    let current: Vec<str> = []
+    for s in standings.standings {
+        if text_of(s.team_abbrev.clone()) is .Some(a) && a != "" { current.push(a) }
+    }
+    let at: Map<str, u64> = Map.new()
+    let out: Vec<NhlClub> = []
+    for t in teams.data {
+        let .Some(code) = t.tri_code.clone() else { continue }
+        if code == "" || !current.contains(code) { continue }
+        let club = NhlClub { id: t.id, full_name: t.full_name.clone(), tri_code: code.clone() }
+        match at.lookup(code) {
+            .Some(i) => { if t.id > out[i].id { out[i] = club } },
+            .None => {
+                at.insert(code, out.len())
+                out.push(club)
+            },
+        }
+    }
+    out
+}
+
+priv fn roster_name(p: NhlRosterPlayer) -> str {
+    let parts: Vec<str> = []
+    if text_of(p.first_name.clone()) is .Some(f) && f != "" { parts.push(f) }
+    if text_of(p.last_name.clone()) is .Some(l) && l != "" { parts.push(l) }
+    let n: str = std.text.join(parts, " ")
+    if n == "" { "#${p.id}" } else { n }
+}
+
+/// Teams from the stats API and standings; Players from each club's current
+/// roster (`rosters`, by tri-code). A club whose roster couldn't be read is
+/// absent from `rosters`: its Players keep the rows they have.
+pub fn parse_roster(teams: NhlStatsTeams, standings: NhlStandings, rosters: Map<str, NhlClubRoster>) -> sl.model.SourceRoster {
+    let clubs = current_clubs(teams, standings)
+    let at: Map<str, u64> = Map.new()
+    let players: Vec<sl.model.SourcePlayer> = []
+    for c in clubs {
+        let .Some(club) = rosters.lookup(c.tri_code) else { continue }
+        let groups: Vec<(Vec<NhlRosterPlayer>, bool)> = [(club.forwards.clone(), false), (club.defensemen.clone(), false), (club.goalies.clone(), true)]
+        for (group, goalie) in groups {
+            for p in group {
+                let sid: str = "${p.id}"
+                let player = sl.model.SourcePlayer {
+                    source_id: sid.clone(),
+                    name: roster_name(p),
+                    team_source_id: .Some("${c.id}"),
+                    position: match p.position_code { .Some(x) => .Some(x.clone()), .None => if goalie { .Some("G") } else { .None } },
+                    headshot_url: .Some(sl.model.Nullable { value: p.headshot.clone() }),
+                }
+                match at.lookup(sid) {
+                    .Some(i) => { players[i] = player },
+                    .None => {
+                        at.insert(sid, players.len())
+                        players.push(player)
+                    },
+                }
+            }
+        }
+    }
+    let ts: Vec<sl.model.SourceTeam> = []
+    for c in clubs {
+        ts.push(sl.model.SourceTeam {
+            source_id: "${c.id}",
+            name: c.full_name.clone() ?? c.tri_code.clone(),
+            abbreviation: c.tri_code.clone(),
+            logo_url: .Some(nhl_logo(c.tri_code)),
+            rank: .None,
+            conference: .None,
+        })
+    }
+    sl.model.SourceRoster { teams: ts, players }
+}
+
+priv fn whole(n: Option<f64>) -> str {
+    match n { .Some(v) => sl.model.js_number(v), .None => "—" }
+}
+
+priv fn pct(n: Option<f64>) -> str {
+    match n { .Some(v) => rate3(v), .None => "—" }
+}
+
+priv fn fixed2(n: Option<f64>) -> str {
+    match n { .Some(v) => sl.format.to_fixed(v, 2), .None => "—" }
+}
+
+/// A player's season and last five games, from their NHL.com page.
+pub fn parse_player_landing(d: NhlPlayerLanding) -> sl.model.PlayerOverview {
+    let goalie: bool = (d.position.clone() ?? "") == "G"
+    let (year, season): (Option<i64>, Option<Map<str, f64>>) = match d.featured_stats {
+        .Some(f) => (f.season, match f.regular_season { .Some(r) => r.sub_season.clone(), .None => .None }),
+        .None => (.None, .None),
+    }
+    let season_out: Option<sl.model.OverviewSeason> = match season {
+        .Some(m) => {
+            let stats: Vec<sl.model.OverviewStat> = []
+            if goalie {
+                stats.push(sl.model.OverviewStat { label: "GP", value: whole(m.lookup("gamesPlayed")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "W", value: whole(m.lookup("wins")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "GAA", value: fixed2(m.lookup("goalsAgainstAvg")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "SV%", value: pct(m.lookup("savePctg")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "SO", value: whole(m.lookup("shutouts")), group: .None })
+            } else {
+                stats.push(sl.model.OverviewStat { label: "GP", value: whole(m.lookup("gamesPlayed")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "G", value: whole(m.lookup("goals")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "A", value: whole(m.lookup("assists")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "P", value: whole(m.lookup("points")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "+/-", value: whole(m.lookup("plusMinus")), group: .None })
+                stats.push(sl.model.OverviewStat { label: "SOG", value: whole(m.lookup("shots")), group: .None })
+            }
+            let title: str = match year {
+                .Some(y) if y != 0 => {
+                    let s: str = "$y"
+                    "${s[0..std.num.min(4u64, s.len())]}-${if s.len() > 6 { s[6..].clone() } else { "" }} Season"
+                },
+                _ => "Season",
+            }
+            .Some(sl.model.OverviewSeason { title, stats })
+        },
+        .None => .None,
+    }
+    let games: Vec<NhlLastGame> = d.last5_games.clone() ?? []
+    let recent: Vec<sl.model.OverviewGame> = []
+    for g in games {
+        recent.push(sl.model.OverviewGame {
+            date: g.game_date.clone() ?? "",
+            opponent: g.opponent_abbrev.clone() ?? "",
+            home: (g.home_road_flag.clone() ?? "") == "H",
+            result: g.decision.clone(),
+            score: .None,
+            line: if goalie {
+                "${pct(g.save_pctg)} SV% · ${whole(.Some(g.goals_against ?? 0.0))} GA"
+            } else {
+                "${whole(.Some(g.goals ?? 0.0))} G · ${whole(.Some(g.assists ?? 0.0))} A · ${whole(.Some(g.shots ?? 0.0))} SOG · ${g.toi.clone() ?? ""} TOI"
+            },
+            // The form chart's stat: a skater's points, a goalie's save %.
+            value: sl.model.num_or_null(if goalie { g.save_pctg } else { g.points }),
+        })
+    }
+    let form: Option<sl.model.OverviewForm> = if games.len() > 0 {
+        let average: Option<f64> = if goalie {
+            match season { .Some(m) => m.lookup("savePctg"), .None => .None }
+        } else {
+            match season {
+                .Some(m) => match (m.lookup("points"), m.lookup("gamesPlayed")) {
+                    (.Some(p), .Some(gp)) if gp != 0.0 => .Some(p / gp),
+                    _ => .None,
+                },
+                .None => .None,
+            }
+        }
+        .Some(sl.model.OverviewForm { label: if goalie { "SV%" } else { "P" }, average: sl.model.num_or_null(average), average_label: "Season avg" })
+    } else { .None }
+    sl.model.PlayerOverview { season: season_out, recent, form, next: .None, news: [], note: .None, fantasy: .None }
+}

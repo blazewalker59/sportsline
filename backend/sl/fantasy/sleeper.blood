@@ -1,0 +1,754 @@
+/// A Sleeper league in Sportsline's shapes (matchup, standings, available
+/// players, activity, what-if weeks), so Sleeper leagues use the same cards
+/// and sheets as ESPN's. A port of `src/lib/fantasy/sleeper/read.ts`. Pure.
+namespace sl.fantasy
+
+/// A week's data: who each player is, their stats, their projections.
+@derive(Eq, Show, std.Json)
+pub struct SleeperWeek {
+    pub info: Map<str, SleeperPlayerInfo>,
+    pub stats: Map<str, Stats>,
+    pub projections: Map<str, Stats>,
+}
+
+priv fn nn_str(x: Option<sl.model.Nullable<str>>) -> Option<str> { match x { .Some(n) => n.value.clone(), .None => .None } }
+priv fn nn_vec(x: Option<sl.model.Nullable<Vec<str>>>) -> Option<Vec<str>> { match x { .Some(n) => n.value.clone(), .None => .None } }
+priv fn nn_num(x: Option<sl.model.Nullable<sl.model.Num>>) -> Option<f64> { match x { .Some(n) => match n.value { .Some(v) => .Some(v.v), .None => .None }, .None => .None } }
+priv fn nn_stats(x: Option<sl.model.Nullable<Stats>>) -> Option<Stats> { match x { .Some(n) => n.value.clone(), .None => .None } }
+
+/// Sleeper's starting slots as ESPN's slot ids and names.
+priv fn sleeper_slot(pos: str) -> Option<(i64, str)> {
+    if pos == "QB" { return .Some((0, "QB")) }
+    if pos == "RB" { return .Some((2, "RB")) }
+    if pos == "WRRB_FLEX" { return .Some((3, "RB/WR")) }
+    if pos == "WR" { return .Some((4, "WR")) }
+    if pos == "REC_FLEX" { return .Some((5, "WR/TE")) }
+    if pos == "TE" { return .Some((6, "TE")) }
+    if pos == "SUPER_FLEX" { return .Some((7, "OP")) }
+    if pos == "DEF" { return .Some((16, "D/ST")) }
+    if pos == "K" { return .Some((17, "K")) }
+    if pos == "FLEX" { return .Some((23, "FLEX")) }
+    .None
+}
+
+priv fn not_starting_pos(p: str) -> bool { p == "BN" || p == "IR" || p == "TAXI" }
+
+priv fn sleeper_position_id(p: str) -> Option<i64> {
+    if p == "QB" { return .Some(1) }
+    if p == "RB" { return .Some(2) }
+    if p == "WR" { return .Some(3) }
+    if p == "TE" { return .Some(4) }
+    if p == "K" { return .Some(5) }
+    if p == "DEF" { return .Some(16) }
+    .None
+}
+
+/// ESPN's NFL pro team id for a Sleeper team abbreviation.
+pub fn sleeper_pro_team_id(team: Option<str>) -> Option<i64> {
+    let .Some(t0) = team else { return .None }
+    if t0 == "" { return .None }
+    let t: str = if t0 == "WAS" { "WSH" } else if t0 == "JAC" { "JAX" } else { t0.clone() }
+    for id in 1..35i64 { if nfl_pro_team(id) == .Some(t.clone()) { return .Some(id) } }
+    .None
+}
+
+priv fn sleeper_injury(status: Option<str>) -> Option<str> {
+    let .Some(s) = status else { return .None }
+    if s == "" { return .None }
+    if s == "Questionable" { return .Some("QUESTIONABLE") }
+    if s == "Doubtful" { return .Some("DOUBTFUL") }
+    if s == "Out" || s == "NA" || s == "DNR" || s == "COV" { return .Some("OUT") }
+    if s == "IR" || s == "PUP" { return .Some("INJURY_RESERVE") }
+    if s == "Sus" { return .Some("SUSPENSION") }
+    .Some(std.text.upper(s))
+}
+
+priv fn stat_name_of(key: str) -> Option<str> {
+    let names: Vec<(str, str)> = [
+        ("pass_yd", "Pass yds"), ("pass_td", "Pass TD"), ("pass_int", "Interceptions thrown"), ("pass_2pt", "Pass 2-pt"),
+        ("pass_cmp", "Completions"), ("pass_inc", "Incompletions"), ("pass_sack", "Sacked"), ("rush_yd", "Rush yds"),
+        ("rush_td", "Rush TD"), ("rush_2pt", "Rush 2-pt"), ("rush_att", "Rush att"), ("rec", "Receptions"),
+        ("rec_yd", "Rec yds"), ("rec_td", "Rec TD"), ("rec_2pt", "Rec 2-pt"), ("rec_tgt", "Targets"),
+        ("bonus_rec_te", "TE reception bonus"), ("fum", "Fumbles"), ("fum_lost", "Fumbles lost"), ("fum_rec_td", "Fumble return TD"),
+        ("kr_td", "Kick return TD"), ("pr_td", "Punt return TD"), ("st_td", "Special teams TD"), ("xpm", "PAT made"),
+        ("xpmiss", "PAT missed"), ("fgm_0_19", "FG 0-19"), ("fgm_20_29", "FG 20-29"), ("fgm_30_39", "FG 30-39"),
+        ("fgm_40_49", "FG 40-49"), ("fgm_50p", "FG 50+"), ("fgm_50_59", "FG 50-59"), ("fgm_60p", "FG 60+"),
+        ("fgmiss", "FG missed"), ("fgmiss_0_19", "FG missed 0-19"), ("fgmiss_20_29", "FG missed 20-29"), ("fgmiss_30_39", "FG missed 30-39"),
+        ("fgmiss_40_49", "FG missed 40-49"), ("fgmiss_50p", "FG missed 50+"), ("def_td", "Defensive TD"), ("int", "Interceptions"),
+        ("fum_rec", "Fumbles recovered"), ("sack", "Sacks"), ("safe", "Safeties"), ("blk_kick", "Blocked kicks"),
+        ("def_st_td", "Return TD"), ("def_st_fum_rec", "ST fumbles recovered"), ("pts_allow_0", "Points allowed 0"), ("pts_allow_1_6", "Points allowed 1-6"),
+        ("pts_allow_7_13", "Points allowed 7-13"), ("pts_allow_14_20", "Points allowed 14-20"), ("pts_allow_21_27", "Points allowed 21-27"), ("pts_allow_28_34", "Points allowed 28-34"),
+        ("pts_allow_35p", "Points allowed 35+"), ("yds_allow_0_100", "Yards allowed 0-99"), ("yds_allow_100_199", "Yards allowed 100-199"), ("yds_allow_200_299", "Yards allowed 200-299"),
+        ("yds_allow_300_349", "Yards allowed 300-349"), ("yds_allow_350_399", "Yards allowed 350-399"), ("yds_allow_400_449", "Yards allowed 400-449"), ("yds_allow_450_499", "Yards allowed 450-499"),
+        ("yds_allow_500_549", "Yards allowed 500-549"), ("yds_allow_550p", "Yards allowed 550+"), ("bonus_pass_yd_300", "300+ pass yds"), ("bonus_pass_yd_400", "400+ pass yds"),
+        ("bonus_rush_yd_100", "100+ rush yds"), ("bonus_rush_yd_200", "200+ rush yds"), ("bonus_rec_yd_100", "100+ rec yds"), ("bonus_rec_yd_200", "200+ rec yds"),
+    ]
+    for (k, v) in names { if k == key && k != "" { return .Some(v.clone()) } }
+    .None
+}
+
+priv fn is_word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+/// A stat key as the breakdown names it: "rush_yd" → "Rush yds".
+pub fn sleeper_stat_label(key: str) -> str {
+    if stat_name_of(key) is .Some(n) { return n }
+    let spaced: str = key.replace("_", " ")
+    if spaced.len() > 0 && is_word_byte(spaced.byte(0)) { return "${std.text.upper(spaced[0..1])}${spaced[1..]}" }
+    spaced
+}
+
+/// Sleeper's projection for the league's points per reception.
+priv fn projected_points(proj: Option<Stats>, scoring: Map<str, sl.model.Num>) -> Option<f64> {
+    let .Some(p) = proj else { return .None }
+    let rec: f64 = match scoring.lookup("rec") { .Some(n) => n.v, .None => 0.0 }
+    let key: str = if rec >= 1.0 { "pts_ppr" } else if rec >= 0.5 { "pts_half_ppr" } else { "pts_std" }
+    match p.get(key) { .Some(v) => .Some(round2(v)), .None => .None }
+}
+
+/// `/^[A-Z]{2,3}$/`: a team abbreviation standing in for a defense.
+priv fn looks_like_team(id: str) -> bool {
+    if id.len() < 2 || id.len() > 3 { return false }
+    for i in 0..id.len() { if id.byte(i) < 'A' || id.byte(i) > 'Z' { return false } }
+    true
+}
+
+/// `Number(id) || 0` as an integer stand-in id.
+priv fn number_id(id: str) -> i64 {
+    let n: f64 = sl.model.js_to_number(id)
+    if n != n || n == 0.0 { 0 } else { n.to_i64() }
+}
+
+/// Who a Sleeper id is, as a Lineup and a move name them.
+priv struct Who {
+    espn_id: i64,
+    name: str,
+    position_id: Option<i64>,
+    pro_team_id: Option<i64>,
+}
+
+priv fn who_of(id: str, info: Map<str, SleeperPlayerInfo>) -> Who {
+    let p: Option<SleeperPlayerInfo> = info.lookup(id)
+    let position: Option<str> = match p { .Some(x) => x.position.clone(), .None => .None }
+    let defense: bool = position == .Some("DEF") || looks_like_team(id)
+    let team_info: Option<str> = match p { .Some(x) => nn_str(x.team.clone()), .None => .None }
+    let team: Option<str> = if team_info is .Some(_) { team_info } else if defense { .Some(id.clone()) } else { .None }
+    let pro: Option<i64> = sleeper_pro_team_id(team.clone())
+    let name: str = if defense {
+        let last: Option<str> = match p { .Some(x) => x.last_name.clone(), .None => .None }
+        "${last ?? team ?? id.clone()} D/ST"
+    } else {
+        let parts: Vec<str> = []
+        if p is .Some(x) {
+            if x.first_name is .Some(f) && f != "" { parts.push(f.clone()) }
+            if x.last_name is .Some(l) && l != "" { parts.push(l.clone()) }
+        }
+        let joined: str = std.text.join(parts, " ")
+        if joined == "" { "#$id" } else { joined }
+    }
+    let pos_key: str = position ?? (if defense { "DEF" } else { "" })
+    let espn: i64 = if defense { let v: i64 = -(pro ?? 0); if v == 0 { -1 } else { v } } else { number_id(id) }
+    Who { espn_id: espn, name, position_id: sleeper_position_id(pos_key), pro_team_id: pro }
+}
+
+priv fn scoring_map(league: SleeperLeague) -> Map<str, sl.model.Num> { league.scoring_settings.clone() ?? Map.new() }
+
+priv fn lineup_player(id: str, slot: (i64, str), starter: bool, points: Option<f64>, league: SleeperLeague, week: SleeperWeek) -> LineupPlayer {
+    let info: Option<SleeperPlayerInfo> = week.info.lookup(id)
+    let w = who_of(id, week.info)
+    let scoring = scoring_map(league)
+    let stats: Option<Stats> = week.stats.lookup(id)
+    let breakdown: Vec<Breakdown> = []
+    if stats is .Some(st) {
+        for i in 0..st.keys.len() {
+            let key: str = st.keys[i].clone()
+            let value: f64 = st.vals[i]
+            let per: f64 = match scoring.lookup(key) { .Some(n) => n.v, .None => 0.0 }
+            if per == 0.0 || per != per || value == 0.0 || value != value { continue }
+            let pts: f64 = round2(value * per)
+            if pts.abs() < 0.005 { continue }
+            breakdown.push(Breakdown { stat_id: 0, label: .Some(sleeper_stat_label(key)), value: sl.model.Num { v: value }, points: sl.model.Num { v: pts } })
+        }
+        breakdown.sort_by { a, b =>
+            let d: f64 = b.points.v.abs() - a.points.v.abs()
+            if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+        }
+        for i in 0..breakdown.len() { breakdown[i].stat_id = i.to_i64() }
+    }
+    let (slot_id, slot_name) = slot
+    LineupPlayer {
+        espn_id: w.espn_id,
+        source_player_id: .Some(id.clone()),
+        name: w.name.clone(),
+        slot: slot_name.clone(),
+        slot_id,
+        position_id: w.position_id,
+        starter,
+        points: if stats is .Some(_) { .Some(sl.model.Num { v: points ?? 0.0 }) } else { .None },
+        projected: match projected_points(week.projections.lookup(id), scoring) { .Some(v) => .Some(sl.model.Num { v }), .None => .None },
+        pro_team_id: w.pro_team_id,
+        injury: sleeper_injury(match info { .Some(x) => nn_str(x.injury_status.clone()), .None => .None }),
+        owned: .None,
+        breakdown,
+    }
+}
+
+const BENCH_SLOT: i64 = 20
+const RESERVE_SLOT: i64 = 21
+
+priv fn side_of_sleeper(league: SleeperLeague, roster: SleeperRoster, matchup: Option<SleeperMatchup>, users: Vec<SleeperUser>, week: SleeperWeek) -> MatchupSide {
+    let starter_slots: Vec<str> = []
+    for p in league.roster_positions.clone() ?? [] { if !not_starting_pos(p) { starter_slots.push(p.clone()) } }
+    let m_starters: Option<Vec<str>> = match matchup { .Some(m) => nn_vec(m.starters.clone()), .None => .None }
+    let raw_starters: Vec<str> = if m_starters is .Some(_) { m_starters ?? [] } else { nn_vec(roster.starters.clone()) ?? [] }
+    let starters: Vec<str> = []
+    for s in raw_starters { if s != "" { starters.push(s.clone()) } }
+    let m_players: Option<Vec<str>> = match matchup { .Some(m) => nn_vec(m.players.clone()), .None => .None }
+    let all: Vec<str> = if m_players is .Some(_) { m_players ?? [] } else { nn_vec(roster.players.clone()) ?? [] }
+    let reserve: Vec<str> = nn_vec(roster.reserve.clone()) ?? []
+    let points_map: Option<Map<str, sl.model.Num>> = match matchup { .Some(m) => match m.players_points { .Some(n) => n.value.clone(), .None => .None }, .None => .None }
+    let lineup: Vec<LineupPlayer> = []
+    for i in 0..starters.len() {
+        let id: str = starters[i].clone()
+        if id == "0" { continue }
+        let slot: (i64, str) = match (if i < starter_slots.len() { sleeper_slot(starter_slots[i]) } else { sleeper_slot("") }) { .Some(s) => s, .None => (BENCH_SLOT, "Bench") }
+        let pts: Option<f64> = match points_map { .Some(pm) => match pm.lookup(id) { .Some(n) => .Some(n.v), .None => .None }, .None => .None }
+        lineup.push(lineup_player(id, slot, true, pts, league, week))
+    }
+    for id in all {
+        if starters.contains(id) { continue }
+        let pts: Option<f64> = match points_map { .Some(pm) => match pm.lookup(id) { .Some(n) => .Some(n.v), .None => .None }, .None => .None }
+        let slot: (i64, str) = if reserve.contains(id) { (RESERVE_SLOT, "IR") } else { (BENCH_SLOT, "Bench") }
+        lineup.push(lineup_player(id, slot, false, pts, league, week))
+    }
+    let order: Vec<i64> = [0, 2, 3, 4, 5, 6, 23, 7, 16, 17]
+    let ranked: Vec<(i64, LineupPlayer)> = []
+    for p in lineup {
+        let k: i64 = if p.starter { match (order.find_index { x => x == p.slot_id }) { .Some(i) => i.to_i64() + 1, .None => order.len().to_i64() + 1 } } else { 100 + p.slot_id }
+        ranked.push((k, p.clone()))
+    }
+    ranked.sort_by { a, b => if a.0 < b.0 { std.Ordering.Less } else if a.0 > b.0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let sorted: Vec<LineupPlayer> = []
+    for (_, p) in ranked { sorted.push(p.clone()) }
+    let settings: Option<SleeperRosterSettings> = match roster.settings { .Some(n) => n.value.clone(), .None => .None }
+    let summed: f64 = 0.0
+    let proj_sum: f64 = 0.0
+    let any_proj: bool = false
+    for p in sorted {
+        if !p.starter { continue }
+        let pts: f64 = match p.points { .Some(n) => n.v, .None => 0.0 }
+        let pr: f64 = match p.projected { .Some(n) => n.v, .None => 0.0 }
+        summed = summed + pts
+        proj_sum = proj_sum + std.num.max(pts, pr)
+        if p.projected is .Some(_) { any_proj = true }
+    }
+    let custom: Option<f64> = match matchup { .Some(m) => nn_num(m.custom_points.clone()), .None => .None }
+    let plain: Option<f64> = match matchup { .Some(m) => nn_num(m.points.clone()), .None => .None }
+    let t = team_of_sleeper(roster, users)
+    MatchupSide {
+        team_id: t.team_id, name: t.name.clone(), abbrev: t.abbrev.clone(), logo: t.logo.clone(),
+        record: match settings {
+            .Some(s) => .Some("${s.wins ?? 0}-${s.losses ?? 0}${match s.ties { .Some(x) if x != 0 => "-$x", _ => "" }}"),
+            .None => .None,
+        },
+        score: sl.model.Num { v: round2(custom ?? plain ?? summed) },
+        projected: if any_proj { .Some(sl.model.Num { v: round2(proj_sum) }) } else { .None },
+        lineup: sorted,
+        summary: .None,
+    }
+}
+
+priv struct SleeperTeam {
+    team_id: i64,
+    name: str,
+    abbrev: str,
+    logo: Option<str>,
+}
+
+priv fn team_of_sleeper(roster: SleeperRoster, users: Vec<SleeperUser>) -> SleeperTeam {
+    let owner_id: Option<str> = nn_str(roster.owner_id.clone())
+    let owner: Option<SleeperUser> = match owner_id {
+        .Some(oid) => match (users.find_index { u => u.user_id == oid }) { .Some(i) => .Some(users[i].clone()), .None => .None },
+        .None => .None,
+    }
+    let meta: Option<SleeperUserMeta> = match owner { .Some(o) => match o.metadata { .Some(n) => n.value.clone(), .None => .None }, .None => .None }
+    let team_name: Option<str> = match meta { .Some(m) => m.team_name.clone(), .None => .None }
+    let display: Option<str> = match owner { .Some(o) => o.display_name.clone(), .None => .None }
+    let name: str = match team_name { .Some(n) if n != "" => n.clone(), _ => match display { .Some(d) if d != "" => d.clone(), _ => "Team ${roster.roster_id}" } }
+    let meta_avatar: Option<str> = match meta { .Some(m) => m.avatar.clone(), .None => .None }
+    let avatar: Option<str> = match owner { .Some(o) => nn_str(o.avatar.clone()), .None => .None }
+    let logo: Option<str> = match meta_avatar {
+        .Some(a) if a.starts_with("http") => .Some(a.clone()),
+        _ => match avatar { .Some(a) if a != "" => .Some("https://sleepercdn.com/avatars/thumbs/$a"), _ => .None },
+    }
+    SleeperTeam { team_id: roster.roster_id, name: name.clone(), abbrev: sleeper_abbrev(name), logo }
+}
+
+/// "Bronx Bombers" → "BB"; one word → its first four letters.
+pub fn sleeper_abbrev(name: str) -> str {
+    let words: Vec<str> = []
+    for w in sl.model.js_split_ws(name) {
+        let has_word: bool = false
+        for i in 0..w.len() { if is_word_byte(w.byte(i)) { has_word = true } }
+        if has_word { words.push(w.clone()) }
+    }
+    if words.len() > 1 {
+        let initials: Vec<str> = []
+        for w in words {
+            let d = std.text.decode_char(w, 0)
+            initials.push(w[0..d.len].clone())
+        }
+        return std.text.upper(js_slice16(std.text.join(initials, ""), 4))
+    }
+    std.text.upper(js_slice16(name, 4))
+}
+
+/// A Sleeper league's Standings, placed by record then points for.
+pub fn read_sleeper_standings(league: SleeperLeague, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, mine: Option<i64>) -> Option<Standings> {
+    if rosters.len() == 0 { return .None }
+    let rows: Vec<StandingsRow> = []
+    for r in rosters {
+        let s: Option<SleeperRosterSettings> = match r.settings { .Some(n) => n.value.clone(), .None => .None }
+        let streak_text: str = match r.metadata { .Some(n) => match n.value { .Some(m) => m.streak.clone() ?? "", .None => "" }, .None => "" }
+        let t = team_of_sleeper(r, users)
+        rows.push(StandingsRow {
+            team_id: t.team_id, name: t.name.clone(), abbrev: t.abbrev.clone(), logo: t.logo.clone(),
+            wins: match s { .Some(x) => x.wins ?? 0, .None => 0 },
+            losses: match s { .Some(x) => x.losses ?? 0, .None => 0 },
+            ties: match s { .Some(x) => x.ties ?? 0, .None => 0 },
+            points_for: match s { .Some(x) => sleeper_points(x.fpts, x.fpts_decimal), .None => .None },
+            points_against: match s { .Some(x) => sleeper_points(x.fpts_against, x.fpts_against_decimal), .None => .None },
+            streak: sleeper_streak(streak_text),
+            mine: mine == .Some(r.roster_id),
+            rank: 0,
+        })
+    }
+    let playoff: Option<i64> = match league.settings { .Some(n) => match n.value { .Some(s) => s.playoff_teams, .None => .None }, .None => .None }
+    .Some(Standings { rows: ranked(rows), playoff_teams: playoff })
+}
+
+priv fn sleeper_points(whole: Option<sl.model.Num>, hundredths: Option<sl.model.Num>) -> Option<sl.model.Num> {
+    let .Some(w) = whole else { return .None }
+    .Some(sl.model.Num { v: round2(w.v + (match hundredths { .Some(h) => h.v, .None => 0.0 }) / 100.0) })
+}
+
+/// `/^(\d+)([WLT])$/`: "3W" reads "W3".
+priv fn sleeper_streak(s: str) -> Option<str> {
+    if s.len() < 2 { return .None }
+    let last: u8 = s.byte(s.len() - 1)
+    if last != 'W' && last != 'L' && last != 'T' { return .None }
+    for i in 0..(s.len() - 1) { if s.byte(i) < '0' || s.byte(i) > '9' { return .None } }
+    .Some("${s[s.len() - 1..]}${s[0..s.len() - 1]}")
+}
+
+priv fn activity_player_of(id: str, info: Map<str, SleeperPlayerInfo>) -> ActivityPlayer {
+    let w = who_of(id, info)
+    ActivityPlayer { espn_id: w.espn_id, source_player_id: .Some(id.clone()), name: w.name.clone(), position_id: w.position_id, pro_team_id: w.pro_team_id }
+}
+
+/// A Sleeper league's Available players: everyone projected this week whom
+/// no roster has, the most projected first.
+pub fn read_sleeper_available(league: SleeperLeague, rosters: Vec<SleeperRoster>, projections: Vec<SleeperWeekEntry>, season: Option<Vec<SleeperWeekEntry>>) -> AvailablePlayers {
+    let rostered: Vec<str> = []
+    for r in rosters {
+        for id in nn_vec(r.players.clone()) ?? [] { rostered.push(id.clone()) }
+        for id in nn_vec(r.reserve.clone()) ?? [] { rostered.push(id.clone()) }
+        for id in nn_vec(r.taxi.clone()) ?? [] { rostered.push(id.clone()) }
+    }
+    let scoring = scoring_map(league)
+    let info: Map<str, SleeperPlayerInfo> = Map.new()
+    for e in projections {
+        let .Some(p) = e.player else { continue }
+        let q = p.clone()
+        let et: Option<str> = nn_str(e.team.clone())
+        if et is .Some(_) { q.team = e.team.clone() }
+        info.insert(e.player_id.clone(), q)
+    }
+    let season_stats: Map<str, Stats> = Map.new()
+    for e in season ?? [] { season_stats.insert(e.player_id.clone(), e.stats.clone() ?? Stats.empty()) }
+    let players: Vec<AvailablePlayer> = []
+    for e in projections {
+        if e.player is .None || rostered.contains(e.player_id) { continue }
+        let id: str = e.player_id.clone()
+        let w = who_of(id, info)
+        let status: Option<str> = match info.lookup(id) { .Some(x) => nn_str(x.injury_status.clone()), .None => .None }
+        let st: Option<Stats> = season_stats.lookup(id)
+        let season_line: Option<SpanStats> = match st {
+            .Some(s) => match projected_points(.Some(s.clone()), scoring) {
+                .Some(pts) if pts != 0.0 && pts == pts => {
+                    let games: f64 = s.get("gp") ?? 0.0
+                    .Some(SpanStats { stats: .None, points: .Some(sl.model.Num { v: pts }), average: if games > 0.0 { .Some(sl.model.Num { v: round2(pts / games) }) } else { .None } })
+                },
+                _ => .None,
+            },
+            .None => .None,
+        }
+        players.push(AvailablePlayer {
+            espn_id: w.espn_id, source_player_id: .Some(id.clone()), name: w.name.clone(), position_id: w.position_id, pro_team_id: w.pro_team_id,
+            injury: sleeper_injury(status),
+            owned: .None, owned_change: .None, waivers: false,
+            projected: match projected_points(e.stats.clone(), scoring) { .Some(v) => .Some(sl.model.Num { v }), .None => .None },
+            stats: .Some(PlayerSpans { season: season_line, recent: .None }),
+        })
+    }
+    players.sort_by { a, b =>
+        let d: f64 = (match b.projected { .Some(n) => n.v, .None => -1.0 }) - (match a.projected { .Some(n) => n.v, .None => -1.0 })
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let kept: Vec<AvailablePlayer> = []
+    for p in players { if kept.len() < AVAILABLE_LIMIT { kept.push(p.clone()) } }
+    AvailablePlayers { players: kept, order: "projected" }
+}
+
+/// A Sleeper league's Activity, newest first.
+pub fn read_sleeper_activity(transactions: Vec<SleeperTransaction>, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, info: Map<str, SleeperPlayerInfo>) -> LeagueActivity fails { BadDate } {
+    let run_keys: Vec<str> = []
+    let runs: Vec<Vec<WaiverClaim>> = []
+    for t in transactions {
+        if t.kind != .Some("waiver") { continue }
+        let adds: Stats = nn_stats(t.adds.clone()) ?? Stats.empty()
+        let bid: Option<sl.model.Num> = match t.settings { .Some(n) => match n.value { .Some(s) => match s.waiver_bid { .Some(b) => .Some(sl.model.Num { v: b.to_f64() }), .None => .None }, .None => .None }, .None => .None }
+        for i in 0..adds.keys.len() {
+            let key: str = "${t.leg ?? 0}:${adds.keys[i]}"
+            let claim = WaiverClaim { team_id: sl.model.Num { v: adds.vals[i] }, bid, won: t.status == .Some("complete") }
+            match (run_keys.find_index { k => k == key }) { .Some(j) => runs[j].push(claim), .None => { run_keys.push(key); runs.push([claim]) } }
+        }
+    }
+    let entries: Vec<ActivityEntry> = []
+    for t in transactions {
+        if t.status != .Some("complete") { continue }
+        let adds: Stats = nn_stats(t.adds.clone()) ?? Stats.empty()
+        let drops_opt: Option<Stats> = nn_stats(t.drops.clone())
+        let drops: Stats = drops_opt.clone() ?? Stats.empty()
+        let trade: bool = t.kind == .Some("trade")
+        let items: Vec<ActivityItem> = []
+        for i in 0..adds.keys.len() {
+            let id: str = adds.keys[i].clone()
+            let from: Option<sl.model.Num> = if trade { match drops.get(id) { .Some(v) => .Some(sl.model.Num { v }), .None => .None } } else { .None }
+            items.push(ActivityItem { action: "add", player: activity_player_of(id, info), from_team_id: from, to_team_id: .Some(sl.model.Num { v: adds.vals[i] }) })
+        }
+        if !trade {
+            for i in 0..drops.keys.len() {
+                items.push(ActivityItem { action: "drop", player: activity_player_of(drops.keys[i], info), from_team_id: .Some(sl.model.Num { v: drops.vals[i] }), to_team_id: .None })
+            }
+        }
+        if items.len() == 0 { continue }
+        let waiver: bool = t.kind == .Some("waiver")
+        let ids: Vec<i64> = t.roster_ids.clone() ?? []
+        let team_ids: Vec<sl.model.Num> = []
+        if trade {
+            let sorted = ids.clone()
+            sorted.sort()
+            for x in sorted { team_ids.push(sl.model.Num { v: x.to_f64() }) }
+        } else if ids.len() > 0 { team_ids.push(sl.model.Num { v: ids[0].to_f64() }) }
+        let bid: Option<sl.model.Num> = if waiver { match t.settings { .Some(n) => match n.value { .Some(s) => match s.waiver_bid { .Some(b) => .Some(sl.model.Num { v: b.to_f64() }), .None => .None }, .None => .None }, .None => .None } } else { .None }
+        let ms: f64 = match t.status_updated { .Some(x) => x.to_f64(), .None => match t.created { .Some(c) => c.to_f64(), .None => 0.0 } }
+        let entry = ActivityEntry { id: t.transaction_id.clone(), kind: if trade { "trade" } else { kind_of(items, waiver) }, at: iso_of_ms(ms)?, team_ids, items, bid }
+        if waiver {
+            let first: str = if adds.keys.len() > 0 { adds.keys[0].clone() } else { "undefined" }
+            let key: str = "${t.leg ?? 0}:$first"
+            if (run_keys.find_index { k => k == key }) is .Some(j) && runs[j].len() > 1 { entry.claims = .Some(by_bid(runs[j])) }
+        }
+        entries.push(entry)
+    }
+    let teams: Vec<ActivityTeam> = []
+    for r in rosters { let t = team_of_sleeper(r, users); teams.push(ActivityTeam { team_id: t.team_id, name: t.name.clone(), abbrev: t.abbrev.clone() }) }
+    LeagueActivity { teams, entries: newest_first(entries) }
+}
+
+priv fn eligible_for(pos: str) -> Vec<str> {
+    if pos == "QB" { return ["QB", "SUPER_FLEX"] }
+    if pos == "RB" { return ["RB", "FLEX", "WRRB_FLEX", "SUPER_FLEX"] }
+    if pos == "WR" { return ["WR", "FLEX", "WRRB_FLEX", "REC_FLEX", "SUPER_FLEX"] }
+    if pos == "TE" { return ["TE", "FLEX", "REC_FLEX", "SUPER_FLEX"] }
+    if pos == "K" { return ["K"] }
+    if pos == "DEF" { return ["DEF"] }
+    if pos == "DL" { return ["DL", "IDP_FLEX"] }
+    if pos == "LB" { return ["LB", "IDP_FLEX"] }
+    if pos == "DB" { return ["DB", "IDP_FLEX"] }
+    []
+}
+
+priv fn what_if_sleeper_side(m: SleeperMatchup, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, info: Map<str, SleeperPlayerInfo>, slots: Vec<str>) -> Option<WhatIfSideInput> {
+    let .Some(ri) = rosters.find_index { r => r.roster_id == m.roster_id } else { return .None }
+    let roster = rosters[ri]
+    let taxi: Vec<str> = nn_vec(roster.taxi.clone()) ?? []
+    let starters: Vec<str> = nn_vec(m.starters.clone()) ?? []
+    let points_map: Option<Map<str, sl.model.Num>> = match m.players_points { .Some(n) => n.value.clone(), .None => .None }
+    let out: Vec<WhatIfPlayer> = []
+    for i in 0..starters.len() {
+        let id: str = starters[i].clone()
+        if id == "0" { continue }
+        out.push(what_if_player(id, if i < slots.len() { slots[i].clone() } else { "BN" }, info, points_map))
+    }
+    for id in nn_vec(m.players.clone()) ?? [] {
+        if starters.contains(id) || taxi.contains(id) { continue }
+        out.push(what_if_player(id, "BN", info, points_map))
+    }
+    let t = team_of_sleeper(roster, users)
+    .Some(WhatIfSideInput { team_id: t.team_id, name: t.name.clone(), abbrev: t.abbrev.clone(), total: sl.model.Num { v: round2(nn_num(m.custom_points.clone()) ?? nn_num(m.points.clone()) ?? 0.0) }, roster: out })
+}
+
+priv fn what_if_player(id: str, slot: str, info: Map<str, SleeperPlayerInfo>, points_map: Option<Map<str, sl.model.Num>>) -> WhatIfPlayer {
+    let p: Option<SleeperPlayerInfo> = info.lookup(id)
+    let parts: Vec<str> = []
+    if p is .Some(x) {
+        if x.first_name is .Some(f) && f != "" { parts.push(f.clone()) }
+        if x.last_name is .Some(l) && l != "" { parts.push(l.clone()) }
+    }
+    let joined: str = std.text.join(parts, " ")
+    let position: str = match p { .Some(x) if x.position is .Some(_) => x.position.clone() ?? "", _ => if looks_like_team(id) { "DEF" } else { "" } }
+    WhatIfPlayer {
+        id: id.clone(),
+        name: if joined == "" { "#$id" } else { joined },
+        points: sl.model.Num { v: round2(match points_map { .Some(pm) => match pm.lookup(id) { .Some(n) => n.v, .None => 0.0 }, .None => 0.0 }) },
+        slot: slot.clone(),
+        starter: slot != "BN",
+        eligible: eligible_for(position),
+    }
+}
+
+/// One finished week of a Sleeper league as What-if input.
+pub fn read_sleeper_what_if_week(league: SleeperLeague, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, matchups: Vec<SleeperMatchup>, info: Map<str, SleeperPlayerInfo>, week: i64) -> Option<WhatIfWeek> {
+    let slots: Vec<str> = []
+    for p in league.roster_positions.clone() ?? [] { if !not_starting_pos(p) { slots.push(p.clone()) } }
+    if slots.len() == 0 { return .None }
+    let ids: Vec<i64> = []
+    let groups: Vec<Vec<SleeperMatchup>> = []
+    for m in matchups {
+        let .Some(mid) = m.matchup_id else { continue }
+        match (ids.find_index { x => x == mid }) { .Some(i) => groups[i].push(m.clone()), .None => { ids.push(mid); groups.push([m.clone()]) } }
+    }
+    let out: Vec<WhatIfMatchupInput> = []
+    for pair in groups {
+        if pair.len() != 2 { continue }
+        let home = what_if_sleeper_side(pair[0], rosters, users, info, slots)
+        let away = what_if_sleeper_side(pair[1], rosters, users, info, slots)
+        if home is .Some(h) && away is .Some(a) { out.push(WhatIfMatchupInput { period: week, home: h.clone(), away: a.clone() }) }
+    }
+    if out.len() > 0 { .Some(WhatIfWeek { slots, matchups: out }) } else { .None }
+}
+
+/// The Viewer's roster in a league: theirs, or one they co-own.
+pub fn my_roster(rosters: Vec<SleeperRoster>, user_id: str) -> Option<SleeperRoster> {
+    if (rosters.find_index { r => nn_str(r.owner_id.clone()) == .Some(user_id.clone()) }) is .Some(i) { return .Some(rosters[i].clone()) }
+    match (rosters.find_index { r => (nn_vec(r.co_owners.clone()) ?? []).contains(user_id) }) { .Some(i) => .Some(rosters[i].clone()), .None => .None }
+}
+
+pub fn read_sleeper_matchup(league: SleeperLeague, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, matchups: Vec<SleeperMatchup>, week: i64, mine: SleeperRoster, data: SleeperWeek) -> MatchupView {
+    let my_m: Option<SleeperMatchup> = match (matchups.find_index { m => m.roster_id == mine.roster_id }) { .Some(i) => .Some(matchups[i].clone()), .None => .None }
+    let their_m: Option<SleeperMatchup> = match my_m {
+        .Some(mm) if mm.matchup_id is .Some(_) => match (matchups.find_index { m => m.matchup_id == mm.matchup_id && m.roster_id != mine.roster_id }) { .Some(i) => .Some(matchups[i].clone()), .None => .None },
+        _ => .None,
+    }
+    let their_r: Option<SleeperRoster> = match their_m {
+        .Some(tm) => match (rosters.find_index { r => r.roster_id == tm.roster_id }) { .Some(i) => .Some(rosters[i].clone()), .None => .None },
+        .None => .None,
+    }
+    MatchupView {
+        sport: .Football,
+        league_name: league.name.clone() ?? "League ${league.league_id}",
+        scoring_type: "H2H_POINTS",
+        matchup_period: week, scoring_period: week,
+        mine: side_of_sleeper(league, mine, my_m, users, data),
+        opponent: match their_r { .Some(r) => .Some(side_of_sleeper(league, r, their_m, users, data)), .None => .None },
+        categories: .None, ties: .None, today: .None, days: .None,
+    }
+}
+
+/// Every roster in the league as a Matchup side this week.
+pub fn read_sleeper_team_sides(league: SleeperLeague, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, matchups: Vec<SleeperMatchup>, week: i64, data: SleeperWeek) -> Vec<MatchupSide> {
+    let out: Vec<MatchupSide> = []
+    for i in 0..rosters.len() { out.push(read_sleeper_matchup(league, rosters, users, matchups, week, rosters[i].clone(), data).mine.clone()) }
+    out
+}
+
+/// Every other Matchup this week (its lower roster on the left), then byes.
+pub fn read_sleeper_league_matchups(league: SleeperLeague, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, matchups: Vec<SleeperMatchup>, week: i64, data: SleeperWeek, my_roster_id: i64) -> Vec<LeagueMatchup> {
+    let my_mid: Option<i64> = match (matchups.find_index { m => m.roster_id == my_roster_id }) { .Some(i) => matchups[i].matchup_id, .None => .None }
+    let others: Vec<SleeperMatchup> = []
+    for m in matchups {
+        if m.roster_id == my_roster_id { continue }
+        if m.matchup_id is .Some(_) && m.matchup_id == my_mid { continue }
+        others.push(m.clone())
+    }
+    let inf: f64 = 1.0 / 0.0
+    others.sort_by { a, b =>
+        let d1: f64 = (match a.matchup_id { .Some(x) => x.to_f64(), .None => inf }) - (match b.matchup_id { .Some(x) => x.to_f64(), .None => inf })
+        let d: f64 = if d1 != 0.0 && d1 == d1 { d1 } else { (a.roster_id - b.roster_id).to_f64() }
+        if d < 0.0 { std.Ordering.Less } else if d > 0.0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    let paired: Vec<i64> = []
+    let out: Vec<LeagueMatchup> = []
+    for m in others {
+        if m.matchup_id is .Some(mid) {
+            if paired.contains(mid) { continue }
+            paired.push(mid)
+        }
+        let .Some(ri) = rosters.find_index { r => r.roster_id == m.roster_id } else { continue }
+        out.push(as_league_matchup(read_sleeper_matchup(league, rosters, users, matchups, week, rosters[ri].clone(), data)))
+    }
+    out
+}
+
+/// This week's stats and projections as a sync shares them (sleeper/sync.ts
+/// `weekData`): who each player is, projections first then stats.
+pub fn sleeper_week_data(stats: Vec<SleeperWeekEntry>, projections: Vec<SleeperWeekEntry>) -> SleeperWeek {
+    let info: Map<str, SleeperPlayerInfo> = Map.new()
+    for list in [projections.clone(), stats.clone()] {
+        for e in list {
+            let .Some(p) = e.player else { continue }
+            let q = p.clone()
+            if nn_str(e.team.clone()) is .Some(_) { q.team = e.team.clone() }
+            info.insert(e.player_id.clone(), q)
+        }
+    }
+    let st: Map<str, Stats> = Map.new()
+    for e in stats { st.insert(e.player_id.clone(), e.stats.clone() ?? Stats.empty()) }
+    let pr: Map<str, Stats> = Map.new()
+    for e in projections { pr.insert(e.player_id.clone(), e.stats.clone() ?? Stats.empty()) }
+    SleeperWeek { info, stats: st, projections: pr }
+}
+
+// ---- sleeper/history.ts ----
+
+@derive(Eq, Show, std.Json)
+pub struct SleeperWeekMatchups {
+    pub week: i64,
+    pub matchups: Vec<SleeperMatchup>,
+}
+
+priv fn nn_i64(x: Option<sl.model.Nullable<i64>>) -> Option<i64> { match x { .Some(n) => n.value, .None => .None } }
+
+priv fn pair_key(a: i64, b: i64) -> str { "${std.num.min(a, b)}-${std.num.max(a, b)}" }
+
+priv fn winner_of_sides(x: HistorySide, y: HistorySide) -> Option<i64> {
+    if x.score.v == y.score.v { .None } else if x.score.v > y.score.v { .Some(x.team_id) } else { .Some(y.team_id) }
+}
+
+/// One Sleeper season as a league's History keeps it.
+pub fn read_sleeper_season(league: SleeperLeague, rosters: Vec<SleeperRoster>, users: Vec<SleeperUser>, weeks: Vec<SleeperWeekMatchups>, winners: Vec<SleeperBracketGame>) -> Option<HistorySeason> {
+    let season_f: f64 = match league.season { .Some(s) => sl.model.js_to_number(s), .None => 0.0 / 0.0 }
+    if rosters.len() == 0 || !season_f.is_finite() { return .None }
+    let season: i64 = season_f.to_i64()
+    let complete: bool = league.status == .Some("complete")
+    let settings: Option<SleeperLeagueSettings> = match league.settings { .Some(n) => n.value.clone(), .None => .None }
+    let start: i64 = match settings { .Some(s) => s.playoff_week_start ?? 0, .None => 0 }
+    let playoff_start: f64 = if start == 0 { 1.0 / 0.0 } else { start.to_f64() }
+    let managers = JsStrMap.empty()
+    for u in users {
+        let name: str = match u.display_name { .Some(d) if d != "" => d.clone(), _ => match u.username { .Some(n) if n != "" => n.clone(), _ => "Manager" } }
+        managers.set(u.user_id, name)
+    }
+    let begun: bool = complete || weeks.any { w => w.week.to_f64() >= playoff_start }
+    let pair_keys: Vec<str> = []
+    let pair_games: Vec<SleeperBracketGame> = []
+    let in_bracket: Vec<i64> = []
+    if begun {
+        for g in winners {
+            let t1 = nn_i64(g.t1)
+            let t2 = nn_i64(g.t2)
+            if t1 is .Some(x) { if !in_bracket.contains(x) { in_bracket.push(x) } }
+            if t2 is .Some(x) { if !in_bracket.contains(x) { in_bracket.push(x) } }
+            if t1 is .Some(a) && t2 is .Some(b) {
+                let k: str = pair_key(a, b)
+                match (pair_keys.find_index { x => x == k }) { .Some(i) => { pair_games[i] = g.clone() }, .None => { pair_keys.push(k); pair_games.push(g.clone()) } }
+            }
+        }
+    }
+    let games: Vec<HistoryGame> = []
+    // A bracket game over more than one week: by bracket game, its index in `games` and last week.
+    let merged_m: Vec<i64> = []
+    let merged_at: Vec<u64> = []
+    let merged_through: Vec<i64> = []
+    let sorted_weeks: Vec<SleeperWeekMatchups> = weeks.clone()
+    sorted_weeks.sort_by { a, b => if a.week < b.week { std.Ordering.Less } else if a.week > b.week { std.Ordering.Greater } else { std.Ordering.Equal } }
+    for wk in sorted_weeks {
+        let week: i64 = wk.week
+        let ids: Vec<i64> = []
+        let groups: Vec<Vec<SleeperMatchup>> = []
+        for m in wk.matchups {
+            let .Some(mid) = m.matchup_id else { continue }
+            match (ids.find_index { x => x == mid }) { .Some(i) => groups[i].push(m.clone()), .None => { ids.push(mid); groups.push([m.clone()]) } }
+        }
+        for pair in groups {
+            if pair.len() != 2 { continue }
+            let h = pair[0]
+            let a = pair[1]
+            let hs: f64 = round2(nn_num(h.custom_points.clone()) ?? nn_num(h.points.clone()) ?? 0.0)
+            let as_: f64 = round2(nn_num(a.custom_points.clone()) ?? nn_num(a.points.clone()) ?? 0.0)
+            if hs == 0.0 && as_ == 0.0 { continue }
+            let home = HistorySide { team_id: h.roster_id, score: sl.model.Num { v: hs } }
+            let away = HistorySide { team_id: a.roster_id, score: sl.model.Num { v: as_ } }
+            if week.to_f64() < playoff_start {
+                games.push(HistoryGame { period: week, bracket: "regular", home: home.clone(), away: away.clone(), winner: winner_of_sides(home, away) })
+                continue
+            }
+            let k: str = pair_key(home.team_id, away.team_id)
+            let b: Option<SleeperBracketGame> = match (pair_keys.find_index { x => x == k }) { .Some(i) => .Some(pair_games[i].clone()), .None => .None }
+            let kept: Option<u64> = match b { .Some(bg) => merged_m.find_index { x => x == bg.m }, .None => .None }
+            let stale: bool = match kept { .Some(ki) => merged_through[ki] != week - 1, .None => false }
+            if b is .None || stale {
+                games.push(HistoryGame { period: week, bracket: "consolation", home: home.clone(), away: away.clone(), winner: winner_of_sides(home, away) })
+                continue
+            }
+            let bg: SleeperBracketGame = b.clone() ?? winners[0].clone()
+            if kept is .Some(ki) {
+                let gi: u64 = merged_at[ki]
+                let g = games[gi].clone()
+                if g.home.team_id == home.team_id { g.home.score = sl.model.Num { v: round2(g.home.score.v + home.score.v) } } else { g.away.score = sl.model.Num { v: round2(g.away.score.v + home.score.v) } }
+                if g.home.team_id == away.team_id { g.home.score = sl.model.Num { v: round2(g.home.score.v + away.score.v) } } else { g.away.score = sl.model.Num { v: round2(g.away.score.v + away.score.v) } }
+                g.winner = match nn_i64(bg.w) { .Some(w) => .Some(w), .None => winner_of_sides(g.home, g.away) }
+                games[gi] = g
+                merged_through[ki] = week
+                continue
+            }
+            let p = nn_i64(bg.p)
+            games.push(HistoryGame {
+                period: week,
+                bracket: if p is .None || p == .Some(1) { "playoff" } else { "consolation" },
+                home: home.clone(), away: away.clone(),
+                winner: match nn_i64(bg.w) { .Some(w) => .Some(w), .None => winner_of_sides(home, away) },
+            })
+            merged_m.push(bg.m)
+            merged_at.push(games.len() - 1)
+            merged_through.push(week)
+        }
+    }
+    let final_game: Option<SleeperBracketGame> = match (winners.find_index { g => nn_i64(g.p) == .Some(1) }) { .Some(i) => .Some(winners[i].clone()), .None => .None }
+    let place_ids: Vec<i64> = []
+    let places: Vec<i64> = []
+    if complete {
+        for g in winners {
+            let .Some(p) = nn_i64(g.p) else { continue }
+            let .Some(w) = nn_i64(g.w) else { continue }
+            let .Some(l) = nn_i64(g.l) else { continue }
+            for (id, pl) in [(w, p), (l, p + 1)] {
+                match (place_ids.find_index { x => x == id }) { .Some(i) => { places[i] = pl }, .None => { place_ids.push(id); places.push(pl) } }
+            }
+        }
+    }
+    let teams: Vec<HistoryTeam> = []
+    for r in rosters {
+        let t = team_of_sleeper(r, users)
+        let ms: Vec<str> = []
+        let owner: Option<str> = nn_str(r.owner_id.clone())
+        let all: Vec<str> = match owner { .Some(o) => [o], .None => [] }
+        for c in nn_vec(r.co_owners.clone()) ?? [] { all.push(c.clone()) }
+        for id in all { if id != "" && !ms.contains(id) { ms.push(id.clone()) } }
+        teams.push(HistoryTeam {
+            team_id: r.roster_id, name: t.name.clone(), managers: ms,
+            place: match (place_ids.find_index { x => x == r.roster_id }) { .Some(i) => .Some(places[i]), .None => .None },
+            playoffs: in_bracket.contains(r.roster_id),
+        })
+    }
+    let previous: Option<str> = nn_str(league.previous_league_id.clone())
+    let trimmed: str = match league.name { .Some(n) => sl.model.js_trim(n), .None => "" }
+    .Some(HistorySeason {
+        season, ref: league.league_id.clone(),
+        name: if trimmed == "" { "League ${league.league_id}" } else { trimmed },
+        points: true, complete, teams, managers, games,
+        champion: if complete { match final_game { .Some(f) => nn_i64(f.w), .None => .None } } else { .None },
+        runner_up: if complete { match final_game { .Some(f) => nn_i64(f.l), .None => .None } } else { .None },
+        earlier: match previous { .Some(p) if p != "" && p != "0" => [EarlierSeason { season: .None, ref: p.clone() }], _ => [] },
+    })
+}

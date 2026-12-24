@@ -1,0 +1,231 @@
+/// Where a stat prop stands: a Leg like "300+ receiving yards" read against
+/// the live box score (212 of 300). A port of `src/lib/kalshi/props.ts`. Pure.
+namespace sl.kalshi
+
+/// A spread's lead in words: "Up 4", "Down 3", "Tied".
+pub fn margin_text(lead: f64) -> str {
+    if lead > 0.0 { "Up ${sl.model.js_string(lead)}" } else if lead < 0.0 { "Down ${sl.model.js_string(0.0 - lead)}" } else { "Tied" }
+}
+
+/// How far along the meter is: 0 to 1 (a margin behind is 0).
+pub fn progress_share(p: sl.timeline.Progress) -> f64 {
+    std.num.min(1.0, std.num.max(0.0, p.current.v) / std.num.max(1.0, p.target.v))
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StatAlso {
+    pub table: str,
+    pub columns: Vec<str>,
+}
+
+/// The stat a series counts: a box table's columns, or the score.
+@derive(Eq, Show, std.Json)
+pub struct Stat {
+    @std.Json(omit_empty: true) pub table: Option<str>,
+    @std.Json(omit_empty: true) pub columns: Option<Vec<str>>,
+    @std.Json(omit_empty: true) pub also: Option<StatAlso>,
+    @std.Json(omit_empty: true) pub part: Option<i64>,
+    /// `team`, `total` or `margin`.
+    @std.Json(omit_empty: true) pub score: Option<str>,
+    pub label: str,
+    pub team: bool,
+}
+
+priv fn st(table: str, columns: Vec<str>, label: str) -> Stat {
+    Stat { table: .Some(table.clone()), columns: .Some(columns.clone()), also: .None, part: .None, score: .None, label: label.clone(), team: false }
+}
+
+priv fn sc(score: str, label: str) -> Stat {
+    Stat { table: .None, columns: .None, also: .None, part: .None, score: .Some(score.clone()), label: label.clone(), team: false }
+}
+
+priv fn stats_of(league: sl.model.League) -> Vec<(str, Stat)> {
+    match league {
+        .Nfl | .Cfb => {
+            let td = st("Rushing", ["TD"], "TD")
+            td.also = .Some(StatAlso { table: "Receiving", columns: ["TD"] })
+            let att = st("Passing", ["C/ATT"], "pass att")
+            att.part = .Some(1)
+            [
+                (r"RECYDS$", st("Receiving", ["YDS"], "rec yds")),
+                (r"(RSH|RUSH)YDS$", st("Rushing", ["YDS"], "rush yds")),
+                (r"PASSYDS$", st("Passing", ["YDS"], "pass yds")),
+                (r"PASSTDS?$", st("Passing", ["TD"], "pass TD")),
+                (r"(RSH|RUSH)TDS?$", st("Rushing", ["TD"], "rush TD")),
+                (r"RECTDS?$", st("Receiving", ["TD"], "rec TD")),
+                (r"REC(S|EPTIONS)?$", st("Receiving", ["REC"], "rec")),
+                (r"^TDS?$", td),
+                (r"PASSATT$", att),
+                (r"(RSH|RUSH)ATT$", st("Rushing", ["CAR"], "rush att")),
+                (r"PASSINTS?$", st("Passing", ["INT"], "INT")),
+                (r"SPREAD$", sc("margin", "pts")),
+                (r"TEAMTOTAL$", sc("team", "pts")),
+                (r"^TOTAL$", sc("total", "pts")),
+            ]
+        },
+        .Nba | .Cbb => [
+            (r"^PTS$", st("Players", ["PTS"], "pts")),
+            (r"^REB$", st("Players", ["REB"], "reb")),
+            (r"^AST$", st("Players", ["AST"], "ast")),
+            (r"^3PT$", st("Players", ["3PT"], "3PM")),
+            (r"^BLK$", st("Players", ["BLK"], "blk")),
+            (r"^STL$", st("Players", ["STL"], "stl")),
+            (r"^PRA$", st("Players", ["PTS", "REB", "AST"], "P+R+A")),
+            (r"SPREAD$", sc("margin", "pts")),
+            (r"TEAMTOTAL$", sc("team", "pts")),
+            (r"^TOTAL$", sc("total", "pts")),
+        ],
+        .Mlb => [
+            (r"^HITS?$", st("Batting", ["H"], "hits")),
+            (r"^HRR$", st("Batting", ["H", "R", "RBI"], "H+R+RBI")),
+            (r"^KS$", st("Pitching", ["K"], "K")),
+            (r"SPREAD$", sc("margin", "runs")),
+            (r"TEAMTOTAL$", sc("team", "runs")),
+            (r"^TOTAL$", sc("total", "runs")),
+        ],
+        .Nhl => [
+            (r"^GOALS?$", st("Skaters", ["G"], "goals")),
+            (r"^PTS$", st("Skaters", ["P"], "pts")),
+            (r"^AST$", st("Skaters", ["A"], "ast")),
+            (r"^SAVES?$", st("Goalies", ["SV-SA"], "saves")),
+            (r"SPREAD$", sc("margin", "goals")),
+            (r"TEAMTOTAL$", sc("team", "goals")),
+            (r"^TOTAL$", sc("total", "goals")),
+        ],
+    }
+}
+
+priv fn series_prefix(league: sl.model.League) -> str {
+    match league {
+        .Nfl => r"^KXNFL",
+        .Cfb => r"^KXNCAAF",
+        .Cbb => r"^KXNCAAM?B",
+        .Nba => r"^KXNBA",
+        .Mlb => r"^KXMLB",
+        .Nhl => r"^KXNHL",
+    }
+}
+
+/// The stat a Kalshi series counts, if it's one we can follow.
+pub fn stat_of(league: sl.model.League, event_ticker: str) -> Option<Stat> {
+    let dash: u64 = event_ticker.find("-") catch { NotFound => event_ticker.len() }
+    let series: str = event_ticker[0..dash].clone()
+    if !sl.re.matches(series, series_prefix(league)) { return .None }
+    let rest: str = sl.re.replace(sl.re.replace(series, series_prefix(league), "", false), r"PROT$", "", false)
+    // Partial-game markets (first half, quarters, periods) aren't followed.
+    if sl.re.matches(rest, r"^\d[HQP]") { return .None }
+    for (pattern, s) in stats_of(league) {
+        if sl.re.matches(rest, pattern) {
+            let out = s.clone()
+            out.team = rest.contains("TEAM")
+            return .Some(out)
+        }
+    }
+    .None
+}
+
+/// The value that wins a "greater than" line: 299.5 → 300.
+pub fn target_of(floor_strike: Option<f64>, title: str) -> Option<f64> {
+    if floor_strike is .Some(f) { return .Some(f.floor() + 1.0) }
+    if sl.re.first_group(title, r"(\d+(?:\.\d+)?)\+", 1) is .Some(p) { return .Some(sl.model.js_to_number(p)) }
+    match sl.re.first_group(title, r"(?i)by over (\d+(?:\.\d+)?)", 1) {
+        .Some(o) => .Some(sl.model.js_to_number(o).floor() + 1.0),
+        .None => .None,
+    }
+}
+
+/// A box cell as a number: "141" → 141, "3-8" → 3, or with `part` 1 the attempts.
+priv fn cell(value: Option<sl.model.Cell>, part: u64) -> f64 {
+    let .Some(c) = value else { return 0.0 }
+    let t: str = c.json.trim().clone()
+    if !t.starts_with("\"") {
+        if t == "null" { return 0.0 }
+        return if part == 0 { sl.model.js_to_number(t) } else { 0.0 }
+    }
+    let s: str = std.json.decode<str>(t) ?? ""
+    if s == "" { return 0.0 }
+    let pieces: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == '-' || b == '/' { pieces.push(cur.to_str() ?? ""); cur = std.bytes.Bytes.new() } else { cur.push_byte(b) }
+    }
+    pieces.push(cur.to_str() ?? "")
+    let .Some(p) = pieces.get_view(part) else { return 0.0 }
+    sl.model.js_finite(p.to_owned()) ?? 0.0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScoreTeams {
+    pub score: sl.model.Score,
+    @std.Json(rename: "awayTeam") pub away_team: sl.games.BoxPlayer,
+    @std.Json(rename: "homeTeam") pub home_team: sl.games.BoxPlayer,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct IdOnly { pub id: str }
+
+@derive(Eq, Show, std.Json)
+pub struct ProgressGame {
+    pub score: sl.model.Score,
+    @std.Json(rename: "awayTeam") pub away_team: IdOnly,
+    @std.Json(rename: "homeTeam") pub home_team: IdOnly,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ProgressInput {
+    pub league: sl.model.League,
+    @std.Json(rename: "eventTicker") pub event_ticker: str,
+    pub title: str,
+    @std.Json(rename: "floorStrike") pub floor_strike: Option<f64>,
+    pub game: ProgressGame,
+    @std.Json(rename: "box") pub box_score: Option<sl.games.GameBox>,
+    @std.Json(rename: "teamId") pub team_id: Option<str>,
+    @std.Json(rename: "playerId") pub player_id: Option<str>,
+}
+
+priv fn pnum(n: f64) -> sl.model.Num { sl.model.Num { v: n } }
+
+pub fn progress_of(input: ProgressInput) -> Option<sl.timeline.Progress> {
+    let .Some(stat) = stat_of(input.league, input.event_ticker) else { return .None }
+    let .Some(target) = target_of(input.floor_strike, input.title) else { return .None }
+    let side: Option<sl.model.Side> = if input.team_id == .Some(input.game.home_team.id.clone()) { .Some(.Home) } else if input.team_id == .Some(input.game.away_team.id.clone()) { .Some(.Away) } else { .None }
+    let away: f64 = input.game.score.away.to_f64()
+    let home: f64 = input.game.score.home.to_f64()
+    if stat.score is .Some(kind) {
+        if kind == "total" { return .Some(sl.timeline.Progress { current: pnum(away + home), target: pnum(target), label: stat.label.clone(), margin: .None }) }
+        let .Some(s) = side else { return .None }
+        let own: f64 = if s is .Home { home } else { away }
+        if kind == "team" { return .Some(sl.timeline.Progress { current: pnum(own), target: pnum(target), label: stat.label.clone(), margin: .None }) }
+        return .Some(sl.timeline.Progress { current: pnum(own - (away + home - own)), target: pnum(target), label: stat.label.clone(), margin: .Some(true) })
+    }
+    // A player's stat with no Player matched: no progress to show.
+    if !stat.team && input.player_id is .None { return .None }
+    let .Some(b) = input.box_score else { return .Some(sl.timeline.Progress { current: pnum(0.0), target: pnum(target), label: stat.label.clone(), margin: .None }) }
+    if !stat.team {
+        let found: bool = false
+        for t in b.tables { for r in t.rows { if r.player.id == input.player_id { found = true } } }
+        if !found { return .None }
+    }
+    let total: f64 = count_in(b, stat.team, side, input.player_id, stat.table ?? "", stat.columns ?? [], (stat.part ?? 0).to_u64())
+    if stat.also is .Some(also) { total = total + count_in(b, stat.team, side, input.player_id, also.table, also.columns, 0) }
+    .Some(sl.timeline.Progress { current: pnum(total), target: pnum(target), label: stat.label.clone(), margin: .None })
+}
+
+priv fn count_in(b: sl.games.GameBox, team: bool, side: Option<sl.model.Side>, player: Option<str>, table: str, names: Vec<str>, part: u64) -> f64 {
+    let n: f64 = 0.0
+    for t in b.tables {
+        if !t.title.ends_with(" $table") { continue }
+        let cols: Vec<u64> = []
+        for c in names { if (t.columns.find_index { x => x == c }) is .Some(i) { cols.push(i) } }
+        if cols.len() == 0 { continue }
+        for r in t.rows {
+            let take: bool = if team { match side { .Some(s) => t.side == s, .None => false } } else { r.player.id == player }
+            if !take { continue }
+            for c in cols {
+                n = n + cell(match r.values.get_view(c) { .Some(v) => .Some(v.to_owned()), .None => .None }, part)
+            }
+        }
+    }
+    n
+}

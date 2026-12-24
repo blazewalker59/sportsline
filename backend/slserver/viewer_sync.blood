@@ -1,0 +1,159 @@
+/// One Viewer's syncing, on their own alarm (`live/ViewerSync.ts`): the
+/// actor's storage and start. Its alarm loop runs the Kalshi, Fantasy and
+/// trade tasks (Scheduler wiring: phase 4, actors).
+namespace slserver
+
+pub fn viewer_sync_actor(viewer_id: str) -> Actor { Actor { cls: "ViewerSync", name: viewer_id.clone() } }
+
+/// ViewerSync's `start`, inside the object: idempotent and cheap.
+pub fn start_viewer_sync_raw(viewer_id: str, now_ms: i64) needs { ActorStore } fails { sql.Error } {
+    let a = viewer_sync_actor(viewer_id)
+    if a.get<str>("viewerId")? != .Some(viewer_id.clone()) { a.put<str>("viewerId", viewer_id.clone())? }
+    if a.alarm()? is .None { a.set_alarm(now_ms)? }
+}
+
+/// Start (or keep) a Viewer's loop, a failure logged (`startViewerSync(...)` awaited by its caller).
+pub fn start_viewer_sync(viewer_id: str, now_ms: i64) needs { Objects, std.sys.Stdio } {
+    let r: Result<(), sql.Error> = try Objects.start_viewer_sync(viewer_id, now_ms)
+    if r is .Err(e) { std.sys.Stdio.eprintln("[viewer-sync] start failed: ${std.text.show(e)}") }
+}
+
+// ---- The loop (`ViewerSync.alarm`) ----
+
+priv const VS_MINUTE: i64 = 60_000
+priv const MAX_BACKOFF_MS: i64 = 30 * VS_MINUTE
+/// The tasks, in production's `EVERY` order.
+priv const TASKS: [str; 5] = ["kalshiPrices", "kalshiPositions", "espn", "sleeper", "trades"]
+
+priv fn every_of(task: str) -> i64 {
+    if task == "kalshiPrices" { VS_MINUTE } else if task == "kalshiPositions" { 5 * VS_MINUTE } else { 2 * VS_MINUTE }
+}
+
+/// While a Fantasy League's Game is live, the Fantasy syncs run each 30s.
+priv fn while_live(task: str) -> Option<i64> { if task == "espn" || task == "sleeper" { .Some(30_000) } else { .None } }
+
+/// A task's next due time and failures in a row.
+@derive(Eq, Show, std.Json)
+priv struct TaskState { @std.Json(rename: "dueAt") due_at: i64, failures: i64 }
+
+/// The stored `tasks` object, in its keys' order (a JS object's).
+priv fn load_tasks(raw: Option<str>) -> Vec<(str, TaskState)> {
+    let out: Vec<(str, TaskState)> = []
+    let .Some(text) = raw else { return out }
+    let doc = std.json.Doc.parse(text) catch { _ => return out }
+    let f = doc.root().fields()
+    while f.next(doc.root()) is .Some(field) {
+        let st: TaskState = std.json.decode<TaskState>(sl.model.js_json(field.value)) catch { _ => continue }
+        out.push((field.key_str(), st))
+    }
+    out
+}
+
+priv fn tasks_json(ts: Vec<(str, TaskState)>) -> str {
+    let parts: Vec<str> = []
+    for (k, v) in ts { parts.push("${std.json.encode(k)}:{\"dueAt\":${v.due_at},\"failures\":${v.failures}}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// What a Viewer has connected, and whether a Fantasy League's Game is live.
+@derive(Eq, Show)
+priv struct Connected { kalshi: bool, open_predictions: bool, espn: bool, sleeper: bool, unsettled_trades: bool, fantasy_live: bool }
+
+@derive(sql.Row)
+priv struct AnyRow { id: str }
+
+@derive(sql.Row)
+priv struct SportRow { sport: str }
+
+priv fn connected(viewer_id: str) -> Connected needs { sql.Db } fails { sql.Error } {
+    let kalshi = sql"SELECT viewer_id AS id FROM kalshi_accounts WHERE viewer_id = $viewer_id LIMIT 1".query_opt<AnyRow>()?
+    let open = sql"SELECT id FROM predictions WHERE viewer_id = $viewer_id AND status = 'open' LIMIT 1".query_opt<AnyRow>()?
+    let espn = sql"SELECT viewer_id AS id FROM espn_accounts WHERE viewer_id = $viewer_id LIMIT 1".query_opt<AnyRow>()?
+    let sleeper = sql"SELECT viewer_id AS id FROM sleeper_accounts WHERE viewer_id = $viewer_id LIMIT 1".query_opt<AnyRow>()?
+    let unsettled = sql"SELECT id FROM trade_proposals WHERE viewer_id = $viewer_id AND status IN ('placing', 'unknown') LIMIT 1".query_opt<AnyRow>()?
+    let cashing = sql"SELECT id FROM cash_outs WHERE viewer_id = $viewer_id AND status IN ('placing', 'accepted', 'unknown', 'quoting') LIMIT 1".query_opt<AnyRow>()?
+    let leagues: Vec<str> = []
+    for s in sql"SELECT DISTINCT sport FROM fantasy_leagues WHERE viewer_id = $viewer_id AND enabled = 1".query_as<SportRow>()? {
+        let l: str = if s.sport == "football" { "nfl" } else if s.sport == "basketball" { "nba" } else if s.sport == "baseball" { "mlb" } else { "" }
+        if l != "" && !leagues.contains(l) { leagues.push(l) }
+    }
+    let live: bool = if leagues.len() == 0 { false } else { sql"SELECT id FROM games WHERE league IN ${sql.list(leagues)} AND status IN ('live', 'delayed') LIMIT 1".query_opt<AnyRow>()? is .Some(_) }
+    Connected { kalshi: kalshi is .Some(_), open_predictions: open is .Some(_), espn: espn is .Some(_), sleeper: sleeper is .Some(_), unsettled_trades: unsettled is .Some(_) || cashing is .Some(_), fantasy_live: live }
+}
+
+/// One run of a task as a job (`task:viewer`): true when it worked.
+priv fn run_task(task: str, viewer_id: str, secret: str, espn_secret: str, now_ms: i64) -> bool needs { Objects, PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let outcome: Result<(), JobError> = try run_task_work(task, viewer_id, secret, espn_secret, now_ms)
+    record_job("$task:$viewer_id", every_of(task), now_ms, now_ms, outcome, [("viewerId", std.json.encode(viewer_id))])
+}
+
+priv fn run_task_work(task: str, viewer_id: str, secret: str, espn_secret: str, now_ms: i64) needs { Objects, PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { JobError } {
+    if task == "kalshiPrices" {
+        // Odds first, then any Prediction Alerts they reveal.
+        let _ = refresh_prices(.Some(viewer_id.clone()), secret, now_ms) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+        let _ = send_prediction_alerts(.Some(viewer_id.clone()), now_ms) catch { e => fail job_error("D1_ERROR: ${std.text.show(e)}") }
+    } else if task == "kalshiPositions" {
+        let _ = sync_kalshi_account(viewer_id, secret, now_ms) catch { e => fail JobError { text: if e.status == 0 { "TypeError: ${e.message}" } else { "Error: ${e.message}" }, message: e.message.clone() } }
+    } else if task == "espn" {
+        let _ = sync_espn_account(viewer_id, espn_secret, now_ms) catch { e => fail JobError { text: fantasy_error_string(e), message: e.message.clone() } }
+    } else if task == "sleeper" {
+        let _ = sync_sleeper_account(viewer_id, now_ms) catch { e => fail JobError { text: fantasy_error_string(e), message: e.message.clone() } }
+    } else if task == "trades" {
+        // Agents' approved orders and the Viewer's own cash outs.
+        let _ = reconcile_trades(viewer_id, secret, now_ms)?
+        let _ = reconcile_cash_outs(viewer_id, secret, now_ms)?
+    }
+}
+
+/// One firing of a Viewer's alarm (`ViewerSync.alarm`). The alarm has
+/// fired, so none is set; one is set again unless nothing is connected.
+pub fn viewer_sync_alarm(name: str, secret: str, espn_secret: str, now_ms: i64) needs { ActorStore, Objects, PushTransport, slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let a = viewer_sync_actor(name)
+    let .Some(viewer_id) = a.get<str>("viewerId")? else { return }
+    let c = connected(viewer_id)?
+    let wanted: Vec<str> = []
+    if c.kalshi && c.open_predictions { wanted.push("kalshiPrices") }
+    if c.kalshi { wanted.push("kalshiPositions") }
+    if c.espn { wanted.push("espn") }
+    if c.sleeper { wanted.push("sleeper") }
+    if c.unsettled_trades { wanted.push("trades") }
+    let tasks = load_tasks(a.raw("tasks")?)
+    // A paused task leaves the health page (its job rows go), once each
+    // time the set of paused tasks changes.
+    let paused: Vec<str> = []
+    for t in TASKS { if !wanted.contains(t) { paused.push(t.clone()) } }
+    let joined: str = std.text.join(paused, ",")
+    if a.get<str>("paused")? != .Some(joined.clone()) {
+        if paused.len() > 0 {
+            let names: Vec<str> = []
+            for t in paused { names.push("$t:$viewer_id") }
+            let _ = sql"DELETE FROM job_runs WHERE name IN ${sql.list(names)}".exec()?
+        }
+        let kept: Vec<(str, TaskState)> = []
+        for (k, v) in tasks { if !paused.contains(k) { kept.push((k.clone(), v.clone())) } }
+        tasks = kept
+        a.put_raw("tasks", tasks_json(tasks))?
+        a.put<str>("paused", joined)?
+    }
+    // Nothing connected: stop until started.
+    if wanted.len() == 0 { return }
+    for task in wanted {
+        let at: Option<u64> = tasks.find_index { x => x.0 == task }
+        let state: TaskState = match at { .Some(i) => tasks[i].1.clone(), .None => TaskState { due_at: 0, failures: 0 } }
+        if state.due_at > now_ms { continue }
+        let ok: bool = run_task(task, viewer_id, secret, espn_secret, now_ms)
+        let failures: i64 = if ok { 0 } else { state.failures + 1 }
+        let interval: i64 = if c.fantasy_live { while_live(task) ?? every_of(task) } else { every_of(task) }
+        let wait: i64 = if ok { interval } else { std.num.min(MAX_BACKOFF_MS, every_of(task) * (1i64 << failures)) }
+        let next = TaskState { due_at: now_ms + wait, failures }
+        match at { .Some(i) => { tasks[i] = (task.clone(), next) }, .None => tasks.push((task.clone(), next)) }
+    }
+    a.put_raw("tasks", tasks_json(tasks))?
+    // Holding no open Predictions: look again for new ones in five minutes.
+    let next: i64 = now_ms + 5 * VS_MINUTE
+    for t in wanted {
+        let due: i64 = match (tasks.find_index { x => x.0 == t }) { .Some(i) => tasks[i].1.due_at, .None => now_ms + (if c.fantasy_live { while_live(t) ?? every_of(t) } else { every_of(t) }) }
+        if due < next { next = due }
+    }
+    a.set_alarm(std.num.max(next, now_ms + 5_000))?
+}

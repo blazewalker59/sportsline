@@ -1,0 +1,460 @@
+/// A TLS 1.2 client (RFC 5246) in Blood, for the Sources that don't speak TLS 1.3
+/// (MLB's StatsAPI, ESPN's core API). Blood's `pkg/tls` is TLS 1.3 only; this
+/// reuses its primitives (P-256, AES-GCM, SHA-2/HMAC, signature checks, X.509
+/// path validation against the system roots) and adds the 1.2 handshake, PRF and
+/// record layer.
+///
+/// Suites: ECDHE_{RSA,ECDSA}_WITH_AES_{128_GCM_SHA256,256_GCM_SHA384} over
+/// X25519 or P-256, with extended master secret (RFC 7627) when the server
+/// offers it, and secure renegotiation signalled (never renegotiates).
+/// EXPERIMENT ONLY: built on Blood's unaudited crypto (exceptions.md E-TLS12).
+namespace slnet
+
+@derive(Eq, Show)
+pub enum TlsError {
+    Io { why: str },
+    /// The server sent a fatal alert.
+    Alert { code: u8 },
+    /// The server broke the protocol (or chose something we never offered).
+    Protocol { why: str },
+    /// Its certificate path didn't verify for the host.
+    Cert { why: str },
+    /// A record failed to authenticate.
+    BadRecord,
+}
+
+const CT_CCS: u8 = 20
+const CT_ALERT: u8 = 21
+const CT_HANDSHAKE: u8 = 22
+const CT_APP: u8 = 23
+
+const HS_CLIENT_HELLO: u8 = 1
+const HS_SERVER_HELLO: u8 = 2
+const HS_CERTIFICATE: u8 = 11
+const HS_SERVER_KEY_EXCHANGE: u8 = 12
+const HS_CERT_REQUEST: u8 = 13
+const HS_SERVER_HELLO_DONE: u8 = 14
+const HS_CLIENT_KEY_EXCHANGE: u8 = 16
+const HS_FINISHED: u8 = 20
+
+/// The suites offered, most preferred first.
+const SUITES: [u16; 4] = [0xc02f, 0xc02b, 0xc030, 0xc02c]
+
+/// TLS 1.2 PRF (RFC 5246 §5): P_hash(secret, label + seed), `len` bytes.
+pub fn prf(alg: tls.HashAlg, secret: [u8], label: str, seed: [u8], len: u64) -> Vec<u8> {
+    let hl: u64 = alg.len()
+    let ls = std.bytes.Bytes.new()
+    ls.push_str(label)
+    ls.push_bytes(seed)
+    let label_seed: Vec<u8> = std.bytes.Bytes.into_vec(move ls)
+    let out = std.bytes.Bytes.new()
+    // A(1) = HMAC(secret, label_seed)
+    let a: Vec<u8> = Vec.with_capacity<u8>(hl)
+    for _ in 0..hl { a.push(0) }
+    tls.hmac_into(alg, secret, label_seed, mut a)
+    while out.len() < len {
+        let msg = std.bytes.Bytes.new()
+        msg.push_bytes(a)
+        msg.push_bytes(label_seed)
+        let block: Vec<u8> = Vec.with_capacity<u8>(hl)
+        for _ in 0..hl { block.push(0) }
+        tls.hmac_into(alg, secret, msg.view_of(), mut block)
+        out.push_bytes(block)
+        let next: Vec<u8> = Vec.with_capacity<u8>(hl)
+        for _ in 0..hl { next.push(0) }
+        tls.hmac_into(alg, secret, a, mut next)
+        a = next
+    }
+    let v = std.bytes.Bytes.into_vec(move out)
+    v.slice(0, len)
+}
+
+priv fn hash(alg: tls.HashAlg, data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(alg.len())
+    for _ in 0..alg.len() { out.push(0) }
+    tls.hash_into(alg, data, mut out)
+    out
+}
+
+priv fn u16_at(b: [u8], at: u64) -> u64 { (b[at].to_u64() << 8) | b[at + 1].to_u64() }
+priv fn u24_at(b: [u8], at: u64) -> u64 { (b[at].to_u64() << 16) | (b[at + 1].to_u64() << 8) | b[at + 2].to_u64() }
+
+priv fn proto(why: str) -> TlsError { TlsError.Protocol { why: why.clone() } }
+
+/// Both directions' AEAD state after a handshake.
+pub struct Session {
+    aead_key_len: u64,
+    client_key: Vec<u8>,
+    server_key: Vec<u8>,
+    client_iv: Vec<u8>,
+    server_iv: Vec<u8>,
+    seq_out: u64,
+    seq_in: u64,
+    /// Bytes read from the socket and not yet taken as records.
+    rx: std.bytes.Bytes,
+    closed: bool,
+}
+
+/// One open TLS 1.2 connection: the socket (linear: it must be closed) and its session.
+pub struct Tls12 {
+    fd: std.os.Fd,
+    s: Session,
+}
+
+/// Reads until a whole record is buffered; returns its type and payload.
+priv fn read_record(fd: std.os.Fd, mut rx: std.bytes.Bytes) -> (u8, Vec<u8>) needs { std.sys.Net } fails { TlsError } {
+    loop {
+        if rx.len() >= 5 {
+            let head: [u8] = rx.view_of()
+            let len: u64 = u16_at(head, 3)
+            if len > 18432 { fail proto("record too long") }
+            if rx.len() >= 5 + len {
+                let kind: u8 = head[0]
+                let body: Vec<u8> = head[5..5 + len].to_vec()
+                rx.consume(5 + len)
+                return (kind, body)
+            }
+        }
+        let n: u64 = std.sys.Net.recv(fd, mut rx) catch { e => fail TlsError.Io { why: std.text.show(e) } }
+        if n == 0 { fail TlsError.Io { why: "connection closed" } }
+    }
+}
+
+priv fn send_record(fd: std.os.Fd, kind: u8, body: [u8]) needs { std.sys.Net } fails { TlsError } {
+    let rec = std.bytes.Bytes.new()
+    rec.push_byte(kind)
+    rec.push_u16_be(0x0303)
+    rec.push_u16_be(body.len().to_u16())
+    rec.push_bytes(body)
+    std.sys.Net.send(fd, rec.view_of()) catch { e => fail TlsError.Io { why: std.text.show(e) } }
+}
+
+priv fn nonce(iv: [u8], seq: u64) -> [u8; 12] {
+    let n: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..4u64 { n[i] = iv[i] }
+    for i in 0..8u64 { n[4 + i] = (seq >> (56 - 8 * i)).to_u8() }
+    n
+}
+
+priv fn aad(seq: u64, kind: u8, len: u64) -> Vec<u8> {
+    let a = std.bytes.Bytes.new()
+    a.push_u64_be(seq)
+    a.push_byte(kind)
+    a.push_u16_be(0x0303)
+    a.push_u16_be(len.to_u16())
+    std.bytes.Bytes.into_vec(move a)
+}
+
+/// Seals and sends one record (`GenericAEADCipher`: the 8-byte explicit nonce is the sequence).
+priv fn send_sealed(fd: std.os.Fd, mut c: Session, kind: u8, plain: [u8]) needs { std.sys.Net } fails { TlsError } {
+    let n = nonce(c.client_iv, c.seq_out)
+    let body = std.bytes.Bytes.new()
+    body.push_u64_be(c.seq_out)
+    tls.aes_gcm_seal(c.client_key, n, aad(c.seq_out, kind, plain.len()), plain, mut body)
+    c.seq_out += 1
+    send_record(fd, kind, body.view_of())?
+}
+
+priv fn open_sealed(mut c: Session, kind: u8, body: [u8]) -> Vec<u8> fails { TlsError } {
+    if body.len() < 24 { fail TlsError.BadRecord }
+    let iv: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..4u64 { iv[i] = c.server_iv[i] }
+    for i in 0..8u64 { iv[4 + i] = body[i] }
+    let sealed: [u8] = body[8..body.len()]
+    let out = std.bytes.Bytes.new()
+    tls.aes_gcm_open(c.server_key, iv, aad(c.seq_in, kind, sealed.len() - 16), sealed, mut out) catch { _ => fail TlsError.BadRecord }
+    c.seq_in += 1
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The ClientHello body.
+priv fn client_hello(host: str, random: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_be(0x0303)
+    b.push_bytes(random)
+    b.push_byte(0)
+    b.push_u16_be((SUITES.len() * 2).to_u16())
+    for s in SUITES { b.push_u16_be(s) }
+    b.push_byte(1)
+    b.push_byte(0)
+    let ext = std.bytes.Bytes.new()
+    // server_name
+    ext.push_u16_be(0x0000)
+    ext.push_u16_be((host.len() + 5).to_u16())
+    ext.push_u16_be((host.len() + 3).to_u16())
+    ext.push_byte(0)
+    ext.push_u16_be(host.len().to_u16())
+    ext.push_str(host)
+    // supported_groups: x25519, secp256r1
+    ext.push_u16_be(0x000a)
+    ext.push_u16_be(6)
+    ext.push_u16_be(4)
+    ext.push_u16_be(0x001d)
+    ext.push_u16_be(0x0017)
+    // ec_point_formats: uncompressed
+    ext.push_u16_be(0x000b)
+    ext.push_u16_be(2)
+    ext.push_byte(1)
+    ext.push_byte(0)
+    // signature_algorithms
+    let sigs: [u16; 8] = [0x0804, 0x0805, 0x0806, 0x0403, 0x0503, 0x0401, 0x0501, 0x0601]
+    ext.push_u16_be(0x000d)
+    ext.push_u16_be((sigs.len() * 2 + 2).to_u16())
+    ext.push_u16_be((sigs.len() * 2).to_u16())
+    for s in sigs { ext.push_u16_be(s) }
+    // extended_master_secret
+    ext.push_u16_be(0x0017)
+    ext.push_u16_be(0)
+    // renegotiation_info (initial handshake)
+    ext.push_u16_be(0xff01)
+    ext.push_u16_be(1)
+    ext.push_byte(0)
+    b.push_u16_be(ext.len().to_u16())
+    b.push_bytes(ext.view_of())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn hs_message(kind: u8, body: [u8]) -> Vec<u8> {
+    let m = std.bytes.Bytes.new()
+    m.push_byte(kind)
+    m.push_u24_be(body.len().to_u32())
+    m.push_bytes(body)
+    std.bytes.Bytes.into_vec(move m)
+}
+
+/// The signature scheme a ServerKeyExchange names, as an X.509 `SigAlg`.
+priv fn sig_alg(code: u64) -> Option<tls.SigAlg> {
+    if code == 0x0401 { return .Some(.RsaPkcs1 { hash: .Sha256 }) }
+    if code == 0x0501 { return .Some(.RsaPkcs1 { hash: .Sha384 }) }
+    if code == 0x0601 { return .Some(.RsaPkcs1 { hash: .Sha512 }) }
+    if code == 0x0804 { return .Some(.RsaPss { hash: .Sha256 }) }
+    if code == 0x0805 { return .Some(.RsaPss { hash: .Sha384 }) }
+    if code == 0x0806 { return .Some(.RsaPss { hash: .Sha512 }) }
+    if code == 0x0403 { return .Some(.Ecdsa { hash: .Sha256 }) }
+    if code == 0x0503 { return .Some(.Ecdsa { hash: .Sha384 }) }
+    .None
+}
+
+/// Takes the next whole handshake message out of `buf` (records may split or coalesce them).
+priv fn next_message(fd: std.os.Fd, mut rx: std.bytes.Bytes, mut buf: std.bytes.Bytes) -> Vec<u8> needs { std.sys.Net } fails { TlsError } {
+    loop {
+        if buf.len() >= 4 {
+            let v: [u8] = buf.view_of()
+            let len: u64 = u24_at(v, 1)
+            if buf.len() >= 4 + len {
+                let msg: Vec<u8> = v[0..4 + len].to_vec()
+                buf.consume(4 + len)
+                return msg
+            }
+        }
+        let (kind, body) = read_record(fd, mut rx)?
+        if kind == CT_ALERT {
+            fail TlsError.Alert { code: if body.len() > 1 { body[1] } else { 0 } }
+        }
+        if kind != CT_HANDSHAKE { fail proto("expected a handshake record") }
+        buf.push_bytes(body)
+    }
+}
+
+/// Opens a TLS 1.2 connection to `host` over the connected socket `fd` and verifies the
+/// server against the system roots. On failure the socket is closed.
+pub fn Tls12.connect(move fd: std.os.Fd, host: str) -> Tls12 needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } fails { TlsError } {
+    let r: Result<Session, TlsError> = try handshake(fd, host)
+    match move r {
+        .Ok(s) => Tls12 { fd, s },
+        .Err(e) => {
+            std.sys.Net.close_quiet(move fd)
+            fail e
+        },
+    }
+}
+
+priv fn handshake(fd: std.os.Fd, host: str) -> Session needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } fails { TlsError } {
+    let rx = std.bytes.Bytes.new()
+    let hsbuf = std.bytes.Bytes.new()
+    let transcript = std.bytes.Bytes.new()
+    let client_random: Vec<u8> = std.sys.Random.bytes(32) catch { _ => fail TlsError.Io { why: "no randomness" } }
+
+    let hello = hs_message(HS_CLIENT_HELLO, client_hello(host, client_random))
+    transcript.push_bytes(hello)
+    send_record(fd, CT_HANDSHAKE, hello)?
+
+    // ServerHello
+    let sh = next_message(fd, mut rx, mut hsbuf)?
+    if sh[0] != HS_SERVER_HELLO { fail proto("expected ServerHello") }
+    transcript.push_bytes(sh)
+    let shb: [u8] = sh.view_of()[4..sh.len()]
+    if u16_at(shb, 0) != 0x0303 { fail proto("server chose a version other than 1.2") }
+    let server_random: Vec<u8> = shb[2..34].to_vec()
+    let sid_len: u64 = shb[34].to_u64()
+    let at: u64 = 35 + sid_len
+    let suite: u64 = u16_at(shb, at)
+    let alg: tls.HashAlg = if suite == 0xc02f || suite == 0xc02b { .Sha256 } else if suite == 0xc030 || suite == 0xc02c { .Sha384 } else { fail proto("server chose a suite we never offered") }
+    let key_len: u64 = if alg is .Sha256 { 16 } else { 32 }
+    let ems: bool = false
+    let eat: u64 = at + 3
+    if eat + 2 <= shb.len() {
+        let end: u64 = eat + 2 + u16_at(shb, eat)
+        let e: u64 = eat + 2
+        while e + 4 <= end {
+            let typ: u64 = u16_at(shb, e)
+            let l: u64 = u16_at(shb, e + 2)
+            if typ == 0x0017 { ems = true }
+            e += 4 + l
+        }
+    }
+
+    // Certificate
+    let cm = next_message(fd, mut rx, mut hsbuf)?
+    if cm[0] != HS_CERTIFICATE { fail proto("expected Certificate") }
+    transcript.push_bytes(cm)
+    let cb: [u8] = cm.view_of()[4..cm.len()]
+    let total: u64 = u24_at(cb, 0)
+    let src: Vec<u8> = cb[3..3 + total].to_vec()
+    let spans: Vec<std.bytes.Span> = []
+    let p: u64 = 0
+    while p + 3 <= src.len() {
+        let l: u64 = u24_at(src, p)
+        spans.push(std.bytes.Span { off: (p + 3).to_u32(), len: l.to_u32() })
+        p += 3 + l
+    }
+    let roots = tls.TrustStore.system() catch { _ => fail TlsError.Cert { why: "no system roots" } }
+    let name = tls.ServerName.parse(host) catch { _ => fail TlsError.Cert { why: "bad host name" } }
+    let verified = tls.verify_server_chain(roots, src, spans, name, std.sys.Clock.wall()) catch {
+        tls.CertRejected { fault, depth } => fail TlsError.Cert { why: "${std.text.show(fault)} at depth $depth" },
+    }
+    let leaf_der: [u8] = src.view_of()[spans[0].off.to_u64()..spans[0].off.to_u64() + spans[0].len.to_u64()]
+
+    // ServerKeyExchange (ECDHE)
+    let ske = next_message(fd, mut rx, mut hsbuf)?
+    if ske[0] != HS_SERVER_KEY_EXCHANGE { fail proto("expected ServerKeyExchange (ECDHE)") }
+    transcript.push_bytes(ske)
+    let kb: [u8] = ske.view_of()[4..ske.len()]
+    if kb[0] != 3 { fail proto("not a named curve") }
+    let group: u64 = u16_at(kb, 1)
+    let pub_len: u64 = kb[3].to_u64()
+    let server_pub: [u8] = kb[4..4 + pub_len]
+    let params_end: u64 = 4 + pub_len
+    let scheme: u64 = u16_at(kb, params_end)
+    let sig_len: u64 = u16_at(kb, params_end + 2)
+    let sig: [u8] = kb[params_end + 4..params_end + 4 + sig_len]
+    let signed = std.bytes.Bytes.new()
+    signed.push_bytes(client_random)
+    signed.push_bytes(server_random)
+    signed.push_bytes(kb[0..params_end])
+    let .Some(salg) = sig_alg(scheme) else { fail proto("unsupported signature scheme") }
+    tls.verify_signature(salg, verified.leaf.key, leaf_der, signed.view_of(), sig) catch { _ => fail TlsError.Cert { why: "ServerKeyExchange signature" } }
+
+    // ServerHelloDone (a CertificateRequest would come first: we have no certificate)
+    let done = next_message(fd, mut rx, mut hsbuf)?
+    if done[0] == HS_CERT_REQUEST { fail proto("client certificates aren't supported") }
+    if done[0] != HS_SERVER_HELLO_DONE { fail proto("expected ServerHelloDone") }
+    transcript.push_bytes(done)
+
+    // Our ECDHE share and the premaster secret.
+    let secret: Vec<u8> = std.sys.Random.bytes(32) catch { _ => fail TlsError.Io { why: "no randomness" } }
+    let k: [u8; 32] = [0; 32]
+    for i in 0..32u64 { k[i] = secret[i] }
+    let (our_pub, premaster): (Vec<u8>, Vec<u8>) = if group == 0x001d {
+        if pub_len != 32 { fail proto("bad X25519 share") }
+        let peer: [u8; 32] = [0; 32]
+        for i in 0..32u64 { peer[i] = server_pub[i] }
+        let shared = std.crypto.x25519_shared(k, peer) catch { _ => fail proto("bad X25519 share") }
+        (std.crypto.x25519_public(k).to_vec(), shared.to_vec())
+    } else if group == 0x0017 {
+        let mine = std.bytes.Bytes.new()
+        tls.p256_public(k, mut mine)
+        let shared = tls.p256_shared(k, server_pub) catch { _ => fail proto("bad P-256 share") }
+        let raw: Vec<u8> = shared.expose().to_vec()
+        tls.Secret32.wipe(move shared)
+        (std.bytes.Bytes.into_vec(move mine), raw)
+    } else { fail proto("server chose a group we never offered") }
+
+    let cke_body = std.bytes.Bytes.new()
+    cke_body.push_byte(our_pub.len().to_u8())
+    cke_body.push_bytes(our_pub)
+    let cke = hs_message(HS_CLIENT_KEY_EXCHANGE, cke_body.view_of())
+    transcript.push_bytes(cke)
+    send_record(fd, CT_HANDSHAKE, cke)?
+
+    let randoms = std.bytes.Bytes.new()
+    randoms.push_bytes(client_random)
+    randoms.push_bytes(server_random)
+    let master: Vec<u8> = if ems {
+        prf(alg, premaster, "extended master secret", hash(alg, transcript.view_of()), 48)
+    } else {
+        prf(alg, premaster, "master secret", randoms.view_of(), 48)
+    }
+    let sr = std.bytes.Bytes.new()
+    sr.push_bytes(server_random)
+    sr.push_bytes(client_random)
+    let block = prf(alg, master, "key expansion", sr.view_of(), 2 * key_len + 8)
+    let c = Session {
+        aead_key_len: key_len,
+        client_key: block.slice(0, key_len),
+        server_key: block.slice(key_len, 2 * key_len),
+        client_iv: block.slice(2 * key_len, 2 * key_len + 4),
+        server_iv: block.slice(2 * key_len + 4, 2 * key_len + 8),
+        seq_out: 0,
+        seq_in: 0,
+        rx: move rx,
+        closed: false,
+    }
+
+    send_record(fd, CT_CCS, [1u8])?
+    let client_verify = prf(alg, master, "client finished", hash(alg, transcript.view_of()), 12)
+    let fin = hs_message(HS_FINISHED, client_verify)
+    transcript.push_bytes(fin)
+    send_sealed(fd, mut c, CT_HANDSHAKE, fin)?
+
+    // The server's ChangeCipherSpec, then its Finished.
+    let (k1, _) = read_record(fd, mut c.rx)?
+    if k1 == CT_ALERT { fail TlsError.Alert { code: 0 } }
+    if k1 != CT_CCS { fail proto("expected ChangeCipherSpec") }
+    let (k2, body2) = read_record(fd, mut c.rx)?
+    if k2 != CT_HANDSHAKE { fail proto("expected Finished") }
+    let plain = open_sealed(mut c, CT_HANDSHAKE, body2)?
+    let expect = prf(alg, master, "server finished", hash(alg, transcript.view_of()), 12)
+    if plain.len() != 16 || plain[0] != HS_FINISHED || !std.crypto.ct_eq(plain.view_of()[4..16], expect) {
+        fail proto("server Finished doesn't verify")
+    }
+    c
+}
+
+/// Sends application data.
+pub fn Tls12.write(mut c: Tls12, data: [u8]) needs { std.sys.Net } fails { TlsError } {
+    let at: u64 = 0
+    while at < data.len() {
+        let end: u64 = std.num.min(at + 16384, data.len())
+        send_sealed(c.fd, mut c.s, CT_APP, data[at..end])?
+        at = end
+    }
+}
+
+/// Appends the next application data to `out`; false once the server has closed.
+pub fn Tls12.read(mut c: Tls12, mut out: std.bytes.Bytes) -> bool needs { std.sys.Net } fails { TlsError } {
+    if c.s.closed { return false }
+    let (kind, body) = try { read_record(c.fd, mut c.s.rx)? } catch {
+        TlsError.Io { .. } => { c.s.closed = true; return false },
+        e => fail e,
+    }
+    if kind == CT_APP {
+        out.push_bytes(open_sealed(mut c.s, CT_APP, body)?)
+        return true
+    }
+    if kind == CT_ALERT {
+        let a = open_sealed(mut c.s, CT_ALERT, body)?
+        // close_notify (0) ends the stream; anything else is fatal.
+        c.s.closed = true
+        if a.len() == 2 && a[1] == 0 { return false }
+        fail TlsError.Alert { code: if a.len() > 1 { a[1] } else { 0 } }
+    }
+    // A post-handshake HelloRequest asks to renegotiate, which we decline by ignoring it.
+    if kind == CT_HANDSHAKE { let _ = open_sealed(mut c.s, CT_HANDSHAKE, body)?; return true }
+    fail proto("unexpected record")
+}
+
+pub fn Tls12.close(move c: Tls12) needs { std.sys.Net } {
+    let Tls12 { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
+}

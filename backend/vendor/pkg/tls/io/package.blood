@@ -1,0 +1,15 @@
+/// VENDORED from Blood v0.0.19 pkg/tls/io (see exceptions.md).
+/// EARLY PRE-ALPHA and UNAUDITED. Do not use in production.
+/// APIs will change.
+///
+/// `tls.io`: non-blocking TLS handshakes and record streams over std networking.
+Package {
+    name: "tls.io"
+    caps: [.Fs, .Net]
+    test_caps: [.Clock, .Net]
+    deps: [Dep { name: "tls", source: .Path { path: ".." }, caps: [.Fs] }]
+    batches: [
+        Batch { name: "tls.io", include: ["vendor/pkg/tls/io/*.blood"], exclude: ["vendor/pkg/tls/io/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["vendor/pkg/tls/io/*_tests.blood"] }
+    ]
+}

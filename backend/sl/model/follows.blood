@@ -1,0 +1,544 @@
+/// Follows, the League row and Scopes: ports of `src/lib/model/timeline.ts`
+/// (the Follow rules), `leagues.ts` and `scope.ts`. Pure.
+namespace sl.model
+
+/// A Follow (CONTEXT.md): `{ "kind": "league" | "team" | "player" | "game" | "fantasy", … }`.
+@derive(Eq, Show, std.Json)
+@std.Json(tag: "kind", rename_all: "lowercase")
+pub enum Follow {
+    League { league: League },
+    Team { @std.Json(rename: "teamId") team_id: str },
+    Player { @std.Json(rename: "playerId") player_id: str },
+    /// One Game, as a Prediction depends on it.
+    Game { @std.Json(rename: "gameId") game_id: str },
+    /// The Starters, either side, in the Viewer's Fantasy Matchups.
+    Fantasy { @std.Json(rename: "playerIds") player_ids: Vec<str> },
+}
+
+pub const LEAGUES: [League; 6] = [League.Mlb, League.Nba, League.Nfl, League.Cfb, League.Cbb, League.Nhl]
+
+/// Every League but the college ones: college Games are followed only by opt-in.
+pub fn default_follows() -> Vec<Follow> {
+    let out: Vec<Follow> = []
+    for l in LEAGUES { if !l.is_college() { out.push(.League { league: l }) } }
+    out
+}
+
+priv fn all_word(s: view str, from: u64) -> bool {
+    if s.len() <= from { return false }
+    for i in from..s.len() {
+        let b: u8 = s.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { return false }
+    }
+    true
+}
+
+/// `/^<prefix>\w+$/`.
+pub fn is_id(s: str, prefix: str) -> bool { s.starts_with(prefix) && all_word(s, prefix.len()) }
+
+/// `league:mlb,team:tm_x,player:pl_y,game:gm_z,fantasy:pl_a|pl_b` (URL and socket form).
+pub fn follows_to_param(follows: Vec<Follow>) -> str {
+    let parts: Vec<str> = []
+    for f in follows {
+        parts.push(match f {
+            .League { league } => "league:${league.code()}",
+            .Team { team_id } => "team:$team_id",
+            .Player { player_id } => "player:$player_id",
+            .Game { game_id } => "game:$game_id",
+            .Fantasy { player_ids } => "fantasy:${std.text.join(player_ids, "|")}",
+        })
+    }
+    std.text.join(parts, ",")
+}
+
+pub fn follows_from_param(param: Option<str>) -> Vec<Follow> {
+    let out: Vec<Follow> = []
+    let .Some(p) = param else { return out }
+    if p == "" { return out }
+    for part in p.split(",") {
+        // `part.split(':')`, its first two pieces.
+        let pieces = part.split(":")
+        let kind: str = pieces[0].clone()
+        let value: str = if pieces.len() > 1 { pieces[1].clone() } else { "" }
+        if value == "" && kind != "fantasy" { continue }
+        if kind == "league" {
+            if League.parse(value) is .Some(l) { out.push(.League { league: l }) }
+        } else if kind == "team" {
+            if is_id(value, "tm_") { out.push(.Team { team_id: value }) }
+        } else if kind == "player" {
+            if is_id(value, "pl_") { out.push(.Player { player_id: value }) }
+        } else if kind == "fantasy" {
+            let ids: Vec<str> = []
+            for id in value.split("|") { if is_id(id, "pl_") { ids.push(id.clone()) } }
+            out.push(.Fantasy { player_ids: ids })
+        } else if kind == "game" {
+            if is_id(value, "gm_") { out.push(.Game { game_id: value }) }
+        }
+    }
+    out
+}
+
+// ---- League row (leagues.ts) ----
+
+@derive(Eq, Show, std.Json)
+pub struct LeagueSettings {
+    pub order: Vec<League>,
+    pub hidden: Vec<League>,
+}
+
+pub fn default_league_settings() -> LeagueSettings {
+    let order: Vec<League> = []
+    for l in LEAGUES { order.push(l) }
+    LeagueSettings { order, hidden: [] }
+}
+
+/// Stored settings, as anything: `{ order?: unknown[], hidden?: unknown[] }`.
+@derive(Eq, Show, std.Json)
+pub struct StoredLeagueSettings {
+    @std.Json(omit_empty: true) pub order: Option<Vec<RawJson>>,
+    @std.Json(omit_empty: true) pub hidden: Option<Vec<RawJson>>,
+}
+
+priv fn row_items_of(xs: Option<Vec<RawJson>>) -> Vec<League> {
+    let out: Vec<League> = []
+    for x in xs ?? [] {
+        let t: str = x.json.trim().clone()
+        if !t.starts_with("\"") { continue }
+        let s: str = std.json.decode<str>(t) ?? ""
+        if League.parse(s) is .Some(l) && !out.contains(l) { out.push(l) }
+    }
+    out
+}
+
+/// Stored settings made whole: unknown items dropped, duplicates removed,
+/// and anything added since placed after its neighbour in the default row.
+pub fn normalize_league_settings(stored: Option<StoredLeagueSettings>) -> LeagueSettings {
+    let (o, h): (Option<Vec<RawJson>>, Option<Vec<RawJson>>) = match stored {
+        .Some(s) => (s.order.clone(), s.hidden.clone()),
+        .None => (.None, .None),
+    }
+    let order: Vec<League> = row_items_of(o)
+    for i in 0..LEAGUES.len() {
+        let item: League = LEAGUES[i]
+        if order.contains(item) { continue }
+        let at: u64 = 0
+        let j: u64 = i
+        while j > 0 {
+            j -= 1
+            if (order.find_index { x => x == LEAGUES[j] }) is .Some(k) {
+                at = k + 1
+                break
+            }
+        }
+        order.insert(at, item) ?? ()
+    }
+    LeagueSettings { order, hidden: row_items_of(h) }
+}
+
+/// The row's items to show, in the Viewer's order (also the Leagues All covers).
+pub fn visible_leagues(settings: LeagueSettings) -> Vec<League> {
+    let out: Vec<League> = []
+    for x in settings.order { if !settings.hidden.contains(x) { out.push(x) } }
+    out
+}
+
+/// Move one item to a new position (clamped).
+pub fn move_league(order: Vec<League>, item: League, to: i64) -> Vec<League> {
+    let rest: Vec<League> = []
+    for l in order { if l != item { rest.push(l) } }
+    let at: u64 = std.num.max(0i64, std.num.min(rest.len().to_i64(), to)).to_u64()
+    rest.insert(at, item) ?? ()
+    rest
+}
+
+// ---- Scopes (scope.ts) ----
+
+/// A college Game or Team the Viewer opted into: an open Prediction's Game,
+/// or a followed Team.
+@derive(Eq, Show, std.Json)
+pub struct OptIn {
+    pub league: League,
+    pub follow: Follow,
+}
+
+/// `all`, `following`, `predictions`, `fantasy`, or a League's code.
+pub fn parse_scope(value: str) -> Option<str> {
+    if value == "all" || value == "following" || value == "predictions" || value == "fantasy" { return .Some(value.clone()) }
+    if League.parse(value) is .Some(_) { .Some(value.clone()) } else { .None }
+}
+
+/// The Scope a Viewer starts on: their Follows if they have any.
+pub fn default_scope(viewer_follows: Vec<Follow>) -> str {
+    if viewer_follows.len() > 0 { "following" } else { "all" }
+}
+
+/// A League as Follows: the whole of it, or for college what's opted in.
+priv fn league_follows(league: League, opt_ins: Vec<OptIn>) -> Vec<Follow> {
+    if !league.is_college() { return [.League { league }] }
+    let out: Vec<Follow> = []
+    for o in opt_ins { if o.league == league { out.push(o.follow.clone()) } }
+    out
+}
+
+/// The Follows a Scope's Timeline is fetched with.
+pub fn scope_follows(
+    scope: str,
+    viewer_follows: Vec<Follow>,
+    leagues: Option<Vec<League>>,
+    prediction_games: Vec<str>,
+    fantasy_players: Vec<str>,
+    opt_ins: Vec<OptIn>,
+) -> Vec<Follow> {
+    let all: Vec<Follow> = match leagues {
+        .Some(ls) => {
+            let a: Vec<Follow> = []
+            for l in ls { a.append_move(league_follows(l, opt_ins)) }
+            a
+        },
+        .None => {
+            let a = default_follows()
+            for o in opt_ins { a.push(o.follow.clone()) }
+            a
+        },
+    }
+    if scope == "all" { return all }
+    if scope == "following" { return if viewer_follows.len() > 0 { viewer_follows.clone() } else { all } }
+    if scope == "predictions" {
+        let out: Vec<Follow> = []
+        for g in prediction_games { out.push(.Game { game_id: g.clone() }) }
+        return out
+    }
+    if scope == "fantasy" { return [.Fantasy { player_ids: fantasy_players.clone() }] }
+    match League.parse(scope) {
+        .Some(l) => league_follows(l, opt_ins),
+        .None => [],
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GameRef {
+    pub id: str,
+    @std.Json(omit_empty: true) pub league: Option<League>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LegRef {
+    @std.Json(rename: "playerId", omit_empty: true) pub player_id: Option<str>,
+    pub game: Option<GameRef>,
+}
+
+/// An open Prediction, as far as its Scope cares: its Legs' Players and Games.
+@derive(Eq, Show, std.Json)
+pub struct PredictionLegs {
+    pub legs: Vec<LegRef>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Starter {
+    pub starter: bool,
+    @std.Json(rename: "playerId", omit_empty: true) pub player_id: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Lineup {
+    pub lineup: Vec<Starter>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StarterMatchup {
+    pub mine: Lineup,
+    pub opponent: Option<Lineup>,
+}
+
+/// A Fantasy league, as far as its Scope cares: its Matchup's Lineups.
+@derive(Eq, Show, std.Json)
+pub struct FantasyStarters {
+    pub enabled: bool,
+    pub matchup: Option<StarterMatchup>,
+}
+
+/// What one Prediction covers: plays naming each Player a Leg is about, and
+/// the whole Game for every other Leg (each once, where it first appears).
+pub fn prediction_cover(p: PredictionLegs) -> Vec<Follow> {
+    let keys: Vec<str> = []
+    let out: Vec<Follow> = []
+    for leg in p.legs {
+        let (k, f): (str, Option<Follow>) = match leg.player_id {
+            .Some(pid) if pid != "" => ("p:$pid", .Some(.Player { player_id: pid.clone() })),
+            _ => match leg.game {
+                .Some(g) => ("g:${g.id}", .Some(.Game { game_id: g.id.clone() })),
+                .None => ("", .None),
+            },
+        }
+        let .Some(follow) = f else { continue }
+        match (keys.find_index { x => x == k }) {
+            .Some(i) => { out[i] = follow },
+            .None => { keys.push(k); out.push(follow) },
+        }
+    }
+    out
+}
+
+priv fn starters(m: StarterMatchup) -> Vec<str> {
+    let ids: Vec<str> = []
+    let all: Vec<Starter> = m.mine.lineup.clone()
+    if m.opponent is .Some(o) { all.append_move(o.lineup.clone()) }
+    for p in all {
+        if p.starter && p.player_id is .Some(id) && id != "" { ids.push(id.clone()) }
+    }
+    ids
+}
+
+priv fn unique(xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs { if !out.contains(x) { out.push(x.clone()) } }
+    out
+}
+
+/// What one Fantasy Matchup covers: plays naming either side's Starters
+/// (with none matched yet, an id that covers nothing).
+pub fn matchup_cover(league: FantasyStarters) -> Vec<Follow> {
+    let ids: Vec<str> = match league.matchup { .Some(m) => unique(starters(m)), .None => [] }
+    if ids.len() == 0 { ids.push("pl_none") }
+    let out: Vec<Follow> = []
+    for id in ids { out.push(.Player { player_id: id.clone() }) }
+    out
+}
+
+/// The Games the Viewer's open Predictions depend on, each once.
+pub fn prediction_games_of(open: Vec<PredictionLegs>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in open {
+        for l in p.legs { if l.game is .Some(g) && !out.contains(g.id) { out.push(g.id.clone()) } }
+    }
+    out
+}
+
+/// The leagues a Fantasy Scope reads: on, and with a Matchup.
+pub fn matchup_leagues(leagues: Vec<FantasyStarters>) -> Vec<FantasyStarters> {
+    let out: Vec<FantasyStarters> = []
+    for l in leagues { if l.enabled && l.matchup is .Some(_) { out.push(l.clone()) } }
+    out
+}
+
+/// The Players starting on either side of those Matchups, each once.
+pub fn fantasy_starters_of(leagues: Vec<FantasyStarters>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for l in matchup_leagues(leagues) {
+        if l.matchup is .Some(m) { ids.append_move(starters(m)) }
+    }
+    unique(ids)
+}
+
+/// The followed Follows, each with its League.
+@derive(Eq, Show, std.Json)
+pub struct Followed {
+    pub follow: Follow,
+    pub league: League,
+}
+
+/// The college Games and Teams the Viewer opted into: an open Prediction's
+/// Games, and their followed Teams (each once, by id, where first seen).
+pub fn opt_ins_of(open: Vec<PredictionLegs>, followed: Vec<Followed>) -> Vec<OptIn> {
+    let keys: Vec<str> = []
+    let out: Vec<OptIn> = []
+    for p in open {
+        for leg in p.legs {
+            let .Some(g) = leg.game else { continue }
+            let .Some(l) = g.league else { continue }
+            if !l.is_college() { continue }
+            let o = OptIn { league: l, follow: .Game { game_id: g.id.clone() } }
+            match (keys.find_index { x => x == g.id }) {
+                .Some(i) => { out[i] = o },
+                .None => { keys.push(g.id.clone()); out.push(o) },
+            }
+        }
+    }
+    for f in followed {
+        let .Team { team_id } = f.follow else { continue }
+        if !f.league.is_college() { continue }
+        let o = OptIn { league: f.league, follow: f.follow.clone() }
+        match (keys.find_index { x => x == team_id }) {
+            .Some(i) => { out[i] = o },
+            .None => { keys.push(team_id.clone()); out.push(o) },
+        }
+    }
+    out
+}
+
+/// Everything a Scope's Follows are made from.
+@derive(Eq, Show, std.Json)
+pub struct ScopeBasis {
+    pub followed: Vec<Followed>,
+    pub leagues: LeagueSettings,
+    @std.Json(rename: "openPredictions") pub open_predictions: Vec<PredictionLegs>,
+    @std.Json(rename: "fantasyLeagues") pub fantasy_leagues: Vec<FantasyStarters>,
+    @std.Json(rename: "kalshiLinked") pub kalshi_linked: bool,
+    @std.Json(rename: "fantasyLinked") pub fantasy_linked: bool,
+    @std.Json(omit_empty: true) pub prediction: Option<PredictionLegs>,
+    @std.Json(omit_empty: true) pub matchup: Option<FantasyStarters>,
+}
+
+/// What one Prediction or Matchup a Scope is narrowed to, if it is.
+pub fn narrowed_to(scope: str) -> Option<(str, str)> {
+    for kind in ["prediction", "matchup"] {
+        if scope.starts_with("$kind:") { return .Some((kind.clone(), scope[kind.len() + 1..].clone())) }
+    }
+    .None
+}
+
+/// `all`, `following`, `predictions`, `fantasy`, `league:nfl`, `game:gm_…`,
+/// `prediction:<id>`, `matchup:<leagueId>` (any id without spaces or commas).
+pub fn parse_timeline_scope(value: str) -> Option<str> {
+    if value.starts_with("league:") {
+        let l: str = value["league:".len()..].clone()
+        return if League.parse(l) is .Some(_) { .Some(l) } else { .None }
+    }
+    if value.starts_with("game:") && is_id(value["game:".len()..], "gm_") { return .Some(value.clone()) }
+    for kind in ["prediction:", "matchup:"] {
+        if value.starts_with(kind) {
+            let id: view str = value[kind.len()..]
+            let n: u64 = utf16_len(id)
+            let ok: bool = n >= 1 && n <= 200 && !id.contains(",") && !sl.re.matches(id, r"\s")
+            if ok { return .Some(value.clone()) }
+        }
+    }
+    if value == "all" || value == "following" || value == "predictions" || value == "fantasy" { .Some(value.clone()) } else { .None }
+}
+
+/// A Scope as the API's `scope=` parameter names it.
+pub fn timeline_scope_param(scope: str) -> str {
+    if League.parse(scope) is .Some(_) { "league:$scope" } else { scope.clone() }
+}
+
+/// What a Scope still needs before it has anything to show.
+pub fn scope_setup(scope: str, followed: Vec<Followed>, kalshi_linked: bool, fantasy_linked: bool, fantasy_leagues: Vec<FantasyStarters>) -> Option<str> {
+    let narrowed: Option<str> = match narrowed_to(scope) { .Some((k, _)) => .Some(k), .None => .None }
+    if scope == "following" && followed.len() == 0 { return .Some("following") }
+    if (scope == "predictions" || narrowed == .Some("prediction")) && !kalshi_linked { return .Some("predictions") }
+    if (scope == "fantasy" || narrowed == .Some("matchup")) && !fantasy_linked { return .Some("fantasy") }
+    if scope == "fantasy" && matchup_leagues(fantasy_leagues).len() == 0 { return .Some("fantasy-matchups") }
+    .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeCover {
+    pub follows: Vec<Follow>,
+    pub setup: Option<str>,
+}
+
+/// What a Scope covers for this Viewer: its Follows, or what it still needs.
+pub fn cover_scope(scope: str, basis: ScopeBasis) -> ScopeCover {
+    if scope_setup(scope, basis.followed, basis.kalshi_linked, basis.fantasy_linked, basis.fantasy_leagues) is .Some(s) {
+        return ScopeCover { follows: [], setup: .Some(s) }
+    }
+    if scope.starts_with("game:") {
+        return ScopeCover { follows: [.Game { game_id: scope["game:".len()..].clone() }], setup: .None }
+    }
+    match narrowed_to(scope) {
+        .Some((kind, _)) if kind == "prediction" => {
+            return ScopeCover { follows: match basis.prediction { .Some(p) => prediction_cover(p), .None => [] }, setup: .None }
+        },
+        .Some((kind, _)) if kind == "matchup" => {
+            return ScopeCover { follows: match basis.matchup { .Some(m) => matchup_cover(m), .None => [] }, setup: .None }
+        },
+        _ => {},
+    }
+    let viewer: Vec<Follow> = []
+    for f in basis.followed { viewer.push(f.follow.clone()) }
+    ScopeCover {
+        follows: scope_follows(
+            scope,
+            viewer,
+            .Some(visible_leagues(basis.leagues)),
+            prediction_games_of(basis.open_predictions),
+            fantasy_starters_of(basis.fantasy_leagues),
+            opt_ins_of(basis.open_predictions, basis.followed),
+        ),
+        setup: .None,
+    }
+}
+
+/// The inputs `scope_basis_key` reads.
+@derive(Eq, Show, std.Json)
+pub struct ScopeKeyInputs {
+    @std.Json(rename: "viewerFollows") pub viewer_follows: Vec<Follow>,
+    pub leagues: Vec<League>,
+    @std.Json(rename: "predictionGames") pub prediction_games: Vec<str>,
+    @std.Json(rename: "fantasyPlayers") pub fantasy_players: Vec<str>,
+    @std.Json(rename: "optIns") pub opt_ins: Vec<OptIn>,
+}
+
+priv fn opt_in_pairs(opt_ins: Vec<OptIn>, only: Option<League>) -> str {
+    let parts: Vec<str> = []
+    for o in opt_ins {
+        if only is .Some(l) && o.league != l { continue }
+        parts.push("[${std.json.encode(o.league)},${std.json.encode(o.follow)}]")
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+/// What a Scope's Follows depend on, as a string (the web's cache key):
+/// `JSON.stringify` of the inputs `cover_scope` reads for that Scope.
+pub fn scope_basis_key(scope: str, inputs: ScopeKeyInputs) -> str {
+    if scope == "all" { return "[${std.json.encode(inputs.leagues)},${opt_in_pairs(inputs.opt_ins, .None)}]" }
+    if scope == "following" {
+        return if inputs.viewer_follows.len() > 0 {
+            "[${std.json.encode(inputs.viewer_follows)}]"
+        } else { "[${std.json.encode(inputs.leagues)},${opt_in_pairs(inputs.opt_ins, .None)}]" }
+    }
+    if scope == "predictions" { return std.json.encode(inputs.prediction_games) }
+    if scope == "fantasy" { return std.json.encode(inputs.fantasy_players) }
+    match League.parse(scope) {
+        .Some(l) if l.is_college() => opt_in_pairs(inputs.opt_ins, .Some(l)),
+        _ => "",
+    }
+}
+
+pub const SCOPE_TABS: [str; 4] = ["following", "all", "predictions", "fantasy"]
+
+pub fn scope_tab_label(tab: str) -> str {
+    if tab == "following" { "Following" } else if tab == "all" { "All" } else if tab == "predictions" { "Predictions" } else { "Fantasy" }
+}
+
+/// The tab a Scope sits under: All for any League-shaped Scope.
+pub fn scope_tab(scope: str) -> str {
+    if scope == "following" || scope == "predictions" || scope == "fantasy" { scope.clone() } else { "all" }
+}
+
+/// The Scope the Timeline shows.
+pub fn choose_scope(requested: Option<str>, stored: Option<str>, viewer_follows: Vec<Follow>, prediction_id: Option<str>, matchup_id: Option<str>) -> str {
+    if prediction_id is .Some(p) && p != "" { return "predictions" }
+    if matchup_id is .Some(m) && m != "" { return "fantasy" }
+    match requested {
+        .Some(r) => r.clone(),
+        .None => match stored { .Some(s) => s.clone(), .None => default_scope(viewer_follows) },
+    }
+}
+
+/// The Scopes a swipe steps through, in the nav's order.
+pub fn scope_stops(last_league: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in SCOPE_TABS { out.push(if t == "all" { last_league.clone() } else { t.clone() }) }
+    out
+}
+
+/// The Scope a step moves to (1 the next tab, -1 the one before), or `None` at either end.
+pub fn neighbor_scope(stops: Vec<str>, scope: str, step: i64) -> Option<str> {
+    let .Some(at) = (stops.find_index { s => scope_tab(s) == scope_tab(scope) }) else { return .None }
+    let next: i64 = at.to_i64() + step
+    if next < 0 || next >= stops.len().to_i64() { return .None }
+    .Some(stops[next.to_u64()].clone())
+}
+
+/// A string's length as JavaScript counts it (UTF-16 code units).
+pub fn utf16_len(s: view str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        n += if d.c >= 0x10000 { 2 } else { 1 }
+        at += d.len
+    }
+    n
+}

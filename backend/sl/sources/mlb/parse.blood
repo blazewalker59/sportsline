@@ -1,0 +1,1029 @@
+/// MLB StatsAPI → shared model. Pure: no fetching, no clock. A port of
+/// `src/lib/sources/mlb/parse.ts`.
+///
+/// An MLB Play is a completed plate appearance, or a game-relevant action
+/// during one (CONTEXT.md, "Play"). Pitches are detail inside the plate
+/// appearance. The plate appearance in progress is the Game's Situation, never
+/// a Play.
+namespace sl.sources.mlb
+
+/// In-PA actions that become their own Play; everything else is noise.
+const ACTION_PLAY_TYPES: [str; 10] = [
+    "wild_pitch", "passed_ball", "balk", "pitching_substitution", "offensive_substitution",
+    "defensive_substitution", "other_advance", "other_out", "error", "ejection",
+]
+const ACTION_PLAY_PREFIXES: [str; 7] = [
+    "stolen_base", "caught_stealing", "pickoff_caught_stealing", "pickoff_error",
+    "pickoff_1b", "pickoff_2b", "pickoff_3b",
+]
+const NOTABLE_PLAY_TYPES: [str; 8] = [
+    "triple", "double", "grounded_into_double_play", "double_play", "strikeout_double_play",
+    "sac_fly_double_play", "triple_play", "ejection",
+]
+const NOTABLE_PLAY_PREFIXES: [str; 6] = [
+    "stolen_base", "caught_stealing", "pickoff_caught_stealing", "pickoff_1b", "pickoff_2b", "pickoff_3b",
+]
+
+// Sequence slots within one plate appearance (atBatIndex * PA_SLOT + …).
+const PA_SLOT: i64 = 10_000
+const ACTION_STEP: i64 = 10
+const PA_RESULT_OFFSET: i64 = 9_990
+const SEGMENT_END_OFFSET: i64 = 9_995
+const START_SEQUENCE: i64 = -1
+
+priv fn is_action_play_type(t: str) -> bool {
+    for x in ACTION_PLAY_TYPES { if x == t { return true } }
+    for p in ACTION_PLAY_PREFIXES { if t.starts_with(p) { return true } }
+    false
+}
+
+priv fn base_significance(t: str) -> sl.model.Significance {
+    for x in NOTABLE_PLAY_TYPES { if x == t { return .Notable } }
+    for p in NOTABLE_PLAY_PREFIXES { if t.starts_with(p) { return .Notable } }
+    .Routine
+}
+
+pub fn ordinal(n: i64) -> str {
+    let mod100: i64 = n % 100
+    if mod100 >= 11 && mod100 <= 13 { return "${n}th" }
+    let r: i64 = n % 10
+    let suffix: str = if r == 1 { "st" } else if r == 2 { "nd" } else if r == 3 { "rd" } else { "th" }
+    "$n$suffix"
+}
+
+priv fn half_label(half: Option<str>, inning: i64) -> str {
+    let bottom: bool = match half {
+        .Some(h) => h == "bottom",
+        .None => false,
+    }
+    "${if bottom { "Bot" } else { "Top" }} ${ordinal(inning)}"
+}
+
+priv fn map_status(status: MlbStatus) -> sl.model.GameStatus {
+    let detailed: str = std.text.lower(status.detailed_state.clone() ?? "")
+    if detailed.contains("postponed") || detailed.contains("cancelled") { return .Postponed }
+    let s: str = status.abstract_game_state.clone() ?? ""
+    if s == "Final" { return .Final }
+    if s == "Live" {
+        return if detailed.contains("delay") || detailed.contains("suspended") { .Delayed } else { .Live }
+    }
+    .Scheduled
+}
+
+priv fn team(t: MlbTeam) -> sl.model.SourceTeam {
+    sl.model.SourceTeam {
+        source_id: "${t.id}",
+        name: t.name.clone(),
+        abbreviation: t.abbreviation.clone() ?? t.team_name.clone() ?? t.name.clone(),
+        logo_url: .Some("https://www.mlbstatic.com/team-logos/team-cap-on-dark/${t.id}.svg"),
+        rank: .None,
+        conference: .None,
+    }
+}
+
+priv fn all_digits(s: view str) -> bool {
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+/// `20261002_013248` → ISO-8601.
+pub fn feed_timestamp(stamp: Option<str>) -> Option<str> {
+    let .Some(s) = stamp else { return .None }
+    if s.len() != 15 || s.byte(8) != '_' || !all_digits(s[0..8]) || !all_digits(s[9..15]) { return .None }
+    .Some("${s[0..4]}-${s[4..6]}-${s[6..8]}T${s[9..11]}:${s[11..13]}:${s[13..15]}Z")
+}
+
+/// Player names by id, from `gameData.players`.
+priv struct Names { by_id: Map<i64, str> }
+
+/// `fallback ?? names.get(id) ?? #id`.
+priv fn name_of(names: Names, id: i64, fallback: Option<str>) -> str {
+    if fallback is .Some(f) { return f.clone() }
+    match names.by_id.get_view(id) {
+        .Some(n) => n.to_owned(),
+        .None => "#$id",
+    }
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Bases {
+    first: Option<str>,
+    second: Option<str>,
+    third: Option<str>,
+}
+
+priv fn empty_bases() -> Bases { Bases { first: .None, second: .None, third: .None } }
+
+priv fn on_base(names: Names, p: Option<MlbPerson>) -> Option<str> {
+    match p {
+        .Some(x) => .Some(name_of(names, x.id, x.full_name.clone())),
+        .None => .None,
+    }
+}
+
+priv fn bases_after(pa: MlbPlay, names: Names) -> Bases {
+    // Three outs end the half: nobody is left on.
+    let outs: i64 = match pa.count { .Some(c) => c.outs, .None => 0 }
+    if outs >= 3 { return empty_bases() }
+    let .Some(m) = pa.matchup else { return empty_bases() }
+    Bases {
+        first: on_base(names, m.post_on_first.clone()),
+        second: on_base(names, m.post_on_second.clone()),
+        third: on_base(names, m.post_on_third.clone()),
+    }
+}
+
+/// Adds a player once (a batter who also scores is named once).
+priv fn involve(mut involved: Vec<sl.model.InvolvedPlayer>, id: i64, name: str, role: str) {
+    let sid: str = "$id"
+    for p in involved { if p.source_id == sid { return } }
+    involved.push(sl.model.InvolvedPlayer { source_id: sid, name: name.clone(), role: role.clone() })
+}
+
+priv fn add_runner(mut involved: Vec<sl.model.InvolvedPlayer>, runner: MlbRunner, names: Names) {
+    if runner.details is .Some(d) && d.runner is .Some(r) {
+        involve(mut involved, r.id, name_of(names, r.id, r.full_name.clone()), "runner")
+    }
+    for c in runner.credits {
+        if c.player is .Some(p) {
+            involve(mut involved, p.id, name_of(names, p.id, .None), "fielder")
+        }
+    }
+}
+
+priv fn play_index(r: MlbRunner) -> i64 {
+    match r.details {
+        .Some(d) => d.play_index ?? -1,
+        .None => -1,
+    }
+}
+
+/// A charged run (and earned run) for each runner who scored.
+priv fn run_credits(runners: Vec<MlbRunner>, pitcher: Option<MlbPerson>, names: Names) -> Vec<sl.model.Credit> {
+    let credits: Vec<sl.model.Credit> = []
+    for r in runners {
+        let scored: bool = match r.movement {
+            .Some(m) => (m.end.clone() ?? "") == "score",
+            .None => false,
+        }
+        if !scored { continue }
+        let responsible: Option<MlbPerson> = match r.details {
+            .Some(d) if d.responsible_pitcher is .Some(_) => d.responsible_pitcher.clone(),
+            _ => pitcher.clone(),
+        }
+        let .Some(who) = responsible else { continue }
+        let sid: str = "${who.id}"
+        let name: str = name_of(names, who.id, .None)
+        credits.push(sl.model.Credit { source_id: sid.clone(), name: name.clone(), credit: "run_charged" })
+        let earned: bool = match r.details {
+            .Some(d) => d.earned ?? false,
+            .None => false,
+        }
+        if earned { credits.push(sl.model.Credit { source_id: sid, name, credit: "earned_run" }) }
+    }
+    credits
+}
+
+@derive(Eq, Show, std.Json)
+priv struct PitchDetail {
+    number: Option<i64>,
+    @std.Json(rename: "type") pitch_type: Option<str>,
+    @std.Json(rename_all: "camelCase") type_code: Option<str>,
+    mph: sl.model.RawJson,
+    call: Option<str>,
+    is_strike: bool,
+    is_ball: bool,
+    is_in_play: bool,
+    px: sl.model.RawJson,
+    pz: sl.model.RawJson,
+    zone: sl.model.RawJson,
+    zone_top: sl.model.RawJson,
+    zone_bottom: sl.model.RawJson,
+    balls: Option<i64>,
+    strikes: Option<i64>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct HitDetail {
+    @std.Json(rename_all: "camelCase") exit_velocity: sl.model.RawJson,
+    launch_angle: sl.model.RawJson,
+    distance: sl.model.RawJson,
+    trajectory: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct PaDetail {
+    event: Option<str>,
+    rbi: i64,
+    outs: Option<i64>,
+    @std.Json(rename_all: "camelCase") bat_side: Option<str>,
+    pitch_hand: Option<str>,
+    men_on_base: Option<str>,
+    reviewed: bool,
+    bases_before: Bases,
+    bases_after: Bases,
+    pitches: Vec<PitchDetail>,
+    hit: Option<HitDetail>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct ActionDetail {
+    event: Option<str>,
+}
+
+priv fn pitch(e: MlbPlayEvent) -> PitchDetail {
+    let (pitch_type, type_code, call, is_strike, is_ball, is_in_play): (Option<str>, Option<str>, Option<str>, bool, bool, bool) = match e.details {
+        .Some(d) => (
+            match d.pitch_type { .Some(t) => t.description.clone(), .None => .None },
+            match d.pitch_type { .Some(t) => t.code.clone(), .None => .None },
+            match d.call {
+                .Some(c) if c.description is .Some(_) => c.description.clone(),
+                _ => d.description.clone(),
+            },
+            d.is_strike ?? false,
+            d.is_ball ?? false,
+            d.is_in_play ?? false,
+        ),
+        .None => (.None, .None, .None, false, false, false),
+    }
+    let (mph, px, pz, zone, top, bottom): (Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>) = match e.pitch_data {
+        .Some(p) => (
+            p.start_speed,
+            match p.coordinates { .Some(c) => c.px, .None => .None },
+            match p.coordinates { .Some(c) => c.pz, .None => .None },
+            p.zone,
+            p.strike_zone_top,
+            p.strike_zone_bottom,
+        ),
+        .None => (.None, .None, .None, .None, .None, .None),
+    }
+    PitchDetail {
+        number: e.pitch_number,
+        pitch_type,
+        type_code,
+        mph: sl.model.num_or_null(mph),
+        call,
+        is_strike,
+        is_ball,
+        is_in_play,
+        px: sl.model.num_or_null(px),
+        pz: sl.model.num_or_null(pz),
+        zone: sl.model.num_or_null(zone),
+        zone_top: sl.model.num_or_null(top),
+        zone_bottom: sl.model.num_or_null(bottom),
+        balls: match e.count { .Some(c) => .Some(c.balls), .None => .None },
+        strikes: match e.count { .Some(c) => .Some(c.strikes), .None => .None },
+    }
+}
+
+priv fn about_half(pa: MlbPlay) -> Option<str> {
+    match pa.about { .Some(a) => a.half_inning.clone(), .None => .None }
+}
+
+priv fn about_inning(pa: MlbPlay) -> i64 {
+    match pa.about { .Some(a) => a.inning ?? 1, .None => 1 }
+}
+
+priv fn is_bottom(pa: MlbPlay) -> bool { (about_half(pa) ?? "") == "bottom" }
+
+priv fn event_type(e: MlbPlayEvent) -> str {
+    match e.details { .Some(d) => d.event_type.clone() ?? "", .None => "" }
+}
+
+priv fn is_action(e: MlbPlayEvent) -> bool {
+    (e.event_kind.clone() ?? "") == "action" && is_action_play_type(event_type(e))
+}
+
+priv fn plate_appearance(pa: MlbPlay, names: Names, move before: Bases, move after: Bases) -> sl.model.SourceItem {
+    let result: Option<MlbResult> = pa.result.clone()
+    let play_type: str = match result { .Some(r) => r.event_type.clone() ?? "unknown", .None => "unknown" }
+    let action_indexes: Vec<i64> = []
+    for e in pa.play_events { if is_action(e) { action_indexes.push(e.index) } }
+
+    let involved: Vec<sl.model.InvolvedPlayer> = []
+    let (batter, pitcher): (Option<MlbPerson>, Option<MlbPerson>) = match pa.matchup {
+        .Some(m) => (m.batter.clone(), m.pitcher.clone()),
+        .None => (.None, .None),
+    }
+    if batter is .Some(b) { involve(mut involved, b.id, name_of(names, b.id, b.full_name.clone()), "batter") }
+    if pitcher is .Some(p) { involve(mut involved, p.id, name_of(names, p.id, p.full_name.clone()), "pitcher") }
+    let pa_runners: Vec<MlbRunner> = []
+    for r in pa.runners {
+        if action_indexes.contains(play_index(r)) { continue }
+        add_runner(mut involved, r, names)
+        pa_runners.push(r.clone())
+    }
+    let credits = run_credits(pa_runners, pitcher, names)
+
+    let pitches: Vec<PitchDetail> = []
+    for e in pa.play_events { if e.is_pitch ?? false { pitches.push(pitch(e)) } }
+    let hit: Option<HitDetail> = .None
+    for e in pa.play_events {
+        if e.hit_data is .Some(h) {
+            hit = .Some(HitDetail {
+                exit_velocity: sl.model.num_or_null(h.launch_speed),
+                launch_angle: sl.model.num_or_null(h.launch_angle),
+                distance: sl.model.num_or_null(h.total_distance),
+                trajectory: h.trajectory.clone(),
+            })
+            break
+        }
+    }
+
+    let (end_time, start_time, has_review): (Option<str>, Option<str>, bool) = match pa.about {
+        .Some(a) => (a.end_time.clone(), a.start_time.clone(), a.has_review ?? false),
+        .None => (.None, .None, false),
+    }
+    let occurred_at: str = end_time ?? pa.play_end_time.clone() ?? start_time ?? ""
+    let (event, description, away_score, home_score, rbi): (Option<str>, Option<str>, i64, i64, i64) = match result {
+        .Some(r) => (r.event.clone(), r.description.clone(), r.away_score ?? 0, r.home_score ?? 0, r.rbi ?? 0),
+        .None => (.None, .None, 0, 0, 0),
+    }
+    let (bat_side, pitch_hand, men_on_base): (Option<str>, Option<str>, Option<str>) = match pa.matchup {
+        .Some(m) => (
+            match m.bat_side { .Some(c) => c.code.clone(), .None => .None },
+            match m.pitch_hand { .Some(c) => c.code.clone(), .None => .None },
+            match m.splits { .Some(s) => s.men_on_base.clone(), .None => .None },
+        ),
+        .None => (.None, .None, .None),
+    }
+    let detail = PaDetail {
+        event: event.clone(),
+        rbi,
+        outs: match pa.count { .Some(c) => .Some(c.outs), .None => .None },
+        bat_side,
+        pitch_hand,
+        men_on_base,
+        reviewed: has_review,
+        bases_before: before,
+        bases_after: after,
+        pitches,
+        hit,
+    }
+    .Play {
+        key: "pa:${pa.at_bat_index}",
+        sequence: pa.at_bat_index * PA_SLOT + PA_RESULT_OFFSET,
+        occurred_at,
+        time_estimated: .None,
+        segment_label: half_label(about_half(pa), about_inning(pa)),
+        score: sl.model.Score { away: away_score, home: home_score },
+        description: description ?? event ?? play_type.clone(),
+        play_type: play_type.clone(),
+        significance: base_significance(play_type),
+        side: .Some(if is_bottom(pa) { .Home } else { .Away }),
+        involved,
+        credits,
+        detail: std.json.encode(detail),
+    }
+}
+
+priv fn action_plays(pa: MlbPlay, names: Names) -> Vec<sl.model.SourceItem> {
+    let out: Vec<sl.model.SourceItem> = []
+    let pitcher: Option<MlbPerson> = match pa.matchup { .Some(m) => m.pitcher.clone(), .None => .None }
+    for event in pa.play_events {
+        let play_type: str = event_type(event)
+        if !is_action(event) { continue }
+        let involved: Vec<sl.model.InvolvedPlayer> = []
+        if event.player is .Some(p) {
+            let role: str = if play_type == "pitching_substitution" {
+                "pitcher"
+            } else if play_type.ends_with("_substitution") { "substitute" } else { "runner" }
+            involve(mut involved, p.id, name_of(names, p.id, .None), role)
+        }
+        let mine: Vec<MlbRunner> = []
+        for r in pa.runners {
+            let idx: Option<i64> = match r.details { .Some(d) => d.play_index, .None => .None }
+            if idx == .Some(event.index) {
+                add_runner(mut involved, r, names)
+                mine.push(r.clone())
+            }
+        }
+        let (away_score, home_score, description, ev): (i64, i64, Option<str>, Option<str>) = match event.details {
+            .Some(d) => (d.away_score ?? 0, d.home_score ?? 0, d.description.clone(), d.event.clone()),
+            .None => (0, 0, .None, .None),
+        }
+        out.push(.Play {
+            key: "pa:${pa.at_bat_index}:ev:${event.index}",
+            sequence: pa.at_bat_index * PA_SLOT + (event.index + 1) * ACTION_STEP,
+            occurred_at: event.end_time.clone() ?? event.start_time.clone() ?? "",
+            time_estimated: .None,
+            segment_label: half_label(about_half(pa), about_inning(pa)),
+            score: sl.model.Score { away: away_score, home: home_score },
+            description: description ?? play_type.clone(),
+            play_type: play_type.clone(),
+            significance: base_significance(play_type),
+            side: if play_type.ends_with("substitution") { .None } else if is_bottom(pa) { .Some(.Home) } else { .Some(.Away) },
+            involved,
+            credits: run_credits(mine, pitcher, names),
+            detail: std.json.encode(ActionDetail { event: ev }),
+        })
+    }
+    out
+}
+
+priv fn play_score(i: sl.model.SourceItem) -> sl.model.Score {
+    match i {
+        .Play { score, .. } => score,
+        .Milestone { score, .. } => score,
+    }
+}
+
+priv fn segment_of(i: sl.model.SourceItem) -> str {
+    match i {
+        .Play { segment_label, .. } => segment_label.clone(),
+        .Milestone { segment_label, .. } => segment_label.clone(),
+    }
+}
+
+@derive(Eq, Show, std.Json)
+priv struct SituationDetail {
+    outs: i64,
+    balls: i64,
+    strikes: i64,
+    @std.Json(rename_all: "camelCase") on_first: bool,
+    on_second: bool,
+    on_third: bool,
+    batter: Option<str>,
+    pitcher: Option<str>,
+}
+
+priv fn full_name(p: Option<MlbPerson>) -> Option<str> {
+    match p { .Some(x) => x.full_name.clone(), .None => .None }
+}
+
+priv fn situation(feed: MlbFeed) -> sl.model.Situation {
+    let .Some(ls) = feed.live_data.linescore else {
+        return sl.model.Situation {
+            segment_label: "Top ${ordinal(1)}",
+            detail: std.json.encode(SituationDetail { outs: 0, balls: 0, strikes: 0, on_first: false, on_second: false, on_third: false, batter: .None, pitcher: .None }),
+        }
+    }
+    let inning: i64 = ls.current_inning ?? 1
+    let state: str = ls.inning_state.clone() ?? ls.inning_half.clone() ?? "Top"
+    let prefix: str = if state == "Middle" { "Mid" } else if state == "End" { "End" } else if state == "Bottom" { "Bot" } else { "Top" }
+    let (first, second, third, batter): (bool, bool, bool, Option<str>) = match ls.offense {
+        .Some(o) => (o.first is .Some(_), o.second is .Some(_), o.third is .Some(_), full_name(o.batter.clone())),
+        .None => (false, false, false, .None),
+    }
+    let pitcher: Option<str> = match ls.defense { .Some(d) => full_name(d.pitcher.clone()), .None => .None }
+    sl.model.Situation {
+        segment_label: "$prefix ${ordinal(inning)}",
+        detail: std.json.encode(SituationDetail {
+            outs: ls.outs ?? 0,
+            balls: ls.balls ?? 0,
+            strikes: ls.strikes ?? 0,
+            on_first: first,
+            on_second: second,
+            on_third: third,
+            batter,
+            pitcher,
+        }),
+    }
+}
+
+priv fn line_runs(ls: Option<MlbLinescore>, side: sl.model.Side) -> Option<i64> {
+    let .Some(l) = ls else { return .None }
+    let .Some(t) = l.teams else { return .None }
+    let s: Option<MlbLineTotals> = if side is .Away { t.away.clone() } else { t.home.clone() }
+    match s { .Some(x) => x.runs, .None => .None }
+}
+
+priv fn game_milestones(
+    feed: MlbFeed,
+    status: sl.model.GameStatus,
+    plays: Vec<sl.model.SourceItem>,
+    away: sl.model.SourceTeam,
+    home: sl.model.SourceTeam,
+) -> Vec<sl.model.SourceItem> {
+    let out: Vec<sl.model.SourceItem> = []
+    let all_plays: Vec<MlbPlay> = feed.live_data.plays.all_plays
+    let last_score: sl.model.Score = if plays.len() > 0 { play_score(plays[plays.len() - 1]) } else { sl.model.Score.zero() }
+    let stamp: Option<str> = match feed.meta_data { .Some(m) => feed_timestamp(m.time_stamp.clone()), .None => .None }
+
+    if status is .Postponed {
+        out.push(sl.sources.postponed_milestone(away, home, stamp ?? feed.game_data.datetime.date_time.clone(), last_score))
+        return out
+    }
+
+    let first_pitch_at: Option<str> = .None
+    for pa in all_plays {
+        for e in pa.play_events {
+            if e.is_pitch ?? false {
+                first_pitch_at = .Some(e.start_time.clone() ?? "")
+                break
+            }
+        }
+        if first_pitch_at is .Some(_) { break }
+    }
+    if first_pitch_at is .Some(at) {
+        out.push(sl.sources.start_milestone(away, home, START_SEQUENCE, at, "Top 1st", "First pitch", false))
+    }
+
+    // A half-inning has ended once a later half begins or it records 3 outs.
+    // The final half of a finished Game is covered by the Final Milestone.
+    let keys: Vec<str> = []
+    let lasts: Map<str, u64> = Map.new()
+    for i in 0..all_plays.len() {
+        let pa = all_plays[i]
+        let k: str = "${about_inning(pa)}:${about_half(pa) ?? "top"}"
+        if !lasts.contains(k) { keys.push(k.clone()) }
+        lasts.insert(k, i)
+    }
+    for n in 0..keys.len() {
+        let k: str = keys[n].clone()
+        let last = all_plays[lasts.get(k) ?? 0]
+        let (complete, end_time): (bool, Option<str>) = match last.about {
+            .Some(a) => (a.is_complete ?? false, a.end_time.clone()),
+            .None => (false, .None),
+        }
+        if !complete { continue }
+        let is_last_half: bool = n == keys.len() - 1
+        if is_last_half && status is .Final { continue }
+        let outs: i64 = match last.count { .Some(c) => c.outs, .None => 0 }
+        if is_last_half && outs < 3 { continue }
+        let s: sl.model.Score = match last.result {
+            .Some(r) => sl.model.Score { away: r.away_score ?? 0, home: r.home_score ?? 0 },
+            .None => sl.model.Score.zero(),
+        }
+        let colon: u64 = k.find(":") catch { NotFound => 0 }
+        let inning: i64 = std.num.parse_i64(k[0..colon]) ?? 0
+        let half: str = k[colon + 1..].clone()
+        let label: str = half_label(.Some(half), inning)
+        out.push(.Milestone {
+            milestone: .SegmentEnd,
+            key: "end:$k",
+            sequence: last.at_bat_index * PA_SLOT + SEGMENT_END_OFFSET,
+            occurred_at: end_time ?? last.play_end_time.clone() ?? "",
+            time_estimated: .None,
+            segment_label: label.clone(),
+            score: s,
+            description: "End of $label: ${sl.sources.score_line(away, home, s)}",
+        })
+    }
+
+    if status is .Delayed {
+        out.push(.Milestone {
+            milestone: .Delay,
+            key: "delay:${all_plays.len()}",
+            sequence: all_plays.len().to_i64() * PA_SLOT,
+            occurred_at: stamp ?? "",
+            time_estimated: .None,
+            segment_label: if plays.len() > 0 { segment_of(plays[plays.len() - 1]) } else { "" },
+            score: last_score,
+            description: "${feed.game_data.status.detailed_state.clone() ?? "Delayed"}: ${sl.sources.score_line(away, home, last_score)}",
+        })
+    }
+
+    if status is .Final {
+        let final_score = sl.model.Score {
+            away: line_runs(feed.live_data.linescore.clone(), .Away) ?? last_score.away,
+            home: line_runs(feed.live_data.linescore.clone(), .Home) ?? last_score.home,
+        }
+        let innings: i64 = match feed.live_data.linescore { .Some(l) => l.current_inning ?? 9, .None => 9 }
+        let at: str = if plays.len() > 0 { plays[plays.len() - 1].occurred_at() } else { feed.game_data.datetime.date_time.clone() }
+        out.push(sl.sources.final_milestone(away, home, if innings > 9 { "Final/$innings" } else { "Final" }, at, final_score, false))
+    }
+    out
+}
+
+pub fn parse_feed(feed: MlbFeed) -> sl.model.GameSnapshot {
+    let status = map_status(feed.game_data.status)
+    let away = team(feed.game_data.teams.away)
+    let home = team(feed.game_data.teams.home)
+    let by_id: Map<i64, str> = Map.new()
+    for p in feed.game_data.players.values_view() {
+        if p.full_name is .Some(n) && n != "" { by_id.insert(p.id, n.clone()) }
+    }
+    let names = Names { by_id }
+
+    let plays: Vec<sl.model.SourceItem> = []
+    // Runners on base before each plate appearance: whoever the previous one
+    // in the same half-inning left on (a new half starts empty).
+    let bases: Bases = empty_bases()
+    let half: str = ""
+    for pa in feed.live_data.plays.all_plays {
+        let this_half: str = match pa.about {
+            .Some(a) => "${std.text.show(a.inning)}:${std.text.show(a.half_inning)}",
+            .None => "-",
+        }
+        if this_half != half {
+            bases = empty_bases()
+            half = this_half
+        }
+        plays.append_move(action_plays(pa, names))
+        let complete: bool = match pa.about { .Some(a) => a.is_complete ?? false, .None => false }
+        if complete {
+            let after = bases_after(pa, names)
+            plays.push(plate_appearance(pa, names, bases.clone(), after.clone()))
+            bases = after
+        }
+    }
+
+    // A stable sort by sequence.
+    let order: Vec<(i64, u64)> = []
+    for i in 0..plays.len() { order.push((plays[i].sequence(), i)) }
+    order.sort()
+    let slots: Vec<Option<sl.model.SourceItem>> = []
+    for p in move plays { slots.push(.Some(p)) }
+    let sorted: Vec<sl.model.SourceItem> = []
+    // A Play scores when it changes the score: robust to runs that cross the
+    // plate on a wild pitch mid-PA, which the PA's own flags misattribute.
+    let previous: sl.model.Score = sl.model.Score.zero()
+    for (_, i) in order {
+        let .Some(p) = slots[i].take() else { continue }
+        let s = play_score(p)
+        let scored: bool = s.away > previous.away || s.home > previous.home
+        previous = s
+        sorted.push(if scored { p.with_significance(.Scoring) } else { p })
+    }
+
+    let milestones = game_milestones(feed, status, sorted, away, home)
+    let linescore: Option<MlbLinescore> = feed.live_data.linescore.clone()
+    let score = sl.model.Score {
+        away: line_runs(linescore.clone(), .Away) ?? previous.away,
+        home: line_runs(linescore.clone(), .Home) ?? previous.home,
+    }
+    let inning_state: str = match linescore { .Some(l) => l.inning_state.clone() ?? "", .None => "" }
+    let box_score = box_of(feed, away, home)
+    let items: Vec<sl.model.SourceItem> = []
+    items.append_move(move sorted)
+    items.append_move(move milestones)
+
+    sl.model.GameSnapshot {
+        league: .Mlb,
+        source_game_id: "${feed.game_pk}",
+        status,
+        starts_at: feed.game_data.datetime.date_time.clone(),
+        sports_day: feed.game_data.datetime.official_date.clone(),
+        away,
+        home,
+        score,
+        situation: if status is .Live | .Delayed { .Some(situation(feed)) } else { .None },
+        items,
+        box_score,
+        poll_hint_seconds: match feed.meta_data { .Some(m) => m.wait, .None => .None },
+        // Between half-innings ("Middle", "End") the teams change sides.
+        pause: if status is .Live && (inning_state == "Middle" || inning_state == "End") { .Some(.Short) } else { .None },
+        fallback: .None,
+        box_partial: .None,
+    }
+}
+
+pub fn parse_schedule(schedule: MlbSchedule) -> Vec<sl.model.ScheduledGame> {
+    let out: Vec<sl.model.ScheduledGame> = []
+    for d in schedule.dates {
+        for g in d.games {
+            out.push(sl.model.ScheduledGame {
+                league: .Mlb,
+                source_game_id: "${g.game_pk}",
+                status: map_status(g.status),
+                starts_at: g.game_date.clone(),
+                sports_day: g.official_date.clone(),
+                away: team(g.teams.away.team),
+                home: team(g.teams.home.team),
+                score: sl.model.Score { away: g.teams.away.score ?? 0, home: g.teams.home.score ?? 0 },
+                overtime: .None,
+            })
+        }
+    }
+    out
+}
+
+/// MLB's headshot for a player: the square "silo" bust, with MLB's generic
+/// silhouette as a fallback.
+priv fn mlb_headshot(id: i64) -> str {
+    "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/$id/headshot/silo/current"
+}
+
+pub fn parse_roster(teams: MlbTeams, people: MlbPeople) -> sl.model.SourceRoster {
+    let ts: Vec<sl.model.SourceTeam> = []
+    for t in teams.teams { if t.active != .Some(false) { ts.push(team(t)) } }
+    let ps: Vec<sl.model.SourcePlayer> = []
+    for p in people.people {
+        if p.active == .Some(false) { continue }
+        ps.push(sl.model.SourcePlayer {
+            source_id: "${p.id}",
+            name: p.full_name.clone(),
+            team_source_id: match p.current_team { .Some(t) => .Some("${t.id}"), .None => .None },
+            position: match p.primary_position { .Some(a) => a.abbreviation.clone(), .None => .None },
+            headshot_url: .Some(sl.model.Nullable { value: .Some(mlb_headshot(p.id)) }),
+        })
+    }
+    sl.model.SourceRoster { teams: ts, players: ps }
+}
+
+priv fn box_player(t: MlbBoxTeam, id: i64) -> Option<MlbBoxPlayer> {
+    t.players.lookup("ID$id")
+}
+
+priv fn person_ref(p: MlbPerson) -> sl.model.SourceRef {
+    sl.model.SourceRef { source_id: "${p.id}", name: p.full_name.clone() ?? "#${p.id}" }
+}
+
+/// JavaScript's `Number(s)` for a batting order ("100", "201"); NaN as `None`.
+priv fn order_number(s: str) -> Option<i64> {
+    let t = s.trim()
+    if t == "" { return .Some(0) }
+    .Some(std.num.parse_i64(t) catch { _ => return .None })
+}
+
+priv fn box_of(feed: MlbFeed, away: sl.model.SourceTeam, home: sl.model.SourceTeam) -> Option<sl.model.SourceBox> {
+    let ls: Option<MlbLinescore> = feed.live_data.linescore.clone()
+    let teams: Option<MlbBoxTeams> = match feed.live_data.boxscore { .Some(b) => b.teams.clone(), .None => .None }
+    let innings: Vec<MlbInning> = match ls { .Some(l) => l.innings.clone() ?? [], .None => [] }
+    if innings.len() == 0 && teams is .None { return .None }
+
+    let tables: Vec<sl.model.BoxTable> = []
+    for side in [sl.model.Side.Away, sl.model.Side.Home] {
+        let bt: Option<MlbBoxTeam> = match teams {
+            .Some(ts) => if side is .Away { ts.away.clone() } else { ts.home.clone() },
+            .None => .None,
+        }
+        let .Some(t) = bt else { continue }
+        let abbr: str = if side is .Away { away.abbreviation.clone() } else { home.abbreviation.clone() }
+
+        let batters: Vec<(i64, u64, MlbBoxPlayer)> = []
+        for id in t.batters {
+            let .Some(p) = box_player(t, id) else { continue }
+            let order: str = p.batting_order.clone() ?? ""
+            if order == "" { continue }
+            // NaN sorts as-is in V8's comparator; MLB's orders are always numeric.
+            batters.push((order_number(order) ?? 0, batters.len(), p))
+        }
+        batters.sort_by_key { b => (b.0, b.1) }
+        let rows: Vec<sl.model.BoxRow> = []
+        for (order, _, p) in batters {
+            let b: Option<MlbBatting> = match p.stats { .Some(s) => s.batting.clone(), .None => .None }
+            let cells: Vec<sl.model.Cell> = match b {
+                .Some(x) => [
+                    sl.model.Cell.int(x.at_bats ?? 0), sl.model.Cell.int(x.runs ?? 0), sl.model.Cell.int(x.hits ?? 0),
+                    sl.model.Cell.int(x.rbi ?? 0), sl.model.Cell.int(x.base_on_balls ?? 0), sl.model.Cell.int(x.strike_outs ?? 0),
+                ],
+                .None => [sl.model.Cell.int(0), sl.model.Cell.int(0), sl.model.Cell.int(0), sl.model.Cell.int(0), sl.model.Cell.int(0), sl.model.Cell.int(0)],
+            }
+            rows.push(sl.model.BoxRow {
+                player: person_ref(p.person),
+                note: match p.position { .Some(a) => a.abbreviation.clone(), .None => .None },
+                sub: order % 100 != 0,
+                values: cells,
+            })
+        }
+        tables.push(sl.model.BoxTable { side, title: "$abbr Batting", columns: ["AB", "R", "H", "RBI", "BB", "K"], rows })
+
+        let prow: Vec<sl.model.BoxRow> = []
+        for id in t.pitchers {
+            let .Some(p) = box_player(t, id) else { continue }
+            let s: Option<MlbPitching> = match p.stats { .Some(x) => x.pitching.clone(), .None => .None }
+            let cells: Vec<sl.model.Cell> = match s {
+                .Some(x) => [
+                    sl.model.Cell.text(x.innings_pitched.clone() ?? "0.0"), sl.model.Cell.int(x.hits ?? 0), sl.model.Cell.int(x.runs ?? 0),
+                    sl.model.Cell.int(x.earned_runs ?? 0), sl.model.Cell.int(x.base_on_balls ?? 0), sl.model.Cell.int(x.strike_outs ?? 0),
+                    sl.model.Cell.int(x.number_of_pitches ?? 0),
+                ],
+                .None => [
+                    sl.model.Cell.text("0.0"), sl.model.Cell.int(0), sl.model.Cell.int(0), sl.model.Cell.int(0),
+                    sl.model.Cell.int(0), sl.model.Cell.int(0), sl.model.Cell.int(0),
+                ],
+            }
+            prow.push(sl.model.BoxRow { player: person_ref(p.person), note: .None, sub: prow.len() > 0, values: cells })
+        }
+        tables.push(sl.model.BoxTable { side, title: "$abbr Pitching", columns: ["IP", "H", "R", "ER", "BB", "K", "NP"], rows: prow })
+    }
+
+    let side_totals: Vec<Vec<i64>> = []
+    for side in [sl.model.Side.Away, sl.model.Side.Home] {
+        let t: Option<MlbLineTotals> = match ls {
+            .Some(l) => match l.teams {
+                .Some(ts) => if side is .Away { ts.away.clone() } else { ts.home.clone() },
+                .None => .None,
+            },
+            .None => .None,
+        }
+        side_totals.push(match t {
+            .Some(x) => [x.runs ?? 0, x.hits ?? 0, x.errors ?? 0],
+            .None => [0, 0, 0],
+        })
+    }
+    let segments: Vec<str> = []
+    let away_runs: Vec<Option<i64>> = []
+    let home_runs: Vec<Option<i64>> = []
+    for i in innings {
+        segments.push("${i.num}")
+        away_runs.push(match i.away { .Some(x) => x.runs, .None => .None })
+        home_runs.push(match i.home { .Some(x) => x.runs, .None => .None })
+    }
+    let (ta, th): (Option<MlbBoxTeam>, Option<MlbBoxTeam>) = match teams {
+        .Some(ts) => (ts.away.clone(), ts.home.clone()),
+        .None => (.None, .None),
+    }
+    .Some(sl.model.SourceBox {
+        linescore: sl.model.Linescore {
+            segments,
+            away: away_runs,
+            home: home_runs,
+            total_columns: ["R", "H", "E"],
+            away_totals: side_totals[0].clone(),
+            home_totals: side_totals[1].clone(),
+        },
+        tables,
+        team_stats: mlb_team_stats(ta, th),
+    })
+}
+
+/// One of MLB's team totals: (label, which, lower is better).
+priv fn team_stat(t: MlbTeamTotals, which: u64) -> Option<i64> {
+    let b: Option<MlbBatting> = t.batting.clone()
+    let p: Option<MlbPitching> = t.pitching.clone()
+    let f: Option<MlbFielding> = t.fielding.clone()
+    match which {
+        0 => match b { .Some(x) => x.hits, .None => .None },
+        1 => match b { .Some(x) => x.doubles, .None => .None },
+        2 => match b { .Some(x) => x.home_runs, .None => .None },
+        3 => match b { .Some(x) => x.base_on_balls, .None => .None },
+        4 => match b { .Some(x) => x.strike_outs, .None => .None },
+        5 => match b { .Some(x) => x.left_on_base, .None => .None },
+        6 => match b { .Some(x) => x.stolen_bases, .None => .None },
+        7 => match p { .Some(x) => x.strike_outs, .None => .None },
+        8 => match p { .Some(x) => x.number_of_pitches, .None => .None },
+        _ => match f { .Some(x) => x.errors, .None => .None },
+    }
+}
+
+const TEAM_STAT_LABELS: [str; 10] = [
+    "Hits", "Doubles", "Home runs", "Walks", "Struck out", "Left on base", "Stolen bases",
+    "Strikeouts pitched", "Pitches", "Errors",
+]
+const TEAM_STAT_LOWER: [bool; 10] = [false, false, false, false, true, true, false, false, true, true]
+
+priv fn mlb_team_stats(away: Option<MlbBoxTeam>, home: Option<MlbBoxTeam>) -> Option<Vec<sl.model.TeamStat>> {
+    let .Some(at) = away else { return .None }
+    let .Some(ht) = home else { return .None }
+    let .Some(a) = at.team_stats.clone() else { return .None }
+    let .Some(h) = ht.team_stats.clone() else { return .None }
+    let out: Vec<sl.model.TeamStat> = []
+    for i in 0..10u64 {
+        let .Some(av) = team_stat(a, i) else { continue }
+        let .Some(hv) = team_stat(h, i) else { continue }
+        out.push(sl.model.TeamStat {
+            label: TEAM_STAT_LABELS[i].clone(),
+            away: "$av",
+            home: "$hv",
+            compare: .None,
+            lower: if TEAM_STAT_LOWER[i] { .Some(true) } else { .None },
+        })
+    }
+    if out.len() > 0 { .Some(out) } else { .None }
+}
+
+// ---- Player overview ----
+
+const HITTING_KEYS: [str; 8] = ["avg", "homeRuns", "rbi", "runs", "hits", "stolenBases", "obp", "ops"]
+const HITTING_LABELS: [str; 8] = ["AVG", "HR", "RBI", "R", "H", "SB", "OBP", "OPS"]
+const PITCHING_KEYS: [str; 7] = ["wins", "losses", "era", "inningsPitched", "strikeOuts", "whip", "saves"]
+const PITCHING_LABELS: [str; 7] = ["W", "L", "ERA", "IP", "K", "WHIP", "SV"]
+
+/// JavaScript's `String(v)` of a `string | number` JSON value; `None` for
+/// `undefined` or `null` (which `??` replaces).
+priv fn js_string(v: Option<sl.model.RawJson>) -> Option<str> {
+    let .Some(r) = v else { return .None }
+    let t: str = r.json.trim().clone()
+    if t == "null" { return .None }
+    if t.starts_with("\"") { return .Some(std.json.decode<str>(t) ?? "") }
+    if t == "true" || t == "false" { return .Some(t) }
+    .Some(sl.model.js_number(std.num.parse_f64(t) ?? 0.0))
+}
+
+/// JavaScript's `Number(s)` of a string: blank is 0, junk is NaN (`None`).
+priv fn js_number_of_str(s: str) -> Option<f64> {
+    let t = s.trim()
+    if t == "" { return .Some(0.0) }
+    let x: f64 = std.num.parse_f64(t) catch { _ => return .None }
+    .Some(x)
+}
+
+/// The TypeScript `num`: `undefined` and non-finite numbers are `null`.
+priv fn num_of(v: Option<sl.model.RawJson>) -> Option<f64> {
+    let .Some(r) = v else { return .None }
+    let t: str = r.json.trim().clone()
+    let x: Option<f64> = if t == "null" || t == "false" {
+        .Some(0.0)
+    } else if t == "true" {
+        .Some(1.0)
+    } else if t.starts_with("\"") {
+        js_number_of_str(std.json.decode<str>(t) ?? "x")
+    } else {
+        js_number_of_str(t)
+    }
+    match x {
+        .Some(f) if f.is_finite() => .Some(f),
+        _ => .None,
+    }
+}
+
+priv fn stat_of(stat: Option<Map<str, sl.model.RawJson>>, key: str) -> Option<sl.model.RawJson> {
+    let .Some(m) = stat else { return .None }
+    m.lookup(key)
+}
+
+priv fn display(d: Option<MlbDisplayName>) -> Option<str> {
+    match d { .Some(x) => x.display_name.clone(), .None => .None }
+}
+
+/// A player's season and recent games: hitting, or pitching for a pitcher.
+/// `year` is the TypeScript's `new Date().getUTCFullYear()`, passed in to keep
+/// the parser free of the clock.
+pub fn parse_player_overview(r: MlbPlayerStats, year: i64) -> Option<sl.model.PlayerOverview> {
+    if r.people.len() == 0 { return .None }
+    let person = r.people[0]
+    let pitcher: bool = match person.primary_position {
+        .Some(a) => (a.abbreviation.clone() ?? "") == "P",
+        .None => false,
+    }
+    let group: str = if pitcher { "pitching" } else { "hitting" }
+    let season_group: Option<MlbStatGroup> = .None
+    let log_group: Option<MlbStatGroup> = .None
+    for s in person.stats {
+        let g: bool = display(s.group.clone()) == .Some(group.clone())
+        if !g { continue }
+        let t: Option<str> = display(s.stat_type.clone())
+        if season_group is .None && t == .Some("season") { season_group = .Some(s.clone()) }
+        if log_group is .None && t == .Some("gameLog") { log_group = .Some(s.clone()) }
+    }
+    let season: Option<Map<str, sl.model.RawJson>> = match season_group {
+        .Some(g) => if g.splits.len() > 0 { g.splits[0].stat.clone() } else { .None },
+        .None => .None,
+    }
+    let log: Vec<MlbStatSplit> = match log_group { .Some(g) => g.splits.clone(), .None => [] }
+    // The form chart's stat: a hitter's total bases, a pitcher's strikeouts.
+    let form_key: str = if pitcher { "strikeOuts" } else { "totalBases" }
+    let season_total: Option<f64> = num_of(stat_of(season.clone(), form_key))
+    let games: Option<f64> = num_of(stat_of(season.clone(), "gamesPlayed"))
+
+    let season_out: Option<sl.model.OverviewSeason> = match season {
+        .Some(_) => {
+            let stats: Vec<sl.model.OverviewStat> = []
+            if pitcher {
+                for i in 0..7u64 {
+                    stats.push(sl.model.OverviewStat { label: PITCHING_LABELS[i].clone(), value: js_string(stat_of(season.clone(), PITCHING_KEYS[i])) ?? "—", group: .None })
+                }
+            } else {
+                for i in 0..8u64 {
+                    stats.push(sl.model.OverviewStat { label: HITTING_LABELS[i].clone(), value: js_string(stat_of(season.clone(), HITTING_KEYS[i])) ?? "—", group: .None })
+                }
+            }
+            .Some(sl.model.OverviewSeason { title: "$year ${if pitcher { "Pitching" } else { "Batting" }}", stats })
+        },
+        .None => .None,
+    }
+
+    let recent: Vec<sl.model.OverviewGame> = []
+    let n: u64 = log.len()
+    for k in 0..std.num.min(5u64, n) {
+        let g = log[n - 1 - k]
+        let st = g.stat.clone()
+        let line: str = if pitcher {
+            "${js_string(stat_of(st.clone(), "inningsPitched")) ?? "0"} IP · ${js_string(stat_of(st.clone(), "strikeOuts")) ?? "0"} K · ${js_string(stat_of(st.clone(), "earnedRuns")) ?? "0"} ER"
+        } else {
+            "${js_string(stat_of(st.clone(), "hits")) ?? "0"}-${js_string(stat_of(st.clone(), "atBats")) ?? "0"} · ${js_string(stat_of(st.clone(), "homeRuns")) ?? "0"} HR · ${js_string(stat_of(st.clone(), "rbi")) ?? "0"} RBI"
+        }
+        recent.push(sl.model.OverviewGame {
+            date: g.date.clone() ?? "",
+            opponent: match g.opponent {
+                .Some(o) => o.abbreviation.clone() ?? o.name.clone() ?? "",
+                .None => "",
+            },
+            home: g.is_home ?? false,
+            result: match g.is_win {
+                .Some(w) => .Some(if w { "W" } else { "L" }),
+                .None => .None,
+            },
+            score: .None,
+            line,
+            value: sl.model.num_or_null(num_of(stat_of(st, form_key))),
+        })
+    }
+    let form: Option<sl.model.OverviewForm> = if n > 0 {
+        let avg: Option<f64> = match (season_total, games) {
+            (.Some(t), .Some(gp)) if gp != 0.0 => .Some(t / gp),
+            _ => .None,
+        }
+        .Some(sl.model.OverviewForm {
+            label: if pitcher { "K" } else { "TB" },
+            average: sl.model.num_or_null(avg),
+            average_label: "Season avg",
+        })
+    } else { .None }
+
+    .Some(sl.model.PlayerOverview {
+        season: season_out,
+        recent,
+        form,
+        next: .None,
+        news: [],
+        note: .None,
+        fantasy: .None,
+    })
+}

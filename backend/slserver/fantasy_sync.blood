@@ -1,0 +1,582 @@
+/// Keeping Viewers' Fantasy leagues current: a port of `fantasy/sync.ts`'s
+/// shared parts (attachOurs, storeMatchup, recordRacePoint, projectLive,
+/// keepLeague) and `fantasy/sleeper/sync.ts` (discover, the week's reads,
+/// syncLeague, syncAccount). Time is passed in; Sleeper is read through
+/// `slsources.Feed`.
+namespace slserver
+
+// ---- Our Players and Teams for a lineup (`attachOurs`) ----
+
+/// What `attachOurs` reads of a player.
+@derive(Eq, Show)
+pub struct Attachable {
+    pub espn_id: i64,
+    pub source_player_id: Option<str>,
+    pub name: str,
+    pub pro_team_id: Option<i64>,
+}
+
+@derive(Eq, Show, sql.Row)
+priv struct OurPlayer { id: str, headshot_url: Option<str> }
+
+@derive(Eq, Show, sql.Row)
+priv struct OurTeam { id: str, logo_url: Option<str>, abbreviation: str }
+
+@derive(sql.Row)
+priv struct SourcePlayerRow { source_id: str, id: str, headshot_url: Option<str> }
+
+@derive(sql.Row)
+priv struct KnownFantasyRow { espn_id: i64, id: Option<str>, headshot_url: Option<str> }
+
+@derive(sql.Row)
+priv struct NamedPlayerRow { id: str, name: str, team_id: Option<str>, headshot_url: Option<str> }
+
+@derive(sql.Row)
+priv struct SourceTeamRow { source_id: str, id: str, logo_url: Option<str>, abbreviation: str }
+
+/// What a player gets: our Player (with headshot) and Team.
+@derive(Eq, Show)
+pub struct Attached {
+    pub players: Map<i64, OurPlayer>,
+    pub teams: Map<i64, OurTeam>,
+}
+
+priv fn chunks80(xs: Vec<str>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let i: u64 = 0
+    while i < xs.len() { out.push(xs.slice(i, std.num.min(i + 80, xs.len()))); i += 80 }
+    out
+}
+
+/// Our Teams for pro team ids: football and basketball by ESPN's ids (an
+/// NFL id not mapped yet by its abbreviation); baseball by abbreviation.
+priv fn our_teams(sport: sl.fantasy.FantasySport, everyone: Vec<Attachable>) -> Map<i64, OurTeam> needs { sql.Db } fails { sql.Error } {
+    let out: Map<i64, OurTeam> = Map.new()
+    let ids: Vec<str> = []
+    for p in everyone { if p.pro_team_id is .Some(t) && t != 0 && !ids.contains("$t") { ids.push("$t") } }
+    if ids.len() == 0 { return out }
+    if sport is .Baseball {
+        let abbrevs: Vec<str> = []
+        for id in ids { if sl.fantasy.mlb_pro_team(sl.model.js_to_number(id).to_i64()) is .Some(a) { abbrevs.push(a) } }
+        let rows = sql"SELECT id, logo_url, abbreviation FROM teams WHERE league = 'mlb' AND abbreviation IN ${sql.list(abbrevs)} ORDER BY rowid".query_as<OurTeam>()?
+        for id in ids {
+            let n: i64 = sl.model.js_to_number(id).to_i64()
+            let want: Option<str> = sl.fantasy.mlb_pro_team(n)
+            if (rows.find_index { r => Option.Some(r.abbreviation.clone()) == want }) is .Some(i) { out.insert(n, rows[i].clone()) }
+        }
+        return out
+    }
+    let .Some(source) = sport.player_source() else { return out }
+    let league: str = sport.league().code()
+    for r in sql"SELECT s.source_id AS source_id, t.id AS id, t.logo_url AS logo_url, t.abbreviation AS abbreviation FROM source_ids s INNER JOIN teams t ON t.id = s.internal_id WHERE s.entity = 'team' AND s.source = $source AND s.source_id IN ${sql.list(ids)} AND t.league = $league".query_as<SourceTeamRow>()? {
+        out.insert(sl.model.js_to_number(r.source_id).to_i64(), OurTeam { id: r.id.clone(), logo_url: r.logo_url.clone(), abbreviation: r.abbreviation.clone() })
+    }
+    if !(sport is .Football) { return out }
+    let missing: Vec<i64> = []
+    for id in ids { let n: i64 = sl.model.js_to_number(id).to_i64(); if !out.contains(n) { missing.push(n) } }
+    let names: Vec<str> = []
+    for n in missing { if sl.fantasy.nfl_pro_team(n) is .Some(a) { names.push(a) } }
+    if names.len() == 0 { return out }
+    let by_abbrev = sql"SELECT id, logo_url, abbreviation FROM teams WHERE league = 'nfl' AND abbreviation IN ${sql.list(names)} ORDER BY rowid".query_as<OurTeam>()?
+    for n in missing {
+        let abbr: Option<str> = sl.fantasy.nfl_pro_team(n)
+        if (by_abbrev.find_index { r => Option.Some(r.abbreviation.clone()) == abbr }) is .Some(i) { out.insert(n, by_abbrev[i].clone()) }
+    }
+    out
+}
+
+/// Our Players for a lineup: ESPN's by their Source id, Sleeper's (and the
+/// rest) by name, a shared name told apart by Team, else no match.
+priv fn our_players(sport: sl.fantasy.FantasySport, lineup: Vec<Attachable>, row_id: str, teams: Map<i64, OurTeam>) -> Map<i64, OurPlayer> needs { sql.Db } fails { sql.Error } {
+    let out: Map<i64, OurPlayer> = Map.new()
+    let source: Option<str> = sport.player_source()
+    let by_id: Vec<u64> = []
+    let ids: Vec<str> = []
+    for i in 0..lineup.len() {
+        let p = lineup[i]
+        if source is .Some(_) && p.espn_id > 0 && p.source_player_id is .None { by_id.push(i); ids.push("${p.espn_id}") }
+    }
+    if source is .Some(src) {
+        for part in chunks80(ids) {
+            for r in sql"SELECT s.source_id AS source_id, s.internal_id AS id, p.headshot_url AS headshot_url FROM source_ids s INNER JOIN players p ON p.id = s.internal_id WHERE s.entity = 'player' AND s.source = $src AND s.source_id IN ${sql.list(part)}".query_as<SourcePlayerRow>()? {
+                out.insert(sl.model.js_to_number(r.source_id).to_i64(), OurPlayer { id: r.id.clone(), headshot_url: r.headshot_url.clone() })
+            }
+        }
+    }
+    let by_name: Vec<Attachable> = []
+    for i in 0..lineup.len() {
+        let p = lineup[i]
+        if by_id.contains(i) || p.espn_id <= 0 || p.name == "" || p.name.starts_with("#") { continue }
+        by_name.push(p.clone())
+    }
+    if by_name.len() == 0 { return out }
+    // Matches this league already has (by the primary key: espn id, side).
+    for k in sql"SELECT f.espn_id AS espn_id, f.player_id AS id, p.headshot_url AS headshot_url FROM fantasy_players f INNER JOIN players p ON p.id = f.player_id WHERE f.league_row_id = $row_id ORDER BY f.espn_id, f.side".query_as<KnownFantasyRow>()? {
+        if k.id is .Some(id) { out.insert(k.espn_id, OurPlayer { id: id.clone(), headshot_url: k.headshot_url.clone() }) }
+    }
+    let rest: Vec<Attachable> = []
+    for p in by_name { if !out.contains(p.espn_id) { rest.push(p.clone()) } }
+    let league: str = sport.league().code()
+    let names: Vec<str> = []
+    for p in rest { if !names.contains(p.name) { names.push(p.name.clone()) } }
+    let exact: Map<str, Vec<NamedPlayerRow>> = Map.new()
+    for part in chunks80(names) {
+        for r in sql"SELECT id, name, team_id, headshot_url FROM players WHERE league = $league AND name IN ${sql.list(part)} ORDER BY name, rowid".query_as<NamedPlayerRow>()? {
+            let list: Vec<NamedPlayerRow> = exact.lookup(r.name) ?? []
+            list.push(r.clone())
+            exact.insert(r.name.clone(), list)
+        }
+    }
+    for p in rest {
+        let team: Option<str> = match p.pro_team_id { .Some(t) => match teams.lookup(t) { .Some(x) => .Some(x.id.clone()), .None => .None }, .None => .None }
+        let rows: Vec<NamedPlayerRow> = match exact.lookup(p.name) {
+            .Some(same) => same,
+            .None => {
+                // Suffixes and punctuation differ between providers.
+                let words: Vec<str> = sl.model.js_split_ws(sl.model.js_trim(p.name))
+                let last: str = if words.len() > 0 { words[words.len() - 1].clone() } else { "" }
+                let like: str = "%$last%"
+                sql"SELECT id, name, team_id, headshot_url FROM players WHERE league = $league AND name LIKE $like ORDER BY rowid".query_as<NamedPlayerRow>()?
+            },
+        }
+        let candidates: Vec<sl.kalshi.PlayerCandidate> = []
+        for r in rows { candidates.push(sl.kalshi.PlayerCandidate { id: r.id.clone(), name: r.name.clone(), team_id: r.team_id.clone() }) }
+        let picked: Option<str> = sl.kalshi.pick_player(candidates, p.name, sl.kalshi.LegTeams { team, game: [] })
+        if picked is .Some(id) {
+            if (rows.find_index { r => r.id == id }) is .Some(i) { out.insert(p.espn_id, OurPlayer { id: rows[i].id.clone(), headshot_url: rows[i].headshot_url.clone() }) }
+        }
+    }
+    out
+}
+
+/// Our Players and Teams for everyone in a league's reads.
+pub fn attach_ours(sport: sl.fantasy.FantasySport, row_id: str, everyone: Vec<Attachable>) -> Attached needs { sql.Db } fails { sql.Error } {
+    let teams = our_teams(sport, everyone)?
+    let players = our_players(sport, everyone, row_id, teams)?
+    Attached { players, teams }
+}
+
+priv fn raw_opt(x: Option<str>) -> str { std.json.encode(x) }
+
+/// An NFL team's logo by ESPN's fixed id (never another League's).
+priv fn nfl_logo(abbr: str) -> str { "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nfl/500-dark/${std.text.lower(abbr)}.png&w=80&h=80" }
+
+/// The fields `attachOurs` sets on a player, as their JSON: our Player, a
+/// headshot (Sleeper's players only), the Team's id, logo and abbreviation.
+pub fn attached_fields_of(sport: sl.fantasy.FantasySport, a: Attached, espn_id: i64, source_player_id: Option<str>, pro_team_id: Option<i64>) -> (str, Option<str>, str, str, str) {
+    let ours: Option<OurPlayer> = a.players.lookup(espn_id)
+    let player_id: str = raw_opt(match ours { .Some(o) => .Some(o.id.clone()), .None => .None })
+    let headshot: Option<str> = if source_player_id is .Some(_) { .Some(raw_opt(match ours { .Some(o) => o.headshot_url.clone(), .None => .None })) } else { .None }
+    let t: Option<OurTeam> = match pro_team_id { .Some(n) => a.teams.lookup(n), .None => .None }
+    let nfl: Option<str> = match pro_team_id { .Some(n) if sport is .Football => sl.fantasy.nfl_pro_team(n), _ => .None }
+    let team_id: str = raw_opt(match t { .Some(x) => .Some(x.id.clone()), .None => .None })
+    let logo: str = match nfl { .Some(abbr) => std.json.encode(nfl_logo(abbr)), .None => raw_opt(match t { .Some(x) => x.logo_url.clone(), .None => .None }) }
+    let abbrev: str = match nfl { .Some(abbr) => std.json.encode(abbr), .None => raw_opt(match t { .Some(x) => .Some(x.abbreviation.clone()), .None => .None }) }
+    (player_id, headshot, team_id, logo, abbrev)
+}
+
+pub fn attach_lineup_player(sport: sl.fantasy.FantasySport, a: Attached, mut p: sl.fantasy.LineupPlayer) {
+    let (player_id, headshot, team_id, logo, abbrev) = attached_fields_of(sport, a, p.espn_id, p.source_player_id.clone(), p.pro_team_id)
+    p.player_id = player_id
+    if headshot is .Some(h) { p.headshot = h }
+    p.team_id = team_id
+    p.team_logo = logo
+    p.team_abbrev = abbrev
+}
+
+pub fn attach_leader_player(sport: sl.fantasy.FantasySport, a: Attached, mut p: sl.fantasy.LeaderPlayer) {
+    let (player_id, headshot, team_id, logo, abbrev) = attached_fields_of(sport, a, p.espn_id, p.source_player_id.clone(), p.pro_team_id)
+    p.player_id = player_id
+    if headshot is .Some(h) { p.headshot = h }
+    p.team_id = team_id
+    p.team_logo = logo
+    p.team_abbrev = abbrev
+}
+
+pub fn attachable_of(p: sl.fantasy.LineupPlayer) -> Attachable { Attachable { espn_id: p.espn_id, source_player_id: p.source_player_id.clone(), name: p.name.clone(), pro_team_id: p.pro_team_id } }
+pub fn attachable_of_leader(p: sl.fantasy.LeaderPlayer) -> Attachable { Attachable { espn_id: p.espn_id, source_player_id: p.source_player_id.clone(), name: p.name.clone(), pro_team_id: p.pro_team_id } }
+
+// ---- A Matchup's Players and live projection (`attachMatchup`) ----
+
+@derive(sql.Row)
+priv struct WindowGame { away: str, home: str, status: str, situation: Option<str>, sports_day: str, starts_at: str }
+
+/// Each side's live projection from its Starters' NFL Games this week.
+priv fn project_live(mut view: sl.fantasy.MatchupView, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let team_ids: Vec<str> = []
+    let sides: Vec<sl.fantasy.MatchupSide> = [view.mine.clone()]
+    if view.opponent is .Some(o) { sides.push(o.clone()) }
+    for s in sides {
+        for p in s.lineup {
+            let t: Option<str> = sl.model.tri_get<str>(p.team_id)
+            if p.starter && t is .Some(id) && id != "" && !team_ids.contains(id) { team_ids.push(id.clone()) }
+        }
+    }
+    let w = sl.fantasy.matchup_window(.Nfl, sl.sportsday.sports_day_of(now_ms))
+    let until: str = sl.sportsday.shift(w.to, 1)
+    let rows: Vec<WindowGame> = if team_ids.len() == 0 { [] } else {
+        // As `games_sports_day_idx` walks them.
+        sql"SELECT away_team_id AS away, home_team_id AS home, status, situation, sports_day, starts_at FROM games WHERE league = 'nfl' AND sports_day >= ${w.from} AND sports_day <= $until AND (away_team_id IN ${sql.list(team_ids)} OR home_team_id IN ${sql.list(team_ids)}) ORDER BY sports_day, rowid".query_as<WindowGame>()?
+    }
+    let counted: Vec<WindowGame> = []
+    for r in rows { if sl.fantasy.counts_in_matchup_window(r.sports_day, r.starts_at, w) ?? false { counted.push(r.clone()) } }
+    view.mine.projected = side_projection(view.mine, counted)
+    if view.opponent is .Some(o) {
+        let x = o.clone()
+        x.projected = side_projection(o, counted)
+        view.opponent = .Some(x)
+    }
+}
+
+priv fn side_projection(s: sl.fantasy.MatchupSide, counted: Vec<WindowGame>) -> Option<sl.model.Num> {
+        let starters: Vec<sl.fantasy.ProjectedStarter> = []
+        for p in s.lineup {
+            if !p.starter { continue }
+            let t: Option<str> = sl.model.tri_get<str>(p.team_id)
+            let game: Option<sl.fantasy.StarterGame> = match t {
+                .Some(id) => match (counted.find_index { g => g.away == id || g.home == id }) {
+                    .Some(i) => .Some(sl.fantasy.StarterGame { status: counted[i].status.clone(), segment_label: segment_of(counted[i].situation) }),
+                    .None => .None,
+                },
+                .None => .None,
+            }
+            starters.push(sl.fantasy.ProjectedStarter { points: match p.points { .Some(n) => .Some(n.v), .None => .None }, projected: match p.projected { .Some(n) => .Some(n.v), .None => .None }, game })
+        }
+        match sl.fantasy.live_projected(starters) { .Some(v) => .Some(sl.model.Num { v }), .None => .None }
+}
+
+priv fn segment_of(situation: Option<str>) -> Option<str> {
+    let .Some(s) = situation else { return .None }
+    let doc = std.json.Doc.parse(s) catch { _ => return .None }
+    match doc.root().get("segmentLabel") { .Some(n) => n.as_str(), .None => .None }
+}
+
+/// A Matchup's Players matched to ours; Sleeper's sides get a live projection.
+pub fn attach_matchup(sport: sl.fantasy.FantasySport, provider: str, row_id: str, mut view: sl.fantasy.MatchupView, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let everyone: Vec<Attachable> = []
+    for p in view.mine.lineup { everyone.push(attachable_of(p)) }
+    if view.opponent is .Some(o) { for p in o.lineup { everyone.push(attachable_of(p)) } }
+    if view.mine.summary is .Some(s) { for p in s { everyone.push(attachable_of(p)) } }
+    if view.opponent is .Some(o) && o.summary is .Some(s) { for p in s { everyone.push(attachable_of(p)) } }
+    let a = attach_ours(sport, row_id, everyone)?
+    for i in 0..view.mine.lineup.len() { attach_lineup_player(sport, a, mut view.mine.lineup[i]) }
+    if view.mine.summary is .Some(s) {
+        let x = s.clone()
+        for i in 0..x.len() { attach_lineup_player(sport, a, mut x[i]) }
+        view.mine.summary = .Some(x)
+    }
+    if view.opponent is .Some(o) {
+        let x = o.clone()
+        for i in 0..x.lineup.len() { attach_lineup_player(sport, a, mut x.lineup[i]) }
+        if x.summary is .Some(s) {
+            let y = s.clone()
+            for i in 0..y.len() { attach_lineup_player(sport, a, mut y[i]) }
+            x.summary = .Some(y)
+        }
+        view.opponent = .Some(x)
+    }
+    if provider == "sleeper" { project_live(mut view, now_ms)? }
+}
+
+// ---- The race (`recordRacePoint`) ----
+
+priv const RACE_KEEP_MS: i64 = 864_000_000
+
+@derive(sql.Row)
+priv struct RaceRow { at: str, matchup_period: i64, mine: f64, opponent: f64 }
+
+priv fn record_race_point(row_id: str, view: sl.fantasy.MatchupView, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let .Some(opp) = view.opponent else { return }
+    if view.categories is .Some(_) { return }
+    let last = sql"SELECT at, matchup_period, mine, opponent FROM fantasy_score_points WHERE league_row_id = $row_id ORDER BY at DESC LIMIT 1".query_opt<RaceRow>()?
+    let turned: bool = match last { .Some(l) => l.matchup_period != view.matchup_period, .None => false }
+    let stale: bool = match last { .Some(l) => now_ms - (sl.time.parse_opt(l.at) ?? 0) > RACE_KEEP_MS, .None => false }
+    if turned || stale {
+        let cutoff: str = sl.time.iso_ms(now_ms - RACE_KEEP_MS)
+        sql"DELETE FROM fantasy_score_points WHERE league_row_id = $row_id AND (matchup_period != ${view.matchup_period} OR at < $cutoff)".exec()?
+    }
+    let prev: Option<sl.fantasy.RacePoint> = if turned { .None } else { match last { .Some(l) => .Some(sl.fantasy.RacePoint { at: l.at.clone(), mine: sl.model.Num { v: l.mine }, opponent: sl.model.Num { v: l.opponent } }), .None => .None } }
+    if !sl.fantasy.should_record(prev, view.mine.score.v, opp.score.v, now_ms.to_f64()) { return }
+    let at: str = sl.time.iso_ms(now_ms)
+    sql"INSERT INTO fantasy_score_points (league_row_id, at, matchup_period, mine, opponent) VALUES ($row_id, $at, ${view.matchup_period}, ${view.mine.score.v}, ${opp.score.v}) ON CONFLICT DO NOTHING".exec()?
+    ()
+}
+
+// ---- Storing a league's reads (`storeMatchup`, `keepLeague`) ----
+
+/// A `fantasy_leagues` row as the sync reads it.
+@derive(sql.Row)
+pub struct LeagueSyncRow {
+    pub id: str,
+    pub viewer_id: str,
+    pub sport: str,
+    pub provider: str,
+    pub league_id: str,
+    pub season: i64,
+    pub name: str,
+    pub team_name: Option<str>,
+    pub rosters: Option<str>,
+    pub team_id: Option<i64>,
+}
+
+pub const LEAGUE_SYNC_COLUMNS: str = "id, viewer_id, sport, provider, league_id, season, name, team_name, rosters, team_id"
+
+pub fn LeagueSyncRow.sport_of(r: LeagueSyncRow) -> sl.fantasy.FantasySport { sl.fantasy.FantasySport.parse(r.sport) ?? .Football }
+
+@derive(Eq, Show)
+pub struct Kept {
+    pub leaders: sl.fantasy.ScoringLeaders,
+    pub rosters: Option<sl.fantasy.LeagueRosters>,
+}
+
+/// The league-wide reads each sync keeps: Scoring leaders, and about hourly
+/// its rosters, Injury Events since the last ones becoming Who Has? encounters.
+pub fn keep_league(row: LeagueSyncRow, scoring_period: i64, sides: Vec<sl.fantasy.MatchupSide>, mine: Option<i64>, categories: Option<Vec<sl.fantasy.LeagueCategory>>, team_views: Option<Vec<sl.fantasy.MatchupView>>, now_ms: i64) -> Kept needs { sql.Db } fails { sql.Error } {
+    let sport = row.sport_of()
+    let leaders = sl.fantasy.scoring_leaders(sport, scoring_period, sides, mine, categories, team_views)
+    let kept: Option<sl.fantasy.LeagueRosters> = match row.rosters { .Some(t) => decode_opt<sl.fantasy.LeagueRosters>(t), .None => .None }
+    let due: bool = sl.fantasy.rosters_due(kept, now_ms.to_f64())
+    let events: Vec<sl.fantasy.InjuryEvent> = if due { sl.fantasy.injury_events(kept, sides, mine) } else { [] }
+    let everyone: Vec<Attachable> = []
+    for p in leaders.players { everyone.push(attachable_of_leader(p)) }
+    if leaders.positions is .Some(ps) { for x in ps { for p in x.players { everyone.push(attachable_of_leader(p)) } } }
+    for c in leaders.categories { for p in c.players ?? [] { everyone.push(attachable_of_leader(p)) } }
+    if leaders.matchup_categories is .Some(cs) { for c in cs { for p in c.players ?? [] { everyone.push(attachable_of_leader(p)) } } }
+    for e in events { everyone.push(attachable_of(e.player)) }
+    let a = attach_ours(sport, row.id, everyone)?
+    for i in 0..leaders.players.len() { attach_leader_player(sport, a, mut leaders.players[i]) }
+    if leaders.positions is .Some(ps) {
+        let x = ps.clone()
+        for j in 0..x.len() { for i in 0..x[j].players.len() { attach_leader_player(sport, a, mut x[j].players[i]) } }
+        leaders.positions = .Some(x)
+    }
+    leaders.categories = attach_categories(sport, a, leaders.categories)
+    if leaders.matchup_categories is .Some(cs) { leaders.matchup_categories = .Some(attach_categories(sport, a, cs)) }
+    let teams_in: Vec<sl.fantasy.WhoHasOption> = []
+    for s in sides { teams_in.push(sl.fantasy.WhoHasOption { team_id: s.team_id, name: s.name.clone() }) }
+    let now: str = sl.time.iso_ms(now_ms)
+    for e in events {
+        let p = e.player.clone()
+        attach_lineup_player(sport, a, mut p)
+        let source: str = match p.source_player_id { .Some(s) => ",\"sourcePlayerId\":${std.json.encode(s)}", .None => "" }
+        let headshot: str = if p.headshot == "" { "null" } else { p.headshot.clone() }
+        let player: str = "{\"espnId\":${p.espn_id}$source,\"headshot\":$headshot,\"playerId\":${p.player_id},\"name\":${std.json.encode(p.name)},\"positionId\":${std.json.encode(p.position_id)},\"proTeamId\":${std.json.encode(p.pro_team_id)},\"teamId\":${p.team_id},\"teamAbbrev\":${p.team_abbrev},\"teamLogo\":${p.team_logo}}"
+        let id: str = "${row.id}~${p.espn_id}~${e.status}"
+        let options: str = std.json.encode(sl.fantasy.who_has_options(p.espn_id, e.owner_team_id, teams_in))
+        sql"INSERT INTO who_has (id, viewer_id, league_row_id, player, status, owner_team_id, options, created_at) VALUES ($id, ${row.viewer_id}, ${row.id}, $player, ${e.status}, ${e.owner_team_id}, $options, $now) ON CONFLICT DO NOTHING".exec()?
+    }
+    Kept { leaders, rosters: if due && sides.len() > 0 { .Some(sl.fantasy.rosters_of(sides, now_ms)) } else { .None } }
+}
+
+priv fn attach_categories(sport: sl.fantasy.FantasySport, a: Attached, cs: Vec<sl.fantasy.CategoryLeaders>) -> Vec<sl.fantasy.CategoryLeaders> {
+    let out: Vec<sl.fantasy.CategoryLeaders> = []
+    for c in cs {
+        let x = c.clone()
+        if c.players is .Some(ps) {
+            let y = ps.clone()
+            for i in 0..y.len() { attach_leader_player(sport, a, mut y[i]) }
+            x.players = .Some(y)
+        }
+        out.push(x)
+    }
+    out
+}
+
+/// Store a league's Matchup (any provider's): its Players mapped to ours,
+/// who's in it for the feed, a race point, and the league's reads.
+pub fn store_matchup(row: LeagueSyncRow, view: Option<sl.fantasy.MatchupView>, season: i64, team_id: Option<i64>, last_error: Option<str>, standings: Option<sl.fantasy.Standings>, kept: Kept, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let now: str = sl.time.iso_ms(now_ms)
+    let stored: Option<str> = .None
+    if view is .Some(v0) {
+        let v = v0.clone()
+        attach_matchup(row.sport_of(), row.provider, row.id, mut v, now_ms)?
+        sql"DELETE FROM fantasy_players WHERE league_row_id = ${row.id}".exec()?
+        let sides: Vec<(sl.fantasy.LineupPlayer, str)> = []
+        for p in v.mine.lineup { sides.push((p.clone(), "mine")) }
+        if v.opponent is .Some(o) { for p in o.lineup { sides.push((p.clone(), "opponent")) } }
+        for (p, side) in sides {
+            let pid: Option<str> = sl.model.tri_get<str>(p.player_id)
+            sql"INSERT INTO fantasy_players (league_row_id, espn_id, side, player_id, starter) VALUES (${row.id}, ${p.espn_id}, $side, $pid, ${p.starter}) ON CONFLICT DO NOTHING".exec()?
+        }
+        record_race_point(row.id, v, now_ms)?
+        v.as_of = .Some(now.clone())
+        stored = .Some(std.json.encode(v))
+    }
+    let name: str = match view { .Some(v) => v.league_name.clone(), .None => row.name.clone() }
+    let team_name: Option<str> = match view { .Some(v) => .Some(v.mine.name.clone()), .None => row.team_name.clone() }
+    let standings_json: Option<str> = match standings { .Some(s) => .Some(std.json.encode(s)), .None => .None }
+    let leaders_json: str = std.json.encode(kept.leaders)
+    match kept.rosters {
+        .Some(r) => {
+            let rosters_json: str = std.json.encode(r)
+            sql"UPDATE fantasy_leagues SET season = $season, team_id = $team_id, name = $name, team_name = $team_name, matchup = $stored, standings = $standings_json, leaders = $leaders_json, rosters = $rosters_json, last_error = $last_error, updated_at = $now WHERE id = ${row.id}".exec()?
+        },
+        .None => sql"UPDATE fantasy_leagues SET season = $season, team_id = $team_id, name = $name, team_name = $team_name, matchup = $stored, standings = $standings_json, leaders = $leaders_json, last_error = $last_error, updated_at = $now WHERE id = ${row.id}".exec()?,
+    }
+    ()
+}
+
+// ---- Sleeper (`fantasy/sleeper/sync.ts`) ----
+
+priv const DISCOVER_EVERY_MS: i64 = 86_400_000
+priv const LOOKUPS_PER_SYNC: u64 = 25
+
+pub fn sleeper_league_row_id(viewer_id: str, league_id: str) -> str { "$viewer_id~sleeper~$league_id" }
+
+/// The step's failure, as production's error says it (`String(error)`).
+@derive(Eq, Show)
+pub struct FantasyStepError { pub status: i64, pub message: str, pub network: bool }
+
+pub fn sleeper_step(e: slsources.SleeperError) -> FantasyStepError { FantasyStepError { status: e.status.to_i64(), message: e.message.clone(), network: e.status == 0 } }
+pub fn of_db_f(e: sql.Error) -> FantasyStepError { FantasyStepError { status: -1, message: "D1_ERROR: ${std.text.show(e)}", network: false } }
+pub fn fantasy_error_string(e: FantasyStepError) -> str { if e.network { "TypeError: ${e.message}" } else { "Error: ${e.message}" } }
+
+priv fn nn(x: Option<sl.model.Nullable<str>>) -> Option<str> { match x { .Some(n) => n.value.clone(), .None => .None } }
+
+/// The leagues a Sleeper user is in this season, added (never re-enabled).
+pub fn sleeper_discover(viewer_id: str, user_id: str, state: sl.fantasy.SleeperState, now_ms: i64) -> i64 needs { slsources.Feed, sql.Db } fails { FantasyStepError } {
+    let season: str = state.league_season.clone() ?? state.season.clone()
+    let found = slsources.sleeper_user_leagues(user_id, season) catch { e => fail sleeper_step(e) }
+    let now: str = sl.time.iso_ms(now_ms)
+    let year: i64 = sl.model.js_to_number(season).to_i64()
+    for l in found {
+        let id: str = sleeper_league_row_id(viewer_id, l.league_id)
+        let name: str = l.name.clone() ?? "League ${l.league_id}"
+        sql"INSERT INTO fantasy_leagues (id, viewer_id, sport, provider, league_id, season, name, updated_at) VALUES ($id, $viewer_id, 'football', 'sleeper', ${l.league_id}, $year, $name, $now) ON CONFLICT DO NOTHING".exec() catch { e => fail of_db_f(e) }
+    }
+    sql"UPDATE sleeper_accounts SET discovered_at = $now WHERE viewer_id = $viewer_id".exec() catch { e => fail of_db_f(e) }
+    found.len().to_i64()
+}
+
+/// The week's stats and projections, and who the players are.
+priv fn sleeper_week_data(state: sl.fantasy.SleeperState) -> sl.fantasy.SleeperWeek needs { slsources.Feed } {
+    let stats: Vec<sl.fantasy.SleeperWeekEntry> = slsources.sleeper_week_stats(state.season, state.week) ?? []
+    let projections: Vec<sl.fantasy.SleeperWeekEntry> = slsources.sleeper_week_projections(state.season, state.week) ?? []
+    let info: Map<str, sl.fantasy.SleeperPlayerInfo> = Map.new()
+    for e in projections { if e.player is .Some(p) { info.insert(e.player_id.clone(), sleeper_with_team(p, e.team)) } }
+    for e in stats { if e.player is .Some(p) { info.insert(e.player_id.clone(), sleeper_with_team(p, e.team)) } }
+    let s: Map<str, sl.fantasy.Stats> = Map.new()
+    for e in stats { s.insert(e.player_id.clone(), e.stats.clone() ?? sl.fantasy.Stats.empty()) }
+    let pr: Map<str, sl.fantasy.Stats> = Map.new()
+    for e in projections { pr.insert(e.player_id.clone(), e.stats.clone() ?? sl.fantasy.Stats.empty()) }
+    sl.fantasy.SleeperWeek { info, stats: s, projections: pr }
+}
+
+/// `{ ...e.player, team: e.team ?? e.player.team }`.
+pub fn sleeper_with_team(p: sl.fantasy.SleeperPlayerInfo, team: Option<sl.model.Nullable<str>>) -> sl.fantasy.SleeperPlayerInfo {
+    let x = p.clone()
+    let t: Option<str> = match nn(team) { .Some(v) => .Some(v), .None => nn(p.team) }
+    x.team = .Some(sl.model.Nullable { value: t })
+    x
+}
+
+@derive(Eq, Show)
+pub struct SleeperWeekRead {
+    pub league: sl.fantasy.SleeperLeague,
+    pub rosters: Vec<sl.fantasy.SleeperRoster>,
+    pub users: Vec<sl.fantasy.SleeperUser>,
+    pub matchups: Vec<sl.fantasy.SleeperMatchup>,
+    pub week: i64,
+    pub data: sl.fantasy.SleeperWeek,
+}
+
+/// A league's week read fresh: the week's feeds, then the league's own.
+pub fn sleeper_week_for(league_id: str, state: sl.fantasy.SleeperState, mut found: Map<str, sl.fantasy.SleeperPlayerInfo>) -> SleeperWeekRead needs { slsources.Feed } fails { FantasyStepError } {
+    let data = sleeper_week_data(state)
+    read_sleeper_week(league_id, state, data, mut found)?
+}
+
+priv fn is_team_code(id: str) -> bool { sl.re.matches(id, "^[A-Z]{2,3}$$") }
+
+/// A league's week: its rosters, users and Matchups, with players the weekly
+/// feeds don't carry looked up (a few a sync; `found` shared between leagues).
+priv fn read_sleeper_week(league_id: str, state: sl.fantasy.SleeperState, data: sl.fantasy.SleeperWeek, mut found: Map<str, sl.fantasy.SleeperPlayerInfo>) -> SleeperWeekRead needs { slsources.Feed } fails { FantasyStepError } {
+    let league = slsources.sleeper_league(league_id) catch { e => fail sleeper_step(e) }
+    let rosters = slsources.sleeper_rosters(league_id) catch { e => fail sleeper_step(e) }
+    let users = slsources.sleeper_league_users(league_id) catch { e => fail sleeper_step(e) }
+    let matchups: Vec<sl.fantasy.SleeperMatchup> = slsources.sleeper_matchups(league_id, state.week) ?? []
+    let ids: Vec<str> = []
+    for r in rosters {
+        let all: Vec<str> = []
+        for x in (match r.players { .Some(n) => n.value.clone() ?? [], .None => [] }) { all.push(x.clone()) }
+        for x in (match r.starters { .Some(n) => n.value.clone() ?? [], .None => [] }) { all.push(x.clone()) }
+        for id in all { if id != "0" && !is_team_code(id) && !data.info.contains(id) && !ids.contains(id) { ids.push(id.clone()) } }
+    }
+    let info: Map<str, sl.fantasy.SleeperPlayerInfo> = data.info.clone()
+    for i in 0..std.num.min(ids.len(), LOOKUPS_PER_SYNC) {
+        let id: str = ids[i].clone()
+        let p: Option<sl.fantasy.SleeperPlayerInfo> = match found.lookup(id) {
+            .Some(x) => .Some(x),
+            .None => slsources.sleeper_player(id) ?? .None,
+        }
+        if p is .Some(x) { info.insert(id.clone(), x.clone()); found.insert(id.clone(), x.clone()) }
+    }
+    SleeperWeekRead { league, rosters, users, matchups, week: state.week, data: sl.fantasy.SleeperWeek { info, stats: data.stats.clone(), projections: data.projections.clone() } }
+}
+
+priv fn sync_sleeper_league(row: LeagueSyncRow, user_id: str, state: sl.fantasy.SleeperState, data: sl.fantasy.SleeperWeek, mut found: Map<str, sl.fantasy.SleeperPlayerInfo>, now_ms: i64) needs { slsources.Feed, sql.Db } fails { FantasyStepError } {
+    let w = read_sleeper_week(row.league_id, state, data, mut found)?
+    let mine: Option<sl.fantasy.SleeperRoster> = sl.fantasy.my_roster(w.rosters, user_id)
+    let mine_id: Option<i64> = match mine { .Some(m) => .Some(m.roster_id), .None => .None }
+    let standings = sl.fantasy.read_sleeper_standings(w.league, w.rosters, w.users, mine_id)
+    let sides = sl.fantasy.read_sleeper_team_sides(w.league, w.rosters, w.users, w.matchups, w.week, w.data)
+    let kept = keep_league(row, w.week, sides, mine_id, .None, .None, now_ms) catch { e => fail of_db_f(e) }
+    let season: i64 = sl.model.js_to_number(state.season).to_i64()
+    let .Some(m) = mine else {
+        store_matchup(row, .None, season, .None, .Some("Couldn’t find your team in this league."), standings, kept, now_ms) catch { e => fail of_db_f(e) }
+        return
+    }
+    let view = sl.fantasy.read_sleeper_matchup(w.league, w.rosters, w.users, w.matchups, w.week, m, w.data)
+    view.others = .Some(sl.fantasy.read_sleeper_league_matchups(w.league, w.rosters, w.users, w.matchups, w.week, w.data, m.roster_id))
+    store_matchup(row, .Some(view), season, .Some(m.roster_id), .None, standings, kept, now_ms) catch { e => fail of_db_f(e) }
+}
+
+@derive(sql.Row)
+priv struct SleeperAccountRow { user_id: str, discovered_at: Option<str> }
+
+/// Every enabled Sleeper league of the Viewer's, synced; finds new leagues
+/// daily. A failure that isn't one league's marks the account errored.
+pub fn sync_sleeper_account(viewer_id: str, now_ms: i64) -> i64 needs { PushTransport, std.sys.Random, slsources.Feed, sql.Db, std.sys.Stdio } fails { FantasyStepError } {
+    let account = sql"SELECT user_id, discovered_at FROM sleeper_accounts WHERE viewer_id = $viewer_id".query_opt<SleeperAccountRow>() catch { e => fail of_db_f(e) }
+    let .Some(acc) = account else { return 0 }
+    let r: Result<i64, FantasyStepError> = try sync_sleeper_with(viewer_id, acc, now_ms)
+    let now: str = sl.time.iso_ms(now_ms)
+    match r {
+        .Ok(n) => n,
+        .Err(e) => {
+            let msg: str = js_slice_units(fantasy_error_string(e), 200)
+            let _ = sql"UPDATE sleeper_accounts SET status = 'error', last_error = $msg, synced_at = $now WHERE viewer_id = $viewer_id".exec() catch { _ => 0 }
+            fail e
+        },
+    }
+}
+
+priv fn sync_sleeper_with(viewer_id: str, acc: SleeperAccountRow, now_ms: i64) -> i64 needs { PushTransport, std.sys.Random, slsources.Feed, sql.Db, std.sys.Stdio } fails { FantasyStepError } {
+    let state = slsources.sleeper_state() catch { e => fail sleeper_step(e) }
+    let now: str = sl.time.iso_ms(now_ms)
+    let due: bool = match acc.discovered_at { .Some(d) => now_ms - (sl.time.parse_opt(d) ?? 0) > DISCOVER_EVERY_MS, .None => true }
+    if due {
+        let found: Result<i64, FantasyStepError> = try sleeper_discover(viewer_id, acc.user_id, state, now_ms)
+        if found is .Err(e) {
+            report_error("sleeper", e.message, [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("discovery"))], now_ms)
+            sql"UPDATE sleeper_accounts SET discovered_at = $now WHERE viewer_id = $viewer_id".exec() catch { e2 => fail of_db_f(e2) }
+        }
+    }
+    // As `fantasy_leagues_viewer_idx` walks them.
+    let leagues = sql"SELECT ${sql.frag(LEAGUE_SYNC_COLUMNS)} FROM fantasy_leagues WHERE viewer_id = $viewer_id AND provider = 'sleeper' AND enabled = 1 ORDER BY rowid".query_as<LeagueSyncRow>() catch { e => fail of_db_f(e) }
+    let data: sl.fantasy.SleeperWeek = if leagues.len() > 0 { sleeper_week_data(state) } else { sl.fantasy.SleeperWeek { info: Map.new(), stats: Map.new(), projections: Map.new() } }
+    let found: Map<str, sl.fantasy.SleeperPlayerInfo> = Map.new()
+    let synced: i64 = 0
+    for row in leagues {
+        let r: Result<(), FantasyStepError> = try sync_sleeper_league(row, acc.user_id, state, data, mut found, now_ms)
+        match r {
+            .Ok(_) => { synced += 1 },
+            .Err(e) => {
+                let msg: str = if e.status == 404 { "Sleeper has no such league." } else { js_slice_units(fantasy_error_string(e), 200) }
+                sql"UPDATE fantasy_leagues SET last_error = $msg, updated_at = $now WHERE id = ${row.id}".exec() catch { e2 => fail of_db_f(e2) }
+            },
+        }
+    }
+    sql"UPDATE sleeper_accounts SET status = 'ok', last_error = NULL, synced_at = $now WHERE viewer_id = $viewer_id".exec() catch { e => fail of_db_f(e) }
+    synced
+}

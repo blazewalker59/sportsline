@@ -1,0 +1,16 @@
+/// `slserver`: a Sportsline vertical slice in Blood. Polls live Games in a
+/// task each, stores them in SQLite (bsqlite) under Sportsline's own D1
+/// schema, and serves `/api/v1` reads.
+Package {
+    name: "slserver"
+    entry: "slserver.main"
+    deps: [
+        Dep { name: "sl", source: .Path { path: "../sl" } }
+        Dep { name: "slsources", source: .Path { path: "../slsources" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "slnet", source: .Path { path: "../slnet" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Path { path: "../vendor/pkg/sql" }, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Path { path: "../vendor/pkg/sql/sqlite" }, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "tls", source: .Path { path: "../vendor/pkg/tls" }, caps: [.Fs] }
+        Dep { name: "http", source: .Path { path: "../vendor/pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

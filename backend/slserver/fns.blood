@@ -1,0 +1,848 @@
+/// The web app's server functions (production's `createServerFn`s) for the Blood browser client:
+/// `GET /_blood/fn/<name>?data=<json>` and `POST /_blood/fn/<name>` with a JSON body. Each
+/// answers what production's function returns, as plain JSON (production's wire is seroval;
+/// P-CLIENT). Signed-in only, like `viewerMiddleware`. A POST must be `application/json` from
+/// this origin (a cross-site form can't send that).
+namespace slserver
+
+pub const FN_PREFIX: str = "/_blood/fn/"
+/// The web app's server functions under the API (the split: the TS web Worker calls them over a
+/// service binding). The same functions, answers and auth as `FN_PREFIX`.
+pub const API_FN_PREFIX: str = "/api/v1/fn/"
+/// The header the web Worker sets to `SL_WEB_GATE`.
+pub const WEB_GATE_HEADER: str = "x-sportsline-web"
+
+/// Server functions answer only the web Worker: the gate secret must match (compared in constant
+/// time). Without a secret configured: refused in production (`SL_LIVE_WRITES=1`, fail closed),
+/// allowed locally and in parity runs. A refusal is a plain 404: from outside, `fn/*` isn't there.
+pub fn web_gate_refused(req: ApiRequest, state: ApiState) -> bool {
+    if state.web_gate == "" { return state.live_writes }
+    let given: str = req.header(WEB_GATE_HEADER) ?? ""
+    !constant_time_eq(given, state.web_gate)
+}
+
+priv fn constant_time_eq(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let diff: u8 = 0
+    for i in 0..a.len() { diff = diff | (a.byte(i) ^ b.byte(i)) }
+    diff == 0
+}
+
+priv fn fn_json(status: u16, move body: str) -> ApiResponse {
+    ApiResponse { status, headers: [("content-type", "application/json"), ("cache-control", "no-store")], body: .Some(body), raw: .None }
+}
+
+/// A function's failure, as the client reads it (`UserError`s' messages are the user's).
+priv fn fn_error(status: u16, message: str) -> ApiResponse {
+    fn_json(status, "{\"error\":{\"message\":${std.json.encode(message)}}}")
+}
+
+/// A function's failure's message (its answer's `error.message`).
+pub fn fn_error_message(body: str) -> str {
+    let doc = std.json.Doc.parse(body) catch { _ => return body.clone() }
+    let root = doc.root()
+    match root.get("error") { .Some(e) => match e.get("message") { .Some(m) => m.as_str() ?? body.clone(), .None => body.clone() }, .None => body.clone() }
+}
+
+/// A failed answer as the parity flows write it (flow-oracle.ts's): its message, and a
+/// `UserError`'s status.
+pub fn fn_flow_failure(body: str) -> str {
+    let doc = std.json.Doc.parse(body) catch { _ => return "{\"error\":${std.json.encode(body)}}" }
+    let root = doc.root()
+    let .Some(e) = root.get("error") else { return "{\"error\":${std.json.encode(body)}}" }
+    let message: str = match e.get("message") { .Some(m) => m.as_str() ?? "", .None => "" }
+    match (e.get("user"), e.get("status")) {
+        (.Some(_), .Some(st)) => "{\"error\":${std.json.encode(message)},\"status\":${st.as_i64() ?? 400}}",
+        _ => "{\"error\":${std.json.encode(message)}}",
+    }
+}
+
+/// A POST from this origin as JSON (what a cross-site page can't forge without CORS).
+priv fn same_origin_json(req: ApiRequest) -> bool {
+    let ct: str = std.text.lower(req.header("content-type") ?? "")
+    if !ct.starts_with("application/json") { return false }
+    match req.header("origin") {
+        .None => true,
+        .Some(o) => {
+            let host: str = req.header("host") ?? ""
+            o == "https://$host" || o == "http://$host"
+        },
+    }
+}
+
+/// A function's input: GET's `?data=`, a POST's body (absent: `{}`).
+priv fn fn_input(req: ApiRequest) -> str {
+    if req.method == "GET" { return parse_url(req.target).param("data") ?? "{}" }
+    if req.body == "" { "{}" } else { req.body.clone() }
+}
+
+/// Failures as a function's answer: a `UserError` (its message for the Viewer, its status), or
+/// input the function's validator refuses. Their bodies start with `\u0000` so `serve_fn` sends
+/// them as failures.
+priv fn fn_user_error(message: str, status: u16) -> str { "\u{0}$status\u{0}{\"error\":{\"message\":${std.json.encode(message)},\"user\":${std.json.encode(message)},\"status\":$status}}" }
+priv fn fn_refused(message: str) -> str { "\u{0}400\u{0}{\"error\":{\"message\":${std.json.encode(message)}}}" }
+
+/// `safeErrors`: a rejected input is a `UserError` with the validator's first complaint (zod's
+/// message, without its path). `None`: the input passes.
+priv fn refused(fields: Vec<ZField>, input: str) -> Option<str> {
+    let .Some(m) = z_object(fields, input) else { return .None }
+    .Some(fn_user_error(sl.re.replace(m, "^[A-Za-z0-9_.]+: ", "", false), 400))
+}
+
+priv const SPORTS_DAY_MESSAGE: str = "Invalid string: must match pattern /^\\d{4}-\\d{2}-\\d{2}$$/"
+
+priv fn is_day(s: str) -> bool { sl.re.matches(s, "^\\d{4}-\\d{2}-\\d{2}$$") }
+
+priv fn input_num(doc_text: str, key: str) -> Option<f64> {
+    let doc = std.json.Doc.parse(doc_text) catch { _ => return .None }
+    let root = doc.root()
+    match root.get(key) { .Some(n) => if n.is_number() { n.as_f64() } else { match n.as_str() { .Some(t) => { let v: f64 = sl.model.js_to_number(t); if v == v { .Some(v) } else { .None } }, .None => .None } }, .None => .None }
+}
+
+priv fn input_bool(doc_text: str, key: str) -> Option<bool> {
+    let doc = std.json.Doc.parse(doc_text) catch { _ => return .None }
+    let root = doc.root()
+    match root.get(key) { .Some(n) => n.as_bool(), .None => .None }
+}
+
+priv fn input_strs(doc_text: str, key: str) -> Vec<str> {
+    let doc = std.json.Doc.parse(doc_text) catch { _ => return [] }
+    let root = doc.root()
+    let out: Vec<str> = []
+    if root.get(key) is .Some(arr) { for i in 0..arr.len() { if arr.at(i) is .Some(x) { if x.as_str() is .Some(v) { out.push(v) } } } }
+    out
+}
+
+priv fn input_str(doc_text: str, key: str) -> Option<str> {
+    let doc = std.json.Doc.parse(doc_text) catch { _ => return .None }
+    let root = doc.root()
+    match root.get(key) { .Some(n) => n.as_str(), .None => .None }
+}
+
+/// The JSON reads and writes behind `name`, for a signed-in Viewer.
+/// The session is read as production's viewerMiddleware reads it (`getSession`): its cookies go on
+/// the answer, whatever it is.
+pub fn serve_fn(req: ApiRequest, mut state: ApiState, now_ms: i64) -> ApiResponse needs { Objects, PushTransport, std.sys.Random, slsources.Feed, slsources.KalshiWrites, slsources.FantasyWrites, std.sys.Clock, std.sys.Stdio, sql.Db, std.sys.Fs } {
+    let (viewer, cookies) = session_viewer(req, state.auth, now_ms)
+    let r = serve_fn_as(req, mut state, now_ms, viewer)
+    for c in cookies { r.headers.push(c.clone()) }
+    r
+}
+
+priv fn serve_fn_as(req: ApiRequest, mut state: ApiState, now_ms: i64, viewer: Option<AuthUser>) -> ApiResponse needs { Objects, PushTransport, std.sys.Random, slsources.Feed, slsources.KalshiWrites, slsources.FantasyWrites, std.sys.Clock, std.sys.Stdio, sql.Db, std.sys.Fs } {
+    let q: u64 = req.target.find("?") catch { NotFound => req.target.len() }
+    let prefix: u64 = if req.target.starts_with(API_FN_PREFIX) { API_FN_PREFIX.len() } else { FN_PREFIX.len() }
+    let name: str = req.target[prefix..q].clone()
+    // `getViewerState` alone runs without a session (`optionalViewerMiddleware`): a visitor gets
+    // production's empty state, which the web app answers with the Landing.
+    if viewer is .None && name == "getViewerState" && req.method == "GET" {
+        return fn_json(200, "{\"viewer\":null,\"follows\":[],\"readAt\":null,\"leagues\":${std.json.encode(sl.model.default_league_settings())}}")
+    }
+    // `SignInRequired` (production's `viewerMiddleware`): a `UserError` at 401, as production
+    // sends it (the web app answers it with the Landing).
+    let .Some(u) = viewer else { return fn_json(401, "{\"error\":{\"message\":\"Sign in required\",\"user\":\"Sign in required\",\"status\":401}}") }
+    let ctx = Ctx { viewer: ViewerProfile { id: u.id.clone(), name: u.name.clone(), image: u.image.clone(), email: u.email.clone() }, now_ms, admin_emails: state.admin_emails.clone() }
+    let post: bool = req.method == "POST"
+    if post && !same_origin_json(req) { return fn_error(403, "Forbidden") }
+    if !post && req.method != "GET" { return fn_error(405, "Method not allowed") }
+    let input: str = fn_input(req)
+    let answer: Option<str> = try { match fantasy_fn(name, post, input, ctx, mut state)? { .Some(a) => .Some(a), .None => fn_answer(name, post, input, ctx, mut state)? } } catch { _ => return fn_error(500, "Something went wrong. Try again.") }
+    match answer {
+        .Some(body) => {
+            if body.starts_with("\u{0}") {
+                let rest: str = body[1..].clone()
+                let at: u64 = rest.find("\u{0}") catch { NotFound => 0 }
+                let status: u16 = sl.model.js_to_number(rest[0..at]).to_u16()
+                return fn_json(status, rest[at + 1..].clone())
+            }
+            fn_json(200, body)
+        },
+        .None => fn_error(404, "No such function"),
+    }
+}
+
+/// What `name` returns (none: no such function, or the wrong method).
+priv fn fn_answer_fantasy(name: str, post: bool, input: str, ctx: Ctx, mut state: ApiState) -> Option<str> needs { Objects, PushTransport, std.sys.Random, slsources.Feed, slsources.FantasyWrites, std.sys.Clock, std.sys.Stdio, sql.Db } fails { sql.Error } {
+    fantasy_fn(name, post, input, ctx, mut state)?
+}
+
+priv fn fn_answer(name: str, post: bool, input: str, ctx: Ctx, mut state: ApiState) -> Option<str> needs { Objects, PushTransport, std.sys.Random, slsources.Feed, slsources.KalshiWrites, slsources.FantasyWrites, std.sys.Clock, std.sys.Stdio, sql.Db, std.sys.Fs } fails { sql.Error } {
+    let viewer_id: str = ctx.viewer.id.clone()
+    if !post {
+        if name == "getKalshiConnection" { return .Some(std.json.encode(read_kalshi_connection(viewer_id)?)) }
+        if name == "getEspnConnection" { return .Some(std.json.encode(read_espn_connection(viewer_id)?)) }
+        if name == "getSleeperConnection" { return .Some(std.json.encode(read_sleeper_connection(viewer_id)?)) }
+        if name == "getFantasy" { return .Some(std.json.encode(read_fantasy_leagues(viewer_id)?)) }
+        if name == "getPredictions" { return .Some(std.json.encode(read_predictions(viewer_id, false, ctx.now_ms)?)) }
+        if name == "getWhoHas" { return .Some(read_who_has(viewer_id, ctx.now_ms, state.random())?) }
+        if name == "getTimeline" {
+            if refused([ZField { name: "scope", kind: .Str { min: .None, max: .Some(220), datetime_offset: false } }, ZField { name: "includeRoutine", kind: .Bool, optional: true }, ZField { name: "before", kind: .Str { min: .None, max: .None, datetime_offset: false }, optional: true }], input) is .Some(r) { return .Some(r) }
+            let day: Option<str> = input_str(input, "sportsDay")
+            if day is .Some(d) && !is_day(d) { return .Some(fn_user_error(SPORTS_DAY_MESSAGE, 400)) }
+            let scope: str = input_str(input, "scope") ?? ""
+            if sl.model.parse_timeline_scope(scope) is .None { return .Some(fn_user_error("Unknown scope", 400)) }
+            // The web leaves Reactions off its pages (it reads the day's tallies at once).
+            return .Some(std.json.encode(read_timeline(ctx, day, scope, input_bool(input, "includeRoutine") ?? false, input_str(input, "before"), false)?))
+        }
+        if name == "getTimelineChanges" {
+            if refused([ZField { name: "scope", kind: .Str { min: .None, max: .Some(220), datetime_offset: false }, optional: true }, ZField { name: "includeRoutine", kind: .Bool, optional: true }], input) is .Some(r) { return .Some(r) }
+            let since: f64 = input_num(input, "since") ?? -1.0
+            if since < 0.0 || since.floor() != since { return .Some(fn_user_error("Too small: expected number to be >=0", 400)) }
+            let scope: Option<str> = input_str(input, "scope")
+            if scope is .Some(sc) && sl.model.parse_timeline_scope(sc) is .None { return .Some(fn_user_error("Unknown scope", 400)) }
+            let day: Option<str> = input_str(input, "sportsDay")
+            if day is .Some(d) && !is_day(d) { return .Some(fn_user_error(SPORTS_DAY_MESSAGE, 400)) }
+            let limit: i64 = match input_num(input, "limit") { .Some(l) => l.to_i64(), .None => 500 }
+            return .Some(read_timeline_changes(ctx, since.to_i64(), scope, input_bool(input, "includeRoutine"), day, limit)?)
+        }
+        if name == "getTimelineStakes" {
+            if refused([ZField { name: "items", kind: .Str { min: .None, max: .Some(4000), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            let ids: Vec<str> = []
+            for x in (input_str(input, "items") ?? "").split(",") { if x != "" && !ids.contains(x) { ids.push(x.clone()) } }
+            if ids.len() < 1 { return .Some(fn_user_error("Too small: expected array to have >=1 items", 400)) }
+            if ids.len() > 100 { return .Some(fn_user_error("Too big: expected array to have <=100 items", 400)) }
+            for i in ids { if sl.model.utf16_len(i) > 120 { return .Some(fn_user_error("Too big: expected string to have <=120 characters", 400)) } }
+            return .Some(read_timeline_stakes(ctx, ids)?)
+        }
+        if name == "getGames" {
+            let day: Option<str> = input_str(input, "sportsDay")
+            if day is .Some(d) && !is_day(d) { return .Some(fn_user_error(SPORTS_DAY_MESSAGE, 400)) }
+            return .Some(std.json.encode(read_games(ctx, day)?))
+        }
+        if name == "getGameDetail" {
+            if refused([ZField { name: "gameId", kind: .Str { min: .Some(1), max: .Some(200), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            return .Some(std.json.encode(read_game_detail(ctx, input_str(input, "gameId") ?? "")?))
+        }
+        if name == "getPlayDetail" {
+            if refused([ZField { name: "playId", kind: .Str { min: .Some(1), max: .Some(200), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            return .Some(std.json.encode(read_play_detail(input_str(input, "playId") ?? "")?))
+        }
+        if name == "getPlayerPage" {
+            if refused([ZField { name: "playerId", kind: .Str { min: .Some(1), max: .Some(200), datetime_offset: false } }, ZField { name: "before", kind: .Str { min: .None, max: .Some(40), datetime_offset: false }, optional: true }], input) is .Some(r) { return .Some(r) }
+            return .Some(std.json.encode(read_player_page(input_str(input, "playerId") ?? "", input_str(input, "before"))?))
+        }
+        if name == "getPlayerDetail" {
+            if refused([ZField { name: "playerId", kind: .Str { min: .Some(1), max: .Some(200), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            return .Some(read_player_detail(input_str(input, "playerId") ?? "", ctx.now_ms)? ?? "null")
+        }
+        if name == "getTeamPage" {
+            if refused([ZField { name: "teamId", kind: .Str { min: .Some(1), max: .Some(200), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            return .Some(read_team_page(input_str(input, "teamId") ?? "", ctx.now_ms)? ?? "null")
+        }
+        if name == "getPredictionDetail" {
+            if refused([ZField { name: "id", kind: .Str { min: .Some(1), max: .Some(400), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            return .Some(read_prediction_detail(viewer_id, input_str(input, "id") ?? "", "life", ctx.now_ms)? ?? "null")
+        }
+        if name == "getPredictionRecord" { return .Some(std.json.encode(read_prediction_record(viewer_id)?)) }
+        if name == "getSharpSlate" { return .Some(read_sharp_slate(sl.sportsday.sports_day_of(ctx.now_ms))?) }
+        if name == "getSharpHistory" { return .Some(read_sharp_history()?) }
+        if name == "getKalshiLinks" {
+            if refused([ZField { name: "predictionId", kind: .Str { min: .Some(1), max: .Some(400), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            let links: Option<str> = kalshi_links(viewer_id, input_str(input, "predictionId") ?? "", state.kalshi_secret) catch { _ => .None }
+            return .Some(links ?? "null")
+        }
+        if name == "getCashOutPreview" {
+            if refused([ZField { name: "predictionId", kind: .Str { min: .Some(1), max: .Some(400), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            return .Some(cash_guarded(try { preview_json(preview_cash_out(viewer_id, input_str(input, "predictionId") ?? "", state.kalshi_secret)?) }, "preview", ctx))
+        }
+        if name == "getCashOut" {
+            if cash_out_id_refused(input) is .Some(r) { return .Some(r) }
+            return .Some(cash_guarded(try { read_cash_out(viewer_id, input_str(input, "id") ?? "", ctx.now_ms, state.kalshi_secret)? }, "read", ctx))
+        }
+        if name == "lookUpCashOut" {
+            if cash_out_id_refused(input) is .Some(r) { return .Some(r) }
+            let .Some(row) = find_cash_out(viewer_id, input_str(input, "id") ?? "")? else { return .Some("null") }
+            // One still in flight: the Viewer's sync looks it up on Kalshi.
+            if row.status == "placing" || row.status == "accepted" || row.status == "unknown" { start_viewer_sync(viewer_id, ctx.now_ms) }
+            return .Some(cash_out_view(row, .None))
+        }
+        if name == "getApiTokens" { return .Some(read_api_tokens(viewer_id)?) }
+        if name == "getTrading" { return .Some(read_trading(viewer_id, ctx.now_ms)?) }
+        if name == "getBetRecord" { return .Some(read_bet_record(viewer_id)?) }
+        if name == "getDecidedProposal" {
+            if refused([ZField { name: "id", kind: .Str { min: .Some(1), max: .Some(64), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            return .Some(match decided_proposal(viewer_id, input_str(input, "id") ?? "")? { .Some(p) => proposal_json(p, p.status), .None => "null" })
+        }
+        if name == "getOpsHealth" { return .Some(read_ops_health(ctx)?) }
+        if name == "getViewerState" { return .Some(std.json.encode(read_viewer_state(ctx)?)) }
+        if name == "searchFollowables" {
+            if refused([ZField { name: "q", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+            let q: str = sl.model.js_trim(input_str(input, "q") ?? "")
+            if sl.model.utf16_len(q) < 2 { return .Some(fn_user_error("Too small: expected string to have >=2 characters", 400)) }
+            if sl.model.utf16_len(q) > 60 { return .Some(fn_user_error("Too big: expected string to have <=60 characters", 400)) }
+            return .Some(std.json.encode(read_followables(q)?))
+        }
+        if name == "leagueFollowables" {
+            let leagues: Vec<str> = input_strs(input, "leagues")
+            let codes: Vec<str> = ["mlb", "nba", "nfl", "cfb", "cbb", "nhl"]
+            if refused([ZField { name: "leagues", kind: .StrArr { item_max: .None, max: .None } }], input) is .Some(r) { return .Some(r) }
+            for l in leagues { if !codes.contains(l) { return .Some(fn_user_error("Invalid option: expected one of \"mlb\"|\"nba\"|\"nfl\"|\"cfb\"|\"cbb\"|\"nhl\"", 400)) } }
+            if leagues.len() < 1 { return .Some(fn_user_error("Too small: expected array to have >=1 items", 400)) }
+            if leagues.len() > 6 { return .Some(fn_user_error("Too big: expected array to have <=6 items", 400)) }
+            return .Some(std.json.encode(read_league_followables(leagues)?))
+        }
+        if name == "getMyReactions" {
+            let before: Option<str> = input_str(input, "before")
+            if before is .Some(b) && sl.model.utf16_len(b) > 40 { return .None }
+            return .Some(read_my_reactions(ctx, before)?)
+        }
+        if name == "getAlertLevels" { return .Some(std.json.encode(read_alert_levels(viewer_id)?)) }
+        if name == "getPushKey" { return .Some(match PushTransport.vapid() { .Some(k) => std.json.encode(k.public_key), .None => "null" }) }
+        if name == "getReactions" {
+            let day: str = input_str(input, "sportsDay") ?? ""
+            if !is_sports_day(day) { return .None }
+            return .Some(read_day_reactions(.Some(viewer_id), day)?)
+        }
+        return .None
+    }
+    if name == "openTeamGame" {
+        if refused([ZField { name: "league", kind: .Enum { options: ["mlb", "nba", "nfl", "cfb", "cbb", "nhl"] } }], input) is .Some(r) { return .Some(r) }
+        let source_game_id: str = input_str(input, "sourceGameId") ?? ""
+        if !sl.re.matches(source_game_id, "^\\d{1,20}$$") { return .Some(fn_user_error("Invalid string: must match pattern /^\\d{1,20}$$/", 400)) }
+        let day: str = input_str(input, "sportsDay") ?? ""
+        if !is_day(day) { return .Some(fn_user_error("Invalid string: must match pattern /^\\d{4}-\\d{2}-\\d{2}$$/", 400)) }
+        let league = sl.model.League.parse(input_str(input, "league") ?? "") ?? .Nhl
+        return .Some(open_game(ctx, league, source_game_id, day, mut state)?)
+    }
+    if name == "cashOutSingle" {
+        if cash_out_id_refused(input) is .Some(r) { return .Some(r) }
+        if refused([ZField { name: "predictionId", kind: .Str { min: .Some(1), max: .Some(400), datetime_offset: false } }, ZField { name: "count", kind: .Num { min: .None, max: .Some(1000000.0) } }, ZField { name: "limitCents", kind: .Int { min: .Some(1.0), max: .Some(99.0) } }], input) is .Some(r) { return .Some(r) }
+        let count: f64 = input_num(input, "count") ?? 0.0
+        if count <= 0.0 { return .Some(fn_user_error("Too small: expected number to be >0", 400)) }
+        return .Some(cash_guarded(try { sell_single(viewer_id, input_str(input, "predictionId") ?? "", input_str(input, "id") ?? "", count, input_num(input, "limitCents") ?? 0.0, .None, .None, ctx.now_ms, state.kalshi_secret)? }, "order", ctx))
+    }
+    if name == "requestCashOutQuote" {
+        if cash_out_id_refused(input) is .Some(r) { return .Some(r) }
+        if refused([ZField { name: "predictionId", kind: .Str { min: .Some(1), max: .Some(400), datetime_offset: false } }, ZField { name: "count", kind: .Num { min: .None, max: .Some(1000000.0) } }], input) is .Some(r) { return .Some(r) }
+        let count: f64 = input_num(input, "count") ?? 0.0
+        if count <= 0.0 { return .Some(fn_user_error("Too small: expected number to be >0", 400)) }
+        return .Some(cash_guarded(try { cash_out_view(request_quote(viewer_id, input_str(input, "predictionId") ?? "", input_str(input, "id") ?? "", count, .None, ctx.now_ms, state.kalshi_secret)?, .None) }, "rfq", ctx))
+    }
+    if name == "acceptCashOutQuote" {
+        if cash_out_id_refused(input) is .Some(r) { return .Some(r) }
+        if refused([ZField { name: "quoteId", kind: .Str { min: .Some(1), max: .Some(100), datetime_offset: false } }, ZField { name: "price", kind: .Num { min: .None, max: .None } }], input) is .Some(r) { return .Some(r) }
+        let price: f64 = input_num(input, "price") ?? 0.0
+        if price <= 0.0 { return .Some(fn_user_error("Too small: expected number to be >0", 400)) }
+        if price >= 1.0 { return .Some(fn_user_error("Too big: expected number to be <1", 400)) }
+        return .Some(cash_guarded(try { accept_quote(viewer_id, input_str(input, "id") ?? "", input_str(input, "quoteId") ?? "", price, .None, ctx.now_ms, state.kalshi_secret)? }, "accept", ctx))
+    }
+    if name == "cancelCashOutQuote" {
+        if cash_out_id_refused(input) is .Some(r) { return .Some(r) }
+        return .Some(cash_guarded(try { drop_quote(viewer_id, input_str(input, "id") ?? "", ctx.now_ms, state.kalshi_secret)? }, "drop", ctx))
+    }
+    if name == "createApiToken" {
+        if refused([ZField { name: "name", kind: .Str { min: .None, max: .None, datetime_offset: false } }, ZField { name: "trade", kind: .Bool, optional: true }], input) is .Some(r) { return .Some(r) }
+        let label: str = sl.model.js_trim(input_str(input, "name") ?? "")
+        if sl.model.utf16_len(label) < 1 { return .Some(fn_user_error("Too small: expected string to have >=1 characters", 400)) }
+        if sl.model.utf16_len(label) > 60 { return .Some(fn_user_error("Too big: expected string to have <=60 characters", 400)) }
+        let active = sql"SELECT id FROM api_tokens WHERE viewer_id = $viewer_id AND kind = 'agent' AND revoked_at IS NULL".query_as<FnId>()?
+        if active.len() >= 10 { return .Some(fn_user_error("You have 10 tokens: revoke one to make another", 400)) }
+        let id: str = state.uuid()
+        let token: str = "sl_${b64url(state.random_bytes(32).view_of())}"
+        let hash: str = hash_token(token)
+        let prefix: str = token[0..10].clone()
+        let scopes: str = if input_bool(input, "trade") ?? false { "[\"read\",\"trade\"]" } else { "[\"read\"]" }
+        let created: str = sl.time.iso_ms(ctx.now_ms)
+        sql"INSERT INTO api_tokens (id, viewer_id, name, token_hash, prefix, scopes, kind, created_at) VALUES ($id, $viewer_id, $label, $hash, $prefix, $scopes, 'agent', $created)".exec()?
+        return .Some("{\"id\":${std.json.encode(id)},\"token\":${std.json.encode(token)}}")
+    }
+    if name == "revokeApiToken" {
+        if refused([ZField { name: "id", kind: .Str { min: .Some(1), max: .Some(64), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let id: str = input_str(input, "id") ?? ""
+        let at: str = sl.time.iso_ms(ctx.now_ms)
+        // In one batch, as production's (H-D1-TX): a revoked token never leaves a proposal pending.
+        sql.tx_write { tx =>
+            tx.exec(sql"UPDATE api_tokens SET revoked_at = $at WHERE id = $id AND viewer_id = $viewer_id")?
+            tx.exec(sql"UPDATE trade_proposals SET status = 'cancelled', decided_at = $at WHERE token_id = $id AND viewer_id = $viewer_id AND status = 'pending'")?
+            ()
+        }?
+        return .Some("null")
+    }
+    if name == "setMacAppScopes" {
+        if refused([ZField { name: "id", kind: .Str { min: .Some(1), max: .Some(64), datetime_offset: false } }, ZField { name: "trade", kind: .Bool, optional: true }, ZField { name: "roster", kind: .Bool, optional: true }], input) is .Some(r) { return .Some(r) }
+        let .Some(scopes) = set_device_scopes(viewer_id, input_str(input, "id") ?? "", input_bool(input, "trade"), input_bool(input, "roster"))? else { return .Some(fn_user_error("No such Mac app.", 404)) }
+        return .Some(scopes)
+    }
+    if name == "connectTradeKey" || name == "connectKalshi" { return .Some(connect_kalshi_key(name == "connectTradeKey", input, ctx, mut state)?) }
+    if name == "setTradeCaps" {
+        if caps_refused(input) is .Some(r) { return .Some(r) }
+        let per_order: f64 = input_num(input, "maxOrderDollars") ?? 0.0
+        let per_day: f64 = std.num.max(input_num(input, "maxDailyDollars") ?? 0.0, per_order)
+        sql"UPDATE kalshi_trade_keys SET max_order_dollars = $per_order, max_daily_dollars = $per_day WHERE viewer_id = $viewer_id".exec()?
+        return .Some("null")
+    }
+    if name == "disconnectTradeKey" {
+        let at: str = sl.time.iso_ms(ctx.now_ms)
+        sql"UPDATE trade_proposals SET status = 'rejected', decided_at = $at WHERE viewer_id = $viewer_id AND status = 'pending'".exec()?
+        sql"DELETE FROM kalshi_trade_keys WHERE viewer_id = $viewer_id".exec()?
+        return .Some("null")
+    }
+    if name == "approveTradeProposal" {
+        if refused([ZField { name: "id", kind: .Str { min: .Some(1), max: .Some(64), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let r: Result<ProposalRow, TradeRefusal> = try approve_trade(viewer_id, input_str(input, "id") ?? "", state.kalshi_secret, ctx.now_ms, .None)
+        return .Some(match r {
+            .Ok(p) => {
+                if p.status == "unknown" { start_viewer_sync(viewer_id, ctx.now_ms) }
+                proposal_json(p, p.status)
+            },
+            .Err(TradeRefusal.Refused { message }) => fn_user_error(message, 400),
+            .Err(TradeRefusal.Db { message }) => {
+                report_error("server-fn", message, [("fn", std.json.encode("approveTradeProposal"))], ctx.now_ms)
+                "\u{0}500\u{0}{\"error\":{\"message\":\"Something went wrong. Try again.\"}}"
+            },
+        })
+    }
+    if name == "rejectTradeProposal" {
+        if refused([ZField { name: "id", kind: .Str { min: .Some(1), max: .Some(64), datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let _ = close_trade(viewer_id, input_str(input, "id") ?? "", "rejected", ctx.now_ms, .None)?
+        return .Some("null")
+    }
+    if name == "setChangeDisplay" {
+        if refused([ZField { name: "display", kind: .Enum { options: ["dollars", "percent"] } }], input) is .Some(r) { return .Some(r) }
+        let display: str = input_str(input, "display") ?? ""
+        sql"UPDATE kalshi_accounts SET change_display = $display WHERE viewer_id = $viewer_id".exec()?
+        return .Some(std.json.encode(display))
+    }
+    if name == "disconnectKalshi" {
+        // In one batch, as production's: a failure halfway can't leave the key behind.
+        sql.tx_write { tx =>
+            tx.exec(sql"DELETE FROM predictions WHERE viewer_id = $viewer_id")?
+            tx.exec(sql"DELETE FROM kalshi_accounts WHERE viewer_id = $viewer_id")?
+            ()
+        }?
+        return .Some("null")
+    }
+    if name == "syncKalshiNow" {
+        let counts = sync_kalshi_account(viewer_id, state.kalshi_secret, ctx.now_ms) catch { e => return .Some(kalshi_failed("syncKalshiNow", e.message, ctx)) }
+        let _ = refresh_prices(.Some(viewer_id.clone()), state.kalshi_secret, ctx.now_ms)?
+        return .Some("{\"open\":${counts.open},\"settled\":${counts.settled}}")
+    }
+    if name == "reportClientError" {
+        if refused([
+            ZField { name: "message", kind: .Str { min: .None, max: .Some(1000), datetime_offset: false } },
+            ZField { name: "stack", kind: .Str { min: .None, max: .Some(4000), datetime_offset: false }, optional: true },
+            ZField { name: "path", kind: .Str { min: .None, max: .Some(400), datetime_offset: false }, optional: true },
+            ZField { name: "kind", kind: .Str { min: .None, max: .Some(40), datetime_offset: false }, optional: true },
+        ], input) is .Some(r) { return .Some(r) }
+        report_client_error(input, ctx, mut state)?
+        return .Some("null")
+    }
+    if name == "ensureSportsDay" {
+        if refused([ZField { name: "sportsDay", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+        let day: str = input_str(input, "sportsDay") ?? ""
+        if !is_day(day) { return .Some(fn_user_error(SPORTS_DAY_MESSAGE, 400)) }
+        return .Some(ensure_sports_day(day, ctx)?)
+    }
+    if name == "dismissFirstRun" { mark_first_run_done(viewer_id, sl.time.iso_ms(ctx.now_ms))?; return .Some("null") }
+    if name == "setPriceDisplay" {
+        if refused([ZField { name: "display", kind: .Enum { options: ["cents", "multiplier"] } }], input) is .Some(r) { return .Some(r) }
+        let display: str = input_str(input, "display") ?? ""
+        sql"INSERT INTO viewer_settings (viewer_id, price_display) VALUES ($viewer_id, $display) ON CONFLICT (viewer_id) DO UPDATE SET price_display = excluded.price_display".exec()?
+        return .Some(std.json.encode(display))
+    }
+    if name == "setLeagueSettings" { return .Some(std.json.encode(set_league_settings(ctx, input)?)) }
+    if name == "setFollow" {
+        if refused([
+            ZField { name: "kind", kind: .Enum { options: ["league", "team", "player"] } },
+            ZField { name: "target", kind: .Str { min: .Some(1), max: .Some(64), datetime_offset: false } },
+            ZField { name: "following", kind: .Bool },
+        ], input) is .Some(r) { return .Some(r) }
+        let kind: str = input_str(input, "kind") ?? ""
+        let target: str = input_str(input, "target") ?? ""
+        let following: Option<bool> = input_bool(input, "following")
+        let entries = set_follow(ctx, kind, target, following ?? false) catch {
+            FollowRefused { message } => return .Some(fn_user_error(message, 400)),
+            e => return .Some("\u{0}500\u{0}{\"error\":{\"message\":\"Something went wrong\"}}"),
+        }
+        return .Some(std.json.encode(entries))
+    }
+    if name == "setReaction" {
+        if refused([
+            ZField { name: "itemId", kind: .Str { min: .Some(1), max: .Some(200), datetime_offset: false } },
+            ZField { name: "emoji", kind: .Enum { options: sl.timeline.reaction_emojis() }, nullable: true },
+        ], input) is .Some(r) { return .Some(r) }
+        let item: str = input_str(input, "itemId") ?? ""
+        let emoji: Option<str> = input_str(input, "emoji")
+        if !set_reaction(ctx, item, emoji)? { return .Some(fn_user_error("No such Play", 404)) }
+        return .Some("null")
+    }
+    if name == "setAlertLevels" {
+        let levels: AlertLevels = try { std.json.decode<AlertLevels>(input)? } catch { _ => return .None }
+        let following: Vec<str> = ["scores", "finals", "off"]
+        let predictions: Vec<str> = ["key", "scores", "off"]
+        let fantasy: Vec<str> = ["key", "mine", "off"]
+        if !following.contains(levels.following) || !predictions.contains(levels.predictions) || !fantasy.contains(levels.fantasy) { return .None }
+        return .Some(std.json.encode(save_alert_levels(viewer_id, levels)?))
+    }
+    if name == "savePushSubscription" { return save_push_subscription(viewer_id, input, ctx.now_ms)? }
+    if name == "deletePushSubscription" {
+        let .Some(endpoint) = input_str(input, "endpoint") else { return .None }
+        if sl.model.utf16_len(endpoint) > 1000 { return .None }
+        sql"DELETE FROM push_subscriptions WHERE endpoint = $endpoint AND viewer_id = $viewer_id".exec()?
+        return .Some("null")
+    }
+    if name == "markRead" {
+        if refused([ZField { name: "readAt", kind: .Str { min: .None, max: .None, datetime_offset: true } }], input) is .Some(r) { return .Some(r) }
+        let read_at: str = input_str(input, "readAt") ?? ""
+        mark_read(ctx, read_at)?
+        return .Some("null")
+    }
+    if name == "answerWhoHas" {
+        let doc = std.json.Doc.parse(input) catch { _ => return .None }
+        let root = doc.root()
+        let id_node: Option<str> = match root.get("id") { .Some(n) => n.as_str(), .None => Option.None }
+        let .Some(id) = id_node else { return .None }
+        let team: Option<i64> = match root.get("teamId") { .Some(n) => n.as_i64(), .None => Option.None }
+        return .Some(answer_who_has(viewer_id, id, team, ctx.now_ms)? ?? "null")
+    }
+    .None
+}
+
+/// `readDayReactions`: a Sports Day's tallies by item id, in tally order (items no one reacted
+/// to left out).
+pub fn read_day_reactions(viewer_id: Option<str>, sports_day: str) -> str needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT r.item_id AS item_id, r.viewer_id AS viewer_id, r.emoji AS emoji FROM reactions r INNER JOIN timeline_items t ON t.id = r.item_id WHERE t.sports_day = $sports_day".query_as<ReactionRow>()?
+    let raw: Vec<sl.timeline.ReactionRow> = []
+    for r in rows { raw.push(sl.timeline.ReactionRow { item_id: r.item_id.clone(), viewer_id: r.viewer_id.clone(), emoji: r.emoji.clone() }) }
+    let parts: Vec<str> = []
+    for (id, t) in sl.timeline.tally(raw, viewer_id) { parts.push("${std.json.encode(id)}:${std.json.encode(t)}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// Devices a Viewer keeps Alerts on; saving one more drops the oldest.
+priv const DEVICES_PER_VIEWER: i64 = 10
+
+@derive(std.Json)
+priv struct SubKeys { p256dh: str, auth: str }
+
+@derive(std.Json)
+priv struct SubInput { endpoint: str, keys: SubKeys }
+
+@derive(sql.Row)
+priv struct SavedEndpoint { endpoint: str }
+
+/// `savePushSubscription`: this device's subscription (an endpoint another Viewer saved stays
+/// theirs: `taken`), the oldest beyond DEVICES_PER_VIEWER dropped, then a confirmation pushed to it.
+priv fn save_push_subscription(viewer_id: str, input: str, now_ms: i64) -> Option<str> needs { PushTransport, std.sys.Random, std.sys.Stdio, sql.Db } fails { sql.Error } {
+    let sub: SubInput = try { std.json.decode<SubInput>(input)? } catch { _ => return .None }
+    if sl.model.utf16_len(sub.endpoint) > 1000 || !is_push_endpoint(sub.endpoint) { return .None }
+    let pk: u64 = sl.model.utf16_len(sub.keys.p256dh)
+    let ak: u64 = sl.model.utf16_len(sub.keys.auth)
+    if pk < 40 || pk > 200 || ak < 16 || ak > 100 { return .None }
+    let created: str = sl.time.iso_ms(now_ms)
+    let saved = sql"INSERT INTO push_subscriptions (endpoint, viewer_id, p256dh, auth, created_at) VALUES (${sub.endpoint}, $viewer_id, ${sub.keys.p256dh}, ${sub.keys.auth}, $created) ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth WHERE push_subscriptions.viewer_id = $viewer_id RETURNING endpoint".query_as<SavedEndpoint>()?
+    if saved.len() == 0 { return .Some("{\"confirmed\":false,\"taken\":true}") }
+    sql"DELETE FROM push_subscriptions WHERE viewer_id = $viewer_id AND endpoint NOT IN (SELECT endpoint FROM push_subscriptions WHERE viewer_id = $viewer_id ORDER BY created_at DESC, endpoint DESC LIMIT $DEVICES_PER_VIEWER)".exec()?
+    let .Some(keys) = PushTransport.vapid() else { return .Some("{\"confirmed\":false}") }
+    let payload: str = "{\"title\":\"Alerts are on\",\"body\":\"Scores for what you follow, key moments in your Predictions and Fantasy Matchups. Tune each in the menu.\",\"url\":\"/\",\"tag\":\"sportsline-welcome\"}"
+    let failures = PushFailures.new()
+    let result = send_push(PushSub { endpoint: sub.endpoint.clone(), p256dh: sub.keys.p256dh.clone(), auth: sub.keys.auth.clone() }, payload, keys, 600, .None, mut failures, now_ms)
+    .Some("{\"confirmed\":${result is PushResult.Sent}}")
+}
+
+@derive(sql.Row)
+priv struct FnLeague { league: str }
+
+/// `openGame`: a Team's Game by its Source's number. A stored one opens whatever its day; else
+/// its day's schedule is synced once (within BACKFILL_DAYS back and OPEN_DAYS_AHEAD ahead).
+priv fn open_game(ctx: Ctx, league: sl.model.League, source_game_id: str, day: str, mut state: ApiState) -> str needs { Objects, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let source: str = slsources.source_name(league)
+    let known = lookup_ids("game", source, [source_game_id.clone()])?
+    if known.lookup(source_game_id) is .Some(g) { return "{\"gameId\":${std.json.encode(g)}}" }
+    let today: str = sl.sportsday.sports_day_of(ctx.now_ms)
+    if day < sl.sportsday.shift(today, -30) || day > sl.sportsday.shift(today, 3) { return "null" }
+    let key: str = if league.is_college() { "${league.code()}:$day:$source_game_id" } else { "${league.code()}:$day" }
+    let recent: bool = state.recent_syncs.any { r => r.0 == key && ctx.now_ms - r.1 < 60_000 }
+    if !recent {
+        let kept: Vec<(str, i64)> = []
+        for r in state.recent_syncs { if ctx.now_ms - r.1 < 60_000 { kept.push(r.clone()) } }
+        kept.push((key, ctx.now_ms))
+        state.recent_syncs = kept
+        let keep: Option<Keep> = if league.is_college() { .Some(Keep.Ids { ids: [source_game_id.clone()] }) } else { .None }
+        sync_league(league, day, ctx.now_ms, keep, league.is_college()) catch { SyncError { message } => return "\u{0}500\u{0}{\"error\":{\"message\":\"Something went wrong. Try again.\"}}" }
+    }
+    let again = lookup_ids("game", source, [source_game_id.clone()])?
+    match again.lookup(source_game_id) { .Some(g) => "{\"gameId\":${std.json.encode(g)}}", .None => "null" }
+}
+
+/// A cash out's id: a UUID (zod's `uuid()`).
+priv fn cash_out_id_refused(input: str) -> Option<str> {
+    if refused([ZField { name: "id", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return .Some(r) }
+    if !z_is_uuid(input_str(input, "id") ?? "") { return .Some(fn_user_error("Invalid UUID", 400)) }
+    .None
+}
+
+/// `kalshiGuarded`: a `UserError` as it is; anything else reported, and the Viewer told nothing
+/// was sold (a `TryAgain`).
+priv fn cash_guarded(move r: Result<str, CashFail>, step: str, ctx: Ctx) -> str needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    match r {
+        .Ok(body) => body,
+        .Err(CashFail.User { message, status }) => fn_user_error(message, status.to_u16()),
+        .Err(CashFail.Price { message, .. }) => fn_user_error(message, 409),
+        .Err(CashFail.Again { message }) => fn_user_error(message, 400),
+        .Err(CashFail.Other { message, .. }) => {
+            report_error("cash-out", message, [("step", std.json.encode(step)), ("viewerId", std.json.encode(ctx.viewer.id))], ctx.now_ms)
+            fn_user_error("Kalshi didn’t answer. Nothing was sold; try again.", 400)
+        },
+    }
+}
+
+@derive(sql.Row)
+priv struct FnId { id: str }
+
+@derive(sql.Row)
+priv struct TokenListRow { id: str, name: str, prefix: str, scopes: str, kind: str, created_at: str, last_used_at: Option<str> }
+
+/// `getApiTokens`: the Viewer's tokens that still work, newest first.
+priv fn read_api_tokens(viewer_id: str) -> str needs { sql.Db } fails { sql.Error } {
+    let parts: Vec<str> = []
+    for t in sql"SELECT id, name, prefix, scopes, kind, created_at, last_used_at FROM api_tokens WHERE viewer_id = $viewer_id AND revoked_at IS NULL ORDER BY created_at DESC".query_as<TokenListRow>()? {
+        parts.push("{\"id\":${std.json.encode(t.id)},\"name\":${std.json.encode(t.name)},\"prefix\":${std.json.encode(t.prefix)},\"scopes\":${sl.model.js_json_text(t.scopes)},\"kind\":${std.json.encode(t.kind)},\"createdAt\":${std.json.encode(t.created_at)},\"lastUsedAt\":${std.json.encode(t.last_used_at)}}")
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+@derive(sql.Row)
+priv struct ScopesRow { scopes: str }
+
+/// `setDeviceScopes`: a Mac app's opt-in scopes switched (none: no such Mac app).
+priv fn set_device_scopes(viewer_id: str, id: str, trade: Option<bool>, roster: Option<bool>) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let .Some(row) = sql"SELECT scopes FROM api_tokens WHERE id = $id AND viewer_id = $viewer_id AND kind = 'device' AND revoked_at IS NULL".query_opt<ScopesRow>()? else { return .None }
+    let on: Vec<str> = try { std.json.decode<Vec<str>>(row.scopes)? } catch { _ => [] }
+    if trade == .Some(true) && !on.contains("trade") { on.push("trade") }
+    if trade == .Some(false) { on.retain { s => s != "trade" } }
+    if roster == .Some(true) && !on.contains("roster") { on.push("roster") }
+    if roster == .Some(false) { on.retain { s => s != "roster" } }
+    let ordered: Vec<str> = []
+    for s in ["read", "account", "trade", "roster"] { if on.contains(s) { ordered.push(s.clone()) } }
+    let text: str = std.json.encode(ordered)
+    sql"UPDATE api_tokens SET scopes = $text WHERE id = $id AND viewer_id = $viewer_id".exec()?
+    .Some(text)
+}
+
+/// `Caps`: a limit per order and per day, each $1 up to CAP_LIMITS.
+priv fn caps_refused(input: str) -> Option<str> {
+    refused([
+        ZField { name: "maxOrderDollars", kind: .Num { min: .Some(1.0), max: .Some(1000.0) } },
+        ZField { name: "maxDailyDollars", kind: .Num { min: .Some(1.0), max: .Some(5000.0) } },
+    ], input)
+}
+
+/// A Kalshi failure outside the Viewer's words: reported, and the generic message.
+priv fn kalshi_failed(fn_name: str, message: str, ctx: Ctx) -> str needs { PushTransport, std.sys.Random, sql.Db, std.sys.Stdio } {
+    report_error("server-fn", message, [("fn", std.json.encode(fn_name))], ctx.now_ms)
+    "\u{0}500\u{0}{\"error\":{\"message\":\"Something went wrong. Try again.\"}}"
+}
+
+/// `connectKalshi` (a read-only key) and `connectTradeKey` (Read and Trade, never money): the
+/// key must sign a request Kalshi accepts and Kalshi must list it with those scopes; its private
+/// half is sealed before it's stored.
+priv fn connect_kalshi_key(trade: bool, input: str, ctx: Ctx, mut state: ApiState) -> str needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let viewer_id: str = ctx.viewer.id.clone()
+    if refused([ZField { name: "keyId", kind: .Str { min: .None, max: .None, datetime_offset: false } }], input) is .Some(r) { return r }
+    let key_id: str = sl.model.js_trim(input_str(input, "keyId") ?? "")
+    if sl.model.utf16_len(key_id) < 8 { return fn_user_error("Too small: expected string to have >=8 characters", 400) }
+    if sl.model.utf16_len(key_id) > 100 { return fn_user_error("Too big: expected string to have <=100 characters", 400) }
+    if refused([ZField { name: "privateKey", kind: .Str { min: .Some(64), max: .Some(10000), datetime_offset: false } }], input) is .Some(r) { return r }
+    if trade { if caps_refused(input) is .Some(r) { return r } }
+    let pem: str = input_str(input, "privateKey") ?? ""
+    let account = slsources.KalshiAccount.import(key_id, pem) catch { _ => return fn_user_error("That isn’t a private key Kalshi issues. Paste the whole key, including its BEGIN and END lines.", 400) }
+    let key_type: str = account.key_type()
+    let pacer = slsources.KalshiPacer {}
+    let listed: Result<Vec<sl.kalshi.KalshiApiKey>, slsources.KalshiError> = try slsources.kalshi_api_keys(account, mut pacer)
+    account.close()
+    let keys: Vec<sl.kalshi.KalshiApiKey> = match listed {
+        .Ok(k) => k,
+        .Err(e) => {
+            if e.status == 401 || e.status == 403 { return fn_user_error(if trade { "Kalshi didn’t accept this key. Check the key ID matches the private key, and that the key has the Read scope." } else { "Kalshi didn’t accept this key. Check the key ID matches the private key." }, 400) }
+            return fn_user_error("Couldn’t reach Kalshi to check the key. Try again.", 400)
+        },
+    }
+    let found: Option<sl.kalshi.KalshiApiKey> = keys.find { k => k.api_key_id == key_id }
+    let scopes: Option<Vec<str>> = match found { .Some(k) => k.scopes.clone(), .None => .None }
+    if trade && !sl.kalshi.is_trade_only(scopes) { return fn_user_error("Sportsline needs a key with exactly the Read and Trade scopes: one that can trade but never withdraw or transfer money. Create one in Kalshi with only those.", 400) }
+    if !trade && !sl.kalshi.is_read_only(scopes) { return fn_user_error("This key can trade. Sportsline only accepts read-only keys: create one with only the Read scope in Kalshi.", 400) }
+    let (ciphertext, iv) = seal(state.kalshi_secret, pem, if trade { "kalshi-trade" } else { "kalshi-read" }, viewer_id) catch { e => return kalshi_failed("connect", e.message, ctx) }
+    let scope_text: str = std.json.encode(scopes ?? [])
+    let now: str = sl.time.iso_ms(ctx.now_ms)
+    if trade {
+        let per_order: f64 = input_num(input, "maxOrderDollars") ?? 0.0
+        let per_day: f64 = std.num.max(input_num(input, "maxDailyDollars") ?? 0.0, per_order)
+        sql"INSERT INTO kalshi_trade_keys (viewer_id, key_id, key_type, key_ciphertext, key_iv, scopes, max_order_dollars, max_daily_dollars, connected_at) VALUES ($viewer_id, $key_id, $key_type, $ciphertext, $iv, $scope_text, $per_order, $per_day, $now) ON CONFLICT (viewer_id) DO UPDATE SET viewer_id = excluded.viewer_id, key_id = excluded.key_id, key_type = excluded.key_type, key_ciphertext = excluded.key_ciphertext, key_iv = excluded.key_iv, scopes = excluded.scopes, max_order_dollars = excluded.max_order_dollars, max_daily_dollars = excluded.max_daily_dollars, connected_at = excluded.connected_at".exec()?
+        return "null"
+    }
+    sql"INSERT INTO kalshi_accounts (viewer_id, key_id, key_type, key_ciphertext, key_iv, scopes, status, last_error, connected_at, synced_at, change_display) VALUES ($viewer_id, $key_id, $key_type, $ciphertext, $iv, $scope_text, 'ok', NULL, $now, NULL, 'dollars') ON CONFLICT (viewer_id) DO UPDATE SET viewer_id = excluded.viewer_id, key_id = excluded.key_id, key_type = excluded.key_type, key_ciphertext = excluded.key_ciphertext, key_iv = excluded.key_iv, scopes = excluded.scopes, status = excluded.status, last_error = excluded.last_error, connected_at = excluded.connected_at, synced_at = excluded.synced_at, change_display = excluded.change_display".exec()?
+    // The first sync now, so Predictions appear straight away.
+    let synced: Result<KalshiSynced, KalshiStepError> = try sync_kalshi_account(viewer_id, state.kalshi_secret, ctx.now_ms)
+    match synced {
+        .Ok(_) => { let _ = refresh_prices(.Some(viewer_id.clone()), state.kalshi_secret, ctx.now_ms) catch { _ => 0 } },
+        .Err(e) => report_error("kalshi", e.message, [("viewerId", std.json.encode(viewer_id)), ("step", std.json.encode("connect"))], ctx.now_ms),
+    }
+    start_viewer_sync(viewer_id, ctx.now_ms)
+    "{\"keyId\":${std.json.encode(key_id)},\"status\":\"ok\",\"lastError\":null,\"syncedAt\":${std.json.encode(sl.time.iso_ms(ctx.now_ms))},\"changeDisplay\":\"dollars\"}"
+}
+
+@derive(sql.Row)
+priv struct BetRequestRow { picks: i64 }
+
+@derive(sql.Row)
+priv struct TrendPickFull { id: str, request_id: str, viewer_id: str, rank: i64, market_ticker: str, side: str, market_kind: str, title: str, game_label: str, league: str, game_id: str, starts_at: str, price: f64, fair: f64, trend_chance: f64, edge: f64, placed_at: Option<str>, placed_via: Option<str>, placed_contracts: Option<f64>, placed_cost: Option<f64>, pnl: Option<f64>, result: Option<str>, settled_at: Option<str>, created_at: str }
+
+priv fn on(x: Option<f64>) -> str { match x { .Some(v) => sl.model.js_string(v), .None => "null" } }
+
+/// `getBetRecord`: what came of find_bet's picks, and the latest fifteen.
+priv fn read_bet_record(viewer_id: str) -> str needs { sql.Db } fails { sql.Error } {
+    let requests: Vec<sl.sharp.RequestRow> = []
+    for r in sql"SELECT picks FROM bet_requests WHERE viewer_id = $viewer_id".query_as<BetRequestRow>()? { requests.push(sl.sharp.RequestRow { picks: r.picks.to_f64() }) }
+    let picks = sql"SELECT id, request_id, viewer_id, rank, market_ticker, side, market_kind, title, game_label, league, game_id, starts_at, price, fair, trend_chance, edge, placed_at, placed_via, placed_contracts, placed_cost, pnl, result, settled_at, created_at FROM trend_picks WHERE viewer_id = $viewer_id".query_as<TrendPickFull>()?
+    let outcomes: Vec<sl.sharp.TrendPickOutcome> = []
+    for p in picks { outcomes.push(sl.sharp.TrendPickOutcome { placed_at: p.placed_at.clone(), placed_via: p.placed_via.clone(), result: p.result.clone(), pnl: p.pnl }) }
+    let stats = sl.sharp.trend_stats(requests, outcomes)
+    let recent: Vec<TrendPickFull> = picks.clone()
+    recent.sort_by { a, b => let c: i64 = sl.time.text_compare(b.created_at, a.created_at); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    let rows: Vec<str> = []
+    for p in recent {
+        if rows.len() >= 15 { break }
+        rows.push("{\"id\":${std.json.encode(p.id)},\"requestId\":${std.json.encode(p.request_id)},\"viewerId\":${std.json.encode(p.viewer_id)},\"rank\":${p.rank},\"marketTicker\":${std.json.encode(p.market_ticker)},\"side\":${std.json.encode(p.side)},\"marketKind\":${std.json.encode(p.market_kind)},\"title\":${std.json.encode(p.title)},\"gameLabel\":${std.json.encode(p.game_label)},\"league\":${std.json.encode(p.league)},\"gameId\":${std.json.encode(p.game_id)},\"startsAt\":${std.json.encode(p.starts_at)},\"price\":${sl.model.js_string(p.price)},\"fair\":${sl.model.js_string(p.fair)},\"trendChance\":${sl.model.js_string(p.trend_chance)},\"edge\":${sl.model.js_string(p.edge)},\"placedAt\":${std.json.encode(p.placed_at)},\"placedVia\":${std.json.encode(p.placed_via)},\"placedContracts\":${on(p.placed_contracts)},\"placedCost\":${on(p.placed_cost)},\"pnl\":${on(p.pnl)},\"result\":${std.json.encode(p.result)},\"settledAt\":${std.json.encode(p.settled_at)},\"createdAt\":${std.json.encode(p.created_at)}}")
+    }
+    "{\"stats\":${std.json.encode(stats)},\"recent\":[${std.text.join(rows, ",")}]}"
+}
+
+@derive(sql.Row)
+priv struct JobRunRow { name: str, every_ms: i64, last_started_at: Option<str>, last_ok_at: Option<str>, last_error_at: Option<str>, last_error: Option<str>, last_duration_ms: Option<i64>, runs: i64, failures: i64 }
+
+@derive(sql.Row)
+priv struct ErrorEventRow { fingerprint: str, scope: str, message: str, count: i64, first_at: str, last_at: str, context: Option<str> }
+
+@derive(sql.Row)
+priv struct UserNameRow { id: str, name: str }
+
+@derive(sql.Row)
+priv struct AccountStatusRow { viewer_id: str, status: str, last_error: Option<str>, synced_at: Option<str> }
+
+/// `isStale`: a job not seen succeeding (or starting) for two of its periods.
+priv fn job_stale(j: JobRunRow, now_ms: i64) -> bool {
+    let since: Option<i64> = sl.time.parse_opt(j.last_ok_at.clone() ?? j.last_started_at.clone() ?? "")
+    match since { .Some(t) => now_ms - t > j.every_ms * 2, .None => true }
+}
+
+/// `getOpsHealth`: the jobs, the accounts' sync and the latest errors (admins only; others see
+/// who the server took them for).
+priv fn read_ops_health(ctx: Ctx) -> str needs { sql.Db, std.sys.Stdio } fails { sql.Error } {
+    if !is_admin(ctx.admin_emails, ctx.viewer.email) {
+        std.sys.Stdio.eprintln("[ops] health denied")
+        return "{\"denied\":true,\"email\":${std.json.encode(ctx.viewer.email)}}"
+    }
+    let jobs = sql"SELECT name, every_ms, last_started_at, last_ok_at, last_error_at, last_error, last_duration_ms, runs, failures FROM job_runs".query_as<JobRunRow>()?
+    let errors = sql"SELECT fingerprint, scope, message, count, first_at, last_at, context FROM error_events ORDER BY last_at DESC LIMIT 60".query_as<ErrorEventRow>()?
+    let users = sql"SELECT id, name FROM user".query_as<UserNameRow>()?
+    let sorted: Vec<JobRunRow> = jobs.clone()
+    sorted.sort_by { a, b =>
+        let sa: i64 = if job_stale(a, ctx.now_ms) { 1 } else { 0 }
+        let sb: i64 = if job_stale(b, ctx.now_ms) { 1 } else { 0 }
+        if sa != sb { if sb > sa { std.Ordering.Greater } else { std.Ordering.Less } } else { let c: i64 = sl.time.text_compare(a.name, b.name); if c < 0 { std.Ordering.Less } else if c > 0 { std.Ordering.Greater } else { std.Ordering.Equal } }
+    }
+    let job_parts: Vec<str> = []
+    for j in sorted {
+        job_parts.push("{\"name\":${std.json.encode(j.name)},\"everyMs\":${j.every_ms},\"lastStartedAt\":${std.json.encode(j.last_started_at)},\"lastOkAt\":${std.json.encode(j.last_ok_at)},\"lastErrorAt\":${std.json.encode(j.last_error_at)},\"lastError\":${std.json.encode(j.last_error)},\"lastDurationMs\":${std.json.encode(j.last_duration_ms)},\"runs\":${j.runs},\"failures\":${j.failures},\"stale\":${job_stale(j, ctx.now_ms)}}")
+    }
+    let account_parts: Vec<str> = []
+    for (provider, rows) in [("kalshi", sql"SELECT viewer_id, status, last_error, synced_at FROM kalshi_accounts".query_as<AccountStatusRow>()?), ("espn", sql"SELECT viewer_id, status, last_error, synced_at FROM espn_accounts".query_as<AccountStatusRow>()?), ("sleeper", sql"SELECT viewer_id, status, last_error, synced_at FROM sleeper_accounts".query_as<AccountStatusRow>()?)] {
+        for r in rows {
+            let who: str = match (users.find { u => u.id == r.viewer_id }) { .Some(u) => u.name.clone(), .None => r.viewer_id.clone() }
+            account_parts.push("{\"viewer\":${std.json.encode(who)},\"provider\":${std.json.encode(provider)},\"status\":${std.json.encode(r.status)},\"lastError\":${std.json.encode(r.last_error)},\"syncedAt\":${std.json.encode(r.synced_at)}}")
+        }
+    }
+    let error_parts: Vec<str> = []
+    for e in errors {
+        let details: str = match e.context { .Some(c) => std.json.encode(sl.model.js_json_pretty(c)), .None => "null" }
+        error_parts.push("{\"fingerprint\":${std.json.encode(e.fingerprint)},\"scope\":${std.json.encode(e.scope)},\"message\":${std.json.encode(e.message)},\"count\":${e.count},\"firstAt\":${std.json.encode(e.first_at)},\"lastAt\":${std.json.encode(e.last_at)},\"details\":$details}")
+    }
+    "{\"jobs\":[${std.text.join(job_parts, ",")}],\"accounts\":[${std.text.join(account_parts, ",")}],\"errors\":[${std.text.join(error_parts, ",")}]}"
+}
+
+@derive(sql.Row)
+priv struct LastAtRow { last_at: str }
+
+@derive(sql.Row)
+priv struct CountRow { n: i64 }
+
+/// `reportClientError`: a browser's crash, recorded as `reportError` records one, at most
+/// PER_MINUTE a Viewer here, each kind once a minute, and thirty new kinds an hour.
+priv fn report_client_error(input: str, ctx: Ctx, mut state: ApiState) needs { PushTransport, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let minute: i64 = ctx.now_ms / 60_000
+    let kept: Vec<(str, i64)> = []
+    let taken: i64 = 1
+    for (k, m) in state.client_errors { if m == minute { kept.push((k.clone(), m)); if k == ctx.viewer.id { taken += 1 } } }
+    kept.push((ctx.viewer.id.clone(), minute))
+    state.client_errors = kept
+    if taken > 10 { return }
+    let raw: str = input_str(input, "message") ?? ""
+    let message: str = if raw == "" { "Error" } else { raw }
+    let kind: str = fingerprint_of("client", js_slice_units(message, 500))
+    match sql"SELECT last_at FROM error_events WHERE fingerprint = $kind".query_opt<LastAtRow>()? {
+        .Some(seen) => { if ctx.now_ms - (sl.time.parse_opt(seen.last_at) ?? 0) < 60_000 { return } },
+        .None => {
+            let since: str = sl.time.iso_ms(ctx.now_ms - 3_600_000)
+            let fresh = sql"SELECT count(*) AS n FROM error_events WHERE scope = 'client' AND first_at >= $since".query_opt<CountRow>()?
+            if (match fresh { .Some(f) => f.n, .None => 0 }) >= 30 { return }
+        },
+    }
+    let context: Vec<(str, str)> = [("viewerId", std.json.encode(ctx.viewer.id))]
+    if input_str(input, "path") is .Some(p) { context.push(("path", std.json.encode(p))) }
+    if input_str(input, "kind") is .Some(k) { context.push(("kind", std.json.encode(k))) }
+    if input_str(input, "stack") is .Some(st) { context.push(("stack", std.json.encode(js_slice_units(st, 2000)))) }
+    report_error("client", message, context, ctx.now_ms)
+}
+
+@derive(sql.Row)
+priv struct LeagueCountRow { league: str, n: i64 }
+
+@derive(sql.Row)
+priv struct EmptyLeagueRow { league: str }
+
+priv fn games_on(day: str) -> Vec<(str, i64)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(str, i64)> = []
+    for r in sql"SELECT league, count(*) AS n FROM games WHERE sports_day = $day GROUP BY league".query_as<LeagueCountRow>()? { out.push((r.league.clone(), r.n)) }
+    out
+}
+
+/// `ensureSportsDay`: a past Sports Day (within BACKFILL_DAYS) gets its Games, each League's
+/// schedule synced once (`syncPastDay`); a League found empty isn't asked again for a day.
+priv fn ensure_sports_day(day: str, ctx: Ctx) -> str needs { Objects, PushTransport, slsources.Feed, sql.Db, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    let today: str = sl.sportsday.sports_day_of(ctx.now_ms)
+    if day >= today || day < sl.sportsday.shift(today, -30) { return "{\"games\":0,\"loading\":false}" }
+    let stored = games_on(day)?
+    let total: i64 = 0
+    for (_, n) in stored { total += n }
+    if total > 0 { return "{\"games\":$total,\"loading\":false}" }
+    let since: str = sl.time.iso_ms(ctx.now_ms - 86_400_000)
+    let known: Vec<str> = []
+    for r in sql"SELECT league FROM empty_days WHERE sports_day = $day AND checked_at >= $since".query_as<EmptyLeagueRow>()? { known.push(r.league.clone()) }
+    let pending: Vec<sl.model.League> = []
+    for l in active_leagues() { if !known.contains(l.code()) { pending.push(l) } }
+    if pending.len() == 0 { return "{\"games\":0,\"loading\":false}" }
+    let ok: Vec<bool> = []
+    for l in pending {
+        let r: Result<(), SyncError> = try sync_league(l, day, ctx.now_ms, .None, false)
+        match r {
+            .Ok(_) => ok.push(true),
+            .Err(e) => {
+                ok.push(false)
+                // A rate limit clears itself; the next open tries that League again.
+                if !sl.re.matches(e.message, "\\b429\\b") { report_error("schedule", e.message, [("sportsDay", std.json.encode(day))], ctx.now_ms) }
+            },
+        }
+    }
+    let after = games_on(day)?
+    let checked: str = sl.time.iso_ms(ctx.now_ms)
+    for i in 0..pending.len() {
+        let code: str = pending[i].code()
+        if ok[i] && !(after.any { a => a.0 == code && a.1 > 0 }) {
+            sql"INSERT INTO empty_days (league, sports_day, checked_at) VALUES ($code, $day, $checked) ON CONFLICT (league, sports_day) DO UPDATE SET checked_at = excluded.checked_at".exec()?
+        }
+    }
+    let games: i64 = 0
+    for (_, n) in after { games += n }
+    "{\"games\":$games,\"loading\":${games > 0}}"
+}

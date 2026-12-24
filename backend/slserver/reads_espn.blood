@@ -1,0 +1,209 @@
+/// A Viewer's ESPN league read while they look (`fantasy/sync.ts`:
+/// readLeagueMatchup, readActivity, readAvailable), and every league's
+/// Available players' next Games (`attachNextGames`). A public league
+/// reads without cookies.
+namespace slserver
+
+priv fn espn_session_of(r: LeagueFullRow, secret: str) -> Option<slsources.EspnSession> needs { sql.Db, std.sys.Random } fails { FantasyStepError } {
+    load_espn_session(r.viewer_id, secret) catch { e => fail FantasyStepError { status: e.status, message: e.message.clone(), network: false } }
+}
+
+priv fn espn_err(e: slsources.EspnError) -> FantasyStepError { FantasyStepError { status: e.status.to_i64(), message: e.message.clone(), network: e.status == 0 } }
+
+/// Another Matchup in an ESPN league, `team_id` on the left, read in full.
+pub fn read_espn_other_matchup(r: LeagueFullRow, team_id: i64, now_ms: i64, secret: str) -> Option<sl.fantasy.MatchupView> needs { slsources.Feed, sql.Db, std.sys.Random } fails { FantasyStepError } {
+    if r.provider != "espn" { return .None }
+    if !is_other_matchup(r.matchup, team_id) { return .None }
+    let session = espn_session_of(r, secret)?
+    let raw = slsources.league_views(session, r.sport_of(), r.season, r.league_id, .None) catch { e => fail espn_err(e) }
+    let .Some(league) = decode_opt<sl.fantasy.WireLeague>(raw.json) else { return .None }
+    let view = sl.fantasy.read_matchup(r.sport_of(), league, team_id, sl.sportsday.sports_day_of(now_ms))
+    let .Some(v) = view else { return .None }
+    let x = v.clone()
+    attach_matchup(r.sport_of(), r.provider, r.id, mut x, now_ms) catch { e => fail of_db_f(e) }
+    .Some(x)
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Topics { @std.Json(omit_empty: true) topics: Option<Vec<sl.fantasy.WireTopic>> }
+
+@derive(sql.Row)
+priv struct PlayerName { id: str, name: str }
+
+priv fn unnamed(espn_id: i64) -> str { "Player $espn_id" }
+
+/// `card?.fullName ?? rostered.get(espnId) ?? unnamed(espnId)`.
+priv fn card_name(card: Option<slsources.PlayerCard>, kept: Option<str>, id: i64) -> str {
+    if card is .Some(c) && c.full_name is .Some(n) { return n.clone() }
+    match kept { .Some(k) => k.clone(), .None => unnamed(id) }
+}
+
+/// An ESPN league's Activity, read now: its feed, who its Players are (ESPN's
+/// cards, its pool, the rosters kept), claims, matched to ours.
+pub fn read_espn_league_activity(r: LeagueFullRow, now_ms: i64, secret: str) -> Option<sl.fantasy.LeagueActivity> needs { slsources.Feed, sql.Db, std.sys.Random } fails { FantasyStepError } {
+    if r.provider != "espn" { return .None }
+    let session = espn_session_of(r, secret)?
+    let sport = r.sport_of()
+    let topics: Vec<sl.model.RawJson> = slsources.league_activity(session.clone(), sport, r.season, r.league_id) catch { e => fail espn_err(e) }
+    let wire: Vec<sl.fantasy.WireTopic> = []
+    for t in topics { if decode_opt<sl.fantasy.WireTopic>(t.json) is .Some(x) { wire.push(x) } }
+    let ids_n = sl.fantasy.espn_activity_player_ids(wire)
+    let ids: Vec<i64> = []
+    for n in ids_n { ids.push(n.v.to_i64()) }
+    let cards: Vec<slsources.PlayerCard> = if ids.len() == 0 { [] } else { slsources.player_cards(session.clone(), sport, r.season, r.league_id, ids) ?? [] }
+    let waivers: Vec<sl.model.RawJson> = slsources.waiver_claims(session.clone(), sport, r.season, r.league_id)
+    let known: Map<i64, slsources.PlayerCard> = Map.new()
+    for c in cards { known.insert(c.id, c.clone()) }
+    // ESPN may not honour a lookup by id for every Player: its pool names the rest.
+    let missing: bool = ids.any { id => match known.lookup(id) { .Some(c) => match c.full_name { .Some(n) => n == "", .None => true }, .None => true } }
+    if missing {
+        let pool: Vec<slsources.PlayerCard> = slsources.player_pool(session.clone(), sport, r.season, r.league_id) ?? []
+        for c in pool {
+            let has: bool = match known.lookup(c.id) { .Some(k) => match k.full_name { .Some(n) => n != "", .None => false }, .None => false }
+            if !has { known.insert(c.id, c.clone()) }
+        }
+    }
+    let rostered: Map<i64, str> = Map.new()
+    if r.rosters is .Some(t) {
+        if decode_opt<sl.fantasy.LeagueRosters>(t) is .Some(lr) { for team in lr.teams { for p in team.players { rostered.insert(p.espn_id, p.name.clone()) } } }
+    }
+    let entries = sl.fantasy.read_espn_activity(wire, { id =>
+        let card: Option<slsources.PlayerCard> = known.lookup(id)
+        sl.fantasy.ActivityPlayer {
+            espn_id: id,
+            name: card_name(card, rostered.lookup(id), id),
+            position_id: match card { .Some(c) => c.default_position_id, .None => .None },
+            pro_team_id: match card { .Some(c) => c.pro_team_id, .None => .None },
+        }
+    }) catch { _ => fail FantasyStepError { status: -1, message: "Invalid time value", network: false } }
+    let claims_wire: Vec<sl.fantasy.WireWaiver> = []
+    for w in waivers { if decode_opt<sl.fantasy.WireWaiver>(w.json) is .Some(x) { claims_wire.push(x) } }
+    sl.fantasy.attach_claims(mut entries, sl.fantasy.espn_claims(claims_wire))
+    let activity = sl.fantasy.LeagueActivity { teams: [], entries }
+    attach_activity(sport, r.id, mut activity) catch { e => fail of_db_f(e) }
+    name_from_ours(mut activity) catch { e => fail of_db_f(e) }
+    activity.teams = league_teams_of(r)
+    .Some(activity)
+}
+
+/// Players ESPN didn't name, named from ours (ESPN's ids are our Source's).
+priv fn name_from_ours(mut activity: sl.fantasy.LeagueActivity) needs { sql.Db } fails { sql.Error } {
+    let missing: Vec<str> = []
+    for e in activity.entries {
+        for i in e.items {
+            let pid: Option<str> = sl.model.tri_get<str>(i.player.player_id)
+            if i.player.name == unnamed(i.player.espn_id) && pid is .Some(p) && p != "" && !missing.contains(p) { missing.push(p.clone()) }
+        }
+    }
+    if missing.len() == 0 { return }
+    let names: Map<str, str> = Map.new()
+    for row in sql"SELECT id, name FROM players WHERE id IN ${sql.list(missing)}".query_as<PlayerName>()? { names.insert(row.id.clone(), row.name.clone()) }
+    for j in 0..activity.entries.len() {
+        for k in 0..activity.entries[j].items.len() {
+            let p = activity.entries[j].items[k].player.clone()
+            if p.name != unnamed(p.espn_id) { continue }
+            if sl.model.tri_get<str>(p.player_id) is .Some(id) { p.name = names.lookup(id) ?? p.name.clone() }
+            activity.entries[j].items[k].player = p
+        }
+    }
+}
+
+/// The league's teams: the Standings' rows, else the rosters kept.
+priv fn league_teams_of(r: LeagueFullRow) -> Vec<sl.fantasy.ActivityTeam> {
+    let out: Vec<sl.fantasy.ActivityTeam> = []
+    if r.standings is .Some(t) {
+        if decode_opt<sl.fantasy.Standings>(t) is .Some(s) {
+            for row in s.rows { out.push(sl.fantasy.ActivityTeam { team_id: row.team_id, name: row.name.clone(), abbrev: row.abbrev.clone() }) }
+            return out
+        }
+    }
+    if r.rosters is .Some(t) {
+        if decode_opt<sl.fantasy.LeagueRosters>(t) is .Some(lr) { for team in lr.teams { out.push(sl.fantasy.ActivityTeam { team_id: team.team_id, name: team.name.clone(), abbrev: team.abbrev.clone() }) } }
+    }
+    out
+}
+
+// ---- Available players ----
+
+/// An ESPN league's free agents and waiver Players (the first 300), matched to ours.
+pub fn read_espn_available_players(r: LeagueFullRow, secret: str) -> Option<sl.fantasy.AvailablePlayers> needs { slsources.Feed, sql.Db, std.sys.Random } fails { FantasyStepError } {
+    if r.provider != "espn" { return .None }
+    let session = espn_session_of(r, secret)?
+    let raw = slsources.available_players(session, r.sport_of(), r.season, r.league_id, 300) catch { e => fail espn_err(e) }
+    let entries: Vec<sl.fantasy.WireAvailable> = []
+    for e in raw { if decode_opt<sl.fantasy.WireAvailable>(e.json) is .Some(x) { entries.push(x) } }
+    let cats: Option<Vec<sl.fantasy.LeagueCategory>> = match decode_opt<sl.fantasy.MatchupView>(r.matchup ?? "null") {
+        .Some(v) => match v.categories {
+            .Some(cs) => { let out: Vec<sl.fantasy.LeagueCategory> = []; for c in cs { out.push(sl.fantasy.LeagueCategory { stat_id: c.stat_id, label: c.label.clone(), reverse: c.reverse }) }; .Some(out) },
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let available = sl.fantasy.read_espn_available(entries, r.sport_of(), r.season.to_f64(), cats)
+    attach_available(r.sport_of(), r.id, mut available) catch { e => fail of_db_f(e) }
+    .Some(available)
+}
+
+/// Every Available player matched to ours (any provider's).
+pub fn attach_available(sport: sl.fantasy.FantasySport, row_id: str, mut available: sl.fantasy.AvailablePlayers) needs { sql.Db } fails { sql.Error } {
+    let everyone: Vec<Attachable> = []
+    for p in available.players { everyone.push(Attachable { espn_id: p.espn_id, source_player_id: p.source_player_id.clone(), name: p.name.clone(), pro_team_id: p.pro_team_id }) }
+    let a = attach_ours(sport, row_id, everyone)?
+    for i in 0..available.players.len() {
+        let p = available.players[i].clone()
+        let (player_id, headshot, team_id, logo, abbrev) = attached_fields_of(sport, a, p.espn_id, p.source_player_id.clone(), p.pro_team_id)
+        p.player_id = player_id
+        if headshot is .Some(h) { p.headshot = h }
+        p.team_id = team_id
+        p.team_logo = logo
+        p.team_abbrev = abbrev
+        available.players[i] = p
+    }
+}
+
+/// Each Available player's Team's next Game, from ESPN's pro schedule; a
+/// schedule that won't read leaves them unset (`attachNextGames`).
+pub fn attach_next_games(sport: sl.fantasy.FantasySport, season: i64, mut available: sl.fantasy.AvailablePlayers, now_ms: i64, mut cache: slsources.ProScheduleCache) needs { slsources.Feed } {
+    let read: Result<sl.model.RawJson, slsources.EspnError> = try slsources.pro_schedule(mut cache, sport, season, now_ms)
+    let .Ok(raw) = read else { return }
+    let .Some(wire) = decode_opt<sl.fantasy.WireProSchedule>(raw.json) else { return }
+    let next = sl.fantasy.next_games(wire, now_ms.to_f64())
+    for i in 0..available.players.len() {
+        let p = available.players[i].clone()
+        p.next_game = match p.pro_team_id {
+            .None => "null",
+            .Some(t) => match (next.find_index { n => n.id.v.to_i64() == t }) { .Some(k) => std.json.encode(next[k].game), .None => "null" },
+        }
+        available.players[i] = p
+    }
+}
+
+/// Another day of a category Matchup, read from ESPN and not stored: `None`
+/// unless an ESPN category league's other day (of the Viewer's Matchup, or
+/// `team_id`'s, one of its other Matchups).
+pub fn read_espn_day(r: LeagueFullRow, scoring_period: i64, team_id: Option<i64>, secret: str) -> Option<sl.fantasy.MatchupDay> needs { slsources.Feed, sql.Db, std.sys.Random } fails { FantasyStepError } {
+    if r.provider != "espn" || r.team_id is .None { return .None }
+    let .Some(m) = decode_opt<sl.fantasy.MatchupView>(r.matchup ?? "null") else { return .None }
+    if m.categories is .None { return .None }
+    let days: Vec<i64> = m.days.clone() ?? []
+    if !days.contains(scoring_period) || scoring_period == m.scoring_period { return .None }
+    let team: i64 = team_id ?? (r.team_id ?? 0)
+    if team_id is .Some(t) && !is_other_matchup(r.matchup, t) { return .None }
+    let .Some(session) = espn_session_of(r, secret)? else { return .None }
+    let raw = slsources.league_views(.Some(session), r.sport_of(), r.season, r.league_id, .Some(scoring_period)) catch { e => fail espn_err(e) }
+    let .Some(league) = decode_opt<sl.fantasy.WireLeague>(raw.json) else { return .None }
+    let day = sl.fantasy.read_matchup_day(r.sport_of(), league, team, scoring_period, .Some(m.matchup_period))
+    let .Some(d) = day else { return .None }
+    let x = d.clone()
+    let everyone: Vec<Attachable> = []
+    for p in x.mine { everyone.push(attachable_of(p)) }
+    if x.opponent is .Some(o) { for p in o { everyone.push(attachable_of(p)) } }
+    let a = attach_ours(r.sport_of(), r.id, everyone) catch { e => fail of_db_f(e) }
+    for i in 0..x.mine.len() { attach_lineup_player(r.sport_of(), a, mut x.mine[i]) }
+    if x.opponent is .Some(o) {
+        let y = o.clone()
+        for i in 0..y.len() { attach_lineup_player(r.sport_of(), a, mut y[i]) }
+        x.opponent = .Some(y)
+    }
+    .Some(x)
+}

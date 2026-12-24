@@ -1,0 +1,154 @@
+/// Settling what's in flight on Kalshi (the Viewer's ViewerSync, `trades`
+/// task): Agents' approved orders whose outcome wasn't recorded
+/// (`agents/reconcile.ts`), and the Viewer's own cash outs
+/// (`kalshi/cashOutRun.ts`'s `reconcileCashOuts`). Each is looked up on
+/// Kalshi from a few minutes after it was sent.
+namespace slserver
+
+priv const SETTLE_AFTER_MS: i64 = 3 * 60_000
+
+@derive(Eq, Show, std.Json)
+pub struct KalshiOrder {
+    pub order_id: str,
+    @std.Json(omit_empty: true) pub client_order_id: Option<str>,
+    @std.Json(omit_empty: true) pub status: Option<str>,
+    @std.Json(omit_empty: true) pub fill_count: Option<sl.model.Num>,
+    @std.Json(omit_empty: true) pub fill_count_fp: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+priv struct OrdersPage { @std.Json(omit_empty: true) orders: Option<Vec<KalshiOrder>>, @std.Json(omit_empty: true) cursor: Option<str> }
+
+/// The order sent for `id` (its client order id), from a minute before it
+/// went, over up to five pages of the market's orders.
+pub fn find_order(a: slsources.KalshiAccount, mut p: slsources.KalshiPacer, id: str, ticker: str, decided_at: Option<str>, created_at: str) -> Option<KalshiOrder> needs { slsources.Feed, std.sys.Clock, std.sys.Random } fails { slsources.KalshiError } {
+    let at: i64 = sl.time.parse_opt(decided_at.clone() ?? created_at.clone()) ?? 0
+    let since: i64 = (at.to_f64() / 1000.0).floor().to_i64() - 60
+    let cursor: str = ""
+    for _ in 0..5 {
+        let r = slsources.kalshi_get<OrdersPage>(a, mut p, "/portfolio/orders?ticker=${sl.push.encode_uri_component(ticker)}&min_ts=$since&limit=200${if cursor != "" { "&cursor=${sl.push.encode_uri_component(cursor)}" } else { "" }}")?
+        for o in r.orders ?? [] { if o.client_order_id == .Some(id.clone()) { return .Some(o.clone()) } }
+        cursor = r.cursor.clone() ?? ""
+        if cursor == "" { break }
+    }
+    .None
+}
+
+/// `fillStatus` for a fractional count (a cash out's contracts).
+priv fn fill_status_f(filled: f64, count: f64) -> str { if filled == 0.0 { "unfilled" } else if filled < count { "partial" } else { "filled" } }
+
+/// `Number(order.fill_count_fp ?? order.fill_count ?? 0) || 0`.
+pub fn reported_fills(o: KalshiOrder) -> f64 {
+    let n: f64 = match o.fill_count_fp { .Some(s) => sl.model.js_to_number(s), .None => match o.fill_count { .Some(x) => x.v, .None => 0.0 } }
+    if n != n { 0.0 } else { n }
+}
+
+
+priv fn kalshi_job(e: slsources.KalshiError) -> JobError { job_error_of_kalshi(e) }
+priv fn db_job(e: sql.Error) -> JobError { job_error("D1_ERROR: ${std.text.show(e)}") }
+priv fn step_job(e: KalshiStepError) -> JobError { JobError { text: if e.status == 0 { "TypeError: ${e.message}" } else { "Error: ${e.message}" }, message: e.message.clone() } }
+priv fn cash_job(e: CashFail) -> JobError {
+    match e {
+        CashFail.Other { message, status } => JobError { text: if status == 0 { "TypeError: $message" } else { "Error: $message" }, message: message.clone() },
+        CashFail.User { message, .. } => job_error(message),
+        CashFail.Price { message, .. } => job_error(message),
+        CashFail.Again { message } => job_error(message),
+    }
+}
+
+/// The account to look things up with: the trade key's, else the read key's.
+priv fn reconcile_account(viewer_id: str, secret: str) -> Option<slsources.KalshiAccount> needs { sql.Db, std.sys.Random } fails { JobError } {
+    match trade_key_row(viewer_id) catch { e => fail db_job(e) } {
+        .Some(k) => .Some(trade_account(k, secret) catch { e => fail step_job(e) }),
+        .None => load_kalshi_account(viewer_id, secret) catch { e => fail step_job(e) },
+    }
+}
+
+// ---- Agents' orders (`reconcileTrades`) ----
+
+/// Approved orders still unsettled (placing, or Kalshi didn't answer)
+/// three minutes on: what Kalshi did with each. The number settled.
+pub fn reconcile_trades(viewer_id: str, secret: str, now_ms: i64) -> i64 needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { JobError } {
+    let before: str = sl.time.iso_ms(now_ms - SETTLE_AFTER_MS)
+    // As `trade_proposals_viewer_idx` walks them.
+    let open = sql"SELECT ${sql.frag(PROPOSAL_COLUMNS)} FROM trade_proposals WHERE viewer_id = $viewer_id AND status IN ('placing', 'unknown') AND decided_at <= $before ORDER BY created_at, rowid".query_as<ProposalRow>() catch { e => fail db_job(e) }
+    if open.len() == 0 { return 0 }
+    let .Some(a) = reconcile_account(viewer_id, secret)? else { return 0 }
+    let pacer = slsources.KalshiPacer {}
+    let settled: i64 = 0
+    let failed: Option<JobError> = .None
+    for p in open {
+        let r: Result<bool, JobError> = try settle_trade(a, mut pacer, p)
+        match r { .Ok(true) => { settled += 1 }, .Ok(false) => {}, .Err(e) => { failed = .Some(e.clone()); break } }
+    }
+    a.close()
+    if failed is .Some(e) { fail e }
+    settled
+}
+
+priv fn settle_trade(a: slsources.KalshiAccount, mut pacer: slsources.KalshiPacer, p: ProposalRow) -> bool needs { slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { JobError } {
+    let order = find_order(a, mut pacer, p.id, p.market_ticker, p.decided_at.clone(), p.created_at) catch { e => fail kalshi_job(e) }
+    let set: str = match order {
+        .None => "status = 'failed', error = ${lit_s(.Some("Kalshi has no record of this order, so it wasn’t placed."))}",
+        .Some(o) => {
+            // Immediate-or-cancel: it's done at once, but wait out a resting one.
+            if o.status == .Some("resting") { return false }
+            let (filled, avg, fees) = fills_of(a, mut pacer, p.side, o.order_id) catch { e => fail kalshi_job(e) }
+            // Fills not all listed yet: look again next run.
+            if reported_fills(o) > filled { return false }
+            "status = ${lit_s(.Some(fill_status(filled, p.count)))}, order_id = ${lit_s(.Some(o.order_id.clone()))}, filled_count = ${lit_n(.Some(filled))}, avg_price_dollars = ${lit_n(avg)}, fees_dollars = ${lit_n(.Some(fees))}, error = NULL"
+        },
+    }
+    // Only while still unsettled: never overwrite an outcome recorded since.
+    let rows = sql"UPDATE trade_proposals SET ${sql.frag(set)} WHERE id = ${p.id} AND status IN ('placing', 'unknown') RETURNING id".returning_all<IdOnly>() catch { e => fail db_job(e) }
+    rows.len() > 0
+}
+
+
+// ---- Cash outs (`reconcileCashOuts`) ----
+
+/// Cash outs still in flight three minutes on: a quote request left open
+/// is dropped, an accepted quote looked up, an order found. The number settled.
+pub fn reconcile_cash_outs(viewer_id: str, secret: str, now_ms: i64) -> i64 needs { slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { JobError } {
+    let before: str = sl.time.iso_ms(now_ms - SETTLE_AFTER_MS)
+    // As `cash_outs_viewer_idx` walks them.
+    let open = sql"SELECT ${sql.frag(CASH_OUT_COLUMNS)} FROM cash_outs WHERE viewer_id = $viewer_id AND status IN ('placing', 'accepted', 'unknown', 'quoting') AND updated_at <= $before ORDER BY created_at, rowid".query_as<CashOutRow>() catch { e => fail db_job(e) }
+    if open.len() == 0 { return 0 }
+    let key = trade_key_row(viewer_id) catch { e => fail db_job(e) }
+    let has_key: bool = key is .Some(_)
+    let .Some(a) = reconcile_account(viewer_id, secret)? else { return 0 }
+    let pacer = slsources.KalshiPacer {}
+    let settled: i64 = 0
+    let failed: Option<JobError> = .None
+    for row in open {
+        let r: Result<bool, JobError> = try settle_cash_out(a, mut pacer, row, has_key, viewer_id, secret, now_ms)
+        match r { .Ok(true) => { settled += 1 }, .Ok(false) => {}, .Err(e) => { failed = .Some(e.clone()); break } }
+    }
+    a.close()
+    if failed is .Some(e) { fail e }
+    settled
+}
+
+priv fn settle_cash_out(a: slsources.KalshiAccount, mut pacer: slsources.KalshiPacer, row: CashOutRow, has_key: bool, viewer_id: str, secret: str, now_ms: i64) -> bool needs { slsources.KalshiWrites, slsources.Feed, sql.Db, std.sys.Clock, std.sys.Random } fails { JobError } {
+    if row.status == "quoting" {
+        if !has_key { return false }
+        drop_quote(viewer_id, row.id, now_ms, secret) catch { e => fail cash_job(e) }
+        return true
+    }
+    if row.method == "quote" {
+        let done = settle_quote(a, mut pacer, row, now_ms) catch { e => fail cash_job(e) }
+        return done is .Some(_)
+    }
+    let order = find_order(a, mut pacer, row.id, row.market_ticker, row.sent_at.clone(), row.created_at) catch { e => fail kalshi_job(e) }
+    let set: str = match order {
+        .None => "status = 'failed', error = ${lit_s(.Some("Kalshi has no record of this order, so nothing was sold."))}",
+        .Some(o) => {
+            if o.status == .Some("resting") { return false }
+            let (filled, avg, fees) = fills_of(a, mut pacer, row.side, o.order_id) catch { e => fail kalshi_job(e) }
+            if reported_fills(o) > filled { return false }
+            "status = ${lit_s(.Some(fill_status_f(filled, row.count)))}, order_id = ${lit_s(.Some(o.order_id.clone()))}, filled_count = ${lit_n(.Some(filled))}, avg_price_dollars = ${lit_n(avg)}, fees_dollars = ${lit_n(.Some(fees))}, error = NULL"
+        },
+    }
+    let done = update_cash_out(row.id, set, now_ms, ["placing", "unknown"]) catch { e => fail cash_job(e) }
+    done is .Some(_)
+}

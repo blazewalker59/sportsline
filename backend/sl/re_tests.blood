@@ -1,0 +1,10 @@
+namespace sl.re
+
+test "lookbehind" { assert first_js("x J.Smith runs", r"(?<![a-z.])J\.Smith") == .Some("J.Smith") }
+test "lookbehind at 0" { assert first_js("J.Smith runs", r"(?<![a-z.])J\.Smith") == .Some("J.Smith") }
+test "unicode letter lookaround" { assert first_js("x J.Smith runs", r"(?<![\p{L}.])J\.Smith(?![\p{L}])") == .Some("J.Smith") }
+test "unicode letter blocks" { assert first_js("xAcuña", r"(?<![\p{L}.])Acuña(?![\p{L}])") is .None }
+test "lazy lookahead" { assert first_js("on a fly ball to left. Out", r"\bon an? (?:fly ball|line drive)\b[^.]*?(?=\.|$)") == .Some("on a fly ball to left") }
+test "ordered alternation" { assert first_js("ab", r"a|ab") == .Some("a") }
+test "back-reference" { assert replace_all("x kick attempt good kick attempt good y", r"( \S+ attempt [a-z]+)(?:\1)+", "<>") == "x<> y" }
+test "case-insensitive inline" { assert matches("Shotgun", r"(?i)^shotgun$") }

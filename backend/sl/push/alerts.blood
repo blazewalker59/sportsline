@@ -1,0 +1,271 @@
+/// Which Timeline items become Alerts (CONTEXT.md, "Alert") at each Alert
+/// level, and what they say: a port of `src/lib/push/alerts.ts`. Pure.
+namespace sl.push
+
+/// An item older than this when first seen is history, not news.
+const STALE_MS: i64 = 15 * 60_000
+/// A gain this long by a Starter is a big play for Fantasy.
+const BIG_GAIN_YARDS: i64 = 25
+
+@derive(Eq, Show, std.Json)
+pub struct AlertLevels {
+    /// `scores`, `finals` or `off`.
+    pub following: str,
+    /// `key`, `scores` or `off`.
+    pub predictions: str,
+    /// `key`, `mine` or `off`.
+    pub fantasy: str,
+}
+
+pub fn default_levels() -> AlertLevels {
+    AlertLevels { following: "scores", predictions: "key", fantasy: "key" }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AlertMessage {
+    pub title: str,
+    pub body: str,
+    /// Opens the Play (or Game, or Prediction) in the Timeline.
+    pub url: str,
+    /// Same tag: a newer Alert replaces the older one on the lock screen.
+    pub tag: str,
+    @std.Json(rename: "final") pub is_final: bool,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FantasyAlertEvent {
+    /// `score`, `big` or `milestone`.
+    pub kind: str,
+    pub headline: str,
+}
+
+/// Why an Alert matters, per source.
+pub enum AlertReason {
+    Following,
+    Prediction { prediction: str, prediction_id: Option<str> },
+    Fantasy { side_mine: bool, player: str, matchup: Option<str>, matchup_id: Option<str>, event: Option<FantasyAlertEvent> },
+}
+
+priv fn fresh(item: sl.timeline.TimelineItem, now: i64) -> bool {
+    now - (sl.time.parse_ms(item.occurred_at) ?? 0) < STALE_MS
+}
+
+priv fn active_play(item: sl.timeline.TimelineItem, now: i64) -> bool {
+    item.kind == "play" && item.status == "active" && fresh(item, now)
+}
+
+priv fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// `/^(?:Q4|H2|(?:\d+)?OT)\b/`
+priv fn late_label(label: str) -> bool {
+    let end: u64 = if label.starts_with("Q4") || label.starts_with("H2") || label.starts_with("OT") {
+        2
+    } else {
+        let at: u64 = 0
+        while at < label.len() && label.byte(at) >= '0' && label.byte(at) <= '9' { at += 1 }
+        if at > 0 && label[at..].starts_with("OT") { at + 2 } else { return false }
+    }
+    end >= label.len() || !is_word(label.byte(end))
+}
+
+/// Basketball lead changes only interrupt when it's close and late: the
+/// NBA's fourth quarter, college's second half, or overtime.
+priv fn nba_clutch(item: sl.timeline.TimelineItem) -> bool {
+    if !(item.league is .Nba | .Cbb) { return true }
+    late_label(item.segment_label) && std.i64.abs(item.score.away - item.score.home) <= 5
+}
+
+priv struct Credit { id: str, credit: str }
+
+/// The Play Detail's `credits`, in Sportsline ids.
+priv fn resolved_credits(item: sl.timeline.TimelineItem) -> Vec<Credit> {
+    let out: Vec<Credit> = []
+    let doc = std.json.Doc.parse(item.detail) catch { _ => return out }
+    let root = doc.root()
+    if !root.is_object() { return out }
+    let .Some(list) = root.get("credits") else { return out }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        let .Some(c) = list.at(i) else { continue }
+        if !c.is_object() { continue }
+        let id: Option<str> = match c.get("id") { .Some(n) => n.as_str(), .None => .None }
+        let credit: Option<str> = match c.get("credit") { .Some(n) => n.as_str(), .None => .None }
+        if id is .Some(a) && credit is .Some(b) { out.push(Credit { id: a, credit: b }) }
+    }
+    out
+}
+
+priv fn basketball_milestone_labels(item: sl.timeline.TimelineItem, player_id: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let prefix: str = sl.fantasy.BASKETBALL_MILESTONE_CREDIT
+    for c in resolved_credits(item) {
+        if player_id is .Some(p) && c.id != p { continue }
+        if !c.credit.starts_with(prefix) { continue }
+        if sl.fantasy.basketball_milestone_label(c.credit[prefix.len()..].clone()) is .Some(label) { out.push(label) }
+    }
+    out
+}
+
+priv fn yards(item: sl.timeline.TimelineItem) -> i64 {
+    let doc = std.json.Doc.parse(item.detail) catch { _ => return 0 }
+    match doc.root().get("yards") { .Some(n) => n.as_i64() ?? 0, .None => 0 }
+}
+
+/// Could this item Alert anyone at any level? (Fresh Finals, Overturns,
+/// Scoring Plays, and Fantasy big plays or NBA milestones.)
+pub fn is_alert_candidate(item: sl.timeline.TimelineItem, now: i64) -> bool {
+    if !fresh(item, now) { return false }
+    if item.kind == "milestone" { return item.milestone is .Some(.Final) }
+    if item.kind == "overturn" { return nba_clutch(item) }
+    if item.status != "active" { return false }
+    basketball_milestone_labels(item, .None).len() > 0
+        || (item.significance is .Some(.Scoring) && nba_clutch(item))
+        || yards(item) >= BIG_GAIN_YARDS
+}
+
+/// For a Team or Player Follow: Scoring Plays, Overturns, Finals.
+pub fn is_following_alertable(item: sl.timeline.TimelineItem, level: str, now: i64) -> bool {
+    if level == "off" || !fresh(item, now) { return false }
+    if item.kind == "milestone" { return item.milestone is .Some(.Final) }
+    if level == "finals" { return false }
+    if item.kind == "overturn" { return nba_clutch(item) }
+    item.significance is .Some(.Scoring) && item.status == "active" && nba_clutch(item)
+}
+
+/// At the "every score" level, a Prediction's Game's Scoring Plays.
+pub fn is_prediction_play_alertable(item: sl.timeline.TimelineItem, level: str, now: i64) -> bool {
+    level == "scores" && active_play(item, now) && item.significance is .Some(.Scoring) && nba_clutch(item)
+}
+
+/// Roles that credit a Player with a play, by League (not holders, tacklers).
+priv fn credited(league: sl.model.League, role: str) -> bool {
+    match league {
+        .Nfl | .Cfb => role == "passer" || role == "rusher" || role == "receiver" || role == "returner" || role == "scorer" || role == "patScorer" || role == "kicker",
+        .Nba => role == "shooter",
+        .Mlb => role == "batter",
+        _ => false,
+    }
+}
+
+/// A Fantasy key event for this Starter: their score, an NBA stat
+/// milestone, or, for the Viewer's own Starter, a big play.
+pub fn fantasy_event(item: sl.timeline.TimelineItem, player_id: str, mine: bool, level: str, now: i64) -> Option<FantasyAlertEvent> {
+    if level == "off" || (level == "mine" && !mine) { return .None }
+    if !active_play(item, now) { return .None }
+    if item.league is .Nba {
+        let labels = basketball_milestone_labels(item, .Some(player_id.clone()))
+        return if labels.len() > 0 { .Some(FantasyAlertEvent { kind: "milestone", headline: std.text.join(labels, " · ") }) } else { .None }
+    }
+    let roles: Vec<str> = []
+    for p in item.players {
+        if p.id is .Some(id) && id == player_id && credited(item.league, p.role) { roles.push(p.role.clone()) }
+    }
+    if roles.len() == 0 { return .None }
+    let field_goal: bool = sl.sources.espn.ascii_lower(item.play_type.clone() ?? "").contains("field goal good")
+    if (roles.all { r => r == "kicker" }) && !field_goal { return .None }
+    if item.significance is .Some(.Scoring) { return .Some(FantasyAlertEvent { kind: "score", headline: headline(item) }) }
+    if !mine { return .None }
+    let y = yards(item)
+    if item.league is .Nfl && y >= BIG_GAIN_YARDS { .Some(FantasyAlertEvent { kind: "big", headline: "$y yards" }) } else { .None }
+}
+
+priv fn score_line(item: sl.timeline.TimelineItem) -> str {
+    "${item.away_team.abbreviation} ${item.score.away}–${item.score.home} ${item.home_team.abbreviation}"
+}
+
+/// What happened, briefly: "Touchdown", "Home run", "38 yards".
+priv fn headline(item: sl.timeline.TimelineItem) -> str {
+    sl.timeline.item_headline(item) ?? "Big play"
+}
+
+priv fn play_text(item: sl.timeline.TimelineItem) -> str {
+    let d: str = if item.description.starts_with("Overturned: ") { item.description["Overturned: ".len()..].clone() } else { item.description.clone() }
+    sl.timeline.clean(d, item.league)
+}
+
+/// `s.charAt(0).toLowerCase() + s.slice(1)` for ASCII.
+priv fn lower_first(s: str) -> str {
+    if s.len() == 0 { return s.clone() }
+    let c: u8 = s.byte(0)
+    if c >= 'A' && c <= 'Z' {
+        let b = std.bytes.Bytes.new()
+        b.push_byte(c + 32)
+        b.push_str(s[1..])
+        b.to_str() ?? s.clone()
+    } else { s.clone() }
+}
+
+/// JavaScript's `encodeURIComponent`: everything but A–Z a–z 0–9 - _ . ! ~ * ' ( ) as UTF-8 %XX.
+pub fn encode_uri_component(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        let keep: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '-' || c == '_' || c == '.' || c == '!' || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')'
+        if keep { b.push_byte(c) } else {
+            b.push_byte('%')
+            b.push_hex(c.to_u64(), 2, .Upper)
+        }
+    }
+    b.to_str() ?? s.clone()
+}
+
+/// A play's Alert. FOLLOWING · CLE touchdown / PREDICTION · Browns win: 63%
+/// / FANTASY · Your Stafford · Touchdown, then the score and the play.
+pub fn alert_message(item: sl.timeline.TimelineItem, reason: AlertReason) -> AlertMessage {
+    let day: str = "&day=${item.sports_day}"
+    let label: str = match reason { .Following => "FOLLOWING", .Prediction { .. } => "PREDICTION", .Fantasy { .. } => "FANTASY" }
+    if item.kind == "milestone" {
+        return AlertMessage {
+            title: "$label · Final",
+            body: item.description.clone(),
+            url: "/?game=${encode_uri_component(item.game_id)}$day",
+            tag: item.game_id.clone(),
+            is_final: true,
+        }
+    }
+    let what: str = match reason {
+        .Fantasy { event: .Some(e), .. } => e.headline.clone(),
+        _ => headline(item),
+    }
+    let where_: str = "${score_line(item)} · ${item.segment_label}"
+    let play: str = "&play=${encode_uri_component(item.id)}$day"
+    let url: str = match reason {
+        .Fantasy { matchup_id: .Some(m), .. } => "/?scope=fantasy&matchup=${encode_uri_component(m)}$play",
+        .Prediction { prediction_id: .Some(p), .. } => "/?scope=predictions&prediction=${encode_uri_component(p)}$play",
+        _ => "/?game=${encode_uri_component(item.game_id)}$play",
+    }
+    match reason {
+        .Following => {
+            let team: Option<str> = match item.side {
+                .Some(.Home) => .Some(item.home_team.abbreviation.clone()),
+                .Some(.Away) => .Some(item.away_team.abbreviation.clone()),
+                .None => .None,
+            }
+            AlertMessage {
+                title: match team { .Some(t) => "$label · $t ${lower_first(what)}", .None => "$label · $what" },
+                body: "$where_ · ${play_text(item)}",
+                url, tag: item.game_id.clone(), is_final: false,
+            }
+        },
+        .Prediction { prediction, .. } => AlertMessage {
+            title: "$label · $prediction",
+            body: "$what · $where_ · ${play_text(item)}",
+            url, tag: item.game_id.clone(), is_final: false,
+        },
+        .Fantasy { side_mine, player, matchup, .. } => {
+            let parts: Vec<str> = []
+            let pt = play_text(item)
+            if pt != "" { parts.push(pt) }
+            parts.push(score_line(item))
+            if matchup is .Some(m) && m != "" { parts.push(m.clone()) }
+            AlertMessage {
+                title: "$label · ${if side_mine { "Your" } else { "Opp." }} $player · $what",
+                body: std.text.join(parts, " · "),
+                url, tag: item.game_id.clone(), is_final: false,
+            }
+        },
+    }
+}

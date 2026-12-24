@@ -1,0 +1,105 @@
+/// `sql.Db` over a D1 binding (Artery's `artery.D1Host`): every slserver read and write runs
+/// on D1 unchanged. D1 has no interactive transactions (BEGIN is refused): `begin` queues the
+/// transaction's writes in the host and `commit` sends them as one atomic batch; a read inside
+/// sends what's queued first, so it sees its own writes (H-D1-TX).
+namespace slworker
+
+pub layer slworker.D1Db(binding: str): sql.Db needs { artery.D1Host, slworker.Host } {
+    fn dialect() -> sql.Dialect { sql.Dialect.Sqlite }
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let vals: Vec<artery.Value> = []
+        for p in params { vals.push(to_value(p)) }
+        match kind {
+            sql.BatchKind.Exec => {
+                let r = artery.D1Host.run(binding, s, vals) catch { e => fail d1_error(e) }
+                sql.BatchOut.Exec { changes: r.changes.to_i64() }
+            }
+            _ => {
+                let rows = artery.D1Host.query(binding, s, vals) catch { e => fail d1_error(e) }
+                sql.BatchOut.Rows { rows: to_rows(rows) }
+            }
+        }
+    }
+    fn exec_script(s: str) fails { sql.Error } {
+        let _ = artery.D1Host.run(binding, s, []) catch { e => fail d1_error(e) }
+    }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { let _ = slworker.Host.d1_begin(); 1 }
+    fn commit(tx_id: u64) fails { sql.Error } {
+        if slworker.Host.d1_commit(std.bytes.of_str(binding).view_of()) < 0 { fail d1_error(artery.BindingError { binding: binding.clone(), reason: host_error() }) }
+    }
+    fn rollback(tx_id: u64) fails { sql.Error } { let _ = slworker.Host.d1_rollback() }
+}
+
+priv fn to_value(v: sql.Val) -> artery.Value {
+    match v {
+        sql.Val.Null => artery.Value.Null,
+        sql.Val.Bool(b) => artery.Value.Int { value: if b { 1 } else { 0 } },
+        sql.Val.Int(i) => artery.Value.Int { value: i },
+        sql.Val.Real(f) => artery.Value.Real { value: f },
+        sql.Val.Text(t) => artery.Value.Text { value: t.clone() },
+        sql.Val.Bytes(b) => artery.Value.Blob { value: b.clone() },
+        sql.Val.Ext { bytes, .. } => artery.Value.Blob { value: bytes.clone() },
+    }
+}
+
+priv fn to_rows(rows: Vec<artery.Row>) -> sql.Rows {
+    let columns: Vec<str> = if rows.len() > 0 { rows[0].columns.clone() } else { [] }
+    let items: Vec<sql.Record> = []
+    for r in rows {
+        let vals: Vec<sql.Val> = []
+        for v in r.values {
+            vals.push(match v {
+                artery.Value.Null => sql.Val.Null,
+                artery.Value.Int { value } => sql.Val.Int(value),
+                artery.Value.Real { value } => sql.Val.Real(value),
+                artery.Value.Text { value } => sql.Val.Text(value.clone()),
+                artery.Value.Blob { value } => sql.Val.Bytes(value.clone()),
+            })
+        }
+        items.push(sql.Record { vals })
+    }
+    sql.Rows { columns, items }
+}
+
+priv fn d1_error(e: artery.BindingError) -> sql.Error needs { slworker.Host } {
+    slworker.Host.log(1, std.bytes.of_str("D1 ${e.binding}: ${e.reason}").view_of())
+    if e.reason.contains("UNIQUE constraint") { return sql.Error.UniqueViolation }
+    if e.reason.contains("FOREIGN KEY constraint") { return sql.Error.ForeignKeyViolation }
+    if e.reason.contains("constraint failed") { return sql.Error.Constraint }
+    if e.reason.contains("syntax error") { return sql.Error.Syntax { at: 0 } }
+    sql.Error.Connection
+}
+
+/// `sql.Db` over a Durable Object's own SQLite storage (`ctx.storage.sql`, synchronous): actor
+/// code that keeps state with `sql.Db` (slserver's `Actor`) runs inside the object unchanged.
+/// The object's input gate makes a call's reads and writes atomic unless it waits on something
+/// outside, so `begin`/`commit` add nothing (DO SQL refuses BEGIN anyway).
+pub layer slworker.ObjectDb(obj: artery.Durable): sql.Db needs { artery.Storage, slworker.Host } {
+    fn dialect() -> sql.Dialect { sql.Dialect.Sqlite }
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let vals: Vec<artery.Value> = []
+        for p in params { vals.push(to_value(p)) }
+        match kind {
+            sql.BatchKind.Exec => {
+                let r = artery.Storage.exec(obj, s, vals) catch { e => fail d1_error(e) }
+                sql.BatchOut.Exec { changes: r.changes.to_i64() }
+            }
+            _ => {
+                let rows = artery.Storage.sql(obj, s, vals) catch { e => fail d1_error(e) }
+                sql.BatchOut.Rows { rows: to_rows(rows) }
+            }
+        }
+    }
+    fn exec_script(s: str) fails { sql.Error } {
+        for stmt in s.split(";") {
+            if stmt.trim() == "" { continue }
+            let _ = artery.Storage.exec(obj, stmt.clone(), []) catch { e => fail d1_error(e) }
+        }
+    }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { 1 }
+    fn commit(tx_id: u64) fails { sql.Error } { () }
+    fn rollback(tx_id: u64) fails { sql.Error } { () }
+}
+
+@derive(sql.Row)
+pub struct slworker.TxTestRow { id: str }

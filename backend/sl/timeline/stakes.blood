@@ -1,0 +1,230 @@
+/// What the Viewer has riding on the Timeline (CONTEXT.md, "Stakes"): their
+/// Fantasy Starters (and their opponents'), the Players and Games in their
+/// open Predictions, and their Follows. A port of `src/lib/timeline/stakes.ts`.
+/// Pure: the server applies it and sends each item's and Game's `stakes`.
+namespace sl.timeline
+
+/// A count toward a Leg: 212 of 300 rec yds; a spread's margin.
+@derive(Eq, Show, std.Json)
+pub struct Progress {
+    pub current: sl.model.Num,
+    pub target: sl.model.Num,
+    pub label: str,
+    @std.Json(omit_empty: true) pub margin: Option<bool>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StakePredictionRef {
+    pub id: str,
+    pub title: str,
+    /// `single` or `combo`.
+    pub kind: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StakeLeg {
+    pub title: str,
+    @std.Json(rename: "playerName") pub player_name: Option<str>,
+    pub progress: Option<Progress>,
+    /// `pending`, `won` or `lost`.
+    pub status: str,
+}
+
+/// One of the Viewer's open Predictions' pending Legs on a Player a play names.
+@derive(Eq, Show, std.Json)
+pub struct LegStake {
+    pub prediction: StakePredictionRef,
+    pub leg: StakeLeg,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FantasyHit {
+    /// `mine` or `opponent`.
+    pub side: str,
+    pub names: Vec<str>,
+}
+
+/// What a play did for the Viewer.
+@derive(Eq, Show, std.Json)
+pub struct ItemStakes {
+    @std.Json(rename: "affectsMe") pub affects_me: bool,
+    pub fantasy: Option<FantasyHit>,
+    pub legs: Vec<LegStake>,
+}
+
+/// The Viewer's Matchups and open Predictions, by Player and Game.
+pub struct StakeIndex {
+    /// Our Player id → whose Starter they are (`mine` wins over `opponent`).
+    pub starters: Map<str, str>,
+    /// Our Team ids with a Starter (either side) playing for them.
+    pub starter_teams: Vec<str>,
+    /// Our Player id → the open Predictions' Legs on them, in order.
+    pub legs: Map<str, Vec<LegStake>>,
+    pub leg_players: Vec<str>,
+    /// Games an open Prediction's Leg depends on.
+    pub prediction_games: Vec<str>,
+}
+
+pub fn StakeIndex.empty() -> StakeIndex {
+    StakeIndex { starters: Map.new(), starter_teams: [], legs: Map.new(), leg_players: [], prediction_games: [] }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StarterLike {
+    pub starter: bool,
+    @std.Json(rename: "playerId", omit_empty: true) pub player_id: Option<str>,
+    @std.Json(rename: "teamId", omit_empty: true) pub team_id: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StakeLineup {
+    pub lineup: Vec<StarterLike>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StakeMatchup {
+    pub mine: StakeLineup,
+    pub opponent: Option<StakeLineup>,
+}
+
+/// A Fantasy league as Stakes read it: on or off, and its Matchup.
+@derive(Eq, Show, std.Json)
+pub struct StakeLeague {
+    pub enabled: bool,
+    pub matchup: Option<StakeMatchup>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StakeGameRef {
+    pub id: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StakePredictionLeg {
+    pub title: str,
+    @std.Json(rename: "playerId", omit_empty: true) pub player_id: Option<str>,
+    @std.Json(rename: "playerName") pub player_name: Option<str>,
+    pub progress: Option<Progress>,
+    pub status: str,
+    pub game: Option<StakeGameRef>,
+}
+
+/// A Prediction as Stakes read it.
+@derive(Eq, Show, std.Json)
+pub struct StakePrediction {
+    pub id: str,
+    pub title: str,
+    pub kind: str,
+    pub status: str,
+    pub legs: Vec<StakePredictionLeg>,
+}
+
+/// Index the Viewer's Matchups and open Predictions by Player and Game.
+pub fn stake_index(leagues: Vec<StakeLeague>, predictions: Vec<StakePrediction>) -> StakeIndex {
+    let ix = StakeIndex.empty()
+    for l in leagues {
+        if !l.enabled { continue }
+        let .Some(m) = l.matchup else { continue }
+        let sides: Vec<(str, Vec<StarterLike>)> = [
+            ("opponent", match m.opponent { .Some(o) => o.lineup.clone(), .None => [] }),
+            ("mine", m.mine.lineup.clone()),
+        ]
+        for (side, lineup) in sides {
+            for p in lineup {
+                if !p.starter { continue }
+                // The Viewer's own Starters win when a Player is on both sides.
+                if p.player_id is .Some(id) && id != "" { ix.starters.insert(id.clone(), side.clone()) }
+                if p.team_id is .Some(t) && t != "" && !ix.starter_teams.contains(t) { ix.starter_teams.push(t.clone()) }
+            }
+        }
+    }
+    for p in predictions {
+        if p.status != "open" { continue }
+        for leg in p.legs {
+            if leg.game is .Some(g) && !ix.prediction_games.contains(g.id) { ix.prediction_games.push(g.id.clone()) }
+            let .Some(pid) = leg.player_id else { continue }
+            if pid == "" || leg.status != "pending" { continue }
+            let stake = LegStake {
+                prediction: StakePredictionRef { id: p.id.clone(), title: p.title.clone(), kind: p.kind.clone() },
+                leg: StakeLeg { title: leg.title.clone(), player_name: leg.player_name.clone(), progress: leg.progress.clone(), status: leg.status.clone() },
+            }
+            let list: Vec<LegStake> = ix.legs.lookup(pid) ?? []
+            list.push(stake)
+            if !ix.leg_players.contains(pid) { ix.leg_players.push(pid.clone()) }
+            ix.legs.insert(pid.clone(), list)
+        }
+    }
+    ix
+}
+
+/// Anything to tag plays with: "Affects me" is worth offering.
+pub fn has_stakes(ix: StakeIndex) -> bool { ix.starters.len() > 0 || ix.leg_players.len() > 0 }
+
+/// A Player's name as a tag shows it: "Brunson", not "Jalen Brunson".
+priv fn surname(name: str) -> str {
+    let parts = name.split(" ")
+    let rest: Vec<str> = []
+    for i in 1..parts.len() { rest.push(parts[i].clone()) }
+    let s: str = std.text.join(rest, " ")
+    if s == "" { name.clone() } else { s }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StakePlayer {
+    pub id: Option<str>,
+    pub name: str,
+}
+
+/// What a play did for the Viewer, or `None` when nothing.
+pub fn item_stakes(kind: str, players: Vec<StakePlayer>, ix: StakeIndex) -> Option<ItemStakes> {
+    if kind == "milestone" { return .None }
+    let hits: Vec<(str, str)> = []
+    let legs: Vec<LegStake> = []
+    for p in players {
+        let id: str = p.id.clone() ?? "\u{0}"
+        if ix.starters.lookup(id) is .Some(side) { hits.push((side, surname(p.name))) }
+        if ix.legs.lookup(id) is .Some(ls) { legs.append_move(ls) }
+    }
+    // The Viewer's own Starters lead; the opponent's only when there's none.
+    let any_mine: bool = hits.any { h => h.0 == "mine" }
+    let side: str = if any_mine { "mine" } else { "opponent" }
+    let names: Vec<str> = []
+    for (s, n) in hits { if s == side && !names.contains(n) { names.push(n.clone()) } }
+    let fantasy: Option<FantasyHit> = if names.len() > 0 { .Some(FantasyHit { side: side.clone(), names }) } else { .None }
+    if fantasy is .None && legs.len() == 0 { return .None }
+    .Some(ItemStakes {
+        affects_me: (fantasy is .Some(f) && f.side == "mine") || legs.len() > 0,
+        fantasy,
+        legs,
+    })
+}
+
+/// What the Viewer has riding on a Game, for its tile's marks.
+pub fn game_stakes(game_id: str, away_team_id: str, home_team_id: str, ix: StakeIndex, follows_game: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    if follows_game { out.push("following") }
+    if ix.prediction_games.contains(game_id) { out.push("prediction") }
+    if ix.starter_teams.contains(away_team_id) || ix.starter_teams.contains(home_team_id) { out.push("fantasy") }
+    out
+}
+
+/// A Game on now (live, or held up mid-game).
+pub fn is_live_status(status: str) -> bool { status == "live" || status == "delayed" }
+
+/// The board's order: live Games first, then those still to come by start,
+/// then the finished; within each, Games carrying a stake first. Returns
+/// the indexes of `games` in board order.
+pub fn board_order(statuses: Vec<str>, starts: Vec<str>, staked: Vec<bool>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..statuses.len() { order.push(i) }
+    let r: Vec<i64> = []
+    for s in statuses { r.push(if is_live_status(s) { 0 } else if s == "final" { 2 } else { 1 }) }
+    order.sort_by { a, b =>
+        let d: i64 = r[a] - r[b]
+        let d2: i64 = if d != 0 { d } else { (if staked[b] { 1 } else { 0 }) - (if staked[a] { 1 } else { 0 }) }
+        let d3: i64 = if d2 != 0 { d2 } else if r[a] == 1 { sl.time.compare_starts(starts[a], starts[b]) } else { 0 }
+        let d4: i64 = if d3 != 0 { d3 } else { a.to_i64() - b.to_i64() }
+        if d4 < 0 { std.Ordering.Less } else if d4 > 0 { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+    order
+}
