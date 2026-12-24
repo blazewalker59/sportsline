@@ -9,6 +9,14 @@ use crate::{auth, backend, log};
 /// "Sign in with Google": bind the loopback listener, open the browser on /native/connect, and
 /// wait off the UI thread. `tx` opens the browser; without one (tooling) nothing opens.
 pub fn start(s: &mut State, tx: Option<&mut Tx>) {
+    start_with(s, |url| match tx {
+        Some(tx) => tx.open_url(url).map_err(|e| format!("{e:?}")),
+        None => Ok(()),
+    });
+}
+
+/// `start`, with the sign-in page opened by `open` (the iPhone's is a sheet over the app).
+pub fn start_with(s: &mut State, open: impl FnOnce(&str) -> Result<(), String>) {
     let pending = match auth::begin() {
         Ok(p) => p,
         Err(e) => {
@@ -27,10 +35,8 @@ pub fn start(s: &mut State, tx: Option<&mut Tx>) {
             s.signed_out(Some(format!("Couldn't run {opener}: {e}")));
             return;
         }
-    } else if let Some(tx) = tx
-        && let Err(e) = tx.open_url(&url)
-    {
-        s.signed_out(Some(format!("Couldn't open the browser: {e:?}")));
+    } else if let Err(e) = open(&url) {
+        s.signed_out(Some(format!("Couldn't open the browser: {e}")));
         return;
     }
     if rune::is_headless() {

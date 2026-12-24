@@ -373,7 +373,7 @@ fn scoreboard(s: &State, games: &[&GameSummary], grid: bool, k: Sig) -> El {
 }
 
 /// "Only this Game / Prediction / Matchup": over the feed while it's narrowed, with the way back.
-fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
+pub(crate) fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
     let label = if let Some(id) = &s.selected {
         s.tl.games
             .get(id)
@@ -429,7 +429,7 @@ fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
 }
 
 /// The Catch-up card: what happened while the Viewer was away, opening the full list.
-fn catch_up_card(s: &State, k: Sig) -> Option<El> {
+pub(crate) fn catch_up_card(s: &State, k: Sig) -> Option<El> {
     let c = s.catch_up()?;
     let line = c.line();
     let open = row()
@@ -547,7 +547,7 @@ fn catch_up_pane(s: &State, k: Sig) -> El {
 
 /// Under a bubble: whose Starter the Play named, and which of the Viewer's Legs it moved.
 /// (The server's Stakes: none until it has said.)
-fn stake_tags(it: &TimelineItem, k: Sig) -> Option<El> {
+pub(crate) fn stake_tags(it: &TimelineItem, k: Sig) -> Option<El> {
     let st = it.stakes.as_ref()?.as_ref()?;
     let mut r = row().key(format!("stakes-{}", it.id)).gap(10.0).px(6.0).flex_wrap().min_w(0.0);
     if let Some(f) = &st.fantasy {
@@ -663,7 +663,7 @@ fn feed(s: &State, k: Sig) -> El {
 
 /// The end of the feed: older pages load as it comes into view (and as the list nears its
 /// end); a failure offers to try again; the last page says so.
-fn older(s: &State, k: Sig) -> El {
+pub(crate) fn older(s: &State, k: Sig) -> El {
     let Some(cursor) = s.tl.next_before.clone() else {
         let done = !s.tl.items.is_empty() && !s.page_loading;
         return if done { text("THE START OF THE DAY").key("older-end").font(LABEL_LIGHT).color(k.muted).py(10.0) } else { el() };
@@ -692,7 +692,7 @@ fn older(s: &State, k: Sig) -> El {
 }
 
 /// What a screen reader says for a Play in the list.
-fn item_label(it: &TimelineItem) -> String {
+pub(crate) fn item_label(it: &TimelineItem) -> String {
     let mut l = format!(
         "{}, {} {} – {} {}, {}",
         it.league.label(),
@@ -713,7 +713,7 @@ fn item_label(it: &TimelineItem) -> String {
 }
 
 /// What a Scope needs before it shows anything, as the web's Timeline says it.
-fn setup_card(s: &State, setup: &str, k: Sig) -> El {
+pub(crate) fn setup_card(s: &State, setup: &str, k: Sig) -> El {
     let (title, body, path) = match setup {
         "following" => {
             ("Nothing followed yet", "Follow Teams, Players or Leagues (☆ in a Game, or ⚙ for Leagues) and their Plays show here.", None)
@@ -735,7 +735,7 @@ fn setup_card(s: &State, setup: &str, k: Sig) -> El {
     }
 }
 
-fn milestone(it: &TimelineItem, k: Sig) -> El {
+pub(crate) fn milestone(it: &TimelineItem, k: Sig) -> El {
     let line = || el().h(1.0).w(0.0).grow(1.0).fill(k.border);
     row()
         .w_full()
@@ -806,7 +806,7 @@ fn struck(e: El, s: &str, on: bool) -> El {
 /// A Scoring Play or Overturn as a heavy card; anything else as a chat bubble. Revisions say
 /// "updated"; an Overturned Play stays, struck through. The big line is the server's
 /// `headline` (no client mapping of `playType`); under the description, the typed detail.
-fn bubble(it: &TimelineItem, k: Sig) -> El {
+pub(crate) fn bubble(it: &TimelineItem, k: Sig) -> El {
     let detail = it.detail.as_ref().and_then(|d| d.line());
     let is_struck = it.status == ItemStatus::Overturned;
     let overturn = it.kind == ItemKind::Overturn;

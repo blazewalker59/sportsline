@@ -21,7 +21,7 @@ mod sharp;
 mod sign_in;
 pub mod signal;
 pub mod theme;
-mod timeline;
+pub(crate) mod timeline;
 mod updates;
 // The entity pane (Play, Player, Team, Game visuals).
 mod boxscore;

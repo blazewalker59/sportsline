@@ -83,6 +83,16 @@ pub fn section(s: &State, k: Sig) -> Option<El> {
     Some(col().key("narrow-section").w_full().min_w(0.0).gap(8.0).child(head).child(group))
 }
 
+/// The cards alone, `width` across, for the phone's rail (none where `section` shows none).
+#[cfg(feature = "phone")]
+pub(crate) fn cards(s: &State, width: f32, k: Sig) -> Option<Vec<El>> {
+    let options = s.narrow_options();
+    if options.len() < 2 && s.view.narrow.is_none() {
+        return None;
+    }
+    Some(options.iter().filter_map(|n| card(s, n, k)).map(|c| c.w(width)).collect())
+}
+
 /// The cards' own keys: ↑ ↓ a row up or down (the group's arrows move one card), Esc widens.
 fn card_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx, keys: &[String], rail: bool) -> bool {
     use rune::Key;

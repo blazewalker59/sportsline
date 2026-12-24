@@ -167,6 +167,9 @@ pub struct State {
     pub ticker: Ticker,
     /// In-app updates (update/): this copy, the checks, the update sheet. Kept across sign-in.
     pub update: crate::update::Updater,
+    /// The iPhone front end's own state (phone/).
+    #[cfg(feature = "phone")]
+    pub phone: crate::phone::Phone,
     /// Set by tooling scenes that inject data, shown in the header so screenshots don't lie.
     pub note: Option<&'static str>,
 }
@@ -221,6 +224,8 @@ impl State {
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
             update: crate::update::Updater::new(),
+            #[cfg(feature = "phone")]
+            phone: Default::default(),
             note: None,
         }
     }
@@ -603,7 +608,7 @@ impl State {
 }
 
 /// The app's clock: the Read Marker's save, the cash-out sheet, the demo's ticker.
-fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let clock = std::time::Instant::now();
     // A later Sports Day on the clock than the Timeline's today: today's page is asked for.
     s.check_clock(chrono::Utc::now());
@@ -670,6 +675,14 @@ fn setup(s: &mut State, _: rune::Waker) {
     }
     crate::notify::install();
     crate::update::setup(s);
+    resume(s);
+}
+
+/// Sign in with what's saved: the env token, else the Keychain's, else the sign-in screen.
+pub(crate) fn resume(s: &mut State) {
+    if rune::is_headless() {
+        return;
+    }
     if s.config.token.is_some() {
         start(s);
         return;
@@ -689,7 +702,7 @@ fn setup(s: &mut State, _: rune::Waker) {
     });
 }
 
-fn init() -> State {
+pub(crate) fn init() -> State {
     let mut s = State::new(Config::from_env());
     if rune::is_headless() {
         start(&mut s);

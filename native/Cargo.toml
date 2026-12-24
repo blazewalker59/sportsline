@@ -25,7 +25,16 @@ name = "sportsline-update"
 path = "src/bin/sportsline-update.rs"
 test = false
 
+# The iPhone app (docs/design/iphone.md). On a Mac it runs headless, for screenshots and tests.
+[[bin]]
+name = "sportsline-phone"
+path = "src/bin/sportsline-phone.rs"
+test = false
+required-features = ["phone"]
+
 [features]
+# The iPhone front end (src/phone); never in the Mac app.
+phone = []
 # Developer switches in release builds (an opener command, another connect page, self-tests).
 dev = []
 
@@ -42,6 +51,12 @@ libc = "0.2"
 # Updates: Ed25519 and SHA-256 (already in the tree through rustls), the key and signature as base64.
 ring = "0.17"
 base64 = "0.22"
+
+# The iPhone's sign-in sheet (already in the tree through Rune).
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSError", "NSString", "NSURL"] }
+block2 = "0.6"
 
 [dev-dependencies]
 tempfile = "3"
