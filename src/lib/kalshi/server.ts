@@ -13,6 +13,7 @@ import { isReadOnly } from './scopes'
 import { refreshPrices, syncAccount } from './sync'
 import { seal } from './vault'
 import { readKalshiConnection } from './read'
+import { setChangeDisplayAs } from './changeDisplay'
 import type { KalshiConnection } from './read'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
@@ -126,12 +127,12 @@ export const setChangeDisplay = createServerFn({ method: 'POST' })
   .validator((data: { display: string }) =>
     z.object({ display: z.enum(['dollars', 'percent']) }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    await db
-      .update(kalshiAccounts)
-      .set({ changeDisplay: data.display })
-      .where(eq(kalshiAccounts.viewerId, viewerId))
-    return data.display
+  .handler(async ({ data, context: { db, viewer } }) => {
+    const saved = await setChangeDisplayAs(
+      { db, viewer },
+      { changeDisplay: data.display },
+    )
+    return saved.changeDisplay
   })
 
 /** Forget the key and every Prediction read with it. */

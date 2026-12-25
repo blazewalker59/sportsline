@@ -469,6 +469,22 @@ export const whoHasAnswerSchema = z
   .object({ ownerTeamId: int(), record: whoHasRecordSchema })
   .meta({ id: 'WhoHasAnswer' })
 
+/** `POST /api/v1/predictions/change-display`, sent and answered. */
+export const changeDisplaySchema = z
+  .object({ changeDisplay: z.enum(['dollars', 'percent']) })
+  .meta({ id: 'ChangeDisplay' })
+
+/** `POST /api/v1/fantasy/leagues`: every league's settings, in order. */
+export const fantasyLeagueSettingsSchema = z
+  .array(
+    z.object({
+      id: z.string(),
+      enabled: z.boolean(),
+      whoHasEnabled: z.boolean(),
+    }),
+  )
+  .meta({ id: 'FantasyLeagueSettings' })
+
 /** Everything these add to api/schema/, by file name. */
 export const API_EXTRA_SCHEMAS = {
   'sports-day.response': ensuredDaySchema,
@@ -484,6 +500,8 @@ export const API_EXTRA_SCHEMAS = {
   'fantasy-history.response': leagueHistorySchema,
   'who-has.response': whoHasSchema,
   'who-has-answer.response': whoHasAnswerSchema,
+  'change-display.response': changeDisplaySchema,
+  'fantasy-leagues.response': fantasyLeagueSettingsSchema,
 } as const
 
 // The shapes with another source, checked against it both ways: a pick is

@@ -26,6 +26,14 @@ import {
   recordSummaryInput,
 } from '@/lib/kalshi/recordSummary'
 import {
+  changeDisplayInput,
+  setChangeDisplayAs,
+} from '@/lib/kalshi/changeDisplay'
+import {
+  fantasyLeagueSettingsInput,
+  saveFantasyLeagueSettings,
+} from '@/lib/fantasy/leagueSettings'
+import {
   answerWhoHas,
   leagueIdInput,
   leagueMatchupInput,
@@ -146,6 +154,22 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
   get(/^\/fantasy\/([^/]+)\/history$/, async ({ ctx, params: [id] }) =>
     found(await readLeagueHistory(ctx, leagueIdInput.parse(id))),
   ),
+
+  // ─── The Viewer's own settings, as the web saves them ───────────────────
+  {
+    method: 'POST',
+    pattern: /^\/predictions\/change-display$/,
+    scope: 'account',
+    handle: ({ ctx, body }) =>
+      setChangeDisplayAs(ctx, changeDisplayInput.parse(body)),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/fantasy\/leagues$/,
+    scope: 'account',
+    handle: ({ ctx, body }) =>
+      saveFantasyLeagueSettings(ctx, fantasyLeagueSettingsInput.parse(body)),
+  },
 
   // ─── Who Has? (across the Viewer's leagues) ─────────────────────────────
   get(/^\/who-has$/, ({ ctx }) => readWhoHas(ctx)),

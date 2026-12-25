@@ -35,6 +35,7 @@ import {
 } from './extrasRead'
 import { moveInput, moveOptions, sendMove } from './rosterMoves'
 import { readAvailablePlayers } from './availableRead'
+import { saveFantasyLeagueSettings } from './leagueSettings'
 import type {
   EspnConnection,
   FantasyLeaguePage,
@@ -371,16 +372,11 @@ export const setFantasyLeagueEnabled = createServerFn({ method: 'POST' })
   .validator((data: { id: string; enabled: boolean }) =>
     z.object({ id: z.string().max(300), enabled: z.boolean() }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    await db
-      .update(fantasyLeagues)
-      .set({ enabled: data.enabled })
-      .where(
-        and(
-          eq(fantasyLeagues.id, data.id),
-          eq(fantasyLeagues.viewerId, viewerId),
-        ),
-      )
+  .handler(async ({ data, context: { db, viewer } }) => {
+    await saveFantasyLeagueSettings(
+      { db, viewer },
+      { leagues: [{ id: data.id, enabled: data.enabled }] },
+    )
   })
 
 /** Opt a league into Who Has? (or out): off until the Viewer turns it on. */
@@ -389,16 +385,11 @@ export const setFantasyLeagueWhoHas = createServerFn({ method: 'POST' })
   .validator((data: { id: string; enabled: boolean }) =>
     z.object({ id: z.string().max(300), enabled: z.boolean() }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    await db
-      .update(fantasyLeagues)
-      .set({ whoHasEnabled: data.enabled })
-      .where(
-        and(
-          eq(fantasyLeagues.id, data.id),
-          eq(fantasyLeagues.viewerId, viewerId),
-        ),
-      )
+  .handler(async ({ data, context: { db, viewer } }) => {
+    await saveFantasyLeagueSettings(
+      { db, viewer },
+      { leagues: [{ id: data.id, whoHasEnabled: data.enabled }] },
+    )
   })
 
 /** Save the Viewer's order for their leagues (ids, first to last). */
@@ -407,17 +398,8 @@ export const reorderFantasyLeagues = createServerFn({ method: 'POST' })
   .validator((data: { ids: Array<string> }) =>
     z.object({ ids: z.array(z.string().max(300)).max(60) }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    // All or nothing: half a reorder would leave positions colliding.
-    const [first, ...rest] = data.ids.map((id, position) =>
-      db
-        .update(fantasyLeagues)
-        .set({ position })
-        .where(
-          and(eq(fantasyLeagues.id, id), eq(fantasyLeagues.viewerId, viewerId)),
-        ),
-    )
-    if (first) await db.batch([first, ...rest])
+  .handler(async ({ data, context: { db, viewer } }) => {
+    await saveFantasyLeagueSettings({ db, viewer }, { order: data.ids })
   })
 
 /** The race on a Matchup sheet: this period's score points, oldest first. */

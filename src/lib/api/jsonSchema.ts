@@ -26,6 +26,8 @@ import { availableViewInput } from '@/lib/fantasy/availableView'
 import { predictionDetailInput } from '@/lib/kalshi/detailRead'
 import { recordSummaryInput } from '@/lib/kalshi/recordSummary'
 import { matchupDayInput, whoHasAnswerInput } from '@/lib/fantasy/extrasRead'
+import { changeDisplayInput } from '@/lib/kalshi/changeDisplay'
+import { fantasyLeagueSettingsInput } from '@/lib/fantasy/leagueSettings'
 
 /** The handlers' own input schemas, as the routes parse them. */
 const API_INPUTS = {
@@ -51,6 +53,8 @@ const API_EXTRA_INPUTS = {
   'prediction-record-summary.input': recordSummaryInput,
   'fantasy-day.input': matchupDayInput,
   'who-has-answer.input': whoHasAnswerInput,
+  'change-display.input': changeDisplayInput,
+  'fantasy-leagues.input': fantasyLeagueSettingsInput,
 } as const
 
 /** File name (without `.json`) → its contents. */
