@@ -6,6 +6,7 @@ import type { CloudflareEnv } from '@/lib/db'
 import type { ScheduledGame } from '@/lib/model/types'
 import {
   BACKFILL_SPACING_MS,
+  finishStuckGames,
   needsTracking,
   syncDay,
   syncLeague,
