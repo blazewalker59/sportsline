@@ -109,13 +109,19 @@ pub fn followed(k: &Kept, r: Option<&LineupChange>, now: i64) -> Option<Over> {
     }
 }
 
+/// The server's own refusals of a change. It gives them only once it has looked for a record under the
+/// same key and id, so one after a lost try is true of the first too. A 401, 403 or 429 comes before that.
+fn of_the_change(e: &ActionError) -> bool {
+    matches!(e, ActionError::Conflict { code, .. } if code == "player_locked" || code == "lineup_changed")
+}
+
 /// What the answer to sending it says; None: ask about it. `lost`: an earlier try had no answer, so a
-/// refusal of a later one doesn't say what became of the first.
+/// refusal of a later one doesn't always say what became of the first.
 pub fn sent(k: &Kept, r: &Result<LineupChange, ActionError>, lost: bool, now: i64) -> Option<Over> {
     match r {
         Ok(r) => recorded(k, r, now),
         Err(ActionError::Uncertain(_)) => None,
-        Err(_) if lost => None,
+        Err(e) if lost && !of_the_change(e) => None,
         Err(ActionError::MissingScope { .. }) => Some(Over::NoSwitch),
         Err(e) => Some(Over::Not(e.user_message())),
     }
@@ -158,8 +164,10 @@ pub mod tests {
 
     #[test]
     fn a_refusal_after_a_lost_try_says_nothing_of_the_first() {
-        let no = || Err(ActionError::Conflict { code: "lineup_changed".into(), message: "Changed.".into() });
+        let no = || Err(ActionError::Refused { status: 429, code: "rate_limited".into(), message: "Changed.".into() });
         assert_eq!(sent(&kept(), &no(), true, SECOND), None);
+        let its = Err(ActionError::Conflict { code: "lineup_changed".into(), message: "Changed.".into() });
+        assert_eq!(sent(&kept(), &its, true, SECOND), Some(Over::Not("Changed.".into())), "it looked for the first");
         assert_eq!(sent(&kept(), &no(), false, SECOND), Some(Over::Not("Changed.".into())));
         assert_eq!(sent(&kept(), &Err(ActionError::Uncertain("cut".into())), false, SECOND), None);
     }

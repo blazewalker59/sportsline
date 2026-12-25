@@ -378,6 +378,28 @@ on this Mac.
 - **Off:** without "Can make roster moves" for this iPhone, or with moves off for ESPN, the keys aren't there: one line
   says so and opens the page that turns it on.
 
+## ROSTER
+
+A league's tab for setting your own Lineup, behind the `lineup` feature: `device.sh`, `testflight.sh` and
+`check-app.sh` refuse a build with it until its owner approves the screens and the server is live. The demo leagues,
+or a development build talking to a server on this Mac, show it.
+
+- **What's there:** starters in the server's slot order with the empty places among them, then Bench and IR. A starter
+  who is out, suspended or without a Game, and an empty place, are counted under TO FIX. Games that couldn't be read
+  (`games: null`) say nothing and aren't counted.
+- **The day** is a strip of keys, today first, with its full date as the heading. Football has its week and no strip.
+- **To move someone,** tap them: only the places the server gives them stay lit. Tap one and it's sent, with no
+  Confirm. A tap on an empty place first works the same way round, or opens PLAYERS for that slot.
+- **A change that lands on a later day** goes to that day, puts them there and waits: "Takes effect Saturday, December
+  26" and Move. If the server says the day has changed, the new one is shown and only Move sends it.
+- **Locked** is a padlock and a dimmed slot, from the server's word on ESPN's status and never from the clock.
+- **Sent once,** as roster moves are: the change is written to `lineup-changes.json` before it's sent, a retry has the
+  same id and key and is never more than a minute after the tap, and its league takes no other change until the
+  server's record says how it came out. No record counts as never sent only after two minutes.
+- **Refused:** they go back to where they were, with ESPN's reason on the row.
+- **Look only:** Sleeper, a server without the routes, and a phone without "Can make roster moves".
+- Rune posts no announcements on iOS, so `phone/voice.rs` does: moved, not moved, locked, the day changed.
+
 ## Builds
 
 TestFlight first, in small builds. The App Store comes later (docs/ios-release.md).

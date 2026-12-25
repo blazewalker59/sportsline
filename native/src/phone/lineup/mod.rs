@@ -109,6 +109,10 @@ pub struct Lineups {
     /// What an answer has the phone do, once there's a frame to do it in.
     feel: Option<Haptic>,
     bring: Option<String>,
+    /// The row to bring clear of the dock.
+    row: Option<String>,
+    /// The period a pick was last taken to and shown: a read again there moves nothing.
+    came: Option<i64>,
 }
 
 impl Tab {
@@ -237,6 +241,7 @@ fn take(s: &mut State, id: &str, lands: impl FnOnce(&Board) -> Option<i64>) -> b
     let Some(t) = tab(s, id) else { return false };
     let Some(period) = t.board().and_then(lands).filter(|p| *p != t.period) else { return false };
     t.taken = true;
+    s.phone.lineups.came = None;
     go(s, id, period);
     true
 }
@@ -302,6 +307,11 @@ pub fn came_in(s: &mut State, id: &str, b: Board) {
         // Its day isn't the day it was put on: it waits on the new one.
         s.phone.lineups.feel = Some(Haptic::Selection);
     }
+    // The day it was taken to has just come in.
+    if tab(s, id).is_some_and(|t| t.taken) && s.phone.lineups.came != Some(period) {
+        s.phone.lineups.came = Some(period);
+        reveal(s, id);
+    }
 }
 
 // ---------------------------------------------------------------- Taps
@@ -327,6 +337,7 @@ fn tap(s: &mut State, id: &str, here: Pick, tx: &mut Tx) {
                 (t.pick, t.waits) = (None, Some(change));
             }
             tx.haptic(Haptic::Selection);
+            reveal(s, id);
         } else {
             send(s, id, change, tx);
         }
@@ -339,6 +350,7 @@ fn tap(s: &mut State, id: &str, here: Pick, tx: &mut Tx) {
         if let Pick::Man(m) = here {
             take(s, id, |b| b.man(m)?.soonest());
         }
+        reveal(s, id);
         flush(s, tx);
     }
 }
@@ -412,7 +424,8 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
             if h.stage != Stage::Saving {
                 return false; // given up on; its record is being read
             }
-            if let (false, Err(ActionError::Landing { lands_on, .. })) = (lost, &result) {
+            // Said only once the server has looked for a record of it: true of a lost try too.
+            if let Err(ActionError::Landing { lands_on, .. }) = &result {
                 ask_again(s, &id, lands_on);
                 return true;
             }
@@ -464,9 +477,18 @@ fn was_read(s: &mut State, id: &str, period: Option<i64>, asked_at: i64, result:
     true
 }
 
+/// "Takes effect Saturday, December 26". A day has no date while the schedule can't be read: it's
+/// tomorrow, the only later one a change of today's can land on.
+fn takes(l: &LandsOn, weekly: bool) -> String {
+    match l.is_now || weekly || l.date.is_some() {
+        true => l.effect(),
+        false => "Takes effect tomorrow".into(),
+    }
+}
+
 /// "This now takes effect Saturday, December 26".
-fn now_takes(l: &LandsOn) -> String {
-    l.effect().replacen("Takes", "This now takes", 1)
+fn now_takes(l: &LandsOn, weekly: bool) -> String {
+    takes(l, weekly).replacen("Takes", "This now takes", 1)
 }
 
 /// Nothing was sent: it would land on another day than the one shown. It waits there, with the new day,
@@ -477,16 +499,20 @@ fn ask_again(s: &mut State, id: &str, lands: &LandsOn) {
     keep(s);
     let league = kept.league_id.clone();
     s.phone.lineups.feel = Some(Haptic::Notify(HapticOutcome::Warning));
-    voice::say(&now_takes(lands));
+    let weekly = tab(s, &league).and_then(|t| t.board()).is_none_or(|b| b.weekly());
+    let now_takes = now_takes(lands, weekly);
+    voice::say(&now_takes);
     if !on_screen(s, &league) {
-        s.notice = Some(Notice { text: format!("{}: {} wasn’t moved. {}.", kept.league, kept.who, now_takes(lands)), scope: None });
+        s.notice = Some(Notice { text: format!("{}: {} wasn’t moved. {}.", kept.league, kept.who, now_takes), scope: None });
     }
     if let Some(t) = tab(s, &league) {
         t.put_back();
         (t.waits, t.taken, t.moved) = (Some(kept.change()), true, Some(lands.clone()));
         t.read.clear();
     }
+    s.phone.lineups.came = None;
     go(s, &league, lands.period);
+    reveal(s, &league);
 }
 
 fn keep(s: &mut State) {
@@ -549,7 +575,36 @@ pub fn on_visibility(s: &mut State, visible: bool) {
     }
 }
 
+/// Bring into view what there is to do next: who waits, with the key that sends them, or the nearest
+/// place they can go.
+fn reveal(s: &mut State, id: &str) {
+    let Some(b) = shown(s, id) else { return };
+    let Some(t) = tab(s, id) else { return };
+    let rows: Vec<&Row> = b.rows.iter().collect();
+    let key = |i: usize| match &rows[i].player {
+        Some(m) => format!("man-{}", m.id()),
+        None => {
+            let (list, kind) = (rows[i].kind.key(), rows[i].kind);
+            format!("{list}-empty-{}", rows[..i].iter().filter(|r| r.kind == kind).count())
+        }
+    };
+    let at = match (&t.waits, &t.pick) {
+        (Some(c), _) => rows.iter().position(|r| r.pick() == Pick::Man(c.moves[0].man)),
+        (None, Some(pick)) => {
+            let from = rows.iter().position(|r| r.pick() == *pick).unwrap_or(0);
+            let lit = (0..rows.len()).filter(|i| b.change(pick, &rows[*i].pick()).is_some());
+            lit.min_by_key(|i| i.abs_diff(from))
+        }
+        _ => None,
+    };
+    let row = at.map(key);
+    s.phone.lineups.row = row;
+}
+
 fn flush(s: &mut State, tx: &mut Tx) {
+    if let Some(row) = s.phone.lineups.row.take() {
+        tx.scroll_into_view_in("league-roster-scroll", row);
+    }
     if let Some(h) = s.phone.lineups.feel.take() {
         tx.haptic(h);
     }

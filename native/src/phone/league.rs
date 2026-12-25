@@ -325,6 +325,8 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let shell = |crown, pinned, body: El| {
         let at = (id.to_string(), now);
         nav::screen("league", crown, title, pinned, body, f, |e| {
+            // What's brought into view stops clear of the dock.
+            let e = e.scroll_margin(f.bottom + 104.0);
             e.key(scroller(now)).on_scroll_offset(move |p| {
                 DOWN.with_borrow_mut(|d| d.insert(at.clone(), p.offset[1].max(0.0)));
                 timeline::on_pull(p);

@@ -47,6 +47,13 @@ fn roster(rt: &mut Runtime<State>, id: &str, scene: &str) {
     slide(rt);
 }
 
+/// Tap a row wherever it is.
+fn go_any(rt: &mut Runtime<State>, key: &str) {
+    rt.update(|_, tx| tx.scroll_into_view_in("league-roster-scroll", key));
+    settle(rt);
+    go(rt, key);
+}
+
 fn phone() -> Runtime<State> {
     let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, false);
     roster(&mut rt, NBA, "roster");
@@ -131,7 +138,7 @@ fn a_move_that_counts_later_goes_to_that_day_and_waits() {
     slide(&mut rt);
     assert_eq!(period(&rt), 67);
     assert!(said(&rt).contains("Saturday, December 26"));
-    go(&mut rt, "starters-empty-6");
+    go(&mut rt, "starters-empty-5");
     assert!(said(&rt).contains(TOMORROW), "{}", said(&rt));
     assert_eq!((held(&rt), slot_of(&rt, 4433218)), (0, Some(6)), "nothing is sent yet");
     assert_eq!(label(&rt, "roster-move"), format!("Move Paolo Banchero. {TOMORROW}"));
@@ -140,7 +147,7 @@ fn a_move_that_counts_later_goes_to_that_day_and_waits() {
     assert_eq!(slot_of(&rt, 4433218), Some(13));
     assert!(rect(&rt, "roster-move").is_none());
     go(&mut rt, BANCHERO);
-    go(&mut rt, "starters-empty-6");
+    go(&mut rt, "starters-empty-5");
     assert_eq!(slot_of(&rt, 4433218), Some(6), "it's the day on screen now: one tap");
     // Today's is as it was.
     tap_state(&mut rt, |s| lineup::show(s, NBA, 66));
@@ -149,11 +156,29 @@ fn a_move_that_counts_later_goes_to_that_day_and_waits() {
 }
 
 #[test]
+fn what_waits_is_clear_of_the_dock_on_every_phone() {
+    every(|rt, _, what| {
+        roster(rt, NBA, "roster");
+        go_any(rt, BANCHERO);
+        slide(rt);
+        slide(rt);
+        let dock = rect(rt, "dock").expect("the dock")[1];
+        let r = rect(rt, "starters-empty-5").expect("the place");
+        assert!(r[1] >= 0.0 && r[1] + r[3] <= dock, "{what}: the lit place is {r:?}, the dock at {dock}");
+        go_any(rt, "starters-empty-5");
+        slide(rt);
+        slide(rt);
+        let r = rect(rt, "roster-move").expect("Move");
+        assert!(r[1] + r[3] <= dock, "{what}: Move is {r:?}, the dock at {dock}");
+    });
+}
+
+#[test]
 fn move_sends_what_waits_once() {
     let mut rt = phone();
     go(&mut rt, BANCHERO);
     slide(&mut rt);
-    go(&mut rt, "starters-empty-6");
+    go(&mut rt, "starters-empty-5");
     go(&mut rt, "roster-move");
     assert_eq!(slot_of(&rt, 4433218), Some(6));
     assert!(rect(&rt, "roster-move").is_none(), "there's nothing left to send");
@@ -294,4 +319,30 @@ fn a_league_that_cant_be_set_is_only_shown() {
         assert!(!before.contains("To fix"), "{scene}");
         assert!(rt.state.phone.lineups.leagues[NBA].pick.is_none());
     }
+}
+
+#[test]
+fn a_schedule_that_couldnt_be_read_says_nothing() {
+    let mut rt = phone();
+    assert!(said(&rt).contains("No game") && said(&rt).to_uppercase().contains("7 OF 10"), "{}", said(&rt));
+    tap_state(&mut rt, |s| {
+        let Some(Load::Ready(b)) = s.phone.lineups.leagues.get_mut(NBA).unwrap().boards.get_mut(&66) else { panic!("no Lineup") };
+        b.rows.iter_mut().filter_map(|r| r.player.as_mut()).for_each(|m| m.games = None);
+        assert_eq!(b.problems(), 2, "who is out, and the empty place");
+        (b.period.date, b.periods.current.date, b.periods.last.date) = (None, None, None);
+    });
+    assert!(!said(&rt).to_uppercase().contains("WEEK") && rect(&rt, "roster-days").is_none(), "{}", said(&rt));
+    assert!(!said(&rt).contains("No game"), "{}", said(&rt));
+    assert!(!said(&rt).to_uppercase().contains("OF 10"), "{}", said(&rt));
+}
+
+#[test]
+fn the_servers_nulls_are_read() {
+    let text = r#"{"period":{"period":63,"date":null},"periods":{"unit":"day","current":{"period":63,"date":null},"last":{"period":164,"date":null}},
+        "revision":"r","editable":false,"readOnlyReason":"something new","slots":[{"slotId":0,"slot":"PG","kind":"starter","count":1}],
+        "rows":[{"slotId":0,"slot":"PG","kind":"starter","player":{"espnId":1,"name":"A","slot":"PG","slotId":0,"starter":true,"positionId":null,
+        "lock":{"locked":true,"reason":"a new one","at":null},"moves":[],"games":[{"startsAt":1,"opponent":null,"home":false,"tbd":true}],"injury":null,
+        "projected":null,"average":null,"points":null,"dayLine":null,"teamAbbrev":null,"teamLogo":null,"proTeamId":null}}]}"#;
+    let b: Board = serde_json::from_str(text).unwrap();
+    assert!(b.rows[0].player.as_ref().unwrap().locked());
 }

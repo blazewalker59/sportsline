@@ -674,7 +674,7 @@ fn go(rt: &mut Runtime<State>, key: &str) {
 
 /// Everything said on the screen, and what VoiceOver hears.
 fn said(rt: &Runtime<State>) -> String {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect::<Vec<_>>().join("\n")
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
 }
 
 #[test]

@@ -9,7 +9,7 @@ use super::super::nav::{self, Page, small_key};
 use super::super::player::ruled;
 use super::super::{Frame, TOUCH, icons, league};
 use super::board::{Period, look_only, short};
-use super::{Board, Held, Kind, Man, Row, Stage, Tab, again, go_on, now_takes, sent, show, shown, tap};
+use super::{Board, Held, Kind, Man, Row, Stage, Tab, again, go_on, now_takes, sent, show, shown, takes, tap};
 use crate::api::accounts::FantasyLeague;
 use crate::app::{Load, State};
 use crate::ui::matchup::{game_state, injury_abbrev, injury_color, injury_label, lineup_avatar, pts, short_name, sports_today};
@@ -62,7 +62,8 @@ pub fn view(s: &State, l: &FantasyLeague, body: El, f: Frame) -> El {
         (_, Some("team_locked")) => page.child(read_only("ESPN has locked your team", k)),
         _ => page,
     };
-    for (kind, key, name) in [(Kind::Starter, "starters", "Starters"), (Kind::Bench, "bench", "Bench"), (Kind::Ir, "ir", "IR")] {
+    for (kind, name) in [(Kind::Starter, "Starters"), (Kind::Bench, "Bench"), (Kind::Ir, "IR")] {
+        let key = kind.key();
         // Room on the bench is a place to go only while someone's picked up.
         let room = b.open_bench().filter(|p| kind == Kind::Bench && r.lit(p));
         let places: Vec<&Row> = b.of(kind).into_iter().chain(&room).collect();
@@ -85,7 +86,8 @@ fn read_only(what: &str, k: Sig) -> El {
 fn days(l: &FantasyLeague, t: &Tab, k: Sig) -> Option<El> {
     let p = t.boards.values().filter_map(|b| b.ready()).map(|b| &b.periods).max_by_key(|p| p.current.id)?;
     let weekly = p.unit == "week";
-    if weekly && t.period == p.current.id {
+    // Without the schedule a day has no date, so nothing to be called by: only now's is shown.
+    if t.period == p.current.id && (weekly || p.current.date.is_none()) {
         return None;
     }
     let mut keys = row().key("roster-days").role("tablist").label(if weekly { "Week" } else { "Day" }).gap(2.0).padding(4.0);
@@ -136,10 +138,13 @@ fn figures(b: &Board, k: Sig) -> El {
     let (have, should) = b.totals();
     let n = b.problems();
     let mut r = well(row(), k).key("roster-figures").w_full().min_w(0.0).gap(12.0).px(14.0).py(10.0).radius(18.0);
+    let all = b.of(Kind::Starter);
+    // How many play can't be said without the schedule.
+    let known = all.iter().filter_map(|r| r.player.as_ref()).all(|m| m.games.is_some());
     r = match should {
         Some(x) => r.child(total("Points", pts(Some(have)), k.fg, k)).child(total("Projected", pts(Some(x)), k.fg, k)),
+        None if !known => r,
         None => {
-            let all = b.of(Kind::Starter);
             let play = all.iter().filter_map(|r| r.player.as_ref()).filter(|m| m.problem(b.weekly()).is_none()).count();
             r.child(total("Playing", format!("{play} of {}", all.len()), k.fg, k))
         }
@@ -193,12 +198,15 @@ impl Rows<'_> {
         let team = m.p.team_abbrev.clone().unwrap_or_default();
         let today = sports_today(self.s);
         // The demo's Games are all on its own today.
-        let day = if self.s.is_demo() {
-            today + chrono::Duration::days(self.b.period.id - self.b.periods.current.id)
-        } else {
-            self.b.period.date.unwrap_or(today)
+        let on = self.b.period.id - self.b.periods.current.id;
+        // A later week, or a later day that has no date, has nothing on yet.
+        let day = match self.b.period.date {
+            _ if self.s.is_demo() => Some(today + chrono::Duration::days(on)),
+            Some(d) => Some(d),
+            None => (on == 0).then_some(today),
         };
-        if let Some(g) = game_state(self.s, &self.l.sport, &m.p, Some(day)).filter(|g| !g.upcoming) {
+        let on_now = day.and_then(|d| game_state(self.s, &self.l.sport, &m.p, Some(d)));
+        if let Some(g) = on_now.filter(|g| !g.upcoming) {
             let score = &g.game.score;
             let (us, them) = if g.home { (score.home, score.away) } else { (score.away, score.home) };
             let other = if g.home { &g.game.away_team } else { &g.game.home_team };
@@ -215,7 +223,8 @@ impl Rows<'_> {
             _ => at.format("%-I:%M %p").to_string(),
         };
         let more = if games.len() > 1 { " (2)" } else { "" };
-        Some(Match { what: format!("{team} {} {}{more}", if g.home { "vs" } else { "@" }, g.opponent), status, live: false })
+        let what = g.opponent.as_ref().map(|o| format!("{team} {} {o}{more}", if g.home { "vs" } else { "@" }).trim_start().to_string());
+        Some(Match { what: what.unwrap_or(team), status, live: false })
     }
 
     fn place(&self, list: &str, i: usize, p: &Row) -> El {
@@ -249,16 +258,18 @@ impl Rows<'_> {
             }
             None => None,
         };
+        let small = self.f.width < 390.0;
+        let face = if small { 32.0 } else { 36.0 };
         let line = row()
             .w_full()
             .min_w(0.0)
             .min_h(60.0)
-            .gap(10.0)
-            .px(10.0)
+            .gap(if small { 7.0 } else { 10.0 })
+            .px(if small { 8.0 } else { 10.0 })
             .py(7.0)
             .center_y()
             .child(self.chip(p, locked, movable, picked, lit || waits.is_some()))
-            .child(man.map_or_else(|| col().w(36.0).shrink_by(0.0), |m| lineup_avatar(&self.l.sport, &m.p, 36.0, k)))
+            .child(man.map_or_else(|| col().w(face).shrink_by(0.0), |m| lineup_avatar(&self.l.sport, &m.p, face, k)))
             .child(middle)
             .children(end);
         let tint = if picked || locked || waits.is_some() {
@@ -293,7 +304,18 @@ impl Rows<'_> {
             && c.moves[0].man == m.id()
         {
             let id = self.l.id.clone();
-            let when = self.t.moved.as_ref().map(now_takes).or_else(|| b.lands(c).map(|l| l.effect())).unwrap_or_default();
+            let when = self
+                .t
+                .moved
+                .as_ref()
+                .map(|l| now_takes(l, b.weekly()))
+                .or_else(|| b.lands(c).map(|l| takes(l, b.weekly())))
+                .unwrap_or_default();
+            // The month and its day stay on one line.
+            let drawn = match when.rsplit_once(' ') {
+                Some((a, day)) => format!("{a}\u{a0}{day}"),
+                None => when.clone(),
+            };
             let ink = if self.t.moved.is_some() { k.negative } else { k.fg };
             let key = row()
                 .key("roster-move")
@@ -309,7 +331,7 @@ impl Rows<'_> {
                 .press_scale(0.98)
                 .child(text("Move").font(TextStyle::new(15.0, 700.0)).color(k.bg))
                 .on_press(move |s: &mut State, tx: &mut Tx| go_on(s, &id, tx));
-            let when = wrapping(when).key("roster-effect").role("status").font(TEXT_SM_SEMI).color(ink).w(0.0).grow(1.0);
+            let when = wrapping(drawn).key("roster-effect").label(when).role("status").font(TEXT_SM_SEMI).color(ink).w(0.0).grow(1.0);
             item = item.child(row().w_full().min_w(0.0).gap(12.0).center_y().px(10.0).pb(10.0).child(when).child(key));
         }
         let (id, here) = (self.l.id.clone(), p.pick());
@@ -364,16 +386,23 @@ impl Rows<'_> {
             let doing = if x.stage == Stage::Saving { "Saving…" } else { "Checking…" };
             return c.child(small(doing.into(), k.muted));
         }
-        let mut under = row().w_full().min_w(0.0).gap(5.0).center_y();
+        // Whole on two lines before it's cut on one.
+        let mut under = row().w_full().min_w(0.0).gap(5.0).center_y().flex_wrap();
         if let Some(why) = problem {
             under = under.child(small(why.into(), k.negative).shrink_by(0.0));
         }
         let off = if self.b.weekly() { "Bye" } else { "No game" };
         under = match self.game(m) {
             Some(g) => under
-                .child(small(g.what, k.muted).truncate().shrink().min_w(0.0))
-                .children(g.live.then(|| led_lit(6.0)))
-                .child(small(g.status, if g.live { k.live } else { k.muted }).shrink_by(0.0)),
+                .child(wrapping(g.what).font(TextStyle::new(12.0, 500.0).features("\"tnum\"")).color(k.muted).shrink().min_w(0.0))
+                .child(
+                    row()
+                        .gap(5.0)
+                        .center_y()
+                        .shrink_by(0.0)
+                        .children(g.live.then(|| led_lit(6.0)))
+                        .child(small(g.status, if g.live { k.live } else { k.muted })),
+                ),
             None => {
                 let team = m.p.team_abbrev.clone().unwrap_or_default();
                 under.child(small(

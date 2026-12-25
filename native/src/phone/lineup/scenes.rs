@@ -26,25 +26,32 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("roster-picked", |s| {
         put(s, NFL, |t| t.pick = Some(Pick::Man(WADDLE)));
         put(s, NBA, |t| t.pick = Some(Pick::Man(GILGEOUS)));
+        bring(s, GILGEOUS);
     }),
     ("roster-saving", |s| {
         put(s, NFL, |_| {});
         put(s, NBA, |_| {});
         sent(s, NFL, WADDLE, ST_BROWN, Stage::Saving);
         sent(s, NBA, GILGEOUS, MAXEY, Stage::Saving);
+        bring(s, GILGEOUS);
     }),
     ("roster-checking", |s| {
         put(s, NFL, |_| {});
         put(s, NBA, |_| {});
         sent(s, NFL, WADDLE, ST_BROWN, Stage::Checking);
         sent(s, NBA, GILGEOUS, MAXEY, Stage::Checking);
+        bring(s, GILGEOUS);
     }),
     ("roster-refused", |s| {
-        put(s, NFL, |t| t.refused = Some((WADDLE, "ESPN: That slot is full.".into())));
-        put(s, NBA, |t| t.refused = Some((GILGEOUS, "ESPN: That slot is full.".into())));
+        put(s, NFL, |t| t.refused = Some((WADDLE, "That slot is full.".into())));
+        put(s, NBA, |t| t.refused = Some((GILGEOUS, "That slot is full.".into())));
+        bring(s, GILGEOUS);
     }),
     // Someone off IR once Games have started: tomorrow, with them picked up, then waiting.
-    ("roster-tomorrow", |s| put(s, NBA, |t| tomorrow(t, |t| (t.pick, t.taken) = (Some(Pick::Man(BANCHERO)), true)))),
+    ("roster-tomorrow", |s| {
+        put(s, NBA, |t| tomorrow(t, |t| (t.pick, t.taken) = (Some(Pick::Man(BANCHERO)), true)));
+        super::reveal(s, NBA);
+    }),
     ("roster-waits", |s| {
         put(s, NBA, |t| {
             tomorrow(t, |t| {
@@ -52,6 +59,7 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
                 t.taken = true;
             });
         });
+        super::reveal(s, NBA);
     }),
     // It was sent for today, and the day's first Game had started.
     ("roster-day-changed", |s| {
@@ -62,6 +70,7 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
                 t.moved = t.board().and_then(|b| b.lands(t.waits.as_ref()?)).cloned();
             });
         });
+        super::reveal(s, NBA);
     }),
     // Tipped off with them picked up: they're back, and locked.
     ("roster-tipped", |s| {
@@ -70,6 +79,7 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
                 lock(b, GILGEOUS);
             }
         });
+        bring(s, GILGEOUS);
     }),
     ("roster-off", |s| {
         put(s, NFL, |_| {});
@@ -88,6 +98,11 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
         put(s, NBA, failed);
     }),
 ];
+
+/// Scrolled to him, as whoever tapped him had.
+fn bring(s: &mut State, man: i64) {
+    s.phone.lineups.row = Some(format!("man-{man}"));
+}
 
 fn put(s: &mut State, id: &str, to: impl FnOnce(&mut Tab)) {
     let b = demo(id, 0);

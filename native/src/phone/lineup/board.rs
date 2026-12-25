@@ -16,6 +16,17 @@ pub enum Kind {
     Ir,
 }
 
+impl Kind {
+    /// Its list's, on the screen.
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Starter => "starters",
+            Kind::Bench => "bench",
+            Kind::Ir => "ir",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Period {
     #[serde(rename = "period")]
@@ -54,7 +65,9 @@ pub struct Slot {
 pub struct Game {
     /// Epoch milliseconds.
     pub starts_at: i64,
-    pub opponent: String,
+    /// Its Team's letters, when they're known.
+    #[serde(default)]
+    pub opponent: Option<String>,
     pub home: bool,
     #[serde(default)]
     pub tbd: bool,
@@ -88,7 +101,7 @@ pub struct Man {
     pub lock: Lock,
     /// Everywhere they can go, and from when.
     pub moves: Vec<Way>,
-    /// Their Games in this period; None when that isn't known.
+    /// Their Games in this period; None when ESPN's schedule couldn't be read, which says nothing of them.
     pub games: Option<Vec<Game>>,
     #[serde(default)]
     pub average: Option<f64>,
@@ -345,7 +358,8 @@ pub fn demo(league: &str, on: i64) -> Board {
                 let starts_at = (b.period.date.and_then(|d| d.and_hms_opt(24 - (who % 2) as u32, 30, 0)))
                     .or_else(|| b.period.date?.and_hms_opt(23, 30, 0))
                     .map_or(0, |t| t.and_utc().timestamp_millis());
-                *games = if who % 3 == 0 { vec![] } else { vec![Game { starts_at, opponent, home: who % 2 == 0, tbd: false }] };
+                *games =
+                    if who % 3 == 0 { vec![] } else { vec![Game { starts_at, opponent: Some(opponent), home: who % 2 == 0, tbd: false }] };
             }
             if m.moves.is_empty() && from != slots.last().map_or(-1, |s| s.slot_id) {
                 // The bench, at least.
