@@ -80,6 +80,8 @@ pub struct Phone {
     tried: Option<Instant>,
     /// When what's said over the dock came up.
     told: Option<Instant>,
+    /// When the sheet that's up came up, and whether it's been drawn again since it stopped.
+    sheet_since: Option<(Instant, bool)>,
     /// The light or dark the status bar was last told of.
     bar_dark: Option<bool>,
     /// A development build's `SPORTSLINE_OPEN`, until it's opened.
@@ -531,6 +533,34 @@ fn settle_notice(s: &mut State, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// A sheet slides in with nothing else changing, and the system isn't told where it came to rest:
+/// VoiceOver and Switch Control would go by where it started. Draw it once more when it's there.
+fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
+    const SLIDE: Duration = Duration::from_millis(600);
+    let p = &mut s.phone;
+    let up = p.account
+        || p.live_list
+        || p.predictions.portfolio
+        || p.predictions.picking.is_some()
+        || p.reacting.is_some()
+        || p.fantasy.who_has_up;
+    if !up {
+        p.sheet_since = None;
+        return false;
+    }
+    let (since, drawn) = p.sheet_since.get_or_insert_with(|| (Instant::now(), false));
+    if *drawn {
+        return false;
+    }
+    let left = SLIDE.saturating_sub(since.elapsed());
+    if !left.is_zero() {
+        tx.wake_after(left);
+        return false;
+    }
+    *drawn = true;
+    true
+}
+
 /// The status bar's ink against the app's own light or dark, when it isn't the phone's.
 fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
     if s.phone.bar_dark == s.dark {
@@ -595,7 +625,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
 fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = app::poll_data(s, now, tx);
     match_status_bar(s, tx);
-    changed |= keep_booting(s, tx) | settle_notice(s, tx) | open_first(s, tx);
+    changed |= keep_booting(s, tx) | settle_notice(s, tx) | settle_sheet(s, tx) | open_first(s, tx);
     changed |= nav::poll(s, tx);
     if s.phone.refreshing && !s.page_loading {
         s.phone.refreshing = false;
