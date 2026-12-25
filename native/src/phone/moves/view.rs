@@ -26,8 +26,7 @@ const LATEST: usize = 1;
 
 // ---------------------------------------------------------------- Keys
 
-/// ADD, raised; CLAIM and DROP, pressed in: what they start isn't the same. Dimmed while the league
-/// waits on another move, which it then shows.
+/// ADD, CLAIM or DROP. Dimmed while the league waits on another move, which it then shows.
 fn act_key(s: &State, key: String, league_id: &str, kind: Kind, who: Face, k: Sig) -> El {
     let (name, verb) = match kind {
         Kind::Add => ("ADD", "Add"),
@@ -35,8 +34,7 @@ fn act_key(s: &State, key: String, league_id: &str, kind: Kind, who: Face, k: Si
         Kind::Drop => ("DROP", "Drop"),
     };
     let locked = s.phone.moves.lock(league_id).is_some();
-    let cap = row().w(52.0).h(34.0).center().radius(10.0);
-    let cap = if kind == Kind::Add { key_cap(cap, false, k) } else { well(cap, k).border(1.0, k.border) };
+    let cap = key_cap(row().w(52.0).h(34.0).center().radius(10.0), false, k);
     let id = league_id.to_string();
     row()
         .key(key)
@@ -211,16 +209,16 @@ fn off(what: &str, url: String, k: Sig) -> El {
 pub fn sheet(s: &State, f: Frame) -> Option<El> {
     let k = f.k;
     let m = &s.phone.moves;
-    let (name, body, foot) = if let Some(h) = m.open.as_ref().and_then(|id| m.get(id)) {
+    let (name, body, warning, foot) = if let Some(h) = m.open.as_ref().and_then(|id| m.get(id)) {
         let (body, foot) = sent_sheet(s, h, f);
-        (title(h.mv.kind), body, foot)
+        (title(h.mv.kind), body, None, foot)
     } else {
         let x = m.sheet.as_ref()?;
         if x.picking {
-            (if x.kind == Kind::Drop { "Drop player" } else { "Who goes?" }, picker(s, x, k), vec![])
+            (if x.kind == Kind::Drop { "Drop player" } else { "Who goes?" }, picker(s, x, k), None, vec![])
         } else {
-            let (body, foot) = confirm_sheet(s, x, f);
-            (title(x.kind), body, foot)
+            let (body, key) = confirm_sheet(s, x, f);
+            (title(x.kind), body, warning(x), vec![key])
         }
     };
     let back = m.open.is_none() && m.sheet.as_ref().is_some_and(|x| x.picking && (x.kind != Kind::Drop || x.drop.is_some()));
@@ -244,10 +242,19 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
         .children(league.map(|l| wrapping(l.clone()).key("move-league").font(TEXT_SM).color(k.muted).max_lines(2)));
     let head = row().w_full().min_w(0.0).items_start().child(names).child(shut);
     // The keys stay put; what's over them scrolls when a small phone or large text needs it.
-    let room = (f.height - f.top - f.bottom - 110.0 - foot.len() as f32 * 62.0).max(80.0);
+    let lines = warning.as_ref().map_or(0.0, |w| (w.chars().count() as f32 * 7.0 / (f.width - 32.0)).ceil());
+    let said = if lines > 0.0 { lines * 20.0 + 12.0 } else { 0.0 };
+    let room = (f.height - f.top - f.bottom - 102.0 - said - foot.len() as f32 * 62.0).max(80.0);
     let feed = col().key("move-scroll").w_full().max_h(room).min_h(0.0).child(body).scroll(ScrollSpec::default());
-    let all = col().w_full().min_w(0.0).gap(12.0).child(head).child(feed).children(foot);
+    let warning = warning.map(|w| wrapping(w).key("move-warning").font(TEXT_SM).color(k.fg));
+    let all = col().w_full().min_w(0.0).gap(12.0).child(head).child(feed).children(warning).children(foot);
     Some(super::super::sheet("move-sheet", name, f, all, close))
+}
+
+/// What dropping them means. It stays with Confirm, whole, whatever the text size or keyboard.
+fn warning(x: &super::Sheet) -> Option<String> {
+    let when = if x.kind == Kind::Claim { "If your claim wins, any" } else { "Any" };
+    Some(format!("{when} team can then claim {}.", x.drop.as_ref()?.who.name))
 }
 
 fn title(kind: Kind) -> &'static str {
@@ -284,18 +291,20 @@ fn side(name: &str, body: El, k: Sig) -> El {
     col().w_full().min_w(0.0).px(14.0).pt(10.0).pb(10.0).gap(6.0).child(label(name, k)).child(body)
 }
 
-fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, Vec<El>) {
+fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
     let k = f.k;
     let claim = x.kind == Kind::Claim;
+    // A bid brings the keyboard up: smaller faces leave room for all of it on a small phone.
+    let face = if claim { 32.0 } else { 40.0 };
     let mut card = panel(k).key("move-card").clip_rounded(18.0);
     if let Some(p) = &x.add {
-        let r = row().key("move-in").w_full().min_w(0.0).gap(12.0).center_y().children(who(&x.sport, p, 40.0, k));
+        let r = row().key("move-in").w_full().min_w(0.0).gap(12.0).center_y().children(who(&x.sport, p, face, k));
         card = card.child(ruled(side(if claim { "In, if the claim wins" } else { "In now" }, r, k), false, k));
     }
     let out = if claim { "Out, if the claim wins" } else { "Out now" };
-    let mut r = row().w_full().min_w(0.0).min_h(40.0).gap(12.0).center_y();
+    let mut r = row().w_full().min_w(0.0).min_h(face).gap(12.0).center_y();
     r = match &x.drop {
-        Some(p) => r.children(who(&x.sport, p, 40.0, k)),
+        Some(p) => r.children(who(&x.sport, p, face, k)),
         None => r.child(wrapping("No one").font(TextStyle::new(16.0, 600.0).lh(20.0)).color(k.muted).w(0.0).grow(1.0)),
     };
     let said = x.drop.as_ref().map_or("No one".to_string(), |p| p.who.name.clone());
@@ -365,11 +374,6 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, Vec<El>) {
         }
         body = body.child(c);
     }
-    if let Some(p) = &x.drop {
-        // One line, so it's whole over the keyboard on a small phone.
-        let text = format!("Any team can then claim {}.", p.who.name);
-        body = body.child(wrapping(text).key("move-warning").font(TEXT_SM).color(k.fg));
-    }
     if let Some(why) = &x.problem {
         body = body.child(wrapping(why.clone()).key("move-problem").role("alert").font(TEXT_SM).color(k.negative));
     }
@@ -380,7 +384,7 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, Vec<El>) {
     };
     let e = wide_key("move-confirm", &name, true, k);
     let e = if ready(s) { e.on_press(confirm) } else { e.disabled(true).focusable(false).opacity(0.4) };
-    (body, vec![e])
+    (body, e)
 }
 
 /// The roster, one of them (or no one) chosen by a tap.

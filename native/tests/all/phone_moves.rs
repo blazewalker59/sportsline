@@ -164,10 +164,10 @@ fn a_move_is_confirmed_once_and_named_in_full() {
     for word in ["Waiver claim", LONG, "In, if the claim wins", "Out, if the claim wins", "No one", "Confirm claim · $1"] {
         assert!(said(&rt).to_lowercase().contains(&word.to_lowercase()), "{word}: {}", said(&rt));
     }
-    assert!(!said(&rt).contains("Any team can then claim"), "no one is dropped");
+    assert!(!said(&rt).contains("team can then claim"), "no one is dropped");
     go(&mut rt, "move-out");
     go(&mut rt, "drop-4");
-    assert!(said(&rt).contains("Any team can then claim Jordan Clarkson."), "{}", said(&rt));
+    assert!(said(&rt).contains("If your claim wins, any team can then claim Jordan Clarkson."), "{}", said(&rt));
     go(&mut rt, "bid-up");
     assert!(said(&rt).contains("Confirm claim · $2"));
     go(&mut rt, "move-confirm");

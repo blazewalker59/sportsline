@@ -355,11 +355,11 @@ Add, Claim and Drop in an ESPN league, as the web has them ([ADR 0010](../adr/00
 Built behind the `roster-moves` feature, off by default, until their owner has seen the screens. With it on, a build
 for a real iPhone doesn't compile, `device.sh` and `testflight.sh` refuse it, and moves go only to a server on this Mac.
 
-- **Where:** a key beside each Player in a league's PLAYERS (ADD raised, CLAIM pressed in: a claim isn't instant), DROP A
-  PLAYER over the table, and ADD, CLAIM or DROP beside each ESPN league on a Player's own page. Your latest move stands
+- **Where:** a key beside each Player in a league's PLAYERS (ADD or CLAIM), DROP A PLAYER over
+  the table, and ADD, CLAIM or DROP beside each ESPN league on a Player's own page. Your latest move stands
   over the table, the rest a tap away.
 - **The sheet** names the league, who comes in, who goes out (now, or if the claim wins), and the bid with what's left of
-  the budget. Dropping says any team can then claim them. One Confirm.
+  the budget. Dropping says any team can then claim them; on a claim, only if it wins. One Confirm.
 - **Sent once.** The move's id and key are made with the sheet. Confirm writes it to `roster-moves.json` first; if it
   can't be written it isn't sent. A retry sends the same id and key, never more than a minute after Confirm.
 - **No answer:** its league takes no other move, here or after a restart, until the server's record of it says how it came
