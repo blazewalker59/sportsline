@@ -46,6 +46,8 @@ if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback s
 strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/strings"
 money='/cash-outs/|/cash-out/quote|minProceeds|/v1/trades/|moveId'
 if grep -Eq "$money" "$tmp/strings"; then no "it can move money or a roster: $(grep -Eo "$money" "$tmp/strings" | sort -u | tr '\n' ' ')"; else ok "no calls that move money or a roster"; fi
+# It has no Alerts yet, so it can't bring up the system's question or send any (src/notify.rs).
+if strings -a "$exe" | grep -q 'requestAuthorizationWithOptions'; then no "it can ask to send notifications"; else ok "can't ask to send notifications"; fi
 strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"
 codesign -d --entitlements - --xml "$app" 2>/dev/null > "$tmp/ent"
 ent() { plutil -extract "$1" raw -o - "$tmp/ent" 2>/dev/null || true; }

@@ -9,7 +9,7 @@ use rune::{Align, Color, El, Shape, Tx, canvas, col, el, icon, row, text};
 
 use super::kalshi::*;
 use super::{Frame, TOUCH, icons, nav};
-use crate::api::record::{Calibration, Line, Outcome, RangeKey, Record};
+use crate::api::record::{Calibration, Line, Outcome, RangeKey, Record, Tone};
 use crate::app::extras::Breakdown;
 use crate::app::{Load, State};
 use crate::ui::charts::{Swatch, chart_card, circle_points, dashed, nice_max};
@@ -56,7 +56,30 @@ pub fn section(s: &State, f: Frame) -> El {
         k,
     ));
     c = c.children(trend(r, f)).children(calibration("record-calibration", &sum.calibration, &YOURS, f));
-    c.child(breakdowns(s, r, f)).child(foot(r, k))
+    c.children(insights(r, k)).child(breakdowns(s, r, f)).child(foot(r, k))
+}
+
+/// The patterns worth noticing (PredictionRecord.tsx `insights`).
+fn insights(r: &Record, k: Sig) -> Option<El> {
+    let mut c = panel(k).key("insights").role("list").label("Worth noticing").w_full().min_w(0.0).px(16.0).py(12.0).gap(8.0);
+    for i in &r.insights {
+        let (mark, ink) = match i.tone {
+            Tone::Good => ("▲", money_ink(1.0, k)),
+            Tone::Bad => ("▼", money_ink(-1.0, k)),
+            Tone::Neutral => ("◐", k.muted),
+        };
+        c = c.child(
+            row()
+                .role("listitem")
+                .label(i.text.clone())
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .child(text(mark).font(TEXT_XS.lh(20.0)).color(ink).w(12.0))
+                .child(wrapping(i.text.clone()).font(TEXT_SM).color(k.fg).w(0.0).grow(1.0)),
+        );
+    }
+    (!r.insights.is_empty()).then_some(c)
 }
 
 fn foot(r: &Record, k: Sig) -> El {

@@ -103,7 +103,7 @@ Developer Mode on the phone, and run `native/ios/device.sh` with your personal t
 |---|---|
 | The app itself, on your own phone | Lasts **7 days**, then stops opening until it's installed again |
 | Sign-in the Mac app's way (loopback) | **Associated Domains**, so not the universal link |
-| Keychain, haptics, local notifications | **Push** |
+| Keychain, haptics | **Push** |
 | | TestFlight, or anyone else's phone |
 
 - It signs with `ios/Personal.entitlements`, which is empty. Leaving entitlements unset isn't enough: Xcode then still asks

@@ -145,6 +145,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.phone.live_list {
         root = root.child(sheet("live-list", "Live now", f, timeline::live_list(s, f), |s| s.phone.live_list = false));
     }
+    root = root.children(timeline::catch_up(s, f));
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
@@ -419,6 +420,14 @@ fn account_sheet(s: &State, f: Frame) -> El {
         )
         .child(predictions)
         .child(leagues)
+        .child(col().w_full().gap(6.0).child(label("Appearance", k)).child(kalshi::choice(
+            "appearance",
+            "Appearance",
+            &[(None, "Auto"), (Some(false), "Light"), (Some(true), "Dark")],
+            s.dark,
+            State::set_dark,
+            k,
+        )))
         .child(wide_key("sign-out", out, false, k).on_press(|s: &mut State| {
             s.phone.account = false;
             sign_in::sign_out(s);

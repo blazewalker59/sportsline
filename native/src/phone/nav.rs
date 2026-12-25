@@ -99,6 +99,7 @@ pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
         return;
     }
     s.phone.live_list = false;
+    s.view.catchup_open = false;
     s.phone.predictions.portfolio = false;
     s.phone.reacting = None;
     if *s.phone.nav.top() == page {

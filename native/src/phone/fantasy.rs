@@ -721,7 +721,7 @@ fn who_has_due(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     let p = &s.phone;
-    if p.nav.can_pop() || p.account || p.live_list || p.predictions.portfolio || p.reacting.is_some() {
+    if p.nav.can_pop() || p.account || p.live_list || s.view.catchup_open || p.predictions.portfolio || p.reacting.is_some() {
         return false;
     }
     s.phone.fantasy.who_has_up = true;

@@ -307,7 +307,8 @@ fn plot(p: &Prediction, d: &PredictionDetail, all: &Series, (a, b): (f64, f64), 
     let said = format!("Your odds moved from {} to {}", pct(all.rows[0].1), pct(all.rows[all.rows.len() - 1].1));
     let marked = if all.plays.is_empty() { String::new() } else { format!(", with {} scoring plays marked", all.plays.len()) };
     let e = el().key("odds-plot").size(w, HEIGHT).label(format!("{said}{marked}")).child(canvas(sh).size(w, HEIGHT)).child(over);
-    if plays.is_empty() {
+    // The only one is already shown.
+    if plays.len() < 2 {
         return e.role("img");
     }
     let at: Vec<(f32, String)> = plays.iter().map(|q| (x(q.t), key_of(&d.moves[q.of]))).collect();

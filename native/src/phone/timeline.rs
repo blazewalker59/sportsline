@@ -766,6 +766,67 @@ pub fn live_list(s: &State, f: Frame) -> El {
     col().w_full().gap(12.0).child(title).child(col().w_full().max_h(f.height * 0.6).child(list).scroll(ScrollSpec::default()))
 }
 
+/// What happened since the Viewer looked: the Finals, then the key Plays, newest first
+/// (timeline/CatchUp.tsx `CatchUpSheet`). Opening anything closes it.
+pub fn catch_up(s: &State, f: Frame) -> Option<El> {
+    let k = f.k;
+    let c = s.catch_up().filter(|_| s.view.catchup_open)?;
+    let games = if c.game_count == 1 { "game" } else { "games" };
+    let sums = wrapping(format!("{} new across {} {games} · {}", c.new_count, c.game_count, c.line())).font(TEXT_SM).color(k.muted);
+    let head = col().w_full().gap(2.0).child(text("Catch up").font(TITLE).color(k.fg)).child(sums);
+    let mut list = col().key("catch-up-rows").w_full().min_w(0.0).gap(20.0).pb(4.0);
+    if !c.finals.is_empty() {
+        let mut finals = col().w_full().min_w(0.0).gap(4.0).child(label("Finals", k));
+        for it in &c.finals {
+            finals = finals.child(milestone(it, false, k).key(format!("final-{}", it.id)).label(shared::item_label(it)));
+        }
+        list = list.child(finals);
+    }
+    if !c.key_plays.is_empty() {
+        let mut plays = col().w_full().min_w(0.0).gap(12.0).child(label("Key plays", k));
+        for it in &c.key_plays {
+            plays = plays.child(key_play(it, f));
+        }
+        list = list.child(plays);
+    }
+    // Out to the screen's edges, so nothing is cut short of them.
+    let list = col()
+        .key("catch-up-scroll")
+        .w(f.width)
+        .mx(-16.0)
+        .mb(-(f.bottom + 16.0))
+        .max_h(f.height * 0.66 + f.bottom + 16.0)
+        .child(col().w_full().px(16.0).pb(f.bottom + 16.0).child(list))
+        .scroll(ScrollSpec::default());
+    Some(super::sheet("catch-up", "Catch up", f, col().w_full().gap(16.0).child(head).child(list), |s| s.view.catchup_open = false))
+}
+
+/// A Play out of its Timeline: which Game it was in, over its bubble.
+fn key_play(it: &TimelineItem, f: Frame) -> El {
+    let k = f.k;
+    let w = (f.width - 72.0).min(300.0);
+    let team = match it.side {
+        Some(Side::Home) => Some(&it.home_team),
+        Some(Side::Away) => Some(&it.away_team),
+        None => None,
+    };
+    let game = format!("{} @ {}", it.away_team.abbreviation, it.home_team.abbreviation);
+    let line = row()
+        .px(4.0)
+        .child(text(game).font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
+        .child(text(format!(" · {}", it.segment_label)).font(LABEL_3XS).color(k.muted));
+    let id = it.id.clone();
+    let play = with_mark(bubble(it, w, k), it, w, false, k)
+        .key(format!("key-play-{}", it.id))
+        .role("button")
+        .label(spoken(it))
+        .focusable(true)
+        .press_scale(0.98)
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Play(id.clone()), tx));
+    let said = col().w(0.0).grow(1.0).min_w(0.0).gap(4.0).items_start().child(line).child(play);
+    row().w_full().min_w(0.0).gap(8.0).items_end().child(avatar(team, it.league, k)).child(said)
+}
+
 fn read_divider(k: Sig) -> El {
     let line = || el().h(1.0).w(0.0).grow(1.0).fill(k.live);
     row()

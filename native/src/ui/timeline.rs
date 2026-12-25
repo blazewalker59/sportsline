@@ -467,6 +467,8 @@ pub(crate) fn catch_up_card(s: &State, light: bool, k: Sig) -> Option<El> {
         .on_press(|s: &mut State, tx: &mut rune::Tx| {
             run(s, "timeline.dismiss-catch-up", tx);
         });
+    // On the phone, a finger's reach.
+    let dismiss = if light { dismiss } else { dismiss.w(44.0).h(44.0).center().py(0.0).my(-6.0).mr(-8.0) };
     Some(
         row()
             .key("catchup-card")

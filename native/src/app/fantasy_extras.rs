@@ -582,7 +582,7 @@ impl State {
     /// capped (`ALERTS_PER_WINDOW` per `ALERT_WINDOW_MS`), as the web's LiveGame. Pages read
     /// (a reset, older pages, a past day) never come here.
     pub(super) fn alert_on(&mut self, events: &[TimelineEvent]) {
-        if !events.iter().any(|e| matches!(e, TimelineEvent::Upsert { .. })) {
+        if !notify::ALERTS || !events.iter().any(|e| matches!(e, TimelineEvent::Upsert { .. })) {
             return;
         }
         // The account's levels as the Alerts screen has them (defaults until read).

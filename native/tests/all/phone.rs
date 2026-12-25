@@ -997,3 +997,229 @@ fn frame_cost() {
         println!("{plays} plays: a rebuilt frame {:.2} ms median, {:.2} ms worst", times[30], times[59]);
     }
 }
+
+// ---------------------------------------------------------------- Taps
+
+/// What's on screen, as a tap could change it.
+fn shows(rt: &Runtime<State>) -> Vec<String> {
+    let seen = |e: rune::ElementInfo| format!("{}|{:?}|{:?}|{:?}|{:?}", e.path, e.text, e.label, e.fill, e.rect.map(|v| v.round()));
+    rt.elements().into_iter().filter(|e| !e.exiting).map(seen).collect()
+}
+
+/// Everything that can be tapped on every screen does something a finger can see, or leaves for a page elsewhere.
+#[test]
+fn no_tap_leads_nowhere() {
+    use sportsline::phone::league::{self, Tab};
+    let ids = {
+        let rt = demo(PHONE.0, PHONE.1, 1.0, false);
+        let s = &rt.state;
+        let play = s.tl.items.values().find(|i| i.side.is_some()).expect("a Play");
+        (play.game_id.clone(), play.id.clone(), play.home_team.id.clone())
+    };
+    type Setup = Box<dyn Fn(&mut Runtime<State>) + Send + Sync>;
+    let page = |p: Page| -> Setup { Box::new(move |rt| open(rt, p.clone())) };
+    let scope = |n: &'static str| -> Setup { Box::new(move |rt| tap_state(rt, |s| s.select_scope(n))) };
+    let with = |f: fn(&mut State)| -> Setup { Box::new(move |rt| tap_state(rt, f)) };
+    let league = |tab: Tab| -> Setup {
+        Box::new(move |rt| {
+            open(rt, Page::League("fl_mock_1".into()));
+            tap_state(rt, |s| league::change(s, "fl_mock_1", |l| l.tab = tab));
+        })
+    };
+    let screens: Vec<(&str, Setup)> = vec![
+        ("All, back after a while", with(|s| s.view.catchup_since = Some("2000-01-01T00:00:00.000Z".into()))),
+        (
+            "Catch-up",
+            with(|s| {
+                s.view.catchup_since = Some("2000-01-01T00:00:00.000Z".into());
+                s.open_catch_up();
+            }),
+        ),
+        ("Following", scope("following")),
+        ("Predictions' Scope", scope("predictions")),
+        ("Fantasy's Scope", scope("fantasy")),
+        ("a League", with(|s| s.select_scope(&s.scopes.as_ref().expect("read").leagues[0].scope.clone()))),
+        ("the days", with(|s| s.view.day_picker = true)),
+        ("the account", with(|s| s.phone.account = true)),
+        ("what's live", with(|s| s.phone.live_list = true)),
+        ("a Game", page(Page::Game(ids.0.clone()))),
+        (
+            "a box score",
+            Box::new({
+                let game = ids.0.clone();
+                move |rt| {
+                    open(rt, Page::Game(game.clone()));
+                    tap_state(rt, |s| s.phone.games.entry(game.clone()).or_default().box_score = true);
+                }
+            }),
+        ),
+        ("a Play", page(Page::Play(ids.1.clone()))),
+        ("a Team", page(Page::Team(ids.2.clone()))),
+        (
+            "a roster",
+            Box::new({
+                let team = ids.2.clone();
+                move |rt| {
+                    open(rt, Page::Team(team.clone()));
+                    tap_state(rt, |s| s.set_team_tab(TeamTab::Roster));
+                }
+            }),
+        ),
+        ("a Player", page(Page::Player("pl_kelce".into()))),
+        ("Predictions", page(Page::Predictions)),
+        ("the portfolio", with(|s| s.phone.predictions.portfolio = true)),
+        ("the first day", with(|s| s.phone.predictions.picking = Some((true, chrono::Utc::now().date_naive())))),
+        ("a single", page(Page::Prediction("pr_1".into()))),
+        ("a Combo", page(Page::Prediction("pr_3".into()))),
+        ("Fantasy", page(Page::Fantasy)),
+        ("a league's Matchup", league(Tab::Matchup)),
+        ("a league", league(Tab::League)),
+        ("its Standings", league(Tab::Standings)),
+        ("its Players", league(Tab::Players)),
+        ("its Activity", league(Tab::Activity)),
+        ("its History", league(Tab::History)),
+    ];
+
+    let dead = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|threads| {
+        for (name, set) in &screens {
+            let dead = &dead;
+            threads.spawn(move || {
+                let fresh = || {
+                    // Tall enough that nothing is scrolled away or under the dock.
+                    let mut rt = demo((PHONE.0.0, 9000.0), PHONE.1, 1.0, false);
+                    set(&mut rt);
+                    slide(&mut rt);
+                    rt
+                };
+                let rt = fresh();
+                let can = |e: &rune::ElementInfo| {
+                    !e.exiting && !e.disabled && !e.inert && e.rect[2] > 0.0 && matches!(e.role, "button" | "link" | "tab" | "radio")
+                };
+                // Three of each kind: rows of a list all do the same, and one may be the one already chosen.
+                let mut kinds: std::collections::BTreeMap<String, Vec<(String, String)>> = Default::default();
+                let sheet = rt.elements().iter().any(|e| !e.exiting && e.path.contains("-scrim/"));
+                for e in rt.elements().into_iter().filter(|e| can(e)) {
+                    let key = e.key.clone().unwrap_or_default();
+                    // The sheet over a screen is what's tapped, not what's under it.
+                    if key.starts_with("nav-page") || (sheet && !e.path.contains("-scrim")) {
+                        continue;
+                    }
+                    let parts = match key.split(['-', '_']).next() {
+                        Some("pl") => 0,
+                        Some("filter") => 1,
+                        _ if e.role == "tab" => 1,
+                        _ => 2,
+                    };
+                    let stem: Vec<&str> =
+                        key.split(['-', ':', '~', '_']).filter(|p| !p.chars().any(|c| c.is_ascii_digit())).take(parts).collect();
+                    kinds.entry(format!("{} {}", e.role, stem.join("-"))).or_default().push((e.path.clone(), key));
+                }
+                println!("{name}: {} kinds of thing to tap", kinds.len());
+                for (kind, all) in kinds {
+                    let mut tried = vec![];
+                    // At either end too: a chart may already be showing what's in the middle.
+                    let works = all.iter().take(3).flat_map(|e| [(e, 0.4), (e, 0.05), (e, 0.95)]).any(|((path, key), across)| {
+                        let mut rt = fresh();
+                        let it = |e: &rune::ElementInfo| if key.is_empty() { e.path == *path } else { e.key.as_ref() == Some(key) };
+                        let Some(r) = rt.elements().into_iter().rfind(|e| !e.exiting && it(e)).map(|e| e.rect) else { return false };
+                        let (x, y) = (r[0] + r[2] * across, r[1] + r[3] * 0.5);
+                        tried.push(format!("{key} at {x},{y}"));
+                        let before = shows(&rt);
+                        rt.touch(1, rune::TouchPhase::Started, x, y, 1.0);
+                        rt.touch(1, rune::TouchPhase::Ended, x, y, 1.05);
+                        slide(&mut rt);
+                        shows(&rt) != before || !rt.take_url_requests().is_empty()
+                    });
+                    if !works {
+                        dead.lock().unwrap().push(format!("{name}: {kind}: {tried:?}"));
+                    }
+                }
+            });
+        }
+    });
+    let dead = dead.into_inner().unwrap();
+    assert!(dead.is_empty(), "nothing happened:\n{}", dead.join("\n"));
+}
+
+/// The card opens a sheet of what was missed; opening any of it, or closing it, puts it away.
+#[test]
+fn catch_up_opens_what_was_missed() {
+    let away = |s: &mut State| s.view.catchup_since = Some("2000-01-01T00:00:00.000Z".into());
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    assert!(rect(&rt, "catchup-card").is_none(), "nothing's been missed");
+    tap_state(&mut rt, away);
+    let up = |rt: &mut Runtime<State>| {
+        rt.update(|_, tx| tx.scroll_to_instant("timeline-scroll", 0.0, 0.0));
+        settle(rt);
+        let card = rect(rt, "catchup-card").expect("the card")[1];
+        rt.update(|_, tx| tx.scroll_to_instant("timeline-scroll", 0.0, card - 300.0));
+        settle(rt);
+        tap(rt, "catchup-open");
+        assert!(rect(rt, "catch-up").is_some(), "its sheet");
+    };
+    up(&mut rt);
+    let c = rt.state.catch_up().expect("a Catch-up");
+    let (finals, plays) =
+        (c.finals.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), c.key_plays.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+    let line = c.line();
+    for key in finals.iter().map(|i| format!("final-{i}")).chain(plays.iter().map(|i| format!("key-play-{i}"))) {
+        assert!(rect(&rt, &key).is_some(), "{key}");
+    }
+    assert!(!plays.is_empty() && said(&rt).contains(&line));
+    let first = format!("key-play-{}", plays[0]);
+    if finals.is_empty() {
+        tap(&mut rt, &first);
+    } else {
+        go(&mut rt, &first);
+    }
+    assert_eq!(*rt.state.phone.nav.top(), Page::Play(plays[0].clone()));
+    assert!(rect(&rt, "catch-up").is_none() && !rt.state.view.catchup_open);
+    rt.update(nav::back);
+    slide(&mut rt);
+    up(&mut rt);
+    // On the page over it.
+    rt.touch(1, rune::TouchPhase::Started, 200.0, 70.0, 1.0);
+    rt.touch(1, rune::TouchPhase::Ended, 200.0, 70.0, 1.05);
+    slide(&mut rt);
+    assert!(rect(&rt, "catch-up").is_none());
+    let card = rect(&rt, "catchup-dismiss").expect("its x");
+    assert!(card[2] >= 43.5 && card[3] >= 43.5, "{card:?}");
+    tap(&mut rt, "catchup-dismiss");
+    assert!(rect(&rt, "catchup-card").is_none());
+}
+
+#[test]
+fn catch_up_fits_every_phone() {
+    every(|rt, size, what| {
+        rt.update(|s, _| {
+            for i in s.tl.items.values_mut() {
+                i.home_team.name = Some(LONG.into());
+            }
+            s.view.catchup_since = Some("2000-01-01T00:00:00.000Z".into());
+            s.open_catch_up();
+        });
+        slide(rt);
+        let [_, y, w, h] = rect(rt, "catch-up").expect("the sheet");
+        let [_, _, width, height] = rect(rt, "root").expect("the app");
+        assert!(y >= 20.0 && w <= width + 0.5 && y + h <= height + 0.5, "{what}: {:?}", (y, w, h, size));
+        for e in rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("catch-up-scroll")) {
+            assert!(e.rect[0] >= -0.5 && e.rect[0] + e.rect[2] <= width + 0.5, "{what}: {} is {:?} of {width}", e.path, e.rect);
+        }
+    });
+}
+
+/// Light, dark, or the phone's own, from the account.
+#[test]
+fn light_or_dark_can_be_chosen() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let paper = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("root")).expect("the app").fill;
+    let light = paper(&rt);
+    tap_state(&mut rt, |s| s.phone.account = true);
+    tap(&mut rt, "appearance-2");
+    assert!(rt.state.dark == Some(true) && paper(&rt) != light);
+    tap(&mut rt, "appearance-1");
+    assert!(rt.state.dark == Some(false) && paper(&rt) == light);
+    tap(&mut rt, "appearance-0");
+    assert_eq!(rt.state.dark, None);
+}

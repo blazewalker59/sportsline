@@ -45,7 +45,11 @@ its navigation stack; the Mac app doesn't build it.
   the Timeline in that Scope with its own hero, and keeps its place. Tapping the current tab goes back to its
   root, then to the top. The tab bar is Signal's dock: a solid aluminium tray, the current key raised.
 - **Header:** the mark, the connection light, and the account button. Its menu holds what the web's does:
-  Follows, Predictions, Fantasy, Alerts, Settings, Sign Out.
+  Follows, Predictions, Fantasy, Alerts, Settings, Sign Out. So far: Predictions, Fantasy, light or dark, and Sign Out.
+- **Catch-up** opens a sheet: the Finals since the Viewer looked, then the key Plays. Opening one closes it.
+- **No notifications** until the phone has Alerts: `notify::ALERTS` is off, so nothing asks for permission or sends one,
+  even where it was allowed before, and `ios/check-app.sh` fails a build that could ask.
+- **Every tap does something.** `no_tap_leads_nowhere` (`tests/all/phone.rs`) taps each kind of thing on every screen.
 - **Navigation** is one stack over the Timeline (Rune's `NavigationStack`, `phone/nav.rs`). A Game, Play, Player
   or Team pushes; the edge swipe follows the finger and goes back; a tap on the dock goes all the way back. Going to the screen just
   underneath goes back to it instead of stacking a second copy. What the screens show is the shared entity history
