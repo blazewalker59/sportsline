@@ -1,0 +1,22 @@
+{
+  "title": "change-display.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ChangeDisplay",
+  "$defs": {
+    "ChangeDisplay": {
+      "type": "object",
+      "properties": {
+        "changeDisplay": {
+          "type": "string",
+          "enum": [
+            "dollars",
+            "percent"
+          ]
+        }
+      },
+      "required": [
+        "changeDisplay"
+      ]
+    }
+  }
+}

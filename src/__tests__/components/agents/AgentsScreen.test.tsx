@@ -73,9 +73,11 @@ describe('AgentsScreen', () => {
       { ...TOKEN, id: 't2', name: 'Studio Mac', kind: 'device' },
     ])
     renderScreen(AgentsScreen)
-    const macs = (await screen.findByText('Mac apps')).closest('section')!
+    const macs = (await screen.findByText('Mac and iPhone apps')).closest(
+      'section',
+    )!
     expect(within(macs).getByText('Studio Mac')).toBeTruthy()
-    expect(within(macs).getByText('Mac app')).toBeTruthy()
+    expect(within(macs).getByText('App')).toBeTruthy()
     expect(within(macs).queryByText('Grok')).toBeNull()
     expect(within(macs).getByRole('button', { name: 'Revoke' })).toBeTruthy()
   })
@@ -93,7 +95,9 @@ describe('AgentsScreen', () => {
     const confirm = vi.fn()
     vi.stubGlobal('confirm', confirm)
     renderScreen(AgentsScreen)
-    const macs = (await screen.findByText('Mac apps')).closest('section')!
+    const macs = (await screen.findByText('Mac and iPhone apps')).closest(
+      'section',
+    )!
     const box = (name: RegExp) =>
       within(macs).getByRole<HTMLInputElement>('checkbox', { name })
     expect(box(/Can cash out/).checked).toBe(false)

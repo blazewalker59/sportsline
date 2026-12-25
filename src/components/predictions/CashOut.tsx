@@ -279,7 +279,7 @@ function useAfterSale() {
   const queryClient = useQueryClient()
   return (v: CashOutView) => {
     if (v.status !== 'filled' && v.status !== 'partial') return
-    void syncKalshiNow()
+    void syncKalshiNow({ data: { cashOutId: v.id } })
       .catch(() => undefined)
       .then(() => queryClient.invalidateQueries({ queryKey: ['predictions'] }))
   }

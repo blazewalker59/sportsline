@@ -7,7 +7,6 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { EspnError, bracedSwid, fanProfile } from './client'
-import { discoverConnectedLeagues } from './discoverNow'
 import { leagueFromUrl } from './discovery'
 import { seasonOf } from './sports'
 import { leagueRowId, loadSession, syncAccount, syncLeague } from './sync'
@@ -36,6 +35,7 @@ import {
 } from './extrasRead'
 import { moveInput, moveOptions, sendMove } from './rosterMoves'
 import { readAvailablePlayers } from './availableRead'
+import { saveFantasyLeagueSettings } from './leagueSettings'
 import type {
   EspnConnection,
   FantasyLeaguePage,
@@ -57,6 +57,7 @@ import { getCloudflareEnv } from '@/lib/db'
 import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
 import { seal } from '@/lib/kalshi/vault'
 import { reportError } from '@/lib/ops/errors'
+import { refreshFantasy } from '@/lib/live/refreshNow'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
@@ -203,13 +204,16 @@ export const setEspnMoves = createServerFn({ method: 'POST' })
 export const syncFantasyNow = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
   .handler(async ({ context: { db, viewerId } }) => {
-    const env = getCloudflareEnv()
-    const connected = await discoverConnectedLeagues(env, db, viewerId)
-    const [espn, sleeperCount] = await Promise.all([
-      connected.espn ? syncAccount(env, viewerId) : 0,
-      connected.sleeper ? syncSleeper(env, viewerId) : 0,
-    ])
-    return espn + sleeperCount
+    let synced = 0
+    for (const { result } of await refreshFantasy(
+      getCloudflareEnv(),
+      db,
+      viewerId,
+    )) {
+      if (result.status === 'rejected') throw result.reason
+      synced += result.value
+    }
+    return synced
   })
 
 export const getSleeperConnection = createServerFn({ method: 'GET' })
@@ -368,16 +372,11 @@ export const setFantasyLeagueEnabled = createServerFn({ method: 'POST' })
   .validator((data: { id: string; enabled: boolean }) =>
     z.object({ id: z.string().max(300), enabled: z.boolean() }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    await db
-      .update(fantasyLeagues)
-      .set({ enabled: data.enabled })
-      .where(
-        and(
-          eq(fantasyLeagues.id, data.id),
-          eq(fantasyLeagues.viewerId, viewerId),
-        ),
-      )
+  .handler(async ({ data, context: { db, viewer } }) => {
+    await saveFantasyLeagueSettings(
+      { db, viewer },
+      { leagues: [{ id: data.id, enabled: data.enabled }] },
+    )
   })
 
 /** Opt a league into Who Has? (or out): off until the Viewer turns it on. */
@@ -386,16 +385,11 @@ export const setFantasyLeagueWhoHas = createServerFn({ method: 'POST' })
   .validator((data: { id: string; enabled: boolean }) =>
     z.object({ id: z.string().max(300), enabled: z.boolean() }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    await db
-      .update(fantasyLeagues)
-      .set({ whoHasEnabled: data.enabled })
-      .where(
-        and(
-          eq(fantasyLeagues.id, data.id),
-          eq(fantasyLeagues.viewerId, viewerId),
-        ),
-      )
+  .handler(async ({ data, context: { db, viewer } }) => {
+    await saveFantasyLeagueSettings(
+      { db, viewer },
+      { leagues: [{ id: data.id, whoHasEnabled: data.enabled }] },
+    )
   })
 
 /** Save the Viewer's order for their leagues (ids, first to last). */
@@ -404,17 +398,8 @@ export const reorderFantasyLeagues = createServerFn({ method: 'POST' })
   .validator((data: { ids: Array<string> }) =>
     z.object({ ids: z.array(z.string().max(300)).max(60) }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    // All or nothing: half a reorder would leave positions colliding.
-    const [first, ...rest] = data.ids.map((id, position) =>
-      db
-        .update(fantasyLeagues)
-        .set({ position })
-        .where(
-          and(eq(fantasyLeagues.id, id), eq(fantasyLeagues.viewerId, viewerId)),
-        ),
-    )
-    if (first) await db.batch([first, ...rest])
+  .handler(async ({ data, context: { db, viewer } }) => {
+    await saveFantasyLeagueSettings({ db, viewer }, { order: data.ids })
   })
 
 /** The race on a Matchup sheet: this period's score points, oldest first. */

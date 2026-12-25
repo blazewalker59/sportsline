@@ -8,7 +8,7 @@
   //
   // There is no staging environment. Bindings and vars are not inherited by
   // named environments, so production repeats d1_databases, durable_objects,
-  // and vars. `name` is repeated too: omitting it publishes
+  // ratelimits and vars. `name` is repeated too: omitting it publishes
   // `sportsline-production` instead of `sportsline`. workers_dev,
   // observability, triggers, migrations, assets, and compatibility settings
   // are inherited from the top level.
@@ -73,6 +73,15 @@
   "triggers": {
     "crons": ["*/5 * * * *"],
   },
+  // Phone sign-ins (POST /native/connect/token) per address a minute; phones
+  // on one carrier can share an address, so it is generous.
+  "ratelimits": [
+    {
+      "name": "SIGN_IN_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 30, "period": 60 },
+    },
+  ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["LiveGame", "LiveHub"] },
     { "tag": "v2", "new_sqlite_classes": ["Scheduler"] },
@@ -110,6 +119,9 @@
       // Requests on any other host (www, workers.dev) redirect here.
       "vars": {
         "CANONICAL_HOST": "sportsline.dev",
+        // The iPhone app's `<Team ID>.<bundle id>`, once it has one:
+        // "IOS_APP_IDS": "XXXXXXXXXX.dev.sportsline.phone". Until then
+        // /.well-known/apple-app-site-association is a 404.
         // Web Push (Alerts): the public half of the VAPID key pair; the
         // private half is the VAPID_PRIVATE_JWK secret.
         "VAPID_PUBLIC_KEY": "BC0pDiE5foLBri7xunT8n5DgXHTk657Xi4tf1lcw6f5ZO2DO7Vz1Lm1JzBPltfQ8cuykUX2Nb-83g-qiNd1tVXs",
@@ -117,6 +129,13 @@
         // The admin: sees /admin and is pushed about errors (docs/adr/0005).
         "ADMIN_EMAILS": "blazewalker59@gmail.com",
       },
+      "ratelimits": [
+        {
+          "name": "SIGN_IN_LIMIT",
+          "namespace_id": "1001",
+          "simple": { "limit": 30, "period": 60 },
+        },
+      ],
       "d1_databases": [
         {
           "binding": "DB",

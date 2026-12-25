@@ -1,0 +1,29 @@
+{
+  "title": "fantasy-leagues.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/FantasyLeagueSettings",
+  "$defs": {
+    "FantasyLeagueSettings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "whoHasEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "enabled",
+          "whoHasEnabled"
+        ]
+      }
+    }
+  }
+}

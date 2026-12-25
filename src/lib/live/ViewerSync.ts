@@ -15,7 +15,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { CloudflareEnv } from '@/lib/db'
-import type { Allowance, RateWindow } from '@/lib/agents/rateLimit'
+import type { Allowance, RateWindow, Refresh } from '@/lib/agents/rateLimit'
 import { dbFromD1 } from '@/lib/db'
 import {
   cashOuts,
@@ -30,7 +30,7 @@ import {
 } from '@/lib/db/schema'
 import { UNSETTLED } from '@/lib/agents/proposal'
 import { reconcileTrades } from '@/lib/agents/reconcile'
-import { hitAllowance } from '@/lib/agents/rateLimit'
+import { REFRESHES_PER_MINUTE, hit, hitAllowance } from '@/lib/agents/rateLimit'
 import { syncAccount as syncSleeper } from '@/lib/fantasy/sleeper/sync'
 import { syncAccount as syncEspn } from '@/lib/fantasy/sync'
 import { SPORTS } from '@/lib/fantasy/sports'
@@ -82,6 +82,36 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
   /** Count a request by a token: 0, or the seconds to wait. */
   hitRate(tokenId: string, allowance: Allowance = 'agent'): number {
     return hitAllowance(this.rates, tokenId, allowance, Date.now())
+  }
+
+  /**
+   * Count a refresh the Viewer asked for (./refreshNow): 0, or the seconds
+   * to wait. Stored, not only in memory: between two pulls to refresh this
+   * object may well be evicted.
+   *
+   * The one after a cash out (`saleId`, checked by the caller) counts by
+   * that sale instead: the Viewer's own refreshes never hold it back.
+   */
+  async hitRefresh(what: Refresh, saleId?: string): Promise<number> {
+    if (saleId !== undefined) return this.hitSale(saleId)
+    const key = `refresh:${what}`
+    const kept = await this.ctx.storage.get<RateWindow>(key)
+    const windows = new Map(kept ? [[key, kept]] : [])
+    const wait = hit(windows, key, Date.now(), REFRESHES_PER_MINUTE)
+    if (wait === 0) await this.ctx.storage.put(key, windows.get(key))
+    return wait
+  }
+
+  private async hitSale(saleId: string): Promise<number> {
+    const now = Date.now()
+    const kept =
+      await this.ctx.storage.get<Array<[string, RateWindow]>>('refresh:sales')
+    const windows = new Map(
+      (kept ?? []).filter(([, w]) => now - w.start < MINUTE),
+    )
+    const wait = hit(windows, saleId, now, REFRESHES_PER_MINUTE)
+    if (wait === 0) await this.ctx.storage.put('refresh:sales', [...windows])
+    return wait
   }
 
   /** Start (or keep) this Viewer's loop. Idempotent and cheap. */

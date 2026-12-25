@@ -37,6 +37,8 @@ const state = vi.hoisted(() => ({
   refreshed: [] as Array<Array<unknown>>,
   imported: [] as Array<string>,
   syncError: null as Error | null,
+  /** Seconds to wait for another refresh: past the limit when over 0. */
+  wait: 0,
 }))
 
 vi.mock('@/lib/db', async (original) => ({
@@ -120,11 +122,19 @@ describe.skipIf(!isBun)('Kalshi server functions', () => {
     atomicBatch(state.opened.sqlite, state.opened.db)
     state.env = {
       DB: {},
+      VIEWER_SYNC: {
+        idFromName: (id: string) => id,
+        get: () => ({
+          hitRefresh: (_what: string, sale?: string) =>
+            Promise.resolve(sale ? 0 : state.wait),
+        }),
+      },
       KALSHI_ENCRYPTION_KEY: SECRET,
     } as unknown as CloudflareEnv
     state.refreshed = []
     state.imported = []
     state.syncError = null
+    state.wait = 0
     opened().sqlite.run(
       "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','V','v@example.com',1,0,0),('u2','W','w@example.com',1,0,0)",
     )
@@ -158,6 +168,35 @@ describe.skipIf(!isBun)('Kalshi server functions', () => {
     const synced = await call('syncKalshiNow')
     expect(synced.result).toEqual({ open: 1, settled: 0 })
     expect(state.refreshed).toEqual([[state.env, 'u1']])
+  })
+
+  it('reads Kalshi after a sale even past the refresh limit', async () => {
+    const at = new Date().toISOString()
+    const sold = (id: string, viewerId: string, status: string) =>
+      opened().sqlite.run(
+        `INSERT INTO cash_outs (id, viewer_id, prediction_id, market_ticker, title, kind, side, count, method, status, created_at, updated_at) VALUES ('${id}','${viewerId}','p','KX','T','single','yes',1,'order','${status}','${at}','${at}')`,
+      )
+    const [mine, theirs, unsold] = [1, 2, 3].map(() => crypto.randomUUID())
+    sold(mine, 'u1', 'filled')
+    sold(theirs, 'u2', 'filled')
+    sold(unsold, 'u1', 'unfilled')
+    state.wait = 42
+
+    const after = await call('syncKalshiNow', { cashOutId: mine })
+    expect(after.error).toBeUndefined()
+    expect(state.refreshed).toEqual([[state.env, 'u1']])
+
+    // Only their own sale, and only one that sold.
+    for (const data of [
+      undefined,
+      { cashOutId: theirs },
+      { cashOutId: unsold },
+      { cashOutId: crypto.randomUUID() },
+    ]) {
+      const refused = await call('syncKalshiNow', data)
+      expect((refused.error as Error).message).toMatch(/just refreshed/)
+    }
+    expect(state.refreshed).toHaveLength(1)
   })
 
   it('tells the Viewer what to fix, and reports what isn’t theirs', async () => {

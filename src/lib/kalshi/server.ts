@@ -13,11 +13,13 @@ import { isReadOnly } from './scopes'
 import { refreshPrices, syncAccount } from './sync'
 import { seal } from './vault'
 import { readKalshiConnection } from './read'
+import { setChangeDisplayAs } from './changeDisplay'
 import type { KalshiConnection } from './read'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
 import { kalshiAccounts, predictions } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { refreshPredictions } from '@/lib/live/refreshNow'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
@@ -125,12 +127,12 @@ export const setChangeDisplay = createServerFn({ method: 'POST' })
   .validator((data: { display: string }) =>
     z.object({ display: z.enum(['dollars', 'percent']) }).parse(data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    await db
-      .update(kalshiAccounts)
-      .set({ changeDisplay: data.display })
-      .where(eq(kalshiAccounts.viewerId, viewerId))
-    return data.display
+  .handler(async ({ data, context: { db, viewer } }) => {
+    const saved = await setChangeDisplayAs(
+      { db, viewer },
+      { changeDisplay: data.display },
+    )
+    return saved.changeDisplay
   })
 
 /** Forget the key and every Prediction read with it. */
@@ -146,10 +148,10 @@ export const disconnectKalshi = createServerFn({ method: 'POST' })
 
 export const syncKalshiNow = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .handler(async ({ context: { viewerId } }) => {
-    const env = getCloudflareEnv()
-    const counts = await syncAccount(env, viewerId)
-    // Only this Viewer's markets: never read with every Viewer's key.
-    await refreshPrices(env, viewerId)
-    return counts
-  })
+  // The cash out it follows, if it follows one (./cashOutServer).
+  .validator((data?: { cashOutId: string }) =>
+    z.object({ cashOutId: z.uuid() }).optional().parse(data),
+  )
+  .handler(({ data, context: { viewerId } }) =>
+    refreshPredictions(getCloudflareEnv(), viewerId, data?.cashOutId),
+  )
