@@ -6,6 +6,7 @@ import {
   bubbleTints,
   buildChat,
   contrast,
+  fieldFill,
   fillEdges,
   inkBase,
   nameColors,
@@ -249,7 +250,12 @@ describe('nameColors', () => {
       const surfaces = TEAMS.filter((o) => o.league === t.league).map((o) =>
         bubbleFill(o.colors),
       )
-      for (const on of [...surfaces, { light: '#f0efea', dark: '#252525' }])
+      for (const on of [
+        ...surfaces,
+        { light: '#f0efea', dark: '#252525' },
+        fieldFill(false),
+        fieldFill(true),
+      ])
         for (const quiet of [false, true]) {
           const ink = nameColors(t.colors, on, quiet)!
           for (const theme of ['light', 'dark'] as const)

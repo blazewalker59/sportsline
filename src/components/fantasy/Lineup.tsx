@@ -28,6 +28,7 @@ import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { TeamLogo } from '@/components/brand/TeamMark'
 import { TeamPip } from '@/components/brand/TeamPip'
 import { teamNameStyle } from '@/lib/brand/subject'
+import { fieldFill } from '@/lib/timeline/chat'
 import { Num } from '@/components/signal/Num'
 import { PlayerButton } from '@/components/players/playerSheet'
 import { cn } from '@/lib/utils'
@@ -74,7 +75,10 @@ function PlayerCell({
       : state?.upcoming === true
   // Their own team's colors, from their Game: the name in its ink.
   const team = state ? stateTeam(state) : null
-  const ink = teamNameStyle(team?.colors)
+  const ink = teamNameStyle(
+    team?.colors,
+    state?.onField ? fieldFill(Boolean(state.redZone)) : undefined,
+  )
   const short = sport === 'basketball' ? player.name : shortName(player)
   const name = (
     <span

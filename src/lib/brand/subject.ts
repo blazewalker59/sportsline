@@ -98,12 +98,13 @@ export function teamSubject(
 
 /**
  * A Player's name in their team's ink, anywhere (the feed's .team-name
- * class reads these): undefined without colors.
+ * class reads these), on a card or on `on`: undefined without colors.
  */
 export function teamNameStyle(
   colors: TeamColors | null | undefined,
+  on?: ThemeColors,
 ): React.CSSProperties | undefined {
-  const tints = nameColors(colors)
+  const tints = nameColors(colors, on)
   if (!tints) return undefined
   return {
     '--name-light': tints.light,

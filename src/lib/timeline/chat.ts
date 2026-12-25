@@ -395,6 +395,18 @@ export function bubbleFill(
 /** The furthest a card's tint takes it (styles.css --surface, --subject-tint). */
 const CARD: Themed = { light: '#f0efea', dark: '#252525' }
 
+/** styles.css .field-state: its color, and how strong at the cell's edge. */
+const FIELD = { light: '#d99a06', dark: '#f5c451' } as const
+const RED_ZONE = { light: '#b33600', dark: '#ff6a2b' } as const
+const FIELD_WASH = { light: 0.18, dark: 0.26 } as const
+
+/** A Starter's cell while their unit is on the field, where it's strongest. */
+export function fieldFill(redZone: boolean): Themed {
+  return themed((t) =>
+    mix((redZone ? RED_ZONE : FIELD)[t], CARD[t], FIELD_WASH[t]),
+  )
+}
+
 /** What text needs against what it's on (WCAG AA). */
 const READABLE = 4.5
 
