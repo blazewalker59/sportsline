@@ -365,8 +365,7 @@ on this Mac.
   over the table, the rest a tap away.
 - **The words are add and drop.** A green + is beside who's added and a red − beside who's dropped: on the sheet, in the
   outcome, in Your moves and in Activity. A move that does both is an Add/Drop.
-- **The sheet** names the league, who's added, who's dropped, and the bid with what's left of the budget. Dropping says
-  they go to waivers, where any team can claim them. One line by Confirm says when: "Takes effect today",
+- **The sheet** names the league, who's added, who's dropped, and the bid with what's left of the budget. One line by Confirm says when: "Takes effect today",
   "Takes effect Saturday, December 26", or for a claim, when waivers run. One Confirm.
 - **The day is the server's** (`landsOn`), never worked out here; a server that gives none gets no line. The day shown is
   sent with the move. If it would now land on another, nothing is sent: the sheet comes back with the new day, and only

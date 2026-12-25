@@ -12,7 +12,7 @@ use super::super::{Frame, TOUCH, icons, wide_key};
 use super::record::{Kind, Move, Over};
 use super::{Face, Stage, again, bid, bids, check_now, checking_now, close, confirm, kind, options, pick, ready, start, step_bid};
 use crate::api::accounts::FantasyLeague;
-use crate::api::actions::{AvailablePlayer, CLAIM_EFFECT, FantasyMove, LandsOn, MovePlayer, goes_to_waivers};
+use crate::api::actions::{AvailablePlayer, CLAIM_EFFECT, FantasyMove, LandsOn, MovePlayer};
 use crate::app::{Load, State};
 use crate::media::source::fantasy_headshot;
 use crate::timeline::sports_day_of;
@@ -239,13 +239,13 @@ fn off(what: &str, url: String, k: Sig) -> El {
 pub fn sheet(s: &State, f: Frame) -> Option<El> {
     let k = f.k;
     let m = &s.phone.moves;
-    let (name, body, warning, effect, foot) = if let Some(h) = m.open.as_ref().and_then(|id| m.get(id)) {
+    let (name, body, effect, foot) = if let Some(h) = m.open.as_ref().and_then(|id| m.get(id)) {
         let (body, foot) = sent_sheet(s, h, f);
-        (title(h.mv.kind, h.mv.drop.is_some()), body, None, None, foot)
+        (title(h.mv.kind, h.mv.drop.is_some()), body, None, foot)
     } else {
         let x = m.sheet.as_ref()?;
         if x.picking {
-            ("Drop a player", picker(s, x, k), None, None, vec![])
+            ("Drop a player", picker(s, x, k), None, vec![])
         } else {
             let (body, key) = confirm_sheet(s, x, f);
             let effect = if x.kind == Kind::Claim {
@@ -253,7 +253,7 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
             } else {
                 x.moved.clone().or_else(|| x.lands.as_ref().map(LandsOn::effect))
             };
-            (title(x.kind, x.drop.is_some()), body, warning(x), effect, vec![key])
+            (title(x.kind, x.drop.is_some()), body, effect, vec![key])
         }
     };
     let back = m.open.is_none() && m.sheet.as_ref().is_some_and(|x| x.picking && (x.kind != Kind::Drop || x.drop.is_some()));
@@ -277,24 +277,17 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
         .children(league.map(|l| wrapping(l.clone()).key("move-league").font(TEXT_SM).color(k.muted).max_lines(2)));
     let head = row().w_full().min_w(0.0).items_start().child(names).child(shut);
     // The keys stay put; what's over them scrolls when a small phone or large text needs it.
-    let high = |t: &Option<String>| t.as_ref().map_or(0.0, |t| (t.chars().count() as f32 * 7.5 / (f.width - 32.0)).ceil() * 20.0 + 12.0);
-    let said = high(&warning) + high(&effect);
+    let said = effect.as_ref().map_or(0.0, |t: &String| (t.chars().count() as f32 * 7.5 / (f.width - 32.0)).ceil() * 20.0 + 12.0);
     let room = (f.height - f.top - f.bottom - 102.0 - said - foot.len() as f32 * 62.0).max(80.0);
     let feed = col().key("move-scroll").w_full().max_h(room).min_h(0.0).child(body).scroll(ScrollSpec::default());
-    let warning = warning.map(|w| wrapping(w).key("move-warning").font(TEXT_SM).color(k.fg));
     // A day that isn't the one that was confirmed stands out.
     let moved = m.sheet.as_ref().is_some_and(|x| x.moved.is_some());
     let effect = effect.map(|t| {
         let e = wrapping(t).key("move-effect").font(TEXT_SM_SEMI);
         if moved { e.color(k.negative).role("alert") } else { e.color(k.fg) }
     });
-    let all = col().w_full().min_w(0.0).gap(12.0).child(head).child(feed).children(warning).children(effect).children(foot);
+    let all = col().w_full().min_w(0.0).gap(12.0).child(head).child(feed).children(effect).children(foot);
     Some(super::super::sheet("move-sheet", name, f, all, close))
-}
-
-/// What dropping them means. It stays with Confirm, whole, whatever the text size or keyboard.
-fn warning(x: &super::Sheet) -> Option<String> {
-    Some(goes_to_waivers(&x.drop.as_ref()?.who.name))
 }
 
 fn title(kind: Kind, drops: bool) -> &'static str {

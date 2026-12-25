@@ -169,7 +169,7 @@ fn a_move_is_confirmed_once_and_named_in_full() {
     assert!(!said(&rt).contains("goes to waivers"), "no one is dropped");
     go(&mut rt, "move-out");
     go(&mut rt, "drop-4");
-    assert!(said(&rt).contains("Jordan Clarkson goes to waivers, where any team can claim them."), "{}", said(&rt));
+    assert!(!said(&rt).contains("goes to waivers"), "{}", said(&rt));
     go(&mut rt, "bid-up");
     assert!(said(&rt).contains("Confirm claim · $2"));
     go(&mut rt, "move-confirm");
@@ -363,7 +363,7 @@ fn a_move_that_does_both_is_an_add_drop() {
     go(&mut rt, "move-out");
     assert!(said(&rt).contains("Drop a player"));
     go(&mut rt, "drop-4");
-    for word in ["Add/Drop", "Confirm add/drop", "Jordan Clarkson goes to waivers, where any team can claim them.", "+", "−"] {
+    for word in ["Add/Drop", "Confirm add/drop", "+", "−"] {
         assert!(said(&rt).contains(word), "{word}: {}", said(&rt));
     }
     go(&mut rt, "move-confirm");
