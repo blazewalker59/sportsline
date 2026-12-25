@@ -24,6 +24,7 @@ import {
   retryAfterFailure,
 } from './pacing'
 import { apiSituation, itemRow, storedSituation, toTimelineItem } from './rows'
+import { firstFacts, keyFacts, revisedFacts } from './revisedFacts'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { SeenItem } from './diff'
 import type { ItemRow, TrackedGame } from './rows'
@@ -396,15 +397,21 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
     const upserts: Array<ItemRow> = []
     const removedIds: Array<string> = []
     const nextSeen = new Map(seen)
-    const remember = (item: SourceItem, id: string, stampedAt?: string) =>
+    const factsNow = keyFacts(game.league, items)
+    const remember = (item: SourceItem, id: string, stampedAt?: string) => {
+      const facts = factsNow.get(item.key)
       nextSeen.set(item.key, {
         id,
         ...fingerprint(item),
+        ...(facts
+          ? { facts: firstFacts(seen.get(item.key)?.facts, facts) }
+          : {}),
         ...(item.kind === 'play' && item.involved.length > 0
           ? { involved: item.involved }
           : {}),
         ...(stampedAt ? { stampedAt } : {}),
       })
+    }
     // Sources without wall-clock times give estimates (SourceItem
     // .timeEstimated). An item first seen on a live poll happened about now;
     // only a Game's history, backfilled on the first poll, keeps the estimate.
@@ -421,6 +428,9 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
           let stampedAt: string | undefined
           if (change.type === 'revised') {
             row.revisedAt = now
+            const facts = factsNow.get(change.item.key)
+            if (change.seen.facts && facts)
+              row.revisedFacts = revisedFacts(change.seen.facts, facts)
             stampedAt = change.seen.stampedAt
           } else if (change.item.timeEstimated && !backfilling) {
             stampedAt = now
@@ -783,6 +793,7 @@ const UPDATABLE_COLUMNS = [
   'significance',
   'milestone',
   'revised_at',
+  'revised_facts',
   'players',
   'detail',
 ] as const

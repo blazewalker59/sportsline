@@ -148,7 +148,7 @@ pub struct TimelineItem {
     pub revised_at: Option<String>,
     /// What a Revision changed that's worth a mark: `score`, `result`, `yards`, `players`
     /// (docs/api-v1.md, "Items"). Empty when nothing was, and from servers from before it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub revised_facts: Vec<String>,
     pub overturn_of: Option<String>,
     pub players: Vec<Player>,

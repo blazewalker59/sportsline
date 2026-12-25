@@ -15,7 +15,7 @@
 import { z } from 'zod'
 import type { tradeProposals } from '@/lib/db/schema'
 import { CONFERENCES } from '@/lib/model/leagues'
-import { LEAGUES, SIGNIFICANCES } from '@/lib/model/types'
+import { LEAGUES, REVISED_FACTS, SIGNIFICANCES } from '@/lib/model/types'
 import { REACTIONS } from '@/lib/reactions/model'
 
 /** A whole number: `integer` in the JSON Schema. */
@@ -346,6 +346,14 @@ export const timelineItemSchema = z
     status: z.enum(['active', 'overturned']),
     /** Set once a Revision has changed this item's facts. */
     revisedAt: z.string().nullable(),
+    /**
+     * What a Revision changed that's worth a mark: the Play's points, its
+     * result or type, its yards, or who made it. Empty when it changed
+     * nothing that matters (a tackler or assist added, wording, the clock)
+     * or changed back. Absent from servers from before it; ignore values
+     * you don't know.
+     */
+    revisedFacts: z.array(z.enum(REVISED_FACTS)).optional(),
     /** For an `overturn` item, the Play it overturns. */
     overturnOf: z.string().nullable(),
     players: z.array(timelinePlayerSchema),
