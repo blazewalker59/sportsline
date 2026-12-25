@@ -868,12 +868,10 @@ pub fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
     if struck { b.opacity(0.6) } else { b }
 }
 
-/// A Revision worth a mark. The server says only that a Play was revised, not what changed, and most
-/// add a tackler or fix a clock: until it does (docs/design/iphone.md, "Revisions"), only one to a
-/// Scoring Play or an Overturned one counts.
+/// A Revision worth a mark: one that changed the points, the result, the yards or who made the Play.
+/// An Overturned one says so already.
 pub fn revised(it: &TimelineItem) -> bool {
-    let counts = it.significance == Some(Significance::Scoring) || it.kind == ItemKind::Overturn || it.status == ItemStatus::Overturned;
-    it.revised_at.is_some() && counts
+    !it.revised_facts.is_empty() && it.status == ItemStatus::Active
 }
 
 /// A bubble, with an editor's change bar just past its far edge when it was `revised`: on the page,
@@ -892,7 +890,7 @@ pub fn with_mark(bubble: El, it: &TimelineItem, w: f32, right: bool, k: Sig) -> 
 /// What VoiceOver says for a Play.
 pub fn spoken(it: &TimelineItem) -> String {
     let said = shared::item_label(it);
-    if revised(it) && it.status == ItemStatus::Active { format!("{said}. Revised") } else { said }
+    if revised(it) { format!("{said}. Revised") } else { said }
 }
 
 /// A Game Milestone between the Plays (ChatParts.tsx `Notice`): a pill in the middle, which on the
@@ -1083,15 +1081,17 @@ mod tests {
     fn a_mark_is_for_a_revision_that_counts() {
         let s = State::demo(crate::config::Config::from_env());
         let it = s.shown().into_iter().find(|i| i.kind == ItemKind::Play).expect("a Play").clone();
-        let of =
-            |sig, status, at: Option<&str>| TimelineItem { significance: Some(sig), status, revised_at: at.map(Into::into), ..it.clone() };
-        let at = Some("2026-12-24T20:00:00Z");
-        assert!(revised(&of(Significance::Scoring, ItemStatus::Active, at)));
-        assert!(revised(&of(Significance::Scoring, ItemStatus::Overturned, at)));
-        assert!(!revised(&of(Significance::Scoring, ItemStatus::Active, None)));
-        assert!(!revised(&of(Significance::Routine, ItemStatus::Active, at)), "a tackler added");
-        assert!(!revised(&of(Significance::Notable, ItemStatus::Active, at)));
-        assert!(spoken(&of(Significance::Scoring, ItemStatus::Active, at)).ends_with(". Revised"));
-        assert!(!spoken(&of(Significance::Routine, ItemStatus::Active, at)).contains("Revised"));
+        let of = |facts: &[&str], status| TimelineItem {
+            significance: Some(Significance::Routine),
+            status,
+            revised_at: Some("2026-12-24T20:00:00Z".into()),
+            revised_facts: facts.iter().map(|f| f.to_string()).collect(),
+            ..it.clone()
+        };
+        assert!(revised(&of(&["yards"], ItemStatus::Active)));
+        assert!(!revised(&of(&[], ItemStatus::Active)), "a tackler added, or an older server");
+        assert!(!revised(&of(&["score"], ItemStatus::Overturned)));
+        assert!(spoken(&of(&["yards"], ItemStatus::Active)).ends_with(". Revised"));
+        assert!(!spoken(&of(&[], ItemStatus::Active)).contains("Revised"));
     }
 }

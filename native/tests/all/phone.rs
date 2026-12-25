@@ -191,6 +191,26 @@ fn long_names(s: &mut State) {
     }
 }
 
+/// A Play's page says what a Revision changed, and has a key to react.
+#[test]
+fn a_plays_page_names_its_revision_and_takes_a_reaction() {
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
+    let id = "mock-3".to_string();
+    rt.update(|s, _| s.tl.items.get_mut(&id).expect("it").revised_facts = vec!["result".into(), "players".into(), "later".into()]);
+    open(&mut rt, Page::Play(id.clone()));
+    assert!(said(&rt).to_uppercase().contains("REVISED RESULT, PLAYER"), "{}", said(&rt));
+    tap(&mut rt, "play-react");
+    let (key, bar) = (rect(&rt, "play-react").expect("the key"), rect(&rt, "react-bar").expect("the bar"));
+    assert!(bar[1] >= key[1] + key[3] || bar[1] + bar[3] <= key[1], "the bar covers its key");
+    tap(&mut rt, "react-0");
+    assert!(rect(&rt, "react-bar").is_none());
+    assert!(rt.state.account.reactions[&id].is_some());
+    // Again takes it back.
+    tap(&mut rt, "play-react");
+    tap(&mut rt, "react-0");
+    assert!(rt.state.account.reactions[&id].is_none());
+}
+
 #[test]
 fn games_and_plays_fit_every_phone() {
     every(|rt, size, what| {
@@ -219,8 +239,19 @@ fn games_and_plays_fit_every_phone() {
             slide(rt);
         }
         for (kind, id) in leagues {
+            rt.update(|s, _| {
+                for it in s.tl.items.values_mut().filter(|it| it.id == id) {
+                    it.revised_facts = ["score", "result", "yards", "players", "later"].map(Into::into).into();
+                }
+            });
             open(rt, Page::Play(id));
             fits(rt, &format!("{what}, {kind}"));
+            tap(rt, "play-react");
+            let bar = rect(rt, "react-bar").expect("the bar");
+            let app = rect(rt, "root").expect("the app");
+            assert!(bar[0] >= 0.0 && bar[1] >= 0.0 && bar[0] + bar[2] <= app[2] && bar[1] + bar[3] <= app[3], "{what}, {kind}: {bar:?}");
+            rt.update(|s, _| s.phone.reacting = None);
+            settle(rt);
             rt.update(|s, tx| {
                 nav::home(s, tx);
             });
@@ -262,7 +293,7 @@ fn screens_push_and_come_back() {
 
 #[test]
 fn a_screen_that_failed_says_so_and_asks_again() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     open(&mut rt, Page::Game("gm_nyy_bos".into()));
     rt.update(|s, _| match &mut s.pane.stack[0].entity {
         Entity::Game { load, .. } => *load = Load::Failed("No connection.".into()),
@@ -279,7 +310,7 @@ fn a_screen_that_failed_says_so_and_asks_again() {
 
 #[test]
 fn a_game_that_hasnt_started_says_when() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     open(&mut rt, Page::Game("gm_nyy_bos".into()));
     for status in ["scheduled", "postponed"] {
         rt.update(|s, _| {
@@ -473,7 +504,7 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
 
 #[test]
 fn names_open_their_players_and_teams() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     let depth = |rt: &Runtime<State>| (rt.state.phone.nav.depth(), rt.state.pane.stack.len());
     // From a Play's text in its Game: the name opens the Player, the rest of the bubble the Play.
     open(&mut rt, Page::Game("gm_nyy_bos".into()));
@@ -530,7 +561,7 @@ fn names_open_their_players_and_teams() {
 
 #[test]
 fn follow_presses_in_and_out() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     open(&mut rt, Page::Player("pl_judge".into()));
     let was = rt.state.is_following("player", "pl_judge");
     assert!(rect(&rt, "follow").expect("Follow")[3] >= 44.0);
@@ -542,7 +573,7 @@ fn follow_presses_in_and_out() {
 
 #[test]
 fn a_player_or_team_that_cant_be_read_says_so() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     let failed = || "No connection.".to_string();
     // Their season failing leaves who they are and their Plays.
     open(&mut rt, Page::Player("pl_judge".into()));
@@ -725,7 +756,7 @@ fn tap_state(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
 /// A card narrows, then opens; the portfolio, a Leg's Game and Player, and all the way back.
 #[test]
 fn predictions_open_from_their_cards_and_the_portfolio() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     tap(&mut rt, "tab-predictions");
     assert_eq!(rt.state.scope, "predictions");
     let card = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.contains("pr_1") && k.starts_with("narrow")).expect("a card");
@@ -767,7 +798,7 @@ fn predictions_open_from_their_cards_and_the_portfolio() {
 
 #[test]
 fn one_open_game_at_a_time_inside_a_combo() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     open(&mut rt, Page::Prediction("pr_3".into()));
     let ids: Vec<String> =
         rt.elements().into_iter().filter_map(|e| e.key).filter_map(|k| Some(k.strip_prefix("in-game-")?.to_string())).collect();
@@ -785,7 +816,7 @@ fn one_open_game_at_a_time_inside_a_combo() {
 
 #[test]
 fn a_custom_range_is_picked_by_the_day() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     open(&mut rt, Page::Predictions);
     go(&mut rt, "record-range-3");
     assert_eq!(rt.state.more.range, RangeKey::Custom);
@@ -811,7 +842,7 @@ fn a_custom_range_is_picked_by_the_day() {
 
 #[test]
 fn predictions_that_cant_be_shown_say_why() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     let failed = || "No connection.".to_string();
     open(&mut rt, Page::Predictions);
     // Reading; failed, and read again by its key.
@@ -861,7 +892,7 @@ fn predictions_that_cant_be_shown_say_why() {
 /// A read that fails under what's shown leaves it, and is said only to who asked.
 #[test]
 fn a_failed_reread_keeps_what_is_shown() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     open(&mut rt, Page::Predictions);
     let offline = || Response::Predictions(Err(sportsline::api::Error::Transport("offline".into())));
     for asked in [false, true] {
@@ -878,7 +909,7 @@ fn a_failed_reread_keeps_what_is_shown() {
 /// This build can't sell: no screen offers it.
 #[test]
 fn nothing_offers_to_cash_out() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     let check = |rt: &Runtime<State>, at: &str| {
         for e in rt.elements().iter().filter(|e| !e.exiting) {
             let key = e.key.as_deref().unwrap_or_default();
@@ -928,7 +959,7 @@ fn a_launch_without_a_connection_says_so_and_tries_again() {
 
 #[test]
 fn what_an_action_says_sits_over_the_dock() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
     rt.update(|s, _| {
         s.notice = Some(sportsline::app::act::Notice { text: "Too many requests just now. Try again in a minute.".into(), scope: None })
     });

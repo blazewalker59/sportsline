@@ -47,7 +47,7 @@ fn system(line: &str) {
     unsafe extern "C" {
         fn NSLog(format: *const NSString, ...);
     }
-    let (format, line) = (NSString::from_str("%{public}@"), NSString::from_str(line));
+    let (format, line) = (NSString::from_str("%@"), NSString::from_str(line));
     // One `%@`, one object, both alive for the call.
     unsafe { NSLog(&*format, &*line) }
 }

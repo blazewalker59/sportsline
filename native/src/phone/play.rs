@@ -45,7 +45,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let color = acting.and_then(|t| nav::wash(t.colors.as_ref(), f.k));
     let game = nav::fresh(s, &it.game_id, read.map(|p| &p.game));
     let live = game.is_some_and(is_live);
-    let mut body = col().gap(16.0).child(game_link(it, live, f, k)).child(what(it, live, k));
+    let mut body = col().gap(16.0).child(game_link(it, live, f, k)).child(what(s, it, live, k));
     match play_detail(it) {
         Some(PlayDetail::Mlb(m)) => body = mlb(&m, f, k, body),
         Some(PlayDetail::Nfl(p) | PlayDetail::Cfb(p)) => body = football(&p, k, body),
@@ -98,12 +98,27 @@ fn game_link(it: &TimelineItem, live: bool, f: Frame, k: Sig) -> El {
 }
 
 fn badge(t: &str, solid: bool, k: Sig) -> El {
-    let e = text(t.to_uppercase()).font(LABEL_3XS).px(6.0).py(1.0).radius(5.0);
+    let e = wrapping(t.to_uppercase()).font(LABEL_3XS).px(6.0).py(1.0).radius(5.0);
     if solid { e.fill(k.fg).color(k.bg) } else { e.border(1.0, k.border).color(k.muted) }
 }
 
+/// "Revised yards", "Revised result, player".
+fn revised_label(facts: &[String]) -> String {
+    let words: Vec<&str> = facts
+        .iter()
+        .filter_map(|f| match f.as_str() {
+            "score" => Some("score"),
+            "result" => Some("result"),
+            "yards" => Some("yards"),
+            "players" => Some("player"),
+            _ => None,
+        })
+        .collect();
+    format!("Revised {}", words.join(", ")).trim_end().to_string()
+}
+
 /// What happened, when, and the score after it.
-fn what(it: &TimelineItem, live: bool, k: Sig) -> El {
+fn what(s: &State, it: &TimelineItem, live: bool, k: Sig) -> El {
     let overturn = it.kind == ItemKind::Overturn;
     let struck = it.status == ItemStatus::Overturned;
     let scoring = it.significance == Some(Significance::Scoring) && !overturn;
@@ -122,8 +137,8 @@ fn what(it: &TimelineItem, live: bool, k: Sig) -> El {
     if struck {
         tags = tags.child(badge("Later overturned", true, k));
     }
-    if super::timeline::revised(it) && !struck {
-        tags = tags.child(badge("Revised", false, k));
+    if super::timeline::revised(it) {
+        tags = tags.child(badge(&revised_label(&it.revised_facts), false, k));
     }
     if matches!(play_detail(it), Some(PlayDetail::Mlb(m)) if m.reviewed) {
         tags = tags.child(badge("Reviewed", false, k));
@@ -169,7 +184,7 @@ fn what(it: &TimelineItem, live: bool, k: Sig) -> El {
         .padding(16.0)
         .gap(10.0)
         .child(row().w_full().gap(8.0).child(tags).child(label(clock(&it.occurred_at), k)))
-        .child(line)
+        .child(row().w_full().min_w(0.0).gap(12.0).items_start().child(line.w(0.0).grow(1.0)).child(super::react::button(s, it, k)))
         .child(after.mt(6.0))
 }
 

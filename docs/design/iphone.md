@@ -58,19 +58,28 @@ its navigation stack; the Mac app doesn't build it.
   a failed read keeps what's shown and says so. A Prediction there opens its own screen.
 - **Names** in a Play's text open the Player; the rest of the bubble opens the Play. Avatars and the scoreboard's sides
   open the Team, and box-score names open the Player.
-- **Fantasy** (build 4, read-only): the Scope has a card for each Matchup, which narrows the feed and then opens. A
-  Matchup pins its score over the race or the categories and days, both Lineups and the league's other Matchups; a name
-  opens the Player, a figure its breakdown. A league has the web's tabs (Overview, Standings with What if, Players,
-  Activity, History), and Fantasy, from the account, lists the leagues and connections. Who Has? comes up over the
-  Timeline as on the web. Connecting, adding, hiding and ordering leagues, and every roster move, stay on the web. A
-  Lineup reads the Games of its other days itself, so a Player's Game shows whatever Sports Day the Timeline is on.
+- **Fantasy** (read-only): the Scope has a card for each Matchup, which narrows the feed and then opens. Fantasy, from
+  the account, lists the leagues and connections. Both open the same screen: **a league is one screen with six tabs**,
+  pinned under its name (Matchup, League, Standings, Players, Activity, History). It opens on the Viewer's Matchup, or on
+  League when there's none, and then has no Matchup tab. Where six don't fit, the strip scrolls and cuts a name in half
+  at its edge; Players shows without scrolling at 375 points. There's no swipe between tabs: the tables, the chips and
+  the way back already use it. Each tab keeps its place, search and filters until the screen is closed; tapping the tab
+  shown goes to its top. Activity and Players are read
+  as soon as the league is, so they open filled; History, seldom opened, is read on its first tap.
+  - Matchup: the score, the race or the categories and days, and both Lineups. Its score stays in one line under the tabs
+    once its card has scrolled away. A name opens the Player, a figure its breakdown.
+  - League: the other Matchups open in the Matchup tab, with "Your Matchup" pinned as the way back.
+  - Who Has? comes up over the Timeline as on the web. Connecting leagues, and every roster move, stay on the web. A
+    Lineup reads the Games of its other days itself, so a Player's Game shows whatever Sports Day the
+    Timeline is on.
 - **Predictions** (build 3, read-only): the Scope has its cards, the portfolio in a sheet, and the day's Sharp picks. A
   card narrows the Timeline; tapped again, it opens. A Prediction shows its odds since it was made with the Scoring Plays that
   moved them, the money, each Leg, and its Games. The account menu opens the rest: what's open, Sharp picks, the Record and
   its ranges, the Kalshi connection, and what has settled. Odds are read again every 30 seconds while one of these shows.
   A tap on the chart's strip moves it, where the web drags, so a finger scrolling the page isn't caught.
 - **Follow** is on a Player's and a Team's screen from build 2. The list of Follows waits for build 5.
-- **Reactions:** a long press on a Play's bubble, in the Timeline or a Game. Not on the Play's own screen, as on the web.
+- **Reactions:** a long press on a Play's bubble, in the Timeline or a Game, or the key beside the words on the Play's
+  own screen, as on the web.
 - **No connection:** the first load is tried again every 10 seconds and on coming back; screens keep what they have,
   and one that failed is read again when `/live` returns.
 - **Touch:** targets are 44 points or more. Lists scroll with the system's momentum, a status-bar tap goes
@@ -372,11 +381,11 @@ A Source revises most football Plays within a minute: a tackler added, a clock f
 says so in words. A Revision that counts gets an editor's **change bar**: 3 × 16 points, corners 1.5,
 `--muted`, 4 points past the bubble's far edge (the side away from the avatar) and centered on its
 height. It sits on the page, never on a Team's tint; it's out of the layout; it's a bar, so it isn't
-taken for unread (orange) or a Reaction (a pill underneath). VoiceOver adds "Revised"; Play detail has a
-"Revised" badge.
+taken for unread (orange) or a Reaction (a pill underneath). VoiceOver adds "Revised"; Play detail names
+what changed in a badge ("Revised yards").
 
-What counts is the score, the result, yards, or who made the Play. The API says only `revisedAt`, so for
-now it's any Revision of a Scoring Play, or of one Overturned.
+What counts is the points, the result, the yards, or who made the Play: the API's `revisedFacts`, any of
+them, on a Play that still stands. The web and the Mac mark by the same rule.
 
 ## Names in a Team's color
 

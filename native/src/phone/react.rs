@@ -1,8 +1,8 @@
-//! Reactions on a Play's bubble (chat/Reactions.tsx): what was given, under it, and the bar a
-//! long press opens.
+//! Reactions on a Play (chat/Reactions.tsx): what was given, under its bubble, and the bar a long
+//! press on it opens, or the button on the Play's own page.
 
 use rune::tok::TextStyle;
-use rune::{El, PointerEvent, Tx, el, row, text};
+use rune::{El, PointerEvent, Tx, el, icon, row, text};
 
 use super::{Frame, TOUCH};
 use crate::api::TimelineItem;
@@ -14,7 +14,8 @@ use crate::ui::theme::*;
 /// The Play being reacted to, and where the finger was.
 pub struct Reacting {
     pub item: String,
-    pub at: [f32; 2],
+    /// None when its own page's button opened it, which it's then beside.
+    pub at: Option<[f32; 2]>,
 }
 
 /// Its counts, most first, with the Viewer's own as they last left it.
@@ -77,8 +78,30 @@ pub fn holds(e: El, it: &TimelineItem) -> El {
     let id = it.id.clone();
     e.on_long_press(move |s: &mut State, at: PointerEvent, tx: &mut Tx| {
         tx.haptic(rune::Haptic::Impact(rune::ImpactStrength::Medium));
-        s.phone.reacting = Some(Reacting { item: id.clone(), at: [at.window_x, at.window_y] });
+        s.phone.reacting = Some(Reacting { item: id.clone(), at: Some([at.window_x, at.window_y]) });
     })
+}
+
+/// A quiet key by a Play: the Viewer's Reaction to it, or a face to add one.
+pub fn button(s: &State, it: &TimelineItem, k: Sig) -> El {
+    let mine = tally(s, it).1;
+    let id = it.id.clone();
+    let said = mine.as_ref().map_or("React".to_string(), |m| format!("Your Reaction: {m}"));
+    let face = match mine {
+        Some(m) => text(m).font(TextStyle::new(20.0, 400.0)),
+        None => icon(&super::icons::REACTIONS, 20.0).color(k.muted),
+    };
+    key_cap(row().size(TOUCH, TOUCH).radius(12.0).center().shrink_by(0.0), false, k)
+        .key("play-react")
+        .role("button")
+        .label(said)
+        .focusable(true)
+        .press_scale(0.94)
+        .child(face)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.haptic(rune::Haptic::Selection);
+            s.phone.reacting = Some(Reacting { item: id.clone(), at: None });
+        })
 }
 
 /// The six, over where the finger was; a tap anywhere else puts them away.
@@ -89,11 +112,17 @@ pub fn bar(s: &State, f: Frame) -> Option<El> {
     let across = if f.width >= 6.0 * TOUCH + 5.0 * 6.0 + 18.0 + 16.0 { 6 } else { 3 };
     let width = across as f32 * TOUCH + (across - 1) as f32 * 6.0 + 18.0;
     let height = (6 / across) as f32 * (TOUCH + 6.0) + 14.0;
-    let [x, y] = r.at.map(|v| v / f.zoom);
-    let left = (x - width / 2.0).clamp(8.0, (f.width - width - 8.0).max(8.0));
-    let above = y - height - 28.0;
-    let top = if above > f.top + 8.0 { above } else { y + 28.0 };
-    let mut keys = row().key("react-bar").absolute(left, top).w(width).padding(8.0).pb(10.0).gap(6.0).flex_wrap().radius(18.0);
+    let bar = row().key("react-bar");
+    let bar = match r.at {
+        Some(at) => {
+            let [x, y] = at.map(|v| v / f.zoom);
+            let left = (x - width / 2.0).clamp(8.0, (f.width - width - 8.0).max(8.0));
+            let above = y - height - 28.0;
+            bar.absolute(left, if above > f.top + 8.0 { above } else { y + 28.0 })
+        }
+        None => bar.anchored("play-react", rune::Side::Bottom, rune::Align::End, 8.0),
+    };
+    let mut keys = bar.w(width).padding(8.0).pb(10.0).gap(6.0).flex_wrap().radius(18.0);
     keys = keys
         .fill(k.surface)
         .border(1.0, k.border)

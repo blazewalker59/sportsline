@@ -272,12 +272,9 @@ fn read_games(s: &mut State, top: &Page, tx: &mut Tx) -> bool {
 /// A pull let go.
 pub fn reread_all(s: &mut State, top: &Page, asked: bool) {
     reread(s, asked);
-    match top {
-        Page::League(id) => {
-            s.request(Request::League(id.clone()));
-            league::reread(s, id);
-        }
-        _ => {}
+    if let Page::League(id) = top {
+        s.request(Request::League(id.clone()));
+        league::reread(s, id);
     }
 }
 
@@ -300,19 +297,16 @@ pub fn retry(s: &mut State, page: &Page) {
     if matches!(s.fantasy, Load::Failed(_)) {
         reread(s, false);
     }
-    match page {
-        Page::League(id) => {
-            if matches!(s.league, Some((_, Load::Failed(_)))) {
-                s.open_league(id.clone());
-            }
-            league::retry(s, id);
-            let e = s.fx.leagues.get(id);
-            let day = e.and_then(|e| e.day_load(e.day?)).is_some_and(|l| matches!(l, Load::Failed(_)));
-            if day || e.is_some_and(|e| matches!(e.other, Some((_, Load::Failed(_))))) {
-                s.reread_matchup(id);
-            }
+    if let Page::League(id) = page {
+        if matches!(s.league, Some((_, Load::Failed(_)))) {
+            s.open_league(id.clone());
         }
-        _ => {}
+        league::retry(s, id);
+        let e = s.fx.leagues.get(id);
+        let day = e.and_then(|e| e.day_load(e.day?)).is_some_and(|l| matches!(l, Load::Failed(_)));
+        if day || e.is_some_and(|e| matches!(e.other, Some((_, Load::Failed(_))))) {
+            s.reread_matchup(id);
+        }
     }
 }
 

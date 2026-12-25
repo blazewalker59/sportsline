@@ -202,6 +202,7 @@ fn a_league_is_hidden_and_offers_who_has() {
     go(&mut rt, "leagues-edit");
     open(&mut rt, Page::League(id.clone()));
     let was = league(&rt.state).who_has_enabled;
+    go(&mut rt, "league-tab-league");
     go(&mut rt, "who-has-switch");
     assert_eq!(league(&rt.state).who_has_enabled, !was);
     assert!(Patch::default().is_empty());

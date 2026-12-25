@@ -24,6 +24,8 @@ pub static FOLLOWS: Icon = line!("phone-follows", r#"<path d="m12 3 2.8 5.7 6.2.
 pub static PREDICTIONS: Icon = line!("phone-predictions", r#"<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>"#);
 pub static FANTASY: Icon =
     line!("phone-fantasy", r#"<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/>"#);
+pub static REACTIONS: Icon =
+    line!("phone-reactions", r#"<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>"#);
 pub static CHEVRON_DOWN: Icon = line!("phone-chevron-down", r#"<path stroke-width="2.5" d="M6 9l6 6 6-6"/>"#);
 pub static CHEVRON_UP: Icon = line!("phone-chevron-up", r#"<path stroke-width="2.5" d="M6 15l6-6 6 6"/>"#);
 pub static PERSON: Icon = line!(
