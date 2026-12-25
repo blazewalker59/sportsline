@@ -405,9 +405,7 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
             body.child(count_picker()).child(
                 card(k)
                     .key("asking")
-                    .child(
-                        row().gap(8.0).center_y().child(led(true)).child(text("ASKING KALSHI’S MARKET MAKERS").font(LABEL).color(k.muted)),
-                    )
+                    .child(text("ASKING KALSHI’S MARKET MAKERS").font(LABEL).color(k.muted))
                     .child(meter(waited / cashout::QUOTE_WAIT_SECS as f64, k))
                     .child(wrapping("Nothing sells until you hold to accept.").font(SMALL).color(k.muted)),
             )
@@ -507,24 +505,26 @@ fn trade_card(s: &State, t: &TradeProposal, k: Sig) -> El {
     } else {
         format!("Sells only contracts you hold. Fees at most {}.", money(t.max_cost_dollars))
     };
+    let tag = left.map(|m| text(format!("{m} MIN LEFT")).font(LABEL).color(k.surface).px(6.0).py(3.0).radius(5.0).fill(k.fg));
+    // It needs an answer: the ink outline and tag set it apart.
     let mut c = card(k)
         .key(format!("trade-{}", t.id))
+        .border(2.0, k.fg)
         .child(
             row()
                 .w_full()
+                .gap(8.0)
                 .center_y()
                 .child(
-                    text(format!(
-                        "{} PROPOSES{}",
-                        t.agent_name.to_uppercase(),
-                        left.map(|m| format!(" · {m} MIN LEFT")).unwrap_or_default()
-                    ))
-                    .font(LABEL)
-                    .color(k.muted)
-                    .w(0.0)
-                    .grow(1.0),
+                    text(format!("{} PROPOSES", t.agent_name.to_uppercase()))
+                        .font(LABEL)
+                        .color(k.muted)
+                        .truncate()
+                        .w(0.0)
+                        .grow(1.0)
+                        .min_w(0.0),
                 )
-                .child(led(true)),
+                .children(tag),
         )
         .child(wrapping(t.describe()).font(HEADLINE).color(k.fg))
         .child(wrapping(t.market_title.clone()).font(SMALL).color(k.fg))

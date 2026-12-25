@@ -126,7 +126,7 @@ pub fn segment(e: El, on: bool, k: Sig) -> El {
 
 // ---------------------------------------------------------------- Lights and meters
 
-/// `.led`: lit orange (live, or the Viewer's own in play).
+/// `.led`: lit orange. Live (a Starter in play too) or a score, and nothing else.
 pub fn led_lit(size: f32) -> El {
     el().size(size, size).radius(size / 2.0).fill(signal()).shadow(0.0, 8.0, signal().alpha(0.7))
 }

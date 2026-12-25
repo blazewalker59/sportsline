@@ -438,7 +438,6 @@ fn catch_up_card(s: &State, k: Sig) -> Option<El> {
         .center_y()
         .grow(1.0)
         .min_w(0.0)
-        .child(led(true))
         .child(
             col().gap(2.0).shrink().min_w(0.0).child(text("CATCH UP").font(LABEL).color(k.live)).child(
                 wrapping(format!("{line} in {} Game{} since you looked", c.game_count, if c.game_count == 1 { "" } else { "s" }))
