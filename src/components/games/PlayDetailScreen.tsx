@@ -6,6 +6,7 @@ import { Sheet } from '@/components/chat/Sheet'
 import { LeagueLogo } from '@/components/brand/LeagueLogo'
 import { TeamMark } from '@/components/brand/TeamMark'
 import { PlayText } from '@/components/chat/PlayText'
+import { ReactButton, ReactionsProvider } from '@/components/chat/Reactions'
 import { FollowButton } from '@/components/follows/FollowButton'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { AppHeader } from '@/components/layout/AppHeader'
@@ -219,7 +220,11 @@ export function PlaySheet({
       ) : !data ? (
         <p className="py-10 text-center text-sm text-muted">Play not found.</p>
       ) : (
-        <Play detail={data} />
+        // Its own Sports Day's Reactions: it may not be the Timeline's, and
+        // a Player's page has none.
+        <ReactionsProvider sportsDay={data.item.sportsDay}>
+          <Play detail={data} />
+        </ReactionsProvider>
       )}
     </Sheet>
   )
@@ -318,14 +323,17 @@ function Play({ detail }: { detail: PlayDetail }) {
             {clockTime(item.occurredAt, timeZone)}
           </span>
         </div>
-        <h1
-          className={cn(
-            'text-xl leading-snug font-semibold tracking-tight',
-            item.status === 'overturned' && 'line-through',
-          )}
-        >
-          <PlayText item={item} />
-        </h1>
+        <div className="flex items-start gap-3">
+          <h1
+            className={cn(
+              'min-w-0 flex-1 text-xl leading-snug font-semibold tracking-tight',
+              item.status === 'overturned' && 'line-through',
+            )}
+          >
+            <PlayText item={item} />
+          </h1>
+          <ReactButton item={item} />
+        </div>
         {/* The situation after the Play, as readouts in a well. */}
         <div
           className="well mt-4 grid grid-cols-3 items-end gap-2 rounded-[14px] px-3 py-3 text-center"
