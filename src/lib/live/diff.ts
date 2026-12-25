@@ -5,6 +5,7 @@
  * Durable Object.
  */
 
+import type { KeyFacts } from './revisedFacts'
 import type { InvolvedPlayer, Score, SourceItem } from '@/lib/model/types'
 
 /** What a LiveGame remembers about an item it has already published. */
@@ -18,6 +19,8 @@ export interface SeenItem {
   stampedAt?: string
   /** A play's Involved Players, when it had any. */
   involved?: Array<InvolvedPlayer>
+  /** A play's facts as first reported (./revisedFacts). */
+  facts?: KeyFacts
 }
 
 export type ItemChange =
