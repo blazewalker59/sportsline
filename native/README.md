@@ -37,7 +37,9 @@ and comes back as the new version; if the new one doesn't start, the old one is 
 says why. Settings › Updates shows this copy's version, build, channel and the last check.
 
 **Channels.** Every push to `native-rune` that touches `native/` publishes a **beta** build, every
-push to `main` a **stable** one (`.github/workflows/native.yml`, job `release`). An app follows the
+push to `main` a **stable** one (`.github/workflows/native.yml`, job `release`). A push that leaves
+`native/` as the channel's last release has it (only `api/schema/` or a doc changed, say) runs the checks
+and publishes nothing. An app follows the
 channel it was built for (`SportslineUpdateChannel` in its Info.plist: `bundle.sh` writes
 `stable` on main, else `beta`, or `UPDATE_CHANNEL=beta|stable|none`). The build number
 (`CFBundleVersion`) is CI's run number and decides what "newer" means; a local `bundle.sh`
