@@ -21,7 +21,7 @@
  * of PHONE_REDIRECTS. Any app could claim the second, so what comes back is
  * a one-use code, and only the app that began the sign-in can redeem it
  * (PKCE, RFC 7636): step 1 adds `&code_challenge=…&code_challenge_method=S256`,
- * step 3 returns `?code=…&state=<s>`, and the app sends the code with its
+ * step 3 returns `?code=…&state=<s>&end=1`, and the app sends the code with its
  * verifier to `POST /native/connect/token`, where the token is minted.
  *
  * There is no Sportsline consent page: the Google sign-in is the consent.
@@ -226,6 +226,12 @@ async function complete(
     const to = new URL(pending.redirect)
     for (const [k, v] of Object.entries({ ...params, state: pending.state }))
       to.searchParams.set(k, v)
+    // Google's redirect can end in `#`, and WebKit carries a fragment through
+    // redirects that have none, so a phone's app can be handed this address
+    // with `#` on its end. Something the app ignores goes last, to take it: on
+    // `state` it would fail the app's check. (A Mac's listener is never sent
+    // a fragment.)
+    if (pending.challenge !== undefined) to.searchParams.set('end', '1')
     return new Response(null, {
       status: 302,
       headers: {
