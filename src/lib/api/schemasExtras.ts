@@ -34,6 +34,18 @@ import { RECORD_RANGES } from '@/lib/kalshi/recordRange'
 const int = () => z.number().int()
 const sideSchema = z.enum(['yes', 'no'])
 
+// ─── A past Sports Day ──────────────────────────────────────────────────────
+
+/** `POST /api/v1/sports-days/:day/ensure` */
+export const ensuredDaySchema = z
+  .object({
+    /** How many Games the day has now. */
+    games: int(),
+    /** They were stored just now: their Plays are still on their way. */
+    loading: z.boolean(),
+  })
+  .meta({ id: 'EnsuredDay' })
+
 // ─── Sharp picks (docs/adr/0006) ────────────────────────────────────────────
 
 const pickGradeSchema = z
@@ -176,6 +188,18 @@ const lineSchema = z.object({
   won: int(),
   lost: int(),
 })
+
+/** `GET /api/v1/predictions/:id/links`: a Prediction's pages on Kalshi. */
+export const kalshiLinksSchema = z
+  .object({
+    /** The single's event page (null for a Combo, or when it can't be read). */
+    market: z.string().nullable(),
+    /** The Viewer's portfolio: where a Combo lives. */
+    portfolio: z.string(),
+    /** Each Leg's event page, by event ticker. */
+    legs: z.record(z.string(), z.string()),
+  })
+  .meta({ id: 'KalshiLinks' })
 
 /** What the Record shows for a range (src/lib/kalshi/record.ts builds it). */
 export const recordSchema = z
@@ -457,12 +481,30 @@ export const whoHasAnswerSchema = z
   .object({ ownerTeamId: int(), record: whoHasRecordSchema })
   .meta({ id: 'WhoHasAnswer' })
 
+/** `POST /api/v1/predictions/change-display`, sent and answered. */
+export const changeDisplaySchema = z
+  .object({ changeDisplay: z.enum(['dollars', 'percent']) })
+  .meta({ id: 'ChangeDisplay' })
+
+/** `POST /api/v1/fantasy/leagues`: every league's settings, in order. */
+export const fantasyLeagueSettingsSchema = z
+  .array(
+    z.object({
+      id: z.string(),
+      enabled: z.boolean(),
+      whoHasEnabled: z.boolean(),
+    }),
+  )
+  .meta({ id: 'FantasyLeagueSettings' })
+
 /** Everything these add to api/schema/, by file name. */
 export const API_EXTRA_SCHEMAS = {
+  'sports-day.response': ensuredDaySchema,
   'sharp.response': sharpSlateSchema,
   'sharp-history.response': sharpHistorySchema,
   'prediction-detail.response': predictionDetailSchema,
   'prediction-record-summary.response': recordSummarySchema,
+  'prediction-links.response': kalshiLinksSchema,
   'fantasy-race.response': matchupRaceSchema,
   'fantasy-day.response': matchupDaySchema,
   'fantasy-matchup.response': matchupViewSchema,
@@ -471,6 +513,8 @@ export const API_EXTRA_SCHEMAS = {
   'fantasy-history.response': leagueHistorySchema,
   'who-has.response': whoHasSchema,
   'who-has-answer.response': whoHasAnswerSchema,
+  'change-display.response': changeDisplaySchema,
+  'fantasy-leagues.response': fantasyLeagueSettingsSchema,
 } as const
 
 // The shapes with another source, checked against it both ways: a pick is

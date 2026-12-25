@@ -42,6 +42,7 @@ import {
 import { loadAccount } from './account'
 import { placeOrder } from './orders'
 import type { cashOutViewSchema } from '@/lib/api/schemas'
+import type { kalshiLinksSchema } from '@/lib/api/schemasExtras'
 import type { z } from 'zod'
 import type { KalshiQuote } from './cashOut'
 import type { KalshiAccount } from './client'
@@ -893,14 +894,7 @@ export async function reconcileCashOuts(
 
 // ─── Kalshi's pages for a Prediction ───────────────────────────────────────
 
-export interface KalshiLinks {
-  /** The single's event page (null for a Combo, or when it can't be read). */
-  market: string | null
-  /** The Viewer's portfolio: where a Combo lives. */
-  portfolio: string
-  /** Each Leg's event page, by event ticker. */
-  legs: Record<string, string>
-}
+export type KalshiLinks = z.output<typeof kalshiLinksSchema>
 
 /**
  * Where a Prediction lives on Kalshi. An event's series is read from
