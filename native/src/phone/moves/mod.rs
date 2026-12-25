@@ -23,6 +23,8 @@ use crate::backend::{Act, Request};
 use crate::live::Conn;
 use crate::log;
 use crate::ui::matchup::sport_league;
+#[cfg(feature = "lineup")]
+pub use view::drop_key;
 pub use view::{found, player_key, section, sheet, table_key};
 
 /// Where a move stands.

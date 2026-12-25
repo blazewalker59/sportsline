@@ -35,6 +35,8 @@ use crate::ui::theme::*;
 pub enum Tab {
     #[default]
     Matchup,
+    #[cfg(feature = "lineup")]
+    Roster,
     League,
     Standings,
     Players,
@@ -42,11 +44,24 @@ pub enum Tab {
     History,
 }
 
+#[cfg(not(feature = "lineup"))]
 const TABS: [(Tab, &str); 6] = [
     (Tab::Matchup, "Matchup"),
     (Tab::League, "League"),
     (Tab::Standings, "Standings"),
     (Tab::Players, "Players"),
+    (Tab::Activity, "Activity"),
+    (Tab::History, "History"),
+];
+
+/// What's looked at most first: the strip shows five and a half of them on a small phone.
+#[cfg(feature = "lineup")]
+const TABS: [(Tab, &str); 7] = [
+    (Tab::Matchup, "Matchup"),
+    (Tab::Roster, "Roster"),
+    (Tab::Players, "Players"),
+    (Tab::League, "League"),
+    (Tab::Standings, "Standings"),
     (Tab::Activity, "Activity"),
     (Tab::History, "History"),
 ];
@@ -118,6 +133,10 @@ pub fn select(s: &mut State, id: &str, to: Tab, tx: &mut Tx) {
         return;
     }
     change(s, id, |l| l.tab = to);
+    #[cfg(feature = "lineup")]
+    if to == Tab::Roster {
+        super::lineup::open(s, id);
+    }
     let y = DOWN.with_borrow(|d| d.get(&(id.to_string(), to)).copied()).unwrap_or(0.0);
     tx.scroll_to_instant(scroller(to), 0.0, y);
     tx.scroll_into_view_in("league-tabs", format!("league-tab-{to:?}").to_lowercase());
@@ -350,6 +369,8 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let body = match (now, own) {
         (Tab::Matchup, Some(m)) => super::matchup::view(s, l, m, body, f),
         (Tab::Matchup | Tab::League, _) => page(body, &|p, body| overview(s, p, &look, body, f)),
+        #[cfg(feature = "lineup")]
+        (Tab::Roster, _) => super::lineup::view(s, l, body, f),
         (Tab::Standings, _) => page(body, &|p, body| body.child(standings(s, p, &look, f))),
         (Tab::Players, _) => body.child(players(s, l, f)),
         (Tab::Activity, _) => body.child(activity(s, l, k)),
@@ -1094,6 +1115,14 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, end: Optio
 }
 
 /// Ask for another list, from its start.
+/// Players who could fill a slot, from an empty one in the Lineup.
+#[cfg(feature = "lineup")]
+pub fn find_for(s: &mut State, id: &str, slot: &str, tx: &mut Tx) {
+    select(s, id, Tab::Players, tx);
+    let known = s.players.as_ref().and_then(|p| p.load.ready()).is_some_and(|d| d.positions.iter().any(|p| p.label == slot));
+    query(s, |q| q.position = known.then(|| slot.to_string()));
+}
+
 fn query(s: &mut State, to: impl FnOnce(&mut PlayersQuery)) {
     ask(s, |q| {
         to(q);

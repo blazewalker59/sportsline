@@ -62,6 +62,18 @@ pub fn player_key(s: &State, league_id: &str, espn_id: Option<i64>, k: Sig) -> O
     Some(act_key(s, format!("drop-in-{league_id}"), league_id, Kind::Drop, p.into(), k))
 }
 
+/// "Drop", under a Player of the Viewer's own Lineup.
+#[cfg(feature = "lineup")]
+pub fn drop_key(s: &State, league_id: &str, espn_id: Option<i64>, k: Sig) -> Option<El> {
+    let p = options(s, league_id)?.roster.iter().find(|p| Some(p.espn_id) == espn_id)?;
+    let (id, who) = (league_id.to_string(), Face::from(p));
+    Some(
+        small_key("roster-drop", "Drop", k)
+            .label(format!("Drop {}", p.name))
+            .on_press(move |s: &mut State| start(s, &id, Kind::Drop, Some(who.clone()))),
+    )
+}
+
 /// Leagues whose Matchup this week already has the Player.
 pub(super) fn matchups_with(s: &State, player_id: &str) -> Vec<String> {
     let screen = super::super::nav::player(s, player_id).and_then(|p| p.screen.ready());

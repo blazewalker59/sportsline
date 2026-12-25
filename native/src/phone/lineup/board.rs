@@ -1,0 +1,343 @@
+//! A Lineup as ESPN has it for one period (a day, or a football week): its places, who's in them, and
+//! which changes would be taken. Sportsline's API gives all of it, the locks and dates too.
+
+use chrono::NaiveDate;
+use serde::Deserialize;
+
+use super::Pick;
+use crate::api::accounts::{FantasyLeague, LineupPlayer};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Starter,
+    Bench,
+    Ir,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Period {
+    pub id: i64,
+    /// The day it is; None for a week.
+    #[serde(deserialize_with = "day")]
+    pub date: Option<NaiveDate>,
+}
+
+fn day<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<NaiveDate>, D::Error> {
+    let t: Option<String> = Option::deserialize(d)?;
+    t.map(|t| t.parse().map_err(serde::de::Error::custom)).transpose()
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Periods {
+    /// day | week
+    pub unit: String,
+    pub current: Period,
+    pub last: Period,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Slot {
+    pub slot_id: i64,
+    pub slot: String,
+    pub kind: Kind,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Game {
+    /// Epoch milliseconds.
+    pub starts_at: i64,
+    pub opponent: String,
+    pub home: bool,
+    #[serde(default)]
+    pub tbd: bool,
+}
+
+/// ESPN's own word on whether they can still be moved in this period; never worked out from a clock.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Lock {
+    pub locked: bool,
+    /// When that's expected, by the schedule: how often to look, and nothing else.
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Way {
+    pub slot_id: i64,
+    pub takes_effect: Effect,
+}
+
+/// The period a change lands in.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Effect {
+    #[serde(flatten)]
+    pub period: Period,
+    /// After the period being shown.
+    pub later: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Man {
+    #[serde(flatten)]
+    pub p: LineupPlayer,
+    pub lock: Lock,
+    /// Everywhere they can go, and from when.
+    pub moves: Vec<Way>,
+    /// Their Games in this period; None when that isn't known.
+    pub games: Option<Vec<Game>>,
+    #[serde(default)]
+    pub average: Option<f64>,
+}
+
+/// One place in the Lineup, and who's in it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    pub slot_id: i64,
+    pub slot: String,
+    pub kind: Kind,
+    pub player: Option<Man>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Board {
+    pub period: Period,
+    pub periods: Periods,
+    pub revision: String,
+    pub editable: bool,
+    pub read_only_reason: Option<String>,
+    pub slots: Vec<Slot>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub man: i64,
+    pub to: i64,
+}
+
+/// One change: a Player moved, or two swapped, together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub moves: Vec<Step>,
+}
+
+impl Man {
+    pub fn id(&self) -> i64 {
+        self.p.espn_id.unwrap_or_default()
+    }
+
+    pub fn locked(&self) -> bool {
+        self.lock.locked
+    }
+
+    fn way(&self, to: i64) -> Option<&Way> {
+        self.moves.iter().find(|w| w.slot_id == to)
+    }
+
+    /// The soonest anything can be done with them, when that's not in the period shown.
+    pub fn starts(&self) -> Option<Period> {
+        let soonest = self.moves.iter().min_by_key(|w| w.takes_effect.period.id)?;
+        soonest.takes_effect.later.then(|| soonest.takes_effect.period.clone())
+    }
+
+    /// They have no Game in this period.
+    pub fn off(&self) -> bool {
+        self.games.as_ref().is_some_and(|g| g.is_empty())
+    }
+
+    /// Why a Starter won't score, if they won't.
+    pub fn problem(&self, weekly: bool) -> Option<&'static str> {
+        match self.p.injury.as_deref() {
+            Some("SUSPENSION") => Some("Suspended"),
+            Some("OUT" | "INJURY_RESERVE") => Some("Out"),
+            _ if self.off() => Some(if weekly { "Bye week" } else { "No game" }),
+            _ => None,
+        }
+    }
+}
+
+impl Row {
+    pub fn pick(&self) -> Pick {
+        self.player.as_ref().map_or(Pick::Empty(self.slot_id), |m| Pick::Man(m.id()))
+    }
+}
+
+impl Board {
+    pub fn weekly(&self) -> bool {
+        self.periods.unit == "week"
+    }
+
+    pub fn man(&self, id: i64) -> Option<&Man> {
+        self.rows.iter().filter_map(|r| r.player.as_ref()).find(|m| m.id() == id)
+    }
+
+    fn row_of(&self, id: i64) -> Option<usize> {
+        self.rows.iter().position(|r| r.player.as_ref().is_some_and(|m| m.id() == id))
+    }
+
+    fn kind(&self, slot: i64) -> Option<Kind> {
+        self.slots.iter().find(|s| s.slot_id == slot).map(|s| s.kind)
+    }
+
+    pub fn slot_name(&self, slot: i64) -> &str {
+        self.slots.iter().find(|s| s.slot_id == slot).map_or("", |s| s.slot.as_str())
+    }
+
+    pub fn of(&self, kind: Kind) -> Vec<&Row> {
+        self.rows.iter().filter(|r| r.kind == kind).collect()
+    }
+
+    /// A place for one more on the bench, when it has the room.
+    pub fn open_bench(&self) -> Option<Row> {
+        let s = self.slots.iter().find(|s| s.kind == Kind::Bench)?;
+        let bench = self.of(Kind::Bench);
+        let free = bench.len() < s.count && bench.iter().all(|r| r.player.is_some());
+        free.then(|| Row { slot_id: s.slot_id, slot: s.slot.clone(), kind: Kind::Bench, player: None })
+    }
+
+    /// Starters who won't score and places with no one, where that can still be changed.
+    pub fn problems(&self) -> usize {
+        let bad = |r: &&&Row| r.player.as_ref().is_none_or(|m| !m.locked() && m.problem(self.weekly()).is_some());
+        self.of(Kind::Starter).iter().filter(bad).count()
+    }
+
+    pub fn can_pick(&self, pick: &Pick) -> bool {
+        self.editable
+            && match pick {
+                Pick::Man(m) => self.man(*m).is_some_and(|m| !m.locked()),
+                Pick::Empty(_) => true,
+            }
+    }
+
+    /// The change that puts what's picked here, if ESPN would take it.
+    pub fn change(&self, pick: &Pick, here: &Pick) -> Option<Change> {
+        let slot = |m: i64| self.row_of(m).map(|i| self.rows[i].slot_id);
+        let (who, from, to, other) = match (pick, here) {
+            (Pick::Man(a), Pick::Man(b)) => (self.man(*a)?, slot(*a)?, slot(*b)?, Some(self.man(*b)?)),
+            (Pick::Man(a), Pick::Empty(to)) | (Pick::Empty(to), Pick::Man(a)) => (self.man(*a)?, slot(*a)?, *to, None),
+            _ => return None,
+        };
+        let fits = |m: &Man, to: i64| !m.locked() && m.way(to).is_some();
+        let ok = self.editable && from != to && fits(who, to) && other.is_none_or(|o| fits(o, from));
+        let mut moves = vec![Step { man: who.id(), to }];
+        moves.extend(other.map(|o| Step { man: o.id(), to: from }));
+        ok.then_some(Change { moves })
+    }
+
+    /// The period a change lands in, if not the one shown: the latest of its moves'.
+    pub fn lands(&self, c: &Change) -> Option<Period> {
+        let ways = c.moves.iter().filter_map(|m| self.man(m.man)?.way(m.to)).filter(|w| w.takes_effect.later);
+        ways.max_by_key(|w| w.takes_effect.period.id).map(|w| w.takes_effect.period.clone())
+    }
+
+    pub fn make(&mut self, c: &Change) {
+        match c.moves.as_slice() {
+            [a, b] => {
+                if let (Some(i), Some(j)) = (self.row_of(a.man), self.row_of(b.man)) {
+                    let (x, y) = (self.rows[i].player.take(), self.rows[j].player.take());
+                    (self.rows[i].player, self.rows[j].player) = (y, x);
+                }
+            }
+            [a] => {
+                let Some(i) = self.row_of(a.man) else { return };
+                let who = self.rows[i].player.take();
+                match self.rows.iter().position(|r| r.slot_id == a.to && r.player.is_none()) {
+                    Some(j) => self.rows[j].player = who,
+                    None => {
+                        let Some(kind) = self.kind(a.to) else { return };
+                        let at = self.rows.iter().rposition(|r| r.slot_id == a.to).map_or(self.rows.len(), |j| j + 1);
+                        self.rows.insert(at, Row { slot_id: a.to, slot: self.slot_name(a.to).to_string(), kind, player: who });
+                    }
+                }
+                // A bench has no empty places to show.
+                self.rows.retain(|r| r.kind != Kind::Bench || r.player.is_some());
+            }
+            _ => {}
+        }
+    }
+
+    /// What the Starters have, and are projected to score.
+    pub fn totals(&self) -> (f64, Option<f64>) {
+        let men = || self.of(Kind::Starter).into_iter().filter_map(|r| r.player.as_ref());
+        let should: Vec<f64> = men().filter_map(|m| m.p.projected).collect();
+        (men().filter_map(|m| m.p.points).sum::<f64>() + 0.0, (!should.is_empty()).then(|| should.iter().sum()))
+    }
+}
+
+/// "Sat", or "Week 17".
+pub fn short(p: &Period) -> String {
+    p.date.map_or_else(|| format!("Week {}", p.id), |d| d.format("%a").to_string())
+}
+
+/// A Lineup that can't be changed from here: the Matchup's, as it is.
+pub fn look_only(l: &FantasyLeague) -> Option<Board> {
+    let m = l.matchup.as_ref()?;
+    let period = Period { id: m.scoring_period.unwrap_or(m.matchup_period as i64), date: None };
+    let rows = m.mine.lineup.iter().map(|p| Row {
+        slot_id: -1,
+        slot: p.slot.clone(),
+        kind: match p.slot.as_str() {
+            _ if p.starter => Kind::Starter,
+            "IR" | "IL" | "Taxi" => Kind::Ir,
+            _ => Kind::Bench,
+        },
+        player: Some(Man { p: p.clone(), lock: Lock::default(), moves: vec![], games: None, average: None }),
+    });
+    Some(Board {
+        rows: rows.collect(),
+        periods: Periods { unit: "week".into(), current: period.clone(), last: period.clone() },
+        period,
+        revision: String::new(),
+        editable: false,
+        read_only_reason: None,
+        slots: vec![],
+    })
+}
+
+/// Invented Lineups with something of everything in them, for a period `on` days or weeks from now's.
+pub fn demo(league: &str, on: i64) -> Board {
+    let nba = league.contains("nba") || league.contains("basketball");
+    let text = if nba { include_str!("demo-nba.json") } else { include_str!("demo-nfl.json") };
+    let mut b: Board = serde_json::from_str(text).expect("the demo's Lineup");
+    b.period.id += on;
+    b.period.date = b.period.date.map(|d| d + chrono::Duration::days(on));
+    if on > 0 {
+        // Nothing has started on a later day.
+        let slots = b.slots.clone();
+        for r in &mut b.rows {
+            let from = r.slot_id;
+            let Some(m) = &mut r.player else { continue };
+            (m.lock.locked, m.p.points, m.p.day_line) = (false, None, None);
+            if let Some(games) = m.games.as_mut().filter(|_| nba) {
+                // Two days in three.
+                let who = m.p.espn_id.unwrap_or_default() + on;
+                let opponent = ["MIA", "CHI", "ATL", "DEN", "UTA"][(who % 5) as usize].to_string();
+                let starts_at = (b.period.date.and_then(|d| d.and_hms_opt(24 - (who % 2) as u32, 30, 0)))
+                    .or_else(|| b.period.date?.and_hms_opt(23, 30, 0))
+                    .map_or(0, |t| t.and_utc().timestamp_millis());
+                *games = if who % 3 == 0 { vec![] } else { vec![Game { starts_at, opponent, home: who % 2 == 0, tbd: false }] };
+            }
+            if m.moves.is_empty() && from != slots.last().map_or(-1, |s| s.slot_id) {
+                // The bench, at least.
+                m.moves.extend(
+                    slots
+                        .iter()
+                        .filter(|s| s.kind == Kind::Bench && s.slot_id != from)
+                        .map(|s| Way { slot_id: s.slot_id, takes_effect: Effect { period: b.period.clone(), later: false } }),
+                );
+            }
+            for w in &mut m.moves {
+                w.takes_effect = Effect { period: b.period.clone(), later: false };
+            }
+        }
+    }
+    b
+}

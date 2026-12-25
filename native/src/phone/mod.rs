@@ -14,6 +14,8 @@ mod game;
 mod icons;
 pub mod kalshi;
 pub mod league;
+#[cfg(feature = "lineup")]
+pub mod lineup;
 mod matchup;
 pub mod moves;
 pub mod nav;
@@ -98,6 +100,9 @@ pub struct Phone {
     pub reacting: Option<react::Reacting>,
     /// Roster moves: the one being put together, and any still unsettled.
     pub moves: moves::Moves,
+    /// The Viewer's own Lineups.
+    #[cfg(feature = "lineup")]
+    pub lineups: lineup::Lineups,
     /// The sign-in the sheet is up for: its secrets, and nothing else's.
     attempt: Option<connect::Attempt>,
 }
@@ -604,7 +609,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
         "who-has" if s.is_demo() => s.offer_who_has(crate::api::fantasy_extras::demo::who_has()),
-        "matchup" | "league" | "standings" | "what-if" | "players" | "activity" | "history" => {
+        "matchup" | "league" | "standings" | "what-if" | "players" | "activity" | "history" | "lineup" => {
             nav::open(s, nav::Page::League(id.clone()), tx);
             league::change(s, &id, |l| {
                 l.what_if = kind == "what-if";
@@ -613,6 +618,8 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
                     "players" => league::Tab::Players,
                     "activity" => league::Tab::Activity,
                     "history" => league::Tab::History,
+                    #[cfg(feature = "lineup")]
+                    "lineup" => league::Tab::Roster,
                     "league" => league::Tab::League,
                     _ => league::Tab::Matchup,
                 };
@@ -669,6 +676,8 @@ fn setup(s: &mut State, _: rune::Waker) {
 
 pub fn build() -> App<State> {
     let spec = AppSpec { poll: Some(poll), setup: Some(setup), ..AppSpec::new("Sportsline", (390.0, 844.0), app::init, view) };
+    #[cfg(feature = "lineup")]
+    let spec = AppSpec { scenes: lineup::SCENES, ..spec };
     App::new(spec).on_visibility(on_visibility)
 }
 
