@@ -6,12 +6,7 @@ import { ScrollX } from '@/components/signal/ScrollX'
 import { formatDate } from '@/lib/time/format'
 import { useTimeZone } from '@/lib/time/useTimeZone'
 import { cn } from '@/lib/utils'
-import {
-  benchmarks,
-  compareStat,
-  formValue,
-  gameStats,
-} from '@/lib/players/stats'
+import { compareStat, formValue, gameStats } from '@/lib/players/stats'
 
 export function SeasonSection({
   season,
@@ -53,23 +48,11 @@ export function SeasonSection({
   return (
     <Section
       title={group ? 'Season stats' : season.title}
-      aside={usage.map((s) => `${s.value} ${s.label}`).join(' · ')}
+      aside={[
+        ...usage.map((s) => `${s.value} ${s.label}`),
+        ...(group ? [`vs NBA ${group}`] : []),
+      ].join(' · ')}
     >
-      {group && (
-        <details className="mb-2 text-xs text-muted">
-          <summary className="cursor-pointer py-1">
-            vs. {benchmarks.season} NBA {group} · Position median
-          </summary>
-          <p className="py-1 leading-relaxed">
-            Strong and weak mark the best and worst thirds for each stat.
-            Typical covers the middle third and ties at the cutoffs. Fewer fouls
-            and turnovers are better. ESPN regular season:{' '}
-            {benchmarks[group].count} {group} with {benchmarks.minGames}+ games,
-            and {benchmarks.minAttempts}+ attempts for each shooting percentage.
-            Per-game stats aren’t adjusted for minutes.
-          </p>
-        </details>
-      )}
       <div className="flex flex-col gap-2">
         {groups.map((g, gi) => (
           <div key={gi}>

@@ -84,10 +84,6 @@ function ConnectForm() {
         connect.mutate({ keyId: keyId.trim(), privateKey })
       }}
     >
-      <p className="text-sm text-muted">
-        Follow your Kalshi predictions here: their odds move with the game, and
-        you’ll get Alerts for every big play in the games they depend on.
-      </p>
       <ol className="flex flex-col gap-2 rounded-card bg-surface p-4 text-sm">
         {[
           <>On Kalshi, open Account → API Keys and create a key.</>,
@@ -289,8 +285,7 @@ function OpenPredictions({
       </SectionLabel>
       {predictions.length === 0 ? (
         <p className="well rounded-card px-4 py-5 text-center text-sm text-muted">
-          No open Predictions. New ones appear within a few minutes of making
-          them on Kalshi.
+          No open Predictions.
         </p>
       ) : (
         <ul className="flex flex-col gap-2.5">

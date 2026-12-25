@@ -70,13 +70,6 @@ export function FantasyScreen() {
         </div>
       ) : (
         <div className="flex flex-col gap-6">
-          {!connected && (
-            <p className="text-sm text-muted">
-              Follow your fantasy Matchups live: your Starters’ and your
-              opponent’s plays in the feed, Alerts for their big plays, and your
-              score as it moves. Connect ESPN, Sleeper, or both.
-            </p>
-          )}
           {connected && <Leagues />}
           <Connections />
         </div>
@@ -226,9 +219,8 @@ function MovesSwitch({ on }: { on: boolean }) {
           Roster moves
         </span>
         <span className="block text-xs text-muted">
-          {on
-            ? 'On. Add, drop and claim players from a league’s Players tab; nothing goes to ESPN until you confirm it.'
-            : 'Off. Turn on to add, drop and claim players from Sportsline with your ESPN session, each one confirmed first.'}
+          Add, drop and claim players with your ESPN session. You confirm each
+          one.
         </span>
         {set.error && (
           <span role="alert" className="block text-xs text-negative">
@@ -283,10 +275,6 @@ function SleeperForm() {
           {connect.error.message}
         </p>
       )}
-      <p className="text-2xs text-muted">
-        Sleeper’s leagues are public, so there’s no password or key: your NFL
-        leagues this season are found from your username.
-      </p>
     </form>
   )
 }
@@ -451,9 +439,7 @@ function Leagues() {
             onRetry={() => fantasy.refetch()}
           />
         ) : leagues.length === 0 ? (
-          <p className="text-sm text-muted">
-            No leagues found yet. Add one by its URL below, or sync again.
-          </p>
+          <p className="text-sm text-muted">No leagues yet.</p>
         ) : (
           <LeagueList
             leagues={leagues}

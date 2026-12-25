@@ -148,15 +148,8 @@ export function LeagueList() {
               <span className="well flex size-9 shrink-0 items-center justify-center rounded-control">
                 <RowItemMark item={league} size={24} />
               </span>
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate font-medium">
-                  {rowItemName(league)}
-                </span>
-                {isCollege(league) && (
-                  <span className="truncate text-xs text-muted">
-                    Your teams’ and Predictions’ games
-                  </span>
-                )}
+              <span className="min-w-0 truncate font-medium">
+                {rowItemName(league)}
               </span>
             </span>
             <button

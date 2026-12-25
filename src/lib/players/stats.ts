@@ -1,8 +1,6 @@
 import benchmarks from './nbaBenchmarks.json'
 import type { PlayerOverview } from '@/lib/model/types'
 
-export { benchmarks }
-
 export function nbaGroup(position: string | null) {
   switch (position?.toUpperCase().split(/[-/]/)[0]) {
     case 'G':

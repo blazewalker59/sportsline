@@ -204,7 +204,8 @@ export function MatchupRace({
     })
   }, [steps, view, m.mine.projected, m.mine.abbrev, opponent, timeZone])
 
-  if (!opponent || m.categories) return null
+  // No race to draw until the score has moved.
+  if (!opponent || m.categories || points.length < 2) return null
   const changes = leadChanges(points)
   return (
     <section>
@@ -217,9 +218,7 @@ export function MatchupRace({
             color: CHART_COLORS.opponent,
             shape: 'line',
           },
-          ...(points.length >= 2
-            ? [{ label: 'Now', color: CHART_COLORS.now, shape: 'dot' as const }]
-            : []),
+          { label: 'Now', color: CHART_COLORS.now, shape: 'dot' },
           ...(m.mine.projected !== null || opponent.projected !== null
             ? [
                 {
@@ -231,42 +230,32 @@ export function MatchupRace({
             : []),
         ]}
         headline={
-          points.length >= 2 ? (
-            <span className="font-semibold text-foreground">
-              {changes === 0
-                ? 'No lead changes'
-                : `Lead changed ${changes} ${changes === 1 ? 'time' : 'times'}`}
-            </span>
-          ) : undefined
+          <span className="font-semibold text-foreground">
+            {changes === 0
+              ? 'No lead changes'
+              : `Lead changed ${changes} ${changes === 1 ? 'time' : 'times'}`}
+          </span>
         }
       >
-        {points.length < 2 ? (
-          <p className="px-1 py-4 text-center text-xs">
-            The race fills in as the week’s games are played.
-          </p>
-        ) : (
-          <Chart
-            definition={definition}
-            height={150}
-            initialWidth={340}
-            ariaLabel={`${m.mine.abbrev} ${pts(m.mine.score)} to ${opponent.abbrev} ${pts(opponent.score)}; the lead changed ${changes} times`}
-          />
-        )}
-        {points.length >= 2 && (
-          <TimeOverview
-            series={overview}
-            extent={extent}
-            action={action}
-            view={view}
-            onPick={pick}
-            onShowAction={showAction}
-            onShowAll={showAll}
-            format={(t) =>
-              when(t, extent.end - extent.start > 20 * HOUR, timeZone)
-            }
-            label="Race"
-          />
-        )}
+        <Chart
+          definition={definition}
+          height={150}
+          initialWidth={340}
+          ariaLabel={`${m.mine.abbrev} ${pts(m.mine.score)} to ${opponent.abbrev} ${pts(opponent.score)}; the lead changed ${changes} times`}
+        />
+        <TimeOverview
+          series={overview}
+          extent={extent}
+          action={action}
+          view={view}
+          onPick={pick}
+          onShowAction={showAction}
+          onShowAll={showAll}
+          format={(t) =>
+            when(t, extent.end - extent.start > 20 * HOUR, timeZone)
+          }
+          label="Race"
+        />
       </ChartCard>
     </section>
   )

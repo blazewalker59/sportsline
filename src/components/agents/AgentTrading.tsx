@@ -242,11 +242,6 @@ function ConnectTradeKey() {
         connect.mutate()
       }}
     >
-      <p className="text-sm text-muted">
-        Agents can only propose trades. To carry out the ones you approve,
-        Sportsline needs a separate Kalshi key that can trade but never withdraw
-        or transfer money. Your read-only key stays as it is.
-      </p>
       <ol className="flex flex-col gap-2 rounded-card bg-surface p-4 text-sm">
         {[
           <>On Kalshi, open Account → API Keys and create a new key.</>,

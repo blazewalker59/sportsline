@@ -85,7 +85,7 @@ export function PlayerScreen({
 
           {items.length === 0 ? (
             <p className="well mt-4 rounded-card px-4 py-6 text-center text-sm text-muted">
-              No plays yet. Their plays will collect here.
+              No plays yet.
             </p>
           ) : (
             <div className="flex flex-col gap-6">

@@ -199,11 +199,6 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
           <SectionLabel title="Mac and iPhone apps" index="J2·M">
             {deviceTokens.length}
           </SectionLabel>
-          <p className="mb-2 text-xs text-muted">
-            The app reads, and changes your Follows, Reactions and League order.
-            Cashing out and roster moves stay off until you switch them on for
-            that device here.
-          </p>
           <ul className="divide-y divide-border rounded-card bg-surface">
             {deviceTokens.map((t) => (
               <TokenRow

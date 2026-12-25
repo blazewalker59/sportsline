@@ -10,7 +10,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { ActivityFeed } from './ActivityFeed'
 import { AvailablePlayers } from './AvailablePlayers'
 import { MoveSheet } from './MoveSheet'
@@ -156,9 +156,7 @@ export function LeagueScreen({ leagueId }: { leagueId: string }) {
               {page.data?.leaders ? (
                 <LeadersView sport={league.sport} leaders={page.data.leaders} />
               ) : (
-                <p className="text-sm text-muted">
-                  Scoring leaders show after the league’s next sync.
-                </p>
+                <p className="text-sm text-muted">No scoring leaders yet.</p>
               )}
               <WhoHasSwitch leagueId={league.id} on={league.whoHasEnabled} />
             </>
@@ -257,7 +255,7 @@ function StandingsTab({
       </SectionHead>
       {view === 'whatIf' ? (
         whatIf.isPending ? (
-          <p className="text-sm text-muted">Reading past weeks…</p>
+          <RowsSkeleton rows={6} label="Loading What-if standings" />
         ) : whatIf.isError && whatIf.data === undefined ? (
           <InlineError
             what="the What-if standings"
@@ -275,9 +273,7 @@ function StandingsTab({
       ) : standings ? (
         <StandingsTable standings={standings} />
       ) : (
-        <p className="text-sm text-muted">
-          Standings show after the league’s next sync.
-        </p>
+        <p className="text-sm text-muted">No standings yet.</p>
       )}
     </section>
   )
@@ -296,16 +292,12 @@ function PlayersTab({ league }: { league: FantasyLeagueView }) {
   return (
     <div className="flex flex-col gap-4">
       {espn && options.data && !options.data.enabled && (
-        <p className="text-xs text-muted">
-          Turn on roster moves for ESPN on the{' '}
-          <Link
-            to="/fantasy"
-            className="font-semibold text-foreground underline underline-offset-2"
-          >
-            Fantasy page
-          </Link>{' '}
-          to add, drop and claim players here.
-        </p>
+        <Link
+          to="/fantasy"
+          className="key inline-flex h-9 items-center self-start rounded-control px-3 text-3xs font-bold uppercase"
+        >
+          Turn on roster moves
+        </Link>
       )}
       {moves && (
         <YourMoves
@@ -328,7 +320,6 @@ function PlayersTab({ league }: { league: FantasyLeagueView }) {
         <AvailablePlayers
           sport={league.sport}
           available={available.data}
-          provider={league.provider}
           onMove={
             moves
               ? (p) =>
@@ -375,9 +366,7 @@ function YourMoves({
         )}
       </SectionHead>
       {moves.length === 0 ? (
-        <p className="text-xs text-muted">
-          None yet. Tap Add or Claim on a player below.
-        </p>
+        <p className="text-xs text-muted">None yet.</p>
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
           {moves.map((m) => (
@@ -563,6 +552,9 @@ export function StandingsTable({ standings }: { standings: Standings }) {
   const points = standings.rows.some((r) => r.pointsFor !== null)
   const ties = standings.rows.some((r) => r.ties > 0)
   const cut = standings.playoffTeams
+  /** The last team into the playoffs, when the league says and some miss. */
+  const lastIn = (r: Standings['rows'][number]) =>
+    r.rank === cut && r.rank < standings.rows.length
   return (
     <div className="rail rounded-card border border-border bg-surface px-3 py-2">
       <table className="w-full text-[13px] whitespace-nowrap tabular-nums">
@@ -584,56 +576,55 @@ export function StandingsTable({ standings }: { standings: Standings }) {
         </thead>
         <tbody>
           {standings.rows.map((r) => (
-            <tr
-              key={r.teamId}
-              aria-current={r.mine || undefined}
-              data-playoff-cut={
-                cut !== null && r.rank === cut && r.rank < standings.rows.length
-                  ? ''
-                  : undefined
-              }
-              className={cn(
-                'border-b border-border last:border-b-0',
-                r.mine && 'font-bold',
-                cut !== null &&
-                  r.rank === cut &&
-                  r.rank < standings.rows.length &&
-                  'border-b-[1.5px] border-dashed border-b-muted',
-              )}
-            >
-              <td className="py-2 pr-1 text-muted">{r.rank}</td>
-              <td className="max-w-40 truncate px-1">{r.name}</td>
-              <td className="px-1 text-right">
-                {r.wins}-{r.losses}
-                {ties && `-${r.ties}`}
-              </td>
-              {points && (
-                <>
-                  <td className="px-1 text-right">
-                    {r.pointsFor?.toFixed(1) ?? '—'}
-                  </td>
-                  <td className="px-1 text-right text-muted">
-                    {r.pointsAgainst?.toFixed(1) ?? '—'}
-                  </td>
-                </>
-              )}
-              <td
+            <Fragment key={r.teamId}>
+              <tr
+                aria-current={r.mine || undefined}
+                data-playoff-cut={lastIn(r) ? '' : undefined}
                 className={cn(
-                  'pl-1 text-right',
-                  !r.streak?.startsWith('W') && 'text-muted',
+                  'border-b border-border last:border-b-0',
+                  r.mine && 'font-bold',
+                  lastIn(r) && 'border-b-[1.5px] border-dashed border-b-muted',
                 )}
               >
-                {r.streak ?? '—'}
-              </td>
-            </tr>
+                <td className="py-2 pr-1 text-muted">{r.rank}</td>
+                <td className="max-w-40 truncate px-1">{r.name}</td>
+                <td className="px-1 text-right">
+                  {r.wins}-{r.losses}
+                  {ties && `-${r.ties}`}
+                </td>
+                {points && (
+                  <>
+                    <td className="px-1 text-right">
+                      {r.pointsFor?.toFixed(1) ?? '—'}
+                    </td>
+                    <td className="px-1 text-right text-muted">
+                      {r.pointsAgainst?.toFixed(1) ?? '—'}
+                    </td>
+                  </>
+                )}
+                <td
+                  className={cn(
+                    'pl-1 text-right',
+                    !r.streak?.startsWith('W') && 'text-muted',
+                  )}
+                >
+                  {r.streak ?? '—'}
+                </td>
+              </tr>
+              {lastIn(r) && (
+                <tr className="border-b border-border">
+                  <td
+                    colSpan={points ? 6 : 4}
+                    className="py-1 text-right text-3xs text-muted uppercase"
+                  >
+                    <span aria-hidden="true">▲ </span>Playoffs
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
       </table>
-      {cut !== null && cut < standings.rows.length && (
-        <p className="mt-1.5 text-3xs text-muted uppercase">
-          Top {cut} make the playoffs.
-        </p>
-      )}
     </div>
   )
 }

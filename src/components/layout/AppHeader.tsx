@@ -148,21 +148,18 @@ function AccountButton() {
                 to="/follows"
                 icon="follows"
                 label="Follows"
-                hint="Teams, Players, your League row"
                 onPick={() => setOpen(false)}
               />
               <MenuItem
                 to="/predictions"
                 icon="predictions"
                 label="Predictions"
-                hint="Record and Kalshi connection"
                 onPick={() => setOpen(false)}
               />
               <MenuItem
                 to="/fantasy"
                 icon="fantasy"
                 label="Fantasy"
-                hint="Leagues and connections"
                 onPick={() => setOpen(false)}
               />
             </MenuGroup>
@@ -171,7 +168,6 @@ function AccountButton() {
                 to="/reactions"
                 icon="reactions"
                 label="Reactions"
-                hint="Plays you reacted to"
                 onPick={() => setOpen(false)}
               />
             </MenuGroup>
@@ -180,14 +176,12 @@ function AccountButton() {
                 to="/alerts"
                 icon="alerts"
                 label="Alerts"
-                hint="What each feed notifies you about"
                 onPick={() => setOpen(false)}
               />
               <MenuItem
                 to="/agents"
                 icon="agents"
                 label="Agents"
-                hint="Let an AI agent read your picks"
                 onPick={() => setOpen(false)}
               />
               <KeyboardSetting />
@@ -196,7 +190,6 @@ function AccountButton() {
                   to="/admin"
                   icon="health"
                   label="Health"
-                  hint="Jobs, syncs and errors"
                   onPick={() => setOpen(false)}
                 />
               )}
@@ -264,11 +257,8 @@ function KeyboardSetting() {
       <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-notice font-label text-xs font-bold text-muted">
         ⌘
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-medium">Keyboard</span>
-        <span className="block truncate text-2xs text-muted">
-          Show shortcuts on buttons
-        </span>
+      <span className="min-w-0 flex-1 truncate font-medium">
+        Shortcuts on buttons
       </span>
       <span
         aria-hidden="true"
@@ -327,7 +317,6 @@ function MenuItem({
   to,
   icon,
   label,
-  hint,
   onPick,
 }: {
   to:
@@ -340,7 +329,6 @@ function MenuItem({
     | '/admin'
   icon: IconName
   label: string
-  hint: string
   onPick: () => void
 }) {
   return (
@@ -351,10 +339,7 @@ function MenuItem({
       activeProps={{ className: 'well', 'aria-current': 'page' }}
     >
       <MenuIcon name={icon} />
-      <span className="min-w-0 flex-1">
-        <span className="block font-medium">{label}</span>
-        <span className="block truncate text-2xs text-muted">{hint}</span>
-      </span>
+      <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
       <svg
         viewBox="0 0 24 24"
         aria-hidden="true"

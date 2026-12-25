@@ -76,7 +76,7 @@ describe('FantasyScreen', () => {
     expect(within(alert).getByText('Couldn’t load your leagues.')).toBeTruthy()
     expect(screen.getByText('Connections')).toBeTruthy()
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByText(/No leagues found yet/)).toBeTruthy()
+    expect(await screen.findByText('No leagues yet.')).toBeTruthy()
     expect(server.getFantasy).toHaveBeenCalledTimes(2)
   })
 })

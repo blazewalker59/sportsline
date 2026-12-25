@@ -103,7 +103,7 @@ afterEach(() => {
 describe('FirstRunFollows', () => {
   it('offers the Viewer’s Leagues to a Viewer with no Follows', () => {
     const { getByRole } = renderPicker()
-    expect(getByRole('heading', { name: 'Make this Timeline yours' }))
+    expect(getByRole('heading', { name: 'Pick your Leagues' }))
     const leagues = within(getByRole('list', { name: 'Leagues' }))
       .getAllByRole('button')
       .map((b) => b.textContent)
@@ -177,7 +177,6 @@ describe('FirstRunFollows', () => {
       'disabled',
       true,
     )
-    expect(getByText('Pick one to finish'))
 
     let answer: (entries: Array<FollowEntry>) => void = () => {}
     server.setFollow.mockReturnValueOnce(

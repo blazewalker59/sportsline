@@ -30,10 +30,7 @@ export function FollowsScreen() {
         </p>
       ) : (
         <>
-          <SectionLabel title="Leagues" index="F1" className="mt-2 mb-1" />
-          <p className="mb-3 text-xs text-muted">
-            Drag to reorder. Hidden Leagues leave the row and All.
-          </p>
+          <SectionLabel title="Leagues" index="F1" className="mt-2" />
           <div className="mb-6">
             <LeagueList />
           </div>
@@ -76,11 +73,7 @@ export function FollowsScreen() {
           </SectionLabel>
           {data.follows.length === 0 ? (
             <p className="well rounded-card px-4 py-3 text-sm text-muted">
-              Nothing yet. Until you follow something, your{' '}
-              <Link to="/" className="underline">
-                Timeline
-              </Link>{' '}
-              shows every League.
+              Nothing yet.
             </p>
           ) : (
             <ul className="divide-y divide-border rounded-card border border-border bg-surface">

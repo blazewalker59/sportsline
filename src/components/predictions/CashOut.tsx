@@ -174,10 +174,6 @@ function NoTrading() {
   return (
     <div className="well flex flex-col gap-2 rounded-card p-4">
       <span className={LABEL}>Trading isn’t connected</span>
-      <p className="text-sm">
-        Cashing out sells on Kalshi with a trade key: a second key that can
-        trade but never move money. Your read-only connection stays as it is.
-      </p>
       <Link to="/agents" className={cn(KEY, 'self-start')}>
         Connect a trade key
       </Link>
@@ -195,7 +191,8 @@ function Proceeds({
   count: number
   price: number
   side: 'yes' | 'no'
-  note: React.ReactNode
+  /** The worst price it can fill at, for a single. */
+  note?: string
 }) {
   const p = proceeds(count, price)
   return (
@@ -222,7 +219,7 @@ function Proceeds({
           </dd>
         </div>
       </dl>
-      <p className="text-2xs text-muted">{note}</p>
+      {note && <p className="text-2xs text-muted">{note}</p>}
     </div>
   )
 }
@@ -254,7 +251,7 @@ function Outcome({ v }: { v: CashOutView }) {
           ? 'The request expired. Nothing was sold.'
           : v.status === 'failed'
             ? (v.error ?? 'Kalshi refused it. Nothing was sold.')
-            : 'Kalshi hasn’t confirmed yet. This Prediction updates within a few minutes either way.'
+            : 'Kalshi hasn’t confirmed yet.'
   const sold = v.status === 'filled' || v.status === 'partial'
   return (
     <div
@@ -425,8 +422,7 @@ function Checked({
         </span>
         <p className="text-sm">
           We couldn’t confirm this sale with Kalshi, so it may have gone
-          through. Check Kalshi before you try again; this Prediction updates
-          once Kalshi has it.
+          through. Check Kalshi before you try again.
         </p>
         <a
           href={href}
@@ -714,15 +710,13 @@ function ComboCashOut({
     return (
       <>
         <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-          <span className={LABEL}>Estimated from its Legs’ odds</span>
+          <span className={LABEL}>Estimate</span>
           <Num className="text-[56px]">
             {p.value === null
               ? '—'
               : money((p.value * count) / (p.contracts || 1))}
           </Num>
-          <p className="text-2xs text-muted">
-            Kalshi’s market makers quote it. Nothing sells until you accept.
-          </p>
+          <p className="text-2xs text-muted">Nothing sells until you accept.</p>
         </div>
         <CountPicker held={held} count={count} onChange={setCount} />
         {request.error && (
@@ -779,12 +773,7 @@ function ComboCashOut({
   }
   return (
     <>
-      <Proceeds
-        count={count}
-        price={quote.price}
-        side={p.side}
-        note="The best quote now. It updates as market makers requote."
-      />
+      <Proceeds count={count} price={quote.price} side={p.side} />
       {(accept.error ?? notSent) && (
         <p className="text-sm text-negative">
           {(accept.error ?? notSent)?.message}

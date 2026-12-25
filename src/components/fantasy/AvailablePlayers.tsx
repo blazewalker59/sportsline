@@ -26,12 +26,10 @@ export { availablePositions }
 export function AvailablePlayers({
   sport,
   available,
-  provider,
   onMove,
 }: {
   sport: FantasySport
   available: Available
-  provider: 'espn' | 'sleeper'
   /** Add or claim a Player, when roster moves are on (docs/adr/0010). */
   onMove?: (p: AvailablePlayer) => void
 }) {
@@ -42,7 +40,6 @@ export function AvailablePlayers({
   const groups = availablePositions(sport, available.players)
   const chosen = groups.find((g) => g.label === position)
   const found = searchAvailable(available.players, query, chosen?.ids ?? null)
-  const source = provider === 'sleeper' ? 'Sleeper' : 'ESPN'
   const tables = availableTables(sport, available, found)
   // Each table shows its first `shown`; what's left across them all.
   const more = tables.reduce(
@@ -124,11 +121,6 @@ export function AvailablePlayers({
           Show more ({more})
         </button>
       )}
-      <p className="text-3xs text-muted">
-        {available.order === 'owned'
-          ? `From ${source}. Rost%: the share of ${source} leagues that roster them; +/−: its change this week.`
-          : `From ${source}, under the league’s scoring.`}
-      </p>
     </section>
   )
 }

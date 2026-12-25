@@ -17,7 +17,7 @@ const move = (over: Partial<FantasyMove>): FantasyMove => ({
 
 describe('outcomeText', () => {
   it('says what came of a move', () => {
-    expect(outcomeText(move({}))).toContain('waits for the league’s waivers')
+    expect(outcomeText(move({}))).toContain('Waiting on waivers')
     expect(
       outcomeText(move({ status: 'refused', reason: 'Roster full' })),
     ).toBe('ESPN didn’t make it: Roster full')

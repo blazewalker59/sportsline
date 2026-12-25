@@ -11,6 +11,7 @@ import { controlledSignal } from '@tanstack/charts/interaction/signal'
 import { keyedSelection, whenSelected } from '@tanstack/charts/selection'
 import { useState } from 'react'
 import type { KeyedSelectionChange } from '@tanstack/charts/selection'
+import { pluralize } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
 /**
@@ -117,7 +118,7 @@ export function KeyPlayPanel({
       <div className="min-w-0 flex-1 self-stretch py-1.5">
         {none ? (
           <p className="flex h-full items-center justify-center text-center">
-            Tap the chart for a {noun}
+            {pluralize(count, noun)}
           </p>
         ) : (
           <>

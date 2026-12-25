@@ -29,11 +29,7 @@ export function WhoHasSwitch({
         <span className="block text-3xs font-bold text-foreground/80 uppercase">
           Who Has?
         </span>
-        <span className="block text-xs text-muted">
-          {shown
-            ? 'On. When a notable player in this league gets hurt, guess which team has them next time you open the app.'
-            : 'Off. Turn on to guess which team has a notable player in this league when they get hurt.'}
-        </span>
+        <span className="block text-xs text-muted">Injury guessing game</span>
         {set.error && (
           <span role="alert" className="block text-xs text-negative">
             {set.error.message}
