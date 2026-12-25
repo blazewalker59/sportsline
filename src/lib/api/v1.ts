@@ -63,7 +63,7 @@ import {
 } from '@/lib/timeline/changes'
 import { PriceConflict, TryAgain, UserError } from '@/lib/userError'
 import { readViewerState, viewerView } from '@/lib/viewer/read'
-import { apiScopes } from '@/lib/agents/tokens'
+import { apiScopes, revokeDevice } from '@/lib/agents/tokens'
 import {
   followInput,
   leagueSettingsInput,
@@ -127,8 +127,10 @@ export interface Call {
   params: Array<string>
   /** A POST's JSON body ({} when empty). */
   body: unknown
-  /** The Mac app acting, for the record (null for a session's reads). */
+  /** The native app acting, for the record (null for a session's reads). */
   device: Device | null
+  /** What this caller may do. */
+  allowed: ReadonlyArray<TokenScope>
   /** The client sent `Prefer: return=representation` (RFC 7240). */
   representation: boolean
 }
@@ -146,6 +148,8 @@ export interface Route {
    * that never answered gets this rather than running again.
    */
   record?: (call: Call) => Promise<unknown>
+  /** Not counted against the token's requests a minute. */
+  unlimited?: true
   /** Headers on its answer (a deprecated route's `Deprecation` and `Sunset`). */
   headers?: Record<string, string>
 }
@@ -164,10 +168,11 @@ const post = (
 
 /** What each scope is called on the Agents page, for a 403's message. */
 const SCOPE_SWITCH: Record<TokenScope, string> = {
-  read: 'Sign the Mac app in again.',
-  account: 'Sign the Mac app in again.',
-  trade: 'Switch on “Can cash out” for this Mac on the Agents page.',
-  roster: 'Switch on “Can make roster moves” for this Mac on the Agents page.',
+  read: 'Sign in to the app again.',
+  account: 'Sign in to the app again.',
+  trade: 'Switch on “Can cash out” for this device on the Agents page.',
+  roster:
+    'Switch on “Can make roster moves” for this device on the Agents page.',
 }
 
 /**
@@ -188,12 +193,16 @@ const ROUTES: Array<Route> = [
     ...get(/^\/me$/, ({ ctx }) => readViewerState(ctx)),
     headers: ME_DEPRECATION,
   },
-  get(/^\/viewer$/, async ({ ctx }) => {
+  get(/^\/viewer$/, async ({ ctx, device, allowed }) => {
     const [state, scopes] = await Promise.all([
       readViewerState(ctx),
       readScopeTabs(ctx),
     ])
-    return viewerView(state, scopes)
+    return viewerView(
+      state,
+      scopes,
+      device && { name: device.name, scopes: [...allowed] },
+    )
   }),
   get(/^\/timeline$/, ({ ctx, url }) =>
     readTimeline(
@@ -298,6 +307,20 @@ const ROUTES: Array<Route> = [
   post(/^\/price-display$/, 'account', ({ ctx, body }) =>
     setPriceDisplay(ctx, priceDisplayInput.parse(body)),
   ),
+
+  // Signing out needs no more than being signed in. A retry whose first try
+  // worked gets a 401: the token is gone, which is what it asked for. It's
+  // never too many requests: the token can do it once.
+  {
+    ...post(/^\/sign-out$/, 'read', async ({ ctx, device }) => {
+      if (device)
+        await revokeDevice(ctx.db, {
+          tokenId: device.tokenId,
+          viewerId: ctx.viewer.id,
+        })
+    }),
+    unlimited: true,
+  },
 
   // ─── trade: cash out (docs/adr/0012), Agents' proposals (0008) ──────────
   // Input is parsed before kalshiGuarded, which calls whatever fails inside
@@ -458,6 +481,9 @@ export function apiError(
   })
 }
 
+/** The session cookie only reads over /api/v1 (permission). */
+const READ_ONLY: ReadonlyArray<TokenScope> = ['read']
+
 /** The largest POST body taken. */
 const MAX_BODY_BYTES = 16_384
 
@@ -493,7 +519,7 @@ export async function serveApiV1(
   // native app's has a larger one with a cap on actions; the web app's
   // session isn't limited, as its server functions aren't. A counter that
   // can't be reached lets the request through.
-  if (auth.via === 'token') {
+  if (auth.via === 'token' && !route.unlimited) {
     const allowance =
       auth.caller.kind !== 'device'
         ? 'agent'
@@ -527,6 +553,7 @@ export async function serveApiV1(
     auth.via === 'token' && auth.caller.kind === 'device'
       ? { tokenId: auth.caller.tokenId, name: auth.caller.agentName }
       : null
+  const allowed = auth.via === 'token' ? apiScopes(auth.caller) : READ_ONLY
 
   if (route.method === 'GET') {
     try {
@@ -537,6 +564,7 @@ export async function serveApiV1(
           params,
           body: {},
           device,
+          allowed,
           representation: false,
         }),
         route.headers,
@@ -577,7 +605,15 @@ export async function serveApiV1(
     request: `POST ${url.pathname}${representation ? ' return=representation' : ''}`,
     bodyHash: await sha256(text),
   })
-  const call: Call = { ctx, url, params, body, device, representation }
+  const call: Call = {
+    ctx,
+    url,
+    params,
+    body,
+    device,
+    allowed,
+    representation,
+  }
   if (claim.kind === 'replay') {
     // A refusal kept for an action that has its record by now (a run cut
     // short, kept by an older build): the record as it stands, not the
@@ -694,16 +730,17 @@ function permission(auth: Authenticated, route: Route): Response | null {
     return apiError(
       403,
       'forbidden',
-      'Actions over /api/v1 take a Mac app’s device token.',
+      'Actions over /api/v1 take a native app’s device token.',
     )
   }
   const scopes: ReadonlyArray<TokenScope> = apiScopes(auth.caller)
-  if (scopes.includes(route.scope)) return null
+  const acts = route.method === 'GET' || auth.caller.kind === 'device'
+  if (acts && scopes.includes(route.scope)) return null
   if (auth.caller.kind !== 'device') {
     return apiError(
       403,
       'forbidden',
-      'An Agent’s token reads /api/v1; actions are for a Mac app’s device token.',
+      'An Agent’s token reads /api/v1; actions are for a native app’s device token.',
     )
   }
   const body: ApiError = {
