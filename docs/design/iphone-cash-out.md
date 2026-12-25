@@ -55,7 +55,7 @@ The Mac app keeps the sale's ids only in memory. The phone needs more:
 - **No record found** can mean the sale never arrived, or that it's still on its way. The web takes it as "nothing was
   sent". The phone waits until 2 minutes after sending, when the server also gives up on a request, before saying so.
 - **One at a time.** While a sale is unsettled, that Prediction shows "Checking" in place of Cash out. A new sale can't
-  start on this phone until the record settles.
+  start on this phone until the record settles, or the Viewer unlocks it (below).
 - **Leaving a Combo's sheet** closes its request. If iOS stops the app first, the request ends by itself in 5 minutes,
   and nothing can sell without a hold.
 - **Signing out** with a sale unsettled says so first, then deletes the file. The server still settles it.
@@ -66,6 +66,50 @@ The Mac app keeps the sale's ids only in memory. The phone needs more:
 | Saved, but never sent | No record: "Nothing was sold", 2 minutes after |
 | Sent, answer lost | The record says: sold, partly, not sold, or still checking |
 | After the answer, before it was shown | The same record, shown once |
+
+## If it never settles
+
+The lock always has a way out, but only the Viewer can take it, and never before **15 minutes** after the sale was sent.
+
+| Since it was sent | What the phone does |
+|---|---|
+| 0 to 5 minutes | Reads the record on the schedule above. "Checking with Kalshi" |
+| 5 to 15 minutes | "Couldn't confirm", with Open in Kalshi. Still locked. Reads the record every minute while it's on screen, and whenever the app opens |
+| From 15 minutes | Offers **Check and unlock** |
+
+Fifteen minutes is well past anything that could still sell: the server gives up on a request after 2 minutes, a
+single's order fills or cancels at once, a Combo's request closes after 5 minutes and an accepted one executes within
+seconds. It also leaves the server several tries at settling it, which start after 3 minutes.
+
+**Check and unlock** does this, in order:
+
+1. Reads the record once more. If it has settled, it shows the outcome and unlocks by itself. Nothing else is asked.
+2. Has the server read the position from Kalshi now, and shows it beside what was held before: "You held 120 and tried to
+   sell 60. Kalshi shows 60 now, so it probably sold." If Kalshi can't be read, it stays locked and says so; nothing could
+   be sold then anyway.
+3. Asks the Viewer to look on Kalshi, with Open in Kalshi, and then to hold **I've checked Kalshi**. Nothing else unlocks
+   it: not time, a restart, or signing in again. The position shown must be under a minute old, or it's read again.
+
+Unlocking sends nothing. It only brings Cash out back, which starts over: a new price, a new id, a new hold, and the count
+set to what Kalshi shows now. The phone keeps reading the old record for a day, and says so if it settles after all.
+
+**Why the counts matter.** For a sale of everything held, the server's checks are enough: a second one can't sell what's
+gone. For **part** of a position they aren't. If half did sell, selling "half" again is a valid sale of the other half.
+Only seeing the count drop prevents that, so the phone never offers the old count again.
+
+| | Single | Combo |
+|---|---|---|
+| First sale after 15 minutes | Its order has filled or been cancelled; it can't fill later | Its request is closed and its quote has executed or lapsed |
+| Position at unlock | Kalshi's, through `POST /predictions/sync` (PR 123), then `/predictions` | The same |
+| Selling again | A new price. Reduce-only stops it passing what's held on Kalshi | A new request; the server closes any old one of ours on that market first |
+| Held-count check | Against the server's last read, so the read at unlock matters | Against Kalshi itself, when asking and again just before accepting. This stands in for reduce-only, which a quote doesn't have |
+| Only asking for quotes, nothing held to confirm | Doesn't arise | Never locks: nothing was sold, and it expires by itself |
+
+This needs PR 123. Until it's live, a position can be up to 5 minutes old, so the phone would wait for a read made after
+**Check and unlock** was tapped rather than trust an older one.
+
+If the sale was made with a trade key that has since been removed, or the switch is now off, the record may never settle.
+The way out is the same, and Cash out then says what needs turning on.
 
 ## The switch
 
@@ -85,6 +129,9 @@ This depends on PR 116, which lists iPhones beside Macs on that page and tells t
   withdraws, a worse requote; no reply before and after the order is placed; Kalshi down; the switch turned off mid-sale.
 - **Stopping the app** at every row of the table above in the simulator, then checking the stand-in's own list: **never
   more than one order for one hold.** The same with the connection cut at each step.
+- **A sale that never settles:** the stand-in keeps an order unanswered for good. The phone stays locked through 14
+  minutes and a restart, unlocks only on the hold, and with half a position sold shows the lower count. Run for a single
+  and a Combo.
 - **Unit tests** for the phone's saved sale and its timings, beside the Mac's existing ones.
 
 ## Keeping it out of builds
@@ -98,7 +145,7 @@ After approval, the first real sale should be yours: one contract, on a phone yo
 
 ## To decide
 
-1. **Locking a Prediction until its sale settles.** The web lets the Viewer try again after "Couldn't confirm". I
-   recommend that the phone doesn't: the server normally settles it within minutes, and Open in Kalshi stays available.
+1. **Locking a Prediction until its sale settles**, or until the Viewer unlocks it after 15 minutes. The web lets the
+   Viewer try again after "Couldn't confirm" at 5 minutes. I recommend the lock: the server normally settles it sooner.
 2. **Face ID before the hold.** The web has no equivalent. I'd leave it out at first, since the switch is off by default
    and the hold matches the web. It can be added without changing the rest.
