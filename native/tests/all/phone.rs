@@ -5,6 +5,9 @@
 mod ask;
 #[path = "phone_fantasy.rs"]
 mod fantasy;
+#[cfg(feature = "roster-moves")]
+#[path = "phone_moves.rs"]
+mod moves;
 
 use rune::{Env, Runtime};
 use sportsline::api::GameStake;

@@ -52,7 +52,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         Load::Failed(why) => body.child(nav::problem("player’s season", why, k)),
         _ => body.child(nav::waiting("their season", &[180.0, 120.0], k)),
     };
-    body = body.children(fantasy(screen, k)).children(predictions(&screen.predictions, f, k)).child(plays(s, p, screen, f));
+    body = body.children(fantasy(s, screen, k)).children(predictions(&screen.predictions, f, k)).child(plays(s, p, screen, f));
     nav::screen("player", nav::crown(color, color, f), title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
 }
 
@@ -514,8 +514,12 @@ fn against(group: &str, k: Sig) -> El {
 // ---------------------------------------------------------------- The Viewer's stake in them
 
 /// The Viewer's Fantasy teams they're on, or are facing them on.
-fn fantasy(screen: &PlayerScreen, k: Sig) -> Option<El> {
-    if screen.fantasy.is_empty() {
+fn fantasy(s: &State, screen: &PlayerScreen, k: Sig) -> Option<El> {
+    #[cfg(feature = "roster-moves")]
+    let free = super::moves::found(s, &screen.player.id, k);
+    #[cfg(not(feature = "roster-moves"))]
+    let (free, _): (Vec<El>, _) = (vec![], s);
+    if screen.fantasy.is_empty() && free.is_empty() {
         return None;
     }
     let mut card = panel(k).role("list").label("Fantasy");
@@ -539,8 +543,12 @@ fn fantasy(screen: &PlayerScreen, k: Sig) -> Option<El> {
         let mut points = col().items_end().gap(1.0);
         points = points.child(text(p.points.map_or("—".into(), |v| format!("{v:.1}"))).font(num_style(22.0)).color(k.fg));
         points = points.children(p.projected.map(|v| text(format!("proj {v:.1}")).font(TextStyle::new(11.0, 400.0)).color(k.muted)));
+        #[cfg(feature = "roster-moves")]
+        let drop = mine.then(|| super::moves::player_key(s, &e.league.id, p.espn_id, k)).flatten();
+        #[cfg(not(feature = "roster-moves"))]
+        let drop = None::<El>;
         card = card.child(
-            ruled(row(), i + 1 == screen.fantasy.len(), k)
+            ruled(row(), i + 1 == screen.fantasy.len() + free.len(), k)
                 .role("listitem")
                 .w_full()
                 .min_w(0.0)
@@ -552,9 +560,12 @@ fn fantasy(screen: &PlayerScreen, k: Sig) -> Option<El> {
                 .child(
                     col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name).child(wrapping(under).font(TEXT_XS).color(k.muted).spans(spans)),
                 )
-                .child(points),
+                .child(points)
+                .children(drop),
         );
     }
+    let n = free.len();
+    card = card.children(free.into_iter().enumerate().map(|(i, e)| ruled(e, i + 1 == n, k)));
     Some(titled("Fantasy", None, card, k).key("player-fantasy"))
 }
 

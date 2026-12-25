@@ -63,7 +63,7 @@ pub fn enable() {
     ENABLED.store(true, Ordering::SeqCst);
 }
 
-fn dir() -> Option<PathBuf> {
+pub(crate) fn dir() -> Option<PathBuf> {
     if !ENABLED.load(Ordering::SeqCst) || cfg!(test) || rune::is_headless() {
         return None;
     }

@@ -906,6 +906,8 @@ fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
 fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
     let k = f.k;
     let c = col().key("available").w_full().min_w(0.0).gap(10.0);
+    #[cfg(feature = "roster-moves")]
+    let c = c.children((l.provider == "espn").then(|| super::moves::section(s, l, k)).flatten());
     let Some(p) = s.players.as_ref().filter(|p| p.league_id == l.id) else {
         return c.child(nav::waiting("available Players", &[420.0], k));
     };
@@ -942,7 +944,11 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
     // What's asked for isn't here yet: the rows stay, dimmed, so the columns keep their place.
     let old = d.position != p.query.position || d.offset as u32 != p.query.offset || (d.span == "recent") != p.query.recent;
     for (i, t) in d.tables.iter().filter(|t| !t.players.is_empty()).enumerate() {
-        c = c.child(table(l, i, t, p.query.flipped, f).opacity(if old { 0.5 } else { 1.0 }));
+        #[cfg(feature = "roster-moves")]
+        let moves = super::moves::options(s, &l.id).is_some().then_some(|p: &AvailablePlayer| super::moves::table_key(s, &l.id, p, k));
+        #[cfg(not(feature = "roster-moves"))]
+        let moves = None::<fn(&AvailablePlayer) -> El>;
+        c = c.child(table(l, i, t, p.query.flipped, moves, f).opacity(if old { 0.5 } else { 1.0 }));
     }
     if d.offset > 0.0 || d.more {
         let page = |key: &'static str, name: &str, on: bool, by: i64| {
@@ -968,11 +974,16 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
 
 /// A stat table of them, as the web's (AvailableTable.tsx): the Player stays put while every stat
 /// the league counts scrolls sideways under its heading, which sorts by it.
-fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, f: Frame) -> El {
-    const ROW: f32 = 60.0;
+/// `end` is what stands at the end of each row, past what scrolls.
+fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, end: Option<impl Fn(&AvailablePlayer) -> El>, f: Frame) -> El {
+    const END: f32 = 68.0;
+    /// Narrower than this (large text on a small phone), it stands under the name instead.
+    const BESIDE: f32 = 300.0;
+    let below = end.as_ref().filter(|_| f.width < BESIDE);
+    let row_h: f32 = if below.is_some() { 108.0 } else { 60.0 };
     let k = f.k;
-    let room = f.width - 32.0 - 2.0;
-    let names_w = (room * 0.48).clamp(118.0, 184.0).floor();
+    let room = f.width - 32.0 - 2.0 - if end.is_some() && below.is_none() { END } else { 0.0 };
+    let names_w = (room * if end.is_some() { 0.54 } else { 0.48 }).clamp(118.0, 184.0).floor();
     let shown = |x: &AvailablePlayer, key: &str| x.cells.get(key).cloned().unwrap_or_else(|| "–".into());
     let mut widths: Vec<f32> = t
         .columns
@@ -1042,11 +1053,12 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, f: Frame) 
             .min_w(0.0)
             .gap(1.0)
             .child(wrapping(x.name.clone()).font(TextStyle::new(13.0, 600.0).lh(17.0)).color(k.fg).max_lines(2))
-            .child(under);
+            .child(under)
+            .children(below.map(|end| end(x)));
         let who = super::player::ruled(row(), last, k)
             .w_full()
             .min_w(0.0)
-            .h(ROW)
+            .h(row_h)
             .pl(10.0)
             .pr(4.0)
             .gap(7.0)
@@ -1055,7 +1067,7 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, f: Frame) 
             .child(name);
         let who = player_key(who, format!("available-{}", x.espn_id), &x.name, x.player_id.as_ref());
         people = people.child(if x.player_id.is_some() { who.press_fill(k.well) } else { who });
-        let mut line = super::player::ruled(row(), last, k).h(ROW).pr(8.0).center_y();
+        let mut line = super::player::ruled(row(), last, k).h(row_h).pr(8.0).center_y();
         for (c, w) in t.columns.iter().zip(&widths) {
             let v = shown(x, &c.key);
             let on = t.sort.as_deref() == Some(&c.key);
@@ -1064,13 +1076,24 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, f: Frame) 
         }
         figures = figures.child(line);
     }
+    let ends = end.as_ref().filter(|_| below.is_none()).map(|end| {
+        let mut c = col().w(END).shrink_by(0.0).border_sides([0.0, 0.0, 0.0, 1.0], k.border);
+        c = c.child(super::player::ruled(row(), false, k).w_full().h(TOUCH));
+        c.children(
+            t.players
+                .iter()
+                .enumerate()
+                .map(|(n, x)| super::player::ruled(row(), n + 1 == t.players.len(), k).w_full().h(row_h).center().child(end(x))),
+        )
+    });
     panel(k).key(format!("available-table-{i}")).role("table").label("Available Players").clip_rounded(18.0).child(
         row()
             .w_full()
             .min_w(0.0)
             .items_start()
             .child(people)
-            .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE)),
+            .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
+            .children(ends),
     )
 }
 

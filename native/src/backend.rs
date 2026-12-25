@@ -101,6 +101,9 @@ pub enum Act {
         order: Vec<League>,
         hidden: Vec<League>,
     },
+    /// A roster move from the phone, which it has written down first, and the reads around it.
+    #[cfg(feature = "roster-moves")]
+    Roster(crate::phone::moves::net::Ask),
     CashOut(cashout::Effect),
     Trades,
     Decide {
@@ -216,6 +219,8 @@ pub enum Response {
         query: PlayersQuery,
         result: Result<FantasyPlayers>,
     },
+    #[cfg(feature = "roster-moves")]
+    Roster(Box<crate::phone::moves::net::Answer>),
     MoveMade {
         league_id: String,
         move_id: String,
@@ -271,6 +276,8 @@ fn act(client: &Client, a: Act) -> Response {
             let result = client.decide_trade(&key, &id, approve);
             Response::Decided { id, result }
         }
+        #[cfg(feature = "roster-moves")]
+        Act::Roster(ask) => Response::Roster(Box::new(crate::phone::moves::net::run(client, ask))),
         Act::Moves(league_id) => {
             let result = client.moves(&league_id);
             Response::Moves { league_id, result }

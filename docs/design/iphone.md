@@ -349,6 +349,25 @@ in with Apple. See "Before the App Store".
 - Payloads carrying the Game and Play ids, so a tap opens them, and a collapse id per Game.
 - From the owner: Push Notifications on the App ID, and an APNs key.
 
+## Roster moves
+
+Add, Claim and Drop in an ESPN league, as the web has them ([ADR 0010](../adr/0010-viewers-make-espn-roster-moves.md)).
+Built behind the `roster-moves` feature, off by default, until their owner has seen the screens. With it on, a build
+for a real iPhone doesn't compile, `device.sh` and `testflight.sh` refuse it, and moves go only to a server on this Mac.
+
+- **Where:** a key beside each Player in a league's PLAYERS (ADD raised, CLAIM pressed in: a claim isn't instant), DROP A
+  PLAYER over the table, and ADD, CLAIM or DROP beside each ESPN league on a Player's own page. Your latest move stands
+  over the table, the rest a tap away.
+- **The sheet** names the league, who comes in, who goes out (now, or if the claim wins), and the bid with what's left of
+  the budget. Dropping says they go to waivers. One Confirm.
+- **Sent once.** The move's id and key are made with the sheet. Confirm writes it to `roster-moves.json` first; if it
+  can't be written it isn't sent. A retry sends the same id and key, never more than a minute after Confirm.
+- **No answer:** its league takes no other move, here or after a restart, until the server's record of it says how it came
+  out. No record counts as never sent only after two minutes and a new read of ESPN's rosters. A move made elsewhere that
+  ESPN hasn't answered locks the league here too. Signing out keeps the lock.
+- **Off:** without "Can make roster moves" for this iPhone, or with moves off for ESPN, the keys aren't there: one line
+  says so and opens the page that turns it on.
+
 ## Builds
 
 TestFlight first, in small builds. The App Store comes later (docs/ios-release.md).

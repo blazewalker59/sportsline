@@ -419,6 +419,7 @@ fn who_has_waits_for_the_timeline_and_takes_one_guess() {
 }
 
 /// This build can't move a roster: no screen offers it, and none asks what could be.
+#[cfg(not(feature = "roster-moves"))]
 #[test]
 fn nothing_offers_a_roster_move() {
     let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);

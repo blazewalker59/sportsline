@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::record::{Move, SEND_WITHIN, now};
-use crate::api::Client;
-use crate::api::actions::{self, ActionError, FantasyMove, MoveOptions, Raw, Transport, new_key};
+use crate::api::actions::{self, ActionError, AvailablePlayer, FantasyMove, MoveOptions, PlayersQuery, Raw, Transport, new_key};
+use crate::api::{Client, Error};
 use crate::log;
 
 #[derive(Clone, Debug)]
@@ -16,13 +16,35 @@ pub enum Ask {
     Send(Move),
     /// Have the server read ESPN's rosters, then read the league's moves.
     Look { league_id: String },
+    /// The league's moves and the Viewer's roster, as stored.
+    Read { league_id: String },
+    /// Whether a Player is available in the league.
+    Find { league_id: String, player_id: String, name: String },
 }
 
 pub enum Answer {
     /// `lost`: a try before the last had no answer.
-    Sent { id: String, result: Result<FantasyMove, ActionError>, lost: bool },
+    Sent {
+        id: String,
+        result: Result<FantasyMove, ActionError>,
+        lost: bool,
+    },
     /// `rosters`: ESPN's were read for this.
-    Looked { league_id: String, rosters: bool, asked_at: i64, result: Result<MoveOptions, String> },
+    Looked {
+        league_id: String,
+        rosters: bool,
+        asked_at: i64,
+        result: Result<MoveOptions, Error>,
+    },
+    Read {
+        league_id: String,
+        result: Result<MoveOptions, Error>,
+    },
+    Found {
+        league_id: String,
+        player_id: String,
+        result: Result<Option<AvailablePlayer>, Error>,
+    },
 }
 
 /// While roster moves wait for their owner's approval, only a server on this Mac.
@@ -81,8 +103,18 @@ pub fn run(client: &Client, ask: Ask) -> Answer {
         Ask::Look { league_id } => {
             let asked_at = now();
             let rosters = actions::post(client, "/api/v1/fantasy/sync", &new_key(), &json!({})).is_ok();
-            let result = client.moves(&league_id).map_err(|e| e.user_message());
+            let result = client.moves(&league_id);
             Answer::Looked { league_id, rosters, asked_at, result }
+        }
+        Ask::Read { league_id } => {
+            let result = client.moves(&league_id);
+            Answer::Read { league_id, result }
+        }
+        Ask::Find { league_id, player_id, name } => {
+            let q = PlayersQuery { q: name, ..PlayersQuery::default() };
+            let its = |p: &AvailablePlayer| p.player_id.as_ref() == Some(&player_id);
+            let result = client.available_players(&league_id, &q).map(|d| d.tables.into_iter().flat_map(|t| t.players).find(its));
+            Answer::Found { league_id, player_id, result }
         }
     }
 }
