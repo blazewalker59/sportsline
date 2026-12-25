@@ -43,11 +43,6 @@ pub fn view(s: &State, ui: Ui) -> El {
 // ---------------------------------------------------------------- Leagues
 
 fn leagues(s: &State, mut list: El, k: Sig) -> El {
-    list = list.child(
-        wrapping("The order of the League row, and which Leagues All shows. Following a League puts it in Following.")
-            .font(SMALL)
-            .color(k.muted),
-    );
     let Some(d) = &s.account.draft else {
         return list.child(text("Loading…").font(SMALL).color(k.muted));
     };
@@ -56,10 +51,7 @@ fn leagues(s: &State, mut list: El, k: Sig) -> El {
     for (i, l) in d.order.iter().copied().enumerate() {
         let shown = !d.hidden.contains(&l);
         let college = l.is_college();
-        let mut name = col().w(0.0).grow(1.0).min_w(0.0).child(text(l.label()).font(BODY_BOLD).color(if shown { k.fg } else { k.muted }));
-        if college {
-            name = name.child(text("Your teams’ and Predictions’ games").font(LABEL_LIGHT).color(k.muted).truncate());
-        }
+        let name = col().w(0.0).grow(1.0).min_w(0.0).child(text(l.label()).font(BODY_BOLD).color(if shown { k.fg } else { k.muted }));
         let mut r = row()
             .key(format!("league-{}", l.slug()))
             .w_full()
@@ -122,9 +114,7 @@ fn leagues(s: &State, mut list: El, k: Sig) -> El {
 /// only the Games of Teams the Viewer follows (and of their Predictions). Filter the list, follow
 /// or unfollow a Team; Esc in the filter clears it.
 fn college_card(s: &State, k: Sig) -> El {
-    let mut c = card(k).key("college").child(text("COLLEGE").font(LABEL).color(k.muted)).child(
-        wrapping("College games show in All when you follow one of their teams, or make a Prediction on one.").font(SMALL).color(k.fg),
-    );
+    let mut c = card(k).key("college").child(text("COLLEGE").font(LABEL).color(k.muted));
     let followed: Vec<_> = s.account.follows.iter().filter(|f| f.league.is_college()).collect();
     if !followed.is_empty() {
         c = c.child(text(format!("YOUR COLLEGE TEAMS · {}", followed.len())).font(LABEL_LIGHT).color(k.muted).mt(4.0));
@@ -212,7 +202,7 @@ fn college_card(s: &State, k: Sig) -> El {
     if shown.is_empty() {
         c = c.child(text("No college team by that name.").key("college-none").font(SMALL).color(k.muted));
     } else if more > 0 {
-        c = c.child(text(format!("{more} more: type to narrow it down.")).font(LABEL_LIGHT).color(k.muted));
+        c = c.child(text(format!("{more} more")).font(LABEL_LIGHT).color(k.muted));
     }
     c
 }
@@ -221,11 +211,6 @@ fn college_card(s: &State, k: Sig) -> El {
 
 fn display(s: &State, ui: Ui) -> El {
     let k = ui.k;
-    let d = s.more.price_display;
-    let example = match d {
-        PriceDisplay::Multiplier => format!("What $1 pays back, after Kalshi’s fee: {}", format_price(0.54, d)),
-        PriceDisplay::Cents => format!("What a contract costs: {}", format_price(0.54, d)),
-    };
     let theme = match s.dark {
         None => 0u8,
         Some(false) => 1,
@@ -235,38 +220,21 @@ fn display(s: &State, ui: Ui) -> El {
         .key("display")
         .w_full()
         .gap(12.0)
-        .child(
-            card(k)
-                .key("price-display")
-                .child(text("SHOW PRICES AS").font(LABEL).color(k.muted))
-                .child(price_toggle(s, k))
-                .child(wrapping(example).font(SMALL).color(k.muted))
-                .child(wrapping("One setting for the app and your Agents.").font(LABEL_LIGHT).color(k.muted)),
-        )
-        .child(
-            card(k)
-                .key("appearance")
-                .child(text("APPEARANCE").font(LABEL).color(k.muted))
-                .child(segmented(
-                    "theme",
-                    "Appearance",
-                    &[(0u8, "MAC"), (1, "LIGHT"), (2, "GRAPHITE")],
-                    theme,
-                    |s, t| {
-                        s.set_dark(match t {
-                            1 => Some(false),
-                            2 => Some(true),
-                            _ => None,
-                        })
-                    },
-                    k,
-                ))
-                .child(
-                    wrapping(if theme == 0 { "Follows this Mac’s appearance." } else { "Remembered on this Mac." })
-                        .font(SMALL)
-                        .color(k.muted),
-                ),
-        )
+        .child(card(k).key("price-display").child(text("SHOW PRICES AS").font(LABEL).color(k.muted)).child(price_toggle(s, k)))
+        .child(card(k).key("appearance").child(text("APPEARANCE").font(LABEL).color(k.muted)).child(segmented(
+            "theme",
+            "Appearance",
+            &[(0u8, "MAC"), (1, "LIGHT"), (2, "GRAPHITE")],
+            theme,
+            |s, t| {
+                s.set_dark(match t {
+                    1 => Some(false),
+                    2 => Some(true),
+                    _ => None,
+                })
+            },
+            k,
+        )))
 }
 
 fn keyboard(s: &State, k: Sig) -> El {
@@ -292,24 +260,14 @@ fn keyboard(s: &State, k: Sig) -> El {
         .key("keyboard")
         .w_full()
         .gap(12.0)
-        .child(
-            card(k)
-                .key("shortcut-hints")
-                .child(text("SHORTCUTS ON BUTTONS").font(LABEL).color(k.muted))
-                .child(segmented(
-                    "shortcut-hints-toggle",
-                    "Show shortcuts on buttons",
-                    &[(false, "OFF"), (true, "ON")],
-                    on,
-                    |s, v| s.set_shortcut_hints(v),
-                    k,
-                ))
-                .child(
-                    wrapping("Show each button’s key beside it. Remembered on this Mac. Hold ⌘ to see them for a moment, or press ⇧⌘/.")
-                        .font(SMALL)
-                        .color(k.muted),
-                ),
-        )
+        .child(card(k).key("shortcut-hints").child(text("SHORTCUTS ON BUTTONS").font(LABEL).color(k.muted)).child(segmented(
+            "shortcut-hints-toggle",
+            "Show shortcuts on buttons",
+            &[(false, "OFF"), (true, "ON")],
+            on,
+            |s, v| s.set_shortcut_hints(v),
+            k,
+        )))
         .child(
             card(k)
                 .key("shortcuts")
@@ -324,12 +282,13 @@ fn keyboard(s: &State, k: Sig) -> El {
         )
 }
 
-/// Cents or Multiplier (the web's PriceDisplayToggle).
+/// Cents or Multiplier (the web's PriceDisplayToggle): the same price as each reads.
 pub fn price_toggle(s: &State, k: Sig) -> El {
+    let [cents, multiplier] = [PriceDisplay::Cents, PriceDisplay::Multiplier].map(|d| format_price(0.54, d));
     segmented(
         "price-display",
         "Show prices as",
-        &[(PriceDisplay::Cents, "CENTS"), (PriceDisplay::Multiplier, "MULTIPLIER")],
+        &[(PriceDisplay::Cents, cents.as_str()), (PriceDisplay::Multiplier, multiplier.as_str())],
         s.more.price_display,
         |s, d| s.set_price_display(d),
         k,

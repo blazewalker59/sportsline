@@ -347,7 +347,9 @@ fn key_play_panel(item: Option<&TimelineItem>, at: Option<usize>, count: usize, 
                 .child(text(it.description.clone()).font(SMALL).color(k.muted).wrap().max_lines(2).shrink().min_w(0.0))
                 .child(text(format!("{away} {} – {} {home}", num(it.score.away), num(it.score.home))).font(LABEL_LIGHT).color(k.fg))
         }
-        None => col().center().child(text(format!("{count} SCORING PLAYS · STEP THROUGH THEM")).font(LABEL_LIGHT).color(k.muted)),
+        None => col().center().child(
+            text(format!("{count} SCORING {}", super::format::plural(count as f64, "PLAY", "PLAYS"))).font(LABEL_LIGHT).color(k.muted),
+        ),
     };
     let position = at.map(|i| format!("{} of {count}", i + 1)).unwrap_or_default();
     row()

@@ -10,7 +10,7 @@ use super::format::*;
 use super::predictions::link_card;
 use super::theme::*;
 use super::{Ui, list_column, loading_or_error, page};
-use crate::api::accounts::{FantasyLeague, FantasyLeaguePage, Matchup};
+use crate::api::accounts::{FantasyLeague, FantasyLeaguePage};
 use crate::app::{Load, State};
 
 pub fn list(s: &State, ui: Ui) -> El {
@@ -35,28 +35,19 @@ pub fn list(s: &State, ui: Ui) -> El {
         }
     };
     if !f.linked {
-        list = list.child(link_card(
-            s,
-            "link-fantasy",
-            "Link ESPN or Sleeper in the web app",
-            "Your leagues, Matchups and Standings come from ESPN or Sleeper. Connect them on the Fantasy page in Sportsline on the web, then refresh here.",
-            "/fantasy",
-            k,
-        ));
+        list = list.child(link_card(s, "link-fantasy", "Link ESPN or Sleeper in the web app", "/fantasy", k));
         return list_column("fantasy-col", None, list);
     }
     let mut links = vec![];
-    if let Some(e) = &f.espn {
-        links.push(if e.status == "ok" {
-            "ESPN OK".to_string()
-        } else {
-            format!("ESPN: {}", e.last_error.clone().unwrap_or_else(|| "error".into()))
-        });
+    if let Some(e) = f.espn.as_ref().filter(|e| e.status != "ok") {
+        links.push(format!("ESPN: {}", e.last_error.clone().unwrap_or_else(|| "error".into())));
     }
-    if let Some(sl) = &f.sleeper {
-        links.push(format!("SLEEPER @{} {}", sl.username, if sl.status == "ok" { "OK" } else { "ERROR" }));
+    if let Some(sl) = f.sleeper.as_ref().filter(|sl| sl.status != "ok") {
+        links.push(format!("SLEEPER @{}: ERROR", sl.username));
     }
-    list = list.child(wrapping(links.join(" · ")).font(LABEL_LIGHT).color(k.muted));
+    if !links.is_empty() {
+        list = list.child(wrapping(links.join(" · ")).key("link-errors").font(LABEL_LIGHT).color(k.live));
+    }
     if f.leagues.is_empty() {
         list = list.child(text("No leagues yet.").font(SMALL).color(k.muted));
     }
@@ -64,10 +55,6 @@ pub fn list(s: &State, ui: Ui) -> El {
         list = list.child(league_card(l, s.matchup_sel.as_deref() == Some(&l.id), k));
     }
     list_column("fantasy-col", None, list)
-}
-
-fn updated(m: &Matchup) -> String {
-    m.as_of.as_deref().map(|a| format!(" · UPDATED {} AGO", ago(a).to_uppercase())).unwrap_or_default()
 }
 
 fn league_card(l: &FantasyLeague, selected: bool, k: Sig) -> El {
@@ -102,7 +89,7 @@ fn league_card(l: &FantasyLeague, selected: bool, k: Sig) -> El {
     match &l.matchup {
         Some(m) => {
             c = c
-                .child(text(format!("{}{}", super::matchup::period_label(m).to_uppercase(), updated(m))).font(LABEL_LIGHT).color(k.muted))
+                .child(text(super::matchup::period_label(m).to_uppercase()).font(LABEL_LIGHT).color(k.muted))
                 .child(super::matchup::scoreboard(m, true, None, false, None, k));
             c.on_press(move |s: &mut State| s.select_matchup(id.clone()))
         }

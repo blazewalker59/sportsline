@@ -190,7 +190,8 @@ pub struct CalCopy {
     pub legend: &'static str,
     pub versus: &'static str,
     pub noun: &'static str,
-    pub footnote: &'static str,
+    /// The same beside the headline: "vs odds", "vs fair price".
+    pub against: &'static str,
 }
 
 pub const YOURS: CalCopy = CalCopy {
@@ -199,7 +200,7 @@ pub const YOURS: CalCopy = CalCopy {
     legend: "Your predictions, by price",
     versus: "the odds implied",
     noun: "settled predictions",
-    footnote: "Above the line, you beat the price.",
+    against: "vs odds",
 };
 
 /// "Won 6 pts less often than the odds implied".
@@ -268,7 +269,7 @@ pub fn calibration_chart(key: &'static str, c: &Calibration, copy: &CalCopy, k: 
         k.fg
     };
     let head = format!(
-        "{}{} pts",
+        "{}{} pts {}",
         if edge > 0.0 {
             "+"
         } else if edge < 0.0 {
@@ -276,11 +277,10 @@ pub fn calibration_chart(key: &'static str, c: &Calibration, copy: &CalCopy, k: 
         } else {
             ""
         },
-        (edge.abs() * 100.0).round()
+        (edge.abs() * 100.0).round(),
+        copy.against
     );
-    let foot =
-        wrapping(format!("{}, over {} {}. {}", edge_text(edge, copy.versus), c.count, copy.noun, copy.footnote)).font(SMALL).color(k.muted);
-    Some(chart_card(key, vec![(signal(), copy.legend, false), (k.muted, "Fair", true)], Some((head, tone_c)), chart, Some(foot), k))
+    Some(chart_card(key, vec![(signal(), copy.legend, false), (k.muted, "Fair", true)], Some((head, tone_c)), chart, None, k))
 }
 
 // ---------------------------------------------------------------- Trend

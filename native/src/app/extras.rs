@@ -52,8 +52,6 @@ pub enum CountMode {
 pub struct More {
     pub slate: Load<Option<Slate>>,
     pub history: Load<Vec<PickOutcome>>,
-    /// "How picks work" open.
-    pub explain: bool,
     /// Picks opened for their detail.
     pub open_picks: HashSet<String>,
     pub range: RangeKey,
@@ -84,7 +82,6 @@ impl More {
         More {
             slate: Load::Idle,
             history: Load::Idle,
-            explain: false,
             open_picks: HashSet::new(),
             range: crate::prefs::load().range,
             custom: (today - chrono::Duration::days(13), today),
@@ -526,10 +523,8 @@ impl State {
                 }
                 Err(ActionError::Refused { status: 404, .. }) => {
                     log::info("settings", "price display: no endpoint to save it; kept on this Mac");
-                    self.notice = Some(Notice {
-                        text: "Prices show this way on this Mac. Your account keeps its choice until it can be saved from here.".into(),
-                        scope: None,
-                    });
+                    self.notice =
+                        Some(Notice { text: "Couldn’t save this to your account. It’s set on this Mac only.".into(), scope: None });
                 }
                 Err(ActionError::Uncertain(_)) => {}
                 Err(e) => {

@@ -114,13 +114,11 @@ pub fn sheet(s: &State, ui: Ui) -> Option<El> {
             if let Some(n) = notes_box(&m.notes, k) {
                 c = c.child(n);
             }
-            c = c
-                .child(body("Sportsline quits, the new version replaces this one, and it opens again where you were signed in.", k))
-                .child(buttons(vec![
-                    secondary("update-skip", "Skip This Version", k).on_press(|s: &mut State| s.skip_update()),
-                    secondary("update-later", "Later", k).on_press(|s: &mut State| s.update_later()),
-                    primary("update-install", "Install and Relaunch", k).on_press(|s: &mut State| s.install_update()),
-                ]));
+            c = c.child(buttons(vec![
+                secondary("update-skip", "Skip This Version", k).on_press(|s: &mut State| s.skip_update()),
+                secondary("update-later", "Later", k).on_press(|s: &mut State| s.update_later()),
+                primary("update-install", "Install and Relaunch", k).on_press(|s: &mut State| s.install_update()),
+            ]));
             "Software Update"
         }
         Sheet::Downloading { m, got } => {
@@ -133,14 +131,11 @@ pub fn sheet(s: &State, ui: Ui) -> Option<El> {
             "Software Update"
         }
         Sheet::Installing(m) => {
-            c = c
-                .child(headline(format!("Installing Sportsline {}", m.version), k))
-                .child(meter(1.0, k).key("update-progress"))
-                .child(body("Checking the signature, unpacking it beside this copy and checking its code signature.", k));
+            c = c.child(headline(format!("Installing Sportsline {}", m.version), k)).child(meter(1.0, k).key("update-progress"));
             "Software Update"
         }
-        Sheet::Relaunching(m) => {
-            c = c.child(headline("Relaunching…", k)).child(body(format!("{} opens in a moment.", describe(m)), k));
+        Sheet::Relaunching(_) => {
+            c = c.child(headline("Relaunching…", k));
             "Software Update"
         }
         Sheet::Failed { message, retry } => {
@@ -290,21 +285,13 @@ pub fn panel(s: &State, k: Sig) -> El {
         );
     }
 
-    let auto = card(k)
-        .key("update-auto")
-        .child(text("CHECK AUTOMATICALLY").font(LABEL).color(k.muted))
-        .child(segmented(
-            "update-auto-toggle",
-            "Check for updates automatically",
-            &[(false, "OFF"), (true, "ON")],
-            u.auto,
-            |s, v| s.set_update_auto(v),
-            k,
-        ))
-        .child(
-            wrapping("At launch and every 6 hours. An update is never installed without you choosing Install and Relaunch.")
-                .font(SMALL)
-                .color(k.muted),
-        );
+    let auto = card(k).key("update-auto").child(text("CHECK AUTOMATICALLY").font(LABEL).color(k.muted)).child(segmented(
+        "update-auto-toggle",
+        "Check for updates automatically",
+        &[(false, "OFF"), (true, "ON")],
+        u.auto,
+        |s, v| s.set_update_auto(v),
+        k,
+    ));
     col().key("updates").w_full().gap(12.0).child(about).child(check).child(auto)
 }

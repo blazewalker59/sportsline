@@ -1,10 +1,10 @@
 //! Sharp picks (the web's SharpPicks; CONTEXT.md, "Sharp pick"; docs/adr/0006): the day's five
 //! Kalshi prices furthest below the sharp books' fair price after Kalshi's fee, and one combo;
 //! each graded, re-checked until its Game starts, then judged by the closing price and the
-//! result. Plus how picks work, and the picks' own track record.
+//! result. Plus the picks' own track record.
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use rune::{Align, Color, El, LineCap, Shape, col, el, row, text};
+use rune::{Align, Color, El, col, el, row, text};
 
 use super::format::*;
 use super::record::{CalCopy, calibration_chart, tile, tile_grid};
@@ -22,7 +22,7 @@ const PICKS: CalCopy = CalCopy {
     legend: "Picks, by fair chance",
     versus: "the fair price said",
     noun: "settled picks",
-    footnote: "On the line, the fair prices were right.",
+    against: "vs fair price",
 };
 
 fn open_url(key: impl Into<String>, label: &str, url: String, k: Sig) -> El {
@@ -235,129 +235,8 @@ fn combo_row(s: &State, p: &SharpPick, k: Sig) -> El {
                     .child(open_url(format!("combo-kalshi-{i}"), "Kalshi", kalshi_event_url(&l.market_ticker, l.game_title.as_deref()), k)),
             );
         }
-        let rule = match display {
-            PriceDisplay::Multiplier => format!("paying {worth} or more"),
-            PriceDisplay::Cents => format!("under {worth}"),
-        };
-        c = c.child(
-            wrapping(format!("Kalshi prices a combo when you build it. Any quote {rule} is worth taking.")).font(SMALL).color(k.muted),
-        );
     }
     c
-}
-
-// ---------------------------------------------------------------- How picks work
-
-fn step(n: u32, caption: &str, drawing: El, k: Sig) -> El {
-    col()
-        .key(format!("how-{n}"))
-        .w(0.0)
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(8.0)
-        .padding(12.0)
-        .radius(14.0)
-        .fill(k.surface)
-        .border(1.0, k.border)
-        .child(el().w_full().h(64.0).child(drawing))
-        .child(
-            row()
-                .gap(6.0)
-                .child(text(format!("0{n}")).font(LABEL).color(k.fg))
-                .child(wrapping(caption.to_string()).font(SMALL).color(k.muted).w(0.0).grow(1.0)),
-        )
-}
-
-fn explainer(k: Sig) -> El {
-    let (fg, muted, well) = (k.fg, k.muted, k.well);
-    // 44¢ on Kalshi, a 2¢ fee, 48% fair: +2 pts of edge, on a 38–54% track.
-    let edge = col()
-        .w_full()
-        .gap(6.0)
-        .child(
-            row().w_full().justify_between().child(text("KALSHI 44¢").font(LABEL).color(fg)).child(text("FAIR 48%").font(LABEL).color(fg)),
-        )
-        .child(el().w_full().h(14.0).shape_with(move |[w, h], _| {
-            let at = |p: f32| (p - 0.38) / 0.16 * w;
-            Shape::new()
-                .rounded_rect([0.0, 3.0, w, h - 6.0], (h - 6.0) / 2.0, well)
-                .rect([at(0.44), 3.0, at(0.46) - at(0.44), h - 6.0], muted.alpha(0.5))
-                .rect([at(0.46), 3.0, at(0.48) - at(0.46), h - 6.0], fg)
-                .line([at(0.44), 0.0], [at(0.44), h], 2.0, LineCap::Round, fg)
-                .line([at(0.48), 0.0], [at(0.48), h], 2.0, LineCap::Round, fg)
-        }))
-        .child(text("2¢ FEE · +2 PTS EDGE").font(LABEL_LIGHT).color(k.muted).self_center());
-    let funnel = col()
-        .w_full()
-        .gap(3.0)
-        .items_center()
-        .child(text("~600 PRICES").font(LABEL_LIGHT).color(fg).w_frac(1.0).align(Align::Center).py(2.0).radius(5.0).fill(well))
-        .child(
-            text("PRICED VS FAIR")
-                .font(LABEL_LIGHT)
-                .color(fg)
-                .w_frac(0.72)
-                .align(Align::Center)
-                .py(2.0)
-                .radius(5.0)
-                .fill(muted.alpha(0.25)),
-        )
-        .child(text("5 PICKS + COMBO").font(LABEL).color(k.bg).w_frac(0.44).align(Align::Center).py(2.0).radius(5.0).fill(fg));
-    let mut grades = row().w_full().gap(6.0);
-    for (g, range, color) in [("THIN", "UNDER 1 PT", muted.alpha(0.4)), ("EDGE", "1–3 PTS", fg.alpha(0.55)), ("STRONG", "3+ PTS", fg)] {
-        grades = grades.child(
-            col()
-                .w(0.0)
-                .grow(1.0)
-                .gap(4.0)
-                .items_center()
-                .child(el().w_full().h(8.0).radius(4.0).fill(color))
-                .child(text(g).font(LABEL).color(k.fg))
-                .child(text(range).font(LABEL_LIGHT).color(k.muted)),
-        );
-    }
-    // Picked at 44¢; Kalshi at 47¢ by the start: beat the close by 3.
-    let close = col()
-        .w_full()
-        .gap(2.0)
-        .child(el().w_full().h(44.0).shape_with(move |[w, h], _| {
-            let path = [44.0, 44.5, 44.0, 45.5, 46.0, 45.5, 47.0f32];
-            let x = |i: usize| 4.0 + i as f32 / (path.len() - 1) as f32 * (w - 8.0);
-            let y = |c: f32| h - 4.0 - (c - 43.5) / 4.0 * (h - 8.0);
-            let line: Vec<[f32; 2]> = path.iter().enumerate().map(|(i, c)| [x(i), y(*c)]).collect();
-            let mut s = Shape::new();
-            let mut t = 0.0;
-            while t < w {
-                s = s.line([t, y(44.0)], [(t + 4.0).min(w), y(44.0)], 1.0, LineCap::Butt, muted);
-                t += 7.0;
-            }
-            s.stroke(line, 2.0, fg)
-        }))
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .child(text("PICK 44¢").font(LABEL_LIGHT).color(k.muted))
-                .child(text("CLOSE 47¢ · +3").font(LABEL).color(k.fg)),
-        );
-    col()
-        .key("how-picks-work")
-        .w_full()
-        .gap(8.0)
-        .child(
-            row().w_full().gap(8.0).child(step(1, "Kalshi vs the sharp books. The gap after the fee is the edge.", edge, k)).child(step(
-                2,
-                "Main lines only, cut to the biggest edges that recent form doesn't argue against.",
-                funnel,
-                k,
-            )),
-        )
-        .child(row().w_full().gap(8.0).child(step(3, "Some days Kalshi is priced about right, so picks are Thin.", grades, k)).child(step(
-            4,
-            "Kalshi moving toward the pick before the game: a good pick, win or lose.",
-            close,
-            k,
-        )))
 }
 
 // ---------------------------------------------------------------- Record
@@ -382,14 +261,8 @@ fn picks_record_section(rows: &[PickOutcome], k: Sig) -> Option<El> {
     c = c.child(tile_grid(
         "picks-tiles",
         vec![
-            tile(
-                "Beat the close",
-                beat,
-                k.fg,
-                Some(if s.closed > 0 { format!("{} of {}", s.beat_close, s.closed) } else { "after first starts".into() }),
-                k,
-            ),
-            tile("Avg vs close", s.avg_clv.map(pts).unwrap_or_else(|| "—".into()), k.fg, Some("closing line value".into()), k),
+            tile("Beat the close", beat, k.fg, (s.closed > 0).then(|| format!("{} of {}", s.beat_close, s.closed)), k),
+            tile("Avg vs close", s.avg_clv.map(pts).unwrap_or_else(|| "—".into()), k.fg, None, k),
             tile(
                 "Record",
                 format!("{}–{}", s.won, s.lost),
@@ -450,20 +323,11 @@ fn short_day(day: &str) -> String {
 }
 
 pub fn section(s: &State, k: Sig) -> El {
-    let explain = s.more.explain;
     let mut head = row().w_full().gap(10.0).center_y().child(text("SHARP PICKS").font(LABEL).color(k.muted).w(0.0).grow(1.0));
     if let Load::Ready(Some(sl)) = &s.more.slate {
         head = head.child(text(short_day(&sl.day)).font(LABEL_LIGHT).color(k.muted));
     }
-    head = head.child(
-        pill("how-picks", if explain { "HIDE" } else { "HOW PICKS WORK" }, k)
-            .checked(explain)
-            .on_press(move |s: &mut State| s.more.explain = !explain),
-    );
     let mut c = col().key("sharp").w_full().gap(10.0).mt(10.0).child(head);
-    if explain {
-        c = c.child(explainer(k));
-    }
     c = match &s.more.slate {
         Load::Ready(Some(sl)) => {
             let singles: Vec<&SharpPick> = sl.picks.iter().filter(|p| p.kind == PickKind::Single).collect();
@@ -478,7 +342,7 @@ pub fn section(s: &State, k: Sig) -> El {
             c.child(list)
         }
         Load::Ready(None) => c.child(
-            text("The first slate comes out at 10am Eastern.")
+            text("No Sharp picks yet.")
                 .key("no-slate")
                 .font(SMALL)
                 .color(k.muted)

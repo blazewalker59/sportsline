@@ -1682,20 +1682,6 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     if let Some(list) = league_matchups(id, own_m, other.map(|(t, _)| *t), k) {
         body = body.child(list);
     }
-    let source = if l.provider == "sleeper" { "Sleeper" } else { "ESPN Fantasy" };
-    body = body.child(
-        text(if m.categories.is_some() {
-            format!("From {source}: through yesterday plus today’s starters, every couple of minutes.")
-        } else {
-            format!("From {source}, every couple of minutes.")
-        })
-        .key("matchup-source")
-        .font(TEXT_XS)
-        .color(k.muted)
-        .wrap()
-        .shrink()
-        .min_w(0.0),
-    );
     Some(frame(ui, &title, action, Some(pinned), body, colors, k))
 }
 

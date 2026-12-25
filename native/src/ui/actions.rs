@@ -21,7 +21,7 @@ use crate::cashout::{self, Phase};
 // ---------------------------------------------------------------- Shared
 
 /// "This Mac can't do that yet": the switch's name and the Agents page.
-pub fn scope_card(s: &State, scope: Scope, what: &str, k: Sig) -> El {
+pub fn scope_card(s: &State, scope: Scope, k: Sig) -> El {
     let url = format!("{}/agents", s.config.base);
     card(k)
         .key(match scope {
@@ -30,7 +30,7 @@ pub fn scope_card(s: &State, scope: Scope, what: &str, k: Sig) -> El {
             _ => "scope-account",
         })
         .child(text("TURNED OFF FOR THIS MAC").font(LABEL).color(k.muted))
-        .child(wrapping(format!("{what} Turn on “{}” for this Mac on the web’s Agents page.", scope.switch_name())).font(SMALL).color(k.fg))
+        .child(wrapping(format!("Turn on “{}” for this Mac on the web’s Agents page.", scope.switch_name())).font(SMALL).color(k.fg))
         .child(row().child(button("open-agents", "Open the Agents page", false, k).on_press(move |_: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
@@ -256,7 +256,8 @@ struct Offer {
     price: f64,
     count: f64,
     side: String,
-    note: String,
+    /// The worst price it can fill at, for a single.
+    note: Option<String>,
     /// Seconds left on the quote, and its whole window.
     left: Option<i64>,
     window: f64,
@@ -278,7 +279,7 @@ fn proceeds_card(o: Offer, k: Sig) -> El {
                 .child(label_value("AT", cashout::cents(price), k))
                 .child(label_value("FEES", money(fees), k)),
         )
-        .child(wrapping(note).font(SMALL).color(k.muted));
+        .children(note.map(|n| wrapping(n).font(SMALL).color(k.muted)));
     if let Some(left) = left {
         c = c
             .child(
@@ -362,15 +363,9 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
             body.child(text(if f.combo { "Asking Kalshi…" } else { "Reading Kalshi…" }).key("quoting").font(LABEL).color(k.muted))
         }
         // A typed count not yet priced: no price is shown for another count.
-        Phase::Single { .. } | Phase::Asking { quote: Some(_), .. } if blocked.is_some() => body
-            .child(
-                card(k)
-                    .key("count-unpriced")
-                    .child(text("HOW MANY TO SELL").font(LABEL_LIGHT).color(k.muted))
-                    .child(wrapping("Type a number of contracts, then Return or GET PRICE for its price.").font(SMALL).color(k.fg)),
-            )
-            .child(count_picker())
-            .child(hold_key("Hold to cash out".into(), None, blocked, k)),
+        Phase::Single { .. } | Phase::Asking { quote: Some(_), .. } if blocked.is_some() => {
+            body.child(count_picker()).child(hold_key("Hold to cash out".into(), None, blocked, k))
+        }
         Phase::Single { quote, count, side, .. } => body
             .child(proceeds_card(
                 Offer {
@@ -379,7 +374,7 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
                     price: quote.price,
                     count: *count,
                     side: side.clone(),
-                    note: format!("Fills now at {} or better.", cashout::cents(quote.limit_price)),
+                    note: Some(format!("Fills now at {} or better.", cashout::cents(quote.limit_price))),
                     left: f.seconds_left(now),
                     window: 30.0,
                     combo: false,
@@ -396,7 +391,7 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
                     price: q.price,
                     count: *count,
                     side: side.clone(),
-                    note: "The best quote now. It updates as market makers requote.".into(),
+                    note: None,
                     left: f.seconds_left(now),
                     window: (*expires - *since).num_seconds().max(1) as f64,
                     combo: true,
@@ -414,7 +409,7 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
                         row().gap(8.0).center_y().child(led(true)).child(text("ASKING KALSHI’S MARKET MAKERS").font(LABEL).color(k.muted)),
                     )
                     .child(meter(waited / cashout::QUOTE_WAIT_SECS as f64, k))
-                    .child(wrapping("Kalshi’s market makers quote it. Nothing sells until you hold to accept.").font(SMALL).color(k.muted)),
+                    .child(wrapping("Nothing sells until you hold to accept.").font(SMALL).color(k.muted)),
             )
         }
         Phase::Selling { .. } => body.child(text("Selling…").key("selling").font(BODY_BOLD).color(k.fg)),
@@ -450,7 +445,7 @@ pub fn cash_out_sheet(s: &State, ui: Ui) -> Option<El> {
         Phase::NoPrice => {
             body.child(text("No price came in. Nothing was sold.").key("no-price").font(SMALL).color(k.fg)).child(again("ASK AGAIN"))
         }
-        Phase::MissingScope(_) => body.child(scope_card(s, Scope::Trade, "Cashing out sells on Kalshi from this Mac.", k)),
+        Phase::MissingScope(_) => body.child(scope_card(s, Scope::Trade, k)),
         Phase::Problem(m) => body.child(wrapping(m.clone()).key("cash-problem").font(SMALL).color(k.live)).child(again("TRY AGAIN")),
     };
     Some(modal("cash-out-sheet", "Cash out", body, ui, |s: &mut State| s.close_cash_out()))
@@ -478,7 +473,7 @@ fn chip_key(key: &'static str, label: &str, on: bool, k: Sig) -> El {
 /// Agents' proposals waiting on the Viewer (the web's "Waiting for you"), above Predictions.
 pub fn trades_section(s: &State, k: Sig) -> Option<El> {
     match &s.trades {
-        Load::Locked(scope) => Some(scope_card(s, *scope, "Approving your Agents’ trades places orders on Kalshi from this Mac.", k)),
+        Load::Locked(scope) => Some(scope_card(s, *scope, k)),
         Load::Failed(e) => Some(wrapping(format!("Couldn’t read your Agents’ trades: {e}")).font(SMALL).color(k.muted)),
         Load::Ready(t) => trades(s, t, k),
         Load::Idle | Load::Loading => None,
@@ -659,23 +654,18 @@ pub fn roster_section(s: &State, league_id: &str, k: Sig) -> Option<El> {
     let m: &MoveOptions = match load {
         Load::Ready(m) => m,
         Load::Locked(scope) => {
-            return Some(c.child(head(None)).child(scope_card(
-                s,
-                *scope,
-                "Adding and dropping Players changes your ESPN team from this Mac.",
-                k,
-            )));
+            return Some(c.child(head(None)).child(scope_card(s, *scope, k)));
         }
         other => return Some(c.child(head(None)).child(loading_or_error(other, k).unwrap_or_else(|| text("")))),
     };
     if !m.enabled {
-        return Some(
-            c.child(head(None)).child(
-                wrapping("Turn on roster moves for ESPN on the Fantasy page in the web app to add, drop and claim players here.")
-                    .font(SMALL)
-                    .color(k.muted),
-            ),
-        );
+        let url = format!("{}/fantasy", s.config.base);
+        let on = key("roster-turn-on", "Turn on in the web app ↗", k).on_press(move |_: &mut State, tx: &mut rune::Tx| {
+            if let Err(e) = tx.open_url(&url) {
+                crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
+            }
+        });
+        return Some(c.child(head(Some(on))));
     }
     let id = league_id.to_string();
     let add = key("browse-players", "Add a player", k).on_press(move |s: &mut State| s.browse_players(&id));
@@ -929,18 +919,16 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         .map(|m| m.roster.iter().map(|p| crate::api::actions::MovePlayer { espn_id: p.espn_id, name: p.name.clone() }).collect())
         .unwrap_or_default();
     let (title, question, fine) = match &sheet.draft {
-        MoveDraft::Drop { player } => {
-            ("Drop", format!("Drop {}?", player.name), "ESPN releases them now. You can’t undo a drop.".to_string())
-        }
+        MoveDraft::Drop { player } => ("Drop", format!("Drop {}?", player.name), Some("ESPN releases them now. You can’t undo a drop.")),
         MoveDraft::Add { add, drop } => (
             "Add",
             format!("Add {}{}?", add.name, drop.as_ref().map(|d| format!(", dropping {}", d.name)).unwrap_or_default()),
-            "They join your team now.".to_string(),
+            drop.as_ref().map(|_| "You can’t undo a drop."),
         ),
         MoveDraft::Claim { add, drop, .. } => (
             "Claim",
             format!("Claim {}{}?", add.name, drop.as_ref().map(|d| format!(", dropping {}", d.name)).unwrap_or_default()),
-            "They’re on waivers: the claim settles when waivers clear.".to_string(),
+            Some("They’re on waivers: the claim settles when waivers clear."),
         ),
     };
     // Whom it's about, as the web's MoveSheet opens: their face beside the question.
@@ -965,7 +953,7 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         .w_full()
         .gap(12.0)
         .child(row().w_full().gap(12.0).center_y().child(face).child(wrapping(question).font(HEADLINE).color(k.fg)))
-        .child(wrapping(fine).font(SMALL).color(k.muted));
+        .children(fine.map(|f| wrapping(f).font(SMALL).color(k.muted)));
     // Adding with a drop: pick whom (optional, as the web's sheet).
     if let MoveDraft::Add { drop, .. } | MoveDraft::Claim { drop, .. } = &sheet.draft
         && matches!(sheet.state, MoveState::Confirm)

@@ -281,7 +281,7 @@ pub fn league_tab_body(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
             "WHAT-IF STANDINGS",
             load_then(&e.what_if, k, |w| match w {
                 Some(w) => what_if(&l.id, w, e, mine, k),
-                None => note("What-if standings are for football points leagues.", k),
+                None => note("No What-if standings here.", k),
             }),
         ),
         LeagueTab::History => (
@@ -462,7 +462,7 @@ fn item_line(sport: &str, i: &ActivityItem, marked: bool, k: Sig) -> El {
 // ---------------------------------------------------------------- What-if
 
 const WHAT_IF_COLS: [(&str, Option<f32>); 5] =
-    [("TEAM", None), ("WHAT IF", Some(78.0)), ("ACTUAL", Some(58.0)), ("BENCH", Some(58.0)), ("FLIPS", Some(96.0))];
+    [("TEAM", None), ("BEST LINEUP", Some(92.0)), ("ACTUAL", Some(58.0)), ("BENCH", Some(58.0)), ("FLIPPED", Some(96.0))];
 
 pub fn sorted_what_if(w: &LeagueWhatIf, sort: Option<Sort>) -> Vec<&crate::api::fantasy_extras::WhatIfRow> {
     let mut rows: Vec<_> = w.rows.iter().collect();
@@ -483,7 +483,7 @@ pub fn sorted_what_if(w: &LeagueWhatIf, sort: Option<Sort>) -> Vec<&crate::api::
 
 fn what_if(id: &str, w: &LeagueWhatIf, e: &LeagueExtras, mine: Option<i64>, k: Sig) -> El {
     if w.rows.is_empty() {
-        return note("What-if standings show once a week of the season is finished.", k);
+        return note("No finished weeks yet.", k);
     }
     let mut head = row()
         .key("what-if-head")
@@ -533,7 +533,7 @@ fn what_if(id: &str, w: &LeagueWhatIf, e: &LeagueExtras, mine: Option<i64>, k: S
                         record(r.what_if_wins, r.what_if_losses, r.what_if_ties),
                         if gained > 0 { format!(" +{gained}") } else { String::new() }
                     ),
-                    78.0,
+                    92.0,
                     LABEL,
                     k.fg,
                 ))
@@ -551,14 +551,7 @@ fn what_if(id: &str, w: &LeagueWhatIf, e: &LeagueExtras, mine: Option<i64>, k: S
                 )),
         );
     }
-    col().w_full().gap(8.0).child(card(k).key("what-if").gap(0.0).py(8.0).child(head).child(rows)).child(
-        wrapping(format!(
-            "Each team’s record with its best lineup every week, against its opponents’ real scores ({} finished weeks). Bench: points those lineups would have added. Flips: losses they would have won.",
-            w.weeks
-        ))
-        .font(LABEL_LIGHT)
-        .color(k.muted),
-    )
+    col().w_full().gap(8.0).child(card(k).key("what-if").gap(0.0).py(8.0).child(head).child(rows))
 }
 
 // ---------------------------------------------------------------- History
@@ -595,10 +588,7 @@ fn history(id: &str, h: &LeagueHistory, e: &LeagueExtras, k: Sig) -> El {
     };
     let mut head = format!("{} SEASONS · {span}", h.seasons.len());
     if !h.missing.is_empty() {
-        head.push_str(&format!(
-            " · COULDN’T READ {}; TRIED AGAIN NEXT TIME",
-            h.missing.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ")
-        ));
+        head.push_str(&format!(" · COULDN’T READ {}", h.missing.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ")));
     }
     let mut c = col().key("history").w_full().gap(10.0).child(wrapping(head).font(LABEL_LIGHT).color(k.muted));
 
@@ -884,6 +874,10 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
     if points.last().is_none_or(|l| l.mine != m.mine.score || l.opponent != o.score) {
         points.push(RacePoint { at: chrono::Utc::now().to_rfc3339(), mine: m.mine.score, opponent: o.score });
     }
+    // No race to draw until the score has moved.
+    if points.len() < 2 {
+        return None;
+    }
     let (me_c, them_c) = colors;
     let swatch = |c: Color, name: &str, dot: bool| {
         row()
@@ -892,10 +886,12 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
             .child(if dot { el().size(7.0, 7.0).radius(3.5).fill(c) } else { el().size(12.0, 2.0).radius(1.0).fill(c) })
             .child(label(name.to_string(), k))
     };
-    let mut legend = row().gap(10.0).center_y().child(swatch(me_c, &m.mine.abbrev, false)).child(swatch(them_c, &o.abbrev, false));
-    if points.len() >= 2 {
-        legend = legend.child(swatch(signal(), "Now", true));
-    }
+    let mut legend = row()
+        .gap(10.0)
+        .center_y()
+        .child(swatch(me_c, &m.mine.abbrev, false))
+        .child(swatch(them_c, &o.abbrev, false))
+        .child(swatch(signal(), "Now", true));
     if m.mine.projected.is_some() || o.projected.is_some() {
         legend = legend.child(swatch(k.muted, "Projected", false));
     }
@@ -905,17 +901,9 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
         1 => "Lead changed 1 time".to_string(),
         n => format!("Lead changed {n} times"),
     };
-    let mut card = panel(k).padding(12.0).gap(10.0).child(
-        row().w_full().gap(8.0).center_y().justify_between().child(legend).child(if points.len() >= 2 {
-            text(headline.clone()).font(TEXT_XS_SEMI).color(k.fg)
-        } else {
-            text("")
-        }),
+    let card = panel(k).padding(12.0).gap(10.0).child(
+        row().w_full().gap(8.0).center_y().justify_between().child(legend).child(text(headline.clone()).font(TEXT_XS_SEMI).color(k.fg)),
     );
-    if points.len() < 2 {
-        card = card.child(text("The race fills in as the week’s games are played.").font(TEXT_XS).color(k.fg).w_full().center().py(16.0));
-        return Some(col().key("race").w_full().child(section_label("The race", None, None, k)).child(card));
-    }
     let mine = race_steps(&points, true);
     let theirs = race_steps(&points, false);
     let times: Vec<i64> = mine.iter().chain(theirs.iter()).map(|p| p.0).collect();

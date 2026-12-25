@@ -199,7 +199,6 @@ pub const SCENES: &[Scene] = &[
     // Sharp picks, the Record, settings (app/extras.rs).
     ("sharp", |s| {
         s.go(Tab::Predictions);
-        s.more.explain = true;
         s.more.open_picks.insert(format!("{}:1", crate::demo::SPORTS_DAY));
         s.more.open_picks.insert(format!("{}:6", crate::demo::SPORTS_DAY));
     }),

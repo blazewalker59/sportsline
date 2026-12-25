@@ -308,7 +308,7 @@ pub fn outcome_words(c: &CashOut) -> (&'static str, String) {
         }
         "failed" => ("Couldn’t sell", c.error.clone().unwrap_or_else(|| "Kalshi refused it. Nothing was sold.".into())),
         "expired" => ("Not sold", "The request expired. Nothing was sold.".into()),
-        _ => ("Checking with Kalshi", "Kalshi hasn’t confirmed yet. This Prediction updates within a few minutes either way.".into()),
+        _ => ("Checking with Kalshi", "Kalshi hasn’t confirmed yet.".into()),
     }
 }
 

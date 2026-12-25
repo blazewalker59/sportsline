@@ -161,11 +161,10 @@ pub fn view(s: &State, d: &PlayView, ui: Ui) -> El {
                     ))
             })
             .collect();
-        let mut players = col().w_full().gap(4.0).child(list("play-players", "Players", rows, k));
-        if item.league == League::Mlb {
-            players = players.child(text("STATS ARE FOR THIS GAME, THROUGH THIS PLAY.").font(LABEL_LIGHT).color(k.muted).px(4.0));
-        }
-        body = body.child(titled("play-people", if d.players.len() == 1 { "Involved player" } else { "Players" }, None, players, k));
+        let players = list("play-players", "Players", rows, k);
+        let title = if d.players.len() == 1 { "Involved player" } else { "Players" };
+        let title = if item.league == League::Mlb { format!("{title} · this game") } else { title.to_string() };
+        body = body.child(titled("play-people", &title, None, players, k));
     }
     pane(s, "play-pane", "Play".into(), None, body, ui)
 }

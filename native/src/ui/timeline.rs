@@ -105,10 +105,7 @@ fn scope_label(s: &State) -> String {
 /// (as a row) the board.
 fn header(s: &State, k: Sig) -> El {
     let source = if s.is_demo() { "DEMO DATA".to_string() } else { s.viewer.clone().unwrap_or_else(|| "…".into()) };
-    let mut stats = format!("{source} · {} · {} ITEMS", s.tl.sports_day, s.tl.items.len());
-    if s.frames > 0 {
-        stats.push_str(&format!(" · {} LIVE UPDATES", s.frames));
-    }
+    let mut stats = source;
     if let Some(n) = s.note {
         stats.push_str(" · ");
         stats.push_str(n);
@@ -588,10 +585,10 @@ fn feed(s: &State, k: Sig) -> El {
         let msg = match &s.conn {
             _ if s.page_loading || s.view.day_loading => "Loading…".to_string(),
             Conn::Connecting if s.view.is_today() => "Loading…".into(),
-            _ if s.view.highlights && !s.tl.items.is_empty() => "No highlights yet. Turn Highlights off (H) to see every Play.".into(),
+            _ if s.view.highlights && !s.tl.items.is_empty() => "No highlights yet.".into(),
             _ if s.view.mine && !s.tl.items.is_empty() => "Nothing that affects you yet.".into(),
             _ if !s.view.is_today() => "Nothing on this Sports Day.".into(),
-            _ => "Nothing yet. Plays will appear here as they happen.".into(),
+            _ => "No plays yet.".into(),
         };
         list = list.child(text(msg).key("empty").role("status").font(SMALL).color(k.muted).padding(24.0).radius(18.0).fill(k.well));
     }
@@ -712,26 +709,19 @@ fn item_label(it: &TimelineItem) -> String {
     l
 }
 
-/// What a Scope needs before it shows anything, as the web's Timeline says it.
+/// What a Scope needs before it shows anything: where to set it up.
 fn setup_card(s: &State, setup: &str, k: Sig) -> El {
-    let (title, body, path) = match setup {
-        "following" => {
-            ("Nothing followed yet", "Follow Teams, Players or Leagues (☆ in a Game, or ⚙ for Leagues) and their Plays show here.", None)
-        }
-        "predictions" => {
-            ("Link Kalshi in the web app", "Predictions shows the Games your open Predictions depend on.", Some("/predictions"))
-        }
-        "fantasy" => {
-            ("Link ESPN or Sleeper in the web app", "Fantasy shows Plays by the Players starting in your Matchups.", Some("/fantasy"))
-        }
-        _ => ("No Matchup this week", "Fantasy shows Plays by the Players starting in your Matchups, when there are some.", None),
-    };
-    match path {
-        Some(p) => super::predictions::link_card(s, "scope-setup", title, body, p, k),
-        None => card(k)
-            .key("scope-setup")
-            .child(wrapping(title.to_string()).font(HEADLINE).color(k.fg))
-            .child(wrapping(body.to_string()).font(SMALL).color(k.muted)),
+    let card = |title: &str| card(k).key("scope-setup").child(wrapping(title.to_string()).font(HEADLINE).color(k.fg));
+    match setup {
+        "following" => card("Nothing followed yet").child(
+            row().child(
+                button("scope-follow", "Follow Leagues and Teams", true, k)
+                    .on_press(|s: &mut State| s.open_settings_tab(crate::app::extras::SettingsTab::Leagues)),
+            ),
+        ),
+        "predictions" => super::predictions::link_card(s, "scope-setup", "Link Kalshi in the web app", "/predictions", k),
+        "fantasy" => super::predictions::link_card(s, "scope-setup", "Link ESPN or Sleeper in the web app", "/fantasy", k),
+        _ => card("No Matchup this week"),
     }
 }
 
