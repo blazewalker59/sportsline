@@ -263,6 +263,118 @@ describe.skipIf(!isBun)('syncLeague', () => {
     expect(tracked).toHaveLength(1)
   })
 
+  it('keeps a college Game nobody watches up to date, and has it finished', async () => {
+    // Opened from a Team page the day before: stored, too early to track.
+    const cbb = (o: Partial<ScheduledGame> = {}) =>
+      game(1, { league: 'cbb', ...o })
+    const minute = () => syncLeague(env, 'cbb', '2026-10-01', now)
+    const row = async () => (await db.select().from(games))[0]
+    state.scheduled = [cbb()]
+    await syncLeague(env, 'cbb', '2026-10-01', now, {
+      keep: (g) => g.sourceGameId === 'g1',
+      optIn: true,
+    })
+    expect(tracked).toEqual([])
+
+    // Live, with nobody opted in: no LiveGame, so the score is kept here.
+    for (const score of [
+      { away: 0, home: 0 },
+      { away: 40, home: 38 },
+    ]) {
+      state.scheduled = [cbb({ status: 'live', score })]
+      await minute()
+      expect(await row()).toMatchObject({
+        status: 'live',
+        awayScore: score.away,
+        homeScore: score.home,
+      })
+    }
+    expect(tracked).toEqual([])
+
+    // Over: a LiveGame is woken to record it, until it has.
+    state.scheduled = [cbb({ status: 'final', score: { away: 83, home: 87 } })]
+    await minute()
+    await minute()
+    expect(tracked).toHaveLength(2)
+    expect((await row()).status).toBe('live')
+    sqlite.run("UPDATE games SET status = 'final'")
+    await minute()
+    expect(tracked).toHaveLength(2)
+  })
+
+  it('leaves it to a LiveGame to make a Game final', async () => {
+    state.scheduled = [game(1)]
+    await sync()
+    // The sync missed the whole Game; its LiveGame hasn't managed a poll.
+    state.scheduled = [game(1, { status: 'final' })]
+    await sync()
+    await sync()
+    expect((await db.select().from(games))[0].status).toBe('scheduled')
+    expect(tracked).toHaveLength(2)
+  })
+
+  describe('finishStuckGames', () => {
+    const DAYS_AGO = '2026-09-20'
+    const stuckGame = (n: number, o: Partial<ScheduledGame> = {}) =>
+      game(n, {
+        status: 'live',
+        sportsDay: DAYS_AGO,
+        startsAt: `${DAYS_AGO}T18:00:00Z`,
+        ...o,
+      })
+
+    it.each(['nfl', 'cbb'] as const)(
+      'wakes a %s Game left live for days, and only it',
+      async (league) => {
+        state.scheduled = [
+          stuckGame(1, { league }),
+          stuckGame(2, { league, status: 'final' }),
+        ]
+        await syncLeague(env, league, DAYS_AGO, now, { keep: () => true })
+        tracked = []
+        const [{ id }] = await db
+          .select()
+          .from(games)
+          .where(ne(games.status, 'final'))
+        state.scheduled = [1, 2, 3].map((n) =>
+          stuckGame(n, { league, status: 'final' }),
+        )
+        expect(await finishStuckGames(env, now)).toBe(1)
+        expect(tracked).toEqual([{ gameId: id, delayMs: 0 }])
+        // Game 3 wasn't stored on the way.
+        expect(await db.select().from(games)).toHaveLength(2)
+        // Its LiveGame finished it: nothing left, and nothing asked.
+        sqlite.run("UPDATE games SET status = 'final'")
+        state.reads = 0
+        expect(await finishStuckGames(env, now)).toBe(0)
+        expect(state.reads).toBe(0)
+      },
+    )
+
+    it('leaves a Game that started within twelve hours alone', async () => {
+      state.scheduled = [
+        game(1, {
+          status: 'live',
+          startsAt: new Date(now.getTime() - 11 * 3_600_000).toISOString(),
+        }),
+      ]
+      await sync()
+      state.reads = 0
+      expect(await finishStuckGames(env, now)).toBe(0)
+      expect(state.reads).toBe(0)
+    })
+
+    it('says so when the Source has nothing to finish it with', async () => {
+      state.scheduled = [stuckGame(1)]
+      await sync(DAYS_AGO)
+      tracked = []
+      state.scheduled = []
+      expect(await finishStuckGames(env, now)).toBe(1)
+      expect(tracked).toEqual([])
+      expect(state.reported).toHaveLength(1)
+    })
+  })
+
   it('leaves a Game its LiveGame owns alone, and keeps waking it', async () => {
     state.scheduled = [game(1, { status: 'live' })]
     await sync()

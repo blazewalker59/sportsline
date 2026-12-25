@@ -16,7 +16,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { nextMinute } from './pacing'
 import { pruneTimelineChanges, trimRoutinePlays } from './retention'
 import { syncRoster } from './roster'
-import { syncSchedules } from './schedule'
+import { finishStuckGames, syncSchedules } from './schedule'
 import { startViewerSync } from './startViewerSync'
 import type { CloudflareEnv } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
@@ -49,6 +49,8 @@ const TRIM_DUE_KEY = 'trimDueAt'
 const TRIM_EVERY_MS = 24 * 60 * MINUTE
 const CHANGES_DUE_KEY = 'changesPruneDueAt'
 const CHANGES_EVERY_MS = 60 * MINUTE
+const STUCK_DUE_KEY = 'stuckDueAt'
+const STUCK_EVERY_MS = 60 * MINUTE
 const SWEEP_DUE_KEY = 'sweepDueAt'
 const SWEEP_EVERY_MS = 10 * MINUTE
 const STALE_DUE_KEY = 'staleDueAt'
@@ -97,6 +99,13 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
       runJob(env, 'change-log', CHANGES_EVERY_MS, async () => {
         const changes = await pruneTimelineChanges(env, new Date(now))
         console.log('Retention pruned the change log', { changes })
+      }),
+    )
+    // Games left live long after they started, hourly.
+    await this.daily(STUCK_DUE_KEY, STUCK_EVERY_MS, () =>
+      runJob(env, 'stuck-games', STUCK_EVERY_MS, async () => {
+        const stuck = await finishStuckGames(env, new Date(now))
+        if (stuck > 0) console.log('Woke stuck Games', { stuck })
       }),
     )
     // Sharp picks (docs/adr/0006): the morning slate, then re-checks.

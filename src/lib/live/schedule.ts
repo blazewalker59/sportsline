@@ -8,7 +8,7 @@
  * Source isn't even asked.
  */
 
-import { and, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, lt, notInArray, sql } from 'drizzle-orm'
 import { chunk, resolve } from './identity'
 import {
   RATE_LIMIT_GRACE_MS,
@@ -162,6 +162,26 @@ export async function syncLeague(
   const stored = await storedGames(db, [...gameIds.values()])
   const storedLogos = await storedTeamLogos(db, [...new Set(teamIds.values())])
 
+  // A college Game is tracked only when someone opted into it.
+  const optedIn = !isCollege(league)
+    ? null
+    : optIn
+      ? new Set(scheduled.map((g) => gameIds.get(g.sourceGameId)!))
+      : await optedInGames(
+          db,
+          scheduled.map((g) => ({
+            id: gameIds.get(g.sourceGameId)!,
+            awayTeamId: teamIds.get(g.away.sourceId)!,
+            homeTeamId: teamIds.get(g.home.sourceId)!,
+          })),
+        )
+  /**
+   * A stored college Game nobody is opted into any more (its Prediction was
+   * sold, or it was opened days ahead from a Team page): no LiveGame polls
+   * it live, so this sync keeps its status and score.
+   */
+  const unwatched = (id: string) => optedIn !== null && !optedIn.has(id)
+
   const nowIso = now.toISOString()
   const writes = scheduled.flatMap((g): Array<BatchItem<'sqlite'>> => {
     const id = gameIds.get(g.sourceGameId)!
@@ -185,16 +205,22 @@ export async function syncLeague(
     if (!prior) return [db.insert(games).values(row).onConflictDoNothing()]
     // Once a LiveGame owns a Game (live or later), it writes the row; and
     // an unchanged Game isn't rewritten every minute.
-    if (OWNED_BY_LIVE_GAME.includes(prior.status)) return []
+    const owned = unwatched(id) ? ['final'] : OWNED_BY_LIVE_GAME
+    if (owned.includes(prior.status)) return []
     const update = {
       startsAt: row.startsAt,
-      status: row.status,
+      // Only its LiveGame, woken below, makes it final, with its Plays: until
+      // that works, the next sync wakes it again.
+      status: row.status === 'final' ? prior.status : row.status,
+      ...(unwatched(id)
+        ? { awayScore: row.awayScore, homeScore: row.homeScore }
+        : {}),
       awayRank: row.awayRank,
       homeRank: row.homeRank,
       awayConference: row.awayConference,
       homeConference: row.homeConference,
     }
-    const changed = (Object.keys(update) as Array<keyof typeof update>).some(
+    const changed = (Object.keys(update) as Array<keyof typeof prior>).some(
       (k) => update[k] !== prior[k],
     )
     if (!changed) return []
@@ -202,9 +228,7 @@ export async function syncLeague(
       db
         .update(games)
         .set({ ...update, updatedAt: nowIso })
-        .where(
-          and(eq(games.id, id), notInArray(games.status, OWNED_BY_LIVE_GAME)),
-        ),
+        .where(and(eq(games.id, id), notInArray(games.status, owned))),
     ]
   })
   // Keep each Team's logo current between nightly roster syncs, writing
@@ -240,24 +264,15 @@ export async function syncLeague(
   const [first, ...rest] = writes
   if (first) await db.batch([first, ...rest])
 
-  // A college Game is tracked only when someone opted into it.
-  const optedIn = !isCollege(league)
-    ? null
-    : optIn
-      ? new Set(scheduled.map((g) => gameIds.get(g.sourceGameId)!))
-      : await optedInGames(
-          db,
-          scheduled.map((g) => ({
-            id: gameIds.get(g.sourceGameId)!,
-            awayTeamId: teamIds.get(g.away.sourceId)!,
-            homeTeamId: teamIds.get(g.home.sourceId)!,
-          })),
-        )
   // A past day can hold a hundred Finals to backfill: space their first
   // polls out rather than send every LiveGame to the Source at once.
   let backfills = 0
   const wakes = scheduled
-    .filter((g) => !optedIn || optedIn.has(gameIds.get(g.sourceGameId)!))
+    .filter((g) => {
+      const id = gameIds.get(g.sourceGameId)!
+      // One nobody watches is polled once, over, if it was already stored.
+      return !unwatched(id) || (g.status === 'final' && stored.has(id))
+    })
     .filter((g) =>
       needsTracking(g, stored.get(gameIds.get(g.sourceGameId)!)?.status, now),
     )
@@ -306,6 +321,80 @@ export async function syncLeague(
       { notify: !isTransient(r.reason) },
     )
   }
+}
+
+/** A Game still live this long after it started has been lost track of. */
+export const STUCK_AFTER_MS = 12 * 3_600_000
+/** Stuck this long, the hourly check hasn't been able to finish it. */
+const STUCK_REPORT_AFTER_MS = 36 * 3_600_000
+/** Stuck Games looked at in one pass, the latest first. */
+const STUCK_PER_PASS = 20
+
+/**
+ * Finish Games left live (or delayed) long after they started: the minute's
+ * sync reads only today, so one whose LiveGame gave up, or never ran, would
+ * say it's live for good. Asks the Source about each one's own day and wakes
+ * its LiveGame, which records how it ended. One that really is still being
+ * played is only woken, as every minute's sync does. Run hourly.
+ */
+export async function finishStuckGames(
+  env: CloudflareEnv,
+  now: Date,
+): Promise<number> {
+  const before = (ms: number) => new Date(now.getTime() - ms).toISOString()
+  const stuck = await dbFromD1(env.DB)
+    .select({
+      id: games.id,
+      league: games.league,
+      sportsDay: games.sportsDay,
+      startsAt: games.startsAt,
+      sourceGameId: sourceIds.sourceId,
+    })
+    .from(games)
+    .innerJoin(
+      sourceIds,
+      and(eq(sourceIds.internalId, games.id), eq(sourceIds.entity, 'game')),
+    )
+    .where(
+      and(
+        inArray(games.status, ['live', 'delayed']),
+        lt(games.startsAt, before(STUCK_AFTER_MS)),
+      ),
+    )
+    .orderBy(desc(games.startsAt))
+    .limit(STUCK_PER_PASS)
+  const days = new Map<string, typeof stuck>()
+  for (const g of stuck) {
+    const key = `${g.league} ${g.sportsDay}`
+    days.set(key, [...(days.get(key) ?? []), g])
+  }
+  for (const lost of days.values()) {
+    const [{ league, sportsDay }] = lost
+    const wanted = new Set(lost.map((g) => g.sourceGameId))
+    // One day the Source won't answer for doesn't hold up the others.
+    await syncLeague(env, league, sportsDay, now, {
+      keep: (g) => wanted.has(g.sourceGameId),
+      optIn: true,
+    }).catch((error: unknown) =>
+      reportError(
+        env,
+        'schedule',
+        error,
+        { league, sportsDay },
+        { notify: false },
+      ),
+    )
+  }
+  for (const g of stuck)
+    if (g.startsAt < before(STUCK_REPORT_AFTER_MS))
+      await reportError(
+        env,
+        'stuck-game',
+        new Error(`${g.league}: a Game is still live days after it started`),
+        { gameId: g.id, sportsDay: g.sportsDay },
+        { notify: false },
+      )
+  return stuck.length
 }
 
 /**
@@ -407,6 +496,8 @@ async function storedGames(db: Database, ids: Array<string>) {
     {
       status: string
       startsAt: string
+      awayScore: number
+      homeScore: number
       awayRank: number | null
       homeRank: number | null
       awayConference: Conference | null
@@ -419,6 +510,8 @@ async function storedGames(db: Database, ids: Array<string>) {
         id: games.id,
         status: games.status,
         startsAt: games.startsAt,
+        awayScore: games.awayScore,
+        homeScore: games.homeScore,
         awayRank: games.awayRank,
         homeRank: games.homeRank,
         awayConference: games.awayConference,
