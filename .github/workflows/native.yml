@@ -11,7 +11,9 @@ name: Native
 # The release build happens once, in `release`: pull requests and pushes
 # don't bundle (dispatch with `bundle` for an ad-hoc bundle to try).
 # Pushes to native-rune (the beta channel) and main (stable) also publish
-# an update the installed apps offer (native/README.md "Updates"): the
+# an update the installed apps offer (native/README.md "Updates"), if
+# native/ (its docs aside) differs from the channel's last release. api/schema/
+# alone is only checked against, never built into the app. The
 # bundle signed with the stable identity, zipped, the zip signed with the
 # update key, as a GitHub Release `mac-<channel>-<build>` plus the channel
 # manifest on the rolling release `mac-<channel>-latest`.
@@ -51,6 +53,8 @@ jobs:
       # Test builds keep line tables (backtraces) but no full debug info: a smaller cache to
       # restore and faster links. Release builds are unaffected.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    outputs:
+      publish: ${{ steps.changed.outputs.publish }}
     defaults:
       run:
         working-directory: native
@@ -83,6 +87,22 @@ jobs:
           path: native/.tear-failures/
           if-no-files-found: ignore
           retention-days: 14
+      # Against the last release, not this push: a change whose release failed or was
+      # cancelled still goes out with the next one. In doubt (no release yet), publish.
+      - name: Is there anything new to publish?
+        id: changed
+        if: github.event_name == 'push'
+        env:
+          CHANNEL: ${{ github.ref_name == 'main' && 'stable' || 'beta' }}
+        run: |
+          last="$(git ls-remote --tags origin "refs/tags/mac-$CHANNEL-[0-9]*" | sed -n "s|.*refs/tags/mac-$CHANNEL-\([0-9]*\)$|\1|p" | sort -n | tail -1)"
+          publish=true
+          if [ -n "$last" ]; then
+            git fetch --no-tags --depth=1 origin "refs/tags/mac-$CHANNEL-$last"
+            if git diff --quiet FETCH_HEAD HEAD -- . ':!*.md'; then publish=false; fi
+          fi
+          echo "Last $CHANNEL release: ${last:-none}. Publish: $publish"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
       # On request only: the release build as the app bundle, ad-hoc signed (no secrets in
       # this job). The signed one is built once, by `release`.
       - name: Bundle Sportsline.app
@@ -103,7 +123,9 @@ jobs:
   release:
     name: Release (macOS, ${{ github.ref_name == 'main' && 'stable' || 'beta' }})
     needs: native
-    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'native-rune')
+    if: >-
+      github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'native-rune')
+      && needs.native.outputs.publish == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     # Only this job can write releases; it runs on pushes, never on pull requests.
