@@ -180,9 +180,6 @@ fn plays(s: &State, data: &GameDetail, k: Sig) -> El {
 fn play_row(s: &State, it: &TimelineItem, k: Sig) -> El {
     let sig = it.significance;
     let mut desc = it.description.clone();
-    if it.revised_at.is_some() {
-        desc.push_str(" · updated");
-    }
     // The detail worth a line (WS3): "104.2 mph · 28° · 431 ft", "+12 yds · 1st & 10".
     if let Some(d) = crate::api::detail::play_detail(it).and_then(|d| d.line()) {
         desc.push_str(" · ");

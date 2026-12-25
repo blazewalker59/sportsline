@@ -16,15 +16,6 @@ pub const PREDICTIONS: &[Command] = &[
     Command { id: "predictions.open", name: "Open Prediction", keys: &["enter", "right"], run: open_focused },
     Command { id: "predictions.approve-trade", name: "Approve Trade…", keys: &["a"], run: |s, _| s.ask_approve_first() },
     Command { id: "predictions.reject-trade", name: "Reject Trade", keys: &["r"], run: |s, _| s.reject_first() },
-    Command {
-        id: "predictions.how-picks-work",
-        name: "How Picks Work",
-        keys: &["shift+/"],
-        run: |s, _| {
-            s.more.explain = !s.more.explain;
-            true
-        },
-    },
     Command { id: "predictions.record-week", name: "Record: Last 7 Days", keys: &["alt+1"], run: |s, _| range(s, RangeKey::Week) },
     Command { id: "predictions.record-month", name: "Record: Last 30 Days", keys: &["alt+2"], run: |s, _| range(s, RangeKey::Month) },
     Command { id: "predictions.record-all", name: "Record: All Time", keys: &["alt+3"], run: |s, _| range(s, RangeKey::All) },

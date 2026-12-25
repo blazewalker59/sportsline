@@ -79,7 +79,7 @@ fn a_points_matchup_reads_as_the_webs_sheet() {
     open(&mut rt, demo::NFL);
     // The league's name, then the scoreboard pinned, the race, Starters, Bench, the source.
     assert_eq!(el(&rt, "pane-title").and_then(|e| e.text).as_deref(), Some("Gridiron Gurus"));
-    let order = ["matchup-score", "race", "lineup-starters", "lineup-bench", "roster", "others", "matchup-source"];
+    let order = ["matchup-score", "race", "lineup-starters", "lineup-bench", "roster", "others"];
     for w in order.windows(2) {
         assert!(top(&rt, w[0]) < top(&rt, w[1]), "{} before {}", w[0], w[1]);
     }
@@ -120,7 +120,7 @@ fn a_cell_opens_its_breakdown_and_closes_it() {
 fn a_category_matchup_reads_as_the_webs_sheet() {
     let mut rt = demo_rt((1440.0, 2600.0));
     open(&mut rt, demo::NBA);
-    let order = ["matchup-score", "days", "category-bars", "box-score", "others", "matchup-source"];
+    let order = ["matchup-score", "days", "category-bars", "box-score", "others"];
     for w in order.windows(2) {
         assert!(top(&rt, w[0]) < top(&rt, w[1]), "{} before {}", w[0], w[1]);
     }

@@ -199,7 +199,6 @@ pub const SCENES: &[Scene] = &[
     // Sharp picks, the Record, settings (app/extras.rs).
     ("sharp", |s| {
         s.go(Tab::Predictions);
-        s.more.explain = true;
         s.more.open_picks.insert(format!("{}:1", crate::demo::SPORTS_DAY));
         s.more.open_picks.insert(format!("{}:6", crate::demo::SPORTS_DAY));
     }),
@@ -642,6 +641,7 @@ fn simulate_frame(s: &mut State) {
     let mut revised = second.clone();
     revised.description = format!("{} (SIMULATED revision)", revised.description);
     revised.revised_at = Some(now());
+    revised.revised_facts = vec!["result".into()];
     let mut overturned = third.clone();
     overturned.status = ItemStatus::Overturned;
     let mut overturn = third.clone();

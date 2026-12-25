@@ -105,10 +105,7 @@ fn scope_label(s: &State) -> String {
 /// (as a row) the board.
 fn header(s: &State, k: Sig) -> El {
     let source = if s.is_demo() { "DEMO DATA".to_string() } else { s.viewer.clone().unwrap_or_else(|| "…".into()) };
-    let mut stats = format!("{source} · {} · {} ITEMS", s.tl.sports_day, s.tl.items.len());
-    if s.frames > 0 {
-        stats.push_str(&format!(" · {} LIVE UPDATES", s.frames));
-    }
+    let mut stats = source;
     if let Some(n) = s.note {
         stats.push_str(" · ");
         stats.push_str(n);
@@ -441,7 +438,6 @@ fn catch_up_card(s: &State, k: Sig) -> Option<El> {
         .center_y()
         .grow(1.0)
         .min_w(0.0)
-        .child(led(true))
         .child(
             col().gap(2.0).shrink().min_w(0.0).child(text("CATCH UP").font(LABEL).color(k.live)).child(
                 wrapping(format!("{line} in {} Game{} since you looked", c.game_count, if c.game_count == 1 { "" } else { "s" }))
@@ -588,10 +584,10 @@ fn feed(s: &State, k: Sig) -> El {
         let msg = match &s.conn {
             _ if s.page_loading || s.view.day_loading => "Loading…".to_string(),
             Conn::Connecting if s.view.is_today() => "Loading…".into(),
-            _ if s.view.highlights && !s.tl.items.is_empty() => "No highlights yet. Turn Highlights off (H) to see every Play.".into(),
+            _ if s.view.highlights && !s.tl.items.is_empty() => "No highlights yet.".into(),
             _ if s.view.mine && !s.tl.items.is_empty() => "Nothing that affects you yet.".into(),
             _ if !s.view.is_today() => "Nothing on this Sports Day.".into(),
-            _ => "Nothing yet. Plays will appear here as they happen.".into(),
+            _ => "No plays yet.".into(),
         };
         list = list.child(text(msg).key("empty").role("status").font(SMALL).color(k.muted).padding(24.0).radius(18.0).fill(k.well));
     }
@@ -709,29 +705,25 @@ fn item_label(it: &TimelineItem) -> String {
     if it.status == ItemStatus::Overturned {
         l.push_str(" (overturned)");
     }
+    if revised(it) {
+        l.push_str(". Revised");
+    }
     l
 }
 
-/// What a Scope needs before it shows anything, as the web's Timeline says it.
+/// What a Scope needs before it shows anything: where to set it up.
 fn setup_card(s: &State, setup: &str, k: Sig) -> El {
-    let (title, body, path) = match setup {
-        "following" => {
-            ("Nothing followed yet", "Follow Teams, Players or Leagues (☆ in a Game, or ⚙ for Leagues) and their Plays show here.", None)
-        }
-        "predictions" => {
-            ("Link Kalshi in the web app", "Predictions shows the Games your open Predictions depend on.", Some("/predictions"))
-        }
-        "fantasy" => {
-            ("Link ESPN or Sleeper in the web app", "Fantasy shows Plays by the Players starting in your Matchups.", Some("/fantasy"))
-        }
-        _ => ("No Matchup this week", "Fantasy shows Plays by the Players starting in your Matchups, when there are some.", None),
-    };
-    match path {
-        Some(p) => super::predictions::link_card(s, "scope-setup", title, body, p, k),
-        None => card(k)
-            .key("scope-setup")
-            .child(wrapping(title.to_string()).font(HEADLINE).color(k.fg))
-            .child(wrapping(body.to_string()).font(SMALL).color(k.muted)),
+    let card = |title: &str| card(k).key("scope-setup").child(wrapping(title.to_string()).font(HEADLINE).color(k.fg));
+    match setup {
+        "following" => card("Nothing followed yet").child(
+            row().child(
+                button("scope-follow", "Follow Leagues and Teams", true, k)
+                    .on_press(|s: &mut State| s.open_settings_tab(crate::app::extras::SettingsTab::Leagues)),
+            ),
+        ),
+        "predictions" => super::predictions::link_card(s, "scope-setup", "Link Kalshi in the web app", "/predictions", k),
+        "fantasy" => super::predictions::link_card(s, "scope-setup", "Link ESPN or Sleeper in the web app", "/fantasy", k),
+        _ => card("No Matchup this week"),
     }
 }
 
@@ -782,7 +774,7 @@ fn cluster(s: &State, it: &TimelineItem, k: Sig) -> El {
     if fresh {
         label = label.child(text(" · LIVE").font(LABEL).color(k.live));
     }
-    let mut body = col().gap(4.0).shrink().min_w(0.0).child(label).child(bubble(it, k));
+    let mut body = col().gap(4.0).shrink().min_w(0.0).child(label).child(with_mark(bubble(it, k), it, k));
     if let Some(tags) = stake_tags(it, k) {
         body = body.child(tags);
     }
@@ -803,14 +795,30 @@ fn struck(e: El, s: &str, on: bool) -> El {
     if on { e.strike(0, s.len(), None) } else { e }
 }
 
-/// A Scoring Play or Overturn as a heavy card; anything else as a chat bubble. Revisions say
-/// "updated"; an Overturned Play stays, struck through. The big line is the server's
+/// A Revision worth a mark: it changed the Play's points, result, yards or who made it. An
+/// Overturned Play is struck through, which says more.
+pub fn revised(it: &TimelineItem) -> bool {
+    !it.revised_facts.is_empty() && it.status == ItemStatus::Active
+}
+
+/// A bubble, with an editor's change bar 4 past its right edge when it was `revised`: on the page,
+/// not the Team's tint, and out of the layout (ChatParts.tsx `RevisedMark`).
+fn with_mark(bubble: El, it: &TimelineItem, k: Sig) -> El {
+    if !revised(it) {
+        return bubble;
+    }
+    let bar = el().key(format!("revised-{}", it.id)).size(3.0, 16.0).radius(1.5).fill(k.muted).mr(-7.0);
+    let over = row().absolute(0.0, 0.0).w_full().h_full().center_y().justify_end().child(bar);
+    col().max_w_full().min_w(0.0).items_start().child(bubble).child(over)
+}
+
+/// A Scoring Play or Overturn as a heavy card; anything else as a chat bubble. An Overturned Play
+/// stays, struck through. The big line is the server's
 /// `headline` (no client mapping of `playType`); under the description, the typed detail.
 fn bubble(it: &TimelineItem, k: Sig) -> El {
     let detail = it.detail.as_ref().and_then(|d| d.line());
     let is_struck = it.status == ItemStatus::Overturned;
     let overturn = it.kind == ItemKind::Overturn;
-    let revised = it.revised_at.is_some();
     let headline = it.headline.clone().unwrap_or_default();
     if it.significance == Some(Significance::Scoring) || overturn {
         let (fill, ink) = if overturn { (k.surface, k.fg) } else { (k.fg, k.bg) };
@@ -819,16 +827,13 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
         if is_struck {
             b = b.opacity(0.6);
         }
-        let mut tag = if overturn {
+        let tag = if overturn {
             "OVERTURN".to_string()
         } else if is_struck {
             "SCORE · OVERTURNED".into()
         } else {
             "SCORE".into()
         };
-        if revised {
-            tag.push_str(" · UPDATED");
-        }
         let head = if overturn { it.headline.clone().unwrap_or_else(|| "Overturned".into()) } else { headline.clone() }.to_uppercase();
         let head_el = if head.is_empty() { el() } else { struck(text(head.clone()).font(HEADLINE).color(ink), &head, is_struck) };
         b.child(row().gap(8.0).center_y().child(led(!overturn && !is_struck)).child(text(tag).font(LABEL).color(if overturn {
@@ -886,9 +891,6 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
         let lead_len = line.len();
         line.push_str(&it.description);
         let desc_end = line.len();
-        if revised {
-            line.push_str("  · updated");
-        }
         if is_struck {
             line.push_str("  · overturned");
         }
@@ -923,5 +925,24 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
             b = b.opacity(0.6);
         }
         b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_revision_that_matters_is_marked() {
+        let s = State::demo(crate::config::Config { base: String::new(), token: None, dev: crate::config::Dev::default() });
+        let mut it = s.tl.ordered()[5].clone();
+        it.status = ItemStatus::Active;
+        it.revised_at = Some("2026-12-05T23:59:00Z".into());
+        it.revised_facts = vec![];
+        assert!(!revised(&it), "a tackler added, or an older server");
+        it.revised_facts = vec!["yards".into()];
+        assert!(revised(&it));
+        it.status = ItemStatus::Overturned;
+        assert!(!revised(&it), "struck through instead");
     }
 }

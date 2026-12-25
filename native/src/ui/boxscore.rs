@@ -113,9 +113,7 @@ pub fn box_card(b: &GameBox, g: &GameSummary, ui: &GameUi, k: Sig) -> El {
     }
     tabs.push(cmd_tab("box.home", g.home_team.abbreviation.clone(), view == BoxView::Home, k));
     let body = match view {
-        BoxView::Teams if !totals.is_empty() => {
-            team_totals(&totals, b.team_stats.as_ref().is_none_or(|v| v.as_array().is_none_or(|a| a.is_empty())), g, k)
-        }
+        BoxView::Teams if !totals.is_empty() => team_totals(&totals, g, k),
         BoxView::Home => team_tables(b, g, Side::Home, ui, k),
         _ => team_tables(b, g, Side::Away, ui, k),
     };
@@ -421,7 +419,7 @@ pub fn team_stats_of(b: &GameBox, g: &GameSummary) -> Vec<TeamStat> {
     if own.is_empty() { table_team_stats(b, g) } else { own }
 }
 
-fn team_totals(stats: &[TeamStat], summed: bool, g: &GameSummary, k: Sig) -> El {
+fn team_totals(stats: &[TeamStat], g: &GameSummary, k: Sig) -> El {
     let mut rows = vec![];
     for (i, s) in stats.iter().enumerate() {
         let leader = stat_leader(s);
@@ -474,11 +472,7 @@ fn team_totals(stats: &[TeamStat], summed: bool, g: &GameSummary, k: Sig) -> El 
             .focus_fill(k.well),
         );
     }
-    let mut c = col().key("team-totals").role("list").label("Team stats").focus_group().w_full().min_w(0.0).gap(2.0).children(rows);
-    if summed {
-        c = c.child(text("Added up from the players’ lines.").font(LABEL_LIGHT).color(k.muted).px(6.0).pt(4.0));
-    }
-    c
+    col().key("team-totals").role("list").label("Team stats").focus_group().w_full().min_w(0.0).gap(2.0).children(rows)
 }
 
 #[cfg(test)]

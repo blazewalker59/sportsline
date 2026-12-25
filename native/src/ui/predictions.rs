@@ -30,19 +30,16 @@ fn header(k: Sig) -> El {
 }
 
 /// "Link it in the web app": the page there where linking lives.
-pub fn link_card(s: &State, key: &'static str, title: &str, body: &str, path: &'static str, k: Sig) -> El {
+pub fn link_card(s: &State, key: &'static str, title: &str, path: &'static str, k: Sig) -> El {
     let url = format!("{}{path}", s.config.base);
     let label = format!("Open {}", crate::config::host(&url));
-    card(k)
-        .key(key)
-        .child(wrapping(title.to_string()).font(HEADLINE).color(k.fg))
-        .child(wrapping(body.to_string()).font(SMALL).color(k.muted))
-        .child(row().child(button("open-web", &label, true, k).on_press(move |_: &mut State, tx: &mut rune::Tx| {
+    card(k).key(key).child(wrapping(title.to_string()).font(HEADLINE).color(k.fg)).child(row().child(
+        button("open-web", &label, true, k).on_press(move |_: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
             }
-        })))
-        .child(wrapping("Linking stays in the web app: the Mac app only reads.").font(LABEL_LIGHT).color(k.muted))
+        }),
+    ))
 }
 
 fn stat(label: &str, value: String, color: Color, k: Sig) -> El {
@@ -68,14 +65,7 @@ pub fn list(s: &State, ui: Ui) -> El {
         }
     };
     if !p.linked {
-        list = list.child(link_card(
-            s,
-            "link-kalshi",
-            "Link Kalshi in the web app",
-            "Your Predictions come from a read-only Kalshi key. Add one on the Predictions page in Sportsline on the web, then refresh here.",
-            "/predictions",
-            k,
-        ));
+        list = list.child(link_card(s, "link-kalshi", "Link Kalshi in the web app", "/predictions", k));
         return list_column("predictions-col", None, list);
     }
     if let Some(c) = p.connection.as_ref().filter(|c| c.status == "error") {

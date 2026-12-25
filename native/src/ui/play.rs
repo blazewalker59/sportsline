@@ -70,8 +70,8 @@ pub fn view(s: &State, d: &PlayView, ui: Ui) -> El {
     if item.status == ItemStatus::Overturned {
         tags = tags.child(badge("Later overturned", true, k));
     }
-    if item.revised_at.is_some() && item.status == ItemStatus::Active {
-        tags = tags.child(badge("Updated by the scorer", false, k));
+    if super::timeline::revised(item) {
+        tags = tags.child(badge(&revised_label(&item.revised_facts), false, k));
     }
     if matches!(&detail, Some(PlayDetail::Mlb(m)) if m.reviewed) {
         tags = tags.child(badge("Reviewed", false, k));
@@ -161,11 +161,10 @@ pub fn view(s: &State, d: &PlayView, ui: Ui) -> El {
                     ))
             })
             .collect();
-        let mut players = col().w_full().gap(4.0).child(list("play-players", "Players", rows, k));
-        if item.league == League::Mlb {
-            players = players.child(text("STATS ARE FOR THIS GAME, THROUGH THIS PLAY.").font(LABEL_LIGHT).color(k.muted).px(4.0));
-        }
-        body = body.child(titled("play-people", if d.players.len() == 1 { "Involved player" } else { "Players" }, None, players, k));
+        let players = list("play-players", "Players", rows, k);
+        let title = if d.players.len() == 1 { "Involved player" } else { "Players" };
+        let title = if item.league == League::Mlb { format!("{title} · this game") } else { title.to_string() };
+        body = body.child(titled("play-people", &title, None, players, k));
     }
     pane(s, "play-pane", "Play".into(), None, body, ui)
 }
@@ -337,4 +336,16 @@ fn nhl(h: &HockeyPlay, lit: bool, k: Sig) -> El {
         c = c.child(col().w_full().padding(12.0).radius(18.0).fill(k.surface).border(1.0, k.border).child(rink(x, y, lit, k)));
     }
     c
+}
+/// "Revised yards", "Revised result, player" (PlayDetailScreen.tsx `revisedLabel`).
+fn revised_label(facts: &[String]) -> String {
+    let words: Vec<&str> = facts
+        .iter()
+        .filter_map(|f| match f.as_str() {
+            "score" | "result" | "yards" => Some(f.as_str()),
+            "players" => Some("player"),
+            _ => None,
+        })
+        .collect();
+    format!("Revised {}", words.join(", ")).trim_end().to_string()
 }

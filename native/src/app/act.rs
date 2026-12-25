@@ -408,7 +408,7 @@ impl State {
                 for r in self.backend.request(Request::Scopes) {
                     self.apply(r);
                 }
-                self.notice = Some(Notice { text: "Saved. All shows the Leagues you left on, in this order.".into(), scope: None });
+                self.notice = Some(Notice { text: "Saved.".into(), scope: None });
             }
             Response::LeagueOrdered(Err(e)) => self.fail(&e),
             Response::Quoted(r) => {
@@ -560,7 +560,7 @@ pub fn move_outcome(m: &FantasyMove) -> String {
         "pending" => format!("{what}: waiting on waivers."),
         "refused" => format!("ESPN said no{}.", m.reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default()),
         "lost" => "It didn’t go through. Nothing changed.".into(),
-        _ => "Sent; ESPN hasn’t answered. It settles at the league’s next sync.".into(),
+        _ => "No answer from ESPN. It may have gone through: check Activity before trying again.".into(),
     }
 }
 

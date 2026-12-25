@@ -53,56 +53,29 @@ impl Default for AlertLevels {
     }
 }
 
-/// One choice on a source's switch: its value, the key's word, its name and what it sends.
+/// One choice on a source's switch: its value and the key's words.
 pub struct Choice<T> {
     pub value: T,
     pub short: &'static str,
-    pub label: &'static str,
-    pub hint: &'static str,
 }
 
 /// The web's CHOICES, word for word.
 pub const FOLLOWING: [Choice<FollowingLevel>; 3] = [
-    Choice {
-        value: FollowingLevel::Scores,
-        short: "Scores",
-        label: "Scores & finals",
-        hint: "Every score, overturned score and final in your Teams’ and Players’ games; NBA lead changes only in close fourth quarters and overtime.",
-    },
-    Choice { value: FollowingLevel::Finals, short: "Finals", label: "Finals only", hint: "Just how each game ended." },
-    Choice { value: FollowingLevel::Off, short: "Off", label: "Off", hint: "" },
+    Choice { value: FollowingLevel::Scores, short: "All scores" },
+    Choice { value: FollowingLevel::Finals, short: "Finals" },
+    Choice { value: FollowingLevel::Off, short: "Off" },
 ];
 
 pub const PREDICTIONS: [Choice<PredictionLevel>; 3] = [
-    Choice {
-        value: PredictionLevel::Key,
-        short: "Key",
-        label: "Key moments",
-        hint: "Your odds swinging 20+ points, a combo leg hitting or missing, and the result.",
-    },
-    Choice {
-        value: PredictionLevel::Scores,
-        short: "+Scores",
-        label: "Key moments + every score",
-        hint: "Also every scoring play in your Predictions’ games; NBA lead changes only in close fourth quarters and overtime.",
-    },
-    Choice { value: PredictionLevel::Off, short: "Off", label: "Off", hint: "" },
+    Choice { value: PredictionLevel::Key, short: "Key moments" },
+    Choice { value: PredictionLevel::Scores, short: "+ Scores" },
+    Choice { value: PredictionLevel::Off, short: "Off" },
 ];
 
 pub const FANTASY: [Choice<FantasyLevel>; 3] = [
-    Choice {
-        value: FantasyLevel::Key,
-        short: "Both",
-        label: "Key events, both teams",
-        hint: "Scores by any starter; NBA point thresholds, double-doubles and standout stat lines; plus your starters’ big plays.",
-    },
-    Choice {
-        value: FantasyLevel::Mine,
-        short: "Mine",
-        label: "Key events, my starters",
-        hint: "Only your own starters’ scores, milestones and big plays.",
-    },
-    Choice { value: FantasyLevel::Off, short: "Off", label: "Off", hint: "" },
+    Choice { value: FantasyLevel::Key, short: "Both teams" },
+    Choice { value: FantasyLevel::Mine, short: "My starters" },
+    Choice { value: FantasyLevel::Off, short: "Off" },
 ];
 
 /// Where the price display is saved (`{priceDisplay}` in, the saved `{priceDisplay}` back). A
@@ -162,7 +135,7 @@ mod tests {
             json!({"following":"scores","predictions":"key","fantasy":"key"})
         );
         assert!(serde_json::from_str::<AlertLevels>(r#"{"following":"loud","predictions":"key","fantasy":"key"}"#).is_err());
-        assert_eq!(FOLLOWING.iter().map(|c| c.short).collect::<Vec<_>>(), ["Scores", "Finals", "Off"]);
+        assert_eq!(FOLLOWING.iter().map(|c| c.short).collect::<Vec<_>>(), ["All scores", "Finals", "Off"]);
     }
 
     fn schema(name: &str) -> serde_json::Value {

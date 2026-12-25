@@ -158,7 +158,7 @@ fn a_typed_count_must_be_priced_before_the_key_holds() {
     settle(&mut rt);
     rt.update(|s, _| s.more.cash_count = rune::TextEdit::new("12"));
     settle(&mut rt);
-    assert!(rt.find("count-unpriced").is_some(), "no price shown for another count");
+    assert!(rt.find("proceeds").is_none(), "no price shown for another count");
     assert!(rt.find("hold-blocked").is_some());
     rt.click("count-quote");
     settle(&mut rt);

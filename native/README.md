@@ -258,8 +258,8 @@ native"), each with a fresh `Idempotency-Key` and retried with the same one when
 ## Predictions, Sharp picks and the Record
 
 - **Sharp picks** (`/sharp`, `/sharp/history`): the day's slate, each pick opening to its fee,
-  form, sources and Open in Kalshi; the combo with its legs and "take it under"; how picks work;
-  the picks' record (beat the close, closing line value, return by grade, calibration).
+  form, sources and Open in Kalshi; the combo with its legs and "take it under"; the
+  picks' record (beat the close, closing line value, return by grade, calibration).
 - **Your record** (`/predictions/record/summary`, built on the server): 7D, 30D, all, or two
   days picked (in the Mac's zone); totals, the trend chart, "are you beating the odds?", what's
   worth noticing, and breakdowns by sport, market, combo size and leg.
