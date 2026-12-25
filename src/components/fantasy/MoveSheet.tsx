@@ -8,6 +8,7 @@
 
 import { useState } from 'react'
 import { POSITIONS, headshotOf, injuryLabel } from './format'
+import type { ReactNode } from 'react'
 import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
 import type { FantasyMove, MoveKind } from '@/lib/fantasy/moves'
 import type { MoveOptions } from '@/lib/fantasy/rosterMoves'
@@ -15,7 +16,7 @@ import type { FantasySport } from '@/lib/fantasy/sports'
 import { Sheet } from '@/components/chat/Sheet'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { PlayerButton } from '@/components/players/playerSheet'
-import { moveSummary } from '@/lib/fantasy/moves'
+import { landsLabel, moveSummary } from '@/lib/fantasy/moves'
 import { useMakeMove } from '@/lib/fantasy/useFantasy'
 import { cn } from '@/lib/utils'
 
@@ -32,8 +33,10 @@ const TITLE: Record<MoveKind, string> = {
 export function outcomeText(move: FantasyMove): string {
   const what = moveSummary(move)
   switch (move.status) {
-    case 'done':
-      return `Done: ${what}.`
+    case 'done': {
+      const lands = landsLabel(move.landsOn)
+      return `Done: ${what}.${lands ? ` ${move.add ? 'In' : 'Out'} ${lands}.` : ''}`
+    }
     case 'pending':
       return `Waiting on waivers: ${what}.`
     case 'lost':
@@ -83,6 +86,8 @@ export function MoveSheet({
     bid: amount,
   })
   const result = make.data
+  // Said only when it isn't now; a claim lands when waivers run.
+  const lands = intent.kind === 'claim' ? null : landsLabel(options.landsOn)
   return (
     <Sheet title={TITLE[intent.kind]} onClose={onClose}>
       {intent.kind !== 'drop' && (
@@ -112,6 +117,7 @@ export function MoveSheet({
                 .join(' · ')}
             </span>
           </span>
+          {lands && !result && <Lands>In {lands}</Lands>}
         </PlayerButton>
       )}
       {result ? (
@@ -157,6 +163,7 @@ export function MoveSheet({
                     .filter(Boolean)
                     .join(' · ')}
                   avatar={headshotOf(sport, p)}
+                  lands={dropId === p.espnId && lands ? `Out ${lands}` : null}
                 />
               ))}
             </ul>
@@ -217,6 +224,10 @@ export function MoveSheet({
               add,
               dropId,
               bid: amount,
+              landsOn:
+                intent.kind === 'claim'
+                  ? null
+                  : (options.landsOn?.period ?? null),
             })
           }
           className="key key-ink inline-flex min-h-11 items-center justify-center rounded-control px-4 text-3xs font-bold uppercase"
@@ -228,18 +239,25 @@ export function MoveSheet({
   )
 }
 
+/** When a move lands, beside who it moves. */
+function Lands({ children }: { children: ReactNode }) {
+  return <span className="shrink-0 text-2xs font-semibold">{children}</span>
+}
+
 function DropChoice({
   checked,
   onChange,
   label,
   detail,
   avatar,
+  lands,
 }: {
   checked: boolean
   onChange: () => void
   label: string
   detail?: string
   avatar?: string | null
+  lands?: string | null
 }) {
   return (
     <li>
@@ -265,6 +283,7 @@ function DropChoice({
             <span className="block truncate text-2xs text-muted">{detail}</span>
           )}
         </span>
+        {lands && <Lands>{lands}</Lands>}
       </label>
     </li>
   )

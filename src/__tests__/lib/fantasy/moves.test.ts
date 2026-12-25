@@ -7,7 +7,9 @@ import {
   budgetOf,
   checkMove,
   espnReason,
+  landsLabel,
   moveBody,
+  movePeriods,
   moveSummary,
   readMoveReply,
   rosteredBy,
@@ -44,18 +46,20 @@ describe('moveBody', () => {
     })
   })
 
-  it('sends an add or a drop as a free-agent move, bidding nothing', () => {
-    const drop = moveBody({
-      kind: 'drop',
+  it('sends an add as a free-agent move and a drop alone as a roster one, neither with a bid', () => {
+    const base = {
       teamId: 3,
       memberId: '{ABCD}',
       scoringPeriod: 40,
-      add: null,
       drop: 22,
       bid: 5,
-    })
-    expect(drop.type).toBe('FREEAGENT')
-    expect(drop.bidAmount).toBe(0)
+    }
+    const add = moveBody({ ...base, kind: 'add', add: 11 })
+    expect(add.type).toBe('FREEAGENT')
+    expect(add).not.toHaveProperty('bidAmount')
+    const drop = moveBody({ ...base, kind: 'drop', add: null })
+    expect(drop.type).toBe('ROSTER')
+    expect(drop).not.toHaveProperty('bidAmount')
     expect(drop.items).toEqual([{ playerId: 22, type: 'DROP', fromTeamId: 3 }])
   })
 })
@@ -232,6 +236,39 @@ describe('budgetOf', () => {
       ),
     ).toEqual({ left: 63, total: 100, minimum: 1 })
     expect(budgetOf({ settings: {} }, 3)).toBeNull()
+  })
+})
+
+describe('movePeriods', () => {
+  const at = (latest?: number, transaction?: number): WireLeague => ({
+    scoringPeriodId: 40,
+    status: {
+      latestScoringPeriod: latest,
+      transactionScoringPeriod: transaction,
+    },
+  })
+
+  it('takes ESPN’s word for when a move lands', () => {
+    expect(movePeriods(at(67, 67))).toEqual({ current: 67, lands: 67 })
+    expect(movePeriods(at(67, 68))).toEqual({ current: 67, lands: 68 })
+  })
+
+  it('never lands one before now, or nowhere', () => {
+    expect(movePeriods(at(1, 0))).toEqual({ current: 1, lands: 1 })
+    expect(movePeriods({ scoringPeriodId: 40 })).toEqual({
+      current: 40,
+      lands: 40,
+    })
+  })
+})
+
+describe('landsLabel', () => {
+  it('is the day or the week, and nothing for now', () => {
+    const lands = { period: 68, date: '2026-12-26', isNow: false }
+    expect(landsLabel(lands)).toBe('Sat')
+    expect(landsLabel({ period: 17, date: null, isNow: false })).toBe('Week 17')
+    expect(landsLabel({ ...lands, isNow: true })).toBeNull()
+    expect(landsLabel(null)).toBeNull()
   })
 })
 

@@ -47,7 +47,7 @@ import {
   moveOptionsQuery,
   whatIfQuery,
 } from '@/lib/fantasy/queries'
-import { MOVE_STATUS, moveSummary } from '@/lib/fantasy/moves'
+import { MOVE_STATUS, landsLabel, moveSummary } from '@/lib/fantasy/moves'
 import { timeAgo, useNow } from '@/components/timeline/format'
 import { SPORTS } from '@/lib/fantasy/sports'
 import { useFantasyLeague } from '@/lib/fantasy/useFantasy'
@@ -391,6 +391,9 @@ function YourMoves({
                   )}
                 >
                   {MOVE_STATUS[m.status]}
+                  {m.status === 'done' &&
+                    landsLabel(m.landsOn) &&
+                    ` · ${landsLabel(m.landsOn)}`}
                 </span>
                 {now !== null && (
                   <span className="block text-3xs text-muted uppercase">

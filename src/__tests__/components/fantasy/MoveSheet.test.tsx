@@ -8,6 +8,7 @@ const move = (over: Partial<FantasyMove>): FantasyMove => ({
   add: { espnId: 2, name: 'Bub Carrington' },
   drop: null,
   bid: 3,
+  landsOn: null,
   status: 'pending',
   reason: null,
   createdAt: 'x',
@@ -27,5 +28,27 @@ describe('outcomeText', () => {
     expect(outcomeText(move({ kind: 'add', bid: null, status: 'done' }))).toBe(
       'Done: Add Bub Carrington.',
     )
+  })
+
+  it('gives the day only when it isn’t today', () => {
+    const lands = { period: 68, date: '2026-12-26', isNow: false }
+    const add = { kind: 'add', bid: null, status: 'done' } as const
+    expect(outcomeText(move({ ...add, landsOn: lands }))).toBe(
+      'Done: Add Bub Carrington. In Sat.',
+    )
+    expect(
+      outcomeText(move({ ...add, landsOn: { ...lands, isNow: true } })),
+    ).toBe('Done: Add Bub Carrington.')
+    expect(
+      outcomeText(
+        move({
+          ...add,
+          kind: 'drop',
+          drop: { espnId: 3, name: 'Al' },
+          add: null,
+          landsOn: lands,
+        }),
+      ),
+    ).toBe('Done: Drop Al. Out Sat.')
   })
 })

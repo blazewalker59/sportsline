@@ -61,7 +61,13 @@ import {
   readTimelineChanges,
   timelineChangesInput,
 } from '@/lib/timeline/changes'
-import { PriceConflict, TooSoon, TryAgain, UserError } from '@/lib/userError'
+import {
+  LandingChanged,
+  PriceConflict,
+  TooSoon,
+  TryAgain,
+  UserError,
+} from '@/lib/userError'
 import { readViewerState, viewerView } from '@/lib/viewer/read'
 import { apiScopes, revokeDevice } from '@/lib/agents/tokens'
 import {
@@ -789,6 +795,19 @@ async function errorResponse(
   }
   if (error instanceof PriceConflict) {
     return apiError(409, error.code, error.message)
+  }
+  if (error instanceof LandingChanged) {
+    const body: ApiError = {
+      error: {
+        code: 'landing_changed',
+        message: error.message,
+        landsOn: error.landsOn,
+      },
+    }
+    return Response.json(body, {
+      status: 409,
+      headers: { 'cache-control': 'no-store' },
+    })
   }
   // An action's own id (a moveId) already used for something else.
   if (error instanceof UserError && error.status === 422) {

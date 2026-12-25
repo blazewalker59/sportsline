@@ -314,17 +314,21 @@ export async function seasonLeague(
 export const HISTORY_ADDRESS_FROM = 2018
 
 /**
- * A league's teams, rosters and settings (waiver budgets) as they are now:
- * the check before a move, lighter than the whole of leagueViews.
+ * A league's teams, rosters and settings (waiver budgets) as they are now,
+ * or in a scoring period: the check before a move, lighter than the whole
+ * of leagueViews.
  */
 export function leagueRosters(
   session: EspnSession,
   sport: FantasySport,
   season: number,
   leagueId: string,
+  scoringPeriod?: number,
 ): Promise<WireLeague> {
+  const period =
+    scoringPeriod === undefined ? '' : `&scoringPeriodId=${scoringPeriod}`
   return get(
-    `${leagueUrl(sport, season, leagueId)}?view=mTeam&view=mRoster&view=mSettings`,
+    `${leagueUrl(sport, season, leagueId)}?view=mTeam&view=mRoster&view=mSettings&view=mStatus${period}`,
     session,
   )
 }
