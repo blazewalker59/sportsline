@@ -72,6 +72,8 @@ pub struct Phone {
     pub nav: nav::Nav,
     /// Each opened Game's screen, as it was left.
     pub games: std::collections::HashMap<String, game::Look>,
+    /// The web address was tried and no sign-in has finished since: the app's scheme is used until one does.
+    pub skip_link: bool,
     /// When the first load was last tried, while it keeps failing.
     tried: Option<Instant>,
     /// When what's said over the dock came up.

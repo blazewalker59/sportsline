@@ -91,17 +91,29 @@ impl Attempt {
         one("code").filter(sound).ok_or(SignInError::NoToken)
     }
 
-    /// Trade the code for this phone's token. Never tried twice: the server spends the code on the
+    /// Trade the code for this phone's token. Never sent twice: the server spends the code on the
     /// first try, whatever became of it. Blocks.
     pub fn redeem(self, base: &str, code: &str) -> Result<String, String> {
         const AGAIN: &str = "That sign-in didn't finish. Start again.";
         // A redirect would send the code and its verifier somewhere else.
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).redirects(0).user_agent(api::user_agent()).build();
         let body = serde_json::json!({ "code": code, "code_verifier": self.verifier, "state": self.state });
-        let sent = agent
-            .post(&format!("{}/native/connect/token", base.trim_end_matches('/')))
-            .set("Content-Type", "application/json")
-            .send_string(&body.to_string());
+        let mut waits = [1, 2].into_iter();
+        let sent = loop {
+            let sent = agent
+                .post(&format!("{}/native/connect/token", base.trim_end_matches('/')))
+                .set("Content-Type", "application/json")
+                .send_string(&body.to_string());
+            // Not connected, so nothing was sent and the code is unspent: a phone's first try after the
+            // sheet closes can find the network still waking.
+            match &sent {
+                Err(ureq::Error::Transport(e)) if matches!(e.kind(), ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed) => {
+                    let Some(s) = waits.next() else { break sent };
+                    std::thread::sleep(Duration::from_secs(s));
+                }
+                _ => break sent,
+            }
+        };
         let (status, text) = match sent {
             Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_string().unwrap_or_default()),
             Err(ureq::Error::Transport(e)) => {
@@ -275,6 +287,24 @@ mod tests {
         ] {
             assert!(redeem(reply).0.unwrap_err().ends_with("Start again."));
         }
+    }
+
+    #[test]
+    fn a_code_never_sent_is_tried_again() {
+        // Nobody listens at first.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        drop(l);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            let (mut s, _) = TcpListener::bind(at).unwrap().accept().unwrap();
+            let _ = s.read(&mut [0u8; 4096]).unwrap();
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 27\r\nConnection: close\r\n\r\n{\"token\":\"sl_abcdefgh1234\"}").unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let got = Attempt::new(Way::Scheme).unwrap().redeem(&format!("http://{at}"), CODE);
+        assert_eq!(got, Ok("sl_abcdefgh1234".into()));
+        t.join().unwrap();
     }
 
     #[test]

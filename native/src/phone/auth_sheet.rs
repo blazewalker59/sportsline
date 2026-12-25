@@ -63,7 +63,11 @@ pub fn open(url: &str, way: Way, done: impl Fn(Closed) + 'static) -> Result<(), 
         let (url, error) = unsafe { (url.as_ref(), error.as_ref()) };
         done(match (url.and_then(|u| u.absoluteString()), error) {
             (Some(u), _) => Closed::Url(u.to_string()),
-            (None, Some(e)) => closed(e.code(), e.localizedFailureReason().map(|r| r.to_string())),
+            (None, Some(e)) => {
+                // The reason has been seen where Apple puts reasons; in case it moves, look for it anywhere.
+                let anywhere = || Some(format!("{:?}", e.userInfo())).filter(|i| i.contains("ssociated"));
+                closed(e.code(), e.localizedFailureReason().map(|r| r.to_string()).or_else(anywhere))
+            }
             (None, None) => Closed::Failed("no answer".into()),
         });
     });

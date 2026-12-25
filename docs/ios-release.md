@@ -13,7 +13,8 @@ native/ios/testflight.sh --upload     # archives, signs, checks, uploads
 Or on GitHub: Actions → "iPhone TestFlight" → Run workflow, with **upload** ticked. It only ever starts by hand.
 
 - **Build number:** the UTC time (`202612241605`). It always grows, from CI or this Mac, with nothing to commit.
-- **Version:** `MARKETING_VERSION` in `native/ios/App.xcconfig`, raised by hand.
+- **Version:** `MARKETING_VERSION` in `native/ios/App.xcconfig`, raised by hand. TestFlight doesn't need it to match the
+  version being prepared in App Store Connect; submitting to the App Store does, so both are 1.0.
 - **Refused before upload:** uncommitted changes, a key inside the repo, or anything `check-app.sh` finds.
 - **Internal only:** builds are marked for TestFlight's internal testers (people on the App Store Connect team), which
   needs no review by Apple. For outside testers, set `INTERNAL_ONLY=false`; the first such build is reviewed.

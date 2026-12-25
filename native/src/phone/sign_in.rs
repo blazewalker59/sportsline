@@ -11,7 +11,7 @@ use super::connect::{Attempt, Closed, Way};
 use super::{Frame, icons, wide_key, wide_key_with};
 use crate::api::Client;
 use crate::api::actions::{ActionError, Transport, new_key, post};
-use crate::app::{self, Auth, State};
+use crate::app::{Auth, State};
 use crate::auth::{self, SignInError};
 use crate::log;
 use crate::ui::signal::*;
@@ -38,13 +38,14 @@ fn start(s: &mut State) {
     // Your own iPhone, while the released server has only the Mac's sign-in (ios/device.sh).
     #[cfg(all(feature = "loopback", target_os = "ios"))]
     {
-        app::sign_in::start_with(s, |url| super::auth_sheet::open(url, Way::Scheme, |_| crate::backend::on_ui(|s, _| cancelled(s))));
+        crate::app::sign_in::start_with(s, |url| super::auth_sheet::open(url, Way::Scheme, |_| crate::backend::on_ui(|s, _| cancelled(s))));
     }
     #[cfg(not(all(feature = "loopback", target_os = "ios")))]
     {
         // A development build can try the link first against a local server, to see it fall back.
         let link = cfg!(debug_assertions) && std::env::var_os("SPORTSLINE_SIGNIN_LINK").is_some();
-        attempt(s, if link { Way::Link } else { Way::first(&s.config.base) });
+        let first = if link { Way::Link } else { Way::first(&s.config.base) };
+        attempt(s, if s.phone.skip_link { Way::Scheme } else { first });
     }
 }
 
@@ -55,12 +56,20 @@ fn cancelled(s: &mut State) {
     }
 }
 
+/// Open the sheet, back by `way`. Until a sign-in finishes, the link is tried once:
+/// how iOS says it can't confirm the link isn't documented, and one that never finishes looks like a
+/// cancel.
 fn attempt(s: &mut State, way: Way) {
+    s.phone.skip_link |= way == Way::Link;
     let try_ = Attempt::new(way).and_then(|a| show(&a.url(&s.config.base, "iPhone"), a.way, a.id).map(|()| a));
     match try_ {
         Ok(a) => {
             s.phone.attempt = Some(a);
             s.auth = Auth::Waiting;
+        }
+        Err(e) if way == Way::Link => {
+            log::warn("auth", format!("no sheet for the link ({e}): using the app's scheme"));
+            attempt(s, Way::Scheme);
         }
         Err(e) => s.signed_out(Some(format!("Couldn't start signing in: {e}"))),
     }
@@ -94,12 +103,33 @@ fn closed(s: &mut State, id: u64, how: Closed) {
             return;
         }
         match got {
-            Ok(token) => app::sign_in::keep(&base, &token),
+            Ok(token) => keep(base, token),
             Err(why) => crate::backend::on_ui(move |s, _| {
                 if s.auth == Auth::Waiting {
                     s.signed_out(Some(why));
                 }
             }),
+        }
+    });
+}
+
+/// Keep the new token, then open the app as a launch does: a first load that's slow or fails is
+/// tried again there, and doesn't cost the sign-in. Blocks.
+fn keep(base: String, token: String) {
+    if let Err(e) = auth::save(&base, &token) {
+        log::warn("auth", format!("couldn't keep the sign-in: {e}"));
+    }
+    crate::backend::on_ui(move |s, _| {
+        if s.auth == Auth::Waiting {
+            log::info("auth", "signed in");
+            s.phone.skip_link = false;
+            s.signed_in(Client::new(&base, &token), false, None);
+        } else {
+            // Given up on meanwhile.
+            std::thread::spawn(move || {
+                auth::forget(&base);
+                revoke(&Client::new(&base, &token));
+            });
         }
     });
 }
@@ -125,6 +155,10 @@ fn answer(s: &mut State, id: u64, how: Closed) -> Option<(Attempt, String)> {
         // Once: the scheme has no link to confirm.
         Closed::NoLink if tried.way == Way::Link => {
             log::warn("auth", "iOS couldn't confirm sportsline.dev names this app: using its scheme");
+            attempt(s, Way::Scheme);
+        }
+        Closed::Failed(e) if tried.way == Way::Link => {
+            log::warn("auth", format!("the sheet for the link failed ({e}): using the app's scheme"));
             attempt(s, Way::Scheme);
         }
         Closed::NoLink => s.signed_out(Some("The sign-in page didn't open. Try again.".into())),
@@ -265,7 +299,29 @@ mod tests {
             assert!(answer(&mut s, id, Closed::Cancelled).is_none());
             assert_eq!(why(&s), None);
             assert!(s.phone.attempt.is_none());
+            // iOS may call an unconfirmed link a cancel: the next try doesn't depend on it.
+            assert_eq!(s.phone.skip_link, way == Way::Link);
         }
+    }
+
+    #[test]
+    fn the_link_is_tried_once_until_a_sign_in_finishes() {
+        let (mut s, id, _) = waiting(Way::Link);
+        answer(&mut s, id, Closed::Cancelled);
+        attempt(&mut s, Way::Scheme);
+        let id = s.phone.attempt.as_ref().unwrap().id;
+        answer(&mut s, id, Closed::Cancelled);
+        assert!(s.phone.skip_link);
+    }
+
+    #[test]
+    fn a_sheet_that_fails_on_the_link_tries_the_scheme_once() {
+        let (mut s, id, _) = waiting(Way::Link);
+        assert!(answer(&mut s, id, Closed::Failed("error 9".into())).is_none());
+        let next = s.phone.attempt.as_ref().map(|a| (a.id, a.way)).unwrap();
+        assert!(s.auth == Auth::Waiting && next.1 == Way::Scheme);
+        assert!(answer(&mut s, next.0, Closed::Failed("error 9".into())).is_none());
+        assert!(why(&s).is_some());
     }
 
     #[test]

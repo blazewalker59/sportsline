@@ -230,7 +230,8 @@ reads this table, which every Google sign-in does, so abandoned codes need no cl
 
 **When the app falls back to 2:** iOS reports a missing link with the same error code as a cancelled sheet (1), with a
 failure reason attached. The app starts again on 2 only when that reason is there, once, with a new `state` and
-verifier. This needs confirming on a real iPhone.
+verifier. Any other failure of 1 does the same, and after a cancel the next try is by 2, so a phone that reports an
+unconfirmed link some other way still signs in. This needs confirming on a real iPhone.
 
 ### Beside the Mac's flow
 
