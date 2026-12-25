@@ -179,6 +179,18 @@
             "null"
           ]
         },
+        "revisedFacts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "score",
+              "result",
+              "yards",
+              "player"
+            ]
+          }
+        },
         "overturnOf": {
           "type": [
             "string",

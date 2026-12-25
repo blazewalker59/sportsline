@@ -1,0 +1,1 @@
+ALTER TABLE `timeline_items` ADD `revised_facts` text;
