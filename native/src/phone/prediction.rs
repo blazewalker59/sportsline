@@ -8,7 +8,7 @@ use rune::{El, Tx, col, el, icon, row, text};
 use super::game::{cell, linescore};
 use super::kalshi::*;
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, icons, odds, play_text, predictions, timeline};
+use super::{Frame, TOUCH, ask, icons, odds, play_text, predictions, timeline};
 use crate::api::accounts::{Leg, Prediction};
 use crate::api::{GameBox, GameDetail, GameSummary, ItemKind};
 use crate::app::{Load, State};
@@ -28,9 +28,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let finish =
         |crown: Option<El>, body: El| nav::screen("prediction", crown, title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
     let mut body = col().gap(16.0);
-    if s.more.rereading == Some(true) {
-        body = body.child(timeline::reading_again(f.k));
-    }
+    body = body.children(predictions::reading_again(s, f.k));
     let Some(p) = found else {
         return finish(
             None,
@@ -47,7 +45,8 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         let ink = |t: &crate::api::TeamRef| nav::wash(t.colors.as_ref(), f.k);
         nav::crown(ink(a), b.map_or(ink(a), ink), f)
     });
-    body = body.child(head(p, f, k)).child(kalshi(k)).child(odds::chart(s, p, f, k)).child(money_card(p, f, k)).child(legs(s, p, f, k));
+    body =
+        body.child(head(p, f, k)).child(kalshi(&p.id, k)).child(odds::chart(s, p, f, k)).child(money_card(p, f, k)).child(legs(s, p, f, k));
     body = body.children(games(s, p, f, k));
     finish(crown, body)
 }
@@ -92,15 +91,16 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
     c.child(row().w_full().min_w(0.0).gap(12.0).justify_between().items_end().flex_wrap().child(now).child(since))
 }
 
-/// Kalshi's own page: the Viewer's portfolio there, until the server gives each one's address.
-fn kalshi(k: Sig) -> El {
+/// Its own page on Kalshi; the Viewer's portfolio there for a combo.
+fn kalshi(id: &str, k: Sig) -> El {
+    let id = id.to_string();
     row()
         .key("open-kalshi")
         .role("link")
-        .label("Open your Kalshi portfolio")
+        .label("Open in Kalshi")
         .focusable(true)
         .w_full()
-        .on_press(go_to("https://kalshi.com/portfolio".into()))
+        .on_press(move |s: &mut State, tx: &mut Tx| ask::open_market(s, &id, tx))
         .child(
             key_cap(row().w_full().h(48.0).center().radius(12.0), false, k)
                 .child(text("Open in Kalshi ↗").font(TextStyle::new(15.0, 700.0)).color(k.fg)),
@@ -141,12 +141,13 @@ fn legs(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
     // Each Leg's own Team, unless the whole screen is one Team's.
     let pips = !matches!(teams(&p.legs), Some((_, None)));
     for (i, l) in p.legs.iter().enumerate() {
-        c = c.child(leg(s, l, i, combo, pips, f, k));
+        c = c.child(leg(s, p, l, i, pips, f, k));
     }
     c
 }
 
-fn leg(s: &State, l: &Leg, i: usize, combo: bool, pips: bool, f: Frame, k: Sig) -> El {
+fn leg(s: &State, p: &Prediction, l: &Leg, i: usize, pips: bool, f: Frame, k: Sig) -> El {
+    let combo = p.kind == "combo";
     let g = l.game.as_ref().and_then(|g| nav::fresh(s, &g.id, Some(g)));
     let mut top = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).center_y();
     if g.is_some_and(is_live) {
@@ -196,34 +197,48 @@ fn leg(s: &State, l: &Leg, i: usize, combo: bool, pips: bool, f: Frame, k: Sig) 
         (None, Some(o)) => c.child(segmented_meter(o, 20, true, k).label(format!("Odds {}", pct(o)))),
         _ => c,
     };
-    let Some(g) = g else { return c };
+    // A single's is the key at the top.
+    let page = ask::leg(s, &p.id, l.event_ticker.as_ref())
+        .filter(|_| combo)
+        .map(|url| link_key(format!("leg-kalshi-{i}"), "Kalshi", &format!("Open {} in Kalshi", l.title), url.clone(), k).my(-4.0));
+    let Some(g) = g else { return c.children(page.map(|key| row().child(key))) };
     let id = g.id.clone();
     let on = is_live(g);
     c.child(
         row()
-            .key(format!("leg-game-{i}"))
-            .role("button")
-            .label(format!("{} at {}", g.away_team.abbreviation, g.home_team.abbreviation))
-            .focusable(true)
-            .max_w_full()
-            .min_h(TOUCH)
-            .my(-4.0)
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .justify_between()
             .center_y()
-            .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Game(id.clone()), tx))
+            .flex_wrap()
             .child(
-                well(row(), k)
-                    .min_w(0.0)
-                    .max_w(f.width - 66.0)
-                    .px(10.0)
-                    .py(7.0)
-                    .gap(8.0)
+                row()
+                    .key(format!("leg-game-{i}"))
+                    .role("button")
+                    .label(format!("{} at {}", g.away_team.abbreviation, g.home_team.abbreviation))
+                    .focusable(true)
+                    .max_w_full()
+                    .min_h(TOUCH)
+                    .my(-4.0)
                     .center_y()
-                    .flex_wrap()
-                    .radius(10.0)
-                    .child(images::league_logo(g.league, 13.0))
-                    .child(predictions::game_line(g, 12.0, k))
-                    .child(text(standing(g)).font(TEXT_XS_SEMI).color(if on { k.live } else { k.muted })),
-            ),
+                    .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Game(id.clone()), tx))
+                    .child(
+                        well(row(), k)
+                            .min_w(0.0)
+                            .max_w(f.width - 66.0)
+                            .px(10.0)
+                            .py(7.0)
+                            .gap(8.0)
+                            .center_y()
+                            .flex_wrap()
+                            .radius(10.0)
+                            .child(images::league_logo(g.league, 13.0))
+                            .child(predictions::game_line(g, 12.0, k))
+                            .child(text(standing(g)).font(TEXT_XS_SEMI).color(if on { k.live } else { k.muted })),
+                    ),
+            )
+            .children(page),
     )
 }
 
@@ -374,7 +389,7 @@ fn latest(d: &GameDetail, k: Sig) -> Option<El> {
     let mut c = col().key("latest-plays").w_full().min_w(0.0).gap(8.0).child(label("Latest", k));
     for it in plays {
         let at = format!("{}  ", it.segment_label.to_uppercase());
-        let (line, mut spans, link) = play_text::styled(it, at.len(), k);
+        let (line, mut spans, link) = play_text::styled(it, at.len(), k.surface, k);
         spans.insert(0, rune::Span { color: Some(k.muted), ..rune::Span::new(0, at.len()) });
         c = c.child(link(wrapping(format!("{at}{line}")).font(TextStyle::new(13.0, 400.0).lh(18.0)).color(k.fg).spans(spans)));
     }

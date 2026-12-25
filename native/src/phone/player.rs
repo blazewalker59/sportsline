@@ -523,7 +523,7 @@ fn fantasy(screen: &PlayerScreen, k: Sig) -> Option<El> {
         let (mine, p) = (e.side == "mine", &e.player);
         let mut name = row().gap(6.0).center_y().min_w(0.0);
         if mine {
-            name = name.child(if p.starter { led_lit(6.0) } else { led_off(k) });
+            name = name.child(if p.starter { led_ink(k) } else { led_off(k) });
         }
         // Orange is the Viewer's own: their starter.
         let team = if mine { e.league.team_name.clone().unwrap_or_else(|| "Your team".into()) } else { format!("Facing you: {}", e.team) };
@@ -617,10 +617,10 @@ fn play(it: &TimelineItem, w: f32, k: Sig) -> El {
     let spans = vec![rune::Span { color: Some(k.fg.alpha(0.8)), ..rune::Span::new(0, at.len()) }];
     let line = wrapping(format!("{at} · {}", it.segment_label.to_uppercase())).font(LABEL_3XS).color(k.muted).spans(spans).px(4.0);
     let id = it.id.clone();
-    let bubble = timeline::bubble(it, w, k)
+    let bubble = timeline::with_mark(timeline::bubble(it, w, k), it, w, false, k)
         .key(format!("play-{}", it.id))
         .role("button")
-        .label(crate::ui::timeline::item_label(it))
+        .label(timeline::spoken(it))
         .focusable(true)
         .press_scale(0.98)
         .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Play(id.clone()), tx));

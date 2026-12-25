@@ -3,6 +3,7 @@
 //! `phone` feature, so none of it is in the Mac app. The binary is `bin/sportsline-phone.rs`; on
 //! a Mac it runs headless (`--snap`), which is how most of its screens are drawn and tested.
 
+pub mod ask;
 #[cfg(target_os = "ios")]
 mod auth_sheet;
 // Only a phone's sheet answers; a Mac just draws and tests this.
@@ -11,7 +12,7 @@ mod connect;
 pub mod fantasy;
 mod game;
 mod icons;
-mod kalshi;
+pub mod kalshi;
 pub mod league;
 mod matchup;
 pub mod nav;
@@ -83,6 +84,8 @@ pub struct Phone {
     pub predictions: predictions::Look,
     /// The Fantasy screens, and the Games their Lineups need.
     pub fantasy: fantasy::Look,
+    /// What it asks for itself.
+    pub ask: ask::Asks,
     /// The Play a long press is reacting to.
     pub reacting: Option<react::Reacting>,
     /// The sign-in the sheet is up for: its secrets, and nothing else's.
@@ -146,15 +149,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     root.children(fantasy::who_has(s, f)).children(notice(s, f)).children(react::bar(s, f))
 }
 
-/// CSS's `color-mix(in srgb, over amount, base)`. Rune's `Color::mix` is in linear light, where a
-/// little of a bright Team's color takes over a dark bubble.
-fn srgb_mix(base: rune::Color, over: rune::Color, amount: f32) -> rune::Color {
-    let enc = |c: f32| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
-    let dec = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-    let ch = |a: f32, b: f32| dec(enc(a) + (enc(b) - enc(a)) * amount);
-    rune::Color { r: ch(base.r, over.r), g: ch(base.g, over.g), b: ch(base.b, over.b), a: 1.0 }
-}
-
 /// What the last action said, over the dock for a few seconds; a tap puts it away.
 fn notice(s: &State, f: Frame) -> Option<El> {
     let n = s.notice.as_ref()?;
@@ -186,7 +180,7 @@ fn tab_of<'a>(s: &'a State, tabs: &[&'a str]) -> usize {
 }
 
 /// The Scopes (layout/AppNav.tsx) this build has: an aluminium tray, the current key a raised cap that
-/// slides between them and carries an orange light.
+/// slides between them.
 fn dock(s: &State, f: Frame) -> El {
     let k = f.k;
     let all: Vec<(&str, &str)> = match &s.scopes {
@@ -223,10 +217,7 @@ fn dock(s: &State, f: Frame) -> El {
     for (i, (scope, name)) in all.iter().enumerate() {
         let on = i == active;
         let scope = scope.to_string();
-        let mut glyph = el().size(28.0, 24.0).center().child(icon(icons::scope(&scope), 22.0).color(if on { ink } else { quiet }));
-        if on {
-            glyph = glyph.child(el().absolute(23.0, -1.0).size(6.0, 6.0).radius(3.0).fill(signal()).shadow(0.0, 6.0, signal().alpha(0.8)));
-        }
+        let glyph = el().size(28.0, 24.0).center().child(icon(icons::scope(&scope), 22.0).color(if on { ink } else { quiet }));
         keys = keys.child(
             col()
                 .key(format!("tab-{scope}"))
@@ -477,6 +468,7 @@ fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
         s.phone.tried = None; // a first load that failed is tried again now
         s.phone.predictions.look_again();
         s.phone.fantasy.look_again();
+        s.phone.ask.look_again();
         s.check_clock(chrono::Utc::now());
     }
 }

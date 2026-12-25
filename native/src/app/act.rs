@@ -511,12 +511,14 @@ impl State {
                 }
             }
             Response::More(a) => return self.apply_more(a),
+            #[cfg(feature = "phone")]
+            Response::Phone(a) => return self.apply_phone(a),
             _ => return false,
         }
         true
     }
 
-    pub(super) fn fail(&mut self, e: &ActionError) {
+    pub(crate) fn fail(&mut self, e: &ActionError) {
         log::info("action", format!("{e:?}"));
         if let ActionError::Unauthorized = e {
             self.signed_out(Some(e.user_message()));

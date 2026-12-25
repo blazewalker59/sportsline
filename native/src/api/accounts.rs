@@ -326,6 +326,9 @@ pub struct FantasyLeague {
     pub name: String,
     pub team_name: Option<String>,
     pub enabled: bool,
+    /// Its Injury Events may ask Who Has?
+    #[serde(default)]
+    pub who_has_enabled: bool,
     pub last_error: Option<String>,
     pub matchup: Option<Matchup>,
 }

@@ -88,6 +88,13 @@ fn fantasy_leagues_fit_every_phone() {
                 assert!(rect(rt, part).is_some(), "{what}{names}: no {part}");
             }
             fits(rt, &format!("{what}{names}, Fantasy"));
+            go(rt, "leagues-edit");
+            for l in ["fl_mock_1", "fl_espn_nba"] {
+                finger(rt, &format!("grip-{l}"));
+                finger(rt, &format!("show-{l}"));
+            }
+            fits(rt, &format!("{what}{names}, leagues to order"));
+            go(rt, "leagues-edit");
             open(rt, Page::League(LEAGUE.into()));
             if !names.is_empty() {
                 rt.update(|s, _| {
@@ -117,6 +124,7 @@ fn fantasy_leagues_fit_every_phone() {
                 fits(rt, &format!("{what}{names}, {part}"));
             }
             show(rt, LEAGUE, |l| l.tab = Tab::Overview);
+            finger(rt, "who-has-switch");
             home(rt);
         }
     });
@@ -439,7 +447,7 @@ fn who_is_available(rt: &mut Runtime<State>, tables: usize) {
 }
 
 /// A finger from one point to another, slowly, then let go.
-fn drag(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) {
+pub fn drag(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) {
     rt.touch(1, rune::TouchPhase::Started, from.0, from.1, 1.0);
     for i in 1..=12 {
         let t = i as f32 / 12.0;

@@ -655,8 +655,8 @@ fn stat_table(t: &BoxTable, name: &str, f: Frame, k: Sig) -> El {
 fn team_totals(b: &GameBox, g: &GameSummary, f: Frame) -> El {
     let k = f.k;
     let stats = team_stats_of(b, g);
-    let away = team_ink(g.away_team.colors.as_ref(), k).unwrap_or(k.muted);
-    let home = team_ink(g.home_team.colors.as_ref(), k).unwrap_or(k.fg);
+    let away = team_ink(g.away_team.colors.as_ref(), k).map_or(k.muted, |c| readable(c, k.surface));
+    let home = team_ink(g.home_team.colors.as_ref(), k).map_or(k.fg, |c| readable(c, k.surface));
     let mut c = col().key("team-totals").role("list").label("Team stats").w_full().min_w(0.0).px(12.0).pt(6.0).pb(12.0).gap(12.0);
     for st in &stats {
         let lead = stat_leader(st);

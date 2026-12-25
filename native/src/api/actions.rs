@@ -364,25 +364,17 @@ pub const REACTIONS: [&str; 6] = ["🔥", "😱", "😭", "💀", "🐐", "👏"
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActionError {
     /// This Mac lacks the scope: the Viewer switches it on on the web's Agents page.
-    MissingScope {
-        scope: Scope,
-        message: String,
-    },
+    MissingScope { scope: Scope, message: String },
     /// A 409 the action itself gives (`price_moved`, `quote_expired`): nothing was sent.
-    Conflict {
-        code: String,
-        message: String,
-    },
+    Conflict { code: String, message: String },
     /// The server refused it (400, 404, 422…): nothing happened.
-    Refused {
-        status: u16,
-        code: String,
-        message: String,
-    },
+    Refused { status: u16, code: String, message: String },
     /// The sign-in is no longer accepted.
     Unauthorized,
     RateLimited {
         message: String,
+        /// Seconds until it can be sent again.
+        retry_after: Option<u64>,
     },
     /// No answer we can trust (connection lost, the server erring after retries): it may or may
     /// not have happened. Re-read the state; don't assume either way.
@@ -520,7 +512,7 @@ pub fn post<T: Transport + ?Sized>(t: &T, path: &str, key: &str, body: &Value) -
                 return Err(ActionError::MissingScope { scope, message });
             }
             401 => return Err(ActionError::Unauthorized),
-            429 => return Err(ActionError::RateLimited { message }),
+            429 => return Err(ActionError::RateLimited { message, retry_after: raw.retry_after }),
             s if s >= 500 => {
                 // Not kept by the server: the same key runs it again; each money or roster
                 // action carries its own id besides, so it still can't happen twice.

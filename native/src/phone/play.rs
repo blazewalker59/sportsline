@@ -122,13 +122,13 @@ fn what(it: &TimelineItem, live: bool, k: Sig) -> El {
     if struck {
         tags = tags.child(badge("Later overturned", true, k));
     }
-    if it.revised_at.is_some() && !struck {
-        tags = tags.child(badge("Updated by the scorer", false, k));
+    if super::timeline::revised(it) && !struck {
+        tags = tags.child(badge("Revised", false, k));
     }
     if matches!(play_detail(it), Some(PlayDetail::Mlb(m)) if m.reviewed) {
         tags = tags.child(badge("Reviewed", false, k));
     }
-    let (said, spans, names) = play_text::styled(it, 0, k);
+    let (said, spans, names) = play_text::styled(it, 0, k.surface, k);
     let end = said.len();
     let mut line =
         wrapping(said).key("play-text").role("heading").font(TextStyle::new(20.0, 600.0).lh(27.0).tracking(-0.4)).color(k.fg).spans(spans);

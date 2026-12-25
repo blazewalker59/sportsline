@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use rune::{El, ScrollSpec, Spring, Tx, col, el, icon, row, text};
 use rune_kit_core::shell::{NavigationEffect, NavigationPage, NavigationStack, NavigationStackState};
 
+use super::ask::Service;
 use super::{Frame, TOUCH, icons};
 use crate::api::entity::EntityRead;
 use crate::api::plays::PlayView;
@@ -186,6 +187,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         s.phone.predictions.signed_out();
         s.phone.fantasy.signed_out();
+        s.phone.ask = Default::default();
         return changed;
     }
     // An answer opened something: a Team's Game, once it was stored.
@@ -215,6 +217,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     s.phone.nav.was_live = live;
     changed |= super::predictions::poll(s, tx);
     changed |= super::fantasy::poll(s, tx);
+    changed |= super::ask::poll(s, tx);
     let Page::Game(id) = s.phone.nav.top().clone() else { return changed };
     if s.conn != Conn::Live || !game(s, &id).and_then(Load::ready).is_some_and(|d| is_live(&d.game)) {
         return changed;
@@ -303,13 +306,13 @@ pub fn refresh(s: &mut State) {
         Page::Home => {
             super::timeline::refresh(s);
             match s.scope.as_str() {
-                "predictions" => s.reread_predictions(false),
-                "fantasy" => super::fantasy::refresh(s, &Page::Home),
+                "predictions" => super::ask::refresh(s, Service::Kalshi),
+                "fantasy" => super::ask::refresh(s, Service::Fantasy),
                 _ => {}
             }
         }
-        top @ (Page::Predictions | Page::Prediction(_)) => super::predictions::refresh(s, &top),
-        top @ (Page::Fantasy | Page::League(_) | Page::Matchup(_)) => super::fantasy::refresh(s, &top),
+        Page::Predictions | Page::Prediction(_) => super::ask::refresh(s, Service::Kalshi),
+        Page::Fantasy | Page::League(_) | Page::Matchup(_) => super::ask::refresh(s, Service::Fantasy),
         Page::Player(_) | Page::Team(_) => {
             s.reread_pane();
         }
@@ -421,7 +424,7 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
     );
     // These are read again by a pull; `/live` keeps the others.
     let pulled = matches!(key, "player" | "team" | "predictions" | "prediction" | "fantasy" | "league" | "matchup");
-    let feed = if pulled { super::timeline::under_pull(feed) } else { feed };
+    let feed = if pulled { super::timeline::under_pull(feed, f.k) } else { feed };
     let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     if let Some(c) = crown {
         page = page.child(c);
@@ -450,7 +453,7 @@ pub fn wash(colors: Option<&Colors>, k: Sig) -> Option<rune::Color> {
 pub fn crown(away: Option<rune::Color>, home: Option<rune::Color>, f: Frame) -> Option<El> {
     let (a, b) = (away.or(home)?, home.or(away)?);
     let amount = if f.k.dark { 0.26 } else { 0.16 };
-    let (a, b) = (super::srgb_mix(f.k.bg, a, amount), super::srgb_mix(f.k.bg, b, amount));
+    let (a, b) = (srgb_mix(f.k.bg, a, amount), srgb_mix(f.k.bg, b, amount));
     let h = f.top + 260.0;
     let across = std::f32::consts::FRAC_PI_2;
     Some(
@@ -467,7 +470,7 @@ pub fn crown(away: Option<rune::Color>, home: Option<rune::Color>, f: Frame) -> 
 pub fn tinted(team: Option<&TeamRef>, k: Sig) -> Sig {
     let Some(c) = team.and_then(|t| wash(t.colors.as_ref(), k)) else { return k };
     let (tint, edge) = if k.dark { (0.05, 0.22) } else { (0.02, 0.14) };
-    Sig { surface: super::srgb_mix(k.surface, c, tint), border: super::srgb_mix(k.border, c, edge), ..k }
+    Sig { surface: srgb_mix(k.surface, c, tint), border: srgb_mix(k.border, c, edge), ..k }
 }
 
 /// The freshest copy of a Game: the Timeline's (which `/live` updates), else the one read.

@@ -331,6 +331,37 @@ pub fn team_ink(colors: Option<&crate::api::Colors>, k: Sig) -> Option<Color> {
     }))
 }
 
+/// CSS's `color-mix(in srgb, over amount, base)`. Rune's `Color::mix` is in linear light, where a
+/// little of a bright Team's color takes over a dark bubble.
+pub(crate) fn srgb_mix(base: Color, over: Color, amount: f32) -> Color {
+    let enc = |c: f32| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    let dec = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let ch = |a: f32, b: f32| dec(enc(a) + (enc(b) - enc(a)) * amount);
+    Color { r: ch(base.r, over.r), g: ch(base.g, over.g), b: ch(base.b, over.b), a: 1.0 }
+}
+
+/// How far apart two colors read (WCAG), 1 to 21.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let lum = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let (a, b) = (lum(a), lum(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The least a name's color may stand out from what it's on.
+pub const READABLE: f32 = 4.5;
+
+/// `ink` as it is where it can be read on `on`; else as little lighter (on dark) or darker as makes
+/// it so, in its own hue.
+pub fn readable(ink: Color, on: Color) -> Color {
+    let toward = if contrast(Color::WHITE, on) > contrast(Color::BLACK, on) { Color::WHITE } else { Color::BLACK };
+    if contrast(ink, on) >= READABLE {
+        return ink;
+    }
+    // A little over, so rounding to the screen's bytes doesn't take it back under.
+    let step = |i: u8| srgb_mix(ink, toward, f32::from(i) / 50.0);
+    (1..=50).map(step).find(|c| contrast(*c, on) >= READABLE + 0.05).unwrap_or(toward)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

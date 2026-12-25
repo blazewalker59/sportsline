@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use rune::tok::TextStyle;
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
+use super::ask::{self, Service};
 use super::kalshi::*;
 use super::nav::{self, Page};
 use super::{Frame, TOUCH, icons, odds, record, sharp, timeline};
@@ -156,16 +157,17 @@ pub fn open_game(s: &State, p: &Prediction) -> Option<String> {
     all.iter().find(|g| nav::fresh(s, &g.id, Some(g)).is_some_and(is_live)).or(all.first()).map(|g| g.id.clone())
 }
 
-/// A pull let go.
-pub fn refresh(s: &mut State, top: &Page) {
+/// Read what's stored again, for the screen that's up; `asked` for by a pull, a failure is said.
+pub fn reread(s: &mut State, top: &Page, asked: bool) {
     s.phone.predictions.asked = Some(Instant::now());
-    s.reread_predictions(true);
+    s.reread_predictions(asked);
     match top {
         Page::Prediction(id) => {
             s.read_life(id, true);
             s.phone.predictions.game_asked = None;
         }
-        _ => s.reread_record(),
+        Page::Predictions => s.reread_record(),
+        _ => {}
     }
 }
 
@@ -296,9 +298,7 @@ pub fn view(s: &State, f: Frame) -> El {
     let k = f.k;
     let title = text("Predictions").font(TITLE).color(k.fg);
     let mut body = col().gap(24.0);
-    if s.more.rereading == Some(true) {
-        body = body.child(timeline::reading_again(k));
-    }
+    body = body.children(reading_again(s, k));
     let done = |body: El| nav::screen("predictions", None, title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
     let all = match &s.preds {
         Load::Ready((p, _)) => p,
@@ -342,6 +342,11 @@ pub fn view(s: &State, f: Frame) -> El {
         body = body.child(settled(&past, k));
     }
     done(body)
+}
+
+/// Said while a pull's answer is on its way.
+pub fn reading_again(s: &State, k: Sig) -> Option<El> {
+    (s.more.rereading == Some(true) || s.phone.ask.reading(Service::Kalshi)).then(|| timeline::reading_again(k))
 }
 
 struct Totals {
@@ -566,7 +571,25 @@ fn connection(s: &State, f: Frame) -> El {
         k,
     ));
     let _ = f;
-    col().key("kalshi").w_full().min_w(0.0).gap(12.0).child(section_label("Kalshi", None, None, k)).child(account).child(prices)
+    let changes = s.phone.ask.can_save(Service::Kalshi).then(|| {
+        col().w_full().gap(8.0).child(text("Show P&L as").font(TEXT_SM).color(k.fg)).child(choice(
+            "change-display",
+            "Show P&L as",
+            &[(false, "Dollars"), (true, "Percent")],
+            s.phone.ask.percent().unwrap_or_else(|| percent_saved(s)),
+            ask::show_percent,
+            k,
+        ))
+    });
+    col()
+        .key("kalshi")
+        .w_full()
+        .min_w(0.0)
+        .gap(12.0)
+        .child(section_label("Kalshi", None, None, k))
+        .child(account)
+        .child(prices)
+        .children(changes)
 }
 
 // ---------------------------------------------------------------- Sheets

@@ -8,7 +8,7 @@ use rune::tok::TextStyle;
 use rune::{Cycle, El, Live, LoopSpec, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, fantasy, header, icons, play_text, predictions, react, srgb_mix};
+use super::{Frame, TOUCH, fantasy, header, icons, play_text, predictions, react};
 use crate::api::detail::SituationDetail;
 use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
@@ -78,19 +78,19 @@ pub fn view(s: &State, f: Frame) -> El {
             }
             false
         });
-    let body = under_pull(feed);
+    let body = under_pull(feed, f.k);
     col().key("timeline-screen").w_full().h_full().min_h(0.0).child(header(s, f)).child(body)
 }
 
 /// A scroller over the light its pull uncovers.
-pub fn under_pull(feed: El) -> El {
-    let light = row().key("pull-light").w_full().center().child(led_lit(8.0)).live_opacity(&PULLED.with(Live::clone));
+pub fn under_pull(feed: El, k: Sig) -> El {
+    let light = row().key("pull-light").w_full().center().child(led_ink(k)).live_opacity(&PULLED.with(Live::clone));
     col().key("body").w_full().h(0.0).grow(1.0).min_h(0.0).child(el().absolute(0.0, 14.0).w_full().child(light)).child(feed)
 }
 
 /// Said at the top while it's read again.
 pub fn reading_again(k: Sig) -> El {
-    row().key("refreshing").role("status").w_full().center().gap(8.0).child(led_lit(8.0)).child(label("Refreshing", k))
+    row().key("refreshing").role("status").w_full().center().gap(8.0).child(led_ink(k)).child(label("Refreshing", k))
 }
 
 fn content(s: &State, f: Frame, mut page: El) -> El {
@@ -259,6 +259,9 @@ fn headline(s: &State, games: &[&GameSummary], k: Sig) -> Headline {
         "all" => tl::day_title(s.view.sports_day(), &s.view.today),
         _ => s.scope_league().map_or_else(|| s.scope.clone(), |l| l.label().to_string()),
     };
+    if games.is_empty() && (s.view.day_loading || s.phone.ask.filling()) {
+        return plain(&kicker, "—".into()); // not none: not here yet
+    }
     let mut h = plain(&kicker, games.len().to_string());
     h.unit = noun.into();
     if !live.is_empty() {
@@ -406,8 +409,8 @@ pub fn stake_line(st: &[GameStake], room: f32, k: Sig) -> Option<El> {
     }
     let mut r = row().w_full().h(14.0).center_y();
     // The label face is monospaced: 7.5 points a letter, spacing included.
-    if 12.0 + names.chars().count() as f32 * 7.5 <= room {
-        r = r.gap(6.0).child(el().size(6.0, 6.0).radius(3.0).fill(signal())).child(text(names).font(LABEL_3XS).color(k.live));
+    if names.chars().count() as f32 * 7.5 <= room {
+        r = r.child(text(names).font(LABEL_3XS).color(k.live));
     } else {
         r = r.gap(6.0);
         for s in st {
@@ -568,7 +571,7 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
     let k = f.k;
     if s.selected.is_none()
         && s.view.narrow.is_none()
-        && let Some(c) = shared::catch_up_card(s, k)
+        && let Some(c) = shared::catch_up_card(s, false, k)
     {
         page = page.child(c);
     }
@@ -577,13 +580,16 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
     }
     let shown = s.shown();
     if shown.is_empty() {
-        let loading = s.page_loading || s.view.day_loading || (s.conn == crate::live::Conn::Connecting && s.view.is_today());
+        let loading =
+            s.page_loading || s.view.day_loading || s.phone.ask.filling() || (s.conn == crate::live::Conn::Connecting && s.view.is_today());
         let msg = if loading {
             "Loading…"
         } else if s.view.highlights && !s.tl.items.is_empty() {
             "No highlights yet."
-        } else if !s.view.is_today() {
+        } else if !s.view.is_today() && s.tl.games.is_empty() {
             "Nothing on this Sports Day."
+        } else if !s.view.is_today() {
+            "No Plays."
         } else {
             "No Plays yet."
         };
@@ -836,7 +842,8 @@ fn fold(run: &[&TimelineItem], w: f32, k: Sig) -> El {
 pub fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
     if it.significance == Some(Significance::Scoring) || it.kind == ItemKind::Overturn {
         // The headline already says what the typed detail would.
-        let plain = TimelineItem { detail: None, description: play_text::clean(&it.description, it.league), ..it.clone() };
+        let plain =
+            TimelineItem { detail: None, revised_at: None, description: play_text::clean(&it.description, it.league), ..it.clone() };
         return shared::play_card(&plain, k, false, |words, ink| play_text::on_card(words, &plain, ink));
     }
     let mut line = match &it.headline {
@@ -847,15 +854,11 @@ pub fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
     if !line.is_empty() {
         spans.push(rune::Span { color: Some(k.notable), ..rune::Span::new(0, line.len()).weight(700.0) });
     }
-    let (said, styles, names) = play_text::styled(it, line.len(), k);
+    let (said, styles, names) = play_text::styled(it, line.len(), tint(it, k).0, k);
     line.push_str(&said);
     spans.extend(styles);
     let struck = it.status == ItemStatus::Overturned;
     let end = line.len();
-    if it.revised_at.is_some() && !struck {
-        line.push_str(" · updated");
-        spans.push(rune::Span { color: Some(k.muted), ..rune::Span::new(end, line.len()).weight(600.0) });
-    }
     let mut words = names(wrapping(line).font(BODY).color(k.fg).spans(spans));
     if struck {
         words = words.strike(0, end, None);
@@ -863,6 +866,33 @@ pub fn bubble(it: &TimelineItem, w: f32, k: Sig) -> El {
     let (fill, edge) = tint(it, k);
     let b = el().max_w(w).min_w(0.0).px(14.0).py(10.0).radius(18.0).fill(fill).border(1.0, edge).shadow(1.0, 0.0, k.highlight).child(words);
     if struck { b.opacity(0.6) } else { b }
+}
+
+/// A Revision worth a mark. The server says only that a Play was revised, not what changed, and most
+/// add a tackler or fix a clock: until it does (docs/design/iphone.md, "Revisions"), only one to a
+/// Scoring Play or an Overturned one counts.
+pub fn revised(it: &TimelineItem) -> bool {
+    let counts = it.significance == Some(Significance::Scoring) || it.kind == ItemKind::Overturn || it.status == ItemStatus::Overturned;
+    it.revised_at.is_some() && counts
+}
+
+/// A bubble, with an editor's change bar just past its far edge when it was `revised`: on the page,
+/// not the Team's tint, and out of the layout.
+pub fn with_mark(bubble: El, it: &TimelineItem, w: f32, right: bool, k: Sig) -> El {
+    if !revised(it) {
+        return bubble;
+    }
+    let bar = el().key("revised").size(3.0, 16.0).radius(1.5).fill(k.muted);
+    let over = row().absolute(0.0, 0.0).w_full().h_full().center_y();
+    let over = if right { over.child(bar.ml(-7.0)) } else { over.justify_end().child(bar.mr(-7.0)) };
+    let c = col().max_w(w).min_w(0.0);
+    (if right { c.items_end() } else { c.items_start() }).child(bubble).child(over)
+}
+
+/// What VoiceOver says for a Play.
+pub fn spoken(it: &TimelineItem) -> String {
+    let said = shared::item_label(it);
+    if revised(it) && it.status == ItemStatus::Active { format!("{said}. Revised") } else { said }
 }
 
 /// A Game Milestone between the Plays (ChatParts.tsx `Notice`): a pill in the middle, which on the
@@ -958,10 +988,10 @@ pub fn cluster(s: &State, items: &[&TimelineItem], today: bool, focused: bool, f
             let mut b = col().key(item_key(&it.id)).max_w(w).min_w(0.0).gap(4.0);
             b = if right { b.items_end() } else { b.items_start() };
             b = b.child(
-                react::holds(bubble(it, w, k), it)
+                react::holds(with_mark(bubble(it, w, k), it, w, right, k), it)
                     .key(format!("play-{}", it.id))
                     .role("button")
-                    .label(shared::item_label(it))
+                    .label(spoken(it))
                     .focusable(true)
                     .press_scale(0.98)
                     .on_press(move |s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Play(id.clone()), tx)),
@@ -997,5 +1027,71 @@ mod tests {
         let ids: Vec<Vec<&str>> =
             clusters(&[&a, &b, &other, &quiet, &quiet]).iter().map(|c| c.iter().map(|i| i.id.as_str()).collect()).collect();
         assert_eq!(ids, [vec!["a", "b"], vec!["c"], vec!["d"], vec!["d"]]);
+    }
+
+    /// Every Team's names on every bubble they can be in, its own tint or another's: 4.5:1 or more
+    /// in both themes, a tackler's quieter one too, and only what fell short is changed.
+    #[test]
+    fn every_teams_names_can_be_read() {
+        let table = regex_lite::Regex::new(r"'(\w+):([^']+)': \['#(\w{6})', '#(\w{6})'\]").unwrap();
+        let src = include_str!("../../../src/lib/brand/teamColors.ts");
+        let teams: Vec<(String, String, crate::api::Colors)> = table
+            .captures_iter(src)
+            .map(|c| {
+                let colors = crate::api::Colors { primary: format!("#{}", &c[3]), secondary: format!("#{}", &c[4]) };
+                (c[1].to_string(), c[2].to_string(), colors)
+            })
+            .collect();
+        assert!(teams.len() > 200, "{}", teams.len());
+        let hue = |c: rune::Color| {
+            let (max, min) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+            let v = [c.r, c.g, c.b];
+            (max - min > 0.02).then(|| (v.iter().position(|x| *x == max), v.iter().position(|x| *x == min)))
+        };
+        let s = State::demo(crate::config::Config::from_env());
+        let it = s.shown().into_iter().find(|i| i.side.is_some()).expect("a Play").clone();
+        for dark in [false, true] {
+            let k = sig(dark);
+            let mut lifted = vec![];
+            for (league, name, colors) in &teams {
+                let ink = team_ink(Some(colors), k).unwrap();
+                for (_, _, other) in teams.iter().filter(|t| t.0 == *league) {
+                    let mut it = it.clone();
+                    it.away_team.colors = Some(other.clone());
+                    it.home_team.colors = Some(other.clone());
+                    for on in [tint(&it, k).0, k.surface] {
+                        for quiet in [false, true] {
+                            let was = if quiet { srgb_mix(on, ink, 0.8) } else { ink };
+                            let now = readable(was, on);
+                            assert!(contrast(now, on) >= 4.5, "{league} {name}, dark {dark}: {}", contrast(now, on));
+                            assert!(contrast(was, on) < READABLE || now == was, "{name} was fine");
+                            if let (Some(a), Some(b)) = (hue(was), hue(now)) {
+                                assert_eq!(a, b, "{league} {name}, dark {dark}: another hue");
+                            }
+                            if !quiet && contrast(was, on) < 4.5 && other.primary == colors.primary && !lifted.contains(&name) {
+                                lifted.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+            println!("dark {dark}: {} of {} lifted: {lifted:?}", lifted.len(), teams.len());
+        }
+    }
+
+    #[test]
+    fn a_mark_is_for_a_revision_that_counts() {
+        let s = State::demo(crate::config::Config::from_env());
+        let it = s.shown().into_iter().find(|i| i.kind == ItemKind::Play).expect("a Play").clone();
+        let of =
+            |sig, status, at: Option<&str>| TimelineItem { significance: Some(sig), status, revised_at: at.map(Into::into), ..it.clone() };
+        let at = Some("2026-12-24T20:00:00Z");
+        assert!(revised(&of(Significance::Scoring, ItemStatus::Active, at)));
+        assert!(revised(&of(Significance::Scoring, ItemStatus::Overturned, at)));
+        assert!(!revised(&of(Significance::Scoring, ItemStatus::Active, None)));
+        assert!(!revised(&of(Significance::Routine, ItemStatus::Active, at)), "a tackler added");
+        assert!(!revised(&of(Significance::Notable, ItemStatus::Active, at)));
+        assert!(spoken(&of(Significance::Scoring, ItemStatus::Active, at)).ends_with(". Revised"));
+        assert!(!spoken(&of(Significance::Routine, ItemStatus::Active, at)).contains("Revised"));
     }
 }

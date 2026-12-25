@@ -10,7 +10,7 @@ use rune::{Color, El, Link, LinkPaint, Span, Tx};
 use super::nav::{self, Page};
 use crate::api::{League, Side, TimelineItem};
 use crate::app::State;
-use crate::ui::signal::team_ink;
+use crate::ui::signal::{readable, srgb_mix, team_ink};
 use crate::ui::theme::Sig;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -277,8 +277,8 @@ pub fn on_card(words: El, it: &TimelineItem, ink: Color) -> El {
 }
 
 /// The Play's text and its styling, starting `lead` bytes into the line it goes in, and what makes
-/// its names open their Players.
-pub fn styled(it: &TimelineItem, lead: usize, k: Sig) -> (String, Vec<Span>, impl FnOnce(El) -> El + '_) {
+/// its names open their Players. Drawn over `on`, which every name can be read against.
+pub fn styled(it: &TimelineItem, lead: usize, on: Color, k: Sig) -> (String, Vec<Span>, impl FnOnce(El) -> El + '_) {
     let (line, segs) = parse(it);
     let ink = |side: Option<Side>| {
         let team = if side? == Side::Home { &it.home_team } else { &it.away_team };
@@ -288,7 +288,10 @@ pub fn styled(it: &TimelineItem, lead: usize, k: Sig) -> (String, Vec<Span>, imp
         .iter()
         .map(|s| {
             let (color, weight): (Color, f32) = match s.kind {
-                Kind::Player => (ink(s.side).unwrap_or(k.fg).alpha(if s.muted { 0.8 } else { 1.0 }), 700.0),
+                Kind::Player => {
+                    let c = ink(s.side).unwrap_or(k.fg);
+                    (readable(if s.muted { srgb_mix(on, c, 0.8) } else { c }, on), 700.0)
+                }
                 Kind::Result => (k.fg, 700.0),
                 Kind::Flag => (k.warning, 700.0),
                 // A little darker than the web's 55% and 50%: Inter is thinner drawn this way.

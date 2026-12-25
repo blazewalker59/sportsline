@@ -449,11 +449,20 @@ impl State {
                     return asked;
                 }
                 self.preds = Load::from(r);
+                #[cfg(feature = "phone")]
+                if self.preds.ready().is_some() {
+                    let percent = crate::phone::kalshi::percent_saved(self);
+                    self.phone.ask.agreed(percent);
+                }
             }
             Response::Fantasy(r) => {
                 #[cfg(feature = "phone")]
                 self.phone.fantasy.answered(r.as_ref().err().map(|e| e.user_message()), &mut self.notice);
                 self.fantasy.settle(r);
+                #[cfg(feature = "phone")]
+                if let Load::Ready(all) = &mut self.fantasy {
+                    self.phone.ask.amend(all);
+                }
             }
             #[cfg(feature = "phone")]
             Response::Games(day, r) => self.phone.fantasy.games.entry(day).or_insert(Load::Idle).settle(r),

@@ -226,6 +226,8 @@ fn act(a: Act) -> Response {
         Act::Viewer => Response::Viewer(boot().map(|b| b.me)),
         Act::More(ask, before) => Response::More(ask.demo(before)),
         Act::Extra(a) => Response::Extra(crate::api::fantasy_extras::demo::act(a)),
+        #[cfg(feature = "phone")]
+        Act::Phone(a) => Response::Phone(a.demo()),
     }
 }
 

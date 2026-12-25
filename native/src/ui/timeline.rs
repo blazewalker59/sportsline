@@ -428,8 +428,9 @@ pub(crate) fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
     )
 }
 
-/// The Catch-up card: what happened while the Viewer was away, opening the full list.
-pub(crate) fn catch_up_card(s: &State, k: Sig) -> Option<El> {
+/// The Catch-up card: what happened while the Viewer was away, opening the full list. `light` puts
+/// the Mac's light on it; on the phone one means live.
+pub(crate) fn catch_up_card(s: &State, light: bool, k: Sig) -> Option<El> {
     let c = s.catch_up()?;
     let line = c.line();
     let open = row()
@@ -441,7 +442,7 @@ pub(crate) fn catch_up_card(s: &State, k: Sig) -> Option<El> {
         .center_y()
         .grow(1.0)
         .min_w(0.0)
-        .child(led(true))
+        .children(light.then(|| led(true)))
         .child(
             col().gap(2.0).shrink().min_w(0.0).child(text("CATCH UP").font(LABEL).color(k.live)).child(
                 wrapping(format!("{line} in {} Game{} since you looked", c.game_count, if c.game_count == 1 { "" } else { "s" }))
@@ -579,7 +580,7 @@ fn feed(s: &State, k: Sig) -> El {
     }
     if s.selected.is_none()
         && s.view.narrow.is_none()
-        && let Some(c) = catch_up_card(s, k)
+        && let Some(c) = catch_up_card(s, true, k)
     {
         list = list.child(c);
     }

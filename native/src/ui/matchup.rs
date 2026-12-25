@@ -824,6 +824,7 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     };
     // Their own team's ink, from their Game.
     let ink = state.as_ref().and_then(|g| team_ink((if g.home { &g.game.home_team } else { &g.game.away_team }).colors.as_ref(), k));
+    let ink = if r.phone { ink.map(|c| readable(c, k.surface)) } else { ink };
     let name = text(short.clone()).font(name_font).color(ink.unwrap_or(k.fg));
     // A phone's half is narrow: a long name takes a second line, not "P. Maho…".
     let name = if r.phone { name.wrap().max_lines(3).shrink().min_w(0.0) } else { name.truncate().shrink().min_w(0.0) };

@@ -363,3 +363,26 @@ Not needed for TestFlight with internal testers, and not being built now:
 - **Deleting the account** from inside the app.
 - App privacy answers, a privacy policy address, an age rating, screenshots, a review account.
 - App Review's view of showing Kalshi positions and selling them.
+
+## Revisions
+
+A Source revises most football Plays within a minute: a tackler added, a clock fixed. No feed or list
+says so in words. A Revision that counts gets an editor's **change bar**: 3 × 16 points, corners 1.5,
+`--muted`, 4 points past the bubble's far edge (the side away from the avatar) and centered on its
+height. It sits on the page, never on a Team's tint; it's out of the layout; it's a bar, so it isn't
+taken for unread (orange) or a Reaction (a pill underneath). VoiceOver adds "Revised"; Play detail has a
+"Revised" badge.
+
+What counts is the score, the result, yards, or who made the Play. The API says only `revisedAt`, so for
+now it's any Revision of a Scoring Play, or of one Overturned.
+
+## Names in a Team's color
+
+A Player's name keeps its Team's ink unless that is under 4.5:1 on what it's drawn on (the bubble's own
+tint, either Team's). Then it's mixed toward white (dark) or black (light) by as little as reaches it,
+which keeps the hue. A tackler's quieter name is held to the same.
+
+## The orange dot
+
+It means live, or a score. A selected tab, chip or segment has its raised or filled cap and nothing
+else; a Stake, a starter, reading again and Catch-up have no orange dot either.

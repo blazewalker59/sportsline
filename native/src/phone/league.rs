@@ -5,7 +5,9 @@
 use rune::tok::TextStyle;
 use rune::{Align, Color, El, Tx, col, el, icon, row, text};
 
+use super::ask::{self, Service};
 use super::fantasy::{find, hero, league_mark, source};
+use super::kalshi::switch;
 use super::kalshi::{choice, figure};
 use super::nav::{self, Page};
 use super::{FADE, Frame, TOUCH, icons, timeline};
@@ -267,7 +269,13 @@ fn overview(s: &State, page: &FantasyLeaguePage, look: &Look, mut body: El, f: F
         }
         None => body = body.child(super::game::quiet("no-matchup", "No Matchup this week.", k)),
     }
-    body.children(page.leaders.as_ref().map(|x| leaders(l, x, look, f)))
+    body = body.children(page.leaders.as_ref().map(|x| leaders(l, x, look, f)));
+    // As the list has it, which is where a change shows at once.
+    let known = find(s, &l.id).filter(|_| s.phone.ask.can_save(Service::Fantasy));
+    body.children(known.map(|l| {
+        let (id, on) = (l.id.clone(), l.who_has_enabled);
+        panel(k).child(switch("who-has-switch", "Who Has?", on, move |s| ask::set_league(s, &id, None, Some(!on)), k))
+    }))
 }
 
 /// Another Matchup in the league, small: it opens in full.
@@ -1115,7 +1123,7 @@ fn champions(h: &LeagueHistory, k: Sig) -> El {
         let beat = c.runner_up.as_ref().map(|r| format!(" · beat {}", r.manager)).unwrap_or_default();
         let mut name = row().gap(8.0).center_y().min_w(0.0).child(wrapping(w.manager.clone()).font(TEXT_SM_SEMI).color(k.fg));
         if c.mine {
-            name = name.child(row().gap(4.0).center_y().child(led_lit(6.0)).child(label("You", k).color(k.live)));
+            name = name.child(label("You", k).color(k.live));
         }
         r.child(
             col()
@@ -1126,7 +1134,7 @@ fn champions(h: &LeagueHistory, k: Sig) -> El {
                 .child(name)
                 .child(wrapping(format!("{}{beat}", w.team)).font(TEXT_XS).color(k.muted)),
         )
-        .child(text("●").font(TEXT_XS).color(if c.mine { k.live } else { k.fg }))
+        .child(text("●").font(TEXT_XS).color(k.fg))
     });
     let p = rows(panel(k).key("champions").role("list").label("Champions").px(16.0).py(4.0), all.collect(), k);
     col().w_full().min_w(0.0).child(section_label("Champions", None, Some(count), k)).child(p)

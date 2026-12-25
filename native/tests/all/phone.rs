@@ -1,6 +1,8 @@
 //! The iPhone's screens, headless on demo data: every supported width and text size, with nothing
 //! past the edge or cut short, and the feed's end clear of the dock.
 
+#[path = "phone_ask.rs"]
+mod ask;
 #[path = "phone_fantasy.rs"]
 mod fantasy;
 
@@ -597,6 +599,30 @@ fn a_player_or_team_that_cant_be_read_says_so() {
     assert!(rect(&rt, "schedule-error").is_none() && rect(&rt, "team-results").is_some());
 }
 
+/// Every Play revised: no words for it, a mark by the ones that count alone, on the page at every
+/// size, and nothing moves for it.
+#[test]
+fn a_revision_is_a_mark_and_not_a_word() {
+    every(|rt, _, what| {
+        let width = rect(rt, "root").expect("the app")[2];
+        let last = |rt: &Runtime<State>| rect(rt, "plays").map(|r| r[3]);
+        let before = last(rt);
+        tap_state(rt, |s| {
+            for i in s.tl.items.values_mut() {
+                i.revised_at = Some("2026-12-24T20:00:00Z".into());
+            }
+        });
+        assert_eq!(last(rt), before, "{what}: it takes no room");
+        let marks: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("revised")).collect();
+        let count = |f: fn(&sportsline::api::TimelineItem) -> bool| rt.state.tl.items.values().filter(|i| f(i)).count();
+        assert!(!marks.is_empty() && marks.len() < count(|i| i.revised_at.is_some()), "{what}: {}", marks.len());
+        for m in &marks {
+            assert!(m.rect[0] > 0.0 && m.rect[0] + m.rect[2] < width, "{what}: {:?}", m.rect);
+        }
+        assert!(!said(rt).to_lowercase().contains("updated"), "{what}");
+    });
+}
+
 // ---------------------------------------------------------------- Predictions
 
 fn preds(s: &mut State) -> &mut sportsline::api::accounts::Predictions {
@@ -653,7 +679,17 @@ fn predictions_fit_every_phone() {
                     }
                 });
                 slide(rt);
-                for part in ["portfolio", "open-predictions", "sharp", "picks-record", "record", "breakdowns", "kalshi", "settled"] {
+                for part in [
+                    "portfolio",
+                    "open-predictions",
+                    "sharp",
+                    "picks-record",
+                    "record",
+                    "breakdowns",
+                    "kalshi",
+                    "change-display",
+                    "settled",
+                ] {
                     assert!(rect(rt, part).is_some(), "{what}{names}: no {part}");
                 }
                 fits(rt, &format!("{what}{names}, custom {custom}"));

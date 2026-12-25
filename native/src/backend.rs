@@ -125,6 +125,9 @@ pub enum Act {
     More(crate::app::extras::Ask, crate::app::extras::Before),
     /// A Fantasy extra's action (a Who Has? answer, Alert levels).
     Extra(ExtraAct),
+    /// What only the phone asks (phone/ask.rs).
+    #[cfg(feature = "phone")]
+    Phone(crate::phone::ask::PhoneAsk),
 }
 
 pub struct Boot {
@@ -150,6 +153,8 @@ pub fn live_follows(_query: &TimelineQuery, page: &TimelinePage) -> String {
 }
 
 pub enum Response {
+    #[cfg(feature = "phone")]
+    Phone(crate::phone::ask::PhoneAnswer),
     Booted(Result<Boot>),
     Page(TimelineQuery, Result<TimelinePage>),
     Scopes(Result<TimelineScopes>),
@@ -282,6 +287,8 @@ fn act(client: &Client, a: Act) -> Response {
         Act::Viewer => Response::Viewer(client.viewer()),
         Act::More(ask, before) => Response::More(ask.run(client, before)),
         Act::Extra(a) => Response::Extra(client.extra_act(a)),
+        #[cfg(feature = "phone")]
+        Act::Phone(a) => Response::Phone(a.run(client)),
     }
 }
 

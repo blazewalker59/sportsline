@@ -93,9 +93,14 @@ impl Profit {
 
     /// In dollars or as a return, as the Viewer reads it on the web.
     pub fn text(self, s: &State) -> String {
-        let percent = s.preds.ready().and_then(|(p, _)| p.connection.as_ref()?.change_display.as_deref()) == Some("percent");
+        let percent = s.phone.ask.percent().unwrap_or_else(|| percent_saved(s));
         self.percent().filter(|_| percent).unwrap_or_else(|| change(self.dollars))
     }
+}
+
+/// Profit and loss as a percent, by the Viewer's account.
+pub fn percent_saved(s: &State) -> bool {
+    s.preds.ready().and_then(|(p, _)| p.connection.as_ref()?.change_display.as_deref()) == Some("percent")
 }
 
 pub fn find<'a>(s: &'a State, id: &str) -> Option<&'a Prediction> {
@@ -297,6 +302,30 @@ pub fn choice<T: Copy + PartialEq + 'static>(
         );
     }
     tray
+}
+
+/// On or off.
+pub fn switch(key: &'static str, name: &str, on: bool, flip: impl Fn(&mut State) + 'static, k: Sig) -> El {
+    let knob = el().size(24.0, 24.0).radius(12.0).fill(if on { k.surface } else { k.muted }).offset(if on { 21.0 } else { 3.0 }, 3.0);
+    row()
+        .key(key)
+        .role("switch")
+        .label(name.to_string())
+        .checked(on)
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .min_h(56.0)
+        .px(16.0)
+        .py(8.0)
+        .gap(12.0)
+        .center_y()
+        .child(wrapping(name.to_string()).font(TEXT_SM_SEMI).color(k.fg).w(0.0).grow(1.0))
+        .child(el().size(48.0, 30.0).radius(15.0).fill(if on { k.fg } else { k.well }).border(1.0, k.border).child(knob))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            flip(s);
+            tx.haptic(rune::Haptic::Selection);
+        })
 }
 
 /// A key that opens a page outside the app.
