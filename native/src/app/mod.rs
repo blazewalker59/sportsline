@@ -532,7 +532,7 @@ impl State {
     pub fn select(&mut self, id: Option<String>) {
         self.pane.reset();
         self.select_game(id);
-        self.follow_open_game(); // WS3: its own `/live?game=` socket
+        self.follow_open_game();
     }
 
     fn select_game(&mut self, id: Option<String>) {

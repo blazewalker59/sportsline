@@ -1,12 +1,13 @@
 //! The `/live` WebSocket (docs/api-v1.md, "Live"): frames of TimelineEvents, a `ping` every
 //! 25s, jittered backoff on any close, and a refetch of the gap after every reconnect (the Hub
-//! never replays). A dead socket is noticed by an unanswered ping, a wake (`nudge`, or the clocks
-//! disagreeing) or a network change, and replaced at once. A second socket follows the Game open
-//! in the pane (`/live?game=`). Each runs on its own thread; everything they learn goes to the
+//! never replays). There's one, held as long as the app is in front: like the web's it asks for
+//! every League, and what the Scope shown and the open Game don't cover is dropped here, so
+//! moving around the app never opens another. A dead socket is noticed by an unanswered ping or
+//! by losing the address it was on. It runs on its own thread; everything it learns goes to the
 //! UI as a `Response`.
 
-use std::net::TcpStream;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::net::{IpAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -16,14 +17,14 @@ use tungstenite::http::HeaderValue;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-use crate::api::{Change, Client, TimelineChanges, TimelineEvent};
+use crate::api::{Change, Client, ItemKind, League, TimelineChanges, TimelineEvent};
 use crate::backend::{self, Response};
 use crate::{log, net};
 
 pub const PING_EVERY: Duration = Duration::from_secs(25);
 const MAX_BACKOFF_MS: u64 = 30_000;
 
-/// What the socket follows: the Scope shown (for the gap refetch) and its Follows.
+/// What of the socket's is shown: the Scope (for the gap refetch) and its Follows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Target {
     pub query: Option<crate::api::TimelineQuery>,
@@ -67,7 +68,50 @@ pub fn connect(client: &Client, follows: &str) -> Result<Ws, String> {
     connect_url(client, &client.live_url(follows))
 }
 
-/// Open `/live?game=` for one Game.
+/// Every League, as the web's Timeline asks: the one socket's `follows`.
+pub fn every_league() -> String {
+    League::ALL.map(|l| format!("league:{}", l.slug())).join(",")
+}
+
+/// Whether a page's `follows` cover this event (lib/model/timeline.ts `coversEvent`, Routine Plays
+/// included): what the Hub would have sent a socket that asked for them.
+pub fn covers(event: &TimelineEvent, follows: &str) -> bool {
+    let any = |f: &dyn Fn(&str, &str) -> bool| follows.split(',').filter_map(|p| p.split_once(':')).any(|(kind, id)| f(kind, id));
+    match event {
+        TimelineEvent::Remove { .. } => true,
+        TimelineEvent::Upsert { item } => {
+            let names = |id: &str| item.kind != ItemKind::Milestone && item.players.iter().any(|p| p.id == id);
+            any(&|kind, id| match kind {
+                "league" => item.league.slug() == id,
+                "team" => item.away_team.id == id || item.home_team.id == id,
+                "game" => item.game_id == id,
+                "player" => names(id),
+                "fantasy" => id.split('|').any(names),
+                _ => false,
+            })
+        }
+        TimelineEvent::Game { game } => any(&|kind, id| match kind {
+            "league" => game.league.slug() == id,
+            "team" => game.away_team.id == id || game.home_team.id == id,
+            "game" => game.id == id,
+            // They name no Game, so they get every scoreboard.
+            "player" | "fantasy" => true,
+            _ => false,
+        }),
+    }
+}
+
+/// One Game's events among these.
+fn of_game(events: &[TimelineEvent], id: &str) -> Vec<TimelineEvent> {
+    let its = |e: &&TimelineEvent| match e {
+        TimelineEvent::Upsert { item } => item.game_id == id,
+        TimelineEvent::Remove { game_id, .. } => game_id == id,
+        TimelineEvent::Game { game } => game.id == id,
+    };
+    events.iter().filter(its).cloned().collect()
+}
+
+/// Open `/live?game=` for one Game (tooling: the app's one socket has every Game).
 pub fn connect_game(client: &Client, game_id: &str) -> Result<Ws, String> {
     connect_url(client, &client.live_game_url(game_id))
 }
@@ -78,6 +122,9 @@ fn connect_url(client: &Client, url: &str) -> Result<Ws, String> {
     let auth = HeaderValue::from_str(&format!("Bearer {}", client.token()))
         .map_err(|_| "the saved token has characters a header can't carry".to_string())?;
     req.headers_mut().insert("Authorization", auth);
+    if let Ok(agent) = HeaderValue::from_str(crate::api::user_agent()) {
+        req.headers_mut().insert("User-Agent", agent);
+    }
     let (ws, _) = tungstenite::connect(req).map_err(|e| match e {
         tungstenite::Error::Http(res) if res.status() == 401 => "sign-in refused (401)".to_string(),
         tungstenite::Error::Http(res) => format!("upgrade refused: HTTP {}", res.status()),
@@ -221,18 +268,40 @@ fn current(target: &backend::Target) -> Target {
 
 // ---------------------------------------------------------------- Waking and the network
 
-/// Bumped when the Mac wakes (`on_power`): every socket reconnects now, without backoff.
+/// Bumped when the Mac wakes (`on_power`) or the app comes to the front.
 static NUDGE: AtomicU64 = AtomicU64::new(0);
+/// The app is behind another, or the phone is locked (the Mac's windows never say so).
+static AWAY: AtomicBool = AtomicBool::new(false);
 
-/// Ask every `/live` socket to reconnect now (the Mac woke; a sleeping socket is a dead one).
+/// Ask the socket to prove itself now: a held one is pinged and replaced only if nothing answers;
+/// a backoff ends.
 pub fn nudge() {
     NUDGE.fetch_add(1, Ordering::SeqCst);
 }
 
-/// How often the network's fingerprint is read.
+/// The app went behind another (`false`), or came to the front. Behind, the socket is let go after
+/// [`LET_GO`]; a shorter trip away keeps it.
+pub fn in_front(front: bool) {
+    if AWAY.swap(!front, Ordering::SeqCst) == front {
+        return; // it already was
+    }
+    if front {
+        nudge();
+    }
+}
+
+fn away() -> bool {
+    AWAY.load(Ordering::SeqCst)
+}
+
+/// How long the app is away before its socket closes.
+const LET_GO: Duration = Duration::from_secs(4);
+/// How often the socket's address and the way out are looked at.
 const NET_EVERY: Duration = Duration::from_secs(2);
 /// How long a ping may go unanswered.
 const ANSWER_WITHIN: Duration = Duration::from_secs(15);
+/// How long a nudged socket has to answer.
+const PROVE_WITHIN: Duration = Duration::from_secs(5);
 /// No frame and no `pong` this long: the socket is dead (a half-open TCP connection after a
 /// network change never errors by itself), and the header stops saying Live.
 pub const SILENT_FOR: Duration = Duration::from_secs(PING_EVERY.as_secs() + ANSWER_WITHIN.as_secs());
@@ -242,7 +311,8 @@ pub const SILENT_FOR: Duration = Duration::from_secs(PING_EVERY.as_secs() + ANSW
 pub enum Due {
     Nothing,
     Ping,
-    /// Nothing heard for `SILENT_FOR`: it's dead, whatever the socket says.
+    /// Nothing heard for `SILENT_FOR`, or for `PROVE_WITHIN` once asked: it's dead, whatever the
+    /// socket says.
     Dead,
 }
 
@@ -252,23 +322,32 @@ pub enum Due {
 pub struct Keepalive {
     pinged: Instant,
     heard: Instant,
+    /// Asked to answer by then.
+    prove: Option<Instant>,
 }
 
 impl Keepalive {
     pub fn new(now: Instant) -> Self {
-        Keepalive { pinged: now, heard: now }
+        Keepalive { pinged: now, heard: now, prove: None }
     }
 
     pub fn heard(&mut self, now: Instant) {
         self.heard = now;
+        self.prove = None;
     }
 
     pub fn pinged(&mut self, now: Instant) {
         self.pinged = now;
     }
 
+    /// Pinged out of turn: it has `PROVE_WITHIN` to answer. Being asked again gives it no longer.
+    pub fn asked(&mut self, now: Instant) {
+        self.pinged = now;
+        self.prove.get_or_insert(now + PROVE_WITHIN);
+    }
+
     pub fn due(&self, now: Instant) -> Due {
-        if now.saturating_duration_since(self.heard) >= SILENT_FOR {
+        if self.prove.is_some_and(|by| now >= by) || (self.prove.is_none() && now.saturating_duration_since(self.heard) >= SILENT_FOR) {
             Due::Dead
         } else if now.saturating_duration_since(self.pinged) >= PING_EVERY {
             Due::Ping
@@ -284,12 +363,22 @@ pub fn slept(mono: Duration, wall: Duration) -> bool {
     wall > mono + Duration::from_secs(10)
 }
 
-/// What makes a socket stale apart from its own errors: a wake, a sleep seen in the clocks, a
-/// new network.
+/// What a look around found.
+#[derive(Debug, PartialEq)]
+enum Look {
+    Same,
+    /// Woken, in front again, or held still by the system: the socket may be dead.
+    Doubt,
+    /// The address it was on is gone: it is.
+    Gone(&'static str),
+}
+
+/// What makes a socket stale apart from its own errors.
 struct Watch {
     nudge: u64,
-    net: u64,
     net_at: Instant,
+    /// The way out of here, as an address of ours.
+    way: Option<IpAddr>,
     mono: Instant,
     wall: SystemTime,
 }
@@ -298,52 +387,103 @@ impl Watch {
     fn new() -> Self {
         Watch {
             nudge: NUDGE.load(Ordering::SeqCst),
-            net: net::fingerprint(),
             net_at: Instant::now(),
+            way: net::way_out(),
             mono: Instant::now(),
             wall: SystemTime::now(),
         }
     }
 
-    /// Why to reconnect now, if anything changed since the last look.
-    fn changed(&mut self) -> Option<&'static str> {
+    /// What changed since the last look, for a socket on `own` address. Other interfaces come and
+    /// go all the time on a phone (tunnels, AirDrop, the cellular ones): none of them matter to it.
+    fn look(&mut self, own: Option<IpAddr>) -> Look {
         let (mono, wall) = (self.mono.elapsed(), self.wall.elapsed().unwrap_or_default());
         self.mono = Instant::now();
         self.wall = SystemTime::now();
-        if NUDGE.load(Ordering::SeqCst) != self.nudge {
-            self.nudge = NUDGE.load(Ordering::SeqCst);
-            return Some("the Mac woke");
-        }
+        let nudged = self.nudged();
         if slept(mono, wall) {
-            return Some("the Mac slept");
+            return Look::Gone("slept");
         }
         if self.net_at.elapsed() >= NET_EVERY {
             self.net_at = Instant::now();
-            let now = net::fingerprint();
-            if now != self.net {
-                self.net = now;
-                return Some("the network changed");
+            if own.is_some_and(|ip| !net::has(ip)) {
+                return Look::Gone("the network changed");
             }
         }
-        None
+        if nudged || mono > Duration::from_secs(10) { Look::Doubt } else { Look::Same }
+    }
+
+    fn nudged(&mut self) -> bool {
+        let now = NUDGE.load(Ordering::SeqCst);
+        std::mem::replace(&mut self.nudge, now) != now
+    }
+
+    /// Whether there's another way out than before (none is no reason to try).
+    fn found_a_way(&mut self) -> bool {
+        if self.net_at.elapsed() < NET_EVERY {
+            return false;
+        }
+        self.net_at = Instant::now();
+        let now = net::way_out();
+        std::mem::replace(&mut self.way, now) != now && now.is_some()
     }
 }
 
-/// Wait out a backoff in short steps, cut short when the session ends, `stop` says so, or the
-/// Mac wakes or changes network (then the retry is now). Whether it was cut short.
-fn wait(session: u64, dur: Duration, watch: &mut Watch, stop: impl Fn() -> bool) -> bool {
-    let until = Instant::now() + dur;
-    while Instant::now() < until {
-        if !backend::is_current(session) || stop() {
-            return true;
+/// How long to wait before the next connection. One that lasted starts the count again; short
+/// ones, however they ended, each wait longer, so nothing can make it reconnect in a loop.
+#[derive(Debug, Default)]
+pub struct Pace {
+    short: u32,
+}
+
+/// A socket that lasted this long did its work.
+const LASTED: Duration = Duration::from_secs(30);
+
+impl Pace {
+    /// A connection ended after `lived` (None: it never opened). `now`: something says a new one
+    /// will work, so the first is at once.
+    pub fn next(&mut self, lived: Option<Duration>, now: bool, random: f64) -> Duration {
+        if lived.is_some_and(|l| l >= LASTED) {
+            self.short = 0;
         }
-        if let Some(why) = watch.changed() {
-            log::info("live", format!("retrying now: {why}"));
-            return true;
+        self.short = self.short.saturating_add(1);
+        match (now, self.short) {
+            (true, 1) => Duration::ZERO,
+            (true, n) => backoff(n - 1, random),
+            (false, n) => backoff(n, random),
         }
-        std::thread::sleep(Duration::from_millis(250).min(until.saturating_duration_since(Instant::now())));
     }
-    false
+
+    pub fn tries(&self) -> u32 {
+        self.short
+    }
+
+    /// The app was put away: coming back is a fresh start.
+    fn rest(&mut self) {
+        self.short = 0;
+    }
+}
+
+/// The least a wait lasts before a nudge or a network can end it: neither may skip the backoff
+/// over and over.
+const AT_LEAST: Duration = Duration::from_secs(1);
+
+/// Wait out a backoff in short steps, cut short when the session ends, the app is put away or
+/// comes back, or there's a way out where there was none.
+fn wait(session: u64, dur: Duration, watch: &mut Watch) {
+    let from = Instant::now();
+    while from.elapsed() < dur {
+        if !backend::is_current(session) || away() {
+            return;
+        }
+        // Both looked at each time, so neither is news later.
+        let (nudged, way) = (watch.nudged(), watch.found_a_way());
+        if (nudged || way) && from.elapsed() >= AT_LEAST.min(dur) {
+            log::info("live", "retrying now");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250).min(dur.saturating_sub(from.elapsed())));
+    }
 }
 
 /// Why a held socket ended.
@@ -351,35 +491,52 @@ fn wait(session: u64, dur: Duration, watch: &mut Watch, stop: impl Fn() -> bool)
 enum End {
     /// The session ended: stop.
     Session,
-    /// What it follows changed: reconnect now, nothing was missed.
-    Retarget,
-    /// The Mac woke or changed network: reconnect now, then refetch what was missed.
+    /// The app is behind another: connect again when it's back.
+    Away,
+    /// It's dead for a reason that says a new one will work.
     Stale(&'static str),
-    /// It closed or failed: back off, then refetch.
+    /// It closed or failed.
     Lost(String),
 }
 
-/// Hold `ws` open: keepalive pings that must be answered, frames to `on_frame`, until something
-/// ends it.
-fn hold(ws: &mut Ws, session: u64, watch: &mut Watch, retarget: impl Fn() -> bool, on_frame: impl Fn(Vec<Change>)) -> End {
+fn own_address(ws: &Ws) -> Option<IpAddr> {
+    let at = match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => s.local_addr(),
+        MaybeTlsStream::Rustls(s) => s.get_ref().local_addr(),
+        _ => return None,
+    };
+    at.ok().map(|a| a.ip()).filter(|ip| !ip.is_loopback())
+}
+
+/// Hold `ws` open: keepalive pings that must be answered, frames to `on_frame`, and `tend` at
+/// each turn, until something ends it.
+fn hold(ws: &mut Ws, session: u64, watch: &mut Watch, mut tend: impl FnMut(), on_frame: impl Fn(Vec<Change>)) -> End {
     let mut keepalive = Keepalive::new(Instant::now());
+    let own = own_address(ws);
+    let mut left: Option<Instant> = None;
     let end = loop {
         if !backend::is_current(session) {
             break End::Session;
         }
-        if retarget() {
-            break End::Retarget;
+        match away() {
+            true if left.get_or_insert_with(Instant::now).elapsed() >= LET_GO => break End::Away,
+            true => {}
+            false => left = None,
         }
-        if let Some(why) = watch.changed() {
-            break End::Stale(why);
-        }
-        match keepalive.due(Instant::now()) {
+        let asked = match watch.look(own) {
+            Look::Gone(why) => break End::Stale(why),
+            Look::Doubt => true,
+            Look::Same => false,
+        };
+        let now = Instant::now();
+        match if asked { Due::Ping } else { keepalive.due(now) } {
+            Due::Dead if keepalive.prove.is_some() => break End::Stale("no answer"),
             Due::Dead => break End::Lost(format!("nothing heard for {}s", SILENT_FOR.as_secs())),
             Due::Ping => {
                 if let Err(e) = ws.send(Message::text("ping")) {
-                    break End::Lost(log::redact(&e.to_string()));
+                    break if asked { End::Stale("closed while away") } else { End::Lost(log::redact(&e.to_string())) };
                 }
-                keepalive.pinged(Instant::now());
+                if asked { keepalive.asked(now) } else { keepalive.pinged(now) }
             }
             Due::Nothing => {}
         }
@@ -391,115 +548,99 @@ fn hold(ws: &mut Ws, session: u64, watch: &mut Watch, retarget: impl Fn() -> boo
                 }
             }
             Read::Heard => keepalive.heard(Instant::now()),
-            Read::Idle => {}
+            Read::Idle => tend(),
             Read::Closed(why) => break End::Lost(why),
         }
     };
     let _ = ws.close(None);
+    let _ = ws.flush();
     end
 }
 
-/// Hold `/live` open for `session` until it ends, following `target` as the Scope changes.
-pub fn run(session: u64, client: Client, target: backend::Target) {
-    let mut attempts = 0u32;
-    let mut watch = Watch::new();
-    while backend::is_current(session) {
-        let now = current(&target);
-        let conn = if attempts == 0 { Conn::Connecting } else { Conn::Reconnecting(attempts) };
-        backend::deliver(session, Response::Conn(conn));
-        match connect(&client, &now.follows) {
-            Ok(mut ws) => {
-                // The socket is open (its events buffer): fill what came before it.
-                fill_gap(session, &client, &target);
-                attempts = 0;
-                backend::deliver(session, Response::Conn(Conn::Live));
-                // Another Scope: reconnect to its Follows now (its page was just read).
-                let end = hold(
-                    &mut ws,
-                    session,
-                    &mut watch,
-                    || current(&target).follows != now.follows,
-                    |changes| {
-                        let t = current(&target);
-                        let (events, top) = fresh(changes, t.cursor);
-                        advance(&target, &t.query, top);
-                        if !events.is_empty() {
-                            backend::deliver(session, Response::Live(events));
-                        }
-                    },
-                );
-                log::info("live", format!("ended: {end:?}"));
-                match end {
-                    End::Session => return,
-                    End::Retarget => continue,
-                    End::Stale(_) => continue,
-                    End::Lost(_) => {}
-                }
-            }
-            Err(e) => {
-                log::warn("live", &e);
-                backend::deliver(session, Response::Conn(Conn::Offline(e)));
-            }
-        }
-        attempts = attempts.saturating_add(1);
-        let pause = backoff(attempts, jitter());
-        backend::deliver(session, Response::Conn(Conn::Reconnecting(attempts)));
-        log::info("live", format!("retry in {pause:?}"));
-        wait(session, pause, &mut watch, || false);
-    }
-}
-
-/// The Game open in the pane, if any: its own `/live?game=` socket brings every event of it,
-/// whatever the Scope follows.
+/// The Game open on screen, if any: its events are wanted whatever the Scope covers.
 pub type GameTarget = Arc<Mutex<Option<String>>>;
 
 fn current_game(game: &GameTarget) -> Option<String> {
     game.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
-/// Hold `/live?game=` open for the Game in the pane while there is one. After a drop, the
-/// Game Detail is read again (the Hub never replays).
-pub fn run_game(session: u64, client: Client, game: GameTarget) {
-    let mut attempts = 0u32;
-    let mut missed = false;
+/// Hold `/live` open for `session` until it ends, whatever Scope or Game is shown.
+pub fn run(session: u64, client: Client, target: backend::Target, game: GameTarget) {
+    let mut pace = Pace::default();
     let mut watch = Watch::new();
+    let mut missed = false;
+    let every = every_league();
     while backend::is_current(session) {
-        let Some(id) = current_game(&game) else {
-            attempts = 0;
-            missed = false;
-            std::thread::sleep(Duration::from_millis(250));
+        if away() {
+            std::thread::sleep(Duration::from_millis(100));
             continue;
-        };
-        match connect_game(&client, &id) {
+        }
+        let conn = if pace.tries() == 0 { Conn::Connecting } else { Conn::Reconnecting(pace.tries()) };
+        backend::deliver(session, Response::Conn(conn));
+        let (lived, now) = match connect(&client, &every) {
             Ok(mut ws) => {
-                if missed {
+                let opened = Instant::now();
+                watch.way = net::way_out();
+                // The socket is open (its events buffer): fill what came before it.
+                let mut shown = current(&target).query;
+                fill_gap(session, &client, &target);
+                if missed && let Some(id) = current_game(&game) {
                     let r = client.game(&id);
-                    backend::deliver(session, Response::Game(id.clone(), r));
+                    backend::deliver(session, Response::Game(id, r));
                 }
-                attempts = 0;
-                missed = false;
+                missed = true;
+                backend::deliver(session, Response::Conn(Conn::Live));
                 let end = hold(
                     &mut ws,
                     session,
                     &mut watch,
-                    || current_game(&game).as_ref() != Some(&id),
-                    |changes| backend::deliver(session, Response::GameLive(id.clone(), changes.into_iter().map(|c| c.event).collect())),
+                    || {
+                        // Another Scope: its page was read a moment ago, and what came since then
+                        // may have been dropped as the last one's.
+                        let now = current(&target).query;
+                        if now != shown {
+                            shown = now;
+                            fill_gap(session, &client, &target);
+                        }
+                    },
+                    |changes| {
+                        if let Some(id) = current_game(&game) {
+                            let all: Vec<_> = changes.iter().map(|c| c.event.clone()).collect();
+                            let its = of_game(&all, &id);
+                            if !its.is_empty() {
+                                backend::deliver(session, Response::GameLive(id, its));
+                            }
+                        }
+                        let t = current(&target);
+                        let (mut events, top) = fresh(changes, t.cursor);
+                        advance(&target, &t.query, top);
+                        events.retain(|e| covers(e, &t.follows));
+                        if !events.is_empty() {
+                            backend::deliver(session, Response::Live(events));
+                        }
+                    },
                 );
+                log::info("live", format!("ended after {:?}: {end:?}", opened.elapsed()));
                 match end {
                     End::Session => return,
-                    End::Retarget => continue,
-                    End::Stale(_) => {
-                        missed = true;
+                    End::Away => {
+                        pace.rest();
                         continue;
                     }
-                    End::Lost(why) => log::info("live", format!("game socket lost: {why}")),
+                    End::Stale(_) => (Some(opened.elapsed()), true),
+                    End::Lost(_) => (Some(opened.elapsed()), false),
                 }
             }
-            Err(e) => log::info("live", format!("game socket: {e}")),
-        }
-        missed = true;
-        attempts = attempts.saturating_add(1);
-        wait(session, backoff(attempts, jitter()), &mut watch, || current_game(&game).as_ref() != Some(&id));
+            Err(e) => {
+                log::warn("live", &e);
+                backend::deliver(session, Response::Conn(Conn::Offline(e)));
+                (None, false)
+            }
+        };
+        let pause = pace.next(lived, now, jitter());
+        backend::deliver(session, Response::Conn(Conn::Reconnecting(pace.tries())));
+        log::info("live", format!("retry in {pause:?}"));
+        wait(session, pause, &mut watch);
     }
 }
 
@@ -623,12 +764,207 @@ mod tests {
     }
 
     #[test]
-    fn a_wake_is_seen_once() {
-        let mut w = Watch::new();
-        assert_eq!(w.changed(), None);
+    fn a_nudged_socket_has_five_seconds_to_answer() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut k = Keepalive::new(t0);
+        k.asked(at(10));
+        k.asked(at(13));
+        assert_eq!(k.due(at(14)), Due::Nothing);
+        assert_eq!(k.due(at(15)), Due::Dead, "asked again at 13, it still has only until 15");
+        k.heard(at(14));
+        assert_eq!(k.due(at(16)), Due::Nothing, "it answered: the same socket stays");
+    }
+
+    #[test]
+    fn short_connections_wait_longer_each_time_whatever_ends_them() {
+        let mut p = Pace::default();
+        let short = Some(Duration::from_millis(400));
+        assert_eq!(p.next(Some(Duration::from_secs(600)), true, 0.0), Duration::ZERO, "one that lasted is replaced at once");
+        let waits: Vec<u128> = (0..7).map(|_| p.next(short, true, 0.0).as_millis()).collect();
+        assert_eq!(waits, [1000, 2000, 4000, 8000, 15_000, 15_000, 15_000]);
+        assert_eq!(p.next(Some(LASTED), false, 0.0), Duration::from_secs(1), "and starts again after one that lasted");
+        assert_eq!(p.next(None, false, 0.0), Duration::from_secs(2));
+    }
+
+    /// What the Hub would have sent for a page's `follows`, picked out of everything.
+    #[test]
+    fn follows_cover_what_the_hub_would_have_sent() {
+        let item = |f: &dyn Fn(&crate::api::TimelineItem) -> bool| crate::demo::items().into_iter().find(|i| f(i)).expect("a demo item");
+        let play = item(&|i| i.kind == ItemKind::Play && !i.players.is_empty());
+        let up = |i: &crate::api::TimelineItem| TimelineEvent::Upsert { item: Box::new(i.clone()) };
+        let who = play.players[0].id.clone();
+        for follows in [
+            format!("league:{}", play.league.slug()),
+            format!("team:{}", play.home_team.id),
+            format!("team:tm_x,game:{}", play.game_id),
+            format!("player:{who}"),
+            format!("fantasy:pl_x|{who}"),
+            every_league(),
+        ] {
+            assert!(covers(&up(&play), &follows), "{follows}");
+        }
+        for follows in ["", "league:xfl", "team:tm_x", "player:pl_x", "fantasy:", "fantasy:pl_x|pl_y", "garbage"] {
+            assert!(!covers(&up(&play), follows), "{follows}");
+        }
+        let mut named = play.clone();
+        named.kind = ItemKind::Milestone;
+        assert!(!covers(&up(&named), &format!("player:{who}")), "a Player Follow gets plays only");
+        let game = crate::demo::games().into_iter().next().expect("a demo Game");
+        let board = TimelineEvent::Game { game: Box::new(game.clone()) };
+        assert!(covers(&board, &format!("team:{}", game.away_team.id)) && covers(&board, "fantasy:") && !covers(&board, "team:tm_x"));
+        assert!(covers(&TimelineEvent::Remove { id: "a".into(), game_id: "g".into() }, ""), "a removal goes to everyone");
+    }
+
+    // ------------------------------------------------------------ Against a Hub of our own
+
+    /// A server on this Mac: `/live` sockets it counts and answers, and empty catch-ups.
+    struct Hub {
+        client: Client,
+        opened: Arc<AtomicU64>,
+        open: Arc<AtomicU64>,
+        most: Arc<AtomicU64>,
+        agent: Arc<Mutex<String>>,
+        /// Hang up on each as soon as it opens.
+        drops: Arc<AtomicBool>,
+        /// Stop answering pings.
+        deaf: Arc<AtomicBool>,
+    }
+
+    impl Hub {
+        fn start() -> Hub {
+            use std::io::{Read as _, Write as _};
+            let on = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            let n = || Arc::new(AtomicU64::new(0));
+            let hub = Hub {
+                client: Client::new(&format!("http://{}", on.local_addr().expect("bound")), "sl_test"),
+                opened: n(),
+                open: n(),
+                most: n(),
+                agent: Arc::default(),
+                drops: Arc::default(),
+                deaf: Arc::default(),
+            };
+            let (opened, open, most) = (hub.opened.clone(), hub.open.clone(), hub.most.clone());
+            let (agent, drops, deaf) = (hub.agent.clone(), hub.drops.clone(), hub.deaf.clone());
+            std::thread::spawn(move || {
+                for s in on.incoming().map_while(Result::ok) {
+                    let (opened, open, most) = (opened.clone(), open.clone(), most.clone());
+                    let (agent, drops, deaf) = (agent.clone(), drops.clone(), deaf.clone());
+                    std::thread::spawn(move || {
+                        let mut s = s;
+                        let mut b = [0u8; 2048];
+                        let n = s.peek(&mut b).unwrap_or(0);
+                        if !b[..n].starts_with(b"GET /live") {
+                            let _ = s.read(&mut b);
+                            let body = r#"{"changes":[],"cursor":7,"more":false,"reset":false}"#;
+                            let _ = write!(
+                                s,
+                                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            return;
+                        }
+                        let head = |r: &tungstenite::handshake::server::Request, a| {
+                            let said = r.headers().get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or_default();
+                            *agent.lock().unwrap() = said.to_string();
+                            Ok(a)
+                        };
+                        let Ok(mut ws) = tungstenite::accept_hdr(s, head) else { return };
+                        opened.fetch_add(1, Ordering::SeqCst);
+                        most.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        while !drops.load(Ordering::SeqCst) {
+                            match ws.read() {
+                                Ok(Message::Text(_)) if !deaf.load(Ordering::SeqCst) => {
+                                    let _ = ws.send(Message::text("pong"));
+                                }
+                                Ok(_) => {}
+                                Err(_) => break,
+                            }
+                        }
+                        open.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+            });
+            hub
+        }
+
+        fn opened(&self) -> u64 {
+            self.opened.load(Ordering::SeqCst)
+        }
+
+        fn until(&self, what: &str, f: impl Fn(&Hub) -> bool) {
+            let t = Instant::now();
+            while !f(self) {
+                assert!(t.elapsed() < Duration::from_secs(20), "never: {what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    /// The whole of what the app does to its socket, one thing after another (they share the
+    /// session and the app's being in front, so it's one test).
+    #[test]
+    fn one_socket_however_the_app_is_used() {
+        let hub = Hub::start();
+        let session = backend::test_session();
+        let page = |scope: &str| Target {
+            query: Some(crate::api::TimelineQuery::Scope(scope.into())),
+            follows: format!("team:{scope}"),
+            cursor: Some(7),
+        };
+        let target: backend::Target = Arc::new(Mutex::new(page("all")));
+        let game: GameTarget = Arc::default();
+        let (c, t, g) = (hub.client.clone(), target.clone(), game.clone());
+        let held = std::thread::spawn(move || run(session, c, t, g));
+        hub.until("it connects", |h| h.opened() == 1);
+        assert_eq!(*hub.agent.lock().unwrap(), crate::api::user_agent());
+
+        // Every screen quickly, twice round.
+        for i in 0..24 {
+            *target.lock().unwrap() = page(["following", "all", "predictions", "fantasy"][i % 4]);
+            *game.lock().unwrap() = (i % 3 != 0).then(|| format!("gm_{i}"));
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        // In and out of the app, and the Mac waking three ways at once.
+        for _ in 0..4 {
+            in_front(false);
+            std::thread::sleep(Duration::from_millis(120));
+            in_front(true);
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        (0..3).for_each(|_| nudge());
+        std::thread::sleep(PROVE_WITHIN + Duration::from_millis(1500));
+        assert_eq!((hub.opened(), hub.open.load(Ordering::SeqCst)), (1, 1), "the socket that opened first, still");
+
+        // Away for longer lets it go, and coming back opens one.
+        in_front(false);
+        hub.until("it's let go", |h| h.open.load(Ordering::SeqCst) == 0);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(hub.opened(), 1, "none while it's away");
+        in_front(true);
+        hub.until("it's back", |h| h.opened() == 2);
+
+        // Dead without a word: found by asking, and replaced.
+        hub.deaf.store(true, Ordering::SeqCst);
         nudge();
-        assert_eq!(w.changed(), Some("the Mac woke"));
-        assert_eq!(w.changed(), None);
+        hub.until("it's replaced", |h| h.opened() == 3);
+        hub.deaf.store(false, Ordering::SeqCst);
+
+        // A server that hangs up on every one, with everything else happening too.
+        hub.drops.store(true, Ordering::SeqCst);
+        let before = hub.opened();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(7) {
+            nudge();
+            *target.lock().unwrap() = page(if t.elapsed().as_millis().is_multiple_of(2) { "all" } else { "following" });
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let tries = hub.opened() - before;
+        assert!(tries <= 7, "{tries} in 7 s");
+        assert_eq!(hub.most.load(Ordering::SeqCst), 1, "never two at once");
+        backend::end_test_session(session);
+        held.join().expect("it ends with its session");
     }
 
     #[test]

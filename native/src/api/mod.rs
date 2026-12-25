@@ -34,6 +34,9 @@ pub enum League {
 }
 
 impl League {
+    /// Every League, in the web's order (lib/model/types.ts).
+    pub const ALL: [League; 6] = [League::Mlb, League::Nba, League::Nfl, League::Cfb, League::Cbb, League::Nhl];
+
     pub fn label(self) -> &'static str {
         match self {
             League::Mlb => "MLB",
@@ -603,16 +606,20 @@ impl Error {
 /// What this runs on, as messages to the Viewer call it.
 pub const DEVICE: &str = if cfg!(target_os = "ios") { "iPhone" } else { "Mac" };
 
-/// Who's asking, in the server's logs.
-pub const USER_AGENT: &str = if cfg!(target_os = "ios") {
-    concat!("sportsline-ios/", env!("CARGO_PKG_VERSION"))
-} else {
-    concat!("sportsline-mac/", env!("CARGO_PKG_VERSION"))
-};
+/// Who's asking, in the server's logs: the app, its platform, version and build, and nothing about
+/// the Viewer or their device. `SPORTSLINE_BUILD` is set as a release is built (0: a local one).
+pub fn user_agent() -> &'static str {
+    static SAID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SAID.get_or_init(|| {
+        let app = if cfg!(target_os = "ios") { "sportsline-ios" } else { "sportsline-mac" };
+        let build = option_env!("SPORTSLINE_BUILD").filter(|b| !b.is_empty()).unwrap_or("0");
+        format!("{app}/{} (build {build})", env!("CARGO_PKG_VERSION"))
+    })
+}
 
 /// The app's HTTP agent (rustls, its User-Agent), for the API and for images (`media`).
 pub fn agent(timeout: std::time::Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(timeout).user_agent(USER_AGENT).build()
+    ureq::AgentBuilder::new().timeout(timeout).user_agent(user_agent()).build()
 }
 
 impl Client {

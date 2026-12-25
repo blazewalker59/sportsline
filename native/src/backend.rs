@@ -172,7 +172,7 @@ pub enum Response {
     Extra(ExtraResponse),
     Entity(Box<EntityAnswer>),
     Live(Vec<TimelineEvent>),
-    /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
+    /// The open Game's events from `/live`, whatever the Scope covers: for its pane, not the Timeline.
     GameLive(String, Vec<TimelineEvent>),
     /// After a reconnect: the first page and the Games again, merged by id.
     /// After a catch-up reset (or from a server without catch-up): the Scope's first page and
@@ -374,6 +374,17 @@ pub fn is_current(session: u64) -> bool {
     SESSION.load(Ordering::SeqCst) == session
 }
 
+/// A session with no app around it, for tests of what runs under one.
+#[cfg(test)]
+pub fn test_session() -> u64 {
+    SESSION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+#[cfg(test)]
+pub fn end_test_session(session: u64) {
+    let _ = SESSION.compare_exchange(session, session + 1, Ordering::SeqCst, Ordering::SeqCst);
+}
+
 /// Hand `response` to the UI, unless its session has ended by then.
 pub fn deliver(session: u64, response: Response) {
     on_ui(move |s, tx| {
@@ -388,12 +399,12 @@ pub struct Session {
     id: u64,
     inbox: Mutex<Sender<Request>>,
     client: Client,
-    /// The Game in the pane, which its own `/live?game=` socket follows.
+    /// The Game open on screen, whose events `/live` hands over whatever the Scope covers.
     game: live::GameTarget,
 }
 
-/// What a session's `/live` follows: the Scope shown, and the Follows it resolved to. The
-/// worker moves it when the Viewer switches Scope; the socket follows.
+/// What a session shows of its `/live`: the Scope, and the Follows it resolved to. The worker
+/// moves it when the Viewer switches Scope; the socket stays.
 pub type Target = Arc<Mutex<live::Target>>;
 
 impl Drop for Session {
@@ -412,19 +423,14 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
     let target: Target = Arc::new(Mutex::new(live::Target::default()));
     let worker_target = target.clone();
     let game: live::GameTarget = Arc::new(Mutex::new(None));
-    let (game_client, game_target) = (client.clone(), game.clone());
-    if let Err(e) =
-        std::thread::Builder::new().name("sportsline-live-game".into()).spawn(move || live::run_game(id, game_client, game_target))
-    {
-        log::warn("backend", format!("couldn't start the Game socket: {e}"));
-    }
+    let shown_game = game.clone();
     let spawned = std::thread::Builder::new().name("sportsline-worker".into()).spawn(move || {
         while let Ok(req) = rx.recv() {
             if !is_current(id) {
                 break;
             }
             let r = fetch(&worker, req);
-            // A new Scope's page (today's, or a past day's): `/live` moves to its Follows.
+            // A new Scope's page (today's, or a past day's): `/live` is narrowed to its Follows.
             let page = match &r {
                 Response::Page(q, Ok(page)) | Response::Day { query: q, result: Ok((page, _)), .. } => Some((q, page)),
                 _ => None,
@@ -451,7 +457,7 @@ fn start(client: Client, booted: Option<Boot>) -> Session {
             if let Ok(mut t) = target.lock() {
                 *t = first;
             }
-            live::run(id, client, target);
+            live::run(id, client, target, shown_game);
         }
     });
     if let Err(e) = booting {
@@ -475,7 +481,7 @@ impl Backend {
         if rune::is_headless() { Backend::Inline(client) } else { Backend::Threaded(start(client, booted)) }
     }
 
-    /// Follow `game` (the one open in the pane) on its own socket; None stops.
+    /// Hand over every event of `game` (the one open on screen); None stops.
     pub fn watch_game(&self, game: Option<String>) {
         if let Backend::Threaded(s) = self
             && let Ok(mut g) = s.game.lock()
