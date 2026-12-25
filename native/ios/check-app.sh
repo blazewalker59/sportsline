@@ -44,9 +44,11 @@ if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback s
 # Nothing in it can cash out or approve a trade (docs/design/iphone-cash-out.md). Roster moves are meant to be there.
 # The list of trades is only read; the linker can set another address right after its own.
 strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/strings"
-money='/cash-outs/|/cash-out/quote|minProceeds|cashOutId|sales\.json|/v1/trades/'
+# (Release builds fold strings of 16 bytes or fewer into code, where `strings` can't see them: only longer ones prove anything.
+# The Mac's wording for how a sale ended is shared, so it's in here; no address to send one to is.)
+money='/cash-out|[Hh]old to sell at|[Hh]old to cash out|market makers|/v1/trades/'
 if grep -Eq "$money" "$tmp/strings"; then no "it can move money: $(grep -Eo "$money" "$tmp/strings" | sort -u | tr '\n' ' ')"; else ok "no cash out, and no calls that move money"; fi
-grep -q 'moveId' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
+grep -q 'No answer from ESPN' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
 # It has no Alerts yet, so it can't bring up the system's question or send any (src/notify.rs).
 if strings -a "$exe" | grep -q 'requestAuthorizationWithOptions'; then no "it can ask to send notifications"; else ok "can't ask to send notifications"; fi
 strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"
