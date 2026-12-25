@@ -89,11 +89,7 @@ export function BoxScore({ box, game }: { box: GameBox; game: GameSummary }) {
         {tab('home')}
       </div>
       {view === 'teams' ? (
-        <TeamTotals
-          stats={totals}
-          summed={!box.teamStats?.length}
-          game={game}
-        />
+        <TeamTotals stats={totals} game={game} />
       ) : (
         <TeamTables
           categories={sides[view]}
@@ -204,12 +200,9 @@ function StatTable({ category }: { category: BoxCategory }) {
  */
 function TeamTotals({
   stats,
-  summed,
   game,
 }: {
   stats: Array<TeamStat>
-  /** Summed from the players' lines, not the Source's own totals. */
-  summed: boolean
   game: GameSummary
 }) {
   const figure = (leading: boolean, trailing: boolean) =>
@@ -253,11 +246,6 @@ function TeamTotals({
           )
         })}
       </ul>
-      {summed && (
-        <p className="px-1.5 pt-2 text-3xs text-muted">
-          Added up from the players’ lines.
-        </p>
-      )}
     </div>
   )
 }

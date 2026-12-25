@@ -85,14 +85,16 @@ export function Pending({ trades }: { trades: Array<TradeView> }) {
         return (
           <article
             key={t.id}
-            className="flex flex-col gap-3 rounded-card bg-surface p-4 text-sm"
+            // It needs an answer: the ink outline and tag set it apart.
+            className="flex flex-col gap-3 rounded-card border-2 border-foreground bg-surface p-4 text-sm"
           >
             <p className="flex items-center justify-between gap-2 text-3xs text-muted uppercase">
-              <span>
-                {t.agentName} proposes
-                {left !== null && ` · ${Math.ceil(left / 60_000)} min left`}
-              </span>
-              <span className="led led-pulse" aria-hidden="true" />
+              <span className="min-w-0 truncate">{t.agentName} proposes</span>
+              {left !== null && (
+                <span className="shrink-0 rounded-[5px] bg-foreground px-1.5 py-0.5 font-bold text-background tabular-nums">
+                  {Math.ceil(left / 60_000)} min left
+                </span>
+              )}
             </p>
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
               <div className="flex min-w-0 flex-col gap-1.5">
@@ -242,11 +244,6 @@ function ConnectTradeKey() {
         connect.mutate()
       }}
     >
-      <p className="text-sm text-muted">
-        Agents can only propose trades. To carry out the ones you approve,
-        Sportsline needs a separate Kalshi key that can trade but never withdraw
-        or transfer money. Your read-only key stays as it is.
-      </p>
       <ol className="flex flex-col gap-2 rounded-card bg-surface p-4 text-sm">
         {[
           <>On Kalshi, open Account → API Keys and create a new key.</>,

@@ -107,14 +107,8 @@ const STAKE_ICON: Record<GameStake, IconName> = {
 /** The Viewer's stakes in a Game: orange, since they're theirs. */
 function StakeLine({ stakes }: { stakes: Array<GameStake> }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-3xs leading-tight text-live uppercase">
-      <span
-        aria-hidden="true"
-        className="size-1.5 shrink-0 rounded-full bg-signal"
-      />
-      <span className="truncate">
-        {stakes.map((s) => STAKE_LABEL[s]).join(' · ')}
-      </span>
+    <span className="block min-w-0 truncate text-3xs leading-tight text-live uppercase">
+      {stakes.map((s) => STAKE_LABEL[s]).join(' · ')}
     </span>
   )
 }

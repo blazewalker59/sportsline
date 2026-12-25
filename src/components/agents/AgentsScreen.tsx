@@ -44,11 +44,6 @@ function Signed() {
   const pending = trading.data?.trades.filter((t) => t.status === 'pending')
   return (
     <div className="flex flex-col gap-6">
-      <p className="text-sm text-muted">
-        Let an AI agent (Grok, Claude or your own bot) use Sportsline as you:
-        read today’s Sharp picks and their record and, if you allow it, propose
-        Kalshi trades that you approve one by one.
-      </p>
       <PriceDisplayToggle />
       {pending && pending.length > 0 && <Pending trades={pending} />}
       <Tokens tradingReady={Boolean(trading.data?.key)} />
@@ -92,10 +87,6 @@ function BetRecord() {
   return (
     <section className="flex flex-col gap-3">
       <SectionLabel title="Trend picks asked for" index="J4" className="mb-0" />
-      <p className="text-sm text-muted">
-        Placed: bought on Kalshi after the pick was offered, by you or an
-        approved trade.
-      </p>
       <StatGrid>
         {tile('asks', String(s.requests))}
         {tile('picks offered', String(s.picksOffered))}

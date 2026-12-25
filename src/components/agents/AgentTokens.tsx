@@ -24,9 +24,6 @@ const TOKENS_KEY = apiTokensQuery().queryKey
 
 const noSubscription = () => () => {}
 
-/** A token used this recently reads as at work. */
-const ACTIVE_MS = 3_600_000
-
 export function Tokens({ tradingReady }: { tradingReady: boolean }) {
   const queryClient = useQueryClient()
   const now = useNow()
@@ -199,11 +196,6 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
           <SectionLabel title="Mac and iPhone apps" index="J2·M">
             {deviceTokens.length}
           </SectionLabel>
-          <p className="mb-2 text-xs text-muted">
-            The app reads, and changes your Follows, Reactions and League order.
-            Cashing out and roster moves stay off until you switch them on for
-            that device here.
-          </p>
           <ul className="divide-y divide-border rounded-card bg-surface">
             {deviceTokens.map((t) => (
               <TokenRow
@@ -305,11 +297,6 @@ function TokenRow({
   onRevoke: () => void
   children?: ReactNode
 }) {
-  // Lit while it's at work (used in the last hour).
-  const active =
-    now !== null &&
-    t.lastUsedAt !== null &&
-    now - Date.parse(t.lastUsedAt) < ACTIVE_MS
   return (
     <li className="flex items-center gap-3 px-4 py-3 text-sm">
       <span className="min-w-0 flex-1">
@@ -332,7 +319,6 @@ function TokenRow({
         </span>
         {children}
       </span>
-      <span aria-hidden="true" className={cn('led', !active && 'led-off')} />
       <button
         type="button"
         disabled={revoking}

@@ -35,14 +35,14 @@ export function outcomeText(move: FantasyMove): string {
     case 'done':
       return `Done: ${what}.`
     case 'pending':
-      return `Claim in: ${what}. It waits for the league’s waivers to run.`
+      return `Waiting on waivers: ${what}.`
     case 'lost':
       return `${what}: another team won the claim.`
     case 'refused':
       return `ESPN didn’t make it: ${move.reason ?? 'no reason given'}`
     case 'sending':
     case 'unknown':
-      return 'No answer from ESPN. It may have gone through: Sportsline checks the rosters in a few minutes, and Activity shows what ESPN did.'
+      return 'No answer from ESPN. It may have gone through: check Activity before trying again.'
   }
 }
 
@@ -141,7 +141,6 @@ export function MoveSheet({
                   checked={dropId === null}
                   onChange={() => setDropId(null)}
                   label="Don’t drop anyone"
-                  detail="ESPN refuses it if your roster is full."
                 />
               )}
               {options.roster.map((p) => (
@@ -189,10 +188,13 @@ export function MoveSheet({
             </p>
           )}
           <p className="text-sm">
-            <span className="font-semibold">{summary}.</span>{' '}
-            <span className="text-muted">
-              A drop goes to waivers, where any team can claim them.
-            </span>
+            <span className="font-semibold">{summary}.</span>
+            {drop && (
+              <span className="text-muted">
+                {' '}
+                {drop.name} goes to waivers, where any team can claim them.
+              </span>
+            )}
           </p>
         </>
       )}
@@ -236,7 +238,7 @@ function DropChoice({
   checked: boolean
   onChange: () => void
   label: string
-  detail: string
+  detail?: string
   avatar?: string | null
 }) {
   return (

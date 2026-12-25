@@ -1,9 +1,14 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
 import {
+  bubbleFill,
   bubbleTints,
   buildChat,
+  contrast,
+  fieldFill,
   fillEdges,
+  inkBase,
   nameColors,
   notableLead,
   scoringHeadline,
@@ -217,18 +222,48 @@ describe('bubbleTints', () => {
   })
 })
 
+/** Every team's colors, as [league, name, primary, secondary]. */
+const TEAMS = [
+  ...readFileSync('src/lib/brand/teamColors.ts', 'utf8').matchAll(
+    /'(\w+):([^']+)':\s*\[\s*'(#\w{6})',\s*'(#\w{6})',?\s*\]/g,
+  ),
+].map(([, league, name, primary, secondary]) => ({
+  league,
+  name,
+  colors: { primary, secondary },
+}))
+
 describe('nameColors', () => {
-  it('uses the primary color on light and the brighter color on dark', () => {
+  it('starts from the primary on light and the brighter color on dark', () => {
     // Steelers: black primary, gold secondary.
-    expect(nameColors({ primary: '#000000', secondary: '#ffb612' })).toEqual({
-      light: '#000000',
-      dark: '#ffb612',
-    })
-    // Oilers: navy primary, orange secondary.
-    expect(nameColors({ primary: '#041e42', secondary: '#ff4c00' })?.dark).toBe(
-      '#ff4c00',
-    )
+    const steelers = { primary: '#000000', secondary: '#ffb612' }
+    expect(inkBase(steelers)).toEqual({ light: '#000000', dark: '#ffb612' })
+    // Already readable: only pulled toward black and white.
+    expect(nameColors(steelers)).toEqual({ light: '#000000', dark: '#ffcd5e' })
     expect(nameColors(null)).toBeNull()
+  })
+
+  it('reads on every bubble in its League, and on a card', () => {
+    expect(TEAMS.length).toBeGreaterThan(250)
+    const low: Array<string> = []
+    for (const t of TEAMS) {
+      const surfaces = TEAMS.filter((o) => o.league === t.league).map((o) =>
+        bubbleFill(o.colors),
+      )
+      for (const on of [
+        ...surfaces,
+        { light: '#f0efea', dark: '#252525' },
+        fieldFill(false),
+        fieldFill(true),
+      ])
+        for (const quiet of [false, true]) {
+          const ink = nameColors(t.colors, on, quiet)!
+          for (const theme of ['light', 'dark'] as const)
+            if (contrast(ink[theme], on[theme]) < 4.5)
+              low.push(`${t.name} ${theme}`)
+        }
+    }
+    expect(low).toEqual([])
   })
 })
 

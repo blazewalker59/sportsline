@@ -5,6 +5,7 @@
  * empty and "Earlier plays" states.
  */
 
+import { Link } from '@tanstack/react-router'
 import { CatchUpCard } from './CatchUp'
 import { Cluster, TypingRow, TypingSummary } from './FeedRows'
 import type { FeedEntry, Typing } from '@/lib/timeline/chat'
@@ -112,6 +113,7 @@ export function FeedFooter({
   empty,
   loading = false,
   emptyText,
+  followTeams = false,
   hasMore,
   loadingMore,
   onMore,
@@ -123,6 +125,8 @@ export function FeedFooter({
   /** Nothing yet because it's still loading: bubbles, not the empty text. */
   loading?: boolean
   emptyText: string
+  /** Empty for want of a followed team: the way to pick one. */
+  followTeams?: boolean
   /** More plays to page in (never inside one Game). */
   hasMore: boolean
   loadingMore: boolean
@@ -151,9 +155,17 @@ export function FeedFooter({
       )}
 
       {!error && empty && !loading && (
-        <p className="well mt-6 rounded-card px-4 py-8 text-center text-sm text-muted">
-          {emptyText}
-        </p>
+        <div className="well mt-6 flex flex-col items-center gap-3 rounded-card px-4 py-8 text-center text-sm text-muted">
+          <p>{emptyText}</p>
+          {followTeams && (
+            <Link
+              to="/follows"
+              className="key inline-flex h-9 items-center rounded-control px-3 text-3xs font-bold text-foreground uppercase"
+            >
+              Follow teams
+            </Link>
+          )}
+        </div>
       )}
 
       {hasMore && (

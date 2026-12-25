@@ -8,11 +8,13 @@ every screen below has a reference there.
 
 ## Rules
 
-1. **Orange means live, or yours.** The lit orange (`--signal`, `bg-signal`,
-   `.led`) is for what is happening now (a live Game, the Play just made, a
-   Starter in play) and for the Viewer's own stake in it (their Starter, their
-   Leg). Nothing else is orange: not buttons, not links, not headings, not
-   decoration. `text-live` / `text-scoring` / `text-in-play` are the same
+1. **An orange dot means live, or a score.** The lit orange (`--signal`,
+   `bg-signal`, `.led`) is for what is happening now (a live Game, a Starter in
+   play) and for a Scoring Play. No other dot is orange: not a stake, a
+   Starter who isn't playing, a wait, or something to answer (a waiting trade
+   has an ink outline and tag). The Viewer's own stake is orange text, with no
+   dot. Nothing else is orange: not buttons, not links, not headings, not
+   the current tab, not decoration. `text-live` / `text-scoring` / `text-in-play` are the same
    orange, deepened for text contrast.
 2. **Numbers in heavy Inter, never in dots.** The figure a screen is about
    (a score, a clock, a portfolio's worth, a Matchup's points, a win chance)
@@ -33,6 +35,12 @@ every screen below has a reference there.
    surfaces (except where the existing team-tint wash already lives).
 6. **Solid material.** No glass or blur. Depth comes from a lit top edge
    (`.panel`, automatic on `bg-surface rounded-card`) and recessed wells.
+7. **Confident UI: show it, don't explain it.** No copy about where data
+   comes from, how often it updates, how a feature works or what the Viewer
+   is looking at. If a screen is unclear without the sentence, fix the label,
+   the layout or the empty state, not the sentence. Words are for data, short
+   labels, errors with their action, stale or offline data, setup steps, legal
+   and privacy, and what an irreversible or real-money action will do.
 
 ## Tokens (src/styles.css)
 
@@ -77,7 +85,7 @@ Radii: `rounded-control` 10px (keys, chips), `rounded-card` 18px (panels),
 | `<Segmented label value options onChange>` | `components/signal/Segmented.tsx` | A choice of a few: keys in a well, the current one pressed (a radio group) |
 | `<Mark>`, `<Wordmark>` | `components/signal/Logo.tsx` | Brand |
 | `.key`, `.key-on`, `.key-ink` | styles.css | Buttons. `.key-ink` is the one primary action on a screen (Approve, Cash out) |
-| `.led`, `.led-pulse`, `.led-off`, `.led-ink` | styles.css | Status lights. Pulse only for live |
+| `.led`, `.led-pulse`, `.led-off`, `.led-ink` | styles.css | Status lights. Orange only for live or a score; pulse only for live |
 | `.well` | styles.css | Recessed: segmented controls, readouts, inputs |
 | `.panel` | styles.css | A raised card (automatic on `bg-surface rounded-card`) |
 
@@ -100,7 +108,7 @@ routine / lost-unlit. Up and down: `▲` `▼` with `text-positive` /
 - **Feed (Timeline)**: the chat bubbles stay (they are the product), drawn
   as panels: hairline, the lit top edge, team-tint wash kept faint. A Scoring
   Play's card is ink-inverted (foreground fill, background text) with an
-  orange light, not a team-color fill. Stake tags are orange text with a dot
+  orange light, not a team-color fill. Stake tags are orange text
   for the Viewer's own, muted for an opponent's.
 - **Lists**: hairline-separated rows, an index or glyph column on the left
   where it helps.

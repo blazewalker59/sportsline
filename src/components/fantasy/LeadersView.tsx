@@ -262,11 +262,9 @@ function PlayerBoard({
             </>
           }
         >
-          {(c.minimum || c.reverse) && (
-            <p className="px-3 pt-1.5 text-2xs text-muted">
-              {c.minimum
-                ? `${c.minimum} to rank${c.reverse ? ', lowest first' : ''}.`
-                : `Most first: fewer wins ${c.label}.`}
+          {c.minimum && (
+            <p className="px-3 pt-1.5 text-3xs text-muted uppercase">
+              Min {c.minimum}
             </p>
           )}
           <ol>
@@ -326,11 +324,6 @@ export function TeamBoard({
               </>
             }
           >
-            {c.reverse && (
-              <p className="px-3 pt-1.5 text-2xs text-muted">
-                Lowest first: fewer wins {c.label}.
-              </p>
-            )}
             <ol>
               {c.teams.slice(1).map((t, i) => (
                 <RankRow key={t.teamId} rank={i + 2} mine={t.mine}>

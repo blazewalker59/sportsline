@@ -498,19 +498,10 @@ function FantasySection({ playerId }: { playerId: string }) {
                   {/* Orange is the Viewer's own: their starter. */}
                   <span
                     className={cn(
-                      'flex items-center gap-1.5 truncate text-sm font-semibold',
+                      'truncate text-sm font-semibold',
                       e.side === 'mine' && e.player.starter && 'text-live',
                     )}
                   >
-                    {e.side === 'mine' && (
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'led size-1.5',
-                          !e.player.starter && 'led-off',
-                        )}
-                      />
-                    )}
                     {e.side === 'mine'
                       ? (e.league.teamName ?? 'Your team')
                       : `Facing you: ${e.team}`}

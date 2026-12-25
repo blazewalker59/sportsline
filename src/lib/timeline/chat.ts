@@ -360,17 +360,98 @@ export function bubbleTints(
   return { light: colors.primary, dark: colors.primary }
 }
 
+/** One hex color over another at an amount, as `color-mix(in srgb)` does. */
+export function mix(over: string, under: string, amount: number): string {
+  const ch = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16)
+  return `#${[1, 3, 5]
+    .map((i) =>
+      Math.round(ch(over, i) * amount + ch(under, i) * (1 - amount))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
+}
+
+const THEMES = ['light', 'dark'] as const
+type Themed = Record<(typeof THEMES)[number], string>
+const themed = (of: (theme: (typeof THEMES)[number]) => string): Themed => ({
+  light: of('light'),
+  dark: of('dark'),
+})
+
+/** styles.css --bubble, and how much of a team's color a bubble takes. */
+const BUBBLE = { light: '#f5f4ef', dark: '#1d1d1d' } as const
+const BUBBLE_TINT = { light: 0.5 * 0.15, dark: 0.2 * 0.5 } as const
+
+/** A team's bubble as drawn (ChatParts tintStyle, styles.css .team-tint). */
+export function bubbleFill(
+  colors: { primary: string; secondary: string } | null | undefined,
+): Themed {
+  return themed((t) =>
+    colors ? mix(colors.primary, BUBBLE[t], BUBBLE_TINT[t]) : BUBBLE[t],
+  )
+}
+
+/** The furthest a card's tint takes it (styles.css --surface, --subject-tint). */
+const CARD: Themed = { light: '#f0efea', dark: '#252525' }
+
+/** styles.css .field-state: its color, and how strong at the cell's edge. */
+const FIELD = { light: '#d99a06', dark: '#f5c451' } as const
+const RED_ZONE = { light: '#b33600', dark: '#ff6a2b' } as const
+const FIELD_WASH = { light: 0.18, dark: 0.26 } as const
+
+/** A Starter's cell while their unit is on the field, where it's strongest. */
+export function fieldFill(redZone: boolean): Themed {
+  return themed((t) =>
+    mix((redZone ? RED_ZONE : FIELD)[t], CARD[t], FIELD_WASH[t]),
+  )
+}
+
+/** What text needs against what it's on (WCAG AA). */
+const READABLE = 4.5
+
 /**
- * Colors for a team's player names: the primary on light, and on dark the
- * brighter of its two colors (a navy or black name would vanish there).
+ * A color as it is where it reads on `on`, else moved toward white or black
+ * 2% at a time until it does. The phone and the Mac do the same (native
+ * ui/signal.rs `readable`).
+ */
+export function readable(ink: string, on: string): string {
+  if (contrast(ink, on) >= READABLE) return ink
+  const toward =
+    contrast('#ffffff', on) > contrast('#000000', on) ? '#ffffff' : '#000000'
+  for (let step = 1; step < 50; step++) {
+    const c = mix(toward, ink, step / 50)
+    if (contrast(c, on) >= READABLE + 0.05) return c
+  }
+  return toward
+}
+
+/** How far a team's color is pulled toward black or white to be an ink. */
+export const INK = { light: 0.72, dark: 0.68 } as const
+
+/**
+ * A team's player names, readable on `on` in both themes: the primary
+ * darkened on light, and on dark the brighter of its two colors lightened (a
+ * navy or black name would vanish there). `quiet` is a tackler's name.
  */
 export function nameColors(
   colors: { primary: string; secondary: string } | null | undefined,
-): {
-  light: string
-  dark: string
-} | null {
+  on: Themed = CARD,
+  quiet = false,
+): Themed | null {
   if (!colors) return null
+  const base = inkBase(colors)
+  return themed((t) => {
+    const ink = mix(base[t], t === 'light' ? '#000000' : '#ffffff', INK[t])
+    return readable(quiet ? mix(ink, on[t], 0.8) : ink, on[t])
+  })
+}
+
+/** The one of a team's colors its ink starts from, in each theme. */
+export function inkBase(colors: {
+  primary: string
+  secondary: string
+}): Themed {
   const p = luminance(colors.primary) ?? 0
   const s = luminance(colors.secondary) ?? 0
   return {

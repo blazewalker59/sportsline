@@ -191,7 +191,7 @@ function ScopeNav() {
                     'aria-[current=page]:font-semibold aria-[current=page]:text-glass-ink',
                   )}
                 >
-                  <span className="glass-nav-icon flex size-7 items-center justify-center">
+                  <span className="flex size-7 items-center justify-center">
                     <NavGlyph name={t.icon} className="size-5.5" />
                   </span>
                   {t.label}

@@ -8,7 +8,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { FollowButton } from './FollowButton'
 import type { ReactNode } from 'react'
@@ -89,15 +89,8 @@ export function FollowPicker({ onClose }: { onClose: () => void }) {
             Step {step.kind === 'leagues' ? 1 : 2} of 2
           </p>
           <h2 id="first-run-title" className="mt-0.5 text-base font-semibold">
-            {step.kind === 'leagues'
-              ? 'Make this Timeline yours'
-              : 'Pick your Teams'}
+            {step.kind === 'leagues' ? 'Pick your Leagues' : 'Pick your Teams'}
           </h2>
-          <p className="mt-1 text-sm text-muted">
-            {step.kind === 'leagues'
-              ? 'Which Leagues do you watch?'
-              : 'Their Games fill your Following Timeline.'}
-          </p>
         </div>
         <button
           type="button"
@@ -161,9 +154,7 @@ export function FollowPicker({ onClose }: { onClose: () => void }) {
               Back
             </button>
             <p className="min-w-0 flex-1 text-right text-2xs text-muted">
-              {followCount === 0
-                ? 'Pick one to finish'
-                : `Following ${followCount}`}
+              {followCount > 0 && `Following ${followCount}`}
             </p>
             <button
               type="button"
@@ -174,13 +165,6 @@ export function FollowPicker({ onClose }: { onClose: () => void }) {
               Done
             </button>
           </footer>
-          <p className="px-4 pb-3 text-2xs text-muted">
-            Change these any time in{' '}
-            <Link to="/follows" className="underline">
-              Follows
-            </Link>
-            .
-          </p>
         </>
       )}
     </section>

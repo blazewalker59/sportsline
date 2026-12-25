@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { Segment } from '@/lib/timeline/format'
 import type { TimelineItem } from '@/lib/model/timeline'
-import { nameColors } from '@/lib/timeline/chat'
+import { bubbleFill, nameColors } from '@/lib/timeline/chat'
 import { segmentDescription } from '@/lib/timeline/format'
 import { playerSide } from '@/lib/timeline/sides'
 import { cn } from '@/lib/utils'
@@ -13,8 +13,11 @@ import { cn } from '@/lib/utils'
 export function PlayText({
   item,
   onFill,
+  onBubble,
 }: {
   item: TimelineItem
+  /** On its team's tinted bubble, which its names are made to read on. */
+  onBubble?: boolean
   /** On a full team-color bubble: inherit its text color, vary weight/opacity. */
   onFill?: boolean
 }) {
@@ -37,7 +40,7 @@ export function PlayText({
         <span
           key={i}
           className={styleFor(s, Boolean(onFill))}
-          style={onFill ? undefined : nameColor(s, item)}
+          style={onFill ? undefined : nameColor(s, item, onBubble)}
         >
           {s.text}
         </span>
@@ -50,10 +53,16 @@ export function PlayText({
 function nameColor(
   s: Segment,
   item: TimelineItem,
+  onBubble?: boolean,
 ): React.CSSProperties | undefined {
   if (s.kind !== 'player' || !s.side) return undefined
   const team = s.side === 'home' ? item.homeTeam : item.awayTeam
-  const tints = nameColors(team.colors)
+  const acting = item.side === 'home' ? item.homeTeam : item.awayTeam
+  const tints = nameColors(
+    team.colors,
+    onBubble ? bubbleFill(acting.colors) : undefined,
+    s.muted,
+  )
   if (!tints) return undefined
   return {
     '--name-light': tints.light,
@@ -74,7 +83,6 @@ function styleFor(s: Segment, onFill: boolean): string | undefined {
   }
   return cn(
     kind === 'player' && 'team-name font-bold',
-    kind === 'player' && muted && 'opacity-80',
     kind === 'result' && 'font-bold text-foreground',
     kind === 'flag' && 'font-bold text-warning',
     (kind === 'plain' || kind === 'place') && 'text-foreground/55',

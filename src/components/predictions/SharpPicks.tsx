@@ -8,7 +8,6 @@
 
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
 import type { SharpPick } from '@/lib/sharp/server'
 import type { RecordEntry } from '@/lib/kalshi/record'
 import { LeagueLogo } from '@/components/brand/LeagueLogo'
@@ -123,7 +122,7 @@ export function SharpPicksBanner() {
             to="/predictions"
             className="block border-t border-border px-3 py-2.5 text-center text-3xs font-bold uppercase underline underline-offset-2"
           >
-            Record and how picks work ›
+            Picks record ›
           </Link>
         </div>
       )}
@@ -165,23 +164,13 @@ function SharpPicksList({
 
 export function SharpPicksSection() {
   const slate = useSharpSlate()
-  const [explain, setExplain] = useState(false)
   if (slate.isPending) return null
   const data = slate.data
   return (
     <section className="flex flex-col gap-2">
       <SectionLabel title="Sharp picks" index="E2" className="mb-0">
-        {data && <span className="mr-2 uppercase">{shortDay(data.day)}</span>}
-        <button
-          type="button"
-          onClick={() => setExplain((e) => !e)}
-          aria-expanded={explain}
-          className="text-3xs font-bold text-foreground uppercase underline underline-offset-2"
-        >
-          {explain ? 'Hide' : 'How picks work'}
-        </button>
+        {data && <span className="uppercase">{shortDay(data.day)}</span>}
       </SectionLabel>
-      {explain && <Explainer />}
       {!data && slate.isError ? (
         <InlineError
           what="today’s Sharp picks"
@@ -190,228 +179,13 @@ export function SharpPicksSection() {
         />
       ) : !data ? (
         <p className="well rounded-card px-4 py-5 text-center text-sm text-muted">
-          The first slate comes out at 10am Eastern.
+          No Sharp picks yet.
         </p>
       ) : (
         <SharpPicksList picks={data.picks} />
       )}
       <PicksRecord />
     </section>
-  )
-}
-
-/** "How picks work", drawn: the edge, the cut to five, the grades, the close. */
-function Explainer() {
-  return (
-    <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-      <Step
-        n={1}
-        caption="Kalshi vs the sharp books. The gap after the fee is the edge."
-      >
-        <EdgeBar />
-      </Step>
-      <Step
-        n={2}
-        caption="Main lines only, cut to the biggest edges that recent form doesn't argue against."
-      >
-        <Funnel />
-      </Step>
-      <Step
-        n={3}
-        caption="Some days Kalshi is priced about right, so picks are Thin."
-      >
-        <GradeScale />
-      </Step>
-      <Step
-        n={4}
-        caption="Kalshi moving toward the pick before the game: a good pick, win or lose."
-      >
-        <CloseLine />
-      </Step>
-    </ol>
-  )
-}
-
-function Step({
-  n,
-  caption,
-  children,
-}: {
-  n: number
-  caption: string
-  children: ReactNode
-}) {
-  return (
-    <li className="flex flex-col gap-2 rounded-card bg-surface px-3 py-3">
-      <div className="min-h-16">{children}</div>
-      <p className="flex gap-1.5 text-[12px] leading-snug text-muted">
-        <span className="font-label text-foreground">0{n}</span>
-        {caption}
-      </p>
-    </li>
-  )
-}
-
-/** 44¢ on Kalshi, 2¢ fee, 48% fair: +2 pts of edge, on a 38–54% track. */
-function EdgeBar() {
-  const at = (p: number) => `${((p - 0.38) / 0.16) * 100}%`
-  const span = (p: number) => `${(p / 0.16) * 100}%`
-  return (
-    <div className="pt-1 text-2xs tabular-nums">
-      <div className="relative h-4 font-semibold">
-        <span
-          className="absolute -translate-x-full pr-1.5"
-          style={{ left: at(0.44) }}
-        >
-          Kalshi 44¢
-        </span>
-        <span className="absolute pl-1.5" style={{ left: at(0.48) }}>
-          Fair 48%
-        </span>
-      </div>
-      <div className="well relative mt-1 h-2.5 rounded-full">
-        <span
-          className="absolute inset-y-0 bg-muted/50"
-          style={{ left: at(0.44), width: span(0.02) }}
-        />
-        <span
-          className="absolute inset-y-0 bg-foreground"
-          style={{ left: at(0.46), width: span(0.02) }}
-        />
-        {[0.44, 0.48].map((p) => (
-          <span
-            key={p}
-            className="absolute -top-0.5 h-3.5 w-0.5 -translate-x-1/2 rounded-control bg-foreground"
-            style={{ left: at(p) }}
-          />
-        ))}
-      </div>
-      <div className="mt-2 flex justify-center gap-3 text-muted">
-        <span className="flex items-center gap-1">
-          <span className="h-2 w-3 rounded-sm bg-muted/50" />
-          2¢ fee
-        </span>
-        <span className="flex items-center gap-1 font-semibold text-foreground">
-          <span className="h-2 w-3 rounded-sm bg-foreground" />
-          +2 pts edge
-        </span>
-      </div>
-    </div>
-  )
-}
-
-function Funnel() {
-  const rows = [
-    { label: '~600 prices', width: '100%', className: 'bg-notice' },
-    { label: 'priced vs fair', width: '72%', className: 'bg-foreground/15' },
-    {
-      label: '5 picks + combo',
-      width: '44%',
-      className: 'bg-foreground text-background',
-    },
-  ]
-  return (
-    <div className="flex flex-col items-center gap-1 text-2xs font-semibold">
-      {rows.map((r) => (
-        <span
-          key={r.label}
-          className={cn('rounded-control py-1 text-center', r.className)}
-          style={{ width: r.width }}
-        >
-          {r.label}
-        </span>
-      ))}
-      <span className="mt-0.5 flex gap-1 text-3xs font-normal text-muted">
-        <span className="rounded-control bg-notice px-1.5 py-0.5">
-          main lines
-        </span>
-        <span className="rounded-control bg-notice px-1.5 py-0.5">form</span>
-        <span className="rounded-control bg-notice px-1.5 py-0.5">
-          1 per game
-        </span>
-      </span>
-    </div>
-  )
-}
-
-function GradeScale() {
-  const bands = [
-    { grade: 'thin' as const, range: 'under 1 pt', bar: 'bg-muted/40' },
-    { grade: 'edge' as const, range: '1–3 pts', bar: 'bg-foreground/55' },
-    { grade: 'strong' as const, range: '3+ pts', bar: 'bg-foreground' },
-  ]
-  return (
-    <div className="grid grid-cols-3 gap-1 pt-2">
-      {bands.map((b) => (
-        <span key={b.grade} className="flex flex-col items-center gap-1.5">
-          <span className={cn('h-2.5 w-full rounded-full', b.bar)} />
-          <GradeChip grade={b.grade} />
-          <span className="text-3xs whitespace-nowrap text-muted tabular-nums">
-            {b.range}
-          </span>
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/** The pick at 44¢; Kalshi at 47¢ by the start: beat the close by 3. */
-function CloseLine() {
-  const path = [44, 44.5, 44, 45.5, 46, 45.5, 47]
-  const x = (i: number) => 8 + (i / (path.length - 1)) * 184
-  const y = (c: number) => 52 - ((c - 43) / 5) * 44
-  return (
-    <svg
-      viewBox="0 0 200 60"
-      className="h-16 w-full overflow-visible text-3xs"
-      role="img"
-      aria-label="Picked at 44 cents, closed at 47 cents"
-    >
-      <line
-        x1={8}
-        x2={192}
-        y1={y(44)}
-        y2={y(44)}
-        className="stroke-muted/40"
-        strokeDasharray="3 3"
-      />
-      <polyline
-        points={path.map((c, i) => `${x(i)},${y(c)}`).join(' ')}
-        fill="none"
-        className="stroke-foreground"
-        strokeWidth={2}
-        strokeLinejoin="round"
-      />
-      <circle cx={x(0)} cy={y(44)} r={3.5} className="fill-foreground" />
-      <circle
-        cx={x(path.length - 1)}
-        cy={y(47)}
-        r={3.5}
-        className="fill-foreground"
-      />
-      <text x={x(0)} y={y(44) + 12} className="fill-muted">
-        pick 44¢
-      </text>
-      <text
-        x={x(path.length - 1)}
-        y={y(47) - 7}
-        textAnchor="end"
-        className="fill-foreground font-semibold"
-      >
-        close 47¢ · +3
-      </text>
-      <text x={192} y={y(44) + 12} textAnchor="end" className="fill-muted">
-        game starts
-      </text>
-    </svg>
-  )
-}
-
-function GradeChip({ grade }: { grade: SharpPick['grade'] }) {
-  return (
-    <span className={cn(CAP, 'h-6 text-3xs', GRADES[grade].className)}>
-      {GRADES[grade].label}
-    </span>
   )
 }
 
@@ -610,13 +384,6 @@ function ComboRow({ pick: p }: { pick: SharpPick }) {
               </li>
             ))}
           </ul>
-          <p className="mt-1.5">
-            Kalshi prices a combo when you build it. Any quote{' '}
-            {display === 'multiplier'
-              ? `paying ${worth} or more`
-              : `under ${worth}`}{' '}
-            is worth taking.
-          </p>
         </div>
       )}
     </div>
@@ -656,12 +423,11 @@ function PicksRecord() {
     {
       label: 'Beat the close',
       value: s.closed ? `${Math.round((s.beatClose / s.closed) * 100)}%` : '—',
-      sub: s.closed ? `${s.beatClose} of ${s.closed}` : 'after first starts',
+      sub: s.closed ? `${s.beatClose} of ${s.closed}` : undefined,
     },
     {
       label: 'Avg vs close',
       value: s.avgClv === null ? '—' : pts(s.avgClv),
-      sub: 'closing line value',
     },
     {
       label: 'Record',
@@ -708,9 +474,9 @@ function PicksRecord() {
             y: 'How often it won',
             legend: 'Picks, by fair chance',
             versus: 'the fair price said',
+            against: 'vs fair price',
             at: 'Fair at',
             noun: 'settled picks',
-            footnote: 'On the line, the fair prices were right.',
           }}
         />
       )}

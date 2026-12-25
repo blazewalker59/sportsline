@@ -90,11 +90,10 @@ describe('BoxScore', () => {
     expect(leans[0]).toBeGreaterThan(0)
     expect(leans[1]).toBe(-1)
     expect(leans[2]).toBeGreaterThan(0)
-    expect(container.textContent).not.toContain('Added up')
   })
 
   it('adds up the players’ lines for a box without the totals', () => {
-    const { getByRole, container } = render(<BoxScore box={FULL} game={game} />)
+    const { getByRole } = render(<BoxScore box={FULL} game={game} />)
     const rows = [...getByRole('list', { name: 'Team stats' }).children]
     expect(rows.map((r) => r.textContent)).toEqual([
       'KC 24/33Passing C/ATTLV 21/30',
@@ -102,7 +101,6 @@ describe('BoxScore', () => {
       'KC 18Rushing CARLV 20',
       'KC 87Rushing YDSLV 101',
     ])
-    expect(container.textContent).toContain('Added up from the players’ lines.')
   })
 
   it('shows a team’s every table, a section each, in one view', () => {
