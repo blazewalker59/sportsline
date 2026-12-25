@@ -1394,8 +1394,10 @@ pub(crate) fn box_score(
         .collect();
     let lay = if r.phone {
         // The web's: columns with room to read, scrolling sideways past the names.
-        let col_w = widths.iter().map(|w| w.0.max(40.0)).collect();
-        BoxLayout { name_w: (r.width * 0.42).clamp(104.0, 160.0), col_w, avatar: false, fits: false }
+        let name_w = (r.width * 0.42).clamp(104.0, 160.0);
+        let mut col_w: Vec<f32> = widths.iter().map(|w| w.0.max(40.0)).collect();
+        super::boxscore::cut_columns(&mut col_w, r.width - name_w);
+        BoxLayout { name_w, col_w, avatar: false, fits: false }
     } else {
         box_layout(r.width, &widths)
     };

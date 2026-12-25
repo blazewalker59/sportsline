@@ -43,6 +43,8 @@ use crate::ui::theme::*;
 /// The dock: its height, and how far it floats off the edges.
 const DOCK_H: f32 = 64.0;
 const DOCK_MARGIN: f32 = 12.0;
+/// A wide table fades out where it goes on past the edge.
+pub const FADE: f32 = 24.0;
 /// The smallest thing a finger is asked to hit.
 pub const TOUCH: f32 = 44.0;
 

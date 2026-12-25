@@ -381,3 +381,171 @@ fn a_breakdown_names_each_stat() {
     assert!(said.contains("Rebounds") && said.contains("FG made"), "{said}");
     assert!(!said.lines().any(|l| l == "Stat"), "{said}");
 }
+
+// ---------------------------------------------------------------- Wide tables
+
+/// A category league's Available players as ESPN's NBA leagues come: fourteen columns, the longest
+/// names, some we don't know.
+fn category_players(tables: usize) -> sportsline::api::actions::FantasyPlayers {
+    const COLUMNS: [(&str, &str, &str); 14] = [
+        ("40", "MIN", "36.0"),
+        ("19", "FG%", ".513"),
+        ("20", "FT%", "1.000"),
+        ("17", "3PM", "2.0"),
+        ("6", "REB", "11.4"),
+        ("3", "AST", "8.2"),
+        ("2", "STL", "0.2"),
+        ("1", "BLK", "1.5"),
+        ("11", "TO", "0.2"),
+        ("0", "PTS", "27.5"),
+        ("13/14", "FG", "12.5/24.3"),
+        ("15/16", "FT", "10.6/10.9"),
+        ("owned", "Rost%", "97.0"),
+        ("change", "+/−", "+14.0"),
+    ];
+    let names = ["Shai Gilgeous-Alexander", "Giannis Antetokounmpo", "Kentavious Caldwell-Pope", "Bam", LONG];
+    let players: Vec<_> = (0..30)
+        .map(|i| {
+            let cells: serde_json::Map<_, _> = COLUMNS.iter().map(|c| (c.0.to_string(), json!(c.2))).collect();
+            json!({ "espnId": i, "name": names[i % 5], "teamAbbrev": "OKC", "injury": if i % 4 == 1 { Some("DAY_TO_DAY") } else { None }, "owned": 97.0,
+                    "waivers": i % 3 == 0, "playerId": if i == 3 { None } else { Some("pl_tatum") }, "cells": cells })
+        })
+        .collect();
+    let columns: Vec<_> = COLUMNS.iter().map(|c| json!({ "key": c.0, "label": c.1, "reverse": c.0 == "11" })).collect();
+    let titles = [None, Some("Pitchers")];
+    let tables: Vec<_> =
+        titles[..tables].iter().map(|t| json!({ "title": t, "columns": columns, "sort": "13/14", "total": 300, "players": players })).collect();
+    serde_json::from_value(json!({ "provider": "espn", "recentLabel": "Last 15", "positions": [{ "label": "PG", "ids": [1] }], "position": null,
+        "span": "season", "found": 300, "tables": tables, "offset": 0, "limit": 50, "more": true }))
+    .unwrap()
+}
+
+fn who_is_available(rt: &mut Runtime<State>, tables: usize) {
+    open(rt, Page::League(demo::NBA.into()));
+    show(rt, demo::NBA, |l| l.tab = Tab::Players);
+    tap_state(rt, |s| {
+        let query = Default::default();
+        s.players =
+            Some(sportsline::app::act::Players { league_id: demo::NBA.into(), query, load: Load::Ready(category_players(tables)), drop: None });
+    });
+}
+
+/// A finger from one point to another, slowly, then let go.
+fn drag(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32)) {
+    rt.touch(1, rune::TouchPhase::Started, from.0, from.1, 1.0);
+    for i in 1..=12 {
+        let t = i as f32 / 12.0;
+        rt.touch(1, rune::TouchPhase::Moved, from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t, 1.0 + f64::from(t) * 0.4);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.touch(1, rune::TouchPhase::Ended, to.0, to.1, 1.9);
+    settle(rt);
+}
+
+/// The one under this table, on the top screen.
+fn within(rt: &Runtime<State>, table: &str, key: &str) -> [f32; 4] {
+    let at = |e: &&rune::ElementInfo| !e.exiting && e.key.as_deref() == Some(key) && e.path.split('/').any(|p| p == table);
+    rt.elements().iter().rfind(at).unwrap_or_else(|| panic!("no {key} in {table}")).rect
+}
+
+/// Every wide table a phone shows, by touch: the figures go sideways, names and page staying; a
+/// finger going down moves the page and not the figures; and some of a column shows it goes on.
+fn sideways(rt: &mut Runtime<State>, size: (f32, f32), page: &str, table: &str, view: &str, what: &str) {
+    rt.update(|_, tx| tx.scroll_into_view(table.to_string()));
+    settle(rt);
+    let screen = rect(rt, "root").expect("the app");
+    let z = size.0 / screen[2];
+    let v = within(rt, table, view);
+    let path = rt.elements().iter().rfind(|e| !e.exiting && e.key.as_deref() == Some(view) && e.path.contains(table)).unwrap().path.clone();
+    let (x, max) = (rt.scroll_offset_f64(&path).expect("it scrolls").0, rt.scroll_max_f64(&path).expect("it scrolls").0);
+    assert!(max > 4.0, "{what}: {table} has nothing past its edge");
+    assert_eq!(x, 0.0);
+    // On its first rows in sight, clear of what's pinned over the page and of the dock.
+    let y = v[1].max(rect(rt, page).expect("the page")[1]) + 24.0;
+    assert!(y < rect(rt, "dock").map_or(screen[3], |d| d[1]), "{what}: {table} is at {v:?}");
+    let down = rt.scroll_offset_f64(page).expect("the page").1;
+    drag(rt, ((v[0] + v[2] - 12.0) * z, y * z), ((v[0] + v[2] - 12.0 - 90.0) * z, (y + 3.0) * z));
+    let after = rt.scroll_offset_f64(&path).unwrap().0;
+    assert!(after > 3.0, "{what}: {table} went {after} of {max}: {v:?}, y {y}, screen {screen:?}, page {:?}, {:?}", rect(rt, page), rt.elements().iter().filter(|e| !e.exiting && e.rect[1] <= y && e.rect[1] + e.rect[3] >= y && e.rect[0] + e.rect[2] > v[0] + v[2] - 12.0).map(|e| e.path.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>());
+    assert_eq!(rt.scroll_offset_f64(page).unwrap().1, down, "{what}: {table} moved the page too");
+    // To its end, and no further.
+    for _ in 0..12 {
+        drag(rt, ((v[0] + v[2] - 12.0) * z, y * z), ((v[0] + 4.0) * z, y * z));
+    }
+    let end = rt.scroll_offset_f64(&path).unwrap().0;
+    assert!((end - rt.scroll_max_f64(&path).unwrap().0).abs() < 1.0, "{what}: {table} stops at {end} of {max}");
+    // Down: the page goes, the figures don't.
+    let (lo, hi) = (rt.scroll_offset_f64(page).unwrap().1, rt.scroll_max_f64(page).unwrap().1);
+    if hi - lo > 80.0 {
+        drag(rt, ((v[0] + v[2] / 2.0) * z, (y + 60.0) * z), ((v[0] + v[2] / 2.0 + 3.0) * z, (y - 10.0) * z));
+        assert!(rt.scroll_offset_f64(page).unwrap().1 > lo + 20.0, "{what}: {table} holds the page");
+        assert_eq!(rt.scroll_offset_f64(&path).unwrap().0, end, "{what}: {table} went sideways as the page went down");
+    }
+}
+
+#[test]
+fn every_wide_table_scrolls_sideways_by_touch() {
+    every(|rt, size, what| {
+        for tables in [1, 2] {
+            who_is_available(rt, tables);
+            fits(rt, &format!("{what}: {tables} tables of Players"));
+            // Each row's name beside its own figures, and each heading over them, wherever they are.
+            for t in 0..tables {
+                let table = format!("available-table-{t}");
+                sideways(rt, size, "league-scroll", &table, "figures", what);
+            }
+            home(rt);
+        }
+        // A category Matchup's Lineup.
+        open(rt, Page::Matchup(demo::NBA.into()));
+        if rect(rt, "box-stats-view").is_some() {
+            sideways(rt, size, "matchup-scroll", "box-score", "box-stats-view", what);
+        }
+        home(rt);
+        // Box scores.
+        let games: Vec<String> = rt.state.tl.games.keys().cloned().collect();
+        let mut seen = 0;
+        for id in games {
+            open(rt, Page::Game(id.clone()));
+            tap_state(rt, |s| {
+                s.phone.games.entry(id.clone()).or_default().box_score = true;
+                s.game_ui_mut(&id).box_view = Some(BoxView::Away);
+            });
+            let tables: Vec<String> =
+                rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.key.clone()).filter(|k| k.starts_with("table-")).collect();
+            for t in tables {
+                let path = rt.elements().iter().rfind(|e| e.key.as_deref() == Some("figures") && e.path.contains(&t)).unwrap().path.clone();
+                if rt.scroll_max_f64(&path).is_some_and(|m| m.0 > 4.0) {
+                    sideways(rt, size, "game-scroll", &t, "figures", what);
+                    seen += 1;
+                }
+            }
+            home(rt);
+        }
+        assert!(seen > 0 || what.starts_with("440") || what.starts_with("402"), "{what}: no box score is wider than its phone");
+    });
+}
+
+#[test]
+fn an_available_player_opens_and_the_list_says_why_it_cant_add() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    who_is_available(&mut rt, 1);
+    assert!(said(&rt).contains("You can’t add or claim here yet."));
+    finger(&rt, "moves-web");
+    // A heading sorts, and the rows stay while it's asked for.
+    go(&mut rt, "sort-19");
+    assert_eq!(rt.state.players.as_ref().unwrap().query.sort.as_deref(), Some("19"));
+    who_is_available(&mut rt, 1);
+    go(&mut rt, "available-1");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Player("pl_tatum".into()));
+}
+
+/// From the screen's left edge, over a table: back, not sideways.
+#[test]
+fn a_swipe_from_the_edge_over_a_table_goes_back() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    who_is_available(&mut rt, 1);
+    drag(&mut rt, (3.0, 520.0), (330.0, 524.0));
+    slide(&mut rt);
+    assert_ne!(*rt.state.phone.nav.top(), Page::League(demo::NBA.into()));
+}

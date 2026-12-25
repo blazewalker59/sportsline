@@ -481,6 +481,32 @@ fn team_totals(stats: &[TeamStat], summed: bool, g: &GameSummary, k: Sig) -> El 
     c
 }
 
+/// A wide table's columns in the `room` its names leave on a phone. When they all fit, the spare
+/// room is shared out. When they don't, they widen just enough that the last one showing is cut
+/// near its middle: columns that end flush with the edge look like all there are.
+pub(crate) fn cut_columns(widths: &mut [f32], room: f32) {
+    let all: f32 = widths.iter().sum();
+    if widths.is_empty() || room <= 0.0 {
+        return;
+    }
+    if all <= room {
+        let spare = (room - all) / widths.len() as f32;
+        return widths.iter_mut().for_each(|w| *w += spare);
+    }
+    let (mut before, mut cut) = (0.0, 0.0);
+    for w in widths.iter() {
+        if before + w / 2.0 > room {
+            break;
+        }
+        cut = before + w / 2.0;
+        before += w;
+    }
+    // Not when hardly one column shows: they'd only get wider.
+    if cut > widths[0] {
+        widths.iter_mut().for_each(|w| *w *= room / cut);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,5 +581,19 @@ mod tests {
         assert_eq!(category_name("TOR Skaters", &g), "Skaters");
         assert_eq!(category_name("Players", &g), "Players");
         assert_eq!(category_name("Top Shelf", &g), "Top Shelf");
+    }
+
+    #[test]
+    fn a_table_too_wide_shows_part_of_a_column() {
+        // Four of these filled the room exactly, and looked like all twelve.
+        for (n, w, room) in [(12, 54.0, 216.0), (12, 44.0, 187.0), (14, 40.0, 233.0), (9, 61.0, 150.0), (13, 48.0, 402.0)] {
+            let mut widths = vec![w; n];
+            super::cut_columns(&mut widths, room);
+            let part = (room / widths[0]).fract();
+            assert!((0.3..0.7).contains(&part) && widths[0] >= w, "{n} of {w} in {room}: {} wide, {part} of one shows", widths[0]);
+        }
+        let mut few = vec![40.0; 3];
+        super::cut_columns(&mut few, 150.0);
+        assert_eq!(few, [50.0; 3], "they fit: the spare room is shared");
     }
 }

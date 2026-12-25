@@ -6,13 +6,13 @@ use rune::tok::TextStyle;
 use rune::{Align, El, Tx, col, el, icon, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, icons, timeline};
+use super::{FADE, Frame, TOUCH, icons, timeline};
 use crate::api::detail::{SituationDetail, situation_detail};
 use crate::api::{BoxTable, GameBox, GameDetail, GameSummary, Side, TeamRef, TimelineItem};
 use crate::app::entity::{BoxView, scoring_plays};
 use crate::app::{Load, State};
 use crate::timeline::{game_stakes, is_live};
-use crate::ui::boxscore::{Leader, category_name, stat_leader, stat_lean, team_stats_of};
+use crate::ui::boxscore::{cut_columns, Leader, category_name, stat_leader, stat_lean, team_stats_of};
 use crate::ui::charts::{build_flow, flow_dots, flow_nearest, flow_plot};
 use crate::ui::format::*;
 use crate::ui::signal::*;
@@ -251,7 +251,9 @@ pub fn linescore(b: &GameBox, g: &GameSummary, f: Frame) -> Option<El> {
     let (team_w, total_w) = if ls.segments.len() > 6 { (66.0, 24.0) } else { (70.0, 32.0) };
     let totals = ls.total_columns.len() as f32 * total_w + 8.0;
     let room = f.width - 32.0 - 2.0 - team_w - totals;
-    let w = (room / ls.segments.len() as f32).max(22.0);
+    let mut widths = vec![22.0f32; ls.segments.len()];
+    cut_columns(&mut widths, room);
+    let w = widths.first().copied().unwrap_or(22.0);
     let team = |t: &TeamRef| {
         row()
             .w(team_w)
@@ -294,7 +296,7 @@ pub fn linescore(b: &GameBox, g: &GameSummary, f: Frame) -> Option<El> {
                 .w_full()
                 .min_w(0.0)
                 .child(col().child(el().size(team_w, HEAD)).child(team(&g.away_team)).child(team(&g.home_team)))
-                .child(row().w(0.0).grow(1.0).min_w(0.0).child(row().key("segments").w(0.0).grow(1.0).min_w(0.0).child(middle).scroll_x()))
+                .child(row().w(0.0).grow(1.0).min_w(0.0).child(row().key("segments").w(0.0).grow(1.0).min_w(0.0).child(middle).scroll_x().scroll_edge_fade(FADE)))
                 .child(
                     col()
                         .border_sides([0.0, 0.0, 0.0, 1.0], k.border)
@@ -578,11 +580,7 @@ fn stat_table(t: &BoxTable, name: &str, f: Frame, k: Sig) -> El {
             longest.max(t.columns[c].chars().count() as f32 * 7.4) + 14.0
         })
         .collect();
-    // Room left over is shared out.
-    let spare = (room - names_w - 8.0 - widths.iter().sum::<f32>()) / widths.len().max(1) as f32;
-    if spare > 0.0 {
-        widths.iter_mut().for_each(|w| *w += spare);
-    }
+    cut_columns(&mut widths, room - names_w - 8.0);
     let mut people = col().w(names_w).child(el().w_full().h(HEAD).border_sides(rule(false), k.border));
     let mut head = row().h(HEAD).pr(8.0).border_sides(rule(false), k.border);
     for (title, w) in t.columns.iter().zip(&widths) {
@@ -642,7 +640,7 @@ fn stat_table(t: &BoxTable, name: &str, f: Frame, k: Sig) -> El {
         .w_full()
         .min_w(0.0)
         .child(people)
-        .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x())
+        .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
 }
 
 /// The Teams' totals side by side, each leaning toward whoever's ahead in it, in their color.

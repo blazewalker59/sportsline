@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::game::{cell, quiet, started};
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, icons, timeline};
+use super::{FADE, Frame, TOUCH, icons, timeline};
 use crate::api::accounts::Prediction;
 use crate::api::players::{
     Form, PlayerDetail, PlayerLine, PlayerOverview, PlayerProfile, PlayerScreen, RecentGame, SeasonStat, SeasonStats,
@@ -20,6 +20,7 @@ use crate::app::entity::PlayerPane;
 use crate::app::{Load, State};
 use crate::timeline::{day_title, is_live};
 use crate::ui::entity::{clock, day};
+use crate::ui::boxscore::cut_columns;
 use crate::ui::format::*;
 use crate::ui::matchup::{injury_color, injury_label, sport_league};
 use crate::ui::signal::*;
@@ -219,7 +220,9 @@ fn recent(o: &PlayerOverview, f: Frame, k: Sig) -> El {
         // A missing shooting line leaves a gap rather than shifting the rest.
         let has = |l: &str| l == "PTS" || lines.iter().flatten().any(|t| t.ends_with(&format!(" {l}")));
         let columns: Vec<&str> = ["MIN", "PTS", "REB", "AST", "BLK", "STL", "FG", "FT"].into_iter().filter(|l| has(l)).collect();
-        let w = ((room - names_w - 8.0) / columns.len() as f32).max(42.0);
+        let mut widths = vec![42.0f32; columns.len()];
+        cut_columns(&mut widths, room - names_w - 8.0);
+        let w = widths.first().copied().unwrap_or(42.0);
         let mut people = col().w(names_w).child(ruled(row(), false, k).h(HEAD).pl(10.0).center_y().child(head("Game")));
         let mut heads = ruled(row(), false, k).h(HEAD).pr(8.0);
         for c in &columns {
@@ -239,7 +242,7 @@ fn recent(o: &PlayerOverview, f: Frame, k: Sig) -> El {
             }
             figures = figures.child(line);
         }
-        row().w_full().min_w(0.0).child(people).child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x())
+        row().w_full().min_w(0.0).child(people).child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
     } else {
         let mut heads = ruled(row(), false, k).w_full().h(HEAD).pl(10.0).pr(12.0).center_y().child(head("Game").w(names_w - 10.0));
         heads = heads
@@ -357,8 +360,7 @@ fn line_table(l: &PlayerLine, f: Frame, k: Sig) -> El {
         .enumerate()
         .map(|(i, c)| (c.chars().count().max(shown(l.values.get(i)).chars().count()) as f32 * 7.8 + 12.0).max(34.0))
         .collect();
-    let spare = (f.width - 34.0 - 16.0 - widths.iter().sum::<f32>()) / widths.len().max(1) as f32;
-    widths.iter_mut().for_each(|w| *w += spare.max(0.0));
+    cut_columns(&mut widths, f.width - 34.0 - 8.0);
     let (mut heads, mut vals) = (row(), row());
     for (i, (c, w)) in l.columns.iter().zip(&widths).enumerate() {
         heads = heads.child(row().w(*w).center().pb(4.0).child(text(c.to_uppercase()).font(LABEL_3XS).color(k.muted)));
@@ -376,7 +378,7 @@ fn line_table(l: &PlayerLine, f: Frame, k: Sig) -> El {
         .gap(6.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.border)
         .child(label(l.title.clone(), k).px(14.0))
-        .child(row().key("figures").w_full().min_w(0.0).child(figures).scroll_x())
+        .child(row().key("figures").w_full().min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
 }
 
 fn news(o: &PlayerOverview, k: Sig) -> Option<El> {

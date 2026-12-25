@@ -266,6 +266,9 @@ pub struct AvailablePlayer {
     pub owned: Option<f64>,
     /// On waivers: a claim, not an add.
     pub waivers: bool,
+    /// Their Player here, when they're one of ours.
+    #[serde(default)]
+    pub player_id: Option<String>,
     /// Another provider's Player: its own id (the headshot then comes from `headshot`).
     #[serde(default)]
     pub source_player_id: Option<String>,

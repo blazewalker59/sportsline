@@ -8,14 +8,15 @@ use rune::{Align, Color, El, Tx, col, el, icon, row, text};
 use super::fantasy::{find, hero, league_mark, source};
 use super::kalshi::{choice, figure};
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, icons, timeline};
+use super::{FADE, Frame, TOUCH, icons, timeline};
 use crate::api::accounts::{FantasyLeague, FantasyLeaguePage, LeaderPlayer, Matchup, OtherSide, ScoringLeaders, Standings, TeamPlace};
-use crate::api::actions::{FantasyPlayers, PlayersQuery};
+use crate::api::actions::{AvailablePlayer, FantasyPlayers, PlayerTable, PlayersQuery};
 use crate::api::fantasy_extras::{ActivityEntry, ActivityItem, LeagueActivity, LeagueHistory, LeagueWhatIf, ScoreRecord};
 use crate::app::fantasy_extras::LeagueTab;
 use crate::app::{Load, State};
 use crate::media::source::fantasy_headshot;
 use crate::ui::fantasy_extras as fx;
+use crate::ui::boxscore::cut_columns;
 use crate::ui::format::*;
 use crate::ui::images;
 use crate::ui::matchup::{injury_abbrev, injury_color, position, pts, score_text};
@@ -709,7 +710,8 @@ fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
 
 // ---------------------------------------------------------------- Who's available
 
-/// Who's available, as the web lists them; picking one up stays there (docs/design/iphone.md).
+/// Who's available, as the web lists them; picking one up stays there for now (docs/design/iphone.md),
+/// which it says before the list, with the way to it.
 fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
     let k = f.k;
     let c = col().key("available").w_full().min_w(0.0).gap(10.0);
@@ -741,93 +743,26 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
         Load::Failed(why) => return c.child(nav::trouble("players-error", "Couldn’t load available Players.", why, again, k)),
         _ => return c.child(nav::waiting("available Players", &[420.0], k)),
     };
-    let c = c.child(filters(d, k));
-    let from = source(l);
-    let foot = wrapping(format!("From {from}. Add, drop and claim Players on Sportsline’s web app.")).font(TEXT_XS).color(k.muted);
+    let c = c.child(filters(d, &p.query, k));
+    let site = format!("{}/fantasy/{}", s.config.base, l.id);
+    // Only ESPN's leagues can be moved in, on the web either.
+    let why = if l.provider == "espn" { "You can’t add or claim here yet." } else { "Add Players in Sleeper’s app." };
+    let mut moves = row().key("no-moves").w_full().min_w(0.0).min_h(TOUCH).gap(10.0).center_y().child(
+        wrapping(why).font(TEXT_XS).color(k.muted).w(0.0).grow(1.0).min_w(0.0),
+    );
+    if l.provider == "espn" {
+        moves = moves.child(super::kalshi::link_key("moves-web", "On the web", "Add or claim Players on the web", site, k));
+    }
+    let c = c.child(moves);
+    let foot = wrapping(format!("From {}.", source(l))).font(TEXT_XS).color(k.muted);
     if d.found == 0.0 {
         return c.child(super::game::quiet("no-players", "No available Player matches that.", k)).child(foot);
     }
     let mut c = c.child(label(format!("{} {}", num(d.found), plural(d.found, "Player", "Players")), k));
-    // As many of its columns as fit beside a name.
-    let shown = (((f.width - 32.0 - 24.0 - 150.0) / 54.0).floor() as usize).clamp(1, 5);
-    for t in d.tables.iter().filter(|t| !t.players.is_empty()) {
-        if let Some(title) = &t.title {
-            c = c.child(section_label(title.clone(), None, None, k));
-        }
-        let mut head =
-            row().w_full().gap(6.0).center_y().border_sides([0.0, 0.0, 1.0, 0.0], k.border).child(label("Player", k).w(0.0).grow(1.0));
-        for x in t.columns.iter().take(shown) {
-            let on = t.sort.as_deref() == Some(&x.key);
-            let way = if !on {
-                ""
-            } else if p.query.flipped {
-                " ↑"
-            } else {
-                " ↓"
-            };
-            let by = x.key.clone();
-            head = head.child(
-                row()
-                    .key(format!("sort-{}", x.key))
-                    .role("button")
-                    .label(format!("Sort by {}", x.label))
-                    .checked(on)
-                    .focusable(true)
-                    .w(48.0)
-                    .h(TOUCH)
-                    .center_y()
-                    .justify_end()
-                    .child(text(format!("{}{way}", x.label.to_uppercase())).font(LABEL_3XS.tracking(0.0)).color(if on {
-                        k.fg
-                    } else {
-                        k.muted
-                    }))
-                    .on_press(move |s: &mut State| {
-                        let by = by.clone();
-                        query(s, move |q| {
-                            q.flipped = q.sort.as_deref() == Some(&by) && !q.flipped;
-                            q.sort = Some(by);
-                        });
-                    }),
-            );
-        }
-        let mut all = vec![head];
-        for x in &t.players {
-            let url =
-                fantasy_headshot(&l.sport, Some(x.espn_id), x.source_player_id.as_deref(), x.headshot.as_deref(), x.team_logo.as_deref());
-            let mut under = row().gap(4.0).center_y().min_w(0.0).child(label(x.team_abbrev.clone().unwrap_or_else(|| "—".into()), k));
-            if let Some(i) = &x.injury {
-                under = under.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)));
-            }
-            if x.waivers {
-                under = under.child(label("Waivers", k).truncate().shrink().min_w(0.0));
-            }
-            let mut r = row()
-                .key(format!("available-{}", x.espn_id))
-                .role("listitem")
-                .label(x.name.clone())
-                .w_full()
-                .min_w(0.0)
-                .min_h(56.0)
-                .py(6.0)
-                .gap(6.0)
-                .center_y()
-                .child(images::player_avatar(&x.name, url.as_deref(), None, 28.0, k))
-                .child(
-                    col()
-                        .w(0.0)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(wrapping(x.name.clone()).font(TextStyle::new(13.0, 600.0).lh(17.0)).color(k.fg).max_lines(2))
-                        .child(under),
-                );
-            for y in t.columns.iter().take(shown) {
-                r = r.child(cell(x.cells.get(&y.key).cloned().unwrap_or_else(|| "—".into()), 48.0, false, k.fg));
-            }
-            all.push(r);
-        }
-        c = c.child(rows(panel(k).role("list").label("Available Players").px(12.0), all, k));
+    // What's asked for isn't here yet: the rows stay, dimmed, so the columns keep their place.
+    let old = d.position != p.query.position || d.offset as u32 != p.query.offset || (d.span == "recent") != p.query.recent;
+    for (i, t) in d.tables.iter().filter(|t| !t.players.is_empty()).enumerate() {
+        c = c.child(table(l, i, t, p.query.flipped, f).opacity(if old { 0.5 } else { 1.0 }));
     }
     if d.offset > 0.0 || d.more {
         let page = |key: &'static str, name: &str, on: bool, by: i64| {
@@ -836,7 +771,7 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
                 return e.disabled(true).focusable(false).opacity(0.4);
             }
             e.on_press(move |s: &mut State, tx: &mut Tx| {
-                s.query_players(|q| q.offset = (i64::from(q.offset) + by).max(0) as u32);
+                ask(s, |q| q.offset = (i64::from(q.offset) + by).max(0) as u32);
                 tx.scroll_to_instant("league-scroll", 0.0, 0.0);
             })
         };
@@ -851,18 +786,137 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
     c.child(foot)
 }
 
+/// A stat table of them, as the web's (AvailableTable.tsx): the Player stays put while every stat
+/// the league counts scrolls sideways under its heading, which sorts by it.
+fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, f: Frame) -> El {
+    const ROW: f32 = 60.0;
+    let k = f.k;
+    let room = f.width - 32.0 - 2.0;
+    let names_w = (room * 0.48).clamp(118.0, 184.0).floor();
+    let shown = |x: &AvailablePlayer, key: &str| x.cells.get(key).cloned().unwrap_or_else(|| "–".into());
+    let mut widths: Vec<f32> = t
+        .columns
+        .iter()
+        .map(|c| {
+            let longest = t.players.iter().map(|x| shown(x, &c.key).chars().count()).max().unwrap_or(0) as f32 * 7.6;
+            // Its heading, with the arrow it gets when it's sorted by.
+            longest.max((c.label.chars().count() + 2) as f32 * 7.0).max(30.0) + 12.0
+        })
+        .collect();
+    cut_columns(&mut widths, room - names_w - 8.0);
+    let mut heads = super::player::ruled(row(), false, k).h(TOUCH).pr(8.0);
+    for (x, w) in t.columns.iter().zip(&widths) {
+        let on = t.sort.as_deref() == Some(&x.key);
+        let way = match (on, flipped) {
+            (false, _) => "",
+            (_, true) => " ↑",
+            _ => " ↓",
+        };
+        let by = x.key.clone();
+        heads = heads.child(
+            row()
+                .key(format!("sort-{}", x.key))
+                .role("button")
+                .label(format!("Sort by {}", x.label))
+                .checked(on)
+                .focusable(true)
+                .w(*w)
+                .h(TOUCH)
+                .center()
+                .child(
+                    text(format!("{}{way}", x.label.to_uppercase()))
+                        .font(LABEL_3XS.tracking(0.0))
+                        .color(if on { k.fg } else { k.muted }),
+                )
+                .on_press(move |s: &mut State| {
+                    let by = by.clone();
+                    query(s, move |q| {
+                        q.flipped = q.sort.as_deref() == Some(&by) && !q.flipped;
+                        q.sort = Some(by);
+                    });
+                }),
+        );
+    }
+    let mut people = col().w(names_w).shrink_by(0.0).border_sides([0.0, 1.0, 0.0, 0.0], k.border).child(
+        super::player::ruled(row(), false, k)
+            .w_full()
+            .h(TOUCH)
+            .pl(12.0)
+            .center_y()
+            .child(label(t.title.clone().unwrap_or_else(|| "Player".into()), k).truncate().min_w(0.0)),
+    );
+    let mut figures = col().child(heads);
+    for (n, x) in t.players.iter().enumerate() {
+        let last = n + 1 == t.players.len();
+        let url = fantasy_headshot(&l.sport, Some(x.espn_id), x.source_player_id.as_deref(), x.headshot.as_deref(), x.team_logo.as_deref());
+        let mut under = row().gap(4.0).center_y().min_w(0.0).child(label(x.team_abbrev.clone().unwrap_or_else(|| "—".into()), k));
+        if let Some(i) = &x.injury {
+            under = under.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)));
+        }
+        if x.waivers {
+            under = under.child(label("Waivers", k).truncate().shrink().min_w(0.0));
+        }
+        let name = col()
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(1.0)
+            .child(wrapping(x.name.clone()).font(TextStyle::new(13.0, 600.0).lh(17.0)).color(k.fg).max_lines(2))
+            .child(under);
+        let who = super::player::ruled(row(), last, k)
+            .w_full()
+            .min_w(0.0)
+            .h(ROW)
+            .pl(10.0)
+            .pr(4.0)
+            .gap(7.0)
+            .center_y()
+            .child(images::player_avatar(&x.name, url.as_deref(), None, 28.0, k))
+            .child(name);
+        let who = player_key(who, format!("available-{}", x.espn_id), &x.name, x.player_id.as_ref());
+        people = people.child(if x.player_id.is_some() { who.press_fill(k.well) } else { who });
+        let mut line = super::player::ruled(row(), last, k).h(ROW).pr(8.0).center_y();
+        for (c, w) in t.columns.iter().zip(&widths) {
+            let v = shown(x, &c.key);
+            let on = t.sort.as_deref() == Some(&c.key);
+            let ink = if matches!(v.as_str(), "–" | "—") { k.muted } else { k.fg.alpha(if on { 1.0 } else { 0.85 }) };
+            line = line.child(row().w(*w).center().child(cell(v, *w, on, ink).align(Align::Center)));
+        }
+        figures = figures.child(line);
+    }
+    panel(k).key(format!("available-table-{i}")).role("table").label("Available Players").clip_rounded(18.0).child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .items_start()
+            .child(people)
+            .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE)),
+    )
+}
+
 /// Ask for another list, from its start.
 fn query(s: &mut State, to: impl FnOnce(&mut PlayersQuery)) {
-    s.query_players(|q| {
+    ask(s, |q| {
         to(q);
         q.offset = 0;
     });
 }
 
-fn filters(d: &FantasyPlayers, k: Sig) -> El {
+/// The rows shown stay until the ones asked for come.
+fn ask(s: &mut State, to: impl FnOnce(&mut PlayersQuery)) {
+    let shown = s.players.as_mut().map(|p| std::mem::replace(&mut p.load, Load::Loading));
+    s.query_players(to);
+    if let (Some(p), Some(shown @ Load::Ready(_))) = (&mut s.players, shown)
+        && matches!(p.load, Load::Loading)
+    {
+        p.load = shown;
+    }
+}
+
+fn filters(d: &FantasyPlayers, q: &PlayersQuery, k: Sig) -> El {
     let mut chips = row().key("positions").px(16.0).gap(6.0).role("group").label("Which Players");
     if let Some(recent) = &d.recent_label {
-        let on = d.span == "recent";
+        let on = q.recent;
         chips = chips.child(
             timeline::chip("span-recent".into(), recent.clone(), on, None, k)
                 .on_press(move |s: &mut State| query(s, move |q| q.recent = !on)),
@@ -871,7 +925,7 @@ fn filters(d: &FantasyPlayers, k: Sig) -> El {
     for name in std::iter::once(None).chain(d.positions.iter().map(|p| Some(p.label.clone()))) {
         let said = name.clone().unwrap_or_else(|| "All positions".into());
         chips =
-            chips.child(timeline::chip(format!("position-{said}"), said, d.position == name, None, k).on_press(move |s: &mut State| {
+            chips.child(timeline::chip(format!("position-{said}"), said, q.position == name, None, k).on_press(move |s: &mut State| {
                 let name = name.clone();
                 query(s, move |q| q.position = name);
             }));
