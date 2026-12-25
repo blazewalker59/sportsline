@@ -42,7 +42,8 @@ if otool -L "$exe" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/Syst
 # The Mac's sign-in listener has no place in a released iPhone app (docs/design/iphone.md).
 if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback sign-in listener is in it"; else ok "no loopback sign-in listener"; fi
 # Nothing in it can sell, approve a trade or move a roster (docs/design/iphone.md, "Builds").
-strings -a "$exe" > "$tmp/strings"
+# The list of trades is only read; the linker can set another address right after its own.
+strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/strings"
 money='/cash-outs/|/cash-out/quote|minProceeds|/v1/trades/|moveId'
 if grep -Eq "$money" "$tmp/strings"; then no "it can move money or a roster: $(grep -Eo "$money" "$tmp/strings" | sort -u | tr '\n' ' ')"; else ok "no calls that move money or a roster"; fi
 strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"

@@ -1,6 +1,8 @@
 # Cash out on the iPhone
 
-**Status: proposed. No screen for it is written, and no build that can be installed contains it.**
+**Status: approved to build, against the stand-in Kalshi only. No build that can be installed contains it until the
+owner approves the finished screens and test results. Decided: a Prediction stays locked while its sale can't be confirmed
+(with the way out below), and no Face ID at first, with room left for it before the hold.**
 
 It sells through the same `/api/v1` calls and server checks as the Mac app (docs/adr/0012, docs/api-v1.md). What's
 new is on the phone's side: iOS can stop the app in the middle of a sale, so the sale has to outlive the app.
