@@ -390,7 +390,9 @@ function YourMoves({
               <div className="min-w-0 flex-1">
                 <MovePlayers move={m} />
                 {effectOf(m, now) && (
-                  <span className="block text-2xs">{effectOf(m, now)}</span>
+                  <span className="block text-2xs text-balance">
+                    {effectOf(m, now)}
+                  </span>
                 )}
                 {m.reason && (
                   <span className="block text-2xs text-muted">{m.reason}</span>
