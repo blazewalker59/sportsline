@@ -1,19 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { WireLeague } from '@/lib/fantasy/matchup'
-import type { FantasyMove } from '@/lib/fantasy/moves'
+import type { FantasyMove, LandsOn, MoveKind } from '@/lib/fantasy/moves'
 import {
   NOT_FOUND_MS,
   STUCK_MS,
   budgetOf,
   checkMove,
   espnReason,
-  landsLabel,
   moveBody,
   movePeriods,
-  moveSummary,
   readMoveReply,
   rosteredBy,
   settleMove,
+  takesEffect,
 } from '@/lib/fantasy/moves'
 
 const murray = { espnId: 11, name: 'Keegan Murray' }
@@ -262,26 +261,23 @@ describe('movePeriods', () => {
   })
 })
 
-describe('landsLabel', () => {
-  it('is the day or the week, and nothing for now', () => {
-    const lands = { period: 68, date: '2026-12-26', isNow: false }
-    expect(landsLabel(lands)).toBe('Sat')
-    expect(landsLabel({ period: 17, date: null, isNow: false })).toBe('Week 17')
-    expect(landsLabel({ ...lands, isNow: true })).toBeNull()
-    expect(landsLabel(null)).toBeNull()
-  })
-})
+describe('takesEffect', () => {
+  const on = (landsOn: LandsOn | null, kind: MoveKind = 'add') =>
+    takesEffect({ kind, landsOn })
 
-describe('moveSummary', () => {
-  it('says the move in words', () => {
-    expect(
-      moveSummary({ kind: 'claim', add: murray, drop: clarkson, bid: 4 }),
-    ).toBe('Claim Keegan Murray ($4), drop Jordan Clarkson')
-    expect(
-      moveSummary({ kind: 'add', add: murray, drop: null, bid: null }),
-    ).toBe('Add Keegan Murray')
-    expect(
-      moveSummary({ kind: 'drop', add: null, drop: clarkson, bid: null }),
-    ).toBe('Drop Jordan Clarkson')
+  it('is today, the day in full, or the week', () => {
+    const lands = { period: 68, date: '2026-12-26', isNow: false }
+    expect(on(lands)).toBe('Takes effect Saturday, December 26')
+    expect(on({ ...lands, isNow: true })).toBe('Takes effect today')
+    expect(on({ period: 17, date: null, isNow: false }, 'drop')).toBe(
+      'Takes effect Week 17',
+    )
+  })
+
+  it('is when waivers run for a claim, and nothing if ESPN didn’t say', () => {
+    expect(on(null, 'claim')).toBe(
+      'Takes effect when waivers run, if your claim wins',
+    )
+    expect(on(null)).toBeNull()
   })
 })

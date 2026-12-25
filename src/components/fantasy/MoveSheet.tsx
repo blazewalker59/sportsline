@@ -1,14 +1,15 @@
 /**
  * A roster move, confirmed before anything goes to ESPN (docs/adr/0010):
  * the Player to add or claim, who to drop (optional, unless the move is a
- * drop), a bid in a budget league, the move in words, and one Confirm.
+ * drop), a bid in a budget league, who's added (+) and dropped (−), when
+ * it takes effect, and one Confirm.
  * Its id is made when the sheet opens, so a second Confirm can't send it
  * twice.
  */
 
 import { useState } from 'react'
 import { POSITIONS, headshotOf, injuryLabel } from './format'
-import type { ReactNode } from 'react'
+import { MovePlayers, MoveSign } from './MovePlayers'
 import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
 import type { FantasyMove, MoveKind } from '@/lib/fantasy/moves'
 import type { MoveOptions } from '@/lib/fantasy/rosterMoves'
@@ -16,7 +17,7 @@ import type { FantasySport } from '@/lib/fantasy/sports'
 import { Sheet } from '@/components/chat/Sheet'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { PlayerButton } from '@/components/players/playerSheet'
-import { landsLabel, moveSummary } from '@/lib/fantasy/moves'
+import { takesEffect } from '@/lib/fantasy/moves'
 import { useMakeMove } from '@/lib/fantasy/useFantasy'
 import { cn } from '@/lib/utils'
 
@@ -29,18 +30,15 @@ const TITLE: Record<MoveKind, string> = {
   drop: 'Drop player',
 }
 
-/** What came of a move, in a sentence. */
+/** What came of a move, in a few words; who it moved is beside it. */
 export function outcomeText(move: FantasyMove): string {
-  const what = moveSummary(move)
   switch (move.status) {
-    case 'done': {
-      const lands = landsLabel(move.landsOn)
-      return `Done: ${what}.${lands ? ` ${move.add ? 'In' : 'Out'} ${lands}.` : ''}`
-    }
+    case 'done':
+      return !move.add ? 'Dropped' : move.drop ? 'Added & dropped' : 'Added'
     case 'pending':
-      return `Waiting on waivers: ${what}.`
+      return 'Waiting on waivers'
     case 'lost':
-      return `${what}: another team won the claim.`
+      return 'Another team won the claim'
     case 'refused':
       return `ESPN didn’t make it: ${move.reason ?? 'no reason given'}`
     case 'sending':
@@ -79,17 +77,18 @@ export function MoveSheet({
       amount! >= budget.minimum &&
       amount! <= budget.left)
   const ready = (intent.kind !== 'drop' || drop !== null) && bidOk
-  const summary = moveSummary({
+  const move = {
     kind: intent.kind,
     add,
     drop: drop ? { espnId: drop.espnId, name: drop.name } : null,
     bid: amount,
-  })
+    landsOn: options.landsOn,
+  }
+  const both = intent.kind === 'add' && drop !== null
   const result = make.data
-  // Said only when it isn't now; a claim lands when waivers run.
-  const lands = intent.kind === 'claim' ? null : landsLabel(options.landsOn)
+  const effect = takesEffect(move)
   return (
-    <Sheet title={TITLE[intent.kind]} onClose={onClose}>
+    <Sheet title={both ? 'Add/Drop' : TITLE[intent.kind]} onClose={onClose}>
       {intent.kind !== 'drop' && (
         <PlayerButton
           playerId={intent.player.playerId}
@@ -117,11 +116,11 @@ export function MoveSheet({
                 .join(' · ')}
             </span>
           </span>
-          {lands && !result && <Lands>In {lands}</Lands>}
+          {!result && <MoveSign action="add" />}
         </PlayerButton>
       )}
       {result ? (
-        <p
+        <div
           role="status"
           data-status={result.status}
           className="well flex gap-2.5 rounded-card px-3 py-3 text-sm"
@@ -133,11 +132,17 @@ export function MoveSheet({
                 ? '◐'
                 : '○'}
           </span>
-          {outcomeText(result)}
-        </p>
+          <div className="flex min-w-0 flex-col gap-1">
+            <p>{outcomeText(result)}</p>
+            <MovePlayers move={result} />
+            {(result.status === 'done' || result.status === 'pending') && (
+              <Effect>{takesEffect(result)}</Effect>
+            )}
+          </div>
+        </div>
       ) : (
         <>
-          <fieldset className="flex flex-col gap-1">
+          <fieldset className="flex min-w-0 flex-col gap-1">
             <legend className="mb-2 text-3xs font-bold text-foreground/80 uppercase">
               {intent.kind === 'drop' ? 'Who to drop' : 'Drop someone?'}
             </legend>
@@ -163,7 +168,7 @@ export function MoveSheet({
                     .filter(Boolean)
                     .join(' · ')}
                   avatar={headshotOf(sport, p)}
-                  lands={dropId === p.espnId && lands ? `Out ${lands}` : null}
+                  dropping={dropId === p.espnId}
                 />
               ))}
             </ul>
@@ -194,15 +199,17 @@ export function MoveSheet({
               {make.error.message}
             </p>
           )}
-          <p className="text-sm">
-            <span className="font-semibold">{summary}.</span>
-            {drop && (
-              <span className="text-muted">
-                {' '}
-                {drop.name} goes to waivers, where any team can claim them.
-              </span>
-            )}
-          </p>
+          {ready && (
+            <div className="flex flex-col gap-1">
+              <MovePlayers move={move} />
+              <Effect>{effect}</Effect>
+              {drop && (
+                <p className="text-sm text-muted">
+                  {drop.name} goes to waivers, where any team can claim them.
+                </p>
+              )}
+            </div>
+          )}
         </>
       )}
       {result ? (
@@ -232,16 +239,18 @@ export function MoveSheet({
           }
           className="key key-ink inline-flex min-h-11 items-center justify-center rounded-control px-4 text-3xs font-bold uppercase"
         >
-          {make.isPending ? 'Sending to ESPN…' : `Confirm: ${summary}`}
+          {make.isPending
+            ? 'Sending to ESPN…'
+            : `Confirm ${both ? 'add/drop' : intent.kind}`}
         </button>
       )}
     </Sheet>
   )
 }
 
-/** When a move lands, beside who it moves. */
-function Lands({ children }: { children: ReactNode }) {
-  return <span className="shrink-0 text-2xs font-semibold">{children}</span>
+/** When the whole move takes effect. */
+function Effect({ children }: { children: string | null }) {
+  return children && <p className="text-sm">{children}</p>
 }
 
 function DropChoice({
@@ -250,14 +259,15 @@ function DropChoice({
   label,
   detail,
   avatar,
-  lands,
+  dropping = false,
 }: {
   checked: boolean
   onChange: () => void
   label: string
   detail?: string
   avatar?: string | null
-  lands?: string | null
+  /** Chosen to be dropped, marked −. */
+  dropping?: boolean
 }) {
   return (
     <li>
@@ -283,7 +293,7 @@ function DropChoice({
             <span className="block truncate text-2xs text-muted">{detail}</span>
           )}
         </span>
-        {lands && <Lands>{lands}</Lands>}
+        {dropping && <MoveSign action="drop" />}
       </label>
     </li>
   )

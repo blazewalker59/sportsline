@@ -42,7 +42,7 @@ ESPN enforces the league's own rules: roster limits, positions, Players whose Ga
 An unknown move is looked up at the league's next syncs, in the rosters they read: an add or drop is done once ESPN's rosters show it, and refused if they still don't after 15 minutes. A claim with no answer is taken as pending, since it may be waiting for waivers. A pending claim is followed the same way until it's won (done) or lost. A move still sending after 2 minutes lost its Worker and is treated as unknown. The Activity tab already shows what happened on ESPN, so a Viewer can always check there.
 
 **Landing.** In basketball and baseball, an add or drop made after the day's first scheduled Game (anyone's) lands the next day; in football it lands now. That's ESPN's rule ("Lineup and Roster Lock Times", ESPN Fan Support), and ESPN gives the scoring period a move made now lands in as `status.transactionScoringPeriod`, so Sportsline reads it rather than working it out from the clock.
-- The sheet shows the day when it isn't today, and sends back the one it showed. If that has changed by the time it's sent (a Game started, the day turned over), nothing is sent and the new day comes back to confirm. A client that sends none isn't checked.
+- The sheet says when the move takes effect ("Takes effect today", "Takes effect Saturday, December 26"), and sends back the day it showed. If that has changed by the time it's sent (a Game started, the day turned over), nothing is sent and the new day comes back to confirm. A client that sends none isn't checked.
 - The day is kept on the move. A claim has none: it lands when waivers run, if it wins.
 - The checks before sending, and settling an unknown add or drop, read the rosters of the day it lands: today's never show it.
 

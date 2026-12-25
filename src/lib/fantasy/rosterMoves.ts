@@ -15,11 +15,11 @@ import {
   STUCK_MS,
   budgetOf,
   checkMove,
-  landsLabel,
   moveBody,
   movePeriods,
   readMoveReply,
   rosteredBy,
+  takesEffect,
 } from './moves'
 import { periodDay } from './proSchedule'
 import { loadSession } from './sync'
@@ -273,7 +273,7 @@ export async function sendMove(
   const landsOn = request.kind === 'claim' ? null : await landingOf(row, league)
   if (landsOn && request.landsOn != null && request.landsOn !== landsOn.period)
     throw new LandingChanged(
-      `It now lands ${landsLabel(landsOn) ?? (row.sport === 'football' ? 'this week' : 'today')}. Confirm again.`,
+      `This now ${takesEffect({ kind: request.kind, landsOn })?.replace('Takes', 'takes')}. Confirm again.`,
       landsOn,
     )
   const teamId = myTeamId(league, session.swid, row.teamId)

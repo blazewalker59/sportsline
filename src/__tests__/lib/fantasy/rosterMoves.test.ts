@@ -334,7 +334,7 @@ describe.skipIf(!isBun)('roster moves', () => {
       ).rejects.toMatchObject({
         name: 'LandingChanged',
         status: 409,
-        message: 'It now lands Sun. Confirm again.',
+        message: 'This now takes effect Sunday, November 29. Confirm again.',
         landsOn: tomorrow,
       })
       expect(state.posts).toEqual([])

@@ -258,23 +258,23 @@ export function budgetOf(
   }
 }
 
-/** A move in words: "Claim Bub Carrington ($4), drop Jordan Clarkson". */
-export function moveSummary(
-  move: Pick<FantasyMove, 'kind' | 'add' | 'drop' | 'bid'>,
-): string {
-  const { kind, add, drop, bid } = move
-  if (kind === 'drop' || !add) return drop ? `Drop ${drop.name}` : 'Drop'
-  const verb = kind === 'claim' ? 'Claim' : 'Add'
-  const amount = kind === 'claim' && bid !== null ? ` ($${bid})` : ''
-  return `${verb} ${add.name}${amount}${drop ? `, drop ${drop.name}` : ''}`
-}
-
-/** When a move lands, if that isn't now: "Sat", or football's "Week 17". */
-export function landsLabel(lands: LandsOn | null | undefined): string | null {
-  if (!lands || lands.isNow) return null
-  return lands.date
-    ? formatDay(lands.date, { weekday: 'short' })
-    : `Week ${lands.period}`
+/**
+ * When a move takes effect, in words: today, the day (in football, the
+ * week), or for a claim when waivers run. Null when ESPN didn't say.
+ */
+export function takesEffect(
+  move: Pick<FantasyMove, 'kind' | 'landsOn'>,
+): string | null {
+  if (move.kind === 'claim')
+    return 'Takes effect when waivers run, if your claim wins'
+  const on = move.landsOn
+  if (!on) return null
+  if (on.isNow) return 'Takes effect today'
+  return `Takes effect ${
+    on.date
+      ? formatDay(on.date, { weekday: 'long', month: 'long', day: 'numeric' })
+      : `Week ${on.period}`
+  }`
 }
 
 /** How a move's outcome reads beside it. */
