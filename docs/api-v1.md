@@ -90,6 +90,7 @@ Errors are always:
 | 405 | `method_not_allowed`: see `Allow` |
 | 409 | `price_moved`: the market moved under a cash out; nothing was sent. Quote again |
 | 409 | `landing_changed`: a roster move would land on another day than the one sent; `error.landsOn` is the new one. Nothing was sent |
+| 409 | `player_locked`, `lineup_changed`: a lineup change's Player locked, or ESPN's lineup isn't the one shown. Nothing was sent |
 | 409 | `quote_expired`: the quote ran out; nothing was sent. Quote again |
 | 409 | `idempotency_in_progress`: the first request with this key is still running; retry with the same key (`Retry-After: 1`) |
 | 422 | `idempotency_mismatch`: the key was used for a different request (or a roster move's `moveId`, for a move in another league) |
@@ -420,6 +421,14 @@ ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in t
 - `GET /api/v1/fantasy/{leagueId}/moves` → `{enabled, roster, budget, landsOn, moves}` (`roster-moves.response.json`): whether moves are on, the Viewer's Players (to drop), a budget league's `{left, total, minimum}` (read from ESPN now), when an add or drop made now lands (`landsOn`), and the latest moves. 404 for a Sleeper league or one that isn't theirs.
 - `POST /api/v1/fantasy/{leagueId}/moves` `{moveId, kind:"add"|"claim"|"drop", add:{espnId,name}|null, dropId|null, bid|null, landsOn?}` (`add` from [`/players`](#get-apiv1fantasyleagueidplayers), `dropId` an `espnId` from the move options' `roster`) (`bid`: a claim's FAAB bid in a budget league, whole dollars from `budget.minimum` to `budget.left`; 0 when left out; null elsewhere) → `FantasyMove` (`roster-move.response.json`). Make `moveId` (a UUID) when the move sheet opens; a second request with the same `moveId` in the same league returns the move as it stands and sends nothing; in another league it's 422 `idempotency_mismatch`. Sportsline re-reads the league from ESPN first and says (400) if the Player was taken or the drop is no longer on the team. `status`: `done`, `pending` (a claim waiting on waivers), `refused` (ESPN said no; `reason`), `unknown` (no answer: settled at the league's next sync). At most 10 moves an hour.
 - `landsOn` is `{period, date, isNow}`: ESPN's scoring period (a day; in football, the week), its day (`null` in football or if unknown), and whether that's the current one. In basketball and baseball, once the day's first Game has started a move lands the next day. It's ESPN's own answer: don't work it out. Send the `period` you showed as the move's `landsOn`; if the move would now land in another, it's 409 `landing_changed` with the new `error.landsOn`, and nothing was sent: show it and confirm again (the same `moveId` is fine, with a new `Idempotency-Key`). Left out, it isn't checked. A kept move has its own `landsOn`; a claim's is `null` (it lands when waivers run, if it wins) and sending one is ignored.
+
+### Lineups (`roster`)
+
+Setting the Viewer's own Lineup in an ESPN league (docs/adr/0010, "Lineups"). Needs the same two switches as roster moves to change it; reading needs only `read`. Any other league is 404.
+
+- `GET /api/v1/fantasy/{leagueId}/lineup?period=` (`read`) → `fantasy-lineup.response.json`: the Lineup in one of ESPN's scoring periods (now's if left out), read from ESPN on every call. `rows` is the screen in order. Each Player has ESPN's `lock`, their `games` (`null` if the schedule couldn't be read) and `moves`: every place they can go, each with its `landsOn`. Only `lock.locked` locks a Player; `lock.at` is to show.
+- `POST /api/v1/fantasy/{leagueId}/lineup` `{changeId, period, revision, landsOn, moves:[{espnId, toSlotId}]}` → `fantasy-lineup-change.response.json`. `moves` is only who changes slot, made together or not at all. `revision` is the Lineup's; `landsOn` is the `landsOn.period` shown (the later, if they differ). A 200 can be `refused` or `unknown`: read `status`. The same `changeId` is never sent to ESPN twice. 409 `landing_changed`, `player_locked` and `lineup_changed` mean nothing was sent. At most 60 an hour, one at a time in a league.
+- `GET /api/v1/fantasy/{leagueId}/lineup/changes/{changeId}` (`roster`) → the change as it stands. For `unknown`, ESPN is asked again.
 
 Every cash out, roster move and trade decision a Mac app makes is kept with that Mac's name and token id, as the web's are kept.
 

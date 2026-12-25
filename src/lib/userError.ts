@@ -51,6 +51,21 @@ export class LandingChanged extends UserError {
 }
 
 /**
+ * A lineup change refused because ESPN's lineup isn't the one shown any
+ * more: a Player locked, or someone changed slot (docs/adr/0010). Nothing
+ * was sent. `/api/v1` answers 409 with the code.
+ */
+export class LineupConflict extends UserError {
+  constructor(
+    message: string,
+    readonly code: 'player_locked' | 'lineup_changed',
+  ) {
+    super(message, 409)
+    this.name = 'LineupConflict'
+  }
+}
+
+/**
  * Nothing was done because something upstream (Kalshi, ESPN) didn't answer,
  * or another step is still on its way: the same request may well work in
  * a moment. The web shows the message; `/api/v1` answers it as any other

@@ -69,7 +69,7 @@ async function landingOf(
 }
 
 /** A kept move's landing, now that its day may have come. */
-function landedBy(lands: LandsOn | null, now: Date): LandsOn | null {
+export function landedBy(lands: LandsOn | null, now: Date): LandsOn | null {
   return lands?.date && lands.date <= sportsDayOf(now)
     ? { ...lands, isNow: true }
     : lands
@@ -93,7 +93,10 @@ function moveOf(
   }
 }
 
-async function movesEnabled(db: Database, viewerId: string): Promise<boolean> {
+export async function movesEnabled(
+  db: Database,
+  viewerId: string,
+): Promise<boolean> {
   const account = await db
     .select({ movesEnabled: espnAccounts.movesEnabled })
     .from(espnAccounts)

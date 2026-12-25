@@ -12,6 +12,7 @@ import type { FantasySport } from './sports'
 import type { WireTopic, WireWaiver } from './activity'
 import type { WireLeague } from './matchup'
 import type { WireAvailable } from './freeAgents'
+import type { WireLineupChange } from './lineup'
 import type { WireMove } from './moves'
 import type { WireProSchedule } from './proSchedule'
 import {
@@ -333,11 +334,33 @@ export function leagueRosters(
   )
 }
 
+/**
+ * One team's roster in a scoring period (or now), with the league's owners,
+ * settings and status: a Lineup to set. Every team's roster without a team.
+ */
+export function leagueLineup(
+  session: EspnSession,
+  sport: FantasySport,
+  season: number,
+  leagueId: string,
+  teamId: number | null,
+  scoringPeriod?: number,
+): Promise<WireLeague> {
+  const query = [
+    'view=mTeam&view=mRoster&view=mSettings&view=mStatus',
+    ...(teamId === null ? [] : [`rosterForTeamId=${teamId}`]),
+    ...(scoringPeriod === undefined
+      ? []
+      : [`scoringPeriodId=${scoringPeriod}`]),
+  ].join('&')
+  return get(`${leagueUrl(sport, season, leagueId)}?${query}`, session)
+}
+
 /** How long a move waits for ESPN before it's recorded as unknown. */
 const MOVE_TIMEOUT_MS = 20_000
 
 /**
- * Send a roster move to ESPN, once: never retried, since a lost answer
+ * Send a roster move or lineup change to ESPN, once: never retried, since a lost answer
  * might mean it went through. A status of null means none came back.
  */
 export async function postMove(
@@ -345,7 +368,7 @@ export async function postMove(
   sport: FantasySport,
   season: number,
   leagueId: string,
-  move: WireMove,
+  move: WireMove | WireLineupChange,
 ): Promise<{ status: number | null; body: unknown }> {
   const url = `https://lm-api-writes.fantasy.espn.com/apis/v3/games/${SPORTS[sport].code}/seasons/${season}/segments/0/leagues/${encodeURIComponent(leagueId)}/transactions/`
   try {
