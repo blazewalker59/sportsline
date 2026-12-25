@@ -641,6 +641,7 @@ fn simulate_frame(s: &mut State) {
     let mut revised = second.clone();
     revised.description = format!("{} (SIMULATED revision)", revised.description);
     revised.revised_at = Some(now());
+    revised.revised_facts = vec!["result".into()];
     let mut overturned = third.clone();
     overturned.status = ItemStatus::Overturned;
     let mut overturn = third.clone();

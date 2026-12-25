@@ -752,6 +752,16 @@ fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
         .child(status)
 }
 
+/// A Starter's cell while their unit is on the field: its color, and how strong at the edge.
+fn field_wash(red_zone: bool, k: Sig) -> (Color, f32) {
+    let c = match (red_zone, k.dark) {
+        (true, _) => k.live,
+        (_, true) => rgb(0xf5c451),
+        _ => rgb(0xd99a06),
+    };
+    (c, if k.dark { 0.26 } else { 0.18 })
+}
+
 /// One side of a Lineup row (PlayerCell): avatar, name and figure abreast; position · team ·
 /// injury under the name, the projection under the figure; the Game as a strip.
 fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String, open_key: String, owner: Option<&str>) -> El {
@@ -776,7 +786,17 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
         NAME
     };
     // Their own team's ink, from their Game.
-    let ink = state.as_ref().and_then(|g| team_ink((if g.home { &g.game.home_team } else { &g.game.away_team }).colors.as_ref(), k));
+    let ink = state.as_ref().and_then(|g| {
+        let team = if g.home { &g.game.home_team } else { &g.game.away_team };
+        // On the wash where it's strongest, when their unit is on the field.
+        let on = if g.on_field {
+            let (c, a) = field_wash(g.red_zone, k);
+            srgb_mix(k.surface, c, a)
+        } else {
+            k.surface
+        };
+        team_ink(team.colors.as_ref(), k).map(|c| readable(c, on))
+    });
     let name = text(short.clone()).font(name_font).color(ink.unwrap_or(k.fg)).truncate().shrink().min_w(0.0);
     let mut meta = row().gap(4.0).center_y().min_w(0.0);
     if right {
@@ -840,14 +860,7 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     let toggle = open_key.clone();
     if let Some(g) = state.as_ref().filter(|g| g.on_field) {
         // styles.css `.field-state`: the side's edge lit, a wash fading in from it.
-        let c = if g.red_zone {
-            k.live
-        } else if k.dark {
-            rgb(0xf5c451)
-        } else {
-            rgb(0xd99a06)
-        };
-        let a = if k.dark { 0.26 } else { 0.18 };
+        let (c, a) = field_wash(g.red_zone, k);
         let angle = if right { 3.0 * std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
         cell = cell.linear_gradient(angle, [(0.0, c.alpha(a)), (0.85, c.alpha(0.0)), (1.0, c.alpha(0.0))]).box_shadow(rune::Shadow {
             x: if right { -3.0 } else { 3.0 },

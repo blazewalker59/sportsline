@@ -70,8 +70,8 @@ pub fn view(s: &State, d: &PlayView, ui: Ui) -> El {
     if item.status == ItemStatus::Overturned {
         tags = tags.child(badge("Later overturned", true, k));
     }
-    if item.revised_at.is_some() && item.status == ItemStatus::Active {
-        tags = tags.child(badge("Updated by the scorer", false, k));
+    if super::timeline::revised(item) {
+        tags = tags.child(badge(&revised_label(&item.revised_facts), false, k));
     }
     if matches!(&detail, Some(PlayDetail::Mlb(m)) if m.reviewed) {
         tags = tags.child(badge("Reviewed", false, k));
@@ -336,4 +336,16 @@ fn nhl(h: &HockeyPlay, lit: bool, k: Sig) -> El {
         c = c.child(col().w_full().padding(12.0).radius(18.0).fill(k.surface).border(1.0, k.border).child(rink(x, y, lit, k)));
     }
     c
+}
+/// "Revised yards", "Revised result, player" (PlayDetailScreen.tsx `revisedLabel`).
+fn revised_label(facts: &[String]) -> String {
+    let words: Vec<&str> = facts
+        .iter()
+        .filter_map(|f| match f.as_str() {
+            "score" | "result" | "yards" => Some(f.as_str()),
+            "players" => Some("player"),
+            _ => None,
+        })
+        .collect();
+    format!("Revised {}", words.join(", ")).trim_end().to_string()
 }

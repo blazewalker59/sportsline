@@ -720,6 +720,7 @@ fn item(
         milestone: None,
         status: if k == Overturned { ItemStatus::Overturned } else { ItemStatus::Active },
         revised_at: (k == Revised).then(|| iso_ago(0)),
+        revised_facts: if k == Revised { vec!["players".into()] } else { vec![] },
         overturn_of: (k == Overturn).then(|| "mock-15".into()),
         players: named_in(desc),
         // What the server's `headline` says for these (src/lib/timeline/headline.ts).
