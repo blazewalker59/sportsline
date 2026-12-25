@@ -29,7 +29,8 @@ import type { ViewerSync } from '@/lib/live/ViewerSync'
  * Secrets (`wrangler secret put <NAME> --env production`; names and local
  * placeholders in .env.example, copied to .dev.vars): BETTER_AUTH_SECRET,
  * BETTER_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
- * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK.
+ * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK,
+ * APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
  */
 export interface CloudflareEnv {
   DB: D1Database
@@ -46,6 +47,14 @@ export interface CloudflareEnv {
   VAPID_PRIVATE_JWK?: string
   /** Contact for push services, an https: or mailto: URL. */
   VAPID_SUBJECT?: string
+  /**
+   * iPhone Alerts: an APNs key's ID and its .p8 file's text, for production
+   * (TestFlight, the App Store) and sandbox (Xcode). Unset: no iPhone Alerts.
+   */
+  APNS_KEY_ID?: string
+  APNS_PRIVATE_KEY?: string
+  APNS_SANDBOX_KEY_ID?: string
+  APNS_SANDBOX_PRIVATE_KEY?: string
   /** Production's one host; every other host redirects to it. Unset locally. */
   CANONICAL_HOST?: string
   /** The iPhone apps' IDs, `<Team ID>.<bundle id>` (native/appleAppSite.ts). */

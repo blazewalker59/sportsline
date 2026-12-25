@@ -22,6 +22,7 @@ import {
   apiTokens,
   betRequests,
   kalshiTradeKeys,
+  pushSubscriptions,
   tradeProposals,
   trendPicks,
 } from '@/lib/db/schema'
@@ -266,7 +267,7 @@ describe.skipIf(!isBun)('agent server functions', () => {
     )
   })
 
-  it("withdraws a revoked token's pending proposals, and only its own", async () => {
+  it("withdraws a revoked token's pending proposals and Alerts, and only its own", async () => {
     await db()
       .insert(apiTokens)
       .values(
@@ -285,7 +286,23 @@ describe.skipIf(!isBun)('agent server functions', () => {
     await proposal('other-token', { tokenId: 'kept' })
     await proposal('other-viewer', { viewerId: 'u2' })
 
+    // Both are iPhones with Alerts on.
+    await db()
+      .insert(pushSubscriptions)
+      .values(
+        ['tok', 'kept'].map((id) => ({
+          endpoint: `apns:production:${id}`,
+          viewerId: 'u1',
+          p256dh: '',
+          auth: '',
+          createdAt: '',
+          tokenId: id,
+        })),
+      )
+
     await call('revokeApiToken', { id: 'tok' })
+    const phones = await db().select().from(pushSubscriptions)
+    expect(phones.map((p) => p.tokenId)).toEqual(['kept'])
     const status = Object.fromEntries(
       (await db().select().from(tradeProposals)).map((p) => [p.id, p.status]),
     )

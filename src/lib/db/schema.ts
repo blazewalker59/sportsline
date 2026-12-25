@@ -16,6 +16,7 @@ import {
   sqliteTable,
   text,
   unique,
+  uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
 import type { FantasySport } from '@/lib/fantasy/sports'
 import type { MatchupView } from '@/lib/fantasy/matchup'
@@ -372,8 +373,19 @@ export const pushSubscriptions = sqliteTable(
     p256dh: text('p256dh').notNull(),
     auth: text('auth').notNull(),
     createdAt: text('created_at').notNull(),
+    /**
+     * An iPhone's: the app's API token, whose sign-out takes this with it.
+     * Its endpoint is `apns:<environment>:<device token>`, and it has no
+     * browser keys (''). Null for a browser. (src/lib/push/phones.ts)
+     */
+    tokenId: text('token_id').references(() => apiTokens.id, {
+      onDelete: 'cascade',
+    }),
   },
-  (table) => [index('push_subscriptions_viewer_idx').on(table.viewerId)],
+  (table) => [
+    index('push_subscriptions_viewer_idx').on(table.viewerId),
+    uniqueIndex('push_subscriptions_token_idx').on(table.tokenId),
+  ],
 )
 
 /** How much each Alert source sends a Viewer (CONTEXT.md, "Alert level"). */

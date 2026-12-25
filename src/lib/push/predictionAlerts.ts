@@ -10,9 +10,9 @@
  */
 
 import { and, desc, eq, gte, inArray, or } from 'drizzle-orm'
-import { alertLevels, vapidKeys } from './deliver'
+import { alertLevels } from './deliver'
 import { PushFailures, pushService } from './failures'
-import { sendPush } from './webpush'
+import { alertSenders, sendAlert } from './send'
 import type { AlertMessage } from './alerts'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { OpsEnv } from '@/lib/ops/errors'
@@ -62,8 +62,8 @@ export async function sendPredictionAlerts(
   /** Only this Viewer's (their ViewerSync); every Viewer's when unset. */
   viewerId?: string,
 ): Promise<number> {
-  const keys = vapidKeys(env as CloudflareEnv)
-  if (!keys) return 0
+  const senders = alertSenders(env as CloudflareEnv)
+  if (!senders) return 0
   const db = dbFromD1(env.DB)
   const devices = await db
     .select()
@@ -290,7 +290,7 @@ export async function sendPredictionAlerts(
   for (const x of pending) {
     let took = false
     for (const d of devices.filter((dv) => dv.viewerId === x.viewerId)) {
-      const result = await sendPush(d, JSON.stringify(x.message), keys, {
+      const result = await sendAlert(d, x.message, senders, {
         topic: x.message.tag.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
         onFailed: failures.note,
       }).catch(() => {
