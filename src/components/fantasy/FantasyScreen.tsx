@@ -19,7 +19,6 @@ import { InlineError, ScreenError } from '@/components/layout/RouteStates'
 import { CardSkeleton, RowsSkeleton } from '@/components/layout/Skeleton'
 import { GRIP_DOTS, useDragReorder } from '@/components/layout/useDragReorder'
 import { LeagueLogo } from '@/components/brand/LeagueLogo'
-import { timeAgo, useNow } from '@/components/timeline/format'
 import { SPORTS } from '@/lib/fantasy/sports'
 import {
   useAddFantasyLeague,
@@ -70,13 +69,6 @@ export function FantasyScreen() {
         </div>
       ) : (
         <div className="flex flex-col gap-6">
-          {!connected && (
-            <p className="text-sm text-muted">
-              Follow your fantasy Matchups live: your Starters’ and your
-              opponent’s plays in the feed, Alerts for their big plays, and your
-              score as it moves. Connect ESPN, Sleeper, or both.
-            </p>
-          )}
           {connected && <Leagues />}
           <Connections />
         </div>
@@ -87,7 +79,6 @@ export function FantasyScreen() {
 
 /** ESPN and Sleeper: each connected or not, connected from right here. */
 function Connections() {
-  const now = useNow()
   const espn = useEspnConnection()
   const sleeper = useSleeperConnection()
   const sync = useSyncFantasy()
@@ -101,22 +92,15 @@ function Connections() {
     false,
   )
   const open = chosen === undefined ? (returning ? 'espn' : null) : chosen
-  const status = (c: {
-    status: 'ok' | 'error'
-    lastError: string | null
-    syncedAt: string | null
-  }) =>
-    c.status === 'error'
-      ? (c.lastError ?? 'Last sync failed')
-      : c.syncedAt
-        ? `Synced ${timeAgo(c.syncedAt, now)}`
-        : 'Syncing…'
+  /** Said only when the last sync failed. */
+  const failure = (c: { status: 'ok' | 'error'; lastError: string | null }) =>
+    c.status === 'error' ? (c.lastError ?? 'Last sync failed') : null
   const rows = [
     {
       key: 'espn' as const,
       name: 'ESPN',
       data: espn.data,
-      detail: espn.data ? status(espn.data) : 'Not connected',
+      detail: espn.data ? failure(espn.data) : 'Not connected',
       disconnect: () => {
         if (
           window.confirm('Disconnect ESPN and delete its cookies and leagues?')
@@ -129,7 +113,9 @@ function Connections() {
       name: 'Sleeper',
       data: sleeper.data,
       detail: sleeper.data
-        ? `@${sleeper.data.username} · ${status(sleeper.data)}`
+        ? [`@${sleeper.data.username}`, failure(sleeper.data)]
+            .filter(Boolean)
+            .join(' · ')
         : 'Not connected',
       disconnect: () => {
         if (window.confirm('Disconnect Sleeper and remove its leagues?'))
@@ -155,22 +141,19 @@ function Connections() {
         {rows.map((r) => (
           <li key={r.key}>
             <div className="flex items-center gap-3 px-3 py-2.5 text-sm">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'led',
-                  !r.data
-                    ? 'led-off'
-                    : r.data.status === 'ok'
-                      ? 'led-ink'
-                      : 'bg-negative shadow-none',
-                )}
-              />
+              {r.data?.status === 'error' && (
+                <span
+                  aria-hidden="true"
+                  className="led bg-negative shadow-none"
+                />
+              )}
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{r.name}</span>
-                <span className="block truncate text-xs text-muted">
-                  {r.detail}
-                </span>
+                {r.detail && (
+                  <span className="block truncate text-xs text-muted">
+                    {r.detail}
+                  </span>
+                )}
               </span>
               {r.data ? (
                 <button
@@ -226,9 +209,8 @@ function MovesSwitch({ on }: { on: boolean }) {
           Roster moves
         </span>
         <span className="block text-xs text-muted">
-          {on
-            ? 'On. Add, drop and claim players from a league’s Players tab; nothing goes to ESPN until you confirm it.'
-            : 'Off. Turn on to add, drop and claim players from Sportsline with your ESPN session, each one confirmed first.'}
+          Add, drop and claim players with your ESPN session. You confirm each
+          one.
         </span>
         {set.error && (
           <span role="alert" className="block text-xs text-negative">
@@ -283,10 +265,6 @@ function SleeperForm() {
           {connect.error.message}
         </p>
       )}
-      <p className="text-2xs text-muted">
-        Sleeper’s leagues are public, so there’s no password or key: your NFL
-        leagues this season are found from your username.
-      </p>
     </form>
   )
 }
@@ -451,9 +429,7 @@ function Leagues() {
             onRetry={() => fantasy.refetch()}
           />
         ) : leagues.length === 0 ? (
-          <p className="text-sm text-muted">
-            No leagues found yet. Add one by its URL below, or sync again.
-          </p>
+          <p className="text-sm text-muted">No leagues yet.</p>
         ) : (
           <LeagueList
             leagues={leagues}

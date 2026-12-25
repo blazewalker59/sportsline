@@ -140,8 +140,8 @@ describe('subjectStyle', () => {
 describe('teamNameStyle', () => {
   it('sets a name’s ink per theme', () => {
     expect(teamNameStyle(PACKERS)).toEqual({
-      '--name-light': '#203731',
-      '--name-dark': '#ffb612',
+      '--name-light': '#172823',
+      '--name-dark': '#ffcd5e',
     })
   })
 

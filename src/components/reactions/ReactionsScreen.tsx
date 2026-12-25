@@ -62,8 +62,7 @@ export function ReactionsScreen({ playId }: { playId: string | null }) {
         <ScreenError error={query.error} onRetry={() => query.refetch()} />
       ) : reactions.length === 0 ? (
         <p className="well mt-8 rounded-card px-4 py-6 text-center text-sm text-muted">
-          Long-press any Play on the Timeline to react. Your Reactions collect
-          here.
+          No Reactions yet.
         </p>
       ) : (
         <div className="flex flex-col gap-6">

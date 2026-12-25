@@ -410,6 +410,18 @@ describe.skipIf(!isBun)('/native/connect', () => {
     })
   })
 
+  it('gives the Mac exactly its token or error, and the state', async () => {
+    const signedIn = await (await signIn()).complete()
+    const location = signedIn.headers.get('location')!
+    const token = new URL(location).searchParams.get('token')
+    expect(token).toMatch(/^sl_/)
+    expect(location).toBe(`${REDIRECT}?token=${token}&state=${STATE}`)
+    const cancelled = await (await signIn()).complete('?error=access_denied')
+    expect(cancelled.headers.get('location')).toBe(
+      `${REDIRECT}?error=access_denied&state=${STATE}`,
+    )
+  })
+
   // The iPhone app's flow (docs/adr/0013, "Phone sign-in").
   describe('from an iPhone', () => {
     const LINK = 'https://sportsline.dev/native/connect/done'
@@ -474,7 +486,7 @@ describe.skipIf(!isBun)('/native/connect', () => {
       const back = done.headers.get('location')!
       const code = codeOf(done)
       expect(code).toMatch(/^[\w-]{43}$/)
-      expect(back).toBe(`${redirect}?code=${code}&state=${STATE}`)
+      expect(back).toBe(`${redirect}?code=${code}&state=${STATE}&end=1`)
       expect(done.headers.get('set-cookie')).toMatch(/Max-Age=0/)
       // Nothing is minted until the app redeems it.
       expect(tokens()).toBe(0)
@@ -517,6 +529,39 @@ describe.skipIf(!isBun)('/native/connect', () => {
       expect(back).not.toContain(body.token)
       expect(back).not.toContain(VERIFIER)
     })
+
+    // WebKit keeps the `#` Google's redirect ends in, and the first TestFlight
+    // build splits the query without dropping it.
+    it.each([LINK, SCHEME])(
+      'can be read with a fragment on the end, through %s',
+      async (redirect) => {
+        const { complete } = await signIn(phone({ redirect }))
+        const done = (await complete()).headers.get('location')!
+        const { complete: cancel } = await signIn(phone({ redirect }))
+        const cancelled = (await cancel('?error=access_denied')).headers.get(
+          'location',
+        )!
+        expect(cancelled).toBe(
+          `${redirect}?error=access_denied&state=${STATE}&end=1`,
+        )
+        const read = (address: string) =>
+          address
+            .slice(`${redirect}?`.length)
+            .split('&')
+            .map((pair) => pair.split('='))
+        const code = new URL(done).searchParams.get('code')
+        for (const fragment of ['', '#', '#_=_']) {
+          expect(read(done + fragment).slice(0, 2)).toEqual([
+            ['code', code],
+            ['state', STATE],
+          ])
+          expect(read(cancelled + fragment).slice(0, 2)).toEqual([
+            ['error', 'access_denied'],
+            ['state', STATE],
+          ])
+        }
+      },
+    )
 
     it('takes only its two redirects, with an S256 challenge', async () => {
       const refused: Array<Record<string, string>> = [
@@ -691,7 +736,7 @@ describe.skipIf(!isBun)('/native/connect', () => {
       const { complete } = await signIn(phone({ redirect: SCHEME }))
       const res = await complete('?error=access_denied')
       expect(res.headers.get('location')).toBe(
-        `${SCHEME}?error=access_denied&state=${STATE}`,
+        `${SCHEME}?error=access_denied&state=${STATE}&end=1`,
       )
       expect(codes()).toBe(0)
     })

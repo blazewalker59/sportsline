@@ -97,7 +97,6 @@ export const savePushSubscription = createServerFn({ method: 'POST' })
         },
         JSON.stringify({
           title: 'Alerts are on',
-          body: 'Scores for what you follow, key moments in your Predictions and Fantasy Matchups. Tune each in the menu.',
           url: '/',
           tag: 'sportsline-welcome',
         }),

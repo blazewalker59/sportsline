@@ -287,10 +287,6 @@ export function PortfolioSheet({
           )
         })}
       </ul>
-      <p className="text-2xs text-muted">
-        Cash out is what selling now would bring at Kalshi’s current prices; a
-        winning contract pays $1.
-      </p>
     </Sheet>
   )
 }

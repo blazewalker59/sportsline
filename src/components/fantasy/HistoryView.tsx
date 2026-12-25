@@ -51,12 +51,11 @@ export function HistoryView({
       <Managers history={history} />
       {history.rivals.length > 0 && <Rivals sport={sport} history={history} />}
       {history.records && <Records sport={sport} records={history.records} />}
-      <p className="text-3xs text-muted">
-        Records count the regular season and the playoffs, not consolation
-        games.
-        {history.missing.length > 0 &&
-          ` Couldn’t read ${history.missing.join(', ')}; they’re tried again next time.`}
-      </p>
+      {history.missing.length > 0 && (
+        <p className="text-3xs text-muted">
+          Couldn’t read {history.missing.join(', ')}.
+        </p>
+      )}
     </div>
   )
 }
@@ -93,11 +92,7 @@ function Champions({ history }: { history: LeagueHistory }) {
                 <span className="flex items-center gap-2 text-sm font-semibold">
                   <span className="truncate">{c.champion.manager}</span>
                   {c.mine && (
-                    <span className="inline-flex shrink-0 items-center gap-1 text-3xs font-normal text-scoring uppercase">
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-signal"
-                      />
+                    <span className="shrink-0 text-3xs font-normal text-live uppercase">
                       You
                     </span>
                   )}
@@ -113,13 +108,7 @@ function Champions({ history }: { history: LeagueHistory }) {
               </span>
             )}
             {c.champion ? (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'w-3.5 text-center text-xs',
-                  c.mine && 'text-scoring',
-                )}
-              >
+              <span aria-hidden="true" className="w-3.5 text-center text-xs">
                 ●
               </span>
             ) : (
@@ -131,15 +120,6 @@ function Champions({ history }: { history: LeagueHistory }) {
     </section>
   )
 }
-
-/** "2 titles, 1 lost final", for the glyphs' screen readers. */
-const titlesText = (titles: number, finals: number) =>
-  [
-    `${titles} ${titles === 1 ? 'title' : 'titles'}`,
-    finals > 0 && `${finals} lost final${finals === 1 ? '' : 's'}`,
-  ]
-    .filter(Boolean)
-    .join(', ')
 
 function Managers({ history }: { history: LeagueHistory }) {
   const ties = history.managers.some((m) => m.ties > 0)
@@ -156,7 +136,8 @@ function Managers({ history }: { history: LeagueHistory }) {
                 {ties ? 'W-L-T' : 'W-L'}
               </th>
               <th className="px-1 text-right font-normal">Playoffs</th>
-              <th className="pl-1 text-right font-normal">Titles</th>
+              <th className="px-1 text-right font-normal">Titles</th>
+              <th className="pl-1 text-right font-normal">2nd</th>
             </tr>
           </thead>
           <tbody>
@@ -183,31 +164,16 @@ function Managers({ history }: { history: LeagueHistory }) {
                     </span>
                   )}
                 </td>
-                <td className="pl-1 text-right text-xs tracking-[0.1em]">
-                  {m.titles + m.finals === 0 ? (
-                    <span className="text-muted">–</span>
-                  ) : (
-                    <>
-                      <span aria-hidden="true">
-                        {'●'.repeat(m.titles)}
-                        <span className="text-muted">
-                          {'○'.repeat(m.finals)}
-                        </span>
-                      </span>
-                      <span className="sr-only">
-                        {titlesText(m.titles, m.finals)}
-                      </span>
-                    </>
-                  )}
+                <td className="px-1 text-right">
+                  {m.titles || <span className="text-muted">–</span>}
+                </td>
+                <td className="pl-1 text-right text-muted">
+                  {m.finals || '–'}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-3xs text-muted uppercase">
-          <span>Regular season W-L · playoff trips (W-L)</span>
-          <span aria-hidden="true">● title ○ lost final</span>
-        </p>
       </div>
     </section>
   )

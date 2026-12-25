@@ -4,12 +4,14 @@
  */
 
 import type { PriceDisplay } from '@/lib/model/price'
+import { formatPrice } from '@/lib/model/price'
 import { Segmented } from '@/components/signal/Segmented'
 import { usePriceDisplay, useSetPriceDisplay } from '@/lib/viewer/useViewer'
 
-const OPTIONS: ReadonlyArray<readonly [PriceDisplay, string]> = [
-  ['cents', 'Cents'],
-  ['multiplier', 'Multiplier'],
+/** Each option is the same price as it reads: the choice explains itself. */
+const OPTIONS: ReadonlyArray<readonly [PriceDisplay, string, string]> = [
+  ['cents', formatPrice(0.54, 'cents'), 'Cents'],
+  ['multiplier', formatPrice(0.54, 'multiplier'), 'Multiplier'],
 ]
 
 export function PriceDisplayToggle() {
@@ -17,14 +19,7 @@ export function PriceDisplayToggle() {
   const set = useSetPriceDisplay()
   return (
     <section className="flex items-center justify-between gap-3 text-sm">
-      <span className="text-muted">
-        Show prices as
-        <span className="block text-2xs">
-          {display === 'multiplier'
-            ? 'What $1 pays back, after Kalshi’s fee: 1.79x'
-            : 'What a contract costs: 54¢'}
-        </span>
-      </span>
+      <span className="text-muted">Show prices as</span>
       <Segmented
         label="Show prices as"
         value={display}

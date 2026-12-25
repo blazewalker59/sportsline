@@ -6,6 +6,7 @@ import { Sheet } from '@/components/chat/Sheet'
 import { LeagueLogo } from '@/components/brand/LeagueLogo'
 import { TeamMark } from '@/components/brand/TeamMark'
 import { PlayText } from '@/components/chat/PlayText'
+import { ReactButton, ReactionsProvider } from '@/components/chat/Reactions'
 import { FollowButton } from '@/components/follows/FollowButton'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { AppHeader } from '@/components/layout/AppHeader'
@@ -219,10 +220,27 @@ export function PlaySheet({
       ) : !data ? (
         <p className="py-10 text-center text-sm text-muted">Play not found.</p>
       ) : (
-        <Play detail={data} />
+        // Its own Sports Day's Reactions: it may not be the Timeline's, and
+        // a Player's page has none.
+        <ReactionsProvider sportsDay={data.item.sportsDay}>
+          <Play detail={data} />
+        </ReactionsProvider>
       )}
     </Sheet>
   )
+}
+
+const FACT_WORDS: Record<string, string> = {
+  score: 'score',
+  result: 'result',
+  yards: 'yards',
+  players: 'player',
+}
+
+/** "Revised yards", "Revised result, player". */
+function revisedLabel(facts: ReadonlyArray<string>): string {
+  const words = facts.flatMap((f) => FACT_WORDS[f] ?? [])
+  return ['Revised', words.join(', ')].filter(Boolean).join(' ')
 }
 
 function Play({ detail }: { detail: PlayDetail }) {
@@ -291,11 +309,11 @@ function Play({ detail }: { detail: PlayDetail }) {
               Later overturned
             </span>
           )}
-          {item.revisedAt && item.status === 'active' && (
+          {item.revisedFacts?.length && item.status === 'active' ? (
             <span className="rounded-[5px] border border-border px-1.5 text-muted">
-              Updated by the scorer
+              {revisedLabel(item.revisedFacts)}
             </span>
-          )}
+          ) : null}
           {mlb?.reviewed && (
             <span className="rounded-[5px] border border-border px-1.5 text-muted">
               Reviewed
@@ -305,14 +323,17 @@ function Play({ detail }: { detail: PlayDetail }) {
             {clockTime(item.occurredAt, timeZone)}
           </span>
         </div>
-        <h1
-          className={cn(
-            'text-xl leading-snug font-semibold tracking-tight',
-            item.status === 'overturned' && 'line-through',
-          )}
-        >
-          <PlayText item={item} />
-        </h1>
+        <div className="flex items-start gap-3">
+          <h1
+            className={cn(
+              'min-w-0 flex-1 text-xl leading-snug font-semibold tracking-tight',
+              item.status === 'overturned' && 'line-through',
+            )}
+          >
+            <PlayText item={item} />
+          </h1>
+          <ReactButton item={item} />
+        </div>
         {/* The situation after the Play, as readouts in a well. */}
         <div
           className="well mt-4 grid grid-cols-3 items-end gap-2 rounded-[14px] px-3 py-3 text-center"
@@ -352,7 +373,9 @@ function Play({ detail }: { detail: PlayDetail }) {
         <section>
           <SectionLabel
             title={detail.players.length === 1 ? 'Involved player' : 'Players'}
-          />
+          >
+            {item.league === 'mlb' && 'This game'}
+          </SectionLabel>
           <ul className="divide-y divide-border rounded-card border border-border bg-surface">
             {detail.players.map(({ player, lines, headshotUrl, team }) => (
               <li key={player.id} className="flex items-center gap-3 px-4 py-3">
@@ -386,11 +409,6 @@ function Play({ detail }: { detail: PlayDetail }) {
               </li>
             ))}
           </ul>
-          {item.league === 'mlb' && (
-            <p className="mt-1.5 px-1 text-3xs text-muted uppercase">
-              Stats are for this game, through this play.
-            </p>
-          )}
         </section>
       )}
     </article>

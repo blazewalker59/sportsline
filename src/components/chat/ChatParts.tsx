@@ -195,6 +195,34 @@ export function PlayBubble({
   )
 }
 
+/**
+ * An editor's change bar beside a Play whose points, result, yards or maker
+ * was revised: on the page past the bubble's far edge, out of the layout.
+ */
+function RevisedMark({ item, align }: { item: TimelineItem; align: Align }) {
+  if (!item.revisedFacts?.length || item.status !== 'active') return null
+  return (
+    <>
+      <span className="sr-only">. Revised</span>
+      <span
+        aria-hidden="true"
+        data-revised=""
+        className={cn(
+          'pointer-events-none absolute inset-y-0 my-auto h-4 w-[3px] rounded-full bg-muted',
+          // 4px past the edge: a tinted bubble's is outside its border.
+          item.significance === 'scoring'
+            ? align === 'left'
+              ? '-right-[7px]'
+              : '-left-[7px]'
+            : align === 'left'
+              ? '-right-2'
+              : '-left-2',
+        )}
+      />
+    </>
+  )
+}
+
 function PlayBubbleLink({
   item,
   align,
@@ -228,7 +256,7 @@ function PlayBubbleLink({
         {...navItem(item)}
         data-scoring=""
         className={cn(
-          'flex max-w-[300px] flex-col gap-1.5 px-4 pt-3 pb-3.5 transition-transform select-none [-webkit-touch-callout:none] active:translate-y-px',
+          'relative flex max-w-[300px] flex-col gap-1.5 px-4 pt-3 pb-3.5 transition-transform select-none [-webkit-touch-callout:none] active:translate-y-px',
           shape,
           overturn
             ? 'border-2 border-foreground bg-bubble text-foreground'
@@ -280,6 +308,7 @@ function PlayBubbleLink({
             <TeamChip team={item.homeTeam} />
           </span>
         )}
+        <RevisedMark item={item} align={align} />
       </Link>
     )
   }
@@ -294,19 +323,15 @@ function PlayBubbleLink({
       {...press}
       {...navItem(item)}
       className={cn(
-        'team-tint block max-w-[300px] border px-3.5 py-2.5 text-[15px] leading-snug shadow-[inset_0_1px_0_var(--key-highlight),0_8px_18px_-16px_var(--key-shade)] transition-colors select-none [-webkit-touch-callout:none] hover:brightness-[0.97] dark:hover:brightness-110',
+        'team-tint relative block max-w-[300px] border px-3.5 py-2.5 text-[15px] leading-snug shadow-[inset_0_1px_0_var(--key-highlight),0_8px_18px_-16px_var(--key-shade)] transition-colors select-none [-webkit-touch-callout:none] hover:brightness-[0.97] dark:hover:brightness-110',
         shape,
         struck && 'line-through opacity-60',
       )}
       style={tintStyle(actingTeam(item).colors)}
     >
       {lead && <span className="mr-1 font-bold text-notable">{lead}.</span>}
-      <PlayText item={item} />
-      {item.revisedAt && item.status === 'active' && (
-        <span className="ml-1.5 align-middle text-2xs font-semibold text-muted">
-          · updated
-        </span>
-      )}
+      <PlayText item={item} onBubble />
+      <RevisedMark item={item} align={align} />
     </Link>
   )
 }

@@ -72,6 +72,7 @@ import { useToday } from '@/lib/timeline/useToday'
 import { useReadMarkerWriter, useViewer } from '@/lib/viewer/useViewer'
 import { viewerQuery } from '@/lib/viewer/queries'
 import { useFocusReturn } from '@/components/keys/Keyboard'
+import { Mark } from '@/components/signal/Logo'
 import { cn } from '@/lib/utils'
 
 export function TimelineScreen({
@@ -637,6 +638,12 @@ function Timeline({
     openMatchup: (id) => (wide ? selectWide('matchup', id) : openMatchup(id)),
   })
 
+  // A college League with nothing opted in: it fills from the teams followed.
+  const noCollegeTeams =
+    scope !== 'all' &&
+    heroTab === 'all' &&
+    isCollege(scope as RowItem) &&
+    !s.optIns.some((o) => o.league === scope)
   const feedFooter = (
     <FeedFooter
       error={Boolean(timeline.error)}
@@ -644,16 +651,13 @@ function Timeline({
       empty={scopeItems.length === 0 && scopeTyping.length === 0}
       loading={backfill === 'loading' || timeline.loading}
       emptyText={
-        // A college League with nothing opted in: say how to fill it.
-        scope !== 'all' &&
-        heroTab === 'all' &&
-        isCollege(scope as RowItem) &&
-        !s.optIns.some((o) => o.league === scope)
-          ? 'College games show here when you follow one of their teams, or make a Prediction on one.'
+        noCollegeTeams
+          ? 'No college teams followed.'
           : isToday
             ? 'No plays yet today.'
             : 'No plays on this day.'
       }
+      followTeams={noCollegeTeams}
       hasMore={timeline.hasMore}
       loadingMore={timeline.loadingMore}
       onMore={() => void timeline.loadMore()}
@@ -776,7 +780,7 @@ function Timeline({
             }
           />
         ) : (
-          wide && <PanePlaceholder scope={setup ? null : scope} />
+          wide && <PanePlaceholder />
         )}
       </StakesProvider>
 
@@ -925,26 +929,17 @@ function TimelineDetailPane({
 }
 
 /**
- * Beside the wide feed with nothing open: where a Game (or a Prediction,
- * or a Matchup) will show. It keeps the feed in the column it stays in
- * when one opens.
+ * Beside the wide feed with nothing open: it keeps the feed in the column
+ * it stays in when a Game, a Prediction or a Matchup opens there.
  */
-function PanePlaceholder({ scope }: { scope: Scope | null }) {
+function PanePlaceholder() {
   return (
     <div
       aria-hidden="true"
-      className="sticky top-0 hidden h-dvh items-center justify-center border-l border-border px-6 lg:flex"
+      data-pane-placeholder=""
+      className="sticky top-0 hidden h-dvh items-center justify-center border-l border-border lg:flex"
     >
-      {/* Nothing to pick while the Scope is still to be set up. */}
-      {scope && (
-        <p className="max-w-60 text-center text-sm text-muted">
-          {scope === 'predictions'
-            ? 'Pick a Prediction, or a game, to see it in full here.'
-            : scope === 'fantasy'
-              ? 'Pick a Matchup, or a game, to see it in full here.'
-              : 'Pick a game from the board or the feed to follow it here.'}
-        </p>
-      )}
+      <Mark className="h-12 opacity-15 grayscale" />
     </div>
   )
 }

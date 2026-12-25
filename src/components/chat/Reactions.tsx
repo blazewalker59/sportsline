@@ -1,7 +1,8 @@
 /**
- * Reactions (CONTEXT.md) on Play bubbles: long-press (or right-click, or
- * press R or the menu key on a focused bubble) for the emoji bar; choosing one saves your Reaction and copies an
- * image of the message to the clipboard for sharing elsewhere.
+ * Reactions (CONTEXT.md) on Plays: long-press a bubble (or right-click, or
+ * press R or the menu key on a focused one), or press the ReactButton on
+ * the Play's own page, for the emoji bar; choosing one saves your Reaction
+ * and copies an image of the message to the clipboard for sharing elsewhere.
  */
 
 import {
@@ -17,6 +18,7 @@ import { createPortal } from 'react-dom'
 import { LeagueAvatar, PlayBubble, TeamAvatar } from './ChatParts'
 import type { ItemReactions, Reaction } from '@/lib/reactions/model'
 import type { TeamRef, TimelineItem } from '@/lib/model/timeline'
+import { NavGlyph } from '@/components/layout/NavIcon'
 import { REACTIONS } from '@/lib/reactions/model'
 import { useReactions, useSetReaction } from '@/lib/reactions/useReactions'
 import { captureNode, copyImage } from '@/lib/reactions/share'
@@ -26,8 +28,11 @@ import { cn } from '@/lib/utils'
 
 interface ReactionsApi {
   get: (itemId: string) => ItemReactions | undefined
-  open: (item: TimelineItem, anchor: DOMRect) => void
+  /** The emoji bar by `anchor`, lined up with its left or right edge. */
+  open: (item: TimelineItem, anchor: DOMRect, edge?: Edge) => void
 }
+
+type Edge = 'left' | 'right'
 
 const ReactionsContext = createContext<ReactionsApi | null>(null)
 
@@ -54,7 +59,9 @@ export function ReactionsProvider({
   const [picker, setPicker] = useState<{
     item: TimelineItem
     anchor: DOMRect
+    edge: Edge
   } | null>(null)
+  const closePicker = useCallback(() => setPicker(null), [])
   const [share, setShare] = useState<{
     item: TimelineItem
     emoji: Reaction
@@ -71,10 +78,10 @@ export function ReactionsProvider({
   const api = useMemo<ReactionsApi>(
     () => ({
       get: (itemId) => tallies?.[itemId],
-      open: (item, anchor) => {
+      open: (item, anchor, edge = 'left') => {
         // Drop any selection the long-press started before the bar appears.
         window.getSelection()?.removeAllRanges()
-        setPicker({ item, anchor })
+        setPicker({ item, anchor, edge })
       },
     }),
     [tallies],
@@ -116,9 +123,10 @@ export function ReactionsProvider({
       {picker && (
         <ReactionPicker
           anchor={picker.anchor}
+          edge={picker.edge}
           mine={tallies?.[picker.item.id]?.mine ?? null}
           onChoose={(emoji) => choose(picker.item, emoji)}
-          onClose={() => setPicker(null)}
+          onClose={closePicker}
         />
       )}
       {share &&
@@ -130,28 +138,36 @@ export function ReactionsProvider({
           />,
           document.body,
         )}
-      {toast && (
-        <div
-          role="status"
-          className="fixed inset-x-0 bottom-[max(env(safe-area-inset-bottom),1rem)] z-40 flex justify-center px-4"
-        >
-          <span className="animate-in fade-in slide-in-from-bottom-2 rounded-full bg-foreground px-4 py-2 text-sm font-semibold text-background shadow-lg">
-            {toast}
-          </span>
-        </div>
-      )}
+      {toast &&
+        createPortal(
+          <div
+            role="status"
+            className="pointer-events-none fixed inset-x-0 bottom-[max(env(safe-area-inset-bottom),1rem)] z-40 flex justify-center px-4"
+          >
+            <span className="animate-in fade-in slide-in-from-bottom-2 rounded-full bg-foreground px-4 py-2 text-sm font-semibold text-background shadow-lg">
+              {toast}
+            </span>
+          </div>,
+          document.body,
+        )}
     </ReactionsContext.Provider>
   )
 }
 
-/** The emoji bar, above (or below, near the top) the pressed bubble. */
+/**
+ * The emoji bar, above (or below, near the top) what opened it. On the
+ * body, so a sheet's transform doesn't trap it; while it's open it has the
+ * keyboard and the touches, not a sheet beneath.
+ */
 function ReactionPicker({
   anchor,
+  edge,
   mine,
   onChoose,
   onClose,
 }: {
   anchor: DOMRect
+  edge: Edge
   mine: Reaction | null
   onChoose: (emoji: Reaction) => void
   onClose: () => void
@@ -159,32 +175,50 @@ function ReactionPicker({
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // Focus moves into the bar (your Reaction, else the first) and back to
-    // the bubble after, so it works from the keyboard too.
+    // what opened it after, so it works from the keyboard too.
     const opener =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null
-    bar.current
-      ?.querySelector<HTMLElement>('[aria-pressed="true"], button')
-      ?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const key = (selector: string) =>
+      bar.current?.querySelector<HTMLElement>(selector)
+    const first = key('[aria-pressed="true"]') ?? key('button')
+    first?.focus({ preventScroll: true })
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Tab') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') return onClose()
+      const keys = Array.from(bar.current?.querySelectorAll('button') ?? [])
+      const at = keys.findIndex((b) => b === document.activeElement)
+      const next = at < 0 ? 0 : at + (e.shiftKey ? -1 : 1) + keys.length
+      keys[next % keys.length].focus({ preventScroll: true })
+    }
     const onScroll = () => onClose()
-    window.addEventListener('keydown', onKey)
+    // Before a sheet's own Escape and Tab.
+    window.addEventListener('keydown', onKey, true)
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('scroll', onScroll)
       if (opener?.isConnected) opener.focus({ preventScroll: true })
     }
   }, [onClose])
   const above = anchor.top > 120
   const width = REACTIONS.length * 50 + 16
-  const left = Math.min(Math.max(8, anchor.left), window.innerWidth - width - 8)
-  return (
+  const from = edge === 'left' ? anchor.left : anchor.right - width
+  const left = Math.min(Math.max(8, from), window.innerWidth - width - 8)
+  return createPortal(
     <div
       className="fixed inset-0 z-40 select-none [-webkit-touch-callout:none]"
       role="dialog"
+      aria-modal="true"
       aria-label="React"
+      // A sheet that holds this in React would take these as its swipe.
+      onTouchStart={stop}
+      onTouchMove={stop}
+      onTouchEnd={stop}
+      onTouchCancel={stop}
     >
       <button
         type="button"
@@ -217,7 +251,43 @@ function ReactionPicker({
           </button>
         ))}
       </div>
-    </div>
+    </div>,
+    document.body,
+  )
+}
+
+const stop = (e: React.SyntheticEvent) => e.stopPropagation()
+
+/** A quiet key by a Play: your Reaction to it, or a face to add one. */
+export function ReactButton({
+  item,
+  className,
+}: {
+  item: TimelineItem
+  className?: string
+}) {
+  const reactions = useItemReactions()
+  if (!reactions) return null
+  const mine = reactions.get(item.id)?.mine ?? null
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-label={mine ? `Your Reaction: ${mine}` : 'React'}
+      onClick={(e) => {
+        const key = e.currentTarget
+        // Safari doesn't focus a clicked button: focus comes back here.
+        key.focus({ preventScroll: true })
+        reactions.open(item, key.getBoundingClientRect(), 'right')
+      }}
+      className={cn(
+        // 36px to see, 44px to touch.
+        'key relative flex size-9 shrink-0 items-center justify-center rounded-control text-[18px] leading-none after:absolute after:-inset-1',
+        className,
+      )}
+    >
+      {mine ?? <NavGlyph name="reactions" className="size-[18px] text-muted" />}
+    </button>
   )
 }
 

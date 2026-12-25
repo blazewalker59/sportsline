@@ -427,7 +427,7 @@ describe('TimelineScreen, wide (two panes)', () => {
     await waitFor(() => expect(gamePane()).toBeNull())
     expect(router.state.location.search).not.toHaveProperty('game')
     expect(scopeFeed()).toBeTruthy()
-    expect(screen.getByText(/to follow it here/)).toBeTruthy()
+    expect(document.querySelector('[data-pane-placeholder]')).toBeTruthy()
   })
 
   it('Escape closes the pane, but not while a sheet is open', async () => {
@@ -555,8 +555,8 @@ describe('TimelineScreen, Scopes (chosen from the main navigation)', () => {
 
   it.each([
     ['following', '/follows', 'Choose what to follow'],
-    ['predictions', '/predictions', 'Connect on Predictions'],
-    ['fantasy', '/fantasy', 'Connect on Fantasy'],
+    ['predictions', '/predictions', 'Connect'],
+    ['fantasy', '/fantasy', 'Connect'],
     ['fantasy-matchups', '/fantasy', 'Your Fantasy leagues'],
   ])(
     'with nothing behind it (%s), offers to set it up instead of a feed',
@@ -769,7 +769,7 @@ describe('TimelineScreen, wide: Predictions and Matchups in the pane', () => {
     await waitFor(() => expect(detailPane()).toBeNull())
     expect(search(router).detail).toBeUndefined()
     expect(scopeFeed()).toBeTruthy()
-    expect(screen.getByText(/Pick a Prediction, or a game/)).toBeTruthy()
+    expect(document.querySelector('[data-pane-placeholder]')).toBeTruthy()
   })
 
   it('Escape closes it, but not while a sheet is open', async () => {

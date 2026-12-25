@@ -71,9 +71,9 @@ describe('AppHeader account menu', () => {
       a.textContent,
     ])
     expect(items.slice(0, 3)).toEqual([
-      ['/follows', 'FollowsTeams, Players, your League row'],
-      ['/predictions', 'PredictionsRecord and Kalshi connection'],
-      ['/fantasy', 'FantasyLeagues and connections'],
+      ['/follows', 'Follows'],
+      ['/predictions', 'Predictions'],
+      ['/fantasy', 'Fantasy'],
     ])
     // Under a heading that says what they're for.
     expect(menu.textContent).toContain('Manage')

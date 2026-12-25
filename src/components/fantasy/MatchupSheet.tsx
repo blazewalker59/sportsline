@@ -323,11 +323,6 @@ export function MatchupDetail({
             onOpen={onOther}
           />
         )}
-        <p className="text-3xs text-muted">
-          {m.categories
-            ? `From ${source}: through yesterday plus today’s starters, every couple of minutes.`
-            : `From ${source}, every couple of minutes.`}
-        </p>
       </div>
     ),
   })

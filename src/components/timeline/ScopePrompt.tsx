@@ -1,7 +1,7 @@
 /**
- * In place of the feed, for a Scope with nothing behind it yet: what it
- * would show, and where to set it up. The nav's four tabs are always
- * there, so a tab is never a dead end.
+ * In place of the feed, for a Scope with nothing behind it yet: where to
+ * set it up. The nav's four tabs are always there, so a tab is never a
+ * dead end.
  */
 
 import { Link } from '@tanstack/react-router'
@@ -14,7 +14,6 @@ const PROMPTS: Record<
   {
     icon: IconName
     title: string
-    body: string
     to: '/follows' | '/predictions' | '/fantasy'
     action: string
   }
@@ -22,28 +21,24 @@ const PROMPTS: Record<
   following: {
     icon: 'follows',
     title: 'Follow your teams',
-    body: 'Following shows plays from the Teams, Players and Leagues you follow.',
     to: '/follows',
     action: 'Choose what to follow',
   },
   predictions: {
     icon: 'predictions',
     title: 'Connect Kalshi',
-    body: 'Predictions shows plays from the Games your open Predictions depend on, with their Odds moving live.',
     to: '/predictions',
-    action: 'Connect on Predictions',
+    action: 'Connect',
   },
   fantasy: {
     icon: 'fantasy',
     title: 'Connect your Fantasy leagues',
-    body: 'Fantasy shows plays by both sides’ Starters in your Matchups, from ESPN or Sleeper.',
     to: '/fantasy',
-    action: 'Connect on Fantasy',
+    action: 'Connect',
   },
   'fantasy-matchups': {
     icon: 'fantasy',
     title: 'No Matchups right now',
-    body: 'When your leagues have a Matchup on, both sides’ Starters’ plays show here.',
     to: '/fantasy',
     action: 'Your Fantasy leagues',
   },
@@ -63,7 +58,6 @@ export function ScopePrompt({ setup }: { setup: ScopeSetup }) {
       <h2 id="scope-prompt-title" className="text-base font-bold">
         {p.title}
       </h2>
-      <p className="max-w-80 text-sm text-muted">{p.body}</p>
       <Link
         to={p.to}
         className="key key-ink mt-1 inline-flex h-11 items-center rounded-control px-5 text-3xs font-bold uppercase"

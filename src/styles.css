@@ -476,8 +476,8 @@ textarea,
 /*
   The dock (layout/AppNav.tsx; the class names are the old glass ones): an
   aluminum tray, opaque, with a lit top edge, holding four keys. The
-  current key is a pressed cap (the lozenge) that slides between them, and
-  carries an orange light. No translucency: Signal is solid material.
+  current key is a pressed cap (the lozenge) that slides between them. No
+  translucency: Signal is solid material.
 */
 .glass-nav {
   background:
@@ -558,22 +558,6 @@ textarea,
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-/* The current key's light. */
-.glass-nav-icon {
-  position: relative;
-}
-.glass-nav-tab[aria-current='page'] .glass-nav-icon::after {
-  content: '';
-  position: absolute;
-  top: -1px;
-  right: -3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background: var(--signal);
-  box-shadow: 0 0 6px var(--signal);
-}
-
 @media (prefers-contrast: more) {
   .glass-nav {
     --glass-ink-muted: var(--foreground);
@@ -692,16 +676,15 @@ textarea,
 }
 
 /*
-  Player names in their team's color (PlayText). Team colors are brand
-  colors, not text colors, so they are pulled toward the text color for
-  contrast: darkened on light, lightened on dark.
+  Player names in their team's color (PlayText), already readable on what
+  they're on in each theme (timeline/chat.ts nameColors).
 */
 .team-name {
-  color: color-mix(in srgb, var(--name-light, var(--foreground)) 72%, #000);
+  color: var(--name-light, var(--foreground));
 }
 
 .dark .team-name {
-  color: color-mix(in srgb, var(--name-dark, var(--foreground)) 68%, #fff);
+  color: var(--name-dark, var(--foreground));
 }
 
 /*

@@ -67,7 +67,7 @@ describe('AlertsScreen', () => {
     const scores = within(group).getByRole('radio', { name: 'Scores & finals' })
     expect(scores.getAttribute('aria-checked')).toBe('true')
     expect(scores.className).toContain('key-pressed')
-    expect(scores.textContent).toBe('Scores')
+    expect(scores.textContent).toBe('All scores')
     const finals = within(group).getByRole('radio', { name: 'Finals only' })
     expect(finals.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(finals)

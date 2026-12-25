@@ -55,13 +55,7 @@ const available = {
 describe('AvailablePlayers', () => {
   it('builds its tables once a render, and pages across them', () => {
     built.count = 0
-    render(
-      <AvailablePlayers
-        sport="baseball"
-        available={available}
-        provider="espn"
-      />,
-    )
+    render(<AvailablePlayers sport="baseball" available={available} />)
     expect(built.count).toBe(1)
     const batters = players.filter((p) => p.positionId !== 1).length
     const pitchers = players.length - batters

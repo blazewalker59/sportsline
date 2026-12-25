@@ -216,8 +216,7 @@ export function TypingSummary({
         <span className="truncate px-1 font-label text-3xs text-muted">
           <span className="font-bold text-foreground/80">
             {pluralize(typing.length, 'game')} live
-          </span>{' '}
-          · tap to see all
+          </span>
         </span>
         <TypingDots align="left" />
       </span>

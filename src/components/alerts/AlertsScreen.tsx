@@ -34,10 +34,6 @@ export function AlertsScreen() {
         <div className="flex flex-col gap-6">
           <DeviceSection />
           <Levels />
-          <p className="text-xs leading-relaxed text-muted">
-            A newer Alert about the same game replaces the older one on your
-            lock screen.
-          </p>
         </div>
       )}
     </div>
@@ -77,14 +73,7 @@ function DeviceSection() {
       onClick={() => void (on ? disable() : enable())}
       className="flex w-full items-center gap-3 rounded-card bg-surface p-4 text-left disabled:opacity-60"
     >
-      <span className="flex-1">
-        <span className="block font-semibold">Alerts on this device</span>
-        <span className="block text-xs text-muted">
-          {on
-            ? 'On. Choose what each feed sends below.'
-            : 'Off. Turn on to get Alerts here.'}
-        </span>
-      </span>
+      <span className="flex-1 font-semibold">Alerts on this device</span>
       <span
         aria-hidden="true"
         className={cn(
@@ -120,10 +109,10 @@ function Notice({
 
 type Choice<TSource extends keyof AlertLevels> = {
   value: AlertLevels[TSource]
+  /** Its full name, for a screen reader. */
   label: string
-  /** On the switch's key. */
+  /** On the switch's key: enough to choose by. */
   short: string
-  hint: string
 }
 
 const CHOICES: { [K in keyof AlertLevels]: ReadonlyArray<Choice<K>> } = {
@@ -131,46 +120,36 @@ const CHOICES: { [K in keyof AlertLevels]: ReadonlyArray<Choice<K>> } = {
     {
       value: 'scores',
       label: 'Scores & finals',
-      short: 'Scores',
-      hint: 'Every score, overturned score and final in your Teams’ and Players’ games; NBA lead changes only in close fourth quarters and overtime.',
+      short: 'All scores',
     },
-    {
-      value: 'finals',
-      label: 'Finals only',
-      short: 'Finals',
-      hint: 'Just how each game ended.',
-    },
-    { value: 'off', label: 'Off', short: 'Off', hint: '' },
+    { value: 'finals', label: 'Finals only', short: 'Finals' },
+    { value: 'off', label: 'Off', short: 'Off' },
   ],
   predictions: [
     {
       value: 'key',
       label: 'Key moments',
-      short: 'Key',
-      hint: 'Your odds swinging 20+ points, a combo leg hitting or missing, and the result.',
+      short: 'Key moments',
     },
     {
       value: 'scores',
       label: 'Key moments + every score',
-      short: '+Scores',
-      hint: 'Also every scoring play in your Predictions’ games; NBA lead changes only in close fourth quarters and overtime.',
+      short: '+ Scores',
     },
-    { value: 'off', label: 'Off', short: 'Off', hint: '' },
+    { value: 'off', label: 'Off', short: 'Off' },
   ],
   fantasy: [
     {
       value: 'key',
-      label: 'Key events, both teams',
-      short: 'Both',
-      hint: 'Scores by any starter; NBA point thresholds, double-doubles and standout stat lines; plus your starters’ big plays.',
+      label: 'Both teams’ starters',
+      short: 'Both teams',
     },
     {
       value: 'mine',
-      label: 'Key events, my starters',
-      short: 'Mine',
-      hint: 'Only your own starters’ scores, milestones and big plays.',
+      label: 'My starters',
+      short: 'My starters',
     },
-    { value: 'off', label: 'Off', short: 'Off', hint: '' },
+    { value: 'off', label: 'Off', short: 'Off' },
   ],
 }
 
@@ -212,29 +191,18 @@ function Levels() {
           const choices = CHOICES[source] as ReadonlyArray<
             Choice<typeof source>
           >
-          const current = choices.find((c) => c.value === levels[source])
           return (
             <div key={source} className="flex flex-col gap-2 py-4">
-              <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-3">
-                <h2 className="text-sm font-semibold">{title}</h2>
-                <Segmented
-                  fill
-                  label={`${title} Alerts`}
-                  value={levels[source]}
-                  options={choices.map((c) => [c.value, c.short, c.label])}
-                  onChange={(value) =>
-                    set({ ...levels, [source]: value } as AlertLevels)
-                  }
-                />
-              </div>
-              {current && current.value !== 'off' && (
-                <p className="text-xs text-muted">
-                  <span className="font-semibold text-foreground">
-                    {current.label}.
-                  </span>{' '}
-                  {current.hint}
-                </p>
-              )}
+              <h2 className="text-sm font-semibold">{title}</h2>
+              <Segmented
+                fill
+                label={`${title} Alerts`}
+                value={levels[source]}
+                options={choices.map((c) => [c.value, c.short, c.label])}
+                onChange={(value) =>
+                  set({ ...levels, [source]: value } as AlertLevels)
+                }
+              />
             </div>
           )
         })}

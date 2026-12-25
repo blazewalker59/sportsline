@@ -29,11 +29,12 @@ export interface CalibrationCopy {
   legend: string
   /** What the chance was: "the odds implied", "the fair price said". */
   versus: string
+  /** The same beside the headline: "vs odds", "vs fair price". */
+  against: string
   /** "Bought at", "Fair at". */
   at: string
   /** "settled predictions", "settled picks". */
   noun: string
-  footnote: string
 }
 
 const PREDICTIONS: CalibrationCopy = {
@@ -41,9 +42,9 @@ const PREDICTIONS: CalibrationCopy = {
   y: 'How often you won',
   legend: 'Your predictions, by price',
   versus: 'the odds implied',
+  against: 'vs odds',
   at: 'Bought at',
   noun: 'settled predictions',
-  footnote: 'Above the line, you beat the price.',
 }
 
 /** "Won 6 pts less often than the odds implied". */
@@ -108,7 +109,7 @@ export function CalibrationChart({
           use: tooltip,
           format(point) {
             const b = point.datum as Partial<CalibrationBucket>
-            if (b.count === undefined) return 'Fair: won as often as priced'
+            if (b.count === undefined) return 'Fair'
             return `${copy.at} ~${pct(b.implied!)} · won ${b.won} of ${b.count} (${pct(b.actual!)})`
           },
         },
@@ -139,14 +140,8 @@ export function CalibrationChart({
           )}
         >
           {c.edge > 0 ? '+' : c.edge < 0 ? '−' : ''}
-          {Math.round(Math.abs(c.edge) * 100)} pts
+          {Math.round(Math.abs(c.edge) * 100)} pts {copy.against}
         </span>
-      }
-      footer={
-        <>
-          {edgeText(c.edge, copy.versus)}, over {c.count} {copy.noun}.{' '}
-          {copy.footnote}
-        </>
       }
     >
       <Chart

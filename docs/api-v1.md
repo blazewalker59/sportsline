@@ -54,7 +54,7 @@ An iPhone app can't keep a listener while Google is on screen. It opens the syst
    - `https://sportsline.dev/native/connect/done`: iOS hands it only to the app that `/.well-known/apple-app-site-association` names. That file is served once `IOS_APP_IDS` is set (wrangler.jsonc), and is a 404 until then.
    - `sportsline://native/callback`: for when iOS can't confirm the first.
 
-2. Google as above, then a 302 to `<redirect>?code=<code>&state=<state>`, or `?error=access_denied&state=<state>`.
+2. Google as above, then a 302 to `<redirect>?code=<code>&state=<state>&end=1`, or `?error=access_denied&state=<state>&end=1`. Read them by name and ignore the rest. The address may arrive with a `#` on its end, which WebKit carries over from Google's redirect: drop any fragment before reading it. `end` is there so that an app that doesn't still reads `state` whole.
 3. The app checks `state`, then redeems the code from its own network stack within **60 seconds**:
 
    ```
