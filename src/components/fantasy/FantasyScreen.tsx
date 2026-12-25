@@ -191,7 +191,9 @@ function Connections() {
 
 /**
  * Roster moves for ESPN, off until the Viewer opts in (docs/adr/0010):
- * then a league's Players tab can add, drop and claim, each confirmed.
+ * then a league's Players tab can add, drop and claim, each confirmed, and
+ * the iPhone app can set a Lineup. The text says all it allows, since it's
+ * what the Viewer agrees to.
  */
 function MovesSwitch({ on }: { on: boolean }) {
   const set = useSetEspnMoves()
@@ -209,8 +211,7 @@ function MovesSwitch({ on }: { on: boolean }) {
           Roster moves
         </span>
         <span className="block text-xs text-muted">
-          Add, drop and claim players with your ESPN session. You confirm each
-          one.
+          Add, drop and claim players, and set your lineup, from Sportsline.
         </span>
         {set.error && (
           <span role="alert" className="block text-xs text-negative">
@@ -378,8 +379,8 @@ function ConnectForm() {
         <p className="text-2xs text-muted">
           These cookies are your ESPN session, so they’re encrypted before
           they’re stored and used to read your leagues (and, only if you turn
-          roster moves on, to make the moves you confirm). Disconnect any time
-          to delete them; signing out of ESPN also ends access.
+          roster moves on, to make your moves and set your lineup). Disconnect
+          any time to delete them; signing out of ESPN also ends access.
         </p>
       </form>
     </div>

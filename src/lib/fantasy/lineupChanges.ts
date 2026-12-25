@@ -28,7 +28,12 @@ import {
   settleLineup,
   slotsOf,
 } from './lineup'
-import { STUCK_MS, movePeriods, readMoveReply, takesEffect } from './moves'
+import {
+  STUCK_MS,
+  landingChangedText,
+  movePeriods,
+  readMoveReply,
+} from './moves'
 import { landedBy, movesEnabled } from './rosterMoves'
 import { attachOurs, loadSession } from './sync'
 import type { EspnSession } from './client'
@@ -326,11 +331,7 @@ export async function changeLineup(
     // Nothing is being sent, and the new day is the answer: worth a wait.
     await scheduled
     const landsOn = landing(sport, schedule, shown.league, to)
-    const said =
-      landsOn.isNow || landsOn.date || sport === 'football'
-        ? takesEffect({ kind: 'add', landsOn })?.replace('Takes', 'takes')
-        : 'takes effect on another day'
-    return new LandingChanged(`This now ${said}. Confirm again.`, landsOn)
+    return new LandingChanged(landingChangedText(sport, landsOn), landsOn)
   }
   // The day turned over since they were shown it.
   if (request.period < current)

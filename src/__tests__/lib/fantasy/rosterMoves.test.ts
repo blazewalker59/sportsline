@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   /** The scoring periods whose rosters were read. */
   reads: [] as Array<number | undefined>,
   posts: [] as Array<unknown>,
+  /** In place of the schedule: one that never comes, or is down. */
+  schedule: null as Promise<null> | null,
   reply: { status: 200, body: {} } as { status: number | null; body: unknown },
   reports: [] as Array<string>,
 }))
@@ -57,7 +59,8 @@ vi.mock('@/lib/fantasy/client', async (original) => ({
     state.reads.push(period)
     return Promise.resolve(period === undefined ? state.league : state.tomorrow)
   },
-  proSchedule: () =>
+  quickSchedule: () =>
+    state.schedule ??
     Promise.resolve({
       settings: {
         proTeams: [
@@ -156,6 +159,7 @@ describe.skipIf(!isBun)('roster moves', () => {
     state.db = db
     state.league = structuredClone(LEAGUE)
     state.tomorrow = null
+    state.schedule = null
     state.reads = []
     state.posts = []
     state.reply = { status: 200, body: { status: 'EXECUTED' } }
@@ -345,6 +349,30 @@ describe.skipIf(!isBun)('roster moves', () => {
         landsOn: 41,
       })
       expect(made.status).toBe('done')
+    })
+
+    it('never waits for the schedule, which only names the day', async () => {
+      state.schedule = new Promise(() => {})
+      const made = await moves.sendMove(env, 'u1', row, {
+        ...add(),
+        landsOn: 41,
+      })
+      expect(made).toMatchObject({
+        status: 'done',
+        landsOn: { period: 41, date: null, isNow: false },
+      })
+      expect(state.posts).toHaveLength(1)
+    })
+
+    it('refuses for a new day it can’t name, never as a week', async () => {
+      state.schedule = Promise.resolve(null)
+      await expect(
+        moves.sendMove(env, 'u1', row, { ...add(), landsOn: 40 }),
+      ).rejects.toMatchObject({
+        name: 'LandingChanged',
+        message: 'This now takes effect on another day. Confirm again.',
+      })
+      expect(state.posts).toEqual([])
     })
 
     it('takes one from an app that sends no day, as before', async () => {

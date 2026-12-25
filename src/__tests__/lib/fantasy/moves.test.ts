@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { WireLeague } from '@/lib/fantasy/matchup'
 import type { FantasyMove, LandsOn, MoveKind } from '@/lib/fantasy/moves'
+import type { FantasySport } from '@/lib/fantasy/sports'
 import {
   NOT_FOUND_MS,
   STUCK_MS,
   budgetOf,
   checkMove,
   espnReason,
+  landingChangedText,
   moveBody,
   movePeriods,
   readMoveReply,
@@ -262,15 +264,27 @@ describe('movePeriods', () => {
 })
 
 describe('takesEffect', () => {
-  const on = (landsOn: LandsOn | null, kind: MoveKind = 'add') =>
-    takesEffect({ kind, landsOn })
+  const on = (
+    landsOn: LandsOn | null,
+    kind: MoveKind = 'add',
+    sport: FantasySport = 'basketball',
+  ) => takesEffect(sport, { kind, landsOn })
 
   it('is today, the day in full, or the week', () => {
     const lands = { period: 68, date: '2026-12-26', isNow: false }
     expect(on(lands)).toBe('Takes effect Saturday, December 26')
     expect(on({ ...lands, isNow: true })).toBe('Takes effect today')
-    expect(on({ period: 17, date: null, isNow: false }, 'drop')).toBe(
-      'Takes effect Week 17',
+    const week = { period: 17, date: null, isNow: false }
+    expect(on(week, 'drop', 'football')).toBe('Takes effect Week 17')
+  })
+
+  it('never calls a day a week: nothing if it isn’t known, unless today', () => {
+    const lands = { period: 68, date: null, isNow: false }
+    expect(on(lands)).toBeNull()
+    expect(on(lands, 'drop', 'baseball')).toBeNull()
+    expect(on({ ...lands, isNow: true })).toBe('Takes effect today')
+    expect(landingChangedText('basketball', lands)).toBe(
+      'This now takes effect on another day. Confirm again.',
     )
   })
 
