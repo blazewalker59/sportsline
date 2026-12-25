@@ -24,6 +24,10 @@ import { canonicalRedirect } from '@/lib/canonical'
 import { serverRequestContext } from '@/lib/db'
 import { LIVE_PATH } from '@/lib/live/LiveHub'
 import { LOGO_PATH, serveLogo } from '@/lib/logoProxy'
+import {
+  APPLE_APP_SITE_PATH,
+  serveAppleAppSite,
+} from '@/lib/native/appleAppSite'
 import { reportError } from '@/lib/ops/errors'
 import {
   CSP_REPORT_PATH,
@@ -92,6 +96,8 @@ async function route(
     return serveLogo(url, request)
   }
 
+  if (url.pathname === APPLE_APP_SITE_PATH) return serveAppleAppSite(env)
+
   if (url.pathname === CSP_REPORT_PATH) return receiveCspReport(request)
 
   if (Date.now() - lastKick > KICK_EVERY_MS) {
@@ -127,11 +133,14 @@ async function route(
     return serveMcp(request, env)
   }
 
-  // The native app's "Sign in with browser" (docs/adr/0013): straight into
-  // the Google sign-in, then back to the app's loopback listener.
+  // The native apps' "Sign in with browser" (docs/adr/0013): straight into
+  // the Google sign-in, then back to the app: a Mac's loopback listener, or
+  // an iPhone's redirect with a code it redeems at /token.
   if (
     url.pathname === NATIVE_CONNECT_PATH ||
-    url.pathname === `${NATIVE_CONNECT_PATH}/complete`
+    ['complete', 'token', 'done'].some(
+      (step) => url.pathname === `${NATIVE_CONNECT_PATH}/${step}`,
+    )
   ) {
     const { serveNativeConnect } = await import('@/lib/native/connect')
     return serveNativeConnect(request, env)

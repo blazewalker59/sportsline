@@ -15,10 +15,10 @@ import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { CloudflareEnv } from '@/lib/db'
 import type * as Db from '@/lib/db'
 import type { serveApiV1 as ServeApiV1 } from '@/lib/api/v1'
-import type { RateWindow } from '@/lib/agents/rateLimit'
+import type { Allowance, RateWindow } from '@/lib/agents/rateLimit'
 import type { MatchupView } from '@/lib/fantasy/matchup'
 import type { RecordEntry } from '@/lib/kalshi/record'
-import { hit } from '@/lib/agents/rateLimit'
+import { hitAllowance } from '@/lib/agents/rateLimit'
 import { apiErrorSchema, predictionRecordSchema } from '@/lib/api/schemas'
 import {
   leagueActivitySchema,
@@ -77,9 +77,11 @@ const env = {
     idFromName: (viewerId: string) => viewerId,
     get: (viewerId: string) => ({
       start: () => Promise.resolve(),
-      hitRate: (tokenId: string) => {
+      hitRate: (tokenId: string, allowance: Allowance) => {
         if (!rates.has(viewerId)) rates.set(viewerId, new Map())
-        return Promise.resolve(hit(rates.get(viewerId)!, tokenId, Date.now()))
+        return Promise.resolve(
+          hitAllowance(rates.get(viewerId)!, tokenId, allowance, Date.now()),
+        )
       },
     }),
   },

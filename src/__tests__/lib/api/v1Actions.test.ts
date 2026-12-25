@@ -463,6 +463,53 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(state.espnPosts).toHaveLength(0)
     })
 
+    it('tells the app its own device and scopes, as they change', async () => {
+      const own = async (token?: string) =>
+        (
+          (await (
+            await serve(call('GET', '/viewer', token ? { token } : {}))
+          ).json()) as { device: unknown }
+        ).device
+      expect(await own()).toEqual({
+        name: 'Studio Mac',
+        scopes: ['read', 'account'],
+      })
+      await allow({ trade: true })
+      expect(await own()).toEqual({
+        name: 'Studio Mac',
+        scopes: ['read', 'account', 'trade'],
+      })
+      // An Agent isn't a device, whatever its token holds.
+      expect(await own(agent.token)).toBeNull()
+    })
+
+    it('signs its own device out, and no other', async () => {
+      const { createToken, verifyToken } = await import('@/lib/agents/tokens')
+      const other = await createToken(
+        state.db as never,
+        'u1',
+        'iPhone',
+        ['read'],
+        new Date(),
+        'device',
+      )
+      const key = crypto.randomUUID()
+      const out = await serve(call('POST', '/sign-out', { key }))
+      expect(out.status).toBe(204)
+      // At once, and the same for a retry: signed out is signed out.
+      expect((await serve(call('GET', '/viewer'))).status).toBe(401)
+      expect((await serve(call('POST', '/sign-out', { key }))).status).toBe(401)
+      for (const token of [other.token, agent.token])
+        expect(await verifyToken(state.db as never, token)).not.toBeNull()
+
+      // Not an Agent's to use, nor the web's session.
+      const refused = await serve(
+        call('POST', '/sign-out', { token: agent.token }),
+      )
+      expect(refused.status).toBe(403)
+      expect(await verifyToken(state.db as never, agent.token)).not.toBeNull()
+    })
+
     it('lets the Viewer switch trade and roster on per Mac, from the session only', async () => {
       expect(await allow({ trade: true })).toEqual(['read', 'account', 'trade'])
       const quote = await serve(
