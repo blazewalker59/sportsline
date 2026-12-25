@@ -129,7 +129,7 @@ export function revisedFacts(was: KeyFacts, now: KeyFacts): Array<RevisedFact> {
     ...(differs(was.points, now.points) ? (['score'] as const) : []),
     ...(differs(was.result, now.result) ? (['result'] as const) : []),
     ...(differs(was.yards, now.yards) ? (['yards'] as const) : []),
-    ...(anotherMaker(was.makers, now.makers) ? (['player'] as const) : []),
+    ...(anotherMaker(was.makers, now.makers) ? (['players'] as const) : []),
   ]
 }
 

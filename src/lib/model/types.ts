@@ -27,7 +27,7 @@ export const SIGNIFICANCES = ['scoring', 'notable', 'routine'] as const
 export type Significance = (typeof SIGNIFICANCES)[number]
 
 /** What a Revision can change that's worth a mark (CONTEXT.md, "Revision"). */
-export const REVISED_FACTS = ['score', 'result', 'yards', 'player'] as const
+export const REVISED_FACTS = ['score', 'result', 'yards', 'players'] as const
 export type RevisedFact = (typeof REVISED_FACTS)[number]
 
 export type Side = 'away' | 'home'

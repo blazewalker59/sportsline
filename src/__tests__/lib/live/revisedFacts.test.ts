@@ -83,7 +83,7 @@ describe('revisedFacts', () => {
           involved: [person('14', 'rusher')],
         }),
       ),
-    ).toEqual(['result', 'yards', 'player'])
+    ).toEqual(['result', 'yards', 'players'])
     expect(
       marked(
         'mlb',
