@@ -299,7 +299,14 @@ fn hero(s: &State, games: &[&GameSummary], f: Frame) -> El {
         .pt(14.0)
         .pb(16.0)
         .gap(10.0)
-        .child(row().gap(8.0).center_y().child(light).child(label(h.kicker, k)))
+        .child({
+            let r = row().w_full().gap(8.0).center_y().child(light).child(label(h.kicker, k));
+            // Its own key is a finger tall; the row it's in isn't.
+            match s.scope == "following" && s.setup.is_none() {
+                true => r.child(el().w(0.0).grow(1.0)).child(super::following::way_in(s, k).my(-12.0).mr(-4.0)),
+                false => r,
+            }
+        })
         .child(figure);
     let leagues = s.scope == "all" || s.scope.starts_with("league:");
     if leagues && let Some(r) = league_row(s, f) {
@@ -348,6 +355,12 @@ fn league_row(s: &State, f: Frame) -> Option<El> {
                 .on_press(move |s: &mut State| s.select_scope(&scope)),
         );
     }
+    r = r.child(
+        chip("leagues-edit-row".into(), "Edit".into(), false, None, k)
+            .role("button")
+            .label("Edit Leagues")
+            .on_press(|s: &mut State, tx: &mut rune::Tx| nav::open(s, Page::Settings, tx)),
+    );
     Some(row().mx(-16.0).my(-5.0).child(r.scroll_x().w(0.0).grow(1.0)))
 }
 

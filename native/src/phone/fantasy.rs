@@ -12,6 +12,7 @@ use rune::{El, Tx, col, el, icon, row, text};
 use super::ask::{self, Patch, Service};
 use super::kalshi::link_key;
 use super::nav::{self, Page};
+use super::order::{self, Item, Moving};
 use super::{Frame, TOUCH, icons, league, timeline};
 use crate::api::GameSummary;
 use crate::api::accounts::{Fantasy, FantasyLeague, Matchup};
@@ -37,9 +38,6 @@ const MATCHUP_REFRESH: Duration = Duration::from_secs(120);
 /// Let the screen settle before Who Has? comes up (WhoHas.tsx `POP_AFTER_MS`).
 const POP_AFTER: Duration = Duration::from_millis(1200);
 
-/// A league's row while the list is put in order.
-const EDIT_ROW: f32 = 60.0;
-
 /// The Fantasy screens, as the Viewer left them.
 #[derive(Default)]
 pub struct Look {
@@ -63,21 +61,6 @@ pub struct Look {
     asked: Option<Instant>,
     league_asked: Option<Instant>,
     matchup_asked: Option<Instant>,
-}
-
-/// A league carried by its grip: which, from where, and how far it has gone in points.
-#[derive(Clone)]
-struct Moving {
-    id: String,
-    from: usize,
-    dy: f32,
-}
-
-impl Moving {
-    /// Where it would land among `n`.
-    fn to(&self, n: usize) -> usize {
-        (self.from as f32 + (self.dy / EDIT_ROW).round()).clamp(0.0, n.saturating_sub(1) as f32) as usize
-    }
 }
 
 impl Look {
@@ -480,114 +463,16 @@ fn leagues(s: &State, all: &Fantasy, f: Frame) -> El {
 
 /// The leagues to put in order, by the grip, and to hide or show (FantasyScreen.tsx `LeagueList`).
 fn edit_list(s: &State, all: &Fantasy, f: Frame) -> El {
-    let k = f.k;
-    let n = all.leagues.len();
-    let moving = s.phone.fantasy.moving.as_ref().filter(|m| all.leagues.get(m.from).is_some_and(|l| l.id == m.id));
-    // As it would be, let go now; the one carried is under the finger, not in its place yet.
-    let mut order: Vec<usize> = (0..n).collect();
-    if let Some(m) = moving {
-        let i = order.remove(m.from);
-        order.insert(m.to(n), i);
-    }
-    let mut list = panel(k).key("league-edit").role("list").label("Your leagues, in order");
-    for (at, i) in order.into_iter().enumerate() {
-        let l = &all.leagues[i];
-        let row = super::player::ruled(edit_row(l, i, n, f), at + 1 == n, k);
-        let carried = moving.filter(|m| m.from == i);
-        list = list.child(match carried {
-            Some(m) => row
-                .raise()
-                .fill(k.surface)
-                .radius(14.0)
-                .shadow(6.0, 18.0, rune::Color::BLACK.alpha(0.22))
-                .offset(0.0, m.dy - (at as f32 - i as f32) * EDIT_ROW)
-                .offset_motion(rune::Anim::INSTANT),
-            None => row,
-        });
-    }
-    list
-}
-
-fn edit_row(l: &FantasyLeague, i: usize, n: usize, f: Frame) -> El {
-    let k = f.k;
-    let mut dots = col().gap(4.0);
-    for _ in 0..3 {
-        let dot = || el().size(3.5, 3.5).radius(1.75).fill(k.muted);
-        dots = dots.child(row().gap(4.0).child(dot()).child(dot()));
-    }
-    let (id, zoom) = (l.id.clone(), f.zoom);
-    let mut grip = row()
-        .key(format!("grip-{}", l.id))
-        .role("button")
-        .label(format!("Move {}", l.name))
-        .focusable(true)
-        .size(TOUCH, TOUCH)
-        .center()
-        .child(dots)
-        .touch_drags_at_once()
-        .on_drag(move |s: &mut State, d: &mut rune::Drag, tx: &mut Tx| {
-            if d.phase == rune::Phase::Up {
-                let Some(m) = s.phone.fantasy.moving.take() else { return };
-                if !d.cancelled() {
-                    put(s, m.from, m.to(n));
-                }
-                return;
-            }
-            let m = Moving { id: id.clone(), from: i, dy: d.dy / zoom };
-            let to = m.to(n);
-            let was = s.phone.fantasy.moving.replace(m).map_or(i, |m| m.to(n));
-            if to != was {
-                tx.haptic(rune::Haptic::Selection);
-            }
+    let items = all
+        .leagues
+        .iter()
+        .map(|l| {
+            let (id, on) = (l.id.clone(), l.enabled);
+            let flip: Box<dyn Fn(&mut State)> = Box::new(move |s| ask::set_league(s, &id, Some(!on), None));
+            Item { id: l.id.clone(), name: l.name.clone(), mark: league_mark(&l.sport, 20.0), on, flip: Some(flip) }
         })
-        .on_key(move |s: &mut State, e: &rune::KeyEvent, _| match e.key {
-            rune::Key::Up if i > 0 => {
-                put(s, i, i - 1);
-                true
-            }
-            rune::Key::Down if i + 1 < n => {
-                put(s, i, i + 1);
-                true
-            }
-            _ => false,
-        });
-    if i > 0 {
-        grip = grip.a11y_action("up", "Move up", move |s: &mut State, _| put(s, i, i - 1));
-    }
-    if i + 1 < n {
-        grip = grip.a11y_action("down", "Move down", move |s: &mut State, _| put(s, i, i + 1));
-    }
-    let (id, on) = (l.id.clone(), l.enabled);
-    let word = if on { "Hide" } else { "Show" };
-    let toggle = row()
-        .key(format!("show-{}", l.id))
-        .role("button")
-        .label(format!("{word} {}", l.name))
-        .focusable(true)
-        .h(TOUCH)
-        .center_y()
-        .child(
-            key_cap(row().h(36.0).px(12.0).center().radius(10.0), false, k)
-                .child(text(word.to_uppercase()).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted })),
-        )
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            ask::set_league(s, &id, Some(!on), None);
-            tx.haptic(rune::Haptic::Selection);
-        });
-    let faded = if on { 1.0 } else { 0.5 };
-    row()
-        .key(format!("edit-{}", l.id))
-        .w_full()
-        .min_w(0.0)
-        .h(EDIT_ROW)
-        .pl(2.0)
-        .pr(10.0)
-        .gap(8.0)
-        .center_y()
-        .child(grip)
-        .child(league_mark(&l.sport, 20.0).opacity(faded))
-        .child(text(l.name.clone()).font(TEXT_SM_SEMI).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0).opacity(faded))
-        .child(toggle)
+        .collect();
+    order::list("league-edit", "Your leagues, in order", items, s.phone.fantasy.moving.as_ref(), |s| &mut s.phone.fantasy.moving, put, f)
 }
 
 /// Move one league among them, and save the order.

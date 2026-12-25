@@ -28,6 +28,9 @@ pub static REACTIONS: Icon =
     line!("phone-reactions", r#"<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>"#);
 pub static CHEVRON_DOWN: Icon = line!("phone-chevron-down", r#"<path stroke-width="2.5" d="M6 9l6 6 6-6"/>"#);
 pub static CHEVRON_UP: Icon = line!("phone-chevron-up", r#"<path stroke-width="2.5" d="M6 15l6-6 6 6"/>"#);
+pub static SETTINGS: Icon =
+    line!("phone-settings", r#"<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>"#);
+pub static CHECK: Icon = line!("phone-check", r#"<path stroke-width="3" d="M5 12.5l4.5 4.5L19 7"/>"#);
 pub static PERSON: Icon = line!(
     "phone-person",
     r#"<circle cx="12" cy="8" r="4" stroke-width="2.2"/><path stroke-width="2.2" d="M5 20c0-3.9 3.1-6 7-6s7 2.1 7 6"/>"#

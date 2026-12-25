@@ -15,7 +15,7 @@ use super::nav::Page;
 use super::{fantasy, predictions};
 use crate::api::accounts::{Fantasy, FantasyLeague};
 use crate::api::actions::{ActionError, Transport, new_key, post};
-use crate::api::{Client, Error, GameSummary, TimelinePage, TimelineQuery, TimelineStakes};
+use crate::api::{Client, Error, GameSummary, League, MeFollow, TimelinePage, TimelineQuery, TimelineStakes};
 use crate::app::act::Notice;
 use crate::app::{Load, State};
 use crate::backend::{Act, Request};
@@ -162,6 +162,10 @@ pub enum PhoneAsk {
         key: String,
         day: String,
     },
+    /// Teams and Players to follow, by name.
+    Search(String),
+    /// Every Team in these Leagues.
+    Teams(Vec<League>),
     /// A day still filling in, read again.
     Again {
         query: TimelineQuery,
@@ -185,6 +189,8 @@ pub enum PhoneAnswer {
     LeaguesSaved(Done<()>),
     Links(String, Result<Links, Error>),
     Ensured { day: String, result: Done<Ensured> },
+    Search(String, Result<Vec<MeFollow>, Error>),
+    Teams(Vec<League>, Result<Vec<MeFollow>, Error>),
     Again { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>), Error> },
     Shown { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>, Vec<TimelineStakes>), Error> },
 }
@@ -219,7 +225,7 @@ fn send<T: Transport + ?Sized>(t: &T, a: PhoneAsk) -> Option<PhoneAnswer> {
             });
             PhoneAnswer::Ensured { day, result }
         }
-        PhoneAsk::Links(_) | PhoneAsk::Again { .. } | PhoneAsk::Shown { .. } => return None,
+        PhoneAsk::Links(_) | PhoneAsk::Search(_) | PhoneAsk::Teams(_) | PhoneAsk::Again { .. } | PhoneAsk::Shown { .. } => return None,
     })
 }
 
@@ -229,6 +235,14 @@ impl PhoneAsk {
             PhoneAsk::Links(id) => {
                 let r = c.get(&format!("/api/v1/predictions/{id}/links"), &[]);
                 PhoneAnswer::Links(id, r)
+            }
+            PhoneAsk::Search(q) => {
+                let r = c.search_followables(&q);
+                PhoneAnswer::Search(q, r)
+            }
+            PhoneAsk::Teams(leagues) => {
+                let r = c.followable_teams(&leagues);
+                PhoneAnswer::Teams(leagues, r)
             }
             PhoneAsk::Again { query, day } => {
                 let result = c.timeline_on(&query, None, Some(&day)).and_then(|page| Ok((page, c.games_on(Some(&day))?)));
@@ -256,6 +270,14 @@ impl PhoneAsk {
             PhoneAsk::SaveLeagues { .. } => PhoneAnswer::LeaguesSaved(Ok(())),
             PhoneAsk::Links(id) => PhoneAnswer::Links(id, Ok(Links { portfolio: PORTFOLIO.into(), ..Links::default() })),
             PhoneAsk::Ensure { day, .. } => PhoneAnswer::Ensured { day, result: Ok(Ensured { games: 0, loading: false }) },
+            PhoneAsk::Search(q) => {
+                let found = super::following::demo(&League::ALL, &q);
+                PhoneAnswer::Search(q, Ok(found))
+            }
+            PhoneAsk::Teams(leagues) => {
+                let teams = super::following::demo(&leagues, "");
+                PhoneAnswer::Teams(leagues, Ok(teams))
+            }
             PhoneAsk::Again { query, day } => PhoneAnswer::Again { query, day, result: Err(Error::Transport("the demo".into())) },
             // The demo's own, as they are.
             PhoneAsk::Shown { query, .. } => {
@@ -381,7 +403,7 @@ impl Asks {
     }
 }
 
-fn ask(s: &mut State, a: PhoneAsk) {
+pub(super) fn ask(s: &mut State, a: PhoneAsk) {
     s.request(Request::Act(Act::Phone(a)));
 }
 
@@ -621,6 +643,8 @@ impl State {
                     fantasy::reread(self, false);
                 }
             }
+            PhoneAnswer::Search(q, r) => return super::following::found(self, &q, r),
+            PhoneAnswer::Teams(leagues, r) => return super::following::teams(self, &leagues, r),
             PhoneAnswer::Links(id, r) => {
                 if let Err(e) = &r {
                     log::info("kalshi", format!("no links for {id}: {e}"));

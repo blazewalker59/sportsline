@@ -36,13 +36,18 @@ pub enum Page {
     /// The Viewer's leagues and connections (the web's `/fantasy`), and a league with its Matchup.
     Fantasy,
     League(String),
+    /// Who the Viewer follows (the web's `/follows`).
+    Following,
+    Settings,
 }
 
 impl Page {
     /// What of the shared history it shows; Predictions and Fantasy are read from lists of their own.
     fn open(&self) -> Option<Open> {
         match self {
-            Page::Home | Page::Predictions | Page::Prediction(_) | Page::Fantasy | Page::League(_) => None,
+            Page::Home | Page::Predictions | Page::Prediction(_) | Page::Fantasy | Page::League(_) | Page::Following | Page::Settings => {
+                None
+            }
             Page::Game(id) => Some(Open::Game(id.clone())),
             Page::Play(id) => Some(Open::Play(id.clone())),
             Page::Player(id) => Some(Open::Player(id.clone())),
@@ -109,6 +114,11 @@ pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
     }
     if let Page::League(id) = &page {
         super::league::opened(s, id);
+    }
+    match page {
+        Page::Following => super::following::opened(s),
+        Page::Settings => super::following::reread(s),
+        _ => {}
     }
     if let Some(what) = page.open() {
         s.open_entity(what, None);
@@ -186,6 +196,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         s.phone.predictions.signed_out();
         s.phone.fantasy.signed_out();
+        s.phone.following = Default::default();
+        s.phone.settings = Default::default();
         s.phone.ask = Default::default();
         return changed;
     }
@@ -217,6 +229,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= super::predictions::poll(s, tx);
     changed |= super::fantasy::poll(s, tx);
     changed |= super::ask::poll(s, tx);
+    changed |= super::following::poll(s, tx);
     let Page::Game(id) = s.phone.nav.top().clone() else { return changed };
     if s.conn != Conn::Live || !game(s, &id).and_then(Load::ready).is_some_and(|d| is_live(&d.game)) {
         return changed;
@@ -241,6 +254,8 @@ fn failed(s: &State, page: &Page) -> bool {
             _ => false,
         },
         Page::Fantasy | Page::League(_) => super::fantasy::failed(s, page),
+        Page::Following => super::following::failed(s),
+        Page::Settings => false,
         Page::Predictions => {
             let record = s.more.record.as_ref().is_some_and(|(_, l)| matches!(l, Load::Failed(_)));
             matches!(s.preds, Load::Failed(_)) || matches!(s.more.slate, Load::Failed(_)) || record
@@ -291,6 +306,8 @@ pub fn retry_failed(s: &mut State) -> bool {
             Page::Home if s.scope == "fantasy" => super::fantasy::retry(s, p),
             Page::Home | Page::Predictions | Page::Prediction(_) => super::predictions::retry(s, p),
             Page::Fantasy | Page::League(_) => super::fantasy::retry(s, p),
+            Page::Following => super::following::retry(s),
+            Page::Settings => {}
         }
     }
     !pages.is_empty()
@@ -364,6 +381,8 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Team(id) => (format!("page-{id}"), super::team::view(s, id, f)),
                 Page::Predictions => ("page-predictions".into(), super::predictions::view(s, f)),
                 Page::Prediction(id) => (format!("page-{id}"), super::prediction::view(s, id, f)),
+                Page::Following => ("page-following".into(), super::following::view(s, f)),
+                Page::Settings => ("page-settings".into(), super::settings::view(s, f)),
                 Page::Fantasy => ("page-fantasy".into(), super::fantasy::view(s, f)),
                 Page::League(id) => (format!("page-league-{id}"), super::league::view(s, id, f)),
             };

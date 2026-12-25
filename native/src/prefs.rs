@@ -40,6 +40,9 @@ pub struct Prefs {
     /// The slate whose "Sharp picks available" was put away (the phone's).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sharp_dismissed: Option<String>,
+    /// Who finished or skipped the first-run Follow picker (the phone's): their Viewer id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picker_done: Option<String>,
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 

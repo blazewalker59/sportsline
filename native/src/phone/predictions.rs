@@ -271,7 +271,7 @@ pub fn setup(s: &State, what: &str, k: Sig) -> Option<El> {
         "fantasy-matchups" => Some(super::fantasy::no_matchups(k)),
         "following" => {
             Some(panel(k).key("scope-setup").padding(16.0).gap(6.0).child(wrapping("Nothing followed yet").font(TITLE).color(k.fg)).child(
-                row().child(
+                row().gap(10.0).child(nav::small_key("setup-pick", "Pick Teams", k).on_press(super::following::open_picker)).child(
                     nav::small_key("setup-all", "All Leagues ›", k).on_press(|s: &mut State, tx: &mut Tx| super::pick_tab(s, "all", tx)),
                 ),
             ))

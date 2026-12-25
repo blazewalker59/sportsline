@@ -4,7 +4,7 @@
 //! answer that never came (`ActionError::Uncertain`) is never taken as a failure: the state is
 //! read again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -50,6 +50,14 @@ pub struct Account {
     pub save_read_at: Option<Instant>,
     /// This Mac's Reactions this session, by item (the API doesn't serve tallies yet).
     pub reactions: HashMap<String, Option<String>>,
+    /// Follows still to send, one at a time: each answer is the whole list, and two at once can come back
+    /// in the other order.
+    follow_queue: VecDeque<(&'static str, String, bool)>,
+    follow_busy: bool,
+    /// One failed: the list is read again once the rest are in.
+    follow_reread: bool,
+    /// The Leagues as arranged on the phone, on their way; and whether they've changed since.
+    pub(crate) arranging: Option<bool>,
     /// A League settings draft, while the settings view is open.
     pub draft: Option<LeagueSettings>,
 }
@@ -128,20 +136,98 @@ impl State {
     pub fn toggle_follow(&mut self, kind: &'static str, target: String, label: String, league: League) {
         let following = !self.is_following(kind, &target);
         // Optimistic: show it now; the answer replaces the list.
-        if following {
+        let entry = following.then(|| {
             let follow = match kind {
                 "league" => serde_json::json!({ "kind": "league", "league": target }),
                 "team" => serde_json::json!({ "kind": "team", "teamId": target }),
                 _ => serde_json::json!({ "kind": "player", "playerId": target }),
             };
             let entry = serde_json::json!({ "follow": follow, "label": label, "detail": null, "league": league, "logoUrl": null });
-            if let Ok(f) = serde_json::from_value(entry) {
-                self.account.follows.push(f);
-            }
-        } else {
-            self.account.follows.retain(|f| follow_target(&f.follow) != (kind, target.clone()));
+            serde_json::from_value(entry).ok()
+        });
+        self.set_follow(kind, target, entry.flatten());
+    }
+
+    /// The same, for one whose entry is at hand.
+    pub fn toggle_entry(&mut self, f: &MeFollow) {
+        let (kind, target) = follow_target(&f.follow);
+        let entry = (!self.is_following(kind, &target)).then(|| f.clone());
+        self.set_follow(kind, target, entry);
+    }
+
+    fn set_follow(&mut self, kind: &'static str, target: String, entry: Option<MeFollow>) {
+        let following = entry.is_some();
+        match entry {
+            Some(f) => self.account.follows.push(f),
+            None => self.account.follows.retain(|f| follow_target(&f.follow) != (kind, target.clone())),
         }
+        let q = &mut self.account.follow_queue;
+        // Turned back before it was sent: there's nothing to send.
+        if let Some(i) = q.iter().position(|(k, t, _)| *k == kind && *t == target) {
+            q.remove(i);
+        } else {
+            q.push_back((kind, target, following));
+        }
+        self.send_follow();
+    }
+
+    /// Follows are still on their way.
+    pub fn follows_unsaved(&self) -> bool {
+        self.account.follow_busy || !self.account.follow_queue.is_empty()
+    }
+
+    fn send_follow(&mut self) {
+        if self.account.follow_busy {
+            return;
+        }
+        let Some((kind, target, following)) = self.account.follow_queue.pop_front() else { return };
+        self.account.follow_busy = true;
         self.act(Act::Follow { key: new_key(), kind, target, following });
+    }
+
+    /// Arrange the Leagues: shown at once, saved behind it, one save at a time.
+    pub fn arrange_leagues(&mut self, to: LeagueSettings) {
+        if self.account.leagues.as_ref().is_some_and(|l| l.order == to.order && l.hidden == to.hidden) {
+            return;
+        }
+        self.account.leagues = Some(to.clone());
+        if self.account.arranging.is_some() {
+            self.account.arranging = Some(true);
+            return;
+        }
+        self.account.arranging = Some(false);
+        self.act(Act::LeagueOrder { key: new_key(), order: to.order, hidden: to.hidden });
+    }
+
+    /// The Leagues' save is answered. The next one goes if they've changed since.
+    fn arranged(&mut self, r: Result<LeagueSettings, ActionError>) {
+        let more = self.account.arranging.take() == Some(true);
+        match r {
+            Ok(_) if more => {
+                if let Some(to) = self.account.leagues.take() {
+                    self.arrange_leagues(to);
+                }
+            }
+            Ok(saved) => {
+                // All leaves a hidden League out: what's on screen is read again.
+                let hidden = saved.hidden.iter().any(|l| self.scope == format!("league:{}", l.slug()));
+                self.view.last_league =
+                    self.view.last_league.take().filter(|s| !saved.hidden.iter().any(|l| *s == format!("league:{}", l.slug())));
+                self.account.leagues = Some(saved);
+                for r in self.backend.request(Request::Scopes) {
+                    self.apply(r);
+                }
+                if hidden {
+                    self.select_scope("all");
+                } else if self.scope == "all" {
+                    self.refresh_timeline();
+                }
+            }
+            Err(e) => {
+                self.fail(&e);
+                self.act(Act::Viewer);
+            }
+        }
     }
 
     /// React to a Play (the same emoji again clears it).
@@ -374,16 +460,42 @@ impl State {
     /// Action answers into state. Whether the screen changed.
     pub(super) fn apply_action(&mut self, r: Response) -> bool {
         match r {
-            Response::Followed(Ok(list)) => self.account.follows = list,
-            Response::Followed(Err(e)) => {
-                self.fail(&e);
-                // Lost or refused: read the Follows as they are.
-                self.act(Act::Viewer);
+            Response::Followed(r) => {
+                self.account.follow_busy = false;
+                let list = match r {
+                    Ok(list) => Some(list),
+                    Err(e) => {
+                        self.fail(&e);
+                        // Lost or refused: read the Follows as they are.
+                        self.account.follow_reread = true;
+                        if matches!(e, ActionError::MissingScope { .. }) {
+                            self.account.follow_queue.clear();
+                        }
+                        None
+                    }
+                };
+                if !self.account.follow_queue.is_empty() {
+                    self.send_follow();
+                } else if std::mem::take(&mut self.account.follow_reread) {
+                    self.act(Act::Viewer);
+                } else if let Some(list) = list {
+                    self.account.follows = list;
+                    // What Following covers has changed under it.
+                    #[cfg(feature = "phone")]
+                    if self.scope == "following" {
+                        self.refresh_timeline();
+                    }
+                }
             }
             Response::Viewer(Ok(me)) => {
                 self.more.price_display = me.price_display;
-                self.account.follows = me.follows;
-                self.account.leagues = Some(LeagueSettings { order: me.leagues.order, hidden: me.leagues.hidden });
+                // Not over what's still being saved.
+                if !self.follows_unsaved() {
+                    self.account.follows = me.follows;
+                }
+                if self.account.arranging.is_none() {
+                    self.account.leagues = Some(LeagueSettings { order: me.leagues.order, hidden: me.leagues.hidden });
+                }
             }
             Response::Viewer(Err(e)) => log::warn("account", e.to_string()),
             Response::Reacted { item_id, emoji, result } => match result {
@@ -407,6 +519,7 @@ impl State {
                     return false;
                 }
             },
+            Response::LeagueOrdered(r) if self.account.arranging.is_some() => self.arranged(r),
             Response::LeagueOrdered(Ok(settings)) => {
                 self.account.draft = Some(settings.clone());
                 self.account.leagues = Some(settings.clone());

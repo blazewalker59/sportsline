@@ -10,6 +10,7 @@ mod auth_sheet;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod connect;
 pub mod fantasy;
+pub mod following;
 mod game;
 mod icons;
 pub mod kalshi;
@@ -20,6 +21,7 @@ mod matchup;
 pub mod moves;
 pub mod nav;
 mod odds;
+mod order;
 mod play;
 mod play_text;
 mod player;
@@ -28,6 +30,7 @@ pub mod predictions;
 mod react;
 mod record;
 pub mod refresh;
+pub mod settings;
 mod sharp;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
@@ -94,6 +97,9 @@ pub struct Phone {
     pub predictions: predictions::Look,
     /// The Fantasy screens, and the Games their Lineups need.
     pub fantasy: fantasy::Look,
+    /// Who's followed, the search, and the first-run picker.
+    pub following: following::Look,
+    pub settings: settings::Look,
     /// What it asks for itself.
     pub ask: ask::Asks,
     /// The refresh that's going, if one is.
@@ -118,6 +124,8 @@ pub struct Frame {
     pub height: f32,
     pub top: f32,
     pub bottom: f32,
+    /// What the keyboard covers, while it's up.
+    pub keyboard: f32,
     /// The text size, as the layout's scale.
     pub zoom: f32,
     /// Reduce Motion is on.
@@ -127,7 +135,7 @@ pub struct Frame {
 impl Frame {
     /// Room a list leaves at its end, so its last row clears the dock.
     pub fn end(&self) -> f32 {
-        dock_bottom(self.bottom) + DOCK_H + 24.0
+        (dock_bottom(self.bottom) + DOCK_H + 24.0).max(self.keyboard + 24.0)
     }
 }
 
@@ -147,7 +155,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let zoom = text_zoom(cx.system_text_scale());
     cx.zoom(zoom);
     let [top, _, bottom, _] = cx.safe_area().map(|v| v / zoom);
-    let f = Frame { k: sig(dark), width: cx.window_size().0, height: cx.window_size().1, top, bottom, zoom, still: cx.is_reduced_motion() };
+    let f = Frame {
+        k: sig(dark),
+        width: cx.window_size().0,
+        height: cx.window_size().1,
+        top,
+        bottom,
+        keyboard: cx.keyboard_inset() / zoom,
+        zoom,
+        still: cx.is_reduced_motion(),
+    };
     crate::media::begin_frame(cx.env().scale, dark);
     let root = col().key("root").w_full().h_full().fill(f.k.bg);
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
@@ -165,9 +182,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(sheet);
     }
     // Over the keyboard, while a bid is typed.
-    let up = Frame { bottom: f.bottom.max(cx.keyboard_inset() / zoom), ..f };
+    let up = Frame { bottom: f.bottom.max(f.keyboard), ..f };
     root = root.children(moves::sheet(s, up));
-    root.children(fantasy::who_has(s, f)).children(notice(s, f)).children(react::bar(s, f))
+    root.children(fantasy::who_has(s, f)).children(following::picker(s, f)).children(notice(s, f)).children(react::bar(s, f))
 }
 
 /// What the last action said, over the dock for a few seconds; a tap puts it away.
@@ -426,6 +443,14 @@ fn account_sheet(s: &State, f: Frame) -> El {
         s.phone.account = false;
         nav::open(s, nav::Page::Fantasy, tx);
     });
+    let following = menu_row("menu-following", "Following", &icons::FOLLOWS, k).on_press(|s: &mut State, tx: &mut rune::Tx| {
+        s.phone.account = false;
+        nav::open(s, nav::Page::Following, tx);
+    });
+    let settings = menu_row("menu-settings", "Settings", &icons::SETTINGS, k).on_press(|s: &mut State, tx: &mut rune::Tx| {
+        s.phone.account = false;
+        nav::open(s, nav::Page::Settings, tx);
+    });
     let body = col()
         .w_full()
         .gap(12.0)
@@ -438,14 +463,8 @@ fn account_sheet(s: &State, f: Frame) -> El {
         )
         .child(predictions)
         .child(leagues)
-        .child(col().w_full().gap(6.0).child(label("Appearance", k)).child(kalshi::choice(
-            "appearance",
-            "Appearance",
-            &[(None, "Auto"), (Some(false), "Light"), (Some(true), "Dark")],
-            s.dark,
-            State::set_dark,
-            k,
-        )))
+        .child(following)
+        .child(settings)
         .child(wide_key("sign-out", out, false, k).on_press(|s: &mut State| {
             s.phone.account = false;
             sign_in::sign_out(s);
@@ -612,6 +631,9 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
+        "following" => nav::open(s, nav::Page::Following, tx),
+        "settings" => nav::open(s, nav::Page::Settings, tx),
+        "picker" => following::open_picker(s),
         "who-has" if s.is_demo() => s.offer_who_has(crate::api::fantasy_extras::demo::who_has()),
         "matchup" | "league" | "standings" | "what-if" | "players" | "activity" | "history" | "lineup" => {
             nav::open(s, nav::Page::League(id.clone()), tx);
