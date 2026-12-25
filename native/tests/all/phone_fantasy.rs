@@ -214,6 +214,18 @@ fn fantasy_opens_from_its_cards_and_the_leagues() {
     open(&mut rt, matchup.clone());
     assert!(rect(&rt, "own-matchup").is_none());
     home(&mut rt);
+    // The dock stays on the tab it was opened from.
+    rt.update(|s, _| s.select_scope("fantasy"));
+    settle(&mut rt);
+    open(&mut rt, matchup.clone());
+    let lit = |rt: &Runtime<State>| {
+        let (cap, key) = (rect(rt, "dock-cap").expect("the cap"), rect(rt, "tab-fantasy").expect("the key"));
+        (cap[0] + cap[2] / 2.0 - key[0] - key[2] / 2.0).abs() < 2.0
+    };
+    assert!(lit(&rt));
+    go(&mut rt, "league-tab-players");
+    assert!(lit(&rt));
+    home(&mut rt);
     // The account's way there opens the same screen.
     tap(&mut rt, "account");
     tap(&mut rt, "menu-fantasy");
@@ -258,10 +270,10 @@ fn a_leagues_tabs_are_kept_while_its_open() {
     rt.update(|_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, 240.0));
     slide(&mut rt);
     assert_eq!(y(&rt, "league-tabs"), tabs, "the tabs stay");
-    assert!(rect(&rt, "slim-score").is_some(), "the score is pinned once its card has gone");
+    assert!(rect(&rt, "score-line").is_some(), "the score is pinned once its card has gone");
     let row = y(&rt, "lineup-starters");
     to(&mut rt, "league");
-    assert!(rect(&rt, "slim-score").is_none());
+    assert!(rect(&rt, "score-line").is_none());
     assert!(y(&rt, "slate") > tabs, "a tab not seen yet is at its top");
     to(&mut rt, "players");
     rt.update(|s, _| s.players_search = rune::TextEdit::new("smith"));
@@ -270,17 +282,17 @@ fn a_leagues_tabs_are_kept_while_its_open() {
     assert_eq!(rt.state.players_search.text, "smith");
     to(&mut rt, "matchup");
     assert!((y(&rt, "lineup-starters") - row).abs() < 1.0, "{} was {row}", y(&rt, "lineup-starters"));
-    assert!(rect(&rt, "slim-score").is_some());
+    assert!(rect(&rt, "score-line").is_some());
     // The tab shown goes to its top.
     to(&mut rt, "matchup");
     slide(&mut rt);
-    assert!(rect(&rt, "slim-score").is_none());
+    assert!(rect(&rt, "score-line").is_none());
     // Closed and opened again: the Matchup, from its top.
     to(&mut rt, "history");
     home(&mut rt);
     open(&mut rt, Page::League(LEAGUE.into()));
     assert_eq!(league::tab(&rt.state, LEAGUE), Tab::Matchup);
-    assert!(rect(&rt, "slim-score").is_none());
+    assert!(rect(&rt, "score-line").is_none());
 }
 
 /// Off-season, or not begun: the league, and no Matchup tab.

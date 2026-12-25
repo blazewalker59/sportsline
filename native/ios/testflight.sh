@@ -3,14 +3,17 @@
 #   ios/testflight.sh --check     archive unsigned and check it; needs no account, sends nothing
 #   ios/testflight.sh --package   and sign it for distribution, stopping before the upload
 #   ios/testflight.sh --upload    and upload it
-# The last two need SPORTSLINE_TEAM_ID in App.xcconfig, and in the environment:
+#   ios/testflight.sh --send IPA  upload one --package made, as it is: nothing is built again
+# All but --check need SPORTSLINE_TEAM_ID in App.xcconfig, and in the environment:
 #   ASC_KEY_ID, ASC_ISSUER_ID    the App Store Connect API key's ids
 #   ASC_KEY_PATH                 the key's .p8 file, outside the repo
 # Apple makes and keeps the distribution certificate (cloud signing); none is stored here.
 set -eu
 cd "$(dirname "$0")/.."
 mode="${1:-}"
-case "$mode" in --check|--package|--upload) ;; *) sed -n '2,11p' "$0"; exit 2 ;; esac
+sent="${2:-}"
+case "$sent" in ""|/*) ;; *) sent="$OLDPWD/$sent" ;; esac
+case "$mode" in --check|--package|--upload) ;; --send) [ -f "$sent" ] || { echo "no such ipa: $sent" >&2; exit 2; } ;; *) sed -n '2,12p' "$0"; exit 2 ;; esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 fail() { echo "testflight.sh: $*" >&2; exit 1; }
 team="$(sed -n 's/^SPORTSLINE_TEAM_ID *= *//p' ios/App.xcconfig)"
@@ -21,6 +24,19 @@ if [ "$mode" != --check ]; then
   root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
   case "$(cd "$(dirname "$ASC_KEY_PATH")" && pwd -P)/" in "$root"/*) fail "keep the API key outside the repo" ;; esac
   [ -z "$(git status --porcelain)" ] || fail "commit first: a build must match a commit"
+fi
+
+altool() { xcrun altool "$@" --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" --p8-file-path "$ASC_KEY_PATH"; }
+send() {
+  shasum -a 256 "$1"
+  altool --validate-app "$1"
+  altool --upload-package "$1"
+}
+if [ "$mode" = --send ]; then
+  ios/check-app.sh --signed "$sent"
+  send "$sent"
+  echo "Uploaded $sent. It shows in TestFlight once Apple has processed it."
+  exit 0
 fi
 
 # The build number: the UTC time to the minute, so it always grows, from CI or from this Mac.
@@ -60,7 +76,5 @@ ipa="$(ls "$out"/*.ipa)"
 ios/check-app.sh --signed "$ipa"
 [ "$mode" = --package ] && { echo "Signed, not sent: $ipa"; exit 0; }
 
-altool() { xcrun altool "$@" --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" --p8-file-path "$ASC_KEY_PATH"; }
-altool --validate-app "$ipa"
-altool --upload-package "$ipa"
+send "$ipa"
 echo "Uploaded build $build ($commit). It shows in TestFlight once Apple has processed it."

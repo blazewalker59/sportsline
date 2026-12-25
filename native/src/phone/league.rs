@@ -337,11 +337,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         );
     }
     let own = l.matchup.as_ref();
-    let under = match (own, now) {
-        (Some(m), Tab::Matchup) => super::matchup::pinned(s, id, m, look.score_gone, f),
-        (Some(m), _) if slim_everywhere() => Some(super::matchup::slim(s, id, m, f)),
-        _ => None,
-    };
+    let under = own.filter(|_| now == Tab::Matchup).and_then(|m| super::matchup::pinned(s, id, m, look.score_gone, f));
     let pinned = Some(col().w_full().child(tabs(id, now, own.is_some(), f)).children(under));
     let crown = own.filter(|_| now == Tab::Matchup).and_then(|m| super::matchup::crown(s, id, m, f));
     // These need the league's own page.
@@ -363,11 +359,6 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
 }
 
 const GONE: &str = "That's no longer there.";
-
-/// A trial, for screenshots: the Matchup's score in one line over the other tabs too.
-fn slim_everywhere() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("SPORTSLINE_SLIM").is_some()
-}
 
 fn tabs(id: &str, now: Tab, matchup: bool, f: Frame) -> El {
     /// A letter of the label face, and the least room at a name's sides.

@@ -8,6 +8,8 @@ uploading and cloud certificates are unproven until the first upload.
 ```sh
 native/ios/testflight.sh --check      # archives unsigned and checks it; no account needed, sends nothing
 native/ios/testflight.sh --upload     # archives, signs, checks, uploads
+native/ios/testflight.sh --package    # the same, stopping before the upload
+native/ios/testflight.sh --send IPA   # uploads what --package made, as it is
 ```
 
 Or on GitHub: Actions → "iPhone TestFlight" → Run workflow, with **upload** ticked. It only ever starts by hand.

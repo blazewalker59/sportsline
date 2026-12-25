@@ -41,14 +41,14 @@ pub fn pinned(s: &State, id: &str, own_m: &Matchup, gone: bool, f: Frame) -> Opt
     let k = f.k;
     let (m, own) = in_view(s, id, own_m);
     if own {
-        return m.filter(|_| gone).map(|m| slim(s, id, m, f));
+        return m.filter(|_| gone).map(|m| score_line(s, id, m, f));
     }
     let owned = id.to_string();
     let back = nav::small_key("own-matchup", "‹ Your Matchup", k)
         .on_press(move |s: &mut State, tx: &mut Tx| super::league::show_own(s, &owned, tx));
     let mut line = row().w_full().h(TOUCH).px(16.0).gap(12.0).center_y().justify_between().child(back);
     if let Some(m) = m.filter(|_| gone) {
-        line = line.child(figures(m, k).key("slim-score"));
+        line = line.child(figures(m, k).key("score-line"));
     }
     Some(line)
 }
@@ -69,8 +69,8 @@ fn figures(m: &Matchup, k: Sig) -> El {
     r
 }
 
-/// The Viewer's Matchup in one line: it opens in full.
-pub fn slim(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
+/// The Viewer's Matchup in one line: a tap goes back up to it.
+fn score_line(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
     let k = f.k;
     let name = |t: &str| text(t.to_string()).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0);
     let mut mine = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).center_y();
@@ -78,13 +78,13 @@ pub fn slim(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
         mine = mine.child(led_lit(6.0).role("img").label("Starters in play"));
     }
     let said = match &m.opponent {
-        Some(o) => format!("{} {}, {} {}. Open the Matchup", m.mine.name, score_text(m, m.mine.score), o.name, score_text(m, o.score)),
-        None => format!("{} {}, bye week. Open the Matchup", m.mine.name, score_text(m, m.mine.score)),
+        Some(o) => format!("{} {}, {} {}", m.mine.name, score_text(m, m.mine.score), o.name, score_text(m, o.score)),
+        None => format!("{} {}, bye week", m.mine.name, score_text(m, m.mine.score)),
     };
     let other = m.opponent.as_ref().map_or("Bye", |o| &o.name);
     let id = id.to_string();
     row()
-        .key("slim-score")
+        .key("score-line")
         .role("button")
         .label(said)
         .focusable(true)
@@ -97,7 +97,7 @@ pub fn slim(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
         .child(mine.child(name(&m.mine.name)))
         .child(figures(m, k))
         .child(row().w(0.0).grow(1.0).min_w(0.0).justify_end().child(name(other)))
-        .on_press(move |s: &mut State, tx: &mut Tx| super::league::show_own(s, &id, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| super::league::select(s, &id, super::league::Tab::Matchup, tx))
 }
 
 pub fn view(s: &State, l: &FantasyLeague, own_m: &Matchup, body: El, f: Frame) -> El {
