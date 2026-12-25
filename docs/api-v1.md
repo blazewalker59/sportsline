@@ -274,6 +274,16 @@ One Prediction's odds and what moved them, as the web's Prediction sheet draws t
 
 The web opens the chart on the latest burst of action and scans the rest in an overview underneath (src/components/charts/timeWindow.ts): that's drawing, done on the device from `life`.
 
+### `GET /api/v1/predictions/{predictionId}/links`
+
+Where to send "Open in Kalshi": `{ market, portfolio, legs }`. Open `market` when it's set, else `portfolio`. Schema: `prediction-links.response.json`.
+
+- `market`: a single's event page; null for a Combo, or when Kalshi couldn't say which series the event is in.
+- `portfolio`: the Viewer's portfolio, where a Combo lives.
+- `legs`: each Leg's event page by its `eventTicker`; one that couldn't be read is left out.
+
+An event's series is read from Kalshi the first time anyone asks and remembered, so this can take a moment: draw the Prediction without waiting for it. Don't build these from the ticker: its first part isn't guaranteed to be the series. 404 if it isn't one of theirs.
+
 ### `GET /api/v1/predictions/record/summary`
 
 The Viewer's Record for a range, built as the web's Record view builds it on the device from `/predictions/record` (src/lib/kalshi/record.ts and recordRange.ts run for both): totals, streak, by sport, market and Combo size, Legs, near misses, the trend's `days` and the `insights` in the words the web shows, plus the calibration ("Are you beating the odds?"). `linked: false` (and an empty Record) until Kalshi is linked. Schemas: `prediction-record-summary.input.json`, `prediction-record-summary.response.json`.

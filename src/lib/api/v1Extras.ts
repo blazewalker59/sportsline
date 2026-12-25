@@ -21,6 +21,8 @@ import {
   predictionDetailInput,
   readPredictionDetail,
 } from '@/lib/kalshi/detailRead'
+import { kalshiLinks } from '@/lib/kalshi/cashOutRun'
+import { predictionIdInput } from '@/lib/kalshi/cashOutQuote'
 import {
   readRecordSummary,
   recordSummaryInput,
@@ -98,6 +100,18 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
         to: param(url, 'to'),
         tz: param(url, 'tz'),
       }),
+    ),
+  ),
+  // Its pages on Kalshi: apart from its detail, as the first ask for an
+  // event reads its series from Kalshi.
+  get(/^\/predictions\/([^/]+)\/links$/, async ({ ctx, params: [id] }) =>
+    found(
+      (await kalshiLinks(
+        ctx.env,
+        ctx.viewer.id,
+        predictionIdInput.parse(id),
+      )) ?? undefined,
+      'No such Prediction',
     ),
   ),
   // `/predictions/record` is v1.ts's own.
