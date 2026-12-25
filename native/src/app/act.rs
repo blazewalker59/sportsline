@@ -4,7 +4,6 @@
 //! answer that never came (`ActionError::Uncertain`) is never taken as a failure: the state is
 //! read again.
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -48,8 +47,8 @@ pub struct Account {
     /// The newest item seen since, and when to save it.
     pub seen: Option<String>,
     pub save_read_at: Option<Instant>,
-    /// This Mac's Reactions this session, by item (the API doesn't serve tallies yet).
-    pub reactions: HashMap<String, Option<String>>,
+    /// Their own Reactions, wherever they were given.
+    pub reactions: super::reactions::Reactions,
     /// A League settings draft, while the settings view is open.
     pub draft: Option<LeagueSettings>,
 }
@@ -142,14 +141,6 @@ impl State {
             self.account.follows.retain(|f| follow_target(&f.follow) != (kind, target.clone()));
         }
         self.act(Act::Follow { key: new_key(), kind, target, following });
-    }
-
-    /// React to a Play (the same emoji again clears it).
-    pub fn react(&mut self, item_id: String, emoji: &str) {
-        let mine = self.account.reactions.get(&item_id).cloned().flatten();
-        let next = if mine.as_deref() == Some(emoji) { None } else { Some(emoji.to_string()) };
-        self.account.reactions.insert(item_id.clone(), next.clone());
-        self.act(Act::React { key: new_key(), item_id, emoji: next });
     }
 
     /// An item scrolled into view: the Read Marker moves up to it, saved a moment later.
@@ -380,16 +371,8 @@ impl State {
                 self.account.leagues = Some(LeagueSettings { order: me.leagues.order, hidden: me.leagues.hidden });
             }
             Response::Viewer(Err(e)) => log::warn("account", e.to_string()),
-            Response::Reacted { item_id, emoji, result } => match result {
-                Ok(()) => {}
-                Err(ActionError::Uncertain(_)) => {} // shown as chosen; settled when tallies are served
-                Err(e) => {
-                    if self.account.reactions.get(&item_id) == Some(&emoji) {
-                        self.account.reactions.remove(&item_id);
-                    }
-                    self.fail(&e);
-                }
-            },
+            Response::Reacted { item_id, emoji, result } => self.reacted(&item_id, emoji, result),
+            Response::Reactions { turn, result } => return self.apply_reactions(turn, result),
             Response::ReadMarked { read_at, result } => match result {
                 Ok(()) => {}
                 Err(ActionError::MissingScope { .. } | ActionError::Unauthorized) => {}

@@ -851,6 +851,15 @@ mod tests {
         let r = serde_json::to_value(ItemReactions { counts: vec![ReactionCount { emoji: "🔥".into(), count: 2 }], mine: None }).unwrap();
         assert_eq!(keys(&r), props(&s, "ItemReactions", "properties"));
         assert_eq!(keys(&r["counts"][0]), keys(&s["$defs"]["ItemReactions"]["properties"]["counts"]["items"]["properties"]));
+        use actions::{MyReaction, MyReactions, ReactedItem};
+        let mine = MyReactions {
+            reactions: vec![MyReaction { item: ReactedItem { id: "p".into() }, emoji: "🔥".into(), reacted_at: "x".into() }],
+            next_before: None,
+        };
+        let mine = serde_json::to_value(mine).unwrap();
+        let ms = schema("reactions.response");
+        assert_eq!(keys(&mine), props(&ms, "MyReactions", "properties"));
+        assert_eq!(keys(&mine["reactions"][0]), keys(&ms["$defs"]["MyReactions"]["properties"]["reactions"]["items"]["properties"]));
         let team = keys(&item["awayTeam"]);
         assert!(team.is_subset(&props(&s, "TeamRef", "properties")), "{team:?}");
 

@@ -1,7 +1,7 @@
 //! A Play's detail in the pane (the web's PlaySheet / PlayDetailScreen): its Game (opens it),
-//! what happened with the score after it, its League context (MLB bases, outs, batted ball and
-//! every pitch on the strike zone; football's down and distance and drive; hockey's facts and
-//! the rink), its Reactions, and each Involved Player (opens them) with their line so far.
+//! what happened with the score after it, its Reactions, its League context (MLB bases, outs,
+//! batted ball and every pitch on the strike zone; football's down and distance and drive;
+//! hockey's facts and the rink), and each Involved Player (opens them) with their line so far.
 
 use rune::{El, col, row, text};
 
@@ -104,15 +104,16 @@ pub fn view(s: &State, d: &PlayView, ui: Ui) -> El {
         .child(score(&game.home_team.abbreviation, item.score.home, lit == Some(Side::Home)));
     body = body.child(card(k).key("play-head").gap(12.0).child(tags).child(headline).child(well));
 
+    // By the Play itself, above what can run long (the pitches, the rink).
+    if item.kind == ItemKind::Play {
+        body = body.child(titled("play-react", "React", None, super::actions::reaction_strip(s, &item.id, k), k));
+    }
+
     match &detail {
         Some(PlayDetail::Mlb(m)) => body = body.child(mlb(m, k)),
         Some(PlayDetail::Nfl(f) | PlayDetail::Cfb(f)) => body = body.child(football(f, k)),
         Some(PlayDetail::Nhl(h)) => body = body.child(nhl(h, scoring && live, k)),
         _ => {}
-    }
-
-    if item.kind == ItemKind::Play {
-        body = body.child(titled("play-react", "React", None, super::actions::reaction_strip(s, &item.id, k), k));
     }
 
     if !d.players.is_empty() {

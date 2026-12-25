@@ -1026,12 +1026,12 @@ pub fn follow_pill(s: &State, kind: &'static str, target: &str, label: &str, lea
         .on_press(move |s: &mut State| s.toggle_follow(kind, t.clone(), l.clone(), league))
 }
 
-/// The six Reactions on a Play; this Mac's is lit.
+/// The six Reactions on a Play; the Viewer's own is lit.
 pub fn reaction_strip(s: &State, item_id: &str, k: Sig) -> El {
-    let mine = s.account.reactions.get(item_id).cloned().flatten();
+    let mine = s.my_reaction(item_id);
     let mut r = row().key(format!("react-{item_id}")).gap(6.0);
     for (i, e) in REACTIONS.iter().enumerate() {
-        let on = mine.as_deref() == Some(*e);
+        let on = mine == Some(*e);
         let id = item_id.to_string();
         r = r.child(
             text(*e)

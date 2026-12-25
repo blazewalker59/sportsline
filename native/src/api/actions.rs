@@ -356,6 +356,29 @@ impl AvailablePlayer {
 
 pub const REACTIONS: [&str; 6] = ["🔥", "😱", "😭", "💀", "🐐", "👏"];
 
+/// `GET /reactions`: the Viewer's own, newest first, a page at a time.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MyReactions {
+    pub reactions: Vec<MyReaction>,
+    /// None: that's all of them.
+    pub next_before: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MyReaction {
+    pub item: ReactedItem,
+    pub emoji: String,
+    pub reacted_at: String,
+}
+
+/// The Play it's on: only which (the answer has all of it).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct ReactedItem {
+    pub id: String,
+}
+
 // ---------------------------------------------------------------- Errors
 
 #[derive(Clone, Debug, PartialEq)]
@@ -546,6 +569,11 @@ impl Client {
 
     pub fn react(&self, key: &str, item_id: &str, emoji: Option<&str>) -> Result<(), ActionError> {
         post(self, "/api/v1/reactions", key, &serde_json::json!({ "itemId": item_id, "emoji": emoji })).map(|_| ())
+    }
+
+    /// The newest page of the Viewer's own Reactions.
+    pub fn my_reactions(&self) -> Result<MyReactions, super::Error> {
+        self.get("/api/v1/reactions", &[])
     }
 
     pub fn read_marker(&self, key: &str, read_at: &str) -> Result<(), ActionError> {

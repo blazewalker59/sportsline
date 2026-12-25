@@ -406,6 +406,15 @@ pub const SCENES: &[Scene] = &[
     }),
     ("play-mlb", |s| super::entity::scene(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())))),
     ("play-mlb-dark", |s| super::entity::scene_dark(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())))),
+    // A Reaction given on another device, as the Game says.
+    ("play-mlb-reacted", |s| {
+        super::entity::scene(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())));
+        let Some(mut d) = s.detail.as_ref().and_then(|d| d.load.ready()).cloned() else { return };
+        for it in d.items.iter_mut().filter(|i| i.id == "mock-3") {
+            it.reactions = Some(crate::api::ItemReactions { counts: vec![], mine: Some("🔥".into()) });
+        }
+        s.apply(crate::backend::Response::Game(d.game.id.clone(), Ok(d)));
+    }),
     ("play-nfl", |s| super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Play("gm_kc_buf~1".into())))),
     ("play-nhl", |s| super::entity::scene(s, "gm_tor_mtl", Some(super::entity::Open::Play("mock-8".into())))),
     ("play-nhl-dark", |s| super::entity::scene_dark(s, "gm_tor_mtl", Some(super::entity::Open::Play("mock-8".into())))),

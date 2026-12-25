@@ -15,8 +15,8 @@ use rune::{AppHandle, Tx};
 
 use crate::api::accounts::{Fantasy, FantasyLeaguePage, PredictionRecord, Predictions};
 use crate::api::actions::{
-    ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, PlayersQuery, TradeProposal,
-    Trading,
+    ActionError, CashOut, CashOutQuote, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, MoveOptions, MyReactions, PlayersQuery,
+    TradeProposal, Trading,
 };
 use crate::api::entity::{EntityAnswer, EntityRead};
 use crate::api::fantasy_extras::{ExtraAct, ExtraRequest, ExtraResponse};
@@ -77,6 +77,10 @@ pub enum Act {
         key: String,
         item_id: String,
         emoji: Option<String>,
+    },
+    /// The Viewer's own Reactions, newest first; `turn` comes back with them.
+    Reactions {
+        turn: u32,
     },
     ReadMarker {
         key: String,
@@ -171,6 +175,10 @@ pub enum Response {
         emoji: Option<String>,
         result: std::result::Result<(), ActionError>,
     },
+    Reactions {
+        turn: u32,
+        result: Result<MyReactions>,
+    },
     ReadMarked {
         read_at: String,
         result: std::result::Result<(), ActionError>,
@@ -212,6 +220,7 @@ fn act(client: &Client, a: Act) -> Response {
             let result = client.react(&key, &item_id, emoji.as_deref());
             Response::Reacted { item_id, emoji, result }
         }
+        Act::Reactions { turn } => Response::Reactions { turn, result: client.my_reactions() },
         Act::ReadMarker { key, read_at } => {
             let result = client.read_marker(&key, &read_at);
             Response::ReadMarked { read_at, result }
