@@ -274,6 +274,16 @@ One Prediction's odds and what moved them, as the web's Prediction sheet draws t
 
 The web opens the chart on the latest burst of action and scans the rest in an overview underneath (src/components/charts/timeWindow.ts): that's drawing, done on the device from `life`.
 
+### `GET /api/v1/predictions/{predictionId}/links`
+
+Where to send "Open in Kalshi": `{ market, portfolio, legs }`. Open `market` when it's set, else `portfolio`. Schema: `prediction-links.response.json`.
+
+- `market`: a single's event page; null for a Combo, or when Kalshi couldn't say which series the event is in.
+- `portfolio`: the Viewer's portfolio, where a Combo lives.
+- `legs`: each Leg's event page by its `eventTicker`; one that couldn't be read is left out.
+
+An event's series is read from Kalshi the first time anyone asks and remembered, so this can take a moment: draw the Prediction without waiting for it. Don't build these from the ticker: its first part isn't guaranteed to be the series. 404 if it isn't one of theirs.
+
 ### `GET /api/v1/predictions/record/summary`
 
 The Viewer's Record for a range, built as the web's Record view builds it on the device from `/predictions/record` (src/lib/kalshi/record.ts and recordRange.ts run for both): totals, streak, by sport, market and Combo size, Legs, near misses, the trend's `days` and the `insights` in the words the web shows, plus the calibration ("Are you beating the odds?"). `linked: false` (and an empty Record) until Kalshi is linked. Schemas: `prediction-record-summary.input.json`, `prediction-record-summary.response.json`.
@@ -352,6 +362,8 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | `POST /api/v1/read-marker` | `{readAt}`: ISO 8601; it only moves forward | 204 |
 | `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
 | `POST /api/v1/price-display` | `{priceDisplay}`: `cents` or `multiplier` | the saved `{priceDisplay}` (`price-display.response.json`); every client shows Kalshi prices this way (`/viewer`'s `priceDisplay`) |
+| `POST /api/v1/predictions/change-display` | `{changeDisplay}`: `dollars` or `percent` | the saved `{changeDisplay}` (`change-display.response.json`): how Predictions show profit and loss on every client (`/predictions`' `connection.changeDisplay`). 400 until Kalshi is linked |
+| `POST /api/v1/fantasy/leagues` | `{leagues?: [{id, enabled?, whoHasEnabled?}], order?: [id]}` (one or both): turn leagues on or off, offer Who Has? from them, and order them. What's left out stays; leagues missing from `order` follow it | every league's `{id, enabled, whoHasEnabled}` in order (`fantasy-leagues.response.json`). 404 if any isn't theirs, and nothing is saved |
 | `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
 | `POST /api/v1/predictions/sync` | none | 204 once the Viewer's Kalshi positions, settlements and prices have been read; then read `/predictions` again. See [Refreshing](#refreshing) |
 | `POST /api/v1/fantasy/sync` | none | 204 once their ESPN and Sleeper leagues have been read; then read `/fantasy` again. See [Refreshing](#refreshing) |
