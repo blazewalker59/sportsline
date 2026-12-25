@@ -21,6 +21,7 @@ use super::{LIST_MIN_W, PANE_W, Ui, loading_or_error};
 use crate::api::GameSummary;
 use crate::api::League;
 use crate::api::accounts::{CategoryResult, FantasyLeague, LineupPlayer, Matchup};
+use crate::api::fantasy_stats::stat_name;
 use crate::app::fantasy_extras::LeagueExtras;
 use crate::app::{Load, State};
 use crate::media::source::fantasy_headshot;
@@ -1020,7 +1021,7 @@ fn phone_cell(r: &Rows, p: &LineupPlayer, right: bool, state: Option<&GameState>
 
 /// A Lineup Player's breakdown under their row (Breakdown.tsx): a points league's stats and
 /// points as a table, or a category league's day as values over labels.
-pub fn breakdown(p: &LineupPlayer, k: Sig) -> El {
+pub fn breakdown(sport: &str, p: &LineupPlayer, k: Sig) -> El {
     let mut head = row().gap(8.0).items_end().child(text(p.name.clone()).font(TEXT_XS_SEMI).color(k.fg));
     if let Some(i) = &p.injury {
         head = head.child(text(injury_label(i)).font(TEXT_XS_SEMI).color(injury_color(i, k)));
@@ -1074,8 +1075,9 @@ pub fn breakdown(p: &LineupPlayer, k: Sig) -> El {
             let right = |t: El| row().justify_end().child(t);
             c = c.child(line(label("Stat", k), right(label("Value", k)), right(label("Pts", k))));
             for b in &p.breakdown {
+                let name = b.label.clone().or_else(|| Some(stat_name(sport, b.stat_id?))).unwrap_or_else(|| "Stat".into());
                 c = c.child(line(
-                    text(b.label.clone().unwrap_or_else(|| "Stat".into())).font(TEXT_XS).color(k.fg.alpha(0.8)).truncate(),
+                    text(name).font(TEXT_XS).color(k.fg.alpha(0.8)).truncate(),
                     right(text(if b.value == 0.0 { "—".into() } else { num(b.value) }).font(tnum).color(k.muted)),
                     right(
                         text(format!("{}{}", if b.points > 0.0 { "+" } else { "" }, pts(Some(b.points))))
@@ -1139,7 +1141,7 @@ pub(crate) fn lineup_rows(r: &Rows, section: &str, mine: &[&LineupPlayer], their
             None
         };
         if let Some(p) = expanded {
-            item = item.child(col().w_full().px(8.0).pb(8.0).child(breakdown(p, k)));
+            item = item.child(col().w_full().px(8.0).pb(8.0).child(breakdown(r.sport, p, k)));
         }
         list = list.child(item);
     }

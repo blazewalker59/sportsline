@@ -214,7 +214,11 @@ pub struct LineupPlayer {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StatPoints {
+    #[serde(default)]
+    pub stat_id: Option<i64>,
+    /// Named by the server when it isn't one of ESPN's (`fantasy_stats::stat_name`).
     #[serde(default)]
     pub label: Option<String>,
     pub value: f64,

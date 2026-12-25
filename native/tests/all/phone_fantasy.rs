@@ -363,3 +363,21 @@ fn nothing_offers_a_roster_move() {
         check(&rt, &format!("{tab:?}"));
     }
 }
+
+/// ESPN sends a stat's id and no name: the breakdown names it, as the web does.
+#[test]
+fn a_breakdown_names_each_stat() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    rt.update(|s, _| {
+        let l = leagues(s).leagues.iter_mut().find(|l| l.id == demo::NBA_POINTS).expect("the league");
+        let m = l.matchup.as_mut().expect("a Matchup");
+        // The fixtures name theirs, which ESPN doesn't.
+        m.mine.lineup.iter_mut().flat_map(|p| &mut p.breakdown).for_each(|b| b.label = None);
+    });
+    open(&mut rt, Page::Matchup(demo::NBA_POINTS.into()));
+    rt.update(|s, _| s.toggle_cell(demo::NBA_POINTS, "starters-m0"));
+    settle(&mut rt);
+    let said = said(&rt);
+    assert!(said.contains("Rebounds") && said.contains("FG made"), "{said}");
+    assert!(!said.lines().any(|l| l == "Stat"), "{said}");
+}
