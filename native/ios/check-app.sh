@@ -41,15 +41,16 @@ if otool -L "$exe" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/Syst
 
 # The Mac's sign-in listener has no place in a released iPhone app (docs/design/iphone.md).
 if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback sign-in listener is in it"; else ok "no loopback sign-in listener"; fi
-# Nothing in it can cash out or approve a trade (docs/design/iphone-cash-out.md). Roster moves are meant to be there.
-# The list of trades is only read; the linker can set another address right after its own.
+# It cashes out, sets Lineups and makes roster moves, each off for a phone until its Viewer turns it on
+# (docs/design/iphone-cash-out.md, iphone.md "ROSTER"). It never approves an Agent's trade: the list is only read, and
+# the linker can set another address right after its own.
+# (Release builds fold strings of 16 bytes or fewer into code, where `strings` can't see them: only longer ones prove anything.)
 strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/strings"
-# (Release builds fold strings of 16 bytes or fewer into code, where `strings` can't see them: only longer ones prove anything.
-# The Mac's wording for how a sale ended is shared, so it's in here; no address to send one to is.)
-money='/cash-out|[Hh]old to sell at|[Hh]old to cash out|market makers|/v1/trades/'
-if grep -Eq "$money" "$tmp/strings"; then no "it can move money: $(grep -Eo "$money" "$tmp/strings" | sort -u | tr '\n' ' ')"; else ok "no cash out, and no calls that move money"; fi
-# Setting a Lineup waits for its owner's approval (docs/design/iphone.md, "ROSTER").
-if grep -Eq 'lineup-changes\.json|Lineup change kept on this' "$tmp/strings"; then no "it can set a Lineup"; else ok "can't set a Lineup"; fi
+if grep -q '/v1/trades/' "$tmp/strings"; then no "it can approve a trade"; else ok "can't approve a trade"; fi
+grep -q '/cash-out' "$tmp/strings" && grep -q 'couldn’t save the sale' "$tmp/strings" && ok "cashes out" || no "cash out is missing"
+grep -q 'lineup-changes\.json' "$tmp/strings" && ok "sets a Lineup" || no "ROSTER is missing"
+# Only a development build stops itself mid-sale, or keeps moves to a server on this Mac.
+if grep -Eq 'SPORTSLINE_STOP_AT|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
 grep -q 'No answer from ESPN' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
 # It has no Alerts yet, so it can't bring up the system's question or send any (src/notify.rs).
 if strings -a "$exe" | grep -q 'requestAuthorizationWithOptions'; then no "it can ask to send notifications"; else ok "can't ask to send notifications"; fi

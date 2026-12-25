@@ -9,6 +9,7 @@ use super::sale::{Found, SEND_WITHIN, Sale, now};
 use crate::api::Client;
 use crate::api::accounts::Predictions;
 use crate::api::actions::{self, ActionError, CashOut, Raw, Transport, new_key};
+use crate::config::PRODUCTION_URL;
 use crate::log;
 
 #[derive(Clone, Debug)]
@@ -39,14 +40,24 @@ pub enum Answer {
     },
 }
 
-/// While cash out waits for its owner's approval, only a server on this Mac.
-pub fn local(base: &str) -> bool {
+/// Where a build may ask for prices and sell: an iPhone's released build only on Sportsline itself, and every
+/// other build (the simulator, this Mac, a development build) only on a server on this Mac.
+pub fn may_sell(base: &str) -> bool {
+    let released = cfg!(all(target_os = "ios", not(target_abi = "sim"), not(debug_assertions)));
+    sells_on(base, released)
+}
+
+fn sells_on(base: &str, released: bool) -> bool {
+    if released { base == PRODUCTION_URL } else { local(base) }
+}
+
+fn local(base: &str) -> bool {
     let host = base.split_once("://").map_or("", |(_, rest)| rest).split('/').next().unwrap_or_default();
     let name = host.strip_prefix("[::1]").map(|_| "localhost").unwrap_or_else(|| host.split(':').next().unwrap_or_default());
     base.starts_with("http://") && matches!(name, "127.0.0.1" | "localhost") && !host.contains('@')
 }
 
-pub const NOT_LOCAL: &str = "This build only cashes out against a server on this Mac.";
+pub const NOT_LOCAL: &str = "Cash out isn’t available here.";
 
 /// Sends nothing after `until`, however long iOS held the app still in between, and notes whether
 /// any try went without an answer.
@@ -83,7 +94,7 @@ fn send<T: Transport>(to: &T, s: &Sale) -> (Result<CashOut, ActionError>, bool) 
 
 pub fn run(client: &Client, ask: Ask) -> Answer {
     match ask {
-        Ask::Send(s) if !local(&client.base) => Answer::Sent { id: s.cash_out_id, result: Err(refusal()), lost: false },
+        Ask::Send(s) if !may_sell(&client.base) => Answer::Sent { id: s.cash_out_id, result: Err(refusal()), lost: false },
         Ask::Send(s) => {
             let (result, lost) = send(client, &s);
             log::info(
@@ -167,6 +178,23 @@ mod tests {
         let (r, lost) = send(&f, &sale(now() - SEND_WITHIN - 1));
         assert!(matches!(r, Err(ActionError::Uncertain(_))) && !lost);
         assert!(f.1.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_released_iphone_build_sells_only_on_sportsline() {
+        assert!(sells_on("https://sportsline.dev", true));
+        for no in [
+            "http://127.0.0.1:8799",
+            "http://sportsline.dev",
+            "https://sportsline.dev.example.com",
+            "https://sportsline.dev@example.com",
+            "",
+        ] {
+            assert!(!sells_on(no, true), "{no}");
+        }
+        assert!(!sells_on("https://sportsline.dev", false), "no other build ever does");
+        assert!(sells_on("http://127.0.0.1:8799", false));
+        assert!(!may_sell("https://sportsline.dev"), "this one is a Mac's");
     }
 
     #[test]

@@ -1,8 +1,7 @@
 # Cash out on the iPhone
 
-**Status: approved to build, against the stand-in Kalshi only. No build that can be installed contains it until the
-owner approves the finished screens and test results. Decided: a Prediction stays locked while its sale can't be confirmed
-(with the way out below), and no Face ID at first, with room left for it before the hold.**
+**Status: approved for TestFlight. Off for each phone until its Viewer turns it on. Decided: a Prediction stays locked while
+its sale can't be confirmed (with the way out below), and no Face ID at first, with room left for it before the hold.**
 
 It sells through the same `/api/v1` calls and server checks as the Mac app (docs/adr/0012, docs/api-v1.md). What's
 new is on the phone's side: iOS can stop the app in the middle of a sale, so the sale has to outlive the app.
@@ -138,14 +137,14 @@ This depends on PR 116, which lists iPhones beside Macs on that page and tells t
   and a Combo.
 - **Unit tests** for the phone's saved sale and its timings, beside the Mac's existing ones.
 
-## Keeping it out of builds
+## In builds
 
-- It's behind a `cash-out` build feature, off by default. While it waits for approval, the code also refuses to sell
-  unless the server is on this machine.
-- `ios/device.sh` and `ios/testflight.sh` refuse to build with it on.
-- `ios/check-app.sh` fails if the calls that sell are in the app. It checks this from build 3's read-only part on.
+- It's behind the `cash-out` feature, which `ios/build-rust.sh` turns on for every iPhone build.
+- A released iPhone build sells only on sportsline.dev. The simulator, a Mac and a development build sell only on a server
+  on this machine (`cash_out/net.rs`, `may_sell`), so no test can reach a real account.
+- `ios/check-app.sh` fails if it's missing, and if anything that approves an Agent's trade is there.
 
-After approval, the first real sale should be yours: one contract, on a phone you've switched on.
+The first real sale is its owner's: one contract, on a phone they've switched on.
 
 ## To decide
 

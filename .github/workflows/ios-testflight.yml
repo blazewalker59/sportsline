@@ -43,7 +43,7 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           targets: aarch64-apple-ios
       - name: Test the phone app
-        run: cargo test --locked --features phone
+        run: cargo test --locked --features phone,lineup,cash-out
       - name: Build and check
         if: ${{ !inputs.upload }}
         run: ios/testflight.sh --check

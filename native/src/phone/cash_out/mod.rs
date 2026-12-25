@@ -1,6 +1,6 @@
 //! Cash out on the iPhone (docs/design/iphone-cash-out.md): the quote and the hold are the Mac's
 //! (`cashout.rs`); from the hold on it's a [`Sale`], which outlives the app. Built only with the
-//! `cash-out` feature, which no build that can be installed has.
+//! `cash-out` feature, which every iPhone build has (ios/build-rust.sh).
 
 // There's a handful of sales at most: their size doesn't matter.
 #![allow(clippy::large_enum_variant)]

@@ -279,7 +279,7 @@ fn act(client: &Client, a: Act) -> Response {
         #[cfg(feature = "cash-out")]
         Act::Sale(ask) => Response::Sale(Box::new(crate::phone::cash_out::net::run(client, ask))),
         #[cfg(feature = "cash-out")]
-        Act::CashOut(Effect::Quote { key, .. }) if !crate::phone::cash_out::net::local(&client.base) => {
+        Act::CashOut(Effect::Quote { key, .. }) if !crate::phone::cash_out::net::may_sell(&client.base) => {
             Response::Quoted(key, Err(crate::phone::cash_out::net::refusal()))
         }
         #[cfg(any(not(target_os = "ios"), feature = "cash-out"))]
