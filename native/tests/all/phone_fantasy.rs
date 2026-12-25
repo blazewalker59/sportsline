@@ -413,10 +413,14 @@ fn category_players(tables: usize) -> sportsline::api::actions::FantasyPlayers {
         .collect();
     let columns: Vec<_> = COLUMNS.iter().map(|c| json!({ "key": c.0, "label": c.1, "reverse": c.0 == "11" })).collect();
     let titles = [None, Some("Pitchers")];
-    let tables: Vec<_> =
-        titles[..tables].iter().map(|t| json!({ "title": t, "columns": columns, "sort": "13/14", "total": 300, "players": players })).collect();
-    serde_json::from_value(json!({ "provider": "espn", "recentLabel": "Last 15", "positions": [{ "label": "PG", "ids": [1] }], "position": null,
-        "span": "season", "found": 300, "tables": tables, "offset": 0, "limit": 50, "more": true }))
+    let tables: Vec<_> = titles[..tables]
+        .iter()
+        .map(|t| json!({ "title": t, "columns": columns, "sort": "13/14", "total": 300, "players": players }))
+        .collect();
+    serde_json::from_value(
+        json!({ "provider": "espn", "recentLabel": "Last 15", "positions": [{ "label": "PG", "ids": [1] }], "position": null,
+        "span": "season", "found": 300, "tables": tables, "offset": 0, "limit": 50, "more": true }),
+    )
     .unwrap()
 }
 
@@ -425,8 +429,12 @@ fn who_is_available(rt: &mut Runtime<State>, tables: usize) {
     show(rt, demo::NBA, |l| l.tab = Tab::Players);
     tap_state(rt, |s| {
         let query = Default::default();
-        s.players =
-            Some(sportsline::app::act::Players { league_id: demo::NBA.into(), query, load: Load::Ready(category_players(tables)), drop: None });
+        s.players = Some(sportsline::app::act::Players {
+            league_id: demo::NBA.into(),
+            query,
+            load: Load::Ready(category_players(tables)),
+            drop: None,
+        });
     });
 }
 
@@ -450,34 +458,40 @@ fn within(rt: &Runtime<State>, table: &str, key: &str) -> [f32; 4] {
 
 /// Every wide table a phone shows, by touch: the figures go sideways, names and page staying; a
 /// finger going down moves the page and not the figures; and some of a column shows it goes on.
-fn sideways(rt: &mut Runtime<State>, size: (f32, f32), page: &str, table: &str, view: &str, what: &str) {
+fn sideways(rt: &mut Runtime<State>, page: &str, table: &str, view: &str, what: &str) {
     rt.update(|_, tx| tx.scroll_into_view(table.to_string()));
     settle(rt);
     let screen = rect(rt, "root").expect("the app");
-    let z = size.0 / screen[2];
+    // Under the header, not down by the dock.
+    let (v, over) = (within(rt, table, view), rect(rt, page).expect("the page")[1] + 80.0);
+    let at = (rt.scroll_offset_f64(page).unwrap().1 as f32 + v[1] - over).clamp(0.0, rt.scroll_max_f64(page).unwrap().1 as f32);
+    let page_key = page.to_string();
+    rt.update(move |_, tx| tx.scroll_to_instant(page_key, 0.0, at));
+    settle(rt);
     let v = within(rt, table, view);
     let path = rt.elements().iter().rfind(|e| !e.exiting && e.key.as_deref() == Some(view) && e.path.contains(table)).unwrap().path.clone();
     let (x, max) = (rt.scroll_offset_f64(&path).expect("it scrolls").0, rt.scroll_max_f64(&path).expect("it scrolls").0);
     assert!(max > 4.0, "{what}: {table} has nothing past its edge");
     assert_eq!(x, 0.0);
     // On its first rows in sight, clear of what's pinned over the page and of the dock.
-    let y = v[1].max(rect(rt, page).expect("the page")[1]) + 24.0;
+    let crown = rt.elements().iter().rfind(|e| !e.exiting && e.key.as_deref() == Some("crown")).map_or(0.0, |e| e.rect[1] + e.rect[3]);
+    let y = v[1].max(rect(rt, page).expect("the page")[1]).max(crown) + 24.0;
     assert!(y < rect(rt, "dock").map_or(screen[3], |d| d[1]), "{what}: {table} is at {v:?}");
     let down = rt.scroll_offset_f64(page).expect("the page").1;
-    drag(rt, ((v[0] + v[2] - 12.0) * z, y * z), ((v[0] + v[2] - 12.0 - 90.0) * z, (y + 3.0) * z));
+    drag(rt, (v[0] + v[2] - 12.0, y), ((v[0] + v[2] - 12.0 - 90.0), (y + 3.0)));
     let after = rt.scroll_offset_f64(&path).unwrap().0;
-    assert!(after > 3.0, "{what}: {table} went {after} of {max}: {v:?}, y {y}, screen {screen:?}, page {:?}, {:?}", rect(rt, page), rt.elements().iter().filter(|e| !e.exiting && e.rect[1] <= y && e.rect[1] + e.rect[3] >= y && e.rect[0] + e.rect[2] > v[0] + v[2] - 12.0).map(|e| e.path.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>());
+    assert!(after > 3.0, "{what}: {table} went {after} of {max}: {v:?}, y {y}, screen {screen:?}");
     assert_eq!(rt.scroll_offset_f64(page).unwrap().1, down, "{what}: {table} moved the page too");
     // To its end, and no further.
     for _ in 0..12 {
-        drag(rt, ((v[0] + v[2] - 12.0) * z, y * z), ((v[0] + 4.0) * z, y * z));
+        drag(rt, (v[0] + v[2] - 12.0, y), ((v[0] + 4.0), y));
     }
     let end = rt.scroll_offset_f64(&path).unwrap().0;
     assert!((end - rt.scroll_max_f64(&path).unwrap().0).abs() < 1.0, "{what}: {table} stops at {end} of {max}");
     // Down: the page goes, the figures don't.
     let (lo, hi) = (rt.scroll_offset_f64(page).unwrap().1, rt.scroll_max_f64(page).unwrap().1);
     if hi - lo > 80.0 {
-        drag(rt, ((v[0] + v[2] / 2.0) * z, (y + 60.0) * z), ((v[0] + v[2] / 2.0 + 3.0) * z, (y - 10.0) * z));
+        drag(rt, (v[0] + v[2] / 2.0, y), (v[0] + v[2] / 2.0 + 3.0, y - 70.0));
         assert!(rt.scroll_offset_f64(page).unwrap().1 > lo + 20.0, "{what}: {table} holds the page");
         assert_eq!(rt.scroll_offset_f64(&path).unwrap().0, end, "{what}: {table} went sideways as the page went down");
     }
@@ -485,21 +499,21 @@ fn sideways(rt: &mut Runtime<State>, size: (f32, f32), page: &str, table: &str, 
 
 #[test]
 fn every_wide_table_scrolls_sideways_by_touch() {
-    every(|rt, size, what| {
+    every(|rt, _, what| {
         for tables in [1, 2] {
             who_is_available(rt, tables);
             fits(rt, &format!("{what}: {tables} tables of Players"));
             // Each row's name beside its own figures, and each heading over them, wherever they are.
             for t in 0..tables {
                 let table = format!("available-table-{t}");
-                sideways(rt, size, "league-scroll", &table, "figures", what);
+                sideways(rt, "league-scroll", &table, "figures", what);
             }
             home(rt);
         }
         // A category Matchup's Lineup.
         open(rt, Page::Matchup(demo::NBA.into()));
         if rect(rt, "box-stats-view").is_some() {
-            sideways(rt, size, "matchup-scroll", "box-score", "box-stats-view", what);
+            sideways(rt, "matchup-scroll", "box-score", "box-stats-view", what);
         }
         home(rt);
         // Box scores.
@@ -516,7 +530,7 @@ fn every_wide_table_scrolls_sideways_by_touch() {
             for t in tables {
                 let path = rt.elements().iter().rfind(|e| e.key.as_deref() == Some("figures") && e.path.contains(&t)).unwrap().path.clone();
                 if rt.scroll_max_f64(&path).is_some_and(|m| m.0 > 4.0) {
-                    sideways(rt, size, "game-scroll", &t, "figures", what);
+                    sideways(rt, "game-scroll", &t, "figures", what);
                     seen += 1;
                 }
             }
@@ -527,11 +541,9 @@ fn every_wide_table_scrolls_sideways_by_touch() {
 }
 
 #[test]
-fn an_available_player_opens_and_the_list_says_why_it_cant_add() {
+fn an_available_player_opens() {
     let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
     who_is_available(&mut rt, 1);
-    assert!(said(&rt).contains("You can’t add or claim here yet."));
-    finger(&rt, "moves-web");
     // A heading sorts, and the rows stay while it's asked for.
     go(&mut rt, "sort-19");
     assert_eq!(rt.state.players.as_ref().unwrap().query.sort.as_deref(), Some("19"));

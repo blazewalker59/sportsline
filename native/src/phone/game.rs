@@ -12,7 +12,7 @@ use crate::api::{BoxTable, GameBox, GameDetail, GameSummary, Side, TeamRef, Time
 use crate::app::entity::{BoxView, scoring_plays};
 use crate::app::{Load, State};
 use crate::timeline::{game_stakes, is_live};
-use crate::ui::boxscore::{cut_columns, Leader, category_name, stat_leader, stat_lean, team_stats_of};
+use crate::ui::boxscore::{Leader, category_name, cut_columns, stat_leader, stat_lean, team_stats_of};
 use crate::ui::charts::{build_flow, flow_dots, flow_nearest, flow_plot};
 use crate::ui::format::*;
 use crate::ui::signal::*;
@@ -296,7 +296,13 @@ pub fn linescore(b: &GameBox, g: &GameSummary, f: Frame) -> Option<El> {
                 .w_full()
                 .min_w(0.0)
                 .child(col().child(el().size(team_w, HEAD)).child(team(&g.away_team)).child(team(&g.home_team)))
-                .child(row().w(0.0).grow(1.0).min_w(0.0).child(row().key("segments").w(0.0).grow(1.0).min_w(0.0).child(middle).scroll_x().scroll_edge_fade(FADE)))
+                .child(
+                    row()
+                        .w(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(row().key("segments").w(0.0).grow(1.0).min_w(0.0).child(middle).scroll_x().scroll_edge_fade(FADE)),
+                )
                 .child(
                     col()
                         .border_sides([0.0, 0.0, 0.0, 1.0], k.border)

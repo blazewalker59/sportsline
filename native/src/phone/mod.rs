@@ -482,11 +482,11 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 
 // ---------------------------------------------------------------- The app
 
-/// In front again: the sockets reconnect and read what they missed, and a new Sports Day is
-/// noticed. Nothing already here is read again.
+/// Behind another app, `/live` is let go. In front again, it's asked to answer or opened, reads
+/// what it missed, and a new Sports Day is noticed. Nothing already here is read again.
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
+    crate::live::in_front(visible);
     if visible {
-        crate::live::nudge();
         s.phone.tried = None; // a first load that failed is tried again now
         s.phone.predictions.look_again();
         s.phone.fantasy.look_again();

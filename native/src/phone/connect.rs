@@ -96,7 +96,7 @@ impl Attempt {
     pub fn redeem(self, base: &str, code: &str) -> Result<String, String> {
         const AGAIN: &str = "That sign-in didn't finish. Start again.";
         // A redirect would send the code and its verifier somewhere else.
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).redirects(0).user_agent(api::USER_AGENT).build();
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).redirects(0).user_agent(api::user_agent()).build();
         let body = serde_json::json!({ "code": code, "code_verifier": self.verifier, "state": self.state });
         let sent = agent
             .post(&format!("{}/native/connect/token", base.trim_end_matches('/')))

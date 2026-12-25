@@ -13,7 +13,6 @@ use crate::ui::matchup::{
     Rows, box_score, category_bars, day_date, day_label, day_nav, league_matchups, lineup_rows, pinned_header, sports_today,
 };
 use crate::ui::signal::*;
-use crate::ui::theme::*;
 
 const SCROLL: &str = "matchup-scroll";
 
@@ -117,15 +116,11 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         }
     };
     body = body.children(league_matchups(id, own_m, other.map(|(t, _)| *t), Some(SCROLL), k));
-    let from = if l.provider == "sleeper" { "Sleeper" } else { "ESPN Fantasy" };
-    let how = if m.categories.is_some() { "through yesterday plus today’s Starters, every" } else { "every" };
-    let source = wrapping(format!("From {from}: {how} couple of minutes.")).font(TEXT_XS).color(k.muted);
-    let mut foot = col().w_full().min_w(0.0).gap(8.0).child(source);
     // From the league's own screen, Back is the way there.
     if s.phone.nav.previous() != Some(&Page::League(id.to_string())) {
         let id = id.to_string();
         let open = super::wide_key("matchup-league", "League page", false, k);
-        foot = foot.child(open.on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::League(id.clone()), tx)));
+        body = body.child(open.on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::League(id.clone()), tx)));
     }
-    shell(title, nav::crown(Some(colors.0), Some(colors.1), f), Some(pinned), body.child(foot))
+    shell(title, nav::crown(Some(colors.0), Some(colors.1), f), Some(pinned), body)
 }

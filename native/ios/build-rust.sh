@@ -19,7 +19,7 @@ set --
 [ "$PLATFORM_NAME" = iphonesimulator ] && set -- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$SRCROOT/Simulator.entitlements"
 env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   DEVELOPER_DIR="$DEVELOPER_DIR" IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" \
-  CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none \
+  SPORTSLINE_BUILD="$CURRENT_PROJECT_VERSION" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none \
   nice -n 15 cargo rustc --locked -j "${CARGO_BUILD_JOBS:-4}" --profile "$profile" --features "$features" \
   --bin sportsline-phone --target "$target" -- "$@"
 mkdir -p "$(dirname "$out")"

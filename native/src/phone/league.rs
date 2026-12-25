@@ -15,8 +15,8 @@ use crate::api::fantasy_extras::{ActivityEntry, ActivityItem, LeagueActivity, Le
 use crate::app::fantasy_extras::LeagueTab;
 use crate::app::{Load, State};
 use crate::media::source::fantasy_headshot;
-use crate::ui::fantasy_extras as fx;
 use crate::ui::boxscore::cut_columns;
+use crate::ui::fantasy_extras as fx;
 use crate::ui::format::*;
 use crate::ui::images;
 use crate::ui::matchup::{injury_abbrev, injury_color, position, pts, score_text};
@@ -744,19 +744,8 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
         _ => return c.child(nav::waiting("available Players", &[420.0], k)),
     };
     let c = c.child(filters(d, &p.query, k));
-    let site = format!("{}/fantasy/{}", s.config.base, l.id);
-    // Only ESPN's leagues can be moved in, on the web either.
-    let why = if l.provider == "espn" { "You can’t add or claim here yet." } else { "Add Players in Sleeper’s app." };
-    let mut moves = row().key("no-moves").w_full().min_w(0.0).min_h(TOUCH).gap(10.0).center_y().child(
-        wrapping(why).font(TEXT_XS).color(k.muted).w(0.0).grow(1.0).min_w(0.0),
-    );
-    if l.provider == "espn" {
-        moves = moves.child(super::kalshi::link_key("moves-web", "On the web", "Add or claim Players on the web", site, k));
-    }
-    let c = c.child(moves);
-    let foot = wrapping(format!("From {}.", source(l))).font(TEXT_XS).color(k.muted);
     if d.found == 0.0 {
-        return c.child(super::game::quiet("no-players", "No available Player matches that.", k)).child(foot);
+        return c.child(super::game::quiet("no-players", "No available Player matches that.", k));
     }
     let mut c = c.child(label(format!("{} {}", num(d.found), plural(d.found, "Player", "Players")), k));
     // What's asked for isn't here yet: the rows stay, dimmed, so the columns keep their place.
@@ -783,7 +772,7 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
             by,
         )));
     }
-    c.child(foot)
+    c
 }
 
 /// A stat table of them, as the web's (AvailableTable.tsx): the Player stays put while every stat
@@ -823,11 +812,11 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, f: Frame) 
                 .w(*w)
                 .h(TOUCH)
                 .center()
-                .child(
-                    text(format!("{}{way}", x.label.to_uppercase()))
-                        .font(LABEL_3XS.tracking(0.0))
-                        .color(if on { k.fg } else { k.muted }),
-                )
+                .child(text(format!("{}{way}", x.label.to_uppercase())).font(LABEL_3XS.tracking(0.0)).color(if on {
+                    k.fg
+                } else {
+                    k.muted
+                }))
                 .on_press(move |s: &mut State| {
                     let by = by.clone();
                     query(s, move |q| {

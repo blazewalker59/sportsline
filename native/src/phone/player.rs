@@ -19,8 +19,8 @@ use crate::api::{League, Side, TeamRef, TimelineItem};
 use crate::app::entity::PlayerPane;
 use crate::app::{Load, State};
 use crate::timeline::{day_title, is_live};
-use crate::ui::entity::{clock, day};
 use crate::ui::boxscore::cut_columns;
+use crate::ui::entity::{clock, day};
 use crate::ui::format::*;
 use crate::ui::matchup::{injury_color, injury_label, sport_league};
 use crate::ui::signal::*;
@@ -242,7 +242,11 @@ fn recent(o: &PlayerOverview, f: Frame, k: Sig) -> El {
             }
             figures = figures.child(line);
         }
-        row().w_full().min_w(0.0).child(people).child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
+        row()
+            .w_full()
+            .min_w(0.0)
+            .child(people)
+            .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
     } else {
         let mut heads = ruled(row(), false, k).w_full().h(HEAD).pl(10.0).pr(12.0).center_y().child(head("Game").w(names_w - 10.0));
         heads = heads

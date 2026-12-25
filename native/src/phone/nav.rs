@@ -163,7 +163,7 @@ pub fn due(at: &mut Option<Instant>, every: Duration, tx: &mut Tx) -> bool {
     due
 }
 
-/// The Game on top gets its own `/live?game=` socket.
+/// The Game on top gets all its events.
 fn follow_top(s: &mut State) {
     let game = match s.phone.nav.top() {
         Page::Game(id) => Some(id.clone()),
