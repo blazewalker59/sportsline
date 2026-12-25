@@ -184,6 +184,8 @@ pub fn sign_out(s: &mut State) {
             }
         });
     }
+    #[cfg(feature = "cash-out")]
+    super::cash_out::signed_out(s);
     s.signed_out(None);
 }
 

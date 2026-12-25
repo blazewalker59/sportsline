@@ -131,11 +131,11 @@ fn act(a: Act) -> Response {
         Act::React { item_id, emoji, .. } => Response::Reacted { item_id, emoji, result: Ok(()) },
         Act::ReadMarker { read_at, .. } => Response::ReadMarked { read_at, result: Ok(()) },
         Act::LeagueOrder { order, hidden, .. } => Response::LeagueOrdered(Ok(LeagueSettings { order, hidden })),
-        Act::CashOut(Effect::Quote { prediction_id, count, .. }) => {
+        Act::CashOut(Effect::Quote { prediction_id, count, key }) => {
             let combo = prediction_id == "pr_3";
             let held = if combo { 60.0 } else { 40.0 };
             let n = count.unwrap_or(held);
-            Response::Quoted(Ok(CashOutQuote {
+            let q = CashOutQuote {
                 kind: if combo { "combo" } else { "single" }.into(),
                 cash_out_id: if combo { "co_demo_combo".into() } else { "co_demo".into() },
                 prediction_id,
@@ -152,7 +152,8 @@ fn act(a: Act) -> Response {
                 }),
                 expires_at: now_plus(if combo { 300 } else { 30 }),
                 error: None,
-            }))
+            };
+            Response::Quoted(key, Ok(q))
         }
         Act::CashOut(Effect::Poll { cash_out_id }) => {
             let maker = MakerQuote { id: "mq_demo".into(), price: 0.19, gross: 11.4, fees: 0.8, net: 10.6 };
@@ -160,6 +161,8 @@ fn act(a: Act) -> Response {
         }
         Act::CashOut(Effect::Sell { cash_out_id, .. }) => Response::Sold(Ok(demo_cash_out(&cash_out_id, "filled", None))),
         Act::CashOut(Effect::Cancel { .. } | Effect::Refresh) => Response::CashOutClosed,
+        #[cfg(feature = "cash-out")]
+        Act::Sale(a) => Response::Sale(Box::new(crate::phone::cash_out::demo(a))),
         Act::Trades => Response::Trades(Ok(Trading { key: None, spent_today: 0.0, trades: vec![demo_trade("pending")] })),
         Act::Decide { id, approve, .. } => {
             Response::Decided { id, result: Ok(Some(demo_trade(if approve { "filled" } else { "rejected" }))) }

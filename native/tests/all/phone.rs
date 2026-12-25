@@ -3,6 +3,9 @@
 
 #[path = "phone_ask.rs"]
 mod ask;
+#[cfg(feature = "cash-out")]
+#[path = "phone_cash_out.rs"]
+mod cash_out;
 #[path = "phone_fantasy.rs"]
 mod fantasy;
 #[path = "phone_moves.rs"]
@@ -909,6 +912,8 @@ fn a_failed_reread_keeps_what_is_shown() {
 }
 
 /// This build can't sell: no screen offers it.
+/// Not in a build without the `cash-out` feature, which is every one that can be installed.
+#[cfg(not(feature = "cash-out"))]
 #[test]
 fn nothing_offers_to_cash_out() {
     let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);

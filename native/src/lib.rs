@@ -13,6 +13,11 @@
 //! - `media`: team logos, headshots and League marks (async loader, disk cache, `/logo`).
 //! - `update`: in-app updates (Check for Updates…, the signed manifest, install and rollback).
 
+// Cash out waits for its owner's approval: until then it can't be built for an iPhone at all, only for
+// the simulator and this Mac (docs/design/iphone-cash-out.md).
+#[cfg(all(feature = "cash-out", target_os = "ios", not(target_abi = "sim")))]
+compile_error!("the `cash-out` feature isn't approved for a build that can be installed");
+
 pub mod api;
 pub mod app;
 pub mod auth;

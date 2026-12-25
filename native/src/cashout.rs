@@ -114,6 +114,11 @@ impl CashOutFlow {
         Effect::Quote { prediction_id: self.prediction_id.clone(), key: self.quote_key.clone(), count: self.count }
     }
 
+    /// Whether its price was last asked for with this key.
+    pub fn asked_with(&self, key: &str) -> bool {
+        self.quote_key == key
+    }
+
     /// A Combo's open request, if any (to cancel when leaving or asking again).
     fn open_request(&self) -> Option<String> {
         match &self.phase {

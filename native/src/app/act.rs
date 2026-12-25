@@ -411,14 +411,16 @@ impl State {
                 self.notice = Some(Notice { text: "Saved. All shows the Leagues you left on, in this order.".into(), scope: None });
             }
             Response::LeagueOrdered(Err(e)) => self.fail(&e),
-            Response::Quoted(r) => {
-                if let Some(sheet) = &mut self.cash {
+            Response::Quoted(key, r) => {
+                // A price asked for from a sheet since closed, or for another count, isn't this one's.
+                if let Some(sheet) = self.cash.as_mut().filter(|c| c.flow.asked_with(&key)) {
                     let effects = sheet.flow.quoted(r, Utc::now());
                     self.run_cash(effects);
                 }
             }
             Response::CashOutStatus(r) => {
-                if let Some(sheet) = &mut self.cash {
+                let its = |c: &CashSheet| r.as_ref().map_or(true, |a| c.flow.wants_poll().as_deref() == Some(&a.id));
+                if let Some(sheet) = self.cash.as_mut().filter(|c| its(c)) {
                     let effects = sheet.flow.status(r);
                     self.run_cash(effects);
                 }

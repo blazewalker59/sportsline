@@ -6,6 +6,8 @@
 pub mod ask;
 #[cfg(target_os = "ios")]
 mod auth_sheet;
+#[cfg(feature = "cash-out")]
+pub mod cash_out;
 // Only a phone's sheet answers; a Mac just draws and tests this.
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod connect;
@@ -98,6 +100,9 @@ pub struct Phone {
     pub reacting: Option<react::Reacting>,
     /// Roster moves: the one being put together, and any still unsettled.
     pub moves: moves::Moves,
+    /// Sales held for on this phone, and the sheet that makes them.
+    #[cfg(feature = "cash-out")]
+    pub sales: cash_out::Sales,
     /// The sign-in the sheet is up for: its secrets, and nothing else's.
     attempt: Option<connect::Attempt>,
 }
@@ -157,9 +162,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
-    // Over the keyboard, while a bid is typed.
+    // Over the keyboard, while a bid, or a number of contracts, is typed.
     let up = Frame { bottom: f.bottom.max(cx.keyboard_inset() / zoom), ..f };
     root = root.children(moves::sheet(s, up));
+    #[cfg(feature = "cash-out")]
+    {
+        root = root.children(cash_out::sheet(s, up));
+    }
     root.children(fantasy::who_has(s, f)).children(notice(s, f)).children(react::bar(s, f))
 }
 
@@ -487,6 +496,8 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     crate::live::in_front(visible);
     moves::on_visibility(s, visible);
+    #[cfg(feature = "cash-out")]
+    cash_out::on_visibility(s, visible);
     if visible {
         s.phone.tried = None; // a first load that failed is tried again now
         s.phone.predictions.look_again();
@@ -639,6 +650,10 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     changed |= nav::poll(s, tx);
     changed |= moves::poll(s, tx);
     changed |= refresh::poll(s, tx);
+    #[cfg(feature = "cash-out")]
+    {
+        changed |= cash_out::poll(s, tx);
+    }
     if s.phone.refreshing && !s.page_loading && !s.phone.refresh.asked() {
         s.phone.refreshing = false;
         changed = true;
@@ -657,6 +672,10 @@ fn setup(s: &mut State, _: rune::Waker) {
     s.phone.predictions.dismissed = crate::prefs::load().sharp_dismissed;
     if let Some(dir) = crate::prefs::dir() {
         moves::load(s, moves::record::Book::Dir(dir));
+    }
+    #[cfg(feature = "cash-out")]
+    if let Some(dir) = crate::prefs::dir() {
+        cash_out::load(s, cash_out::sale::Book::Dir(dir));
     }
     if cfg!(debug_assertions) {
         s.phone.open_first = std::env::var("SPORTSLINE_OPEN").ok();

@@ -14,6 +14,8 @@ esac
 features=phone profile=dev dir=debug
 [ "$CONFIGURATION" = Release ] && profile=release dir=release
 [ -n "$SPORTSLINE_FEATURES" ] && features="$features,$SPORTSLINE_FEATURES"
+# Not approved for a phone yet (docs/design/iphone-cash-out.md).
+case "$PLATFORM_NAME,$features," in iphoneos*,cash-out,*) echo "error: cash-out is for the simulator only" >&2; exit 1 ;; esac
 # The simulator reads an app's identity, which its Keychain needs, from a section Xcode's own linker adds.
 set --
 [ "$PLATFORM_NAME" = iphonesimulator ] && set -- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$SRCROOT/Simulator.entitlements"

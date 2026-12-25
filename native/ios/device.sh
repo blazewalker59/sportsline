@@ -4,6 +4,9 @@
 # It lasts 7 days, then run it again. No universal link and no push: a free account can't sign those.
 set -e
 cd "$(dirname "$0")/.."
+# Cash out isn't approved for a phone (docs/design/iphone-cash-out.md).
+case ",${SPORTSLINE_FEATURES:-},${FEATURES:-}," in *cash-out*) echo "device.sh: not with cash-out" >&2; exit 2 ;; esac
+if grep -Eq '^default *=.*(cash-out)' Cargo.toml || grep -q 'cash-out' ios/App.xcconfig ios/Sportsline.xcodeproj/project.pbxproj; then echo "device.sh: cash-out is switched on in the project" >&2; exit 2; fi
 : "${TEAM:?}" "${PHONE:?}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 # Its own id: an id a free team has used can't be registered by the paid one later.
@@ -13,4 +16,6 @@ ID="${ID:-dev.sportsline.phone.personal}"
 xcodebuild -quiet -project ios/Sportsline.xcodeproj -scheme Sportsline -configuration Release \
   -destination "id=$PHONE" -derivedDataPath target/xcode-device -allowProvisioningUpdates -allowProvisioningDeviceRegistration build \
   PRODUCT_BUNDLE_IDENTIFIER="$ID" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_ENTITLEMENTS=Personal.entitlements SPORTSLINE_FEATURES=loopback
+app=target/xcode-device/Build/Products/Release-iphoneos/Sportsline.app
+if strings -a "$app/Sportsline" | grep -Eq '/cash-outs/|/cash-out/quote|minProceeds'; then echo "device.sh: this build can sell; not installing it" >&2; exit 1; fi
 xcrun devicectl device install app --device "$PHONE" target/xcode-device/Build/Products/Release-iphoneos/Sportsline.app
