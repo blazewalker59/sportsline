@@ -154,12 +154,13 @@ fn top_bar(s: &State, ui: Ui) -> El {
         right = right.child(text(s.config.host().to_string()).key("host").font(LABEL_LIGHT).color(k.muted).mr(4.0));
     }
     // Quick Jump and the shortcuts, where a mouse user finds the keyboard's features.
-    let jump =
-        keys::hinted_pill("quick-jump", "⌕ JUMP", "go.palette", keys::At::Under, k).label("Quick jump").on_press_tx(|s: &mut State, tx| {
+    let jump = keys::hinted_pill("quick-jump", "⌕ JUMP", "go.palette", keys::At::Under, k).label("Quick jump").on_press(
+        |s: &mut State, tx: &mut rune::Tx| {
             s.open_palette(tx);
-        });
-    let help = keys::hinted_pill("help-button", "?", "help.shortcuts", keys::At::Under, k).label("Keyboard shortcuts").on_press_tx(
-        |s: &mut State, tx| {
+        },
+    );
+    let help = keys::hinted_pill("help-button", "?", "help.shortcuts", keys::At::Under, k).label("Keyboard shortcuts").on_press(
+        |s: &mut State, tx: &mut rune::Tx| {
             s.open_help(tx);
         },
     );

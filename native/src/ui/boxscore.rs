@@ -276,7 +276,7 @@ fn stat_table(t: &BoxTable, tkey: &str, name: &str, team: &TeamRef, game_id: &st
             name_cell = name_cell
                 .role("button")
                 .description("Return opens the player")
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_entity(Open::Player(id.clone()), Some(tx)));
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_entity(Open::Player(id.clone()), Some(tx)));
         }
         let mut line = row().h(28.0).center_y().w_full().min_w(0.0).child(name_cell);
         for c in 0..cols {

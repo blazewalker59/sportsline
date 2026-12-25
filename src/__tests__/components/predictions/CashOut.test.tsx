@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderScreen } from '../screenHarness'
 import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import {
@@ -9,6 +9,7 @@ import {
   KalshiActions,
 } from '@/components/predictions/CashOut'
 import { HoldKey } from '@/components/signal/HoldKey'
+import { TooSoon } from '@/lib/userError'
 
 const server = vi.hoisted(() => ({
   getKalshiLinks: vi.fn(),
@@ -21,9 +22,11 @@ const server = vi.hoisted(() => ({
   cancelCashOutQuote: vi.fn(() => Promise.resolve({})),
 }))
 vi.mock('@/lib/kalshi/cashOutServer', () => server)
-vi.mock('@/lib/kalshi/server', () => ({
-  syncKalshiNow: () => Promise.resolve({}),
-}))
+const kalshi = vi.hoisted(() => ({ syncKalshiNow: vi.fn() }))
+vi.mock('@/lib/kalshi/server', () => kalshi)
+beforeEach(() => {
+  kalshi.syncKalshiNow.mockResolvedValue({})
+})
 
 afterEach(() => {
   cleanup()
@@ -293,6 +296,32 @@ async function holdToCashOut() {
   fireEvent.click(hold)
   fireEvent.click(hold)
 }
+
+describe('a sale past the refresh limit', () => {
+  it.each(['filled', 'partial'])(
+    'stays on screen as it is (%s), and says nothing of the limit',
+    async (status) => {
+      server.getCashOutPreview.mockResolvedValue(preview())
+      server.cashOutSingle.mockResolvedValue(sale({ status }))
+      kalshi.syncKalshiNow.mockRejectedValue(new TooSoon(42))
+      await holdToCashOut()
+      const head = status === 'filled' ? 'Sold' : 'Partly sold'
+      expect(await screen.findByText(head)).toBeTruthy()
+      await vi.waitFor(() =>
+        expect(kalshi.syncKalshiNow).toHaveBeenCalledTimes(1),
+      )
+      // Asked for as this sale's own, which the limit doesn't hold back.
+      expect(kalshi.syncKalshiNow).toHaveBeenCalledWith({
+        data: { cashOutId: 'x' },
+      })
+      await new Promise((done) => setTimeout(done, 20))
+      expect(screen.getByText(head)).toBeTruthy()
+      expect(screen.getByText('$69.98')).toBeTruthy()
+      expect(screen.queryByText(/just refreshed|Not sold|Couldn’t/)).toBeNull()
+      expect(server.cashOutSingle).toHaveBeenCalledTimes(1)
+    },
+  )
+})
 
 describe('a sale whose answer was lost', () => {
   it('shows it sold when it went through, never sending it again', async () => {

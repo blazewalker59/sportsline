@@ -48,6 +48,10 @@ export interface CloudflareEnv {
   VAPID_SUBJECT?: string
   /** Production's one host; every other host redirects to it. Unset locally. */
   CANONICAL_HOST?: string
+  /** The iPhone apps' IDs, `<Team ID>.<bundle id>` (native/appleAppSite.ts). */
+  IOS_APP_IDS?: string
+  /** Limits phone sign-ins per address (src/lib/native/connect.ts). */
+  SIGN_IN_LIMIT?: RateLimit
   /** 32 bytes, base64: seals Viewers' Kalshi keys (docs/adr/0003). */
   KALSHI_ENCRYPTION_KEY?: string
   /** 32 bytes, base64: seals Viewers' ESPN session cookies (docs/adr/0004). */

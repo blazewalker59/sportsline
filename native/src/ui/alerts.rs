@@ -111,7 +111,7 @@ fn device(s: &State, k: Sig) -> El {
                     pill("alerts-open-settings", "OPEN SETTINGS", k)
                         .label("Open Notifications in System Settings")
                         .press_on_return()
-                        .on_press_tx(|_: &mut State, tx| {
+                        .on_press(|_: &mut State, tx: &mut rune::Tx| {
                             let url = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
                             if let Err(e) = tx.open_url(url) {
                                 crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));

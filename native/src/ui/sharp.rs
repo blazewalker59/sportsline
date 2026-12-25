@@ -39,7 +39,7 @@ fn open_url(key: impl Into<String>, label: &str, url: String, k: Sig) -> El {
         .radius(9.0)
         .fill(k.surface)
         .border(1.0, k.border)
-        .on_press_tx(move |_: &mut State, tx| {
+        .on_press(move |_: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 crate::log::warn("ui", format!("couldn't open {url}: {e:?}"));
             }

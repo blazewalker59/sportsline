@@ -852,6 +852,7 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       leagues: me.leagues,
       priceDisplay: me.priceDisplay,
       scopes: (await api('/api/v1/timeline/scopes')).body,
+      device: { name: 'Mac', scopes: ['read', 'account'] },
     })
     expect(viewer).not.toHaveProperty('firstRunDone')
     expect(viewer).not.toHaveProperty('isAdmin')
