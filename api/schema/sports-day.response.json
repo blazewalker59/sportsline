@@ -1,0 +1,22 @@
+{
+  "title": "sports-day.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/EnsuredDay",
+  "$defs": {
+    "EnsuredDay": {
+      "type": "object",
+      "properties": {
+        "games": {
+          "type": "integer"
+        },
+        "loading": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "games",
+        "loading"
+      ]
+    }
+  }
+}
