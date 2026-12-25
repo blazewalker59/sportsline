@@ -31,7 +31,25 @@ pub fn info(area: &str, msg: impl AsRef<str>) {
 }
 
 pub fn warn(area: &str, msg: impl AsRef<str>) {
-    eprintln!("sportsline {area}: {}", redact(msg.as_ref()));
+    let line = format!("sportsline {area}: {}", redact(msg.as_ref()));
+    #[cfg(target_os = "ios")]
+    system(&line);
+    #[cfg(not(target_os = "ios"))]
+    eprintln!("{line}");
+}
+
+/// An installed iPhone app's stderr goes nowhere. The system's log can be read in Console, from a Mac with
+/// the phone plugged in.
+#[cfg(target_os = "ios")]
+#[allow(unsafe_code)]
+fn system(line: &str) {
+    use objc2_foundation::NSString;
+    unsafe extern "C" {
+        fn NSLog(format: *const NSString, ...);
+    }
+    let (format, line) = (NSString::from_str("%{public}@"), NSString::from_str(line));
+    // One `%@`, one object, both alive for the call.
+    unsafe { NSLog(&*format, &*line) }
 }
 
 #[cfg(test)]

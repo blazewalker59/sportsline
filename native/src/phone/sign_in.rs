@@ -147,7 +147,9 @@ fn answer(s: &mut State, id: u64, how: Closed) -> Option<(Attempt, String)> {
             Ok(code) => return Some((tried, code)),
             Err(SignInError::Denied) => s.signed_out(Some("Signing in with Google was cancelled.".into())),
             Err(e) => {
-                log::warn("auth", format!("sign-in came back without a code ({e:?})"));
+                if matches!(e, SignInError::Server(_)) {
+                    log::warn("auth", "sign-in came back with the server's error");
+                }
                 s.signed_out(Some("That sign-in didn't finish. Start again.".into()));
             }
         },

@@ -233,6 +233,10 @@ failure reason attached. The app starts again on 2 only when that reason is ther
 verifier. Any other failure of 1 does the same, and after a cancel the next try is by 2, so a phone that reports an
 unconfirmed link some other way still signs in. This needs confirming on a real iPhone.
 
+**The fragment.** Google's redirect to us ends in `#`, and WebKit carries a fragment over every redirect after it, so the
+address the app gets ends in `#` too. The app drops the fragment before reading anything. (testflight-1 didn't, and refused
+every real sign-in; the server's `&end=1` is there for it.) A refused return logs which check failed, never a value.
+
 ### Beside the Mac's flow
 
 - Same `/native/connect`, cookie, Google step, device-token kind, default scopes (`read`, `account`) and cap of 10,

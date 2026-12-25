@@ -73,22 +73,39 @@ impl Attempt {
         )
     }
 
-    /// The code in the address the sheet came back with, if it's the answer to this attempt.
+    /// The code in the address the sheet came back with, if it's the answer to this attempt. A refusal's
+    /// reason is logged, never what was in the address.
     pub fn code(&self, url: &str) -> Result<String, SignInError> {
-        let query = url.strip_prefix(&self.way.redirect()).and_then(|rest| rest.strip_prefix('?')).ok_or(SignInError::NoToken)?;
+        let refuse = |why: &str| {
+            log::warn("auth", format!("sign-in came back by {:?}, refused: {why}", self.way));
+            SignInError::NoToken
+        };
+        // Google's own redirect ends in `#`, and WebKit carries a fragment over every redirect after it, on to
+        // this address. It's no part of the answer.
+        let url = url.split_once('#').map_or(url, |(before, _)| before);
+        let rest = url.strip_prefix(&self.way.redirect()).ok_or_else(|| refuse("another address"))?;
+        let query = rest.strip_prefix('?').ok_or_else(|| refuse(if rest.is_empty() { "no query" } else { "another path" }))?;
         // One of each, so nothing can be read two ways.
         let one = |key: &str| {
             let mut all = query_params(query, key);
-            all.next().filter(|_| all.next().is_none())
+            match (all.next(), all.next()) {
+                (Some(v), None) => Ok(v),
+                (None, _) => Err("missing"),
+                _ => Err("given twice"),
+            }
         };
-        if one("state").as_deref() != Some(self.state.as_str()) {
-            return Err(SignInError::NoToken);
+        let state = one("state").map_err(|e| refuse(&format!("state {e}")))?;
+        if state != self.state {
+            return Err(refuse("state doesn't match"));
         }
-        if let Some(e) = one("error") {
+        if let Ok(e) = one("error") {
             return Err(if e == "access_denied" { SignInError::Denied } else { SignInError::Server(e) });
         }
-        let sound = |c: &String| c.len() == 43 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        one("code").filter(sound).ok_or(SignInError::NoToken)
+        let code = one("code").map_err(|e| refuse(&format!("code {e}")))?;
+        if code.len() != 43 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err(refuse("code malformed"));
+        }
+        Ok(code)
     }
 
     /// Trade the code for this phone's token. Never sent twice: the server spends the code on the
@@ -162,6 +179,7 @@ pub fn closed(code: isize, reason: Option<String>) -> Closed {
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::ops::Add;
 
     use super::*;
 
@@ -286,6 +304,36 @@ mod tests {
             "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"token\":\"other\"}",
         ] {
             assert!(redeem(reply).0.unwrap_err().ends_with("Start again."));
+        }
+    }
+
+    #[test]
+    fn a_fragment_carried_from_google_is_no_part_of_the_answer() {
+        for way in [Way::Link, Way::Scheme] {
+            let a = Attempt::new(way).unwrap();
+            for end in ["", "#", "#_=_", "#top", "#state=other&code=other", "&end=1", "&end=1#", "#a#b"] {
+                assert_eq!(a.code(&back(&a, &format!("code={CODE}")).add(end)), Ok(CODE.into()), "{way:?} {end}");
+                assert_eq!(a.code(&back(&a, "error=access_denied").add(end)), Err(SignInError::Denied), "{way:?} {end}");
+            }
+            // Either order, other parameters beside them, and characters written as %XX.
+            let (to, s) = (way.redirect(), &a.state);
+            assert_eq!(a.code(&format!("{to}?state={s}&scope=email+openid&authuser=0&code={CODE}#")), Ok(CODE.into()));
+            assert_eq!(a.code(&format!("{to}?code=%41{}&state={s}#", &CODE[1..])), Ok(CODE.into()));
+            // And as strict as before with one.
+            for bad in [
+                format!("{to}?code={CODE}&state=wrong#"),
+                format!("{to}?code={CODE}&state={s}x#"),
+                format!("{to}?code={CODE}&state={s}%23"),
+                format!("{to}?code={CODE}#state={s}"),
+                format!("{to}?state={s}#code={CODE}"),
+                format!("{to}?code={CODE}&state={s}&state={s}#"),
+                format!("{to}?code={CODE}&code={CODE}&state={s}#"),
+                format!("{to}?code=short&state={s}#"),
+                format!("{to}/?code={CODE}&state={s}#"),
+                format!("https://example.com/#{to}?code={CODE}&state={s}"),
+            ] {
+                assert_eq!(a.code(&bad), Err(SignInError::NoToken), "{bad}");
+            }
         }
     }
 
