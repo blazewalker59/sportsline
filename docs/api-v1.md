@@ -179,6 +179,16 @@ A live Game's `situation` is `{ segmentLabel, detail }`, `detail` tagged by `lea
 | `nba`, `cbb` | `onCourt`: Player ids on the court (absent at halftime) |
 | `nhl` | `strength` ("BOS power play (5 on 4)", "5 on 5"), `intermission` |
 
+### `POST /api/v1/sports-days/{sportsDay}/ensure`
+
+A past Sports Day has no Games until someone opens it. Call this when the Viewer goes to one: if none are stored, each League's schedule is read from its Source and finished Games start backfilling. An action like the [others](#actions): a device token with `account`, and an `Idempotency-Key` (a fresh one each time the day is opened). Schema: `sports-day.response.json`.
+
+```json
+{ "games": 14, "loading": true }
+```
+
+`games` is how many the day has now. `loading` means they were stored just now: read `/timeline` and `/games` again after about 3, 8, 15 and 30 seconds, as the web does, while their Plays arrive. False means there's nothing to wait for. Safe to call for any day: one already stored costs no Source call, and a day with no Games is remembered for 24 hours. Today, days ahead and days more than 30 days back answer `{ "games": 0, "loading": false }` whatever they have. It can take a few seconds.
+
 ## Items
 
 A `TimelineItem` (on `/timeline`, `/games/{id}` and `/live`) is a Play, a Game Milestone (`kind: "milestone"`) or an Overturn (`kind: "overturn"`). Besides its facts:
