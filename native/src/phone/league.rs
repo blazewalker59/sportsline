@@ -1,6 +1,10 @@
-//! A Fantasy league's screen (fantasy/LeagueScreen.tsx), in the web's tabs: its Matchups and Scoring
-//! leaders, its Standings (and what they'd be with everyone's best Lineup), who's available, its
-//! Activity, and its History.
+//! A Fantasy league, all of it on one screen: the Viewer's Matchup (`matchup`), the league's other
+//! Matchups and Scoring leaders, its Standings (and what they'd be with everyone's best Lineup), who's
+//! available, its Activity, and its History. Without a Matchup it opens on the league.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use rune::tok::TextStyle;
 use rune::{Align, Color, El, Tx, col, el, icon, row, text};
@@ -14,8 +18,10 @@ use super::{FADE, Frame, TOUCH, icons, timeline};
 use crate::api::accounts::{FantasyLeague, FantasyLeaguePage, LeaderPlayer, Matchup, OtherSide, ScoringLeaders, Standings, TeamPlace};
 use crate::api::actions::{AvailablePlayer, FantasyPlayers, PlayerTable, PlayersQuery};
 use crate::api::fantasy_extras::{ActivityEntry, ActivityItem, LeagueActivity, LeagueHistory, LeagueWhatIf, ScoreRecord};
+use crate::app::act::Players;
 use crate::app::fantasy_extras::LeagueTab;
 use crate::app::{Load, State};
+use crate::backend::Request;
 use crate::media::source::fantasy_headshot;
 use crate::ui::boxscore::cut_columns;
 use crate::ui::fantasy_extras as fx;
@@ -25,28 +31,35 @@ use crate::ui::matchup::{injury_abbrev, injury_color, position, pts, score_text}
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
     #[default]
-    Overview,
+    Matchup,
+    League,
     Standings,
     Players,
     Activity,
     History,
 }
 
-const TABS: [(Tab, &str); 5] = [
-    (Tab::Overview, "Overview"),
+const TABS: [(Tab, &str); 6] = [
+    (Tab::Matchup, "Matchup"),
+    (Tab::League, "League"),
     (Tab::Standings, "Standings"),
     (Tab::Players, "Players"),
     (Tab::Activity, "Activity"),
     (Tab::History, "History"),
 ];
 
+/// A section read longer ago than this is read again when it's come back to, under what's shown.
+const STALE: Duration = Duration::from_secs(60);
+
 /// A league's screen, as it was left.
 #[derive(Clone, Debug, Default)]
 pub struct Look {
     pub tab: Tab,
+    /// The Matchup's score has scrolled away: it's pinned in one line.
+    pub score_gone: bool,
     /// The Standings as they'd be with every team's best Lineup.
     pub what_if: bool,
     /// The leaders among teams rather than Players, and over the Matchup rather than today.
@@ -55,6 +68,79 @@ pub struct Look {
     pub position: Option<String>,
     /// The Category opened to its whole list.
     pub category: Option<i64>,
+    /// The other tabs' first reads have been asked for, and when each section last was.
+    ahead: bool,
+    asked: HashMap<Tab, Instant>,
+}
+
+/// What was read of a league while another was on screen.
+#[derive(Default)]
+pub struct Kept {
+    page: Option<FantasyLeaguePage>,
+    players: Option<(Players, rune::TextEdit)>,
+}
+
+thread_local! {
+    /// How far down each tab of the league on screen is.
+    static DOWN: RefCell<HashMap<(String, Tab), f32>> = RefCell::default();
+}
+
+fn scroller(tab: Tab) -> String {
+    format!("league-{tab:?}-scroll").to_lowercase()
+}
+
+/// The tab shown: no Matchup, no Matchup tab.
+pub fn tab(s: &State, id: &str) -> Tab {
+    match s.phone.fantasy.leagues.get(id).map(|l| l.tab).unwrap_or_default() {
+        Tab::Matchup if known(s, id).is_some_and(|l| l.matchup.is_none()) => Tab::League,
+        t => t,
+    }
+}
+
+/// The league as the list has it (which is where a change shows at once), or as its own page does.
+fn known<'a>(s: &'a State, id: &str) -> Option<&'a FantasyLeague> {
+    let page = || s.league.as_ref().filter(|(open, _)| open == id).and_then(|(_, l)| l.ready());
+    find(s, id).or_else(|| page().map(|p| &p.league))
+}
+
+/// Its screen is being opened: on the Viewer's own Matchup, from the top.
+pub fn opened(s: &mut State, id: &str) {
+    let look = s.phone.fantasy.leagues.entry(id.to_string()).or_default();
+    (look.tab, look.score_gone, look.ahead) = (Tab::Matchup, false, false);
+    DOWN.with_borrow_mut(HashMap::clear);
+    super::fantasy::open_matchup(s, id);
+}
+
+/// Go to a tab as it was left; the one shown goes to its top.
+pub fn select(s: &mut State, id: &str, to: Tab, tx: &mut Tx) {
+    if tab(s, id) == to {
+        tx.scroll_to(scroller(to), 0.0, 0.0);
+        return;
+    }
+    change(s, id, |l| l.tab = to);
+    let y = DOWN.with_borrow(|d| d.get(&(id.to_string(), to)).copied()).unwrap_or(0.0);
+    tx.scroll_to_instant(scroller(to), 0.0, y);
+    tx.scroll_into_view_in("league-tabs", format!("league-tab-{to:?}").to_lowercase());
+}
+
+/// The Viewer's own Matchup, from wherever its league is shown.
+pub fn show_own(s: &mut State, id: &str, tx: &mut Tx) {
+    if *s.phone.nav.top() != Page::League(id.to_string()) {
+        return nav::open(s, Page::League(id.to_string()), tx);
+    }
+    let other = s.close_other_matchup();
+    show_matchup(s, id, other, tx);
+}
+
+fn show_matchup(s: &mut State, id: &str, top: bool, tx: &mut Tx) {
+    if top {
+        DOWN.with_borrow_mut(|d| d.remove(&(id.to_string(), Tab::Matchup)));
+        s.phone.fantasy.leagues.entry(id.to_string()).or_default().score_gone = false;
+        if tab(s, id) == Tab::Matchup {
+            return tx.scroll_to_instant(scroller(Tab::Matchup), 0.0, 0.0);
+        }
+    }
+    select(s, id, Tab::Matchup, tx);
 }
 
 fn look(s: &mut State) -> Option<&mut Look> {
@@ -79,13 +165,75 @@ pub fn change(s: &mut State, id: &str, to: impl FnOnce(&mut Look)) {
     let look = s.phone.fantasy.leagues.entry(id.to_string()).or_default();
     to(look);
     let look = look.clone();
-    if let Some(tab) = section(&look) {
-        s.select_league_tab(id, tab);
+    let tab = look.tab;
+    if let Some(section) = section(&look) {
+        s.select_league_tab(id, section);
+        if old(s, id, tab) {
+            s.reread_league_tab(id, section);
+        }
     }
-    if look.tab == Tab::Players && s.players.as_ref().is_none_or(|p| p.league_id != id) {
-        s.players_search = Default::default();
-        s.browse_players(id);
+    if tab == Tab::Players && !browse(s, id) && old(s, id, tab) {
+        ask(s, |_| {});
     }
+}
+
+/// Whether what a tab shows was asked for a while ago; it's then being asked for now.
+fn old(s: &mut State, id: &str, tab: Tab) -> bool {
+    let asked = &mut s.phone.fantasy.leagues.entry(id.to_string()).or_default().asked;
+    let old = asked.get(&tab).is_some_and(|at| at.elapsed() >= STALE);
+    if old || !asked.contains_key(&tab) {
+        asked.insert(tab, Instant::now());
+    }
+    old
+}
+
+/// Read who's available, unless this league's already are.
+fn browse(s: &mut State, id: &str) -> bool {
+    if s.players.as_ref().is_some_and(|p| p.league_id == id) {
+        return false;
+    }
+    let search = std::mem::take(&mut s.players_search);
+    if let Some(p) = s.players.take() {
+        let was = p.league_id.clone();
+        s.phone.fantasy.kept.entry(was).or_default().players = Some((p, search));
+    }
+    match s.phone.fantasy.kept.get_mut(id).and_then(|k| k.players.take()) {
+        Some((p, search)) => {
+            (s.players, s.players_search) = (Some(p), search);
+            ask(s, |_| {});
+        }
+        None => s.browse_players(id),
+    }
+    true
+}
+
+/// Read a league for its screen: over what was last read of it, when it was.
+pub fn swap(s: &mut State, id: &str) {
+    if let Some((was, Load::Ready(p))) = s.league.take() {
+        s.phone.fantasy.kept.entry(was).or_default().page = Some(p);
+    }
+    match s.phone.fantasy.kept.get_mut(id).and_then(|k| k.page.take()) {
+        Some(p) => {
+            s.league = Some((id.to_string(), Load::Ready(p)));
+            s.request(Request::League(id.to_string()));
+        }
+        None => s.open_league(id.to_string()),
+    }
+}
+
+/// Once the league itself is in, read what the tabs looked at most show, so they open filled.
+pub fn read_ahead(s: &mut State, id: &str) -> bool {
+    let ready = s.league.as_ref().is_some_and(|(open, l)| open == id && l.ready().is_some());
+    let look = s.phone.fantasy.leagues.entry(id.to_string()).or_default();
+    if !ready || std::mem::replace(&mut look.ahead, true) {
+        return false;
+    }
+    s.select_league_tab(id, LeagueTab::Activity);
+    browse(s, id);
+    for t in [Tab::Activity, Tab::Players] {
+        old(s, id, t);
+    }
+    true
 }
 
 pub fn reread(s: &mut State, id: &str) {
@@ -94,7 +242,10 @@ pub fn reread(s: &mut State, id: &str) {
         s.reread_league_tab(id, tab);
     }
     if look.tab == Tab::Players {
-        s.query_players(|_| {});
+        ask(s, |_| {});
+    }
+    if look.tab == Tab::Matchup {
+        s.reread_matchup(id);
     }
 }
 
@@ -135,10 +286,8 @@ fn again(s: &mut State) {
 pub fn view(s: &State, id: &str, f: Frame) -> El {
     let k = f.k;
     let load = s.league.as_ref().filter(|(open, _)| open == id).map(|(_, l)| l);
-    let page = load.and_then(Load::ready);
-    // Its row in the list says who it is before its page is in.
-    let known = page.map(|p| &p.league).or_else(|| find(s, id));
-    let title = match known {
+    let l = known(s, id);
+    let title = match l {
         Some(l) => {
             let under = [Some(source(l).to_string()), l.team_name.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             row().min_w(0.0).shrink().gap(8.0).center_y().child(league_mark(&l.sport, 22.0)).child(
@@ -153,9 +302,28 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         None => text("League").font(TITLE).color(k.fg),
     };
     let look = s.phone.fantasy.leagues.get(id).cloned().unwrap_or_default();
-    let shell = |pinned, body: El| nav::screen("league", None, title, pinned, body, f, |e| e.on_scroll_offset(timeline::on_pull));
-    let mut body = col().key(format!("league-{:?}", look.tab)).gap(20.0).children(super::fantasy::reading_again(s, k));
-    if let Some(e) = known.and_then(|l| l.last_error.as_ref()) {
+    let now = tab(s, id);
+    let shell = |crown, pinned, body: El| {
+        let at = (id.to_string(), now);
+        nav::screen("league", crown, title, pinned, body, f, |e| {
+            e.key(scroller(now)).on_scroll_offset(move |p| {
+                DOWN.with_borrow_mut(|d| d.insert(at.clone(), p.offset[1].max(0.0)));
+                timeline::on_pull(p);
+            })
+        })
+    };
+    let mut body = col().key(format!("league-{now:?}")).gap(20.0).children(super::fantasy::reading_again(s, k));
+    let Some(l) = l else {
+        // Neither the list nor its own page has it yet.
+        return match (load, &s.fantasy) {
+            (Some(Load::Failed(why)), _) if why == GONE => shell(None, None, nav::problem("league", why, k)),
+            (Some(Load::Failed(why)), _) | (_, Load::Failed(why)) => {
+                shell(None, None, body.child(nav::trouble("league-error", "Couldn’t load this league.", why, again, k)))
+            }
+            _ => shell(None, None, body.child(nav::waiting("the league", &[80.0, 160.0, 420.0], k))),
+        };
+    };
+    if let Some(e) = &l.last_error {
         body = body.child(
             well(col(), k)
                 .key("league-sync-error")
@@ -168,56 +336,88 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
                 .child(wrapping(e.clone()).font(TEXT_XS).color(k.muted)),
         );
     }
-    let page = match load {
-        Some(Load::Ready(p)) => p,
-        Some(Load::Failed(why)) if why == "That's no longer there." => return shell(None, nav::problem("league", why, k)),
-        Some(Load::Failed(why)) => {
-            return shell(None, body.child(nav::trouble("league-error", "Couldn’t load this league.", why, again, k)));
-        }
-        _ => return shell(None, body.child(nav::waiting("the league", &[190.0, 70.0, 260.0], k))),
+    let own = l.matchup.as_ref();
+    let under = match (own, now) {
+        (Some(m), Tab::Matchup) => super::matchup::pinned(s, id, m, look.score_gone, f),
+        (Some(m), _) if slim_everywhere() => Some(super::matchup::slim(s, id, m, f)),
+        _ => None,
     };
-    let body = match look.tab {
-        Tab::Overview => overview(s, page, &look, body, f),
-        Tab::Standings => body.child(standings(s, page, &look, f)),
-        Tab::Players => body.child(players(s, &page.league, f)),
-        Tab::Activity => body.child(activity(s, &page.league, k)),
-        Tab::History => body.child(history(s, &page.league, f)),
+    let pinned = Some(col().w_full().child(tabs(id, now, own.is_some(), f)).children(under));
+    let crown = own.filter(|_| now == Tab::Matchup).and_then(|m| super::matchup::crown(s, id, m, f));
+    // These need the league's own page.
+    let page = |body: El, show: &dyn Fn(&FantasyLeaguePage, El) -> El| match load {
+        Some(Load::Ready(p)) => show(p, body),
+        Some(Load::Failed(why)) if why == GONE => body.child(nav::problem("league", why, k)),
+        Some(Load::Failed(why)) => body.child(nav::trouble("league-error", "Couldn’t load this league.", why, again, k)),
+        _ => body.child(nav::waiting("the league", &[190.0, 70.0, 260.0], k)),
     };
-    shell(Some(tabs(id, look.tab, f)), body)
+    let body = match (now, own) {
+        (Tab::Matchup, Some(m)) => super::matchup::view(s, l, m, body, f),
+        (Tab::Matchup | Tab::League, _) => page(body, &|p, body| overview(s, p, &look, body, f)),
+        (Tab::Standings, _) => page(body, &|p, body| body.child(standings(s, p, &look, f))),
+        (Tab::Players, _) => body.child(players(s, l, f)),
+        (Tab::Activity, _) => body.child(activity(s, l, k)),
+        (Tab::History, _) => body.child(history(s, l, f)),
+    };
+    shell(crown, pinned, body)
 }
 
-fn tabs(id: &str, now: Tab, f: Frame) -> El {
+const GONE: &str = "That's no longer there.";
+
+/// A trial, for screenshots: the Matchup's score in one line over the other tabs too.
+fn slim_everywhere() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("SPORTSLINE_SLIM").is_some()
+}
+
+fn tabs(id: &str, now: Tab, matchup: bool, f: Frame) -> El {
+    /// A letter of the label face, and the least room at a name's sides.
+    const LETTER: f32 = 6.7;
+    const PAD: f32 = 7.0;
     let k = f.k;
-    // All five have room on most phones; else the tray scrolls.
-    let fits = f.width >= 376.0;
+    let shown = || TABS.into_iter().filter(|(t, _)| matchup || *t != Tab::Matchup);
+    let room = f.width - 32.0 - 8.0;
+    // All of them where they fit; else as many as do with half of the next, so the tray plainly goes on.
+    let widths: Vec<f32> = shown().map(|(_, n)| n.len() as f32 * LETTER).collect();
+    let all = widths.iter().sum::<f32>() + widths.len() as f32 * (2.0 * PAD + 1.0);
+    let fits = all <= room;
+    let pad = (1..widths.len())
+        .rev()
+        .map(|n| {
+            let (whole, half) = (widths[..n].iter().sum::<f32>(), widths[n] / 2.0);
+            (room - whole - half - n as f32) / (2 * n + 1) as f32
+        })
+        .find(|p| *p >= PAD)
+        .unwrap_or(PAD);
     let mut keys = row().key("league-tabs").role("tablist").label("League").gap(1.0).padding(4.0);
     if fits {
         keys = keys.w_full();
     }
-    for (tab, name) in TABS {
+    for (tab, name) in shown() {
         let on = tab == now;
         let id = id.to_string();
-        let cap = segment(row(), on, k)
+        let mut cap = segment(row(), on, k)
             .key(format!("league-tab-{}", name.to_lowercase()))
             .role("tab")
             .label(name)
             .checked(on)
             .focusable(true)
-            .px(if fits { 3.0 } else { 9.0 })
-            .grow(1.0)
             .shrink_by(0.0)
             .h(TOUCH - 4.0)
             .center()
             .radius(10.0)
             .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD.tracking(0.0)).color(if on { k.fg } else { k.muted }));
+        cap = if fits { cap.grow(1.0).px(3.0) } else { cap.px(pad) };
         keys = keys.child(cap.on_press(move |s: &mut State, tx: &mut Tx| {
-            change(s, &id, |l| l.tab = tab);
-            tx.scroll_to_instant("league-scroll", 0.0, 0.0);
+            select(s, &id, tab, tx);
             tx.haptic(rune::Haptic::Selection);
         }));
     }
     let tray = well(row().w_full().min_w(0.0), k).radius(13.0);
-    let tray = if fits { tray.child(keys) } else { tray.clip_rounded(13.0).child(keys.scroll_x().w(0.0).grow(1.0)) };
+    let tray = if fits {
+        tray.child(keys)
+    } else {
+        tray.clip_rounded(13.0).child(keys.scroll_x().scroll_edge_fade(FADE).scroll_margin(28.0).w(0.0).grow(1.0))
+    };
     row().w_full().px(16.0).pb(8.0).child(tray)
 }
 
@@ -326,8 +526,8 @@ fn other(id: &str, own: &Matchup, left: &OtherSide, right: Option<&OtherSide>, t
     let Some(team) = left.team_id else { return c };
     let id = id.to_string();
     c.focusable(true).press_scale(0.98).on_press(move |s: &mut State, tx: &mut Tx| {
-        nav::open(s, Page::Matchup(id.clone()), tx);
         s.open_other(&id, team);
+        show_matchup(s, &id, true, tx);
     })
 }
 
@@ -761,7 +961,7 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
             }
             e.on_press(move |s: &mut State, tx: &mut Tx| {
                 ask(s, |q| q.offset = (i64::from(q.offset) + by).max(0) as u32);
-                tx.scroll_to_instant("league-scroll", 0.0, 0.0);
+                tx.scroll_to_instant(scroller(Tab::Players), 0.0, 0.0);
             })
         };
         let by = i64::from(PlayersQuery::PAGE);

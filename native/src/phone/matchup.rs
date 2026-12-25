@@ -1,64 +1,128 @@
-//! A Fantasy Matchup in full (fantasy/MatchupSheet.tsx): the score pinned, then a category
-//! Matchup's days and categories or a points Matchup's race, both Lineups with each Player's Game,
-//! and the league's other Matchups, each opening in this one's place. Drawn from the Mac's parts.
+//! A league's Matchup tab (fantasy/MatchupSheet.tsx): the score, then a category Matchup's days and
+//! categories or a points Matchup's race, and both Lineups with each Player's Game. The Viewer's own,
+//! or another of the league's in its place. Drawn from the Mac's parts.
 
-use rune::{El, Tx, col, row, text};
+use rune::tok::TextStyle;
+use rune::{Color, El, Tx, col, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, fantasy, timeline};
-use crate::api::accounts::LineupPlayer;
+use super::{Frame, TOUCH, fantasy};
+use crate::api::accounts::{FantasyLeague, LineupPlayer, Matchup};
 use crate::app::{Load, State};
 use crate::ui::fantasy_extras as fx;
 use crate::ui::matchup::{
-    Rows, box_score, category_bars, day_date, day_label, day_nav, league_matchups, lineup_rows, pinned_header, sports_today,
+    Rows, box_score, category_bars, day_date, day_label, day_nav, lineup_rows, pinned_header, score_text, sports_today, starters_in_play,
 };
 use crate::ui::signal::*;
+use crate::ui::theme::*;
 
-const SCROLL: &str = "matchup-scroll";
+/// The Matchup in view: the Viewer's own, or the other one opened in its place once it's read.
+fn in_view<'a>(s: &'a State, id: &str, own: &'a Matchup) -> (Option<&'a Matchup>, bool) {
+    match s.fx.leagues.get(id).and_then(|e| e.other.as_ref()) {
+        None => (Some(own), true),
+        Some((_, load)) => (load.ready(), false),
+    }
+}
 
-pub fn view(s: &State, id: &str, f: Frame) -> El {
+fn colors(m: &Matchup, own: bool, k: Sig) -> (Color, Color) {
+    matchup_colors(m.mine.team_id, m.opponent.as_ref().and_then(|o| o.team_id), own, k)
+}
+
+/// Its two colors, for the top of the screen.
+pub fn crown(s: &State, id: &str, own_m: &Matchup, f: Frame) -> Option<El> {
+    let (m, own) = in_view(s, id, own_m);
+    let (a, b) = colors(m?, own, f.k);
+    nav::crown(Some(a), Some(b), f)
+}
+
+/// What stays under the tabs: the way back to the Viewer's own from another, and the score once its
+/// card has scrolled away.
+pub fn pinned(s: &State, id: &str, own_m: &Matchup, gone: bool, f: Frame) -> Option<El> {
     let k = f.k;
-    let shell = |title: String, crown, pinned, body: El| {
-        let title = text(title).font(TITLE).color(k.fg).truncate().shrink().min_w(0.0);
-        nav::screen("matchup", crown, title, pinned, body, f, |e| e.on_scroll_offset(timeline::on_pull))
+    let (m, own) = in_view(s, id, own_m);
+    if own {
+        return m.filter(|_| gone).map(|m| slim(s, id, m, f));
+    }
+    let owned = id.to_string();
+    let back = nav::small_key("own-matchup", "‹ Your Matchup", k)
+        .on_press(move |s: &mut State, tx: &mut Tx| super::league::show_own(s, &owned, tx));
+    let mut line = row().w_full().h(TOUCH).px(16.0).gap(12.0).center_y().justify_between().child(back);
+    if let Some(m) = m.filter(|_| gone) {
+        line = line.child(figures(m, k).key("slim-score"));
+    }
+    Some(line)
+}
+
+/// "101.3 – 105.3", who's ahead in bold.
+fn figures(m: &Matchup, k: Sig) -> El {
+    let theirs = m.opponent.as_ref().map(|o| o.score);
+    let figure = |v: f64, ahead: bool| {
+        text(score_text(m, v))
+            .font(TextStyle::new(15.0, if ahead { 700.0 } else { 500.0 }).features("\"tnum\""))
+            .color(if ahead { k.fg } else { k.muted })
+            .shrink_by(0.0)
     };
+    let mut r = row().gap(6.0).center_y().shrink_by(0.0).child(figure(m.mine.score, theirs.is_none_or(|t| m.mine.score > t)));
+    if let Some(t) = theirs {
+        r = r.child(text("–").font(TEXT_XS).color(k.muted)).child(figure(t, t > m.mine.score));
+    }
+    r
+}
+
+/// The Viewer's Matchup in one line: it opens in full.
+pub fn slim(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
+    let k = f.k;
+    let name = |t: &str| text(t.to_string()).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0);
+    let mut mine = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).center_y();
+    if starters_in_play(s, m).0 > 0 {
+        mine = mine.child(led_lit(6.0).role("img").label("Starters in play"));
+    }
+    let said = match &m.opponent {
+        Some(o) => format!("{} {}, {} {}. Open the Matchup", m.mine.name, score_text(m, m.mine.score), o.name, score_text(m, o.score)),
+        None => format!("{} {}, bye week. Open the Matchup", m.mine.name, score_text(m, m.mine.score)),
+    };
+    let other = m.opponent.as_ref().map_or("Bye", |o| &o.name);
+    let id = id.to_string();
+    row()
+        .key("slim-score")
+        .role("button")
+        .label(said)
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .h(TOUCH)
+        .px(16.0)
+        .gap(10.0)
+        .center_y()
+        .child(mine.child(name(&m.mine.name)))
+        .child(figures(m, k))
+        .child(row().w(0.0).grow(1.0).min_w(0.0).justify_end().child(name(other)))
+        .on_press(move |s: &mut State, tx: &mut Tx| super::league::show_own(s, &id, tx))
+}
+
+pub fn view(s: &State, l: &FantasyLeague, own_m: &Matchup, body: El, f: Frame) -> El {
+    let k = f.k;
+    let id = l.id.as_str();
     let again: fn(&mut State) = |s| {
         nav::retry_failed(s);
     };
-    let Some((l, own_m)) = fantasy::find(s, id).and_then(|l| Some((l, l.matchup.as_ref()?))) else {
-        let name = fantasy::find(s, id).map_or("Matchup".to_string(), |l| l.name.clone());
-        let body = match &s.fantasy {
-            Load::Failed(why) => nav::trouble("fantasy-error", "Couldn’t load your leagues.", why, again, k),
-            Load::Ready(_) => super::game::quiet("no-matchup", "No Matchup this week.", k),
-            _ => nav::waiting("the Matchup", &[80.0, 160.0, 420.0], k),
-        };
-        return shell(name, None, None, body);
-    };
     let e = s.fx.leagues.get(id);
-    let other = e.and_then(|e| e.other.as_ref());
-    let own = other.is_none();
-    let title = own_m.league_name.clone().unwrap_or_else(|| l.name.clone());
-    let mut body = col().key("matchup-body").w_full().min_w(0.0).gap(20.0).children(fantasy::reading_again(s, k));
-    if !own {
-        let back = nav::small_key("own-matchup", "‹ Your Matchup", k).on_press(|s: &mut State, tx: &mut Tx| {
-            s.close_other_matchup();
-            tx.scroll_to_instant(SCROLL, 0.0, 0.0);
+    let (m, own) = in_view(s, id, own_m);
+    let Some(m) = m else {
+        return body.child(match e.and_then(|e| e.other.as_ref()) {
+            Some((_, Load::Failed(why))) => nav::trouble("other-error", "Couldn’t load this Matchup.", why, again, k),
+            _ => nav::waiting("the Matchup", &[80.0, 420.0], k),
         });
-        body = body.child(row().child(back));
-    }
-    let m = match other {
-        None => own_m,
-        Some((_, Load::Ready(m))) => m,
-        Some((team, load)) => {
-            body = body.child(match load {
-                Load::Failed(why) => nav::trouble("other-error", "Couldn’t load this Matchup.", why, again, k),
-                _ => nav::waiting("the Matchup", &[80.0, 420.0], k),
-            });
-            return shell(title, None, None, body.children(league_matchups(id, own_m, Some(*team), Some(SCROLL), k)));
-        }
     };
-    let colors = matchup_colors(m.mine.team_id, m.opponent.as_ref().and_then(|o| o.team_id), own, k);
-    let pinned = col().w_full().px(16.0).pb(10.0).child(pinned_header(s, l, m, own, colors, k));
+    let colors = colors(m, own, k);
+    let of = id.to_string();
+    let score = pinned_header(s, l, m, own, colors, k).on_visible(move |s: &mut State, on, _: &mut Tx| {
+        // Under another screen, or another tab, nothing is visible.
+        if *s.phone.nav.top() == Page::League(of.clone()) && super::league::tab(s, &of) == super::league::Tab::Matchup {
+            s.phone.fantasy.leagues.entry(of.clone()).or_default().score_gone = !on;
+        }
+    });
+    let mut body = body.child(score);
     let (summary, day) = e.map(|e| (e.summary, e.day)).unwrap_or_default();
     let today = sports_today(s);
     let shown = day.map_or(today, |d| day_date(m, d, today));
@@ -116,14 +180,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             body
         }
     };
-    body = body.children(league_matchups(id, own_m, other.map(|(t, _)| *t), Some(SCROLL), k));
-    // From the league's own screen, Back is the way there.
-    if s.phone.nav.previous() != Some(&Page::League(id.to_string())) {
-        let id = id.to_string();
-        let open = super::wide_key("matchup-league", "League page", false, k);
-        body = body.child(open.on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::League(id.clone()), tx)));
-    }
-    shell(title, nav::crown(Some(colors.0), Some(colors.1), f), Some(pinned), body)
+    body
 }
 
 /// Whether the race has two scores to draw a line between (`race_card` adds the one shown now).

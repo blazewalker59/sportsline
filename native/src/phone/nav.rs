@@ -34,17 +34,16 @@ pub enum Page {
     /// Every Prediction, the Record, Sharp picks and the Kalshi connection (the web's `/predictions`).
     Predictions,
     Prediction(String),
-    /// The Viewer's leagues and connections (the web's `/fantasy`), a league, and its Matchup.
+    /// The Viewer's leagues and connections (the web's `/fantasy`), and a league with its Matchup.
     Fantasy,
     League(String),
-    Matchup(String),
 }
 
 impl Page {
     /// What of the shared history it shows; Predictions and Fantasy are read from lists of their own.
     fn open(&self) -> Option<Open> {
         match self {
-            Page::Home | Page::Predictions | Page::Prediction(_) | Page::Fantasy | Page::League(_) | Page::Matchup(_) => None,
+            Page::Home | Page::Predictions | Page::Prediction(_) | Page::Fantasy | Page::League(_) => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
             Page::Play(id) => Some(Open::Play(id.clone())),
             Page::Player(id) => Some(Open::Player(id.clone())),
@@ -105,11 +104,11 @@ pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
     if *s.phone.nav.top() == page {
         return;
     }
-    if let Page::Matchup(id) = &page {
-        super::fantasy::open_matchup(s, id);
-    }
     if s.phone.nav.previous() == Some(&page) {
         return back(s, tx);
+    }
+    if let Page::League(id) = &page {
+        super::league::opened(s, id);
     }
     if let Some(what) = page.open() {
         s.open_entity(what, None);
@@ -241,7 +240,7 @@ fn failed(s: &State, page: &Page) -> bool {
             "fantasy" => matches!(s.fantasy, Load::Failed(_)),
             _ => false,
         },
-        Page::Fantasy | Page::League(_) | Page::Matchup(_) => super::fantasy::failed(s, page),
+        Page::Fantasy | Page::League(_) => super::fantasy::failed(s, page),
         Page::Predictions => {
             let record = s.more.record.as_ref().is_some_and(|(_, l)| matches!(l, Load::Failed(_)));
             matches!(s.preds, Load::Failed(_)) || matches!(s.more.slate, Load::Failed(_)) || record
@@ -291,7 +290,7 @@ pub fn retry_failed(s: &mut State) -> bool {
             }
             Page::Home if s.scope == "fantasy" => super::fantasy::retry(s, p),
             Page::Home | Page::Predictions | Page::Prediction(_) => super::predictions::retry(s, p),
-            Page::Fantasy | Page::League(_) | Page::Matchup(_) => super::fantasy::retry(s, p),
+            Page::Fantasy | Page::League(_) => super::fantasy::retry(s, p),
         }
     }
     !pages.is_empty()
@@ -312,7 +311,7 @@ pub fn refresh(s: &mut State) {
             }
         }
         Page::Predictions | Page::Prediction(_) => super::ask::refresh(s, Service::Kalshi),
-        Page::Fantasy | Page::League(_) | Page::Matchup(_) => super::ask::refresh(s, Service::Fantasy),
+        Page::Fantasy | Page::League(_) => super::ask::refresh(s, Service::Fantasy),
         Page::Player(_) | Page::Team(_) => {
             s.reread_pane();
         }
@@ -376,7 +375,6 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Prediction(id) => (format!("page-{id}"), super::prediction::view(s, id, f)),
                 Page::Fantasy => ("page-fantasy".into(), super::fantasy::view(s, f)),
                 Page::League(id) => (format!("page-league-{id}"), super::league::view(s, id, f)),
-                Page::Matchup(id) => (format!("page-matchup-{id}"), super::matchup::view(s, id, f)),
             };
             NavigationPage::new(key, "", content).hide_bar(true).background(f.k.bg)
         })
@@ -423,7 +421,7 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
             .scroll_edge_fade(24.0),
     );
     // These are read again by a pull; `/live` keeps the others.
-    let pulled = matches!(key, "player" | "team" | "predictions" | "prediction" | "fantasy" | "league" | "matchup");
+    let pulled = matches!(key, "player" | "team" | "predictions" | "prediction" | "fantasy" | "league");
     let feed = if pulled { super::timeline::under_pull(feed, f.k) } else { feed };
     let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     if let Some(c) = crown {

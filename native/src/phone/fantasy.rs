@@ -48,6 +48,8 @@ pub struct Look {
     games_asked: HashMap<String, Instant>,
     /// Each league's screen, as it was left.
     pub leagues: HashMap<String, league::Look>,
+    /// What was read of the leagues that aren't on screen, shown at once when one is again.
+    pub kept: HashMap<String, league::Kept>,
     /// Waivers whose every claim is shown.
     pub claims: HashSet<String>,
     /// The list of leagues is being put in order, and the one under the finger.
@@ -145,7 +147,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let top = s.phone.nav.top().clone();
     let here = match &top {
         Page::Home => s.scope == "fantasy",
-        Page::Fantasy | Page::League(_) | Page::Matchup(_) => true,
+        Page::Fantasy | Page::League(_) => true,
         _ => false,
     };
     if !here || s.query.is_none() {
@@ -159,10 +161,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && s.league.as_ref().is_none_or(|(open, _)| open != id)
     {
         s.phone.fantasy.league_asked = Some(Instant::now());
-        s.open_league(id.clone());
+        league::swap(s, id);
         changed = true;
     }
-    if let Page::Matchup(id) = &top
+    if let Page::League(id) = &top {
+        changed |= league::read_ahead(s, id);
+    }
+    if let Page::League(id) = &top
         && s.matchup_sel.as_ref() != Some(id)
         && find(s, id).is_some()
     {
@@ -184,7 +189,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         s.phone.fantasy.league_asked = asked;
     }
-    if let Page::Matchup(id) = &top {
+    if let Page::League(id) = &top
+        && league::tab(s, id) == league::Tab::Matchup
+    {
         let mut asked = s.phone.fantasy.matchup_asked;
         if nav::due(&mut asked, MATCHUP_REFRESH, tx) {
             s.reread_matchup(id);
@@ -219,13 +226,12 @@ fn read_games(s: &mut State, top: &Page, tx: &mut Tx) -> bool {
     let today = sports_today(s);
     let mut days: Vec<NaiveDate> = vec![];
     match top {
-        Page::Matchup(id) => {
+        Page::League(id) => {
             let (day, summary) = s.fx.leagues.get(id).map(|e| (e.day, e.summary)).unwrap_or_default();
             if let Some(m) = fx::matchup_in_view(s, id).filter(|_| !summary) {
                 days = days_of(m, day.map_or(today, |d| crate::ui::matchup::day_date(m, d, today)));
             }
         }
-        Page::League(id) => days = find(s, id).and_then(|l| l.matchup.as_ref()).map(|m| days_of(m, today)).unwrap_or_default(),
         _ => {
             for m in s.fantasy.ready().iter().flat_map(|f| &f.leagues).filter(|l| l.enabled).filter_map(|l| l.matchup.as_ref()) {
                 days.extend(days_of(m, today));
@@ -271,7 +277,6 @@ pub fn reread_all(s: &mut State, top: &Page, asked: bool) {
             s.request(Request::League(id.clone()));
             league::reread(s, id);
         }
-        Page::Matchup(id) => s.reread_matchup(id),
         _ => {}
     }
 }
@@ -279,11 +284,12 @@ pub fn reread_all(s: &mut State, top: &Page, asked: bool) {
 pub fn failed(s: &State, page: &Page) -> bool {
     let list = matches!(s.fantasy, Load::Failed(_));
     match page {
-        Page::League(id) => matches!(&s.league, Some((open, Load::Failed(_))) if open == id) || league::failed(s, id),
-        Page::Matchup(id) => {
+        Page::League(id) => {
             let e = s.fx.leagues.get(id);
             let day = e.and_then(|e| e.day_load(e.day?)).is_some_and(|l| matches!(l, Load::Failed(_)));
-            (list && find(s, id).is_none()) || day || e.is_some_and(|e| matches!(e.other, Some((_, Load::Failed(_)))))
+            let page = matches!(&s.league, Some((open, Load::Failed(_))) if open == id);
+            let other = e.is_some_and(|e| matches!(e.other, Some((_, Load::Failed(_)))));
+            (list && find(s, id).is_none()) || day || other || page || league::failed(s, id)
         }
         _ => list,
     }
@@ -300,8 +306,12 @@ pub fn retry(s: &mut State, page: &Page) {
                 s.open_league(id.clone());
             }
             league::retry(s, id);
+            let e = s.fx.leagues.get(id);
+            let day = e.and_then(|e| e.day_load(e.day?)).is_some_and(|l| matches!(l, Load::Failed(_)));
+            if day || e.is_some_and(|e| matches!(e.other, Some((_, Load::Failed(_))))) {
+                s.reread_matchup(id);
+            }
         }
-        Page::Matchup(id) if find(s, id).is_some() => s.reread_matchup(id),
         _ => {}
     }
 }
@@ -344,7 +354,7 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
         rail = rail.child(card.on_press(move |s: &mut State, tx: &mut Tx| {
             let Narrow::Matchup(id) = &n else { return };
             if only || s.view.narrow.as_ref() == Some(&n) {
-                nav::open(s, Page::Matchup(id.clone()), tx);
+                nav::open(s, Page::League(id.clone()), tx);
             } else {
                 tx.haptic(rune::Haptic::Selection);
                 s.narrow(Some(n.clone()));
@@ -432,7 +442,7 @@ pub fn hero(s: &State, l: &FantasyLeague, m: &Matchup, name_league: bool, f: Fra
         .gap(14.0)
         .child(row().w_full().min_w(0.0).gap(8.0).justify_between().center_y().child(lead).child(label(period_label(m), k)))
         .child(scoreboard(m, true, Some(in_play), f.width < 350.0, None, k))
-        .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Matchup(id.clone()), tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| league::show_own(s, &id, tx))
 }
 
 fn leagues(s: &State, all: &Fantasy, f: Frame) -> El {
@@ -585,7 +595,7 @@ fn put(s: &mut State, from: usize, to: usize) {
     ask::change_leagues(s, Patch { order: Some(ids), ..Patch::default() });
 }
 
-/// A league: its name opens its page, its score the Matchup.
+/// A league: it opens on its Matchup, or without one on the league.
 fn league_row(l: &FantasyLeague, k: Sig) -> El {
     let record = l.matchup.as_ref().and_then(|m| m.mine.record.clone());
     let sleeper = (l.provider == "sleeper").then(|| "Sleeper".to_string());
@@ -594,47 +604,48 @@ fn league_row(l: &FantasyLeague, k: Sig) -> El {
         None => ([l.team_name.clone(), record, sleeper].into_iter().flatten().collect::<Vec<_>>().join(" · "), k.muted),
     };
     let id = l.id.clone();
-    let name = row()
+    let mut said = format!("{}. {under}", l.name);
+    if let Some(m) = l.matchup.as_ref().filter(|_| l.enabled) {
+        said += &match &m.opponent {
+            Some(o) => format!(". {} to {} against {}", score_text(m, m.mine.score), score_text(m, o.score), o.name),
+            None => format!(". {}, bye week", score_text(m, m.mine.score)),
+        };
+    }
+    let name = row().w(0.0).grow(1.0).min_w(0.0).min_h(60.0).py(8.0).gap(10.0).center_y().child(league_mark(&l.sport, 20.0)).child(
+        col()
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(2.0)
+            .child(text(l.name.clone()).font(TEXT_SM_SEMI).color(k.fg).truncate().min_w(0.0))
+            // What's wrong is said in full.
+            .child(if l.last_error.is_some() { wrapping(under).font(TEXT_XS).color(ink) } else { label(under, k).truncate().min_w(0.0) }),
+    );
+    let r = row()
         .key(format!("league-{}", l.id))
         .role("button")
-        .label(format!("{}. {under}", l.name))
+        .label(said)
         .focusable(true)
-        .w(0.0)
-        .grow(1.0)
+        .press_fill(k.well)
+        .w_full()
         .min_w(0.0)
-        .min_h(60.0)
-        .py(8.0)
-        .gap(10.0)
+        .pl(14.0)
+        .pr(10.0)
+        .gap(8.0)
         .center_y()
-        .child(league_mark(&l.sport, 20.0))
-        .child(
-            col()
-                .w(0.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text(l.name.clone()).font(TEXT_SM_SEMI).color(k.fg).truncate().min_w(0.0))
-                // What's wrong is said in full.
-                .child(if l.last_error.is_some() {
-                    wrapping(under).font(TEXT_XS).color(ink)
-                } else {
-                    label(under, k).truncate().min_w(0.0)
-                }),
-        )
         .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::League(id.clone()), tx));
-    let r = row().w_full().min_w(0.0).pl(14.0).pr(10.0).gap(8.0).center_y();
     if !l.enabled {
         return r.child(name.opacity(0.5)).child(label("Hidden", k));
     }
     let r = r.child(name);
     match &l.matchup {
-        Some(m) => r.child(league_score(l, m, k)),
+        Some(m) => r.child(league_score(m, k)),
         None => r.child(icon(&icons::CHEVRON_RIGHT, 14.0).color(k.muted)),
     }
 }
 
 /// "98.4 – 87.2", the leader's bold (the Viewer's lit), with ● ahead, ◐ level, ○ behind.
-fn league_score(l: &FantasyLeague, m: &Matchup, k: Sig) -> El {
+fn league_score(m: &Matchup, k: Sig) -> El {
     let theirs = m.opponent.as_ref();
     let ahead = theirs.map(|o| m.mine.score.total_cmp(&o.score));
     use std::cmp::Ordering::{Equal, Greater, Less};
@@ -652,16 +663,7 @@ fn league_score(l: &FantasyLeague, m: &Matchup, k: Sig) -> El {
             .child(text(score_text(m, o.score)).font(if lost { bold } else { sm }).color(if lost { k.fg } else { k.fg.alpha(0.75) }));
     }
     let versus = theirs.map_or("Bye".to_string(), |o| format!("vs {}", o.abbrev));
-    let id = l.id.clone();
-    let mut r = row()
-        .key(format!("score-{}", l.id))
-        .role("button")
-        .label(format!("{} Matchup", l.name))
-        .focusable(true)
-        .min_h(TOUCH)
-        .gap(8.0)
-        .center_y()
-        .child(col().items_end().gap(1.0).child(line).child(label(versus, k)));
+    let mut r = row().min_h(TOUCH).gap(8.0).center_y().child(col().items_end().gap(1.0).child(line).child(label(versus, k)));
     if let Some(o) = ahead {
         let glyph = match o {
             Greater => "●",
@@ -670,7 +672,7 @@ fn league_score(l: &FantasyLeague, m: &Matchup, k: Sig) -> El {
         };
         r = r.child(text(glyph).font(TEXT_XS).color(if o == Equal { k.muted } else { k.fg }));
     }
-    r.on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Matchup(id.clone()), tx))
+    r
 }
 
 /// What the leagues are read from. Connecting and leaving are the web's.

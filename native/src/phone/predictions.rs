@@ -236,7 +236,7 @@ pub fn narrowed(s: &State, k: Sig) -> Option<El> {
     let n = s.view.narrow.as_ref()?;
     let (page, name) = match n {
         Narrow::Prediction(id) => (Page::Prediction(id.clone()), "This Prediction"),
-        Narrow::Matchup(id) => (Page::Matchup(id.clone()), "This Matchup"),
+        Narrow::Matchup(id) => (Page::League(id.clone()), "This Matchup"),
     };
     let what = narrowing::summary(s, n).unwrap_or_else(|| name.into());
     Some(

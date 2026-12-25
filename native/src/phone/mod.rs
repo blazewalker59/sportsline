@@ -553,8 +553,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
         "who-has" if s.is_demo() => s.offer_who_has(crate::api::fantasy_extras::demo::who_has()),
-        "matchup" => nav::open(s, nav::Page::Matchup(id), tx),
-        "league" | "standings" | "what-if" | "players" | "activity" | "history" => {
+        "matchup" | "league" | "standings" | "what-if" | "players" | "activity" | "history" => {
             nav::open(s, nav::Page::League(id.clone()), tx);
             league::change(s, &id, |l| {
                 l.what_if = kind == "what-if";
@@ -563,7 +562,8 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
                     "players" => league::Tab::Players,
                     "activity" => league::Tab::Activity,
                     "history" => league::Tab::History,
-                    _ => league::Tab::Overview,
+                    "league" => league::Tab::League,
+                    _ => league::Tab::Matchup,
                 };
             });
         }

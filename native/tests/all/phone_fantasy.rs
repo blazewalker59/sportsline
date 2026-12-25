@@ -106,7 +106,7 @@ fn fantasy_leagues_fit_every_phone() {
             for categories in [false, true] {
                 rt.update(|s, _| page(s).leaders = Some(leaders(categories)));
                 for (teams, whole) in [(false, false), (true, true), (true, false)] {
-                    show(rt, LEAGUE, |l| (l.teams, l.whole, l.category) = (teams, whole, Some(11)));
+                    show(rt, LEAGUE, |l| (l.tab, l.teams, l.whole, l.category) = (Tab::League, teams, whole, Some(11)));
                     assert!(rect(rt, "leader-list").is_some(), "{what}{names}");
                     fits(rt, &format!("{what}{names}, leaders {categories} {teams} {whole}"));
                 }
@@ -123,7 +123,7 @@ fn fantasy_leagues_fit_every_phone() {
                 assert!(rect(rt, part).is_some(), "{what}{names}: no {part}");
                 fits(rt, &format!("{what}{names}, {part}"));
             }
-            show(rt, LEAGUE, |l| l.tab = Tab::Overview);
+            show(rt, LEAGUE, |l| l.tab = Tab::League);
             finger(rt, "who-has-switch");
             home(rt);
         }
@@ -140,7 +140,7 @@ fn fantasy_matchups_fit_every_phone() {
             leagues(s).leagues.push(demo::hoops_league());
         });
         for id in [LEAGUE, demo::NFL, demo::NBA, demo::NBA_POINTS, demo::HOOPS] {
-            open(rt, Page::Matchup(id.into()));
+            open(rt, Page::League(id.into()));
             fits(rt, &format!("{what}, {id}"));
             rt.update(|s, _| {
                 s.toggle_cell(id, "starters-m0");
@@ -187,20 +187,26 @@ fn fantasy_opens_from_its_cards_and_the_leagues() {
     assert!(rt.state.view.narrow.is_some() && rt.state.phone.nav.depth() == 1, "the first tap narrows");
     assert!(rect(&rt, "narrowed").is_some());
     tap(&mut rt, &card);
-    let matchup = Page::Matchup(LEAGUE.into());
+    let matchup = Page::League(LEAGUE.into());
     assert_eq!(*rt.state.phone.nav.top(), matchup);
     assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (2, 0), "it isn't one of the shared history's");
     // A figure's breakdown.
     finger(&rt, "fig-starters-m0-l");
     go(&mut rt, "fig-starters-m0-l");
     assert_eq!(rt.state.fx.leagues[LEAGUE].open_cell.as_deref(), Some("starters-m0"));
-    // Its league, and another Matchup from there.
-    go(&mut rt, "matchup-league");
-    assert_eq!(*rt.state.phone.nav.top(), Page::League(LEAGUE.into()));
+    // The league is a tab away, and another Matchup from there takes this one's place.
+    go(&mut rt, "league-tab-league");
+    assert_eq!((rt.state.phone.nav.top(), rt.state.phone.nav.depth()), (&matchup, 2));
     go(&mut rt, "other-3");
     assert_eq!((rt.state.phone.nav.top(), rt.state.phone.nav.depth()), (&matchup, 2));
-    assert!(rect(&rt, "own-matchup").is_some() && said(&rt).contains("Waddle Waddle"));
-    go(&mut rt, "own-matchup");
+    assert_eq!(league::tab(&rt.state, LEAGUE), Tab::Matchup);
+    assert!(rect(&rt, "own-matchup").is_some());
+    assert!(said(&rt).to_uppercase().contains("WADDLE WADDLE"), "{}", said(&rt));
+    // The way back is there however far down it is.
+    rt.update(|_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, 300.0));
+    slide(&mut rt);
+    finger(&rt, "own-matchup");
+    tap(&mut rt, "own-matchup");
     assert!(rect(&rt, "own-matchup").is_none() && said(&rt).contains("Tua Legit"));
     // Left on another, it opens on the Viewer's own.
     rt.update(|s, _| s.open_other(LEAGUE, 5));
@@ -208,20 +214,17 @@ fn fantasy_opens_from_its_cards_and_the_leagues() {
     open(&mut rt, matchup.clone());
     assert!(rect(&rt, "own-matchup").is_none());
     home(&mut rt);
-    // The account's way there; a row's name and its score are two places.
+    // The account's way there opens the same screen.
     tap(&mut rt, "account");
     tap(&mut rt, "menu-fantasy");
     assert_eq!(*rt.state.phone.nav.top(), Page::Fantasy);
-    finger(&rt, &format!("score-{LEAGUE}"));
-    go(&mut rt, &format!("score-{LEAGUE}"));
-    assert_eq!(*rt.state.phone.nav.top(), matchup);
-    rt.update(nav::back);
-    slide(&mut rt);
+    finger(&rt, &format!("league-{LEAGUE}"));
     go(&mut rt, &format!("league-{LEAGUE}"));
+    assert_eq!((rt.state.phone.nav.top(), league::tab(&rt.state, LEAGUE)), (&matchup, Tab::Matchup));
     // Its tabs.
     for (key, part) in [("standings", "standings-table"), ("players", "available"), ("activity", "activity"), ("history", "history")] {
         finger(&rt, "league-tabs");
-        tap(&mut rt, &format!("league-tab-{key}"));
+        go(&mut rt, &format!("league-tab-{key}"));
         assert!(rect(&rt, part).is_some(), "no {part}");
     }
     // Another league, whatever was read last.
@@ -234,6 +237,63 @@ fn fantasy_opens_from_its_cards_and_the_leagues() {
     open(&mut rt, matchup);
     go(&mut rt, "who-starters-m0");
     assert_eq!(*rt.state.phone.nav.top(), Page::Player("pl_tatum".into()));
+}
+
+/// A tab is as it was left: how far down, its search and its choices, until the screen is closed.
+#[test]
+fn a_leagues_tabs_are_kept_while_its_open() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let y = |rt: &Runtime<State>, key: &str| rect(rt, key).unwrap_or_else(|| panic!("no {key}"))[1];
+    let to = |rt: &mut Runtime<State>, tab: &str| {
+        go(rt, &format!("league-tab-{tab}"));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    open(&mut rt, Page::League(LEAGUE.into()));
+    // Filled before anyone goes there.
+    assert!(rt.state.players.as_ref().is_some_and(|p| p.load.ready().is_some()));
+    assert!(rt.state.fx.leagues[LEAGUE].activity.ready().is_some());
+    let tabs = y(&rt, "league-tabs");
+    rt.update(|_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, 240.0));
+    slide(&mut rt);
+    assert_eq!(y(&rt, "league-tabs"), tabs, "the tabs stay");
+    assert!(rect(&rt, "slim-score").is_some(), "the score is pinned once its card has gone");
+    let row = y(&rt, "lineup-starters");
+    to(&mut rt, "league");
+    assert!(rect(&rt, "slim-score").is_none());
+    assert!(y(&rt, "slate") > tabs, "a tab not seen yet is at its top");
+    to(&mut rt, "players");
+    rt.update(|s, _| s.players_search = rune::TextEdit::new("smith"));
+    to(&mut rt, "standings");
+    to(&mut rt, "players");
+    assert_eq!(rt.state.players_search.text, "smith");
+    to(&mut rt, "matchup");
+    assert!((y(&rt, "lineup-starters") - row).abs() < 1.0, "{} was {row}", y(&rt, "lineup-starters"));
+    assert!(rect(&rt, "slim-score").is_some());
+    // The tab shown goes to its top.
+    to(&mut rt, "matchup");
+    slide(&mut rt);
+    assert!(rect(&rt, "slim-score").is_none());
+    // Closed and opened again: the Matchup, from its top.
+    to(&mut rt, "history");
+    home(&mut rt);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    assert_eq!(league::tab(&rt.state, LEAGUE), Tab::Matchup);
+    assert!(rect(&rt, "slim-score").is_none());
+}
+
+/// Off-season, or not begun: the league, and no Matchup tab.
+#[test]
+fn a_league_without_a_matchup_opens_on_the_league() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::Fantasy);
+    tap_state(&mut rt, |s| {
+        leagues(s).leagues.iter_mut().find(|l| l.id == LEAGUE).expect("it").matchup = None;
+    });
+    go(&mut rt, &format!("league-{LEAGUE}"));
+    assert_eq!(league::tab(&rt.state, LEAGUE), Tab::League);
+    assert!(rect(&rt, "league-tab-matchup").is_none() && rect(&rt, "league-tab-league").is_some());
 }
 
 #[test]
@@ -264,6 +324,7 @@ fn fantasy_that_cant_be_shown_says_why() {
     });
     // A league and its sections.
     open(&mut rt, Page::League(LEAGUE.into()));
+    show(&mut rt, LEAGUE, |l| l.tab = Tab::League);
     tap_state(&mut rt, |s| s.league = Some((LEAGUE.into(), Load::Failed(failed()))));
     tap(&mut rt, "again");
     assert!(rect(&rt, "league-error").is_none() && rect(&rt, "slate").is_some());
@@ -285,16 +346,16 @@ fn fantasy_that_cant_be_shown_says_why() {
     assert!(rect(&rt, "problem").is_some());
     // A Matchup: no such week, and another that couldn't be read.
     home(&mut rt);
-    open(&mut rt, Page::Matchup(LEAGUE.into()));
+    open(&mut rt, Page::League(LEAGUE.into()));
     tap_state(&mut rt, |s| {
         s.open_other(LEAGUE, 3);
         s.fx.leagues.get_mut(LEAGUE).expect("read").other = Some((3, Load::Failed(failed())));
     });
     assert!(rect(&rt, "other-error").is_some());
     tap(&mut rt, "again");
-    assert!(rect(&rt, "other-error").is_none() && said(&rt).contains("Waddle Waddle"));
+    assert!(rect(&rt, "other-error").is_none() && said(&rt).to_uppercase().contains("WADDLE WADDLE"));
     tap_state(&mut rt, |s| leagues(s).leagues[0].matchup = None);
-    assert!(rect(&rt, "no-matchup").is_some());
+    assert_eq!(league::tab(&rt.state, LEAGUE), Tab::League);
 }
 
 /// A read that fails under what's shown leaves it, and is said only to who asked.
@@ -308,6 +369,7 @@ fn a_failed_fantasy_reread_keeps_what_is_shown() {
     });
     assert!(rect(&rt, "league-list").is_some() && rt.state.notice.is_none());
     open(&mut rt, Page::League(LEAGUE.into()));
+    show(&mut rt, LEAGUE, |l| l.tab = Tab::League);
     tap_state(&mut rt, |s| {
         s.apply(Response::League(LEAGUE.into(), Err(offline())));
     });
@@ -361,12 +423,12 @@ fn nothing_offers_a_roster_move() {
     open(&mut rt, Page::Fantasy);
     check(&rt, "Fantasy");
     for id in [LEAGUE, demo::NFL, demo::NBA] {
-        open(&mut rt, Page::Matchup(id.into()));
+        open(&mut rt, Page::League(id.into()));
         check(&rt, id);
         home(&mut rt);
     }
     open(&mut rt, Page::League(LEAGUE.into()));
-    for tab in [Tab::Overview, Tab::Standings, Tab::Players, Tab::Activity, Tab::History] {
+    for tab in [Tab::League, Tab::Standings, Tab::Players, Tab::Activity, Tab::History] {
         show(&mut rt, LEAGUE, |l| l.tab = tab);
         check(&rt, &format!("{tab:?}"));
     }
@@ -382,7 +444,7 @@ fn a_breakdown_names_each_stat() {
         // The fixtures name theirs, which ESPN doesn't.
         m.mine.lineup.iter_mut().flat_map(|p| &mut p.breakdown).for_each(|b| b.label = None);
     });
-    open(&mut rt, Page::Matchup(demo::NBA_POINTS.into()));
+    open(&mut rt, Page::League(demo::NBA_POINTS.into()));
     rt.update(|s, _| s.toggle_cell(demo::NBA_POINTS, "starters-m0"));
     settle(&mut rt);
     let said = said(&rt);
@@ -514,14 +576,14 @@ fn every_wide_table_scrolls_sideways_by_touch() {
             // Each row's name beside its own figures, and each heading over them, wherever they are.
             for t in 0..tables {
                 let table = format!("available-table-{t}");
-                sideways(rt, "league-scroll", &table, "figures", what);
+                sideways(rt, "league-players-scroll", &table, "figures", what);
             }
             home(rt);
         }
         // A category Matchup's Lineup.
-        open(rt, Page::Matchup(demo::NBA.into()));
+        open(rt, Page::League(demo::NBA.into()));
         if rect(rt, "box-stats-view").is_some() {
-            sideways(rt, "matchup-scroll", "box-score", "box-stats-view", what);
+            sideways(rt, "league-matchup-scroll", "box-score", "box-stats-view", what);
         }
         home(rt);
         // Box scores.
