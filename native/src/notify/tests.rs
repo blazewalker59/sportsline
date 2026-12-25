@@ -30,6 +30,7 @@ fn item() -> TimelineItem {
         milestone: None,
         status: ItemStatus::Active,
         revised_at: None,
+        revised_facts: vec![],
         overturn_of: None,
         players: vec![
             Player { id: "pl_qb".into(), name: "Jalen Hurts".into(), role: "passer".into() },
