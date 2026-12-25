@@ -2,6 +2,7 @@
 //! pages and the two settings; and each of them on a server that hasn't got it.
 
 use sportsline::api::actions::ActionError;
+use sportsline::api::entity::EntityAnswer;
 use sportsline::api::{Error, TimelinePage};
 use sportsline::backend::Backend;
 use sportsline::live::Conn;
@@ -293,4 +294,189 @@ fn a_past_day_fills_in() {
     });
     answer(&mut rt, PhoneAnswer::Ensured { day, result: Err(missing(404)) });
     assert!(said(&rt).contains("Nothing on this Sports Day.") && rt.state.notice.is_none());
+}
+
+fn kalshi_synced(rt: &Runtime<State>) -> bool {
+    rt.state.phone.ask.busy()
+}
+
+/// The demo's lists as read again, with a Prediction made somewhere else in them.
+fn with_one_more(rt: &Runtime<State>) -> Response {
+    let (mut p, r) = rt.state.preds.ready().expect("read").clone();
+    let mut new = p.predictions.iter().find(|p| p.status == "open").expect("an open one").clone();
+    (new.id, new.title) = ("pr_new".into(), "Made on Kalshi".into());
+    p.predictions.insert(0, new);
+    Response::Predictions(Ok((p, r)))
+}
+
+/// The day shown, read again, with Stakes on its first Play.
+fn riding(rt: &mut Runtime<State>) -> (PhoneAnswer, String) {
+    let demo = demo(PHONE.0, PHONE.1, 1.0, false);
+    let theirs = demo.state.tl.items.values().find_map(|i| i.stakes.clone().flatten()).expect("a Stake in the demo");
+    // (A Scope may have no Play today: then one of the demo's.)
+    if rt.state.tl.items.is_empty() {
+        let i = demo.state.tl.items.values().next().expect("a Play").clone();
+        rt.update(|s, _| {
+            s.tl.items.insert(i.id.clone(), i);
+        });
+    }
+    let id = rt.state.tl.ordered()[0].id.clone();
+    rt.update(|s, _| s.tl.items.get_mut(&id).expect("held").stakes = Some(None));
+    let s = &rt.state;
+    let stakes = serde_json::json!({ "hasStakes": true, "items": [{ "id": id, "stakes": serde_json::to_value(&theirs).unwrap() }] });
+    let page = TimelinePage { items: vec![], has_stakes: true, ..page(s) };
+    let query = s.query.clone().expect("a Scope");
+    let games = s.tl.games.values().cloned().collect();
+    let day = s.view.sports_day().to_string();
+    (PhoneAnswer::Shown { query, day, result: Ok((page, games, vec![serde_json::from_value(stakes).unwrap()])) }, id)
+}
+
+fn page(s: &State) -> TimelinePage {
+    serde_json::from_value(serde_json::json!({
+        "sportsDay": s.view.sports_day(), "follows": "", "scope": s.scope, "setup": null, "cursor": 1, "hasStakes": true, "items": [], "nextBefore": null
+    }))
+    .expect("a page")
+}
+
+/// Every Scope, a Game and a Play: one pull has the server read Kalshi and Fantasy, then what it
+/// stored, then the Stakes. The light stays until all of it is in.
+#[test]
+fn a_pull_anywhere_refreshes_everything() {
+    let (game, play) = {
+        let rt = demo(PHONE.0, PHONE.1, 1.0, false);
+        let i = rt.state.tl.items.values().find(|i| i.side.is_some()).expect("a Play");
+        (i.game_id.clone(), i.id.clone())
+    };
+    for at in ["following", "all", "predictions", "fantasy", "a Game", "a Play"] {
+        let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+        match at {
+            "a Game" => open(&mut rt, Page::Game(game.clone())),
+            "a Play" => open(&mut rt, Page::Play(play.clone())),
+            _ => tap_state(&mut rt, |s| s.select_scope(at)),
+        }
+        tap_state(&mut rt, |s| {
+            if s.preds.ready().is_none() {
+                s.load_predictions();
+            }
+            if s.fantasy.ready().is_none() {
+                s.load_fantasy();
+            }
+        });
+        alone(&mut rt);
+        tap_state(&mut rt, nav::refresh);
+        let light = |rt: &Runtime<State>| rect(rt, "refreshing").is_some();
+        assert!(kalshi_synced(&rt) && light(&rt), "{at}");
+        let (query, day) = (rt.state.query.clone().unwrap(), rt.state.view.sports_day().to_string());
+        if rt.state.page_loading {
+            let games = rt.state.tl.games.values().cloned().collect();
+            let items = rt.state.tl.items.values().cloned().collect();
+            let page = TimelinePage { items, ..page(&rt.state) };
+            tap_state(&mut rt, |s| {
+                s.apply(Response::Day { query, day, result: Ok((page, games)) });
+            });
+        }
+        assert!(light(&rt), "{at}: the Plays are in, what's riding on them isn't");
+        answer(&mut rt, PhoneAnswer::Synced(Service::Kalshi, Ok(())));
+        assert_eq!(rt.state.more.rereading, Some(true), "{at}");
+        let lists = with_one_more(&rt);
+        tap_state(&mut rt, |s| {
+            s.apply(lists);
+        });
+        assert!(light(&rt), "{at}: Fantasy isn't in");
+        answer(&mut rt, PhoneAnswer::Synced(Service::Fantasy, Ok(())));
+        let all = rt.state.fantasy.ready().expect("read").clone();
+        tap_state(&mut rt, |s| {
+            s.apply(Response::Fantasy(Ok(all)));
+        });
+        assert!(light(&rt), "{at}: the Stakes aren't in");
+        let (shown, id) = riding(&mut rt);
+        answer(&mut rt, shown);
+        assert!(rt.state.tl.items[&id].stakes.clone().flatten().is_some(), "{at}: the Play has its Stake");
+        if at.starts_with("a ") {
+            assert!(light(&rt), "{at}: its own answer isn't in");
+            let failed = || Error::Transport("cut".into());
+            let a = match at {
+                "a Game" => EntityAnswer::Game(game.clone(), Err(failed())),
+                _ => EntityAnswer::Play(play.clone(), Err(failed())),
+            };
+            tap_state(&mut rt, |s| {
+                s.apply(Response::Entity(Box::new(a)));
+            });
+            assert!(rt.state.notice.is_some() && rect(&rt, "problem").is_none(), "{at}: it failed, and what's shown stays");
+        } else {
+            assert!(rt.state.notice.is_none(), "{at}");
+        }
+        assert!(!light(&rt), "{at}: all in");
+        open(&mut rt, Page::Predictions);
+        assert!(said(&rt).contains("Made on Kalshi"), "{at}: and Predictions has it");
+    }
+}
+
+/// Opened or back in front, once `/live` is up: quietly, when the last was long enough ago, and only then.
+#[test]
+fn coming_back_refreshes_by_itself_but_not_again_at_once() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    tap_state(&mut rt, |s| {
+        s.load_predictions();
+        s.load_fantasy();
+    });
+    alone(&mut rt);
+    rt.update(|s, _| (s.conn, s.phone.refreshing) = (Conn::Live, false));
+    let ends = |rt: &mut Runtime<State>| {
+        for service in Service::ALL {
+            answer(rt, PhoneAnswer::Synced(service, Ok(())));
+        }
+        assert_eq!(rt.state.more.rereading, Some(false), "a failure would go unsaid");
+        let (lists, all) = (with_one_more(rt), rt.state.fantasy.ready().expect("read").clone());
+        tap_state(rt, |s| {
+            s.apply(lists);
+            s.apply(Response::Fantasy(Ok(all)));
+        });
+        let (shown, id) = riding(rt);
+        answer(rt, shown);
+        assert!(rt.state.tl.items[&id].stakes.clone().flatten().is_some());
+        assert!(!rt.state.phone.refresh.going());
+    };
+    slide(&mut rt);
+    assert!(!rt.state.phone.ask.busy(), "nothing runs by itself");
+    tap_state(&mut rt, |s| s.phone.refresh.came_back());
+    assert!(rt.state.phone.ask.busy() && rect(&rt, "refreshing").is_none(), "quietly");
+    ends(&mut rt);
+    tap_state(&mut rt, |s| s.phone.refresh.came_back());
+    assert!(!rt.state.phone.ask.busy(), "a moment later there's nothing to do");
+    // A pull still does it at once.
+    tap_state(&mut rt, nav::refresh);
+    assert!(rt.state.phone.ask.busy());
+}
+
+/// No answer: a pull says so; one by itself doesn't, and goes again when the connection is back.
+#[test]
+fn a_refresh_that_fails() {
+    let lost = || Err(ActionError::Uncertain("cut".into()));
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    tap_state(&mut rt, |s| {
+        s.load_predictions();
+        s.load_fantasy();
+    });
+    alone(&mut rt);
+    rt.update(|s, _| s.conn = Conn::Live);
+    tap_state(&mut rt, |s| s.phone.refresh.came_back());
+    for service in Service::ALL {
+        answer(&mut rt, PhoneAnswer::Synced(service, lost()));
+    }
+    assert!(rt.state.notice.is_none());
+    tap_state(&mut rt, |s| {
+        s.more.rereading = None;
+        let all = s.fantasy.ready().expect("read").clone();
+        s.apply(Response::Fantasy(Ok(all)));
+    });
+    let (shown, _) = riding(&mut rt);
+    answer(&mut rt, shown);
+    assert!(!rt.state.phone.refresh.going() && !rt.state.phone.ask.busy(), "not over and over");
+    tap_state(&mut rt, |s| s.conn = Conn::Connecting);
+    tap_state(&mut rt, |s| s.conn = Conn::Live);
+    assert!(rt.state.phone.ask.busy(), "the connection is back");
+    tap_state(&mut rt, nav::refresh);
+    answer(&mut rt, PhoneAnswer::Synced(Service::Kalshi, lost()));
+    assert!(rt.state.notice.take().is_some_and(|n| n.text.contains("Predictions")));
 }

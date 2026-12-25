@@ -59,7 +59,7 @@ pub struct Look {
     pub who_has_up: bool,
     who_has_at: Option<Instant>,
     /// The leagues are being read again, and whether the Viewer asked.
-    rereading: Option<bool>,
+    pub(super) rereading: Option<bool>,
     asked: Option<Instant>,
     league_asked: Option<Instant>,
     matchup_asked: Option<Instant>,

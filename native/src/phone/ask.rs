@@ -15,7 +15,7 @@ use super::nav::Page;
 use super::{fantasy, predictions};
 use crate::api::accounts::{Fantasy, FantasyLeague};
 use crate::api::actions::{ActionError, Transport, new_key, post};
-use crate::api::{Client, Error, GameSummary, TimelinePage, TimelineQuery};
+use crate::api::{Client, Error, GameSummary, TimelinePage, TimelineQuery, TimelineStakes};
 use crate::app::act::Notice;
 use crate::app::{Load, State};
 use crate::backend::{Act, Request};
@@ -28,6 +28,8 @@ pub const PORTFOLIO: &str = "https://kalshi.com/portfolio";
 const FILL: [Duration; 4] = [Duration::from_secs(3), Duration::from_secs(8), Duration::from_secs(15), Duration::from_secs(30)];
 /// A tap on "Open in Kalshi" waits this long for the market's address.
 const LINK_WAIT: Duration = Duration::from_secs(3);
+/// The server tags up to 100 Plays at once, in an address of at most 4,000 characters.
+const STAKES_AT_ONCE: usize = 40;
 /// A 429 is tried again after its wait, this many times.
 const QUIET_TRIES: u8 = 3;
 /// Whether a setting can be saved, asked again after this long when there was no answer.
@@ -40,7 +42,7 @@ pub enum Service {
 }
 
 impl Service {
-    const ALL: [Service; 2] = [Service::Kalshi, Service::Fantasy];
+    pub const ALL: [Service; 2] = [Service::Kalshi, Service::Fantasy];
 
     fn sync_path(self) -> &'static str {
         match self {
@@ -165,6 +167,12 @@ pub enum PhoneAsk {
         query: TimelineQuery,
         day: String,
     },
+    /// What's riding on the day shown, after a refresh: its first page, its Games, and the Stakes of these Plays.
+    Shown {
+        query: TimelineQuery,
+        day: String,
+        ids: Vec<String>,
+    },
 }
 
 type Done<T> = Result<T, ActionError>;
@@ -178,6 +186,7 @@ pub enum PhoneAnswer {
     Links(String, Result<Links, Error>),
     Ensured { day: String, result: Done<Ensured> },
     Again { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>), Error> },
+    Shown { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>, Vec<TimelineStakes>), Error> },
 }
 
 /// The server answered, and has no such address.
@@ -210,7 +219,7 @@ fn send<T: Transport + ?Sized>(t: &T, a: PhoneAsk) -> Option<PhoneAnswer> {
             });
             PhoneAnswer::Ensured { day, result }
         }
-        PhoneAsk::Links(_) | PhoneAsk::Again { .. } => return None,
+        PhoneAsk::Links(_) | PhoneAsk::Again { .. } | PhoneAsk::Shown { .. } => return None,
     })
 }
 
@@ -224,6 +233,15 @@ impl PhoneAsk {
             PhoneAsk::Again { query, day } => {
                 let result = c.timeline_on(&query, None, Some(&day)).and_then(|page| Ok((page, c.games_on(Some(&day))?)));
                 PhoneAnswer::Again { query, day, result }
+            }
+            PhoneAsk::Shown { query, day, ids } => {
+                let result = c.timeline_on(&query, None, Some(&day)).and_then(|page| {
+                    let games = c.games_on(Some(&day))?;
+                    let older: Vec<String> = ids.into_iter().filter(|id| !page.items.iter().any(|i| i.id == *id)).collect();
+                    let stakes = older.chunks(STAKES_AT_ONCE).map(|ids| c.timeline_stakes(ids)).collect::<Result<_, _>>()?;
+                    Ok((page, games, stakes))
+                });
+                PhoneAnswer::Shown { query, day, result }
             }
             a => send(c, a).expect("every other ask is a POST"),
         }
@@ -239,6 +257,10 @@ impl PhoneAsk {
             PhoneAsk::Links(id) => PhoneAnswer::Links(id, Ok(Links { portfolio: PORTFOLIO.into(), ..Links::default() })),
             PhoneAsk::Ensure { day, .. } => PhoneAnswer::Ensured { day, result: Ok(Ensured { games: 0, loading: false }) },
             PhoneAsk::Again { query, day } => PhoneAnswer::Again { query, day, result: Err(Error::Transport("the demo".into())) },
+            // The demo's own, as they are.
+            PhoneAsk::Shown { query, .. } => {
+                PhoneAnswer::Shown { query, day: String::new(), result: Err(Error::Transport("the demo".into())) }
+            }
         }
     }
 }
@@ -249,6 +271,8 @@ impl PhoneAsk {
 struct Sync {
     /// Sent, and not answered.
     busy: bool,
+    /// The Viewer is waiting on it.
+    asked: bool,
     key: String,
     /// Over the limit: the same one goes again then.
     again: Option<Instant>,
@@ -308,7 +332,21 @@ impl Asks {
     }
 
     pub fn reading(&self, service: Service) -> bool {
+        let sync = &self.sync[service as usize];
+        sync.busy && sync.asked
+    }
+
+    pub fn syncing(&self, service: Service) -> bool {
         self.sync[service as usize].busy
+    }
+
+    pub fn busy(&self) -> bool {
+        self.sync.iter().any(|s| s.busy)
+    }
+
+    /// Someone waits on the one that's on its way, now.
+    pub fn say(&mut self, service: Service) {
+        self.sync[service as usize].asked = true;
     }
 
     pub fn can_save(&self, service: Service) -> bool {
@@ -376,9 +414,9 @@ pub fn open_market(s: &mut State, id: &str, tx: &mut Tx) {
 
 // ---------------------------------------------------------------- What the Viewer does
 
-/// A pull let go: read the service itself, then what it said. Over the limit, or where the server
-/// can't, what's stored is read, as before.
-pub fn refresh(s: &mut State, service: Service) {
+/// Read the service itself, then what it said. Over the limit, or where the server can't, what's stored
+/// is read, as before. `asked`: the Viewer waits on it.
+pub fn refresh(s: &mut State, service: Service, asked: bool) {
     let linked = match service {
         Service::Kalshi => s.preds.ready().is_none_or(|(p, _)| p.linked),
         Service::Fantasy => s.fantasy.ready().is_none_or(|f| f.linked),
@@ -388,9 +426,9 @@ pub fn refresh(s: &mut State, service: Service) {
         return;
     }
     if !linked || sync.missing || sync.again.is_some() {
-        return read(s, service, true);
+        return read(s, service, asked);
     }
-    *sync = Sync { busy: true, key: new_key(), ..Sync::default() };
+    *sync = Sync { busy: true, asked, key: new_key(), ..Sync::default() };
     let key = sync.key.clone();
     ask(s, PhoneAsk::Sync { service, key });
 }
@@ -620,15 +658,47 @@ impl State {
                     }
                 }
             }
+            PhoneAnswer::Shown { query, day, result } => {
+                let asked = self.phone.refresh.asked();
+                self.phone.refresh.timeline_in();
+                if self.query.as_ref() != Some(&query) || day != self.view.sports_day() {
+                    return true;
+                }
+                match result {
+                    Ok((page, games, stakes)) => {
+                        if self.view.is_today() {
+                            self.follows = crate::backend::live_follows(&query, &page);
+                        }
+                        (self.has_stakes, self.setup) = (page.has_stakes, page.setup);
+                        if self.tl.with_what_rides(page.items, games, stakes) {
+                            // Games new to this Scope: what's older of them is paged from here.
+                            self.tl.next_before = page.next_before;
+                        }
+                    }
+                    Err(e) => {
+                        log::info("refresh", format!("{day}: {e}"));
+                        if asked && self.error.is_none() {
+                            self.notice = Some(Notice { text: e.user_message(), scope: None });
+                        }
+                    }
+                }
+            }
         }
         true
     }
 }
 
+fn unanswered(service: Service) -> &'static str {
+    match service {
+        Service::Kalshi => "Couldn’t refresh your Predictions. Try again in a moment.",
+        Service::Fantasy => "Couldn’t refresh your Fantasy leagues. Try again in a moment.",
+    }
+}
+
 fn synced(s: &mut State, service: Service, r: Done<()>) {
     let sync = &mut s.phone.ask.sync[service as usize];
-    // The Viewer is waiting on the first; the ones after a limit are ours.
-    let asked = std::mem::take(&mut sync.busy);
+    // The Viewer may be waiting on the first; the ones after a limit are ours.
+    let asked = std::mem::take(&mut sync.asked) & std::mem::take(&mut sync.busy);
     let mut said = None;
     match &r {
         Ok(()) => sync.tries = 0,
@@ -644,10 +714,20 @@ fn synced(s: &mut State, service: Service, r: Done<()>) {
         Err(e) if unknown(e) => sync.missing = true,
         // Not linked any more, or no answer from the service: it says which.
         Err(ActionError::Refused { message, .. }) if asked => said = Some(message.clone()),
-        Err(e) => log::info("refresh", format!("{service:?}: {e:?}")),
+        Err(e) => {
+            log::info("refresh", format!("{service:?}: {e:?}"));
+            if let ActionError::Uncertain(_) = e {
+                s.phone.refresh.unanswered();
+                said = asked.then(|| unanswered(service).to_string());
+            }
+        }
+    }
+    if r.is_ok() {
+        s.phone.refresh.read(service);
     }
     read(s, service, asked);
-    if let Some(text) = said {
+    // (Where the whole screen couldn't be read, it says so itself.)
+    if let Some(text) = said.filter(|_| s.error.is_none()) {
         s.notice = Some(Notice { text, scope: None });
     }
 }

@@ -476,6 +476,8 @@ impl State {
                 let _ = open;
                 slot.settle(r);
             }
+            #[cfg(feature = "phone")]
+            Response::Entity(a) if crate::phone::refresh::page_in(self, &a) => {}
             Response::Entity(a) => return self.apply_entity(*a),
             Response::Live(events) => {
                 self.frames += 1;

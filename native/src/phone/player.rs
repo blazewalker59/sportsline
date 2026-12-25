@@ -43,7 +43,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let k = nav::tinted(who.team.as_ref(), f.k);
     let color = who.team.as_ref().and_then(|t| nav::wash(t.colors.as_ref(), f.k));
     let mut body = col().gap(20.0);
-    if p.rereading {
+    if p.rereading || s.phone.refreshing {
         body = body.child(timeline::reading_again(k));
     }
     body = body.child(header(s, who, k));

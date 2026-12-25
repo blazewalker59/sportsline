@@ -45,7 +45,11 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let color = acting.and_then(|t| nav::wash(t.colors.as_ref(), f.k));
     let game = nav::fresh(s, &it.game_id, read.map(|p| &p.game));
     let live = game.is_some_and(is_live);
-    let mut body = col().gap(16.0).child(game_link(it, live, f, k)).child(what(s, it, live, k));
+    let mut body = col()
+        .gap(16.0)
+        .children(s.phone.refreshing.then(|| super::timeline::reading_again(k)))
+        .child(game_link(it, live, f, k))
+        .child(what(s, it, live, k));
     match play_detail(it) {
         Some(PlayDetail::Mlb(m)) => body = mlb(&m, f, k, body),
         Some(PlayDetail::Nfl(p) | PlayDetail::Cfb(p)) => body = football(&p, k, body),
@@ -61,7 +65,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         Some(Load::Failed(why)) => body.child(nav::problem("play", why, k)),
         _ => body.child(nav::waiting("players", &[68.0, 68.0], k)),
     };
-    nav::screen("play", nav::crown(color, color, f), title, None, body, f, |e| e)
+    nav::screen("play", nav::crown(color, color, f), title, None, body, f, |e| e.on_scroll_offset(super::timeline::on_pull))
 }
 
 /// Its Game: a tap opens it, or goes back to it.

@@ -25,6 +25,7 @@ mod prediction;
 pub mod predictions;
 mod react;
 mod record;
+pub mod refresh;
 mod sharp;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
@@ -91,6 +92,8 @@ pub struct Phone {
     pub fantasy: fantasy::Look,
     /// What it asks for itself.
     pub ask: ask::Asks,
+    /// The refresh that's going, if one is.
+    pub refresh: refresh::Refresh,
     /// The Play a long press is reacting to.
     pub reacting: Option<react::Reacting>,
     /// Roster moves: the one being put together, and any still unsettled.
@@ -480,7 +483,7 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 // ---------------------------------------------------------------- The app
 
 /// Behind another app, `/live` is let go. In front again, it's asked to answer or opened, reads
-/// what it missed, and a new Sports Day is noticed. Nothing already here is read again.
+/// what it missed, a new Sports Day is noticed, and Kalshi and Fantasy are read again if that was a while ago.
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     crate::live::in_front(visible);
     moves::on_visibility(s, visible);
@@ -489,6 +492,7 @@ fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
         s.phone.predictions.look_again();
         s.phone.fantasy.look_again();
         s.phone.ask.look_again();
+        s.phone.refresh.came_back();
         s.check_clock(chrono::Utc::now());
     }
 }
@@ -634,7 +638,8 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     changed |= keep_booting(s, tx) | settle_notice(s, tx) | settle_sheet(s, tx) | open_first(s, tx);
     changed |= nav::poll(s, tx);
     changed |= moves::poll(s, tx);
-    if s.phone.refreshing && !s.page_loading {
+    changed |= refresh::poll(s, tx);
+    if s.phone.refreshing && !s.page_loading && !s.phone.refresh.asked() {
         s.phone.refreshing = false;
         changed = true;
     }
@@ -648,6 +653,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn setup(s: &mut State, _: rune::Waker) {
+    s.phone.refresh.came_back();
     s.phone.predictions.dismissed = crate::prefs::load().sharp_dismissed;
     if let Some(dir) = crate::prefs::dir() {
         moves::load(s, moves::record::Book::Dir(dir));

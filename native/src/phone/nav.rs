@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use rune::{El, ScrollSpec, Spring, Tx, col, el, icon, row, text};
 use rune_kit_core::shell::{NavigationEffect, NavigationPage, NavigationStack, NavigationStackState};
 
-use super::ask::Service;
 use super::{Frame, TOUCH, icons};
 use crate::api::entity::EntityRead;
 use crate::api::plays::PlayView;
@@ -297,27 +296,18 @@ pub fn retry_failed(s: &mut State) -> bool {
     !pages.is_empty()
 }
 
-/// A pull let go: read what's on top again, keeping it on screen meanwhile.
+/// A pull let go: read what's on top again, keeping it on screen meanwhile, and what the others share with it.
 pub fn refresh(s: &mut State) {
-    if retry_failed(s) {
-        return;
-    }
-    match s.phone.nav.top().clone() {
-        Page::Home => {
-            super::timeline::refresh(s);
-            match s.scope.as_str() {
-                "predictions" => super::ask::refresh(s, Service::Kalshi),
-                "fantasy" => super::ask::refresh(s, Service::Fantasy),
-                _ => {}
-            }
-        }
-        Page::Predictions | Page::Prediction(_) => super::ask::refresh(s, Service::Kalshi),
-        Page::Fantasy | Page::League(_) => super::ask::refresh(s, Service::Fantasy),
-        Page::Player(_) | Page::Team(_) => {
-            s.reread_pane();
-        }
-        // `/live` keeps these.
-        Page::Game(_) | Page::Play(_) => {}
+    retry_failed(s);
+    super::refresh::pull(s);
+}
+
+/// The Player or Team on top is being read again.
+pub fn rereading(s: &State) -> bool {
+    match s.phone.nav.top() {
+        Page::Player(id) => player(s, id).is_some_and(|p| p.rereading),
+        Page::Team(id) => team(s, id).is_some_and(|t| t.rereading),
+        _ => false,
     }
 }
 
@@ -421,9 +411,7 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
             .always_bounce_y(true)
             .scroll_edge_fade(24.0),
     );
-    // These are read again by a pull; `/live` keeps the others.
-    let pulled = matches!(key, "player" | "team" | "predictions" | "prediction" | "fantasy" | "league");
-    let feed = if pulled { super::timeline::under_pull(feed, f.k) } else { feed };
+    let feed = super::timeline::under_pull(feed, f.k);
     let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     if let Some(c) = crown {
         page = page.child(c);

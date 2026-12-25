@@ -55,7 +55,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         title = title.child(led_lit(8.0));
     }
     title = title.child(label(format!("{} · {}", g.league.label(), game_status(g)), k).truncate().shrink().min_w(0.0));
-    let mut body = col().gap(14.0);
+    let mut body = col().gap(14.0).children(s.phone.refreshing.then(|| timeline::reading_again(k)));
     if let Some(now) = situation(g, read, k) {
         body = body.child(now);
     }
@@ -87,7 +87,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let more = id.to_string();
     let total = read.map_or(0, |d| d.items.len());
     nav::screen("game", crown, title, Some(scoreboard(g, f)), body, f, |feed| {
-        feed.on_scroll_tail_gap_if(900.0, move |s: &mut State, far| {
+        feed.on_scroll_offset(timeline::on_pull).on_scroll_tail_gap_if(900.0, move |s: &mut State, far| {
             let look = s.phone.games.entry(more.clone()).or_default();
             if far || look.box_score || look.plays >= total {
                 return false;

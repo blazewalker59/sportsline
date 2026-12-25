@@ -46,6 +46,10 @@ its navigation stack; the Mac app doesn't build it.
   root, then to the top. The tab bar is Signal's dock: a solid aluminium tray, the current key raised.
 - **Header:** the mark, the connection light, and the account button. Its menu holds what the web's does:
   Follows, Predictions, Fantasy, Alerts, Settings, Sign Out. So far: Predictions, Fantasy, light or dark, and Sign Out.
+- **Refresh** (`phone/refresh.rs`): one pull, on any screen, has the server read Kalshi and the Fantasy leagues, then
+  reads what it stored, then the Stakes on the Plays and Games shown. The app does the same quietly when it opens or comes
+  back, if Kalshi was last read over 30 seconds ago (Fantasy: 60). Nothing runs by itself in between. The server takes 4 a
+  minute for each from all of a Viewer's devices; over that, what's stored is read and the phone asks again after the wait.
 - **Catch-up** opens a sheet: the Finals since the Viewer looked, then the key Plays. Opening one closes it.
 - **No notifications** until the phone has Alerts: `notify::ALERTS` is off, so nothing asks for permission or sends one,
   even where it was allowed before, and `ios/check-app.sh` fails a build that could ask.
