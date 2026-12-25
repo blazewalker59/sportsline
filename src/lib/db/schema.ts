@@ -23,7 +23,12 @@ import type { ScoringLeaders } from '@/lib/fantasy/leaders'
 import type { WhatIfMatchup } from '@/lib/fantasy/whatIf'
 import type { HistorySeason } from '@/lib/fantasy/history'
 import type { Standings } from '@/lib/fantasy/standings'
-import type { MoveKind, MovePlayer, MoveStatus } from '@/lib/fantasy/moves'
+import type {
+  LandsOn,
+  MoveKind,
+  MovePlayer,
+  MoveStatus,
+} from '@/lib/fantasy/moves'
 import type {
   LeagueRosters,
   WhoHasOption,
@@ -742,6 +747,8 @@ export const fantasyMoves = sqliteTable(
     add: text('add', { mode: 'json' }).$type<MovePlayer | null>(),
     drop: text('drop', { mode: 'json' }).$type<MovePlayer | null>(),
     bid: integer('bid'),
+    /** When ESPN lands it (null: a claim, or not kept). */
+    landsOn: text('lands_on', { mode: 'json' }).$type<LandsOn | null>(),
     status: text('status').$type<MoveStatus>().notNull(),
     reason: text('reason'),
     /** The Mac app (device token) that made it; null from the web. */

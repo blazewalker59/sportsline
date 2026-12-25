@@ -9,10 +9,12 @@
 import type { z } from 'zod'
 import type {
   fantasyMoveSchema,
+  landsOnSchema,
   moveBudgetSchema,
   movePlayerSchema,
 } from '@/lib/api/schemas'
 import type { WireLeague } from './matchup'
+import { formatDay } from '@/lib/time/format'
 
 export type MoveKind = FantasyMove['kind']
 
@@ -23,6 +25,26 @@ export type MovePlayer = z.output<typeof movePlayerSchema>
 
 export type FantasyMove = z.output<typeof fantasyMoveSchema>
 
+/** The scoring period a move lands in, and whether that's the current one. */
+export type LandsOn = z.output<typeof landsOnSchema>
+
+/**
+ * ESPN's current scoring period, and the one an add or drop made now lands
+ * in. ESPN says which: in basketball and baseball it's tomorrow once the
+ * day's first Game (anyone's) has started; in football it's this week.
+ */
+export function movePeriods(league: WireLeague): {
+  current: number
+  lands: number
+} {
+  const current =
+    league.status?.latestScoringPeriod ?? league.scoringPeriodId ?? 1
+  return {
+    current,
+    lands: Math.max(current, league.status?.transactionScoringPeriod ?? 0),
+  }
+}
+
 /** A Viewer's moves in an hour, at most. */
 export const MOVES_PER_HOUR = 10
 
@@ -32,20 +54,30 @@ export const STUCK_MS = 2 * 60_000
 /** An add or drop not on ESPN's rosters after this didn't go through. */
 export const NOT_FOUND_MS = 15 * 60_000
 
-/** What ESPN's transactions endpoint takes. */
+/**
+ * What ESPN's transactions endpoint takes, as its own site sends it: an add
+ * (with a drop or not) is FREEAGENT, a claim WAIVER, a drop alone ROSTER,
+ * and only a claim carries a bid.
+ */
 export interface WireMove {
   isLeagueManager: false
   teamId: number
-  type: 'FREEAGENT' | 'WAIVER'
+  type: 'FREEAGENT' | 'WAIVER' | 'ROSTER'
   memberId: string
   scoringPeriodId: number
   executionType: 'EXECUTE'
-  bidAmount: number
+  bidAmount?: number
   items: Array<
     | { playerId: number; type: 'ADD'; toTeamId: number }
     | { playerId: number; type: 'DROP'; fromTeamId: number }
   >
 }
+
+const WIRE_TYPE = {
+  add: 'FREEAGENT',
+  claim: 'WAIVER',
+  drop: 'ROSTER',
+} as const
 
 export function moveBody(input: {
   kind: MoveKind
@@ -61,11 +93,11 @@ export function moveBody(input: {
   return {
     isLeagueManager: false,
     teamId,
-    type: input.kind === 'claim' ? 'WAIVER' : 'FREEAGENT',
+    type: WIRE_TYPE[input.kind],
     memberId: input.memberId,
     scoringPeriodId: input.scoringPeriod,
     executionType: 'EXECUTE',
-    bidAmount: input.kind === 'claim' ? (input.bid ?? 0) : 0,
+    ...(input.kind === 'claim' ? { bidAmount: input.bid ?? 0 } : {}),
     items: [
       ...(input.add === null
         ? []
@@ -226,15 +258,23 @@ export function budgetOf(
   }
 }
 
-/** A move in words: "Claim Bub Carrington ($4), drop Jordan Clarkson". */
-export function moveSummary(
-  move: Pick<FantasyMove, 'kind' | 'add' | 'drop' | 'bid'>,
-): string {
-  const { kind, add, drop, bid } = move
-  if (kind === 'drop' || !add) return drop ? `Drop ${drop.name}` : 'Drop'
-  const verb = kind === 'claim' ? 'Claim' : 'Add'
-  const amount = kind === 'claim' && bid !== null ? ` ($${bid})` : ''
-  return `${verb} ${add.name}${amount}${drop ? `, drop ${drop.name}` : ''}`
+/**
+ * When a move takes effect, in words: today, the day (in football, the
+ * week), or for a claim when waivers run. Null when ESPN didn't say.
+ */
+export function takesEffect(
+  move: Pick<FantasyMove, 'kind' | 'landsOn'>,
+): string | null {
+  if (move.kind === 'claim')
+    return 'Takes effect when waivers run, if your claim wins'
+  const on = move.landsOn
+  if (!on) return null
+  if (on.isNow) return 'Takes effect today'
+  return `Takes effect ${
+    on.date
+      ? formatDay(on.date, { weekday: 'long', month: 'long', day: 'numeric' })
+      : `Week ${on.period}`
+  }`
 }
 
 /** How a move's outcome reads beside it. */

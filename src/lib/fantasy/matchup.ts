@@ -91,6 +91,8 @@ export interface WireLeague {
   status?: {
     currentMatchupPeriod?: number
     latestScoringPeriod?: number
+    /** The scoring period an add or drop made now lands in (moves.ts). */
+    transactionScoringPeriod?: number
     finalScoringPeriod?: number
     /** The league's earlier seasons on ESPN (fantasy/history.ts). */
     previousSeasons?: Array<number>

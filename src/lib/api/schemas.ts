@@ -1329,6 +1329,21 @@ export const movePlayerSchema = z
   .object({ espnId: int(), name: z.string() })
   .meta({ id: 'MovePlayer' })
 
+/**
+ * When an add or drop lands, as ESPN has it: in basketball and baseball
+ * that's the next day once the day's first Game has started.
+ */
+export const landsOnSchema = z
+  .object({
+    /** ESPN's scoring period: a day; in football, the week. */
+    period: int(),
+    /** Its day (YYYY-MM-DD). Null in football, or if it isn't known. */
+    date: z.string().nullable(),
+    /** It's the current day or week. */
+    isNow: z.boolean(),
+  })
+  .meta({ id: 'LandsOn' })
+
 /** A roster move as kept, with its outcome (docs/adr/0010). */
 export const fantasyMoveSchema = z
   .object({
@@ -1338,6 +1353,8 @@ export const fantasyMoveSchema = z
     drop: movePlayerSchema.nullable(),
     /** A claim's bid, where the league bids. */
     bid: int().nullable(),
+    /** When it lands. Null for a claim: when waivers run, if it wins. */
+    landsOn: landsOnSchema.nullable(),
     /**
      * - sending: on its way (a move stuck here, its Worker gone, is unknown)
      * - done: ESPN made it (a claim: won)
@@ -1400,6 +1417,11 @@ export const moveOptionsSchema = z
     roster: z.array(rosterPlayerSchema),
     /** A budget league's bidding, read from ESPN now (null: no budget). */
     budget: moveBudgetSchema.nullable(),
+    /**
+     * When an add or drop made now lands (not a claim). Null when moves
+     * are off or ESPN couldn't be read.
+     */
+    landsOn: landsOnSchema.nullable(),
     /** Their latest moves here, newest first. */
     moves: z.array(fantasyMoveSchema),
   })
@@ -1511,6 +1533,7 @@ export const API_ERROR_CODES = [
   'idempotency_mismatch',
   'price_moved',
   'quote_expired',
+  'landing_changed',
   'rate_limited',
   'internal',
 ] as const
@@ -1524,6 +1547,8 @@ export const apiErrorSchema = z
       message: z.string(),
       /** With `missing_scope`: the scope the token needs. */
       scope: tokenScopeSchema.optional(),
+      /** With `landing_changed`: when the move would land now. */
+      landsOn: landsOnSchema.optional(),
     }),
   })
   .meta({ id: 'ApiError' })
