@@ -4,8 +4,6 @@
 # It lasts 7 days, then run it again. No universal link and no push: a free account can't sign those.
 set -e
 cd "$(dirname "$0")/.."
-# Roster moves aren't approved for a phone (docs/design/iphone.md, "Roster moves").
-case ",${SPORTSLINE_FEATURES:-},${FEATURES:-}," in *roster-moves*) echo "device.sh: not with roster-moves" >&2; exit 2 ;; esac
 : "${TEAM:?}" "${PHONE:?}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 # Its own id: an id a free team has used can't be registered by the paid one later.

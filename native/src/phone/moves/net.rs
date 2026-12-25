@@ -47,7 +47,7 @@ pub enum Answer {
     },
 }
 
-/// While roster moves wait for their owner's approval, only a server on this Mac.
+/// A server on this Mac: the only one a development build may send a move to.
 pub fn local(base: &str) -> bool {
     let host = base.split_once("://").map_or("", |(_, rest)| rest).split('/').next().unwrap_or_default();
     let name = host.strip_prefix("[::1]").map(|_| "localhost").unwrap_or_else(|| host.split(':').next().unwrap_or_default());
@@ -91,8 +91,8 @@ fn send<T: Transport>(to: &T, m: &Move) -> (Result<FantasyMove, ActionError>, bo
 
 pub fn run(client: &Client, ask: Ask) -> Answer {
     match ask {
-        Ask::Send(m) if !local(&client.base) => {
-            let message = "This build only makes roster moves against a server on this Mac.".into();
+        Ask::Send(m) if cfg!(debug_assertions) && !local(&client.base) => {
+            let message = "A development build only makes roster moves against a server on this Mac.".into();
             Answer::Sent { id: m.id, result: Err(ActionError::Refused { status: 0, code: "not_local".into(), message }), lost: false }
         }
         Ask::Send(m) => {

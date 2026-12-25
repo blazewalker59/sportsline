@@ -15,7 +15,6 @@ mod icons;
 pub mod kalshi;
 pub mod league;
 mod matchup;
-#[cfg(feature = "roster-moves")]
 pub mod moves;
 pub mod nav;
 mod odds;
@@ -95,7 +94,6 @@ pub struct Phone {
     /// The Play a long press is reacting to.
     pub reacting: Option<react::Reacting>,
     /// Roster moves: the one being put together, and any still unsettled.
-    #[cfg(feature = "roster-moves")]
     pub moves: moves::Moves,
     /// The sign-in the sheet is up for: its secrets, and nothing else's.
     attempt: Option<connect::Attempt>,
@@ -156,12 +154,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
-    #[cfg(feature = "roster-moves")]
-    {
-        // Over the keyboard, while a bid is typed.
-        let up = Frame { bottom: f.bottom.max(cx.keyboard_inset() / zoom), ..f };
-        root = root.children(moves::sheet(s, up));
-    }
+    // Over the keyboard, while a bid is typed.
+    let up = Frame { bottom: f.bottom.max(cx.keyboard_inset() / zoom), ..f };
+    root = root.children(moves::sheet(s, up));
     root.children(fantasy::who_has(s, f)).children(notice(s, f)).children(react::bar(s, f))
 }
 
@@ -488,7 +483,6 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 /// what it missed, and a new Sports Day is noticed. Nothing already here is read again.
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     crate::live::in_front(visible);
-    #[cfg(feature = "roster-moves")]
     moves::on_visibility(s, visible);
     if visible {
         s.phone.tried = None; // a first load that failed is tried again now
@@ -555,7 +549,6 @@ fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
         || p.predictions.picking.is_some()
         || p.reacting.is_some()
         || p.fantasy.who_has_up;
-    #[cfg(feature = "roster-moves")]
     let up = up || p.moves.sheet_up();
     if !up {
         p.sheet_since = None;
@@ -640,10 +633,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     match_status_bar(s, tx);
     changed |= keep_booting(s, tx) | settle_notice(s, tx) | settle_sheet(s, tx) | open_first(s, tx);
     changed |= nav::poll(s, tx);
-    #[cfg(feature = "roster-moves")]
-    {
-        changed |= moves::poll(s, tx);
-    }
+    changed |= moves::poll(s, tx);
     if s.phone.refreshing && !s.page_loading {
         s.phone.refreshing = false;
         changed = true;
@@ -659,7 +649,6 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 
 fn setup(s: &mut State, _: rune::Waker) {
     s.phone.predictions.dismissed = crate::prefs::load().sharp_dismissed;
-    #[cfg(feature = "roster-moves")]
     if let Some(dir) = crate::prefs::dir() {
         moves::load(s, moves::record::Book::Dir(dir));
     }

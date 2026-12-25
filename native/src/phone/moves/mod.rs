@@ -1,7 +1,6 @@
 //! Roster moves on the iPhone (docs/adr/0010): Add, Claim and Drop in an ESPN league, as the web has
 //! them. From Confirm on it's a [`Move`], which outlives the app, and its league takes no other until
-//! it's known how it came out. Built only with the `roster-moves` feature, which no build that can be
-//! installed has.
+//! it's known how it came out.
 
 pub mod net;
 pub mod record;

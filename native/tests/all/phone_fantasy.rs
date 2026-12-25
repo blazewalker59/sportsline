@@ -418,35 +418,6 @@ fn who_has_waits_for_the_timeline_and_takes_one_guess() {
     assert!(rect(&rt, "who-has-sheet").is_none());
 }
 
-/// This build can't move a roster: no screen offers it, and none asks what could be.
-#[cfg(not(feature = "roster-moves"))]
-#[test]
-fn nothing_offers_a_roster_move() {
-    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
-    let check = |rt: &Runtime<State>, at: &str| {
-        for e in rt.elements().iter().filter(|e| !e.exiting) {
-            let words = e.text.as_deref().unwrap_or_default().trim().to_lowercase();
-            let offers = ["add", "drop", "claim", "trade", "bench", "start", "ir", "move", "approve", "decline", "propose trade"];
-            let key = e.key.as_deref().unwrap_or_default();
-            assert!(!e.focusable || !offers.contains(&words.as_str()), "{at}: {key} says {words}");
-            assert!(!key.starts_with("move-") && !key.starts_with("trade"), "{at}: {key}");
-        }
-        assert!(rt.state.moves.is_empty(), "{at}");
-    };
-    open(&mut rt, Page::Fantasy);
-    check(&rt, "Fantasy");
-    for id in [LEAGUE, demo::NFL, demo::NBA] {
-        open(&mut rt, Page::League(id.into()));
-        check(&rt, id);
-        home(&mut rt);
-    }
-    open(&mut rt, Page::League(LEAGUE.into()));
-    for tab in [Tab::League, Tab::Standings, Tab::Players, Tab::Activity, Tab::History] {
-        show(&mut rt, LEAGUE, |l| l.tab = tab);
-        check(&rt, &format!("{tab:?}"));
-    }
-}
-
 /// ESPN sends a stat's id and no name: the breakdown names it, as the web does.
 #[test]
 fn a_breakdown_names_each_stat() {

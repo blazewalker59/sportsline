@@ -356,7 +356,7 @@ impl State {
         match r {
             Response::Booted(Ok(b)) => {
                 self.viewer = Some(b.me.viewer.name.clone());
-                #[cfg(feature = "roster-moves")]
+                #[cfg(feature = "phone")]
                 {
                     self.phone.moves.viewer = Some(b.me.viewer.id.clone());
                 }
@@ -490,7 +490,7 @@ impl State {
                 }
                 self.conn = c;
             }
-            #[cfg(feature = "roster-moves")]
+            #[cfg(feature = "phone")]
             Response::Roster(a) => return crate::phone::moves::apply(self, *a),
             other => return self.apply_action(other),
         }

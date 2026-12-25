@@ -906,7 +906,6 @@ fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
 fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
     let k = f.k;
     let c = col().key("available").w_full().min_w(0.0).gap(10.0);
-    #[cfg(feature = "roster-moves")]
     let c = c.children((l.provider == "espn").then(|| super::moves::section(s, l, k)).flatten());
     let Some(p) = s.players.as_ref().filter(|p| p.league_id == l.id) else {
         return c.child(nav::waiting("available Players", &[420.0], k));
@@ -944,10 +943,7 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
     // What's asked for isn't here yet: the rows stay, dimmed, so the columns keep their place.
     let old = d.position != p.query.position || d.offset as u32 != p.query.offset || (d.span == "recent") != p.query.recent;
     for (i, t) in d.tables.iter().filter(|t| !t.players.is_empty()).enumerate() {
-        #[cfg(feature = "roster-moves")]
         let moves = super::moves::options(s, &l.id).is_some().then_some(|p: &AvailablePlayer| super::moves::table_key(s, &l.id, p, k));
-        #[cfg(not(feature = "roster-moves"))]
-        let moves = None::<fn(&AvailablePlayer) -> El>;
         c = c.child(table(l, i, t, p.query.flipped, moves, f).opacity(if old { 0.5 } else { 1.0 }));
     }
     if d.offset > 0.0 || d.more {

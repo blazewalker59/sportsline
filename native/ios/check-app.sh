@@ -41,11 +41,12 @@ if otool -L "$exe" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/Syst
 
 # The Mac's sign-in listener has no place in a released iPhone app (docs/design/iphone.md).
 if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback sign-in listener is in it"; else ok "no loopback sign-in listener"; fi
-# Nothing in it can sell, approve a trade or move a roster (docs/design/iphone.md, "Builds").
+# Nothing in it can cash out or approve a trade (docs/design/iphone-cash-out.md). Roster moves are meant to be there.
 # The list of trades is only read; the linker can set another address right after its own.
 strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/strings"
-money='/cash-outs/|/cash-out/quote|minProceeds|/v1/trades/|moveId|roster-moves'
-if grep -Eq "$money" "$tmp/strings"; then no "it can move money or a roster: $(grep -Eo "$money" "$tmp/strings" | sort -u | tr '\n' ' ')"; else ok "no calls that move money or a roster"; fi
+money='/cash-outs/|/cash-out/quote|minProceeds|cashOutId|sales\.json|/v1/trades/'
+if grep -Eq "$money" "$tmp/strings"; then no "it can move money: $(grep -Eo "$money" "$tmp/strings" | sort -u | tr '\n' ' ')"; else ok "no cash out, and no calls that move money"; fi
+grep -q 'moveId' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
 # It has no Alerts yet, so it can't bring up the system's question or send any (src/notify.rs).
 if strings -a "$exe" | grep -q 'requestAuthorizationWithOptions'; then no "it can ask to send notifications"; else ok "can't ask to send notifications"; fi
 strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"

@@ -164,7 +164,7 @@ fn act(a: Act) -> Response {
         Act::Decide { id, approve, .. } => {
             Response::Decided { id, result: Ok(Some(demo_trade(if approve { "filled" } else { "rejected" }))) }
         }
-        #[cfg(feature = "roster-moves")]
+        #[cfg(feature = "phone")]
         Act::Roster(a) => Response::Roster(Box::new(crate::phone::moves::demo(a))),
         Act::Moves(league_id) => {
             let roster: Vec<crate::api::actions::RosterPlayer> = fantasy()

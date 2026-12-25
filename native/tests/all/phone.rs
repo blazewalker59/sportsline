@@ -5,7 +5,6 @@
 mod ask;
 #[path = "phone_fantasy.rs"]
 mod fantasy;
-#[cfg(feature = "roster-moves")]
 #[path = "phone_moves.rs"]
 mod moves;
 
@@ -1110,7 +1109,8 @@ fn no_tap_leads_nowhere() {
                     }
                     let parts = match key.split(['-', '_']).next() {
                         Some("pl") => 0,
-                        Some("filter") => 1,
+                        // (A column may be scrolled under the keys beside it.)
+                        Some("filter" | "sort") => 1,
                         _ if e.role == "tab" => 1,
                         _ => 2,
                     };

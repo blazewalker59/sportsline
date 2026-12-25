@@ -73,7 +73,7 @@ its navigation stack; the Mac app doesn't build it.
   - Matchup: the score, the race or the categories and days, and both Lineups. Its score stays in one line under the tabs
     once its card has scrolled away. A name opens the Player, a figure its breakdown.
   - League: the other Matchups open in the Matchup tab, with "Your Matchup" pinned as the way back.
-  - Who Has? comes up over the Timeline as on the web. Connecting leagues, and every roster move, stay on the web. A
+  - Who Has? comes up over the Timeline as on the web. Connecting leagues stays on the web. A
     Lineup reads the Games of its other days itself, so a Player's Game shows whatever Sports Day the
     Timeline is on.
 - **Predictions** (build 3, read-only): the Scope has its cards, the portfolio in a sheet, and the day's Sharp picks. A
@@ -352,8 +352,9 @@ in with Apple. See "Before the App Store".
 ## Roster moves
 
 Add, Claim and Drop in an ESPN league, as the web has them ([ADR 0010](../adr/0010-viewers-make-espn-roster-moves.md)).
-Built behind the `roster-moves` feature, off by default, until their owner has seen the screens. With it on, a build
-for a real iPhone doesn't compile, `device.sh` and `testflight.sh` refuse it, and moves go only to a server on this Mac.
+Approved for TestFlight from testflight-4. Whether a phone may make them is the server's to say: "Can make roster moves" is
+off for every sign-in until its owner turns it on, on the Agents page. A development build sends moves only to a server
+on this Mac.
 
 - **Where:** a key beside each Player in a league's PLAYERS (ADD or CLAIM), DROP A PLAYER over
   the table, and ADD, CLAIM or DROP beside each ESPN league on a Player's own page. Your latest move stands
@@ -364,7 +365,7 @@ for a real iPhone doesn't compile, `device.sh` and `testflight.sh` refuse it, an
   can't be written it isn't sent. A retry sends the same id and key, never more than a minute after Confirm.
 - **No answer:** its league takes no other move, here or after a restart, until the server's record of it says how it came
   out. No record counts as never sent only after two minutes and a new read of ESPN's rosters. A move made elsewhere that
-  ESPN hasn't answered locks the league here too. Signing out keeps the lock.
+  ESPN hasn't answered locks the league here too. Signing out keeps the lock. Nothing unlocks it by hand.
 - **Off:** without "Can make roster moves" for this iPhone, or with moves off for ESPN, the keys aren't there: one line
   says so and opens the page that turns it on.
 
@@ -377,7 +378,7 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 | 1 | Sign-in, the live Timeline, and Game and Play detail opened from a tap. Solid enough to use daily |
 | 2 | Player and Team, with Follow, and names that open them |
 | 3 | Predictions, read-only. Then cash out, once its design (docs/design/iphone-cash-out.md) is approved |
-| 4 | Fantasy, read-only. ESPN roster moves come later, on their own |
+| 4 | Fantasy, then ESPN roster moves |
 | 5 | Follows, Alerts, Settings |
 
 - **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**
@@ -385,7 +386,7 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
   All; Predictions and Fantasy join with their builds.
 - **Money and rosters:** no screen reaches cash outs or ESPN roster moves until their slice is done, with the web's
   safeguards: hold to confirm, one id for each action, and the server's scopes and limits. (The calls that
-  sell, approve a trade or move a roster are left out when building for iOS, and `ios/check-app.sh` looks. A phone's token also can't do either until switched on for it on the web.)
+  sell or approve a trade are left out when building for iOS, and `ios/check-app.sh` looks. A phone's token also can't do either until switched on for it on the web.)
 - **Build 1 needs from the API** the sign-in above, live on sportsline.dev. Sign out that ends the token, and past
   Sports Days, should come with it.
 
