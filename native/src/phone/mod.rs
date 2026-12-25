@@ -15,6 +15,8 @@ mod icons;
 pub mod kalshi;
 pub mod league;
 mod matchup;
+#[cfg(feature = "roster-moves")]
+pub mod moves;
 pub mod nav;
 mod odds;
 mod play;

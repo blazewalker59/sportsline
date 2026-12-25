@@ -14,6 +14,8 @@ esac
 features=phone profile=dev dir=debug
 [ "$CONFIGURATION" = Release ] && profile=release dir=release
 [ -n "$SPORTSLINE_FEATURES" ] && features="$features,$SPORTSLINE_FEATURES"
+# Not approved for a phone yet (docs/design/iphone.md, "Roster moves").
+case "$PLATFORM_NAME,$features," in iphoneos*,roster-moves,*) echo "error: roster-moves is for the simulator only" >&2; exit 1 ;; esac
 # The simulator reads an app's identity, which its Keychain needs, from a section Xcode's own linker adds.
 set --
 [ "$PLATFORM_NAME" = iphonesimulator ] && set -- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$SRCROOT/Simulator.entitlements"

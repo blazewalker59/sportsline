@@ -16,6 +16,9 @@ case "$sent" in ""|/*) ;; *) sent="$OLDPWD/$sent" ;; esac
 case "$mode" in --check|--package|--upload) ;; --send) [ -f "$sent" ] || { echo "no such ipa: $sent" >&2; exit 2; } ;; *) sed -n '2,12p' "$0"; exit 2 ;; esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 fail() { echo "testflight.sh: $*" >&2; exit 1; }
+# Roster moves aren't approved for a phone (docs/design/iphone.md, "Roster moves").
+case ",${SPORTSLINE_FEATURES:-},${FEATURES:-}," in *roster-moves*) fail "not with roster-moves" ;; esac
+if grep -Eq '^(default|phone) *=.*roster-moves' Cargo.toml || grep -q roster-moves ios/App.xcconfig ios/Sportsline.xcodeproj/project.pbxproj; then fail "roster-moves is switched on in the project"; fi
 team="$(sed -n 's/^SPORTSLINE_TEAM_ID *= *//p' ios/App.xcconfig)"
 if [ "$mode" != --check ]; then
   printf '%s' "$team" | grep -Eq '^[A-Z0-9]{10}$' || fail "set SPORTSLINE_TEAM_ID in ios/App.xcconfig"

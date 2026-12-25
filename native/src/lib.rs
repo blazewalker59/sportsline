@@ -13,6 +13,11 @@
 //! - `media`: team logos, headshots and League marks (async loader, disk cache, `/logo`).
 //! - `update`: in-app updates (Check for Updates…, the signed manifest, install and rollback).
 
+// Roster moves wait for their owner's approval: until then they can't be built for an iPhone at all,
+// only for the simulator and this Mac.
+#[cfg(all(feature = "roster-moves", target_os = "ios", not(target_abi = "sim")))]
+compile_error!("the `roster-moves` feature isn't approved for a build that can be installed");
+
 pub mod api;
 pub mod app;
 pub mod auth;
