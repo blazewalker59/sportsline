@@ -205,6 +205,7 @@ pub enum Response {
 }
 
 fn act(client: &Client, a: Act) -> Response {
+    #[cfg(not(target_os = "ios"))]
     use cashout::Effect;
     match a {
         Act::Follow { key, kind, target, following } => Response::Followed(client.follow(&key, kind, &target, following)),
@@ -217,21 +218,34 @@ fn act(client: &Client, a: Act) -> Response {
             Response::ReadMarked { read_at, result }
         }
         Act::LeagueOrder { key, order, hidden } => Response::LeagueOrdered(client.league_order(&key, &order, &hidden)),
+        // No build for the iPhone can sell, approve a trade or move a roster yet (docs/design/iphone.md,
+        // "Builds"): the calls aren't compiled in, whatever a screen does, and ios/check-app.sh looks.
+        #[cfg(target_os = "ios")]
+        Act::CashOut(_) | Act::Decide { .. } | Act::Move { .. } => {
+            log::warn("act", "not in the iPhone app");
+            Response::CashOutClosed
+        }
+        #[cfg(not(target_os = "ios"))]
         Act::CashOut(Effect::Quote { prediction_id, key, count }) => Response::Quoted(client.cash_out_quote(&key, &prediction_id, count)),
+        #[cfg(not(target_os = "ios"))]
         Act::CashOut(Effect::Poll { cash_out_id }) => {
             Response::CashOutStatus(client.cash_out_status(&cash_out_id).map_err(|e| e.user_message()))
         }
+        #[cfg(not(target_os = "ios"))]
         Act::CashOut(Effect::Sell { prediction_id, key, cash_out_id, quote_id, min_proceeds }) => {
             Response::Sold(client.cash_out(&key, &prediction_id, &cash_out_id, &quote_id, min_proceeds))
         }
+        #[cfg(not(target_os = "ios"))]
         Act::CashOut(Effect::Cancel { cash_out_id, key }) => {
             if let Err(e) = client.cancel_cash_out(&key, &cash_out_id) {
                 log::info("cash-out", format!("cancel {cash_out_id}: {e:?}"));
             }
             Response::CashOutClosed
         }
+        #[cfg(not(target_os = "ios"))]
         Act::CashOut(Effect::Refresh) => Response::CashOutClosed,
         Act::Trades => Response::Trades(client.trades()),
+        #[cfg(not(target_os = "ios"))]
         Act::Decide { key, id, approve } => {
             let result = client.decide_trade(&key, &id, approve);
             Response::Decided { id, result }
@@ -244,6 +258,7 @@ fn act(client: &Client, a: Act) -> Response {
             let result = client.available_players(&league_id, &query);
             Response::Players { league_id, query, result }
         }
+        #[cfg(not(target_os = "ios"))]
         Act::Move { key, league_id, move_id, draft } => {
             let result = client.roster_move(&key, &league_id, &move_id, &draft);
             Response::MoveMade { league_id, move_id, result }

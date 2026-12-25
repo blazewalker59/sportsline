@@ -8,7 +8,7 @@ use rune::tok::TextStyle;
 use rune::{Cycle, El, Live, LoopSpec, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, header, icons, play_text, react, srgb_mix};
+use super::{Frame, TOUCH, header, icons, play_text, predictions, react, srgb_mix};
 use crate::api::detail::SituationDetail;
 use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
@@ -17,7 +17,7 @@ use crate::timeline::{self as tl, game_stakes, is_live};
 use crate::ui::format::*;
 use crate::ui::signal::*;
 use crate::ui::theme::*;
-use crate::ui::{images, narrowing, timeline as shared};
+use crate::ui::{images, timeline as shared};
 
 /// The feed's scroll viewport.
 pub const SCROLL: &str = "timeline-scroll";
@@ -116,9 +116,12 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
         page = page.child(trouble("Can’t read this right now.", e, s.page_loading, k));
     }
     let games = s.board_games();
-    page = page.child(hero(s, &games, f));
+    // Not linked: there's no portfolio to head the page with.
+    if s.setup.as_deref() != Some("predictions") {
+        page = page.child(hero(s, &games, f));
+    }
     if let Some(setup) = &s.setup {
-        return page.child(shared::setup_card(s, setup, k));
+        return page.child(predictions::setup(s, setup, k).unwrap_or_else(|| shared::setup_card(s, setup, k)));
     }
     page = page.child(board(s, &games, f).on_visible(|s: &mut State, on, _: &mut rune::Tx| {
         // Under another screen nothing is visible; the header stays as it was.
@@ -126,11 +129,14 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
             s.phone.board_gone = !on;
         }
     }));
-    if let Some(n) = shared::narrowed_strip(s, k) {
+    if let Some(n) = predictions::narrowed(s, k).or_else(|| shared::narrowed_strip(s, k)) {
         page = page.child(n);
     }
     if s.selected.is_none() && s.view.narrow.is_none() && s.has_stakes() {
         page = page.child(feed_filter(s, k));
+    }
+    if s.scope == "predictions" && s.view.narrow.is_none() {
+        page = page.children(predictions::banner(s, f));
     }
     feed(s, f, page)
 }
@@ -195,10 +201,11 @@ fn headline(s: &State, games: &[&GameSummary], k: Sig) -> Headline {
     };
     if s.scope == "predictions" {
         let Some((p, _)) = s.preds.ready() else { return plain("Predictions", "—".into()) };
-        let staked: f64 = p.predictions.iter().map(|p| p.cost).sum();
-        let priced: Vec<_> = p.predictions.iter().filter_map(|p| p.value.map(|v| (v, p.cost))).collect();
+        let open: Vec<_> = p.predictions.iter().filter(|p| p.status == "open").collect();
+        let staked: f64 = open.iter().map(|p| p.cost).sum();
+        let priced: Vec<_> = open.iter().filter_map(|p| p.value.map(|v| (v, p.cost))).collect();
         let mut h = plain("Predictions", money(staked));
-        h.line = Some(format!("{} open · staked {}", p.predictions.len(), money(staked)));
+        h.line = Some(format!("{} open · staked {}", open.len(), money(staked)));
         h.aside = Some(("staked".into(), k.muted));
         if !priced.is_empty() {
             let worth: f64 = priced.iter().map(|p| p.0).sum();
@@ -355,16 +362,10 @@ fn league_row(s: &State, f: Frame) -> Option<El> {
 fn board(s: &State, games: &[&GameSummary], f: Frame) -> El {
     let k = f.k;
     let page = col().key("board").w_full().min_w(0.0).gap(8.0);
-    if let Some(cards) = narrowing::cards(s, 264.0, k) {
-        let n = cards.len();
-        let what = if s.scope == "predictions" { "Your Predictions" } else { "Your Matchups" };
-        let mut rail = row().key("cards").px(16.0).gap(8.0);
-        for c in cards {
-            rail = rail.child(c);
-        }
-        return page
-            .child(section_label(format!("{what} · {n}"), None, None, k))
-            .child(row().mx(-16.0).child(rail.scroll_x().w(0.0).grow(1.0)));
+    if s.scope == "predictions"
+        && let Some(cards) = predictions::board(s, f)
+    {
+        return cards;
     }
     if games.is_empty() {
         return page;

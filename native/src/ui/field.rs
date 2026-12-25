@@ -79,7 +79,7 @@ pub fn strike_zone(pitches: &[Pitch], k: Sig) -> El {
     let mut zone = el().key("strike-zone").size(ZONE_W, ZONE_H).child(canvas(shape).size(ZONE_W, ZONE_H));
     for (i, p) in &located {
         let [cx, cy] = pitch_at(p.px.unwrap_or(0.0), p.pz.unwrap_or(0.0));
-        zone = zone.child(pitch_marker(p, *i, PITCH, k).key(format!("pitch-{}", i + 1)).absolute(cx - PITCH / 2.0, cy - PITCH / 2.0));
+        zone = zone.child(pitch_marker(p, *i, PITCH, k).key(format!("zone-pitch-{}", i + 1)).absolute(cx - PITCH / 2.0, cy - PITCH / 2.0));
     }
     zone.role("img").label(format!("Strike zone with {} pitches, catcher's view", located.len()))
 }

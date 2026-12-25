@@ -237,7 +237,7 @@ fn situation(g: &GameSummary, read: Option<&GameDetail>, k: Sig) -> Option<El> {
 }
 
 /// Score by segment: the Teams and the totals stay put, extra innings scroll between them.
-fn linescore(b: &GameBox, g: &GameSummary, f: Frame) -> Option<El> {
+pub fn linescore(b: &GameBox, g: &GameSummary, f: Frame) -> Option<El> {
     let (ls, k) = (&b.linescore, f.k);
     if ls.segments.is_empty() {
         return None;

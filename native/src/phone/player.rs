@@ -598,7 +598,14 @@ pub fn predictions(all: &[Prediction], f: Frame, k: Sig) -> Option<El> {
     };
     let mut rail = row().key("cards").px(16.0).pb(10.0).mb(-10.0).gap(8.0).role("list").label("Your predictions");
     for p in all {
-        rail = rail.child(narrowing::prediction_card(p, w, k));
+        let id = p.id.clone();
+        rail = rail.child(
+            narrowing::prediction_card(p, w, k)
+                .role("button")
+                .focusable(true)
+                .press_scale(0.98)
+                .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Prediction(id.clone()), tx)),
+        );
     }
     let rail = row().mx(-16.0).child(rail.scroll_x().w(0.0).grow(1.0));
     Some(titled("Your predictions", None, rail, k).key("your-predictions"))

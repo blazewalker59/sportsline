@@ -74,6 +74,15 @@ impl<T> Load<T> {
         }
     }
 
+    /// An answer. One that failed leaves what's shown: only something read again still has it (a
+    /// first read, and every read on the Mac, is `Loading` until then).
+    fn settle(&mut self, r: backend::Result<T>) {
+        match r {
+            Err(e) if self.ready().is_some() => log::warn("load", format!("re-read failed: {e}")),
+            r => *self = Load::from(r),
+        }
+    }
+
     pub fn ready(&self) -> Option<&T> {
         match self {
             Load::Ready(v) => Some(v),
@@ -427,7 +436,20 @@ impl State {
                 let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return shown };
                 d.load = Load::from(r);
             }
-            Response::Predictions(r) => self.preds = Load::from(r),
+            Response::Predictions(r) => {
+                #[cfg(feature = "phone")]
+                if let Some(asked) = self.more.rereading.take()
+                    && let Err(e) = &r
+                    && self.preds.ready().is_some()
+                {
+                    log::warn("predictions", format!("re-read failed: {e}"));
+                    if asked {
+                        self.notice = Some(act::Notice { text: e.user_message(), scope: None });
+                    }
+                    return asked;
+                }
+                self.preds = Load::from(r);
+            }
             Response::Fantasy(r) => self.fantasy = Load::from(r),
             Response::Extra(r) => return self.apply_extra(r),
             Response::League(id, r) => {

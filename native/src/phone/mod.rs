@@ -10,11 +10,17 @@ mod auth_sheet;
 mod connect;
 mod game;
 mod icons;
+mod kalshi;
 pub mod nav;
+mod odds;
 mod play;
 mod play_text;
 mod player;
+mod prediction;
+pub mod predictions;
 mod react;
+mod record;
+mod sharp;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
 mod team;
@@ -39,7 +45,7 @@ pub const TOUCH: f32 = 44.0;
 
 /// The server's tabs this build has finished (docs/design/iphone.md, "Builds"). The rest aren't
 /// shown at all, rather than leading to a stub.
-const TABS: [&str; 2] = ["following", "all"];
+const TABS: [&str; 3] = ["following", "all", "predictions"];
 /// The widest a key on the dock gets, so two of them don't stretch across the screen.
 const KEY_MAX: f32 = 112.0;
 
@@ -70,6 +76,8 @@ pub struct Phone {
     bar_dark: Option<bool>,
     /// A development build's `SPORTSLINE_OPEN`, until it's opened.
     open_first: Option<String>,
+    /// The Predictions screens, as they were left.
+    pub predictions: predictions::Look,
     /// The Play a long press is reacting to.
     pub reacting: Option<react::Reacting>,
     /// The sign-in the sheet is up for: its secrets, and nothing else's.
@@ -126,6 +134,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if s.phone.live_list {
         root = root.child(sheet("live-list", "Live now", f, timeline::live_list(s, f), |s| s.phone.live_list = false));
+    }
+    if let Some(sheet) = predictions::sheets(s, f) {
+        root = root.child(sheet);
     }
     root.children(notice(s, f)).children(react::bar(s, f))
 }
@@ -390,6 +401,12 @@ fn account_sheet(s: &State, f: Frame) -> El {
     let k = f.k;
     let who = s.viewer.clone().unwrap_or_else(|| "Signed in".into());
     let out = if s.is_demo() { "Leave the demo" } else { "Sign out" };
+    let predictions = menu_row("menu-predictions", "Predictions", "Record and Kalshi connection", &icons::PREDICTIONS, k).on_press(
+        |s: &mut State, tx: &mut rune::Tx| {
+            s.phone.account = false;
+            nav::open(s, nav::Page::Predictions, tx);
+        },
+    );
     let body = col()
         .w_full()
         .gap(12.0)
@@ -400,11 +417,38 @@ fn account_sheet(s: &State, f: Frame) -> El {
                 .child(text(who).font(TITLE).color(k.fg))
                 .child(text(s.config.host().to_string()).font(LABEL_3XS).color(k.muted)),
         )
+        .child(predictions)
         .child(wide_key("sign-out", out, false, k).on_press(|s: &mut State| {
             s.phone.account = false;
             sign_in::sign_out(s);
         }));
     sheet("account-sheet", "Account", f, body, |s| s.phone.account = false)
+}
+
+/// A place in the account's menu (AppHeader.tsx `MenuItem`).
+fn menu_row(key: &'static str, name: &str, hint: &str, glyph: &'static rune::Icon, k: Sig) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{name}. {hint}"))
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .min_h(52.0)
+        .gap(12.0)
+        .center_y()
+        .press_scale(0.98)
+        .child(well(el().size(36.0, 36.0).radius(10.0).center(), k).child(icon(glyph, 18.0).color(k.fg)))
+        .child(
+            col()
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(text(name.to_string()).font(TextStyle::new(16.0, 600.0)).color(k.fg))
+                .child(wrapping(hint.to_string()).font(TEXT_XS).color(k.muted)),
+        )
+        .child(icon(&icons::CHEVRON_RIGHT, 16.0).color(k.muted))
 }
 
 /// A key as wide as its column.
@@ -431,6 +475,7 @@ fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     if visible {
         crate::live::nudge();
         s.phone.tried = None; // a first load that failed is tried again now
+        s.phone.predictions.look_again();
         s.check_clock(chrono::Utc::now());
     }
 }
@@ -494,8 +539,8 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
     tx.set_system_chrome(rune::SystemChrome::new().status_bar_style(style));
 }
 
-/// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID` or `roster:ID`, for
-/// screenshots.
+/// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
+/// `scope:NAME`, `predictions:` or `prediction:ID`, for screenshots.
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
         return false;
@@ -506,6 +551,9 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     match kind {
         "play" => nav::open(s, nav::Page::Play(id), tx),
         "player" => nav::open(s, nav::Page::Player(id), tx),
+        "scope" => s.select_scope(&id),
+        "predictions" => nav::open(s, nav::Page::Predictions, tx),
+        "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
         "team" | "roster" => {
             nav::open(s, nav::Page::Team(id), tx);
             if kind == "roster" {
@@ -539,6 +587,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn setup(s: &mut State, _: rune::Waker) {
+    s.phone.predictions.dismissed = crate::prefs::load().sharp_dismissed;
     if cfg!(debug_assertions) {
         s.phone.open_first = std::env::var("SPORTSLINE_OPEN").ok();
         if std::env::var_os("SPORTSLINE_DEMO").is_some() {

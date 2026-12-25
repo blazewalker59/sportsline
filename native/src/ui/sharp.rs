@@ -269,6 +269,17 @@ fn step(n: u32, caption: &str, drawing: El, k: Sig) -> El {
 }
 
 fn explainer(k: Sig) -> El {
+    let [a, b, c, d] = how_it_works(k);
+    col()
+        .key("how-picks-work")
+        .w_full()
+        .gap(8.0)
+        .child(row().w_full().gap(8.0).child(a).child(b))
+        .child(row().w_full().gap(8.0).child(c).child(d))
+}
+
+/// How picks work, drawn: the edge, the cut to five, the grades, the close.
+pub(crate) fn how_it_works(k: Sig) -> [El; 4] {
     let (fg, muted, well) = (k.fg, k.muted, k.well);
     // 44¢ on Kalshi, a 2¢ fee, 48% fair: +2 pts of edge, on a 38–54% track.
     let edge = col()
@@ -340,24 +351,12 @@ fn explainer(k: Sig) -> El {
                 .child(text("PICK 44¢").font(LABEL_LIGHT).color(k.muted))
                 .child(text("CLOSE 47¢ · +3").font(LABEL).color(k.fg)),
         );
-    col()
-        .key("how-picks-work")
-        .w_full()
-        .gap(8.0)
-        .child(
-            row().w_full().gap(8.0).child(step(1, "Kalshi vs the sharp books. The gap after the fee is the edge.", edge, k)).child(step(
-                2,
-                "Main lines only, cut to the biggest edges that recent form doesn't argue against.",
-                funnel,
-                k,
-            )),
-        )
-        .child(row().w_full().gap(8.0).child(step(3, "Some days Kalshi is priced about right, so picks are Thin.", grades, k)).child(step(
-            4,
-            "Kalshi moving toward the pick before the game: a good pick, win or lose.",
-            close,
-            k,
-        )))
+    [
+        step(1, "Kalshi vs the sharp books. The gap after the fee is the edge.", edge, k),
+        step(2, "Main lines only, cut to the biggest edges that recent form doesn't argue against.", funnel, k),
+        step(3, "Some days Kalshi is priced about right, so picks are Thin.", grades, k),
+        step(4, "Kalshi moving toward the pick before the game: a good pick, win or lose.", close, k),
+    ]
 }
 
 // ---------------------------------------------------------------- Record

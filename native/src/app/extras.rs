@@ -65,6 +65,10 @@ pub struct More {
     /// Each Prediction's odds since it was made, by id (the last day comes with `/predictions`).
     pub odds: HashMap<String, Load<PredictionDetail>>,
     pub odds_window: OddsWindow,
+    /// Predictions are being read again under what's shown, and whether the Viewer asked for it (then a
+    /// failure is said).
+    #[cfg(feature = "phone")]
+    pub rereading: Option<bool>,
     pub alerts: Load<AlertLevels>,
     pub price_display: PriceDisplay,
     pub settings_tab: SettingsTab,
@@ -92,6 +96,8 @@ impl More {
             breakdown: Breakdown::default(),
             odds: HashMap::new(),
             odds_window: OddsWindow::Life,
+            #[cfg(feature = "phone")]
+            rereading: None,
             alerts: Load::Idle,
             price_display: PriceDisplay::default(),
             settings_tab: SettingsTab::default(),
@@ -350,6 +356,41 @@ impl State {
         }
     }
 
+    /// Read Predictions again, keeping what's shown until the answer (and if there isn't one).
+    #[cfg(feature = "phone")]
+    pub fn reread_predictions(&mut self, asked: bool) {
+        if let Some(was) = &mut self.more.rereading {
+            *was |= asked;
+            return;
+        }
+        self.more.rereading = Some(asked);
+        self.request(crate::backend::Request::Predictions);
+    }
+
+    /// The same for Sharp picks, their record and the Record.
+    #[cfg(feature = "phone")]
+    pub fn reread_record(&mut self) {
+        self.ask(Ask::Slate);
+        self.ask(Ask::History);
+        if let Some(q) = self.more.record.as_ref().map(|(q, _)| q.clone()) {
+            self.ask(Ask::Record(q));
+        }
+    }
+
+    /// A Prediction's odds since it was made; `again` reads them under what's shown.
+    #[cfg(feature = "phone")]
+    pub fn read_life(&mut self, id: &str, again: bool) {
+        match self.more.odds.get(id) {
+            Some(Load::Loading) => return,
+            Some(Load::Ready(_)) if again => {}
+            Some(Load::Ready(_) | Load::Failed(_)) if !again => return,
+            _ => {
+                self.more.odds.insert(id.to_string(), Load::Loading);
+            }
+        }
+        self.ask(Ask::Odds(id.to_string()));
+    }
+
     /// The college Teams to opt in to (once).
     pub fn load_college(&mut self) {
         if matches!(self.more.college, Load::Idle | Load::Failed(_)) {
@@ -489,14 +530,14 @@ impl State {
 
     pub(super) fn apply_more(&mut self, a: Answer) -> bool {
         match a {
-            Answer::Slate(r) => self.more.slate = Load::from(r),
-            Answer::History(r) => self.more.history = Load::from(r),
+            Answer::Slate(r) => self.more.slate.settle(r),
+            Answer::History(r) => self.more.history.settle(r),
             Answer::Record(q, r) => match &mut self.more.record {
-                Some((asked, slot)) if *asked == q => *slot = Load::from(*r),
+                Some((asked, slot)) if *asked == q => slot.settle(*r),
                 _ => return false,
             },
             Answer::Odds(id, r) => {
-                self.more.odds.insert(id, Load::from(r));
+                self.more.odds.entry(id).or_insert(Load::Idle).settle(r);
             }
             Answer::CollegeTeams(r) => self.more.college = Load::from(r),
             Answer::Alerts(r) => self.more.alerts = Load::from(r),

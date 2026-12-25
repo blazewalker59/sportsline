@@ -37,6 +37,9 @@ pub struct Prefs {
     pub dark: Option<bool>,
     /// The Record's range.
     pub range: RangeKey,
+    /// The slate whose "Sharp picks available" was put away (the phone's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharp_dismissed: Option<String>,
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 

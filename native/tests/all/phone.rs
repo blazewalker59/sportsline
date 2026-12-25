@@ -5,8 +5,11 @@ use rune::{Env, Runtime};
 use sportsline::api::GameStake;
 use sportsline::api::detail::PlayDetail;
 use sportsline::api::plays::PlayView;
+use sportsline::api::record::RangeKey;
 use sportsline::app::entity::{BoxView, Entity, Open, TeamTab};
+use sportsline::app::extras::Breakdown;
 use sportsline::app::{Load, State};
+use sportsline::backend::Response;
 use sportsline::config::{Config, Dev};
 use sportsline::phone::nav::{self, Page};
 
@@ -143,7 +146,10 @@ fn fits(rt: &Runtime<State>, what: &str) {
     let width = rect(rt, "root").expect("the app")[2];
     let mut seen = 0;
     for e in rt.elements() {
-        let on_screen = e.path.split('/').any(|p| ["game", "play", "player", "team"].contains(&p));
+        let on_screen = e
+            .path
+            .split('/')
+            .any(|p| ["game", "play", "player", "team", "predictions", "prediction", "portfolio-sheet", "day-sheet"].contains(&p));
         if !on_screen || e.exiting || e.rect[2] <= 0.0 || e.path.split('/').any(|p| SIDEWAYS.contains(&p)) {
             continue;
         }
@@ -357,7 +363,7 @@ fn recorded_pitches_stay_on_the_strike_zone() {
             fits(rt, &what);
             let zone = rect(rt, "strike-zone").unwrap_or_else(|| panic!("{what}: no strike zone"));
             for i in 1..=*n {
-                let m = rect(rt, &format!("pitch-{i}")).unwrap_or_else(|| panic!("{what}: no pitch {i}"));
+                let m = rect(rt, &format!("zone-pitch-{i}")).unwrap_or_else(|| panic!("{what}: no pitch {i}"));
                 let inside = m[0] >= zone[0] - 0.5
                     && m[1] >= zone[1] - 0.5
                     && m[0] + m[2] <= zone[0] + zone[2] + 0.5
@@ -574,6 +580,281 @@ fn a_player_or_team_that_cant_be_read_says_so() {
     assert!(rect(&rt, "schedule-error").is_some() && rect(&rt, "team-head").is_some());
     tap(&mut rt, "schedule-retry");
     assert!(rect(&rt, "schedule-error").is_none() && rect(&rt, "team-results").is_some());
+}
+
+// ---------------------------------------------------------------- Predictions
+
+fn preds(s: &mut State) -> &mut sportsline::api::accounts::Predictions {
+    let Load::Ready((p, _)) = &mut s.preds else { panic!("Predictions") };
+    p
+}
+
+fn go(rt: &mut Runtime<State>, key: &str) {
+    rt.update(|_, tx| tx.scroll_into_view(key.to_string()));
+    settle(rt);
+    tap(rt, key);
+}
+
+/// Everything said on the screen, and what VoiceOver hears.
+fn said(rt: &Runtime<State>) -> String {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn predictions_fit_every_phone() {
+    every(|rt, size, what| {
+        if size.0 > 393.0 && (what.ends_with("text 1") || what.ends_with("text 1.24")) {
+            return;
+        }
+        let long = |s: &mut State| {
+            for p in &mut preds(s).predictions {
+                p.title = format!("{LONG} beat the {LONG}: over 224.5 points");
+                (p.cost, p.contracts) = (12489.25, 25000.0);
+                p.value = p.value.map(|_| 11240.75);
+                p.pnl = p.pnl.map(|_| -12489.25);
+                for l in &mut p.legs {
+                    l.title = format!("{LONG} wins");
+                }
+            }
+        };
+        for names in ["", ", long names"] {
+            if !names.is_empty() {
+                rt.update(|s, _| long(s));
+            }
+            rt.update(|s, _| s.select_scope("predictions"));
+            slide(rt);
+            assert!(rect(rt, "board").is_some(), "{what}{names}");
+            rt.update(|s, _| s.phone.predictions.portfolio = true);
+            settle(rt);
+            fits(rt, &format!("{what}{names}, the portfolio"));
+            open(rt, Page::Predictions);
+            for custom in [false, true] {
+                rt.update(|s, _| {
+                    s.more.explain = custom;
+                    s.set_range(if custom { RangeKey::Custom } else { RangeKey::All });
+                    let ids: Vec<String> =
+                        s.more.slate.ready().and_then(Option::as_ref).expect("a slate").picks.iter().map(|p| p.id.clone()).collect();
+                    for id in ids {
+                        s.toggle_pick(&id);
+                    }
+                });
+                slide(rt);
+                for part in ["portfolio", "open-predictions", "sharp", "picks-record", "record", "breakdowns", "kalshi", "settled"] {
+                    assert!(rect(rt, part).is_some(), "{what}{names}: no {part}");
+                }
+                fits(rt, &format!("{what}{names}, custom {custom}"));
+            }
+            for b in [Breakdown::Market, Breakdown::Size, Breakdown::Legs] {
+                rt.update(|s, _| s.more.breakdown = b);
+                settle(rt);
+                fits(rt, &format!("{what}{names}, {b:?}"));
+            }
+            tap_state(rt, |s| s.phone.predictions.picking = Some((true, s.more.custom.0)));
+            fits(rt, &format!("{what}{names}, a day"));
+            tap_state(rt, |s| s.phone.predictions.picking = None);
+            for id in ["pr_1", "pr_2", "pr_3", "pr_4", "pr_6"] {
+                open(rt, Page::Prediction(id.into()));
+                assert!(rect(rt, "prediction-title").is_some(), "{what}: {id}");
+                fits(rt, &format!("{what}{names}, {id}"));
+                rt.update(nav::back);
+                slide(rt);
+            }
+            rt.update(|s, tx| {
+                nav::home(s, tx);
+            });
+            slide(rt);
+        }
+    });
+}
+
+fn tap_state(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update(|s, _| change(s));
+    settle(rt);
+}
+
+/// A card narrows, then opens; the portfolio, a Leg's Game and Player, and all the way back.
+#[test]
+fn predictions_open_from_their_cards_and_the_portfolio() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    tap(&mut rt, "tab-predictions");
+    assert_eq!(rt.state.scope, "predictions");
+    let card = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.contains("pr_1") && k.starts_with("narrow")).expect("a card");
+    tap(&mut rt, &card);
+    assert!(rt.state.view.narrow.is_some() && rt.state.phone.nav.depth() == 1, "the first tap narrows");
+    assert!(rect(&rt, "narrowed").is_some());
+    tap(&mut rt, &card);
+    assert_eq!(*rt.state.phone.nav.top(), Page::Prediction("pr_1".into()));
+    assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (2, 0), "it isn't one of the shared history's");
+    // Its Game, under it, then on; back to it.
+    assert!(rect(&rt, "latest-plays").is_some(), "the Game's Plays were read");
+    go(&mut rt, "leg-game-0");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Game("gm_bos_nyk".into()));
+    assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (3, 1));
+    rt.update(nav::back);
+    slide(&mut rt);
+    assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (2, 0));
+    rt.update(nav::back);
+    slide(&mut rt);
+    tap(&mut rt, "show-all");
+    assert!(rt.state.view.narrow.is_none());
+    // From the portfolio to one, and from the prop to its Player.
+    tap(&mut rt, "portfolio-open");
+    assert!(rect(&rt, "portfolio-pr_2").expect("a row")[3] >= 44.0);
+    tap(&mut rt, "portfolio-pr_2");
+    assert!(!rt.state.phone.predictions.portfolio);
+    go(&mut rt, "leg-player-0");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Player("pl_matthews".into()));
+    // Home by the dock, whatever is stacked.
+    tap(&mut rt, "tab-predictions");
+    assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (1, 0));
+    // The account's own way there.
+    tap(&mut rt, "account");
+    tap(&mut rt, "menu-predictions");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Predictions);
+    go(&mut rt, "settled-pr_4");
+    assert!(rect(&rt, "prediction-result").is_some() && rect(&rt, "prediction-odds").is_none());
+}
+
+#[test]
+fn one_open_game_at_a_time_inside_a_combo() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::Prediction("pr_3".into()));
+    let ids: Vec<String> =
+        rt.elements().into_iter().filter_map(|e| e.key).filter_map(|k| Some(k.strip_prefix("in-game-")?.to_string())).collect();
+    assert_eq!(ids.len(), 3);
+    let shown = |rt: &Runtime<State>| rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() == Some("open-game")).count();
+    assert_eq!(shown(&rt), 1);
+    let Load::Ready((p, _)) = &rt.state.preds else { panic!("Predictions") };
+    let now = sportsline::phone::predictions::open_game(&rt.state, &p.predictions[2]);
+    let other = ids.iter().find(|id| Some(*id) != now.as_ref()).expect("another");
+    go(&mut rt, &format!("game-{other}"));
+    assert_eq!(shown(&rt), 1);
+    go(&mut rt, &format!("game-{other}"));
+    assert_eq!(shown(&rt), 0, "a second tap shuts it");
+}
+
+#[test]
+fn a_custom_range_is_picked_by_the_day() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::Predictions);
+    go(&mut rt, "record-range-3");
+    assert_eq!(rt.state.more.range, RangeKey::Custom);
+    go(&mut rt, "custom-from");
+    tap(&mut rt, "month-back");
+    let month = rt.state.phone.predictions.picking.expect("still picking").1;
+    let day = month.format("pick-%Y-%m-02").to_string();
+    assert!(rect(&rt, &day).expect("the 2nd")[3] >= 40.0);
+    tap(&mut rt, &day);
+    assert!(rt.state.phone.predictions.picking.is_none());
+    assert_eq!(rt.state.more.custom.0.format("pick-%Y-%m-%d").to_string(), day);
+    // The last day can't be before the first, or after today.
+    go(&mut rt, "custom-to");
+    let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+    let to = rt.state.more.custom.1;
+    if let Some(at) = rect(&rt, &tomorrow.format("pick-%Y-%m-%d").to_string()) {
+        rt.touch(1, rune::TouchPhase::Started, at[0] + 5.0, at[1] + 5.0, 1.0);
+        rt.touch(1, rune::TouchPhase::Ended, at[0] + 5.0, at[1] + 5.0, 1.05);
+        slide(&mut rt);
+    }
+    assert_eq!(rt.state.more.custom.1, to);
+}
+
+#[test]
+fn predictions_that_cant_be_shown_say_why() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let failed = || "No connection.".to_string();
+    open(&mut rt, Page::Predictions);
+    // Reading; failed, and read again by its key.
+    tap_state(&mut rt, |s| s.preds = Load::Loading);
+    assert!(rect(&rt, "waiting").is_some());
+    tap_state(&mut rt, |s| s.preds = Load::Failed(failed()));
+    assert!(rect(&rt, "predictions-error").is_some());
+    tap(&mut rt, "again");
+    assert!(rect(&rt, "predictions-error").is_none() && rect(&rt, "open-predictions").is_some());
+    // Kalshi not answering; no range; no slate.
+    tap_state(&mut rt, |s| {
+        let c = preds(s).connection.as_mut().expect("linked");
+        (c.status, c.last_error) = ("error".into(), Some("Kalshi refused the key.".into()));
+        s.more.slate = Load::Ready(None);
+        if let Some((_, r)) = &mut s.more.record {
+            *r = Load::Failed(failed());
+        }
+    });
+    assert!(rect(&rt, "kalshi-error").is_some() && rect(&rt, "no-slate").is_some() && rect(&rt, "record-error").is_some());
+    // Nothing open, nothing ever.
+    tap_state(&mut rt, |s| preds(s).predictions.clear());
+    assert!(rect(&rt, "none-open").is_some() && rect(&rt, "portfolio").is_none() && rect(&rt, "settled").is_none());
+    // Not linked, here and under the Scope: a way to the web, and nothing about a Mac.
+    tap_state(&mut rt, |s| preds(s).linked = false);
+    assert!(rect(&rt, "not-linked").is_some() && !said(&rt).contains("Mac"), "{}", said(&rt));
+    rt.update(|s, tx| {
+        nav::home(s, tx);
+        s.select_scope("predictions");
+        s.setup = Some("predictions".into());
+    });
+    slide(&mut rt);
+    assert!(rect(&rt, "scope-setup").is_some() && rect(&rt, "link-kalshi").expect("the key")[3] >= 44.0);
+    // One that's gone, and one whose odds didn't come.
+    rt.update(|s, _| s.load_predictions());
+    slide(&mut rt);
+    open(&mut rt, Page::Prediction("pr_gone".into()));
+    assert!(rect(&rt, "problem").is_some());
+    rt.update(nav::back);
+    slide(&mut rt);
+    open(&mut rt, Page::Prediction("pr_1".into()));
+    tap_state(&mut rt, |s| {
+        s.more.odds.insert("pr_1".into(), Load::Failed(failed()));
+    });
+    assert!(rect(&rt, "odds-error").is_some() && rect(&rt, "prediction-money").is_some());
+}
+
+/// A read that fails under what's shown leaves it, and is said only to who asked.
+#[test]
+fn a_failed_reread_keeps_what_is_shown() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::Predictions);
+    let offline = || Response::Predictions(Err(sportsline::api::Error::Transport("offline".into())));
+    for asked in [false, true] {
+        tap_state(&mut rt, |s| {
+            s.more.rereading = Some(asked);
+            s.apply(offline());
+        });
+        assert!(rect(&rt, "open-predictions").is_some());
+        assert_eq!(rt.state.notice.is_some(), asked);
+        assert!(rt.state.more.rereading.is_none());
+    }
+}
+
+/// This build can't sell: no screen offers it.
+#[test]
+fn nothing_offers_to_cash_out() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let check = |rt: &Runtime<State>, at: &str| {
+        for e in rt.elements().iter().filter(|e| !e.exiting) {
+            let key = e.key.as_deref().unwrap_or_default();
+            assert!(!key.contains("cash-out") && !key.contains("cashout"), "{at}: {}", e.path);
+            // The facts say "Cash out now"; nothing to press does.
+            let words = e.text.as_deref().unwrap_or_default().to_lowercase();
+            assert!(
+                !words.starts_with("cash out")
+                    || words == "cash out now"
+                    || words.starts_with("cash out $")
+                    || words.starts_with("cash out is"),
+                "{at}: {words}"
+            );
+        }
+        assert!(rt.state.cash.is_none());
+    };
+    for id in ["pr_1", "pr_2", "pr_3", "pr_4"] {
+        open(&mut rt, Page::Prediction(id.into()));
+        check(&rt, id);
+        rt.update(nav::back);
+        slide(&mut rt);
+    }
+    open(&mut rt, Page::Predictions);
+    check(&rt, "Predictions");
+    tap_state(&mut rt, |s| s.phone.predictions.portfolio = true);
+    check(&rt, "the portfolio");
 }
 
 #[test]

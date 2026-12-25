@@ -30,12 +30,16 @@ pub enum Page {
     Play(String),
     Player(String),
     Team(String),
+    /// Every Prediction, the Record, Sharp picks and the Kalshi connection (the web's `/predictions`).
+    Predictions,
+    Prediction(String),
 }
 
 impl Page {
+    /// What of the shared history it shows; Predictions are read from the shared list instead.
     fn open(&self) -> Option<Open> {
         match self {
-            Page::Home => None,
+            Page::Home | Page::Predictions | Page::Prediction(_) => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
             Page::Play(id) => Some(Open::Play(id.clone())),
             Page::Player(id) => Some(Open::Player(id.clone())),
@@ -87,8 +91,11 @@ impl DerefMut for Nav {
 
 /// Push a screen. The one this screen came from is gone back to instead.
 pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
-    let Some(what) = page.open() else { return };
+    if page == Page::Home {
+        return;
+    }
     s.phone.live_list = false;
+    s.phone.predictions.portfolio = false;
     s.phone.reacting = None;
     if *s.phone.nav.top() == page {
         return;
@@ -96,9 +103,16 @@ pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
     if s.phone.nav.previous() == Some(&page) {
         return back(s, tx);
     }
-    s.open_entity(what, None);
+    if let Some(what) = page.open() {
+        s.open_entity(what, None);
+    }
     NavigationStack::<Page>::push(&mut s.phone.nav, page, tx);
     follow_top(s);
+}
+
+/// How many of the screens show something of the shared history.
+fn entities_open(s: &State) -> usize {
+    s.phone.nav.entries().iter().filter(|p| p.open().is_some()).count()
 }
 
 pub fn back(s: &mut State, tx: &mut Tx) {
@@ -124,7 +138,9 @@ pub fn home(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 fn popped(s: &mut State) {
-    s.pane_back(None);
+    if s.pane.stack.len() > entities_open(s) {
+        s.pane_back(None);
+    }
     s.phone.reacting = None;
     follow_top(s);
 }
@@ -150,10 +166,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.backend.watch_game(None);
             changed = true;
         }
+        s.phone.predictions.signed_out();
         return changed;
     }
     // An answer opened something: a Team's Game, once it was stored.
-    if s.pane.stack.len() == s.phone.nav.depth()
+    if s.pane.stack.len() == entities_open(s) + 1
         && let Some(top) = s.pane.top().map(|e| Page::of(e.open()))
     {
         NavigationStack::<Page>::push(&mut s.phone.nav, top, tx);
@@ -161,7 +178,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
     // Something else emptied the history (a new Sports Day began): read the screens again.
-    if s.pane.stack.len() + 1 != s.phone.nav.depth() {
+    if s.pane.stack.len() != entities_open(s) {
         s.pane.reset();
         for what in s.phone.nav.entries().iter().filter_map(Page::open).collect::<Vec<_>>() {
             s.open_entity(what, None);
@@ -177,6 +194,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     s.phone.nav.was_live = live;
+    changed |= super::predictions::poll(s, tx);
     let Page::Game(id) = s.phone.nav.top().clone() else { return changed };
     if s.conn != Conn::Live || !game(s, &id).and_then(Load::ready).is_some_and(|d| is_live(&d.game)) {
         return changed;
@@ -194,7 +212,17 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 fn failed(s: &State, page: &Page) -> bool {
     match page {
-        Page::Home => false,
+        // The Predictions Scope's cards come from the same list.
+        Page::Home => s.scope == "predictions" && matches!(s.preds, Load::Failed(_)),
+        Page::Predictions => {
+            let record = s.more.record.as_ref().is_some_and(|(_, l)| matches!(l, Load::Failed(_)));
+            matches!(s.preds, Load::Failed(_)) || matches!(s.more.slate, Load::Failed(_)) || record
+        }
+        Page::Prediction(id) => {
+            matches!(s.preds, Load::Failed(_))
+                || matches!(s.more.odds.get(id), Some(Load::Failed(_)))
+                || s.phone.predictions.games.values().any(|l| matches!(l, Load::Failed(_)))
+        }
         Page::Game(id) => matches!(game(s, id), Some(Load::Failed(_))),
         Page::Play(id) => matches!(play(s, id), Some(Load::Failed(_))),
         Page::Player(id) => player(s, id).is_some_and(|p| matches!(p.screen, Load::Failed(_)) || matches!(p.detail, Load::Failed(_))),
@@ -233,7 +261,7 @@ pub fn retry_failed(s: &mut State) -> bool {
                     s.request(Request::Entity(r));
                 }
             }
-            Page::Home => {}
+            Page::Home | Page::Predictions | Page::Prediction(_) => super::predictions::retry(s, p),
         }
     }
     !pages.is_empty()
@@ -245,7 +273,13 @@ pub fn refresh(s: &mut State) {
         return;
     }
     match s.phone.nav.top().clone() {
-        Page::Home => super::timeline::refresh(s),
+        Page::Home => {
+            super::timeline::refresh(s);
+            if s.scope == "predictions" {
+                s.reread_predictions(false);
+            }
+        }
+        top @ (Page::Predictions | Page::Prediction(_)) => super::predictions::refresh(s, &top),
         Page::Player(_) | Page::Team(_) => {
             s.reread_pane();
         }
@@ -305,6 +339,8 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Play(id) => (format!("page-{id}"), super::play::view(s, id, f)),
                 Page::Player(id) => (format!("page-{id}"), super::player::view(s, id, f)),
                 Page::Team(id) => (format!("page-{id}"), super::team::view(s, id, f)),
+                Page::Predictions => ("page-predictions".into(), super::predictions::view(s, f)),
+                Page::Prediction(id) => (format!("page-{id}"), super::prediction::view(s, id, f)),
             };
             NavigationPage::new(key, "", content).hide_bar(true).background(f.k.bg)
         })
@@ -350,8 +386,8 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
             .always_bounce_y(true)
             .scroll_edge_fade(24.0),
     );
-    // A Player or a Team is read again by a pull; `/live` keeps the others.
-    let feed = if matches!(key, "player" | "team") { super::timeline::under_pull(feed, f.k) } else { feed };
+    // These are read again by a pull; `/live` keeps the others.
+    let feed = if matches!(key, "player" | "team" | "predictions" | "prediction") { super::timeline::under_pull(feed, f.k) } else { feed };
     let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     if let Some(c) = crown {
         page = page.child(c);
@@ -427,6 +463,21 @@ pub fn problem(what: &str, why: &str, k: Sig) -> El {
     r.child(small_key("retry", "Try again", k).on_press(|s: &mut State| {
         retry_failed(s);
     }))
+}
+
+/// What couldn't be read, in full ("Couldn’t load your record."), with a key that tries again.
+pub fn trouble(key: &'static str, what: &str, why: &str, again: fn(&mut State), k: Sig) -> El {
+    let words = col()
+        .w(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(3.0)
+        .child(row().gap(6.0).center_y().child(led_ink(k)).child(label("Error", k)))
+        .child(wrapping(what.to_string()).font(TEXT_SM_SEMI).color(k.fg))
+        .child(wrapping(why.to_string()).font(TEXT_XS).color(k.muted));
+    let again = small_key("again", "Try again", k).on_press(again);
+    let r = well(row(), k).key(key).role("alert").w_full().min_w(0.0).gap(12.0).center_y().px(14.0).py(12.0).radius(18.0);
+    r.child(words).child(again)
 }
 
 /// A key 36 points tall in a finger's 44.

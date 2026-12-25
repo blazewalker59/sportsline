@@ -15,6 +15,9 @@ pub struct KalshiConnection {
     pub status: String,
     pub last_error: Option<String>,
     pub synced_at: Option<String>,
+    /// How the Viewer reads profit and loss: dollars | percent
+    #[serde(default)]
+    pub change_display: Option<String>,
 }
 
 /// A stat prop's count so far against its line (212 of 300 rec yds).

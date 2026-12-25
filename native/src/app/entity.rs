@@ -628,41 +628,57 @@ impl State {
                 hit = true;
             }
         }
+        // And into a Prediction's own list of its Games.
+        #[cfg(feature = "phone")]
+        if let Some(load) = self.phone.predictions.games.get_mut(id) {
+            load.settle(clone_result(r).map(Box::new));
+            hit = true;
+        }
         hit
     }
 
     /// `/live` events into Games opened inside the pane (the base is kept by `apply_events`).
     pub(super) fn apply_entity_events(&mut self, events: &[TimelineEvent]) {
         for e in self.pane.all_mut() {
-            let Entity::Game { id, load: Load::Ready(d) } = e else { continue };
-            let mut touched = false;
-            for ev in events {
-                match ev {
-                    TimelineEvent::Upsert { item } if &item.game_id == id => {
-                        match d.items.iter_mut().find(|i| i.id == item.id) {
-                            Some(slot) => {
-                                // Upserts carry no reactions: keep the ones read.
-                                let reactions = slot.reactions.take();
-                                *slot = (**item).clone();
-                                if slot.reactions.is_none() {
-                                    slot.reactions = reactions;
-                                }
-                            }
-                            None => d.items.push((**item).clone()),
-                        }
-                        touched = true;
-                    }
-                    TimelineEvent::Remove { id: gone, game_id } if game_id == id => {
-                        d.items.retain(|i| &i.id != gone);
-                    }
-                    TimelineEvent::Game { game } if &game.id == id => d.game = (**game).clone(),
-                    _ => {}
-                }
-            }
-            if touched {
-                d.items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
+            if let Entity::Game { id, load: Load::Ready(d) } = e {
+                keep_game(id, d, events);
             }
         }
+        #[cfg(feature = "phone")]
+        for (id, load) in &mut self.phone.predictions.games {
+            if let Load::Ready(d) = load {
+                keep_game(id, d, events);
+            }
+        }
+    }
+}
+
+/// `/live` events into one Game that was read.
+fn keep_game(id: &str, d: &mut GameDetail, events: &[TimelineEvent]) {
+    let mut touched = false;
+    for ev in events {
+        match ev {
+            TimelineEvent::Upsert { item } if item.game_id == id => {
+                match d.items.iter_mut().find(|i| i.id == item.id) {
+                    Some(slot) => {
+                        // Upserts carry no reactions: keep the ones read.
+                        let reactions = slot.reactions.take();
+                        *slot = (**item).clone();
+                        if slot.reactions.is_none() {
+                            slot.reactions = reactions;
+                        }
+                    }
+                    None => d.items.push((**item).clone()),
+                }
+                touched = true;
+            }
+            TimelineEvent::Remove { id: gone, game_id } if game_id == id => d.items.retain(|i| &i.id != gone),
+            TimelineEvent::Game { game } if game.id == id => d.game = (**game).clone(),
+            _ => {}
+        }
+    }
+    if touched {
+        d.items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
     }
 }
 

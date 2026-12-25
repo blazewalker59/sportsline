@@ -55,9 +55,14 @@ its navigation stack; the Mac app doesn't build it.
 - **A Player** has their recent games as a chart and a table, their Team's Game with their line in it, the season (NBA
   stats against their position, as the web has them), news, the Viewer's Fantasy teams and Predictions, then their Plays
   by Sports Day. **A Team** has its record, recent form, results chart, schedule and roster. A pull reads either again;
-  a failed read keeps what's shown and says so. The Predictions there are read-only until build 3.
+  a failed read keeps what's shown and says so. A Prediction there opens its own screen.
 - **Names** in a Play's text open the Player; the rest of the bubble opens the Play. Avatars and the scoreboard's sides
   open the Team, and box-score names open the Player.
+- **Predictions** (build 3, read-only): the Scope has its cards, the portfolio in a sheet, and the day's Sharp picks. A
+  card narrows the Timeline; tapped again, it opens. A Prediction shows its odds since it was made with the Scoring Plays that
+  moved them, the money, each Leg, and its Games. The account menu opens the rest: what's open, Sharp picks, the Record and
+  its ranges, the Kalshi connection, and what has settled. Odds are read again every 30 seconds while one of these shows.
+  A tap on the chart's strip moves it, where the web drags, so a finger scrolling the page isn't caught.
 - **Follow** is on a Player's and a Team's screen from build 2. The list of Follows waits for build 5.
 - **Reactions:** a long press on a Play's bubble, in the Timeline or a Game. Not on the Play's own screen, as on the web.
 - **No connection:** the first load is tried again every 10 seconds and on coming back; screens keep what they have,
@@ -313,7 +318,7 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 |---|---|
 | 1 | Sign-in, the live Timeline, and Game and Play detail opened from a tap. Solid enough to use daily |
 | 2 | Player and Team, with Follow, and names that open them |
-| 3 | Predictions, then cash out |
+| 3 | Predictions, read-only. Then cash out, once its design (docs/design/iphone-cash-out.md) is approved |
 | 4 | Fantasy, then ESPN roster moves |
 | 5 | Follows, Alerts, Settings |
 
@@ -321,8 +326,8 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 - **What isn't finished isn't shown.** No tab, menu row or tap leads to a stub. In build 1 the dock has Following and
   All; Predictions and Fantasy join with their builds.
 - **Money and rosters:** no screen reaches cash outs or ESPN roster moves until their slice is done, with the web's
-  safeguards: hold to confirm, one id for each action, and the server's scopes and limits. (The code is in the shared
-  library, for the Mac app. A phone's token also can't do either until switched on for it on the web.)
+  safeguards: hold to confirm, one id for each action, and the server's scopes and limits. (The calls that
+  sell, approve a trade or move a roster are left out when building for iOS, and `ios/check-app.sh` looks. A phone's token also can't do either until switched on for it on the web.)
 - **Build 1 needs from the API** the sign-in above, live on sportsline.dev. Sign out that ends the token, and past
   Sports Days, should come with it.
 

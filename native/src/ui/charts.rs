@@ -32,7 +32,7 @@ pub fn circle_points(cx: f32, cy: f32, r: f32, n: usize) -> Vec<[f32; 2]> {
 }
 
 /// The smallest round number (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 × 10ⁿ) at least `v`: a y axis's top.
-fn nice_max(v: f64) -> f64 {
+pub(crate) fn nice_max(v: f64) -> f64 {
     if v <= 0.0 {
         return 1.0;
     }
@@ -56,7 +56,7 @@ fn y_of(v: f64, min: f64, max: f64, h: f32, bottom: f32) -> f32 {
 }
 
 /// A polyline as dashes (`on`, `off` long): Rune strokes are solid.
-fn dashed(mut shape: Shape, pts: &[[f32; 2]], on: f32, off: f32, width: f32, color: Color) -> Shape {
+pub(crate) fn dashed(mut shape: Shape, pts: &[[f32; 2]], on: f32, off: f32, width: f32, color: Color) -> Shape {
     let mut drawing = true;
     let mut left = on;
     for w in pts.windows(2) {
