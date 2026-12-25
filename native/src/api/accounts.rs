@@ -155,6 +155,8 @@ impl PredictionRecord {
 pub struct EspnConnection {
     pub status: String,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub synced_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -163,6 +165,8 @@ pub struct SleeperConnection {
     pub username: String,
     pub status: String,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub synced_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -339,6 +343,8 @@ pub struct StandingRow {
     pub losses: f64,
     pub ties: f64,
     pub points_for: Option<f64>,
+    #[serde(default)]
+    pub points_against: Option<f64>,
     pub streak: Option<String>,
     pub mine: bool,
 }
@@ -369,6 +375,57 @@ pub struct LeaderPlayer {
     pub mine: bool,
     #[serde(default)]
     pub team_abbrev: Option<String>,
+    /// Our Player, when matched.
+    #[serde(default)]
+    pub player_id: Option<String>,
+    #[serde(default)]
+    pub starter: Option<bool>,
+    /// In a Category: its figure as the Category shows it, and a rate's parts ("8-15").
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub parts: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionLeaders {
+    pub position_id: i64,
+    pub players: Vec<LeaderPlayer>,
+}
+
+/// A Category's top Players, its leader first.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryLeaders {
+    pub stat_id: i64,
+    pub label: String,
+    pub reverse: bool,
+    /// A rate's volume to rank: "5+ FGA".
+    #[serde(default)]
+    pub minimum: Option<String>,
+    pub players: Vec<LeaderPlayer>,
+}
+
+/// A Fantasy team in a ranking: its points, or its figure in a Category.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamPlace {
+    pub name: String,
+    #[serde(default)]
+    pub score: Option<f64>,
+    #[serde(default)]
+    pub value: Option<String>,
+    pub mine: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamCategoryLeaders {
+    pub stat_id: i64,
+    pub label: String,
+    pub reverse: bool,
+    pub teams: Vec<TeamPlace>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -376,6 +433,19 @@ pub struct LeaderPlayer {
 pub struct ScoringLeaders {
     pub scoring_period: f64,
     pub players: Vec<LeaderPlayer>,
+    #[serde(default)]
+    pub positions: Option<Vec<PositionLeaders>>,
+    #[serde(default)]
+    pub teams: Vec<TeamPlace>,
+    /// Category leagues: today's, then over the Matchup.
+    #[serde(default)]
+    pub categories: Vec<CategoryLeaders>,
+    #[serde(default)]
+    pub matchup_categories: Option<Vec<CategoryLeaders>>,
+    #[serde(default)]
+    pub team_categories: Option<Vec<TeamCategoryLeaders>>,
+    #[serde(default)]
+    pub matchup_team_categories: Option<Vec<TeamCategoryLeaders>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

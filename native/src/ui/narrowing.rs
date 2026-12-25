@@ -86,10 +86,20 @@ pub fn section(s: &State, k: Sig) -> Option<El> {
 /// One card, `width` across, for the phone's rail.
 #[cfg(feature = "phone")]
 pub(crate) fn phone_card(s: &State, n: &Narrow, width: f32, k: Sig) -> Option<El> {
-    let Narrow::Prediction(id) = n else { return card(s, n, k).map(|c| c.w(width)) };
-    let p = s.preds.ready()?.0.predictions.iter().find(|p| &p.id == id)?;
     let on = s.view.narrow.as_ref() == Some(n);
-    let c = panel_look(card_key(narrow_key(n), prediction_label(p), on, prediction_body(p, true, k)).w(width), k);
+    let (said, body) = match n {
+        Narrow::Prediction(id) => {
+            let p = s.preds.ready()?.0.predictions.iter().find(|p| &p.id == id)?;
+            (prediction_label(p), prediction_body(p, true, k))
+        }
+        Narrow::Matchup(id) => {
+            let l = s.fantasy.ready()?.leagues.iter().find(|l| &l.id == id)?;
+            let m = l.matchup.as_ref()?;
+            let in_play = starters_in_play(s, m);
+            (matchup_label(l, m, in_play), matchup_body(l, m, in_play, true, k))
+        }
+    };
+    let c = panel_look(card_key(narrow_key(n), said, on, body).w(width), k);
     Some(if on { c.border(2.0, k.fg) } else { c.border(1.0, k.border) })
 }
 
@@ -138,7 +148,7 @@ fn card(s: &State, n: &Narrow, k: Sig) -> Option<El> {
             let l = s.fantasy.ready()?.leagues.iter().find(|l| &l.id == id)?;
             let m = l.matchup.as_ref()?;
             let in_play = starters_in_play(s, m);
-            Some(shell(narrow_key(n), matchup_label(l, m, in_play), on, k, matchup_body(l, m, in_play, k)).on_press({
+            Some(shell(narrow_key(n), matchup_label(l, m, in_play), on, k, matchup_body(l, m, in_play, false, k)).on_press({
                 let n = n.clone();
                 move |s: &mut State| s.narrow(Some(n.clone()))
             }))
@@ -247,7 +257,8 @@ fn team_avatar(side: &MatchupSide, mine: bool, size: f32, k: Sig) -> El {
     .label(side.name.trim().to_string())
 }
 
-fn matchup_body(l: &FantasyLeague, m: &Matchup, in_play: (usize, usize), k: Sig) -> El {
+/// `phone`: as the web's are on one, names without their avatars.
+fn matchup_body(l: &FantasyLeague, m: &Matchup, in_play: (usize, usize), phone: bool, k: Sig) -> El {
     let name = league_name(l, m);
     // The league: its sport's mark and provider, in the label face, apart from the teams.
     let mut league = row().w_full().gap(8.0).center_y().min_w(0.0);
@@ -300,7 +311,7 @@ fn matchup_body(l: &FantasyLeague, m: &Matchup, in_play: (usize, usize), k: Sig)
             .gap(8.0)
             .center_y()
             .min_w(0.0)
-            .child(team_avatar(s, mine, 28.0, k))
+            .children((!phone).then(|| team_avatar(s, mine, 28.0, k)))
             .child(
                 col()
                     .w(0.0)

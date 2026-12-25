@@ -144,7 +144,7 @@ fn step_day(s: &mut State, forward: bool) -> bool {
 
 // ---------------------------------------------------------------- Shared bits
 
-fn find_league<'a>(s: &'a State, id: &str) -> Option<&'a FantasyLeague> {
+pub(crate) fn find_league<'a>(s: &'a State, id: &str) -> Option<&'a FantasyLeague> {
     if let Some(l) = s.fantasy.ready().and_then(|f| f.leagues.iter().find(|l| l.id == id)) {
         return Some(l);
     }
@@ -318,7 +318,7 @@ fn note(t: &str, k: Sig) -> El {
 const KIND: [(&str, &str); 5] =
     [("add", "Added"), ("drop", "Dropped"), ("add_drop", "Added & dropped"), ("waiver", "Waiver claim"), ("trade", "Trade")];
 
-fn kind_label(kind: &str) -> &str {
+pub(crate) fn kind_label(kind: &str) -> &str {
     KIND.iter().find(|(k, _)| *k == kind).map(|(_, v)| *v).unwrap_or(kind)
 }
 
@@ -860,7 +860,8 @@ pub fn race_axis(times: &[i64]) -> (Vec<(i64, f64)>, Vec<f64>) {
 /// The race (points leagues, the web's MatchupRace): both sides' scores over the period as
 /// step lines in their colors, each side's projection a faint dashed rule, now lit orange; how
 /// often the lead changed hands, and when.
-pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Sig) -> Option<El> {
+/// `narrow`: a phone at large text, whose axis names only its ends.
+pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), narrow: bool, k: Sig) -> Option<El> {
     use super::signal::{LABEL_3XS, TEXT_XS, TEXT_XS_SEMI, label, panel, section_label};
     let o = m.opponent.as_ref()?;
     if !points_league(&m.scoring_type) {
@@ -905,15 +906,16 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
         1 => "Lead changed 1 time".to_string(),
         n => format!("Lead changed {n} times"),
     };
-    let mut card = panel(k).padding(12.0).gap(10.0).child(
-        row().w_full().gap(8.0).center_y().justify_between().child(legend).child(if points.len() >= 2 {
-            text(headline.clone()).font(TEXT_XS_SEMI).color(k.fg)
-        } else {
-            text("")
-        }),
-    );
+    let head = row().w_full().gap(8.0).center_y().justify_between().flex_wrap();
+    let mut card = panel(k).padding(12.0).gap(10.0).child(head.child(legend.flex_wrap().shrink().min_w(0.0)).child(if points.len() >= 2 {
+        text(headline.clone()).font(TEXT_XS_SEMI).color(k.fg)
+    } else {
+        text("")
+    }));
     if points.len() < 2 {
-        card = card.child(text("The race fills in as the week’s games are played.").font(TEXT_XS).color(k.fg).w_full().center().py(16.0));
+        card = card.child(
+            row().w_full().center().py(16.0).child(wrapping("The race fills in as the week’s games are played.").font(TEXT_XS).color(k.fg)),
+        );
         return Some(col().key("race").w_full().child(section_label("The race", None, None, k)).child(card));
     }
     let mine = race_steps(&points, true);
@@ -937,7 +939,8 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
         v.sort_by(|a, b| a.1.total_cmp(&b.1));
         v
     };
-    let tick_times: Vec<String> = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+    let ticks: &[f64] = if narrow { &[0.0, 1.0] } else { &[0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0] };
+    let tick_times: Vec<String> = ticks
         .iter()
         .filter_map(|f| at.iter().min_by(|a, b| (a.1 - f).abs().total_cmp(&(b.1 - f).abs())).map(|p| p.0))
         .map(|t| {

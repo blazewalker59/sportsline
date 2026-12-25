@@ -69,17 +69,6 @@ impl Look {
 
 // ---------------------------------------------------------------- Reading
 
-/// Whether `every` has passed since `at`, which is then now; else wake when it has.
-fn due(at: &mut Option<Instant>, every: Duration, tx: &mut Tx) -> bool {
-    let since = at.map_or(every, |t| t.elapsed());
-    let due = since >= every;
-    if due {
-        *at = Some(Instant::now());
-    }
-    tx.wake_after(if due { every } else { every - since });
-    due
-}
-
 /// While something of Predictions is on screen: read what isn't here yet, and the odds again.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let top = s.phone.nav.top().clone();
@@ -115,7 +104,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.phone.predictions.asked = Some(Instant::now()); // the first read is on its way
     }
     let mut asked = s.phone.predictions.asked;
-    if due(&mut asked, REFRESH, tx) {
+    if nav::due(&mut asked, REFRESH, tx) {
         s.reread_predictions(false);
         if let Page::Prediction(id) = &top {
             s.read_life(id, true);
@@ -124,7 +113,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     s.phone.predictions.asked = asked;
     if top == Page::Predictions {
         let mut asked = s.phone.predictions.record_asked;
-        if due(&mut asked, RECORD_REFRESH, tx) {
+        if nav::due(&mut asked, RECORD_REFRESH, tx) {
             s.reread_record();
         }
         s.phone.predictions.record_asked = asked;
@@ -138,7 +127,7 @@ fn read_game(s: &mut State, prediction: &str, tx: &mut Tx) -> bool {
     let live = s.tl.games.get(&id).is_some_and(is_live);
     let known = s.phone.predictions.games.contains_key(&id);
     let mut at = s.phone.predictions.game_asked.as_ref().filter(|(g, _)| *g == id).map(|(_, at)| *at);
-    if known && !(live && s.conn == Conn::Live && due(&mut at, GAME_REFRESH, tx)) {
+    if known && !(live && s.conn == Conn::Live && nav::due(&mut at, GAME_REFRESH, tx)) {
         return false;
     }
     s.phone.predictions.game_asked = Some((id.clone(), Instant::now()));
@@ -242,9 +231,12 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
 
 /// What the feed is narrowed to: open it, or go back to all of them.
 pub fn narrowed(s: &State, k: Sig) -> Option<El> {
-    let Some(n @ Narrow::Prediction(id)) = &s.view.narrow else { return None };
-    let what = narrowing::summary(s, n).unwrap_or_else(|| "This Prediction".into());
-    let id = id.clone();
+    let n = s.view.narrow.as_ref()?;
+    let (page, name) = match n {
+        Narrow::Prediction(id) => (Page::Prediction(id.clone()), "This Prediction"),
+        Narrow::Matchup(id) => (Page::Matchup(id.clone()), "This Matchup"),
+    };
+    let what = narrowing::summary(s, n).unwrap_or_else(|| name.into());
     Some(
         well(col(), k)
             .key("narrowed")
@@ -262,7 +254,7 @@ pub fn narrowed(s: &State, k: Sig) -> Option<El> {
                     .gap(8.0)
                     .child(
                         nav::small_key("narrowed-open", "Open it ›", k)
-                            .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Prediction(id.clone()), tx)),
+                            .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, page.clone(), tx)),
                     )
                     .child(nav::small_key("show-all", "Show all", k).on_press(|s: &mut State| s.narrow(None))),
             ),
@@ -273,6 +265,8 @@ pub fn narrowed(s: &State, k: Sig) -> Option<El> {
 pub fn setup(s: &State, what: &str, k: Sig) -> Option<El> {
     match what {
         "predictions" => Some(link(s, "scope-setup", k)),
+        "fantasy" => Some(super::fantasy::link(s, "scope-setup", k)),
+        "fantasy-matchups" => Some(super::fantasy::no_matchups(k)),
         "following" => Some(
             panel(k)
                 .key("scope-setup")

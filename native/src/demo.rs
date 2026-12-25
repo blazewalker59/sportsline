@@ -44,6 +44,11 @@ pub fn respond(req: Request) -> Option<Response> {
         }
         Request::Predictions => Response::Predictions(predictions()),
         Request::Fantasy => Response::Fantasy(fantasy()),
+        #[cfg(feature = "phone")]
+        Request::Games(day) => {
+            let games = if day == SPORTS_DAY { crate::api::fantasy_extras::demo::fixture_games(&day) } else { vec![] };
+            Response::Games(day, Ok(games))
+        }
         Request::League(id) => {
             let r = fantasy_league(&id);
             Response::League(id, r)

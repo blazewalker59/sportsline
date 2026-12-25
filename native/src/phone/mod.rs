@@ -8,9 +8,12 @@ mod auth_sheet;
 // Only a phone's sheet answers; a Mac just draws and tests this.
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod connect;
+pub mod fantasy;
 mod game;
 mod icons;
 mod kalshi;
+pub mod league;
+mod matchup;
 pub mod nav;
 mod odds;
 mod play;
@@ -45,8 +48,8 @@ pub const TOUCH: f32 = 44.0;
 
 /// The server's tabs this build has finished (docs/design/iphone.md, "Builds"). The rest aren't
 /// shown at all, rather than leading to a stub.
-const TABS: [&str; 3] = ["following", "all", "predictions"];
-/// The widest a key on the dock gets, so two of them don't stretch across the screen.
+const TABS: [&str; 4] = ["following", "all", "predictions", "fantasy"];
+/// The widest a key on the dock gets, so a few of them don't stretch across the screen.
 const KEY_MAX: f32 = 112.0;
 
 /// What only the phone's front end knows.
@@ -78,6 +81,8 @@ pub struct Phone {
     open_first: Option<String>,
     /// The Predictions screens, as they were left.
     pub predictions: predictions::Look,
+    /// The Fantasy screens, and the Games their Lineups need.
+    pub fantasy: fantasy::Look,
     /// The Play a long press is reacting to.
     pub reacting: Option<react::Reacting>,
     /// The sign-in the sheet is up for: its secrets, and nothing else's.
@@ -138,7 +143,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
-    root.children(notice(s, f)).children(react::bar(s, f))
+    root.children(fantasy::who_has(s, f)).children(notice(s, f)).children(react::bar(s, f))
 }
 
 /// CSS's `color-mix(in srgb, over amount, base)`. Rune's `Color::mix` is in linear light, where a
@@ -407,6 +412,11 @@ fn account_sheet(s: &State, f: Frame) -> El {
             nav::open(s, nav::Page::Predictions, tx);
         },
     );
+    let leagues =
+        menu_row("menu-fantasy", "Fantasy", "Leagues and connections", &icons::FANTASY, k).on_press(|s: &mut State, tx: &mut rune::Tx| {
+            s.phone.account = false;
+            nav::open(s, nav::Page::Fantasy, tx);
+        });
     let body = col()
         .w_full()
         .gap(12.0)
@@ -418,6 +428,7 @@ fn account_sheet(s: &State, f: Frame) -> El {
                 .child(text(s.config.host().to_string()).font(LABEL_3XS).color(k.muted)),
         )
         .child(predictions)
+        .child(leagues)
         .child(wide_key("sign-out", out, false, k).on_press(|s: &mut State| {
             s.phone.account = false;
             sign_in::sign_out(s);
@@ -476,6 +487,7 @@ fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
         crate::live::nudge();
         s.phone.tried = None; // a first load that failed is tried again now
         s.phone.predictions.look_again();
+        s.phone.fantasy.look_again();
         s.check_clock(chrono::Utc::now());
     }
 }
@@ -540,7 +552,9 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-/// `scope:NAME`, `predictions:` or `prediction:ID`, for screenshots.
+/// `scope:NAME`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
+/// league's other tabs) `matchup:ID`,
+/// or `who-has:` on the demo, for screenshots.
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
         return false;
@@ -554,6 +568,22 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "scope" => s.select_scope(&id),
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
+        "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
+        "who-has" if s.is_demo() => s.offer_who_has(crate::api::fantasy_extras::demo::who_has()),
+        "matchup" => nav::open(s, nav::Page::Matchup(id), tx),
+        "league" | "standings" | "what-if" | "players" | "activity" | "history" => {
+            nav::open(s, nav::Page::League(id.clone()), tx);
+            league::change(s, &id, |l| {
+                l.what_if = kind == "what-if";
+                l.tab = match kind {
+                    "standings" | "what-if" => league::Tab::Standings,
+                    "players" => league::Tab::Players,
+                    "activity" => league::Tab::Activity,
+                    "history" => league::Tab::History,
+                    _ => league::Tab::Overview,
+                };
+            });
+        }
         "team" | "roster" => {
             nav::open(s, nav::Page::Team(id), tx);
             if kind == "roster" {

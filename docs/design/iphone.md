@@ -58,6 +58,12 @@ its navigation stack; the Mac app doesn't build it.
   a failed read keeps what's shown and says so. A Prediction there opens its own screen.
 - **Names** in a Play's text open the Player; the rest of the bubble opens the Play. Avatars and the scoreboard's sides
   open the Team, and box-score names open the Player.
+- **Fantasy** (build 4, read-only): the Scope has a card for each Matchup, which narrows the feed and then opens. A
+  Matchup pins its score over the race or the categories and days, both Lineups and the league's other Matchups; a name
+  opens the Player, a figure its breakdown. A league has the web's tabs (Overview, Standings with What if, Players,
+  Activity, History), and Fantasy, from the account, lists the leagues and connections. Who Has? comes up over the
+  Timeline as on the web. Connecting, adding, hiding and ordering leagues, and every roster move, stay on the web. A
+  Lineup reads the Games of its other days itself, so a Player's Game shows whatever Sports Day the Timeline is on.
 - **Predictions** (build 3, read-only): the Scope has its cards, the portfolio in a sheet, and the day's Sharp picks. A
   card narrows the Timeline; tapped again, it opens. A Prediction shows its odds since it was made with the Scoring Plays that
   moved them, the money, each Leg, and its Games. The account menu opens the rest: what's open, Sharp picks, the Record and
@@ -319,7 +325,7 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 | 1 | Sign-in, the live Timeline, and Game and Play detail opened from a tap. Solid enough to use daily |
 | 2 | Player and Team, with Follow, and names that open them |
 | 3 | Predictions, read-only. Then cash out, once its design (docs/design/iphone-cash-out.md) is approved |
-| 4 | Fantasy, then ESPN roster moves |
+| 4 | Fantasy, read-only. ESPN roster moves come later, on their own |
 | 5 | Follows, Alerts, Settings |
 
 - **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**

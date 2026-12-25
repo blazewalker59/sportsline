@@ -1,6 +1,9 @@
 //! The iPhone's screens, headless on demo data: every supported width and text size, with nothing
 //! past the edge or cut short, and the feed's end clear of the dock.
 
+#[path = "phone_fantasy.rs"]
+mod fantasy;
+
 use rune::{Env, Runtime};
 use sportsline::api::GameStake;
 use sportsline::api::detail::PlayDetail;
@@ -142,14 +145,27 @@ fn slide(rt: &mut Runtime<State>) {
 /// Nothing on the top screen is past the edge (what scrolls sideways aside), and its Teams'
 /// names, scores and words have room.
 fn fits(rt: &Runtime<State>, what: &str) {
-    const SIDEWAYS: [&str; 3] = ["segments", "figures", "cards"];
+    const SIDEWAYS: [&str; 7] = ["segments", "figures", "cards", "positions", "league-tabs", "box-stats-view", "day-pills"];
     let width = rect(rt, "root").expect("the app")[2];
     let mut seen = 0;
     for e in rt.elements() {
-        let on_screen = e
-            .path
-            .split('/')
-            .any(|p| ["game", "play", "player", "team", "predictions", "prediction", "portfolio-sheet", "day-sheet"].contains(&p));
+        let on_screen = e.path.split('/').any(|p| {
+            [
+                "game",
+                "play",
+                "player",
+                "team",
+                "predictions",
+                "prediction",
+                "portfolio-sheet",
+                "day-sheet",
+                "fantasy",
+                "league",
+                "matchup",
+                "who-has-sheet",
+            ]
+            .contains(&p)
+        });
         if !on_screen || e.exiting || e.rect[2] <= 0.0 || e.path.split('/').any(|p| SIDEWAYS.contains(&p)) {
             continue;
         }

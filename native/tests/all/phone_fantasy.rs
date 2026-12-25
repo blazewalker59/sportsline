@@ -1,0 +1,365 @@
+//! The phone's Fantasy: every screen at every size, and that nothing on it moves a roster.
+
+use serde_json::json;
+use sportsline::api::accounts::{Fantasy, FantasyLeaguePage, ScoringLeaders};
+use sportsline::api::fantasy_extras::demo;
+use sportsline::app::fantasy_extras::WhoHasState;
+use sportsline::phone::league::{self, Tab};
+
+use super::*;
+
+const LEAGUE: &str = "fl_mock_1";
+
+fn leagues(s: &mut State) -> &mut Fantasy {
+    let Load::Ready(f) = &mut s.fantasy else { panic!("Fantasy") };
+    f
+}
+
+fn page(s: &mut State) -> &mut FantasyLeaguePage {
+    let Some((_, Load::Ready(p))) = &mut s.league else { panic!("a league") };
+    p
+}
+
+fn show(rt: &mut Runtime<State>, id: &str, to: impl FnOnce(&mut league::Look)) {
+    rt.update(|s, _| league::change(s, id, to));
+    slide(rt);
+}
+
+fn home(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| {
+        nav::home(s, tx);
+    });
+    slide(rt);
+}
+
+/// Leaders in every shape the server sends: by position and team, and by Category.
+fn leaders(categories: bool) -> ScoringLeaders {
+    let p = |name: &str, mine: bool| {
+        json!({ "espnId": 1, "name": name, "points": 24.6, "fantasyTeam": LONG, "mine": mine, "teamAbbrev": "PHI",
+                "playerId": "pl_tatum", "starter": mine, "value": ".533", "parts": "8-15" })
+    };
+    let players = json!([p("Jalen Hurts", true), p(LONG, false), p("James Cook", false)]);
+    let teams = json!([{ "name": LONG, "score": 101.25, "value": "1,204", "mine": false }, { "name": "Tua Legit", "score": 87.4, "value": "980", "mine": true }]);
+    let cats = json!([{ "statId": 19, "label": "FG%", "reverse": false, "minimum": "5+ FGA", "players": players },
+                      { "statId": 11, "label": "TO", "reverse": true, "players": players }]);
+    let team_cats = json!([{ "statId": 11, "label": "TO", "reverse": true, "teams": teams }]);
+    serde_json::from_value(if categories {
+        json!({ "scoringPeriod": 1, "players": [], "categories": cats, "matchupCategories": cats, "teamCategories": team_cats, "matchupTeamCategories": team_cats })
+    } else {
+        json!({ "scoringPeriod": 1, "players": players, "teams": teams,
+                "positions": [{ "positionId": 1, "players": players }, { "positionId": 2, "players": players }, { "positionId": 3, "players": players }] })
+    })
+    .expect("leaders")
+}
+
+/// Every list row a finger presses is as tall as one.
+fn finger(rt: &Runtime<State>, key: &str) {
+    let r = rect(rt, key).unwrap_or_else(|| panic!("no {key}"));
+    assert!(r[3] >= 43.9, "{key} is {} tall", r[3]);
+}
+
+#[test]
+fn fantasy_leagues_fit_every_phone() {
+    every(|rt, _, what| {
+        for names in ["", ", long names"] {
+            if !names.is_empty() {
+                rt.update(|s, _| {
+                    let f = leagues(s);
+                    f.leagues[1].enabled = false;
+                    f.leagues[2].last_error = Some("ESPN refused the cookies. Connect it again on the web.".into());
+                    for l in &mut f.leagues {
+                        l.name = LONG.into();
+                        l.team_name = Some(LONG.into());
+                        if let Some(m) = &mut l.matchup {
+                            (m.mine.name, m.mine.score) = (LONG.into(), 1187.44);
+                        }
+                    }
+                });
+            }
+            rt.update(|s, _| s.select_scope("fantasy"));
+            slide(rt);
+            if names.is_empty() {
+                assert!(rect(rt, "setup-leagues").is_some(), "{what}: the demo's page has no Matchup");
+            }
+            tap_state(rt, |s| s.setup = None);
+            assert!(rect(rt, "board").is_some(), "{what}{names}");
+            open(rt, Page::Fantasy);
+            for part in ["matchup-hero", "leagues", "connections"] {
+                assert!(rect(rt, part).is_some(), "{what}{names}: no {part}");
+            }
+            fits(rt, &format!("{what}{names}, Fantasy"));
+            open(rt, Page::League(LEAGUE.into()));
+            if !names.is_empty() {
+                rt.update(|s, _| {
+                    for r in &mut page(s).standings.as_mut().expect("standings").rows {
+                        (r.name, r.ties, r.points_for) = (LONG.into(), 1.0, Some(11488.25));
+                    }
+                });
+            }
+            for categories in [false, true] {
+                rt.update(|s, _| page(s).leaders = Some(leaders(categories)));
+                for (teams, whole) in [(false, false), (true, true), (true, false)] {
+                    show(rt, LEAGUE, |l| (l.teams, l.whole, l.category) = (teams, whole, Some(11)));
+                    assert!(rect(rt, "leader-list").is_some(), "{what}{names}");
+                    fits(rt, &format!("{what}{names}, leaders {categories} {teams} {whole}"));
+                }
+            }
+            let tabs = [
+                (Tab::Standings, false, "standings-table"),
+                (Tab::Standings, true, "what-if-table"),
+                (Tab::Players, false, "available"),
+                (Tab::Activity, false, "activity"),
+                (Tab::History, false, "history"),
+            ];
+            for (tab, what_if, part) in tabs {
+                show(rt, LEAGUE, |l| (l.tab, l.what_if) = (tab, what_if));
+                assert!(rect(rt, part).is_some(), "{what}{names}: no {part}");
+                fits(rt, &format!("{what}{names}, {part}"));
+            }
+            show(rt, LEAGUE, |l| l.tab = Tab::Overview);
+            home(rt);
+        }
+    });
+}
+
+#[test]
+fn fantasy_matchups_fit_every_phone() {
+    every(|rt, _, what| {
+        rt.update(|s, _| {
+            for g in demo::fixture_games(sportsline::demo::SPORTS_DAY) {
+                s.tl.games.insert(g.id.clone(), g);
+            }
+            leagues(s).leagues.push(demo::hoops_league());
+        });
+        for id in [LEAGUE, demo::NFL, demo::NBA, demo::NBA_POINTS, demo::HOOPS] {
+            open(rt, Page::Matchup(id.into()));
+            fits(rt, &format!("{what}, {id}"));
+            rt.update(|s, _| {
+                s.toggle_cell(id, "starters-m0");
+                s.set_box_side(id, true);
+                s.set_day_view(id, true);
+            });
+            settle(rt);
+            fits(rt, &format!("{what}, {id} opened up"));
+            if id == demo::NBA {
+                rt.update(|s, _| {
+                    s.set_day(id, Some(83));
+                    s.toggle_days(id);
+                });
+                slide(rt);
+                fits(rt, &format!("{what}, {id} another day"));
+                rt.update(|s, _| s.show_summary(id));
+                slide(rt);
+                fits(rt, &format!("{what}, {id} so far"));
+            }
+            home(rt);
+        }
+        rt.update(|s, _| s.offer_who_has(demo::who_has()));
+        rt.update(|s, _| s.phone.fantasy.who_has_up = true);
+        settle(rt);
+        fits(rt, &format!("{what}, Who Has?"));
+        rt.update(|s, _| s.pick_who_has(5));
+        settle(rt);
+        fits(rt, &format!("{what}, Who Has? answered"));
+    });
+}
+
+/// A card narrows, then opens; a league, its other Matchups, a Player, and back.
+#[test]
+fn fantasy_opens_from_its_cards_and_the_leagues() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    tap(&mut rt, "tab-fantasy");
+    assert_eq!(rt.state.scope, "fantasy");
+    tap(&mut rt, "setup-leagues");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Fantasy);
+    home(&mut rt);
+    tap_state(&mut rt, |s| s.setup = None); // the demo's Fantasy page predates its fixture leagues
+    let card = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.contains(LEAGUE) && k.starts_with("narrow")).expect("a card");
+    tap(&mut rt, &card);
+    assert!(rt.state.view.narrow.is_some() && rt.state.phone.nav.depth() == 1, "the first tap narrows");
+    assert!(rect(&rt, "narrowed").is_some());
+    tap(&mut rt, &card);
+    let matchup = Page::Matchup(LEAGUE.into());
+    assert_eq!(*rt.state.phone.nav.top(), matchup);
+    assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (2, 0), "it isn't one of the shared history's");
+    // A figure's breakdown.
+    finger(&rt, "fig-starters-m0-l");
+    go(&mut rt, "fig-starters-m0-l");
+    assert_eq!(rt.state.fx.leagues[LEAGUE].open_cell.as_deref(), Some("starters-m0"));
+    // Its league, and another Matchup from there.
+    go(&mut rt, "matchup-league");
+    assert_eq!(*rt.state.phone.nav.top(), Page::League(LEAGUE.into()));
+    go(&mut rt, "other-3");
+    assert_eq!((rt.state.phone.nav.top(), rt.state.phone.nav.depth()), (&matchup, 2));
+    assert!(rect(&rt, "own-matchup").is_some() && said(&rt).contains("Waddle Waddle"));
+    go(&mut rt, "own-matchup");
+    assert!(rect(&rt, "own-matchup").is_none() && said(&rt).contains("Tua Legit"));
+    // Left on another, it opens on the Viewer's own.
+    rt.update(|s, _| s.open_other(LEAGUE, 5));
+    home(&mut rt);
+    open(&mut rt, matchup.clone());
+    assert!(rect(&rt, "own-matchup").is_none());
+    home(&mut rt);
+    // The account's way there; a row's name and its score are two places.
+    tap(&mut rt, "account");
+    tap(&mut rt, "menu-fantasy");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Fantasy);
+    finger(&rt, &format!("score-{LEAGUE}"));
+    go(&mut rt, &format!("score-{LEAGUE}"));
+    assert_eq!(*rt.state.phone.nav.top(), matchup);
+    rt.update(nav::back);
+    slide(&mut rt);
+    go(&mut rt, &format!("league-{LEAGUE}"));
+    // Its tabs.
+    for (key, part) in [("standings", "standings-table"), ("players", "available"), ("activity", "activity"), ("history", "history")] {
+        finger(&rt, "league-tabs");
+        tap(&mut rt, &format!("league-tab-{key}"));
+        assert!(rect(&rt, part).is_some(), "no {part}");
+    }
+    // Another league, whatever was read last.
+    home(&mut rt);
+    open(&mut rt, Page::League(demo::NBA.into()));
+    assert_eq!(rt.state.league.as_ref().map(|l| l.0.as_str()), Some(demo::NBA));
+    // A name opens its Player.
+    home(&mut rt);
+    rt.update(|s, _| leagues(s).leagues[0].matchup.as_mut().expect("one").mine.lineup[0].player_id = Some("pl_tatum".into()));
+    open(&mut rt, matchup);
+    go(&mut rt, "who-starters-m0");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Player("pl_tatum".into()));
+}
+
+#[test]
+fn fantasy_that_cant_be_shown_says_why() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let failed = || "No connection.".to_string();
+    open(&mut rt, Page::Fantasy);
+    tap_state(&mut rt, |s| s.fantasy = Load::Loading);
+    assert!(rect(&rt, "waiting").is_some());
+    tap_state(&mut rt, |s| s.fantasy = Load::Failed(failed()));
+    tap(&mut rt, "again");
+    assert!(rect(&rt, "fantasy-error").is_none() && rect(&rt, "league-list").is_some());
+    tap_state(&mut rt, |s| leagues(s).leagues.clear());
+    assert!(rect(&rt, "no-leagues").is_some() && rect(&rt, "matchup-hero").is_none());
+    // Not linked, here and under the Scope: a way to the web, and nothing about a Mac.
+    tap_state(&mut rt, |s| leagues(s).linked = false);
+    assert!(rect(&rt, "not-linked").is_some() && !said(&rt).contains("Mac"), "{}", said(&rt));
+    home(&mut rt);
+    tap_state(&mut rt, |s| {
+        s.select_scope("fantasy");
+        s.setup = Some("fantasy".into());
+    });
+    assert!(rect(&rt, "scope-setup").is_some());
+    finger(&rt, "link-fantasy");
+    rt.update(|s, _| {
+        s.setup = None;
+        s.load_fantasy();
+    });
+    // A league and its sections.
+    open(&mut rt, Page::League(LEAGUE.into()));
+    tap_state(&mut rt, |s| s.league = Some((LEAGUE.into(), Load::Failed(failed()))));
+    tap(&mut rt, "again");
+    assert!(rect(&rt, "league-error").is_none() && rect(&rt, "slate").is_some());
+    tap_state(&mut rt, |s| {
+        let p = page(s);
+        (p.standings, p.leaders) = (None, None);
+    });
+    assert!(rect(&rt, "no-leaders").is_some());
+    show(&mut rt, LEAGUE, |l| l.tab = Tab::Standings);
+    assert!(rect(&rt, "no-standings").is_some());
+    show(&mut rt, LEAGUE, |l| l.tab = Tab::Activity);
+    tap_state(&mut rt, |s| s.fx.leagues.get_mut(LEAGUE).expect("read").activity = Load::Failed(failed()));
+    assert!(rect(&rt, "activity-error").is_some());
+    tap(&mut rt, "again");
+    assert!(rect(&rt, "activity").is_some());
+    // One that's gone.
+    home(&mut rt);
+    open(&mut rt, Page::League("fl_gone".into()));
+    assert!(rect(&rt, "problem").is_some());
+    // A Matchup: no such week, and another that couldn't be read.
+    home(&mut rt);
+    open(&mut rt, Page::Matchup(LEAGUE.into()));
+    tap_state(&mut rt, |s| {
+        s.open_other(LEAGUE, 3);
+        s.fx.leagues.get_mut(LEAGUE).expect("read").other = Some((3, Load::Failed(failed())));
+    });
+    assert!(rect(&rt, "other-error").is_some());
+    tap(&mut rt, "again");
+    assert!(rect(&rt, "other-error").is_none() && said(&rt).contains("Waddle Waddle"));
+    tap_state(&mut rt, |s| leagues(s).leagues[0].matchup = None);
+    assert!(rect(&rt, "no-matchup").is_some());
+}
+
+/// A read that fails under what's shown leaves it, and is said only to who asked.
+#[test]
+fn a_failed_fantasy_reread_keeps_what_is_shown() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let offline = || sportsline::api::Error::Transport("offline".into());
+    open(&mut rt, Page::Fantasy);
+    tap_state(&mut rt, |s| {
+        s.apply(Response::Fantasy(Err(offline())));
+    });
+    assert!(rect(&rt, "league-list").is_some() && rt.state.notice.is_none());
+    open(&mut rt, Page::League(LEAGUE.into()));
+    tap_state(&mut rt, |s| {
+        s.apply(Response::League(LEAGUE.into(), Err(offline())));
+    });
+    assert!(rect(&rt, "slate").is_some());
+    // Another day's Games stay too.
+    let day = || "2026-01-01".to_string();
+    tap_state(&mut rt, |s| {
+        s.apply(Response::Games(day(), Ok(demo::fixture_games(&day()))));
+    });
+    let held = rt.state.phone.fantasy.held().count();
+    tap_state(&mut rt, |s| {
+        s.apply(Response::Games(day(), Err(offline())));
+    });
+    assert!(held > 0 && rt.state.phone.fantasy.held().count() == held);
+}
+
+#[test]
+fn who_has_waits_for_the_timeline_and_takes_one_guess() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::Fantasy);
+    rt.update(|s, _| s.offer_who_has(demo::who_has()));
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    slide(&mut rt);
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    slide(&mut rt);
+    assert!(rect(&rt, "who-has-sheet").is_none(), "not over a screen");
+    home(&mut rt);
+    slide(&mut rt);
+    finger(&rt, "who-has-5");
+    tap(&mut rt, "who-has-5");
+    assert!(matches!(rt.state.fx.who_has.state, WhoHasState::Answered { pick: 5, .. }));
+    assert!(said(&rt).contains("Not quite. Waddle Waddle has them."), "{}", said(&rt));
+    tap(&mut rt, "who-has-close");
+    assert!(rect(&rt, "who-has-sheet").is_none());
+}
+
+/// This build can't move a roster: no screen offers it, and none asks what could be.
+#[test]
+fn nothing_offers_a_roster_move() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let check = |rt: &Runtime<State>, at: &str| {
+        for e in rt.elements().iter().filter(|e| !e.exiting) {
+            let words = e.text.as_deref().unwrap_or_default().trim().to_lowercase();
+            let offers = ["add", "drop", "claim", "trade", "bench", "start", "ir", "move", "approve", "decline", "propose trade"];
+            let key = e.key.as_deref().unwrap_or_default();
+            assert!(!e.focusable || !offers.contains(&words.as_str()), "{at}: {key} says {words}");
+            assert!(!key.starts_with("move-") && !key.starts_with("trade"), "{at}: {key}");
+        }
+        assert!(rt.state.moves.is_empty(), "{at}");
+    };
+    open(&mut rt, Page::Fantasy);
+    check(&rt, "Fantasy");
+    for id in [LEAGUE, demo::NFL, demo::NBA] {
+        open(&mut rt, Page::Matchup(id.into()));
+        check(&rt, id);
+        home(&mut rt);
+    }
+    open(&mut rt, Page::League(LEAGUE.into()));
+    for tab in [Tab::Overview, Tab::Standings, Tab::Players, Tab::Activity, Tab::History] {
+        show(&mut rt, LEAGUE, |l| l.tab = tab);
+        check(&rt, &format!("{tab:?}"));
+    }
+}

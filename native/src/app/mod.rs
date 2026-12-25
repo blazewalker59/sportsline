@@ -450,12 +450,18 @@ impl State {
                 }
                 self.preds = Load::from(r);
             }
-            Response::Fantasy(r) => self.fantasy = Load::from(r),
+            Response::Fantasy(r) => {
+                #[cfg(feature = "phone")]
+                self.phone.fantasy.answered(r.as_ref().err().map(|e| e.user_message()), &mut self.notice);
+                self.fantasy.settle(r);
+            }
+            #[cfg(feature = "phone")]
+            Response::Games(day, r) => self.phone.fantasy.games.entry(day).or_insert(Load::Idle).settle(r),
             Response::Extra(r) => return self.apply_extra(r),
             Response::League(id, r) => {
                 let Some((open, slot)) = self.league.as_mut().filter(|(open, _)| *open == id) else { return false };
                 let _ = open;
-                *slot = Load::from(r);
+                slot.settle(r);
             }
             Response::Entity(a) => return self.apply_entity(*a),
             Response::Live(events) => {

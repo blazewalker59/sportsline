@@ -236,9 +236,9 @@ impl State {
                     _ => return false,
                 }
             }
-            ExtraResponse::Activity(id, r) => self.league_extras(&id).activity = Load::from(r),
-            ExtraResponse::WhatIf(id, r) => self.league_extras(&id).what_if = Load::from(r),
-            ExtraResponse::History(id, r) => self.league_extras(&id).history = Load::from(r),
+            ExtraResponse::Activity(id, r) => self.league_extras(&id).activity.settle(r),
+            ExtraResponse::WhatIf(id, r) => self.league_extras(&id).what_if.settle(r),
+            ExtraResponse::History(id, r) => self.league_extras(&id).history.settle(r),
             ExtraResponse::WhoHas(r) => {
                 let w = &mut self.fx.who_has;
                 w.load = Load::from(r);
@@ -343,6 +343,45 @@ impl State {
             _ => return,
         };
         self.extra(req);
+    }
+
+    /// The phone's Matchup screen: the Viewer's own, its race read. No roster moves with it.
+    #[cfg(feature = "phone")]
+    pub fn show_matchup(&mut self, id: &str) {
+        self.matchup_sel = Some(id.to_string());
+        self.matchup_opened(id);
+    }
+
+    /// Read what a Matchup shows again, under what's shown: its race or the other Matchup, and a
+    /// day that couldn't be.
+    #[cfg(feature = "phone")]
+    pub fn reread_matchup(&mut self, id: &str) {
+        let points =
+            crate::ui::fantasy_extras::matchup_in_view(self, id).is_some_and(|m| points_league(&m.scoring_type) && m.opponent.is_some());
+        let e = self.league_extras(id);
+        let (other, day) = (e.other_team(), e.day);
+        if let Some((_, load @ Load::Failed(_))) = &mut e.other {
+            *load = Load::Loading;
+        }
+        match other {
+            Some(team_id) => self.extra(ExtraRequest::Other { league_id: id.into(), team_id }),
+            None if points => self.extra(ExtraRequest::Race(id.into())),
+            None => {}
+        }
+        if day.is_some() {
+            self.set_day(id, day);
+        }
+    }
+
+    /// Read a league's section again, under what's shown.
+    #[cfg(feature = "phone")]
+    pub fn reread_league_tab(&mut self, id: &str, tab: LeagueTab) {
+        self.extra(match tab {
+            LeagueTab::Overview => return,
+            LeagueTab::Activity => ExtraRequest::Activity(id.into()),
+            LeagueTab::WhatIf => ExtraRequest::WhatIf(id.into()),
+            LeagueTab::History => ExtraRequest::History(id.into()),
+        });
     }
 
     /// Read the open section again (REFRESH).

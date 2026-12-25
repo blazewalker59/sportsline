@@ -33,13 +33,17 @@ pub enum Page {
     /// Every Prediction, the Record, Sharp picks and the Kalshi connection (the web's `/predictions`).
     Predictions,
     Prediction(String),
+    /// The Viewer's leagues and connections (the web's `/fantasy`), a league, and its Matchup.
+    Fantasy,
+    League(String),
+    Matchup(String),
 }
 
 impl Page {
-    /// What of the shared history it shows; Predictions are read from the shared list instead.
+    /// What of the shared history it shows; Predictions and Fantasy are read from lists of their own.
     fn open(&self) -> Option<Open> {
         match self {
-            Page::Home | Page::Predictions | Page::Prediction(_) => None,
+            Page::Home | Page::Predictions | Page::Prediction(_) | Page::Fantasy | Page::League(_) | Page::Matchup(_) => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
             Page::Play(id) => Some(Open::Play(id.clone())),
             Page::Player(id) => Some(Open::Player(id.clone())),
@@ -100,6 +104,9 @@ pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
     if *s.phone.nav.top() == page {
         return;
     }
+    if let Page::Matchup(id) = &page {
+        super::fantasy::open_matchup(s, id);
+    }
     if s.phone.nav.previous() == Some(&page) {
         return back(s, tx);
     }
@@ -145,6 +152,17 @@ fn popped(s: &mut State) {
     follow_top(s);
 }
 
+/// Whether `every` has passed since `at`, which is then now; else wake when it has.
+pub fn due(at: &mut Option<Instant>, every: Duration, tx: &mut Tx) -> bool {
+    let since = at.map_or(every, |t| t.elapsed());
+    let due = since >= every;
+    if due {
+        *at = Some(Instant::now());
+    }
+    tx.wake_after(if due { every } else { every - since });
+    due
+}
+
 /// The Game on top gets its own `/live?game=` socket.
 fn follow_top(s: &mut State) {
     let game = match s.phone.nav.top() {
@@ -167,6 +185,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             changed = true;
         }
         s.phone.predictions.signed_out();
+        s.phone.fantasy.signed_out();
         return changed;
     }
     // An answer opened something: a Team's Game, once it was stored.
@@ -195,6 +214,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     s.phone.nav.was_live = live;
     changed |= super::predictions::poll(s, tx);
+    changed |= super::fantasy::poll(s, tx);
     let Page::Game(id) = s.phone.nav.top().clone() else { return changed };
     if s.conn != Conn::Live || !game(s, &id).and_then(Load::ready).is_some_and(|d| is_live(&d.game)) {
         return changed;
@@ -212,8 +232,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 fn failed(s: &State, page: &Page) -> bool {
     match page {
-        // The Predictions Scope's cards come from the same list.
-        Page::Home => s.scope == "predictions" && matches!(s.preds, Load::Failed(_)),
+        // The Predictions and Fantasy Scopes' cards come from the same lists.
+        Page::Home => match s.scope.as_str() {
+            "predictions" => matches!(s.preds, Load::Failed(_)),
+            "fantasy" => matches!(s.fantasy, Load::Failed(_)),
+            _ => false,
+        },
+        Page::Fantasy | Page::League(_) | Page::Matchup(_) => super::fantasy::failed(s, page),
         Page::Predictions => {
             let record = s.more.record.as_ref().is_some_and(|(_, l)| matches!(l, Load::Failed(_)));
             matches!(s.preds, Load::Failed(_)) || matches!(s.more.slate, Load::Failed(_)) || record
@@ -261,7 +286,9 @@ pub fn retry_failed(s: &mut State) -> bool {
                     s.request(Request::Entity(r));
                 }
             }
+            Page::Home if s.scope == "fantasy" => super::fantasy::retry(s, p),
             Page::Home | Page::Predictions | Page::Prediction(_) => super::predictions::retry(s, p),
+            Page::Fantasy | Page::League(_) | Page::Matchup(_) => super::fantasy::retry(s, p),
         }
     }
     !pages.is_empty()
@@ -275,11 +302,14 @@ pub fn refresh(s: &mut State) {
     match s.phone.nav.top().clone() {
         Page::Home => {
             super::timeline::refresh(s);
-            if s.scope == "predictions" {
-                s.reread_predictions(false);
+            match s.scope.as_str() {
+                "predictions" => s.reread_predictions(false),
+                "fantasy" => super::fantasy::refresh(s, &Page::Home),
+                _ => {}
             }
         }
         top @ (Page::Predictions | Page::Prediction(_)) => super::predictions::refresh(s, &top),
+        top @ (Page::Fantasy | Page::League(_) | Page::Matchup(_)) => super::fantasy::refresh(s, &top),
         Page::Player(_) | Page::Team(_) => {
             s.reread_pane();
         }
@@ -341,6 +371,9 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Team(id) => (format!("page-{id}"), super::team::view(s, id, f)),
                 Page::Predictions => ("page-predictions".into(), super::predictions::view(s, f)),
                 Page::Prediction(id) => (format!("page-{id}"), super::prediction::view(s, id, f)),
+                Page::Fantasy => ("page-fantasy".into(), super::fantasy::view(s, f)),
+                Page::League(id) => (format!("page-league-{id}"), super::league::view(s, id, f)),
+                Page::Matchup(id) => (format!("page-matchup-{id}"), super::matchup::view(s, id, f)),
             };
             NavigationPage::new(key, "", content).hide_bar(true).background(f.k.bg)
         })
@@ -387,7 +420,8 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
             .scroll_edge_fade(24.0),
     );
     // These are read again by a pull; `/live` keeps the others.
-    let feed = if matches!(key, "player" | "team" | "predictions" | "prediction") { super::timeline::under_pull(feed, f.k) } else { feed };
+    let pulled = matches!(key, "player" | "team" | "predictions" | "prediction" | "fantasy" | "league" | "matchup");
+    let feed = if pulled { super::timeline::under_pull(feed, f.k) } else { feed };
     let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     if let Some(c) = crown {
         page = page.child(c);

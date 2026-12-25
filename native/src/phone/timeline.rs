@@ -8,7 +8,7 @@ use rune::tok::TextStyle;
 use rune::{Cycle, El, Live, LoopSpec, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, header, icons, play_text, predictions, react, srgb_mix};
+use super::{Frame, TOUCH, fantasy, header, icons, play_text, predictions, react, srgb_mix};
 use crate::api::detail::SituationDetail;
 use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
@@ -117,7 +117,7 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     }
     let games = s.board_games();
     // Not linked: there's no portfolio to head the page with.
-    if s.setup.as_deref() != Some("predictions") {
+    if !matches!(s.setup.as_deref(), Some("predictions" | "fantasy")) {
         page = page.child(hero(s, &games, f));
     }
     if let Some(setup) = &s.setup {
@@ -315,7 +315,7 @@ fn hero(s: &State, games: &[&GameSummary], f: Frame) -> El {
 }
 
 /// A chip among many: hairline, ink when it's the one, in a row tall enough for a finger.
-fn chip(key: String, name: String, on: bool, mark: Option<El>, k: Sig) -> El {
+pub fn chip(key: String, name: String, on: bool, mark: Option<El>, k: Sig) -> El {
     let mut r = row()
         .h(34.0)
         .px(11.0)
@@ -362,9 +362,12 @@ fn league_row(s: &State, f: Frame) -> Option<El> {
 fn board(s: &State, games: &[&GameSummary], f: Frame) -> El {
     let k = f.k;
     let page = col().key("board").w_full().min_w(0.0).gap(8.0);
-    if s.scope == "predictions"
-        && let Some(cards) = predictions::board(s, f)
-    {
+    let cards = match s.scope.as_str() {
+        "predictions" => predictions::board(s, f),
+        "fantasy" => fantasy::board(s, f),
+        _ => None,
+    };
+    if let Some(cards) = cards {
         return cards;
     }
     if games.is_empty() {

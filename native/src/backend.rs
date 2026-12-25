@@ -55,6 +55,9 @@ pub enum Request {
     Predictions,
     Fantasy,
     League(String),
+    /// Every Game on a Sports Day, for a Lineup whose week the Timeline isn't showing.
+    #[cfg(feature = "phone")]
+    Games(String),
     /// A Fantasy extra (race, days, other Matchups, Activity, What-if, History, Who Has?, Alert
     /// levels): `api::fantasy_extras`.
     Extra(ExtraRequest),
@@ -62,6 +65,17 @@ pub enum Request {
     Entity(EntityRead),
     /// An action, or a read that goes with one.
     Act(Act),
+}
+
+impl Request {
+    /// Whether it gets a thread of its own, so a Scope's page never waits behind it.
+    fn may_be_slow(&self) -> bool {
+        #[cfg(feature = "phone")]
+        if matches!(self, Request::Games(_)) {
+            return true;
+        }
+        matches!(self, Request::Act(_) | Request::Predictions | Request::Fantasy | Request::League(_))
+    }
 }
 
 /// What the Viewer does (POSTs with an Idempotency-Key each), and the reads around them.
@@ -153,6 +167,8 @@ pub enum Response {
     Predictions(Result<(Predictions, PredictionRecord)>),
     Fantasy(Result<Fantasy>),
     League(String, Result<FantasyLeaguePage>),
+    #[cfg(feature = "phone")]
+    Games(String, Result<Vec<GameSummary>>),
     Extra(ExtraResponse),
     Entity(Box<EntityAnswer>),
     Live(Vec<TimelineEvent>),
@@ -310,6 +326,11 @@ fn fetch(client: &Client, req: Request) -> Response {
         #[cfg(not(feature = "phone"))]
         Request::Predictions => Response::Predictions(client.predictions().and_then(|p| Ok((p, client.prediction_record()?)))),
         Request::Fantasy => Response::Fantasy(client.fantasy()),
+        #[cfg(feature = "phone")]
+        Request::Games(day) => {
+            let r = client.games_on(Some(&day));
+            Response::Games(day, r)
+        }
         Request::League(id) => {
             let r = client.fantasy_league(&id);
             Response::League(id, r)
@@ -503,7 +524,7 @@ impl Backend {
             // Actions on their own thread: a retrying POST never holds up reads. So are the
             // account reads (Kalshi, ESPN, Sleeper behind them can be slow): a Scope's page never
             // waits behind them.
-            Backend::Threaded(s) if matches!(req, Request::Act(_) | Request::Predictions | Request::Fantasy | Request::League(_)) => {
+            Backend::Threaded(s) if req.may_be_slow() => {
                 let (id, client) = (s.id, s.client.clone());
                 let spawned = std::thread::Builder::new().name("sportsline-action".into()).spawn(move || deliver(id, fetch(&client, req)));
                 if let Err(e) = spawned {
