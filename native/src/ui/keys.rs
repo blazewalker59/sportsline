@@ -222,7 +222,7 @@ pub fn palette(s: &State, ui: Ui) -> Option<El> {
                     .child(text(it.title.clone()).font(BODY_BOLD).color(k.fg).truncate())
                     .child(text(it.detail.clone()).font(SMALL).color(k.muted).truncate()),
             )
-            .on_press_tx(move |s: &mut State, tx| {
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 palette::open(s, &target, tx);
             });
         if let Some(key) = &it.key {
@@ -297,7 +297,7 @@ pub fn help_sheet(s: &State, ui: Ui) -> Option<El> {
                     .focus_ring(2.0, 0.0, signal())
                     .child(text(r.name).font(SMALL).color(k.fg).w(0.0).grow(1.0).truncate())
                     .child(caps)
-                    .on_press_tx(move |s: &mut State, tx| {
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                         s.keys.close_overlays();
                         keys::run(s, id, tx);
                     }),

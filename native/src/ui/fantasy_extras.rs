@@ -86,7 +86,7 @@ fn command_key_on(key: impl Into<String>, id: &'static str, label: &str, on: boo
         .radius(10.0)
         .opacity(if on { 1.0 } else { 0.5 })
         .child(text(label.to_string()).font(super::signal::LABEL_3XS_BOLD).color(k.fg))
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             run(s, id, tx);
         });
     if let Some(b) = badge_slot(id, k) {
@@ -248,7 +248,7 @@ pub fn league_tabs(s: &State, l: &FantasyLeague, k: Sig) -> El {
             .radius(9.0)
             .fill(if on { k.well } else { k.bg })
             .child(text(tab.label()).font(LABEL).color(if on { k.fg } else { k.muted }))
-            .on_press_tx(move |s: &mut State, tx| {
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 run(s, id, tx);
             });
         if let Some(b) = badge_slot(id, k) {
