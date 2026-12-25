@@ -135,7 +135,7 @@ pub fn select(s: &mut State, id: &str, to: Tab, tx: &mut Tx) {
     change(s, id, |l| l.tab = to);
     #[cfg(feature = "lineup")]
     if to == Tab::Roster {
-        super::lineup::open(s, id);
+        super::lineup::again(s, id);
     }
     let y = DOWN.with_borrow(|d| d.get(&(id.to_string(), to)).copied()).unwrap_or(0.0);
     tx.scroll_to_instant(scroller(to), 0.0, y);

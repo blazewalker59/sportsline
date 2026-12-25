@@ -114,13 +114,23 @@ pub fn found(s: &State, player_id: &str, k: Sig) -> Vec<El> {
 
 // ---------------------------------------------------------------- Over the table
 
+/// Which switch on the web keeps moves from being made here.
+pub fn switched_off(s: &State, league_id: &str, k: Sig) -> Option<El> {
+    let site = &s.config.base;
+    match s.moves.get(league_id)? {
+        Load::Ready(m) if !m.enabled => Some(off("Roster moves are off for ESPN", format!("{site}/fantasy"), k)),
+        Load::Locked(_) => Some(off("Roster moves are off for this iPhone", format!("{site}/agents"), k)),
+        _ => None,
+    }
+}
+
 /// The Viewer's latest moves in the league and how each came out, with Drop; or that moves are off.
 pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
-    let site = &s.config.base;
+    if let Some(e) = switched_off(s, &l.id, k) {
+        return Some(e);
+    }
     let m = match s.moves.get(&l.id)? {
-        Load::Ready(m) if m.enabled => m,
-        Load::Ready(_) => return Some(off("Roster moves are off for ESPN", format!("{site}/fantasy"), k)),
-        Load::Locked(_) => return Some(off("Roster moves are off for this iPhone", format!("{site}/agents"), k)),
+        Load::Ready(m) => m,
         Load::Failed(why) if why != GONE => return Some(trouble("moves-error", "Couldn’t load your roster.", why, again, k)),
         _ => return None,
     };

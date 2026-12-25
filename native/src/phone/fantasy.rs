@@ -228,7 +228,18 @@ fn read_games(s: &mut State, top: &Page, tx: &mut Tx) -> bool {
     match top {
         Page::League(id) => {
             let (day, summary) = s.fx.leagues.get(id).map(|e| (e.day, e.summary)).unwrap_or_default();
-            if let Some(m) = fx::matchup_in_view(s, id).filter(|_| !summary) {
+            #[cfg(feature = "lineup")]
+            let roster = league::tab(s, id) == league::Tab::Roster;
+            #[cfg(not(feature = "lineup"))]
+            let roster = false;
+            if roster {
+                #[cfg(feature = "lineup")]
+                if let Some(m) = find(s, id).and_then(|l| l.matchup.as_ref())
+                    && let Some(d) = super::lineup::day_shown(s, id, today)
+                {
+                    days = days_of(m, d);
+                }
+            } else if let Some(m) = fx::matchup_in_view(s, id).filter(|_| !summary) {
                 days = days_of(m, day.map_or(today, |d| crate::ui::matchup::day_date(m, d, today)));
             }
         }
@@ -275,6 +286,8 @@ pub fn reread_all(s: &mut State, top: &Page, asked: bool) {
     if let Page::League(id) = top {
         s.request(Request::League(id.clone()));
         league::reread(s, id);
+        #[cfg(feature = "lineup")]
+        super::lineup::again(s, id);
     }
 }
 

@@ -5,6 +5,9 @@
 mod ask;
 #[path = "phone_fantasy.rs"]
 mod fantasy;
+#[cfg(feature = "lineup")]
+#[path = "phone_lineup.rs"]
+mod lineup;
 #[path = "phone_moves.rs"]
 mod moves;
 
@@ -149,7 +152,7 @@ fn slide(rt: &mut Runtime<State>) {
 /// Nothing on the top screen is past the edge (what scrolls sideways aside), and its Teams'
 /// names, scores and words have room.
 fn fits(rt: &Runtime<State>, what: &str) {
-    const SIDEWAYS: [&str; 7] = ["segments", "figures", "cards", "positions", "league-tabs", "box-stats-view", "day-pills"];
+    const SIDEWAYS: [&str; 8] = ["segments", "figures", "cards", "positions", "league-tabs", "box-stats-view", "day-pills", "roster-days"];
     let width = rect(rt, "root").expect("the app")[2];
     let mut seen = 0;
     for e in rt.elements() {

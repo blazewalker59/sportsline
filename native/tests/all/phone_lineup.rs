@@ -1,0 +1,297 @@
+//! ROSTER on the phone, on demo data: every state on every phone and text size, and that a tap sends at
+//! most one change, of what's on screen. What's really sent is counted at the stand-in for ESPN.
+
+use super::*;
+use sportsline::api::actions::{ActionError, LandsOn};
+use sportsline::phone::league::{self, Tab};
+use sportsline::phone::lineup::net::Answer;
+use sportsline::phone::lineup::record::{Kept, LineupChange, MINUTE, now};
+use sportsline::phone::lineup::{self, Board, Period, SCENES, Stage, Step};
+use sportsline::phone::moves::record::Book;
+use sportsline::phone::voice;
+
+const NBA: &str = "fl_espn_nba_points";
+const NFL: &str = "fl_espn_nfl";
+const GILGEOUS: &str = "man-4278073";
+const MAXEY: &str = "man-4431678";
+const BRUNSON: &str = "man-3934672";
+const BANCHERO: &str = "man-4433218";
+const TOMORROW: &str = "Takes effect Saturday, December 26";
+
+/// What VoiceOver reads for a key, on the top screen.
+fn label(rt: &Runtime<State>, key: &str) -> String {
+    let e = rt.elements().into_iter().rfind(|e| !e.exiting && e.key.as_deref() == Some(key));
+    e.and_then(|e| e.label.clone()).unwrap_or_else(|| panic!("no {key}"))
+}
+
+fn tick(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| {
+        lineup::poll(s, tx);
+    });
+    settle(rt);
+}
+
+/// The league's ROSTER, in one of the demo's named states.
+fn roster(rt: &mut Runtime<State>, id: &str, scene: &str) {
+    open(rt, Page::League(id.into()));
+    tick(rt);
+    let set = SCENES.iter().find(|(name, _)| *name == scene).expect("a scene").1;
+    rt.update(|s, _| {
+        s.phone.lineups = Default::default();
+        s.phone.moves.viewer = Some("demo".into());
+        s.moves.clear();
+        set(s);
+        s.phone.lineups.book = Book::Demo;
+        league::change(s, id, |l| l.tab = Tab::Roster);
+    });
+    slide(rt);
+}
+
+fn phone() -> Runtime<State> {
+    let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, false);
+    roster(&mut rt, NBA, "roster");
+    voice::said();
+    rt
+}
+
+fn slot_of(rt: &Runtime<State>, man: i64) -> Option<i64> {
+    let b = lineup::shown(&rt.state, NBA)?;
+    b.rows.iter().find(|r| r.player.as_ref().is_some_and(|m| m.id() == man)).map(|r| r.slot_id)
+}
+
+fn period(rt: &Runtime<State>) -> i64 {
+    rt.state.phone.lineups.leagues[NBA].period
+}
+
+fn held(rt: &Runtime<State>) -> usize {
+    rt.state.phone.lineups.held.len()
+}
+
+/// A change on its way, whose answer the test gives.
+fn sending(rt: &mut Runtime<State>) -> String {
+    roster(rt, NBA, "roster-saving");
+    rt.state.phone.lineups.held.iter().find(|h| h.kept.league_id == NBA).unwrap().kept.id.clone()
+}
+
+fn answer(rt: &mut Runtime<State>, a: Answer) {
+    tap_state(rt, |s| {
+        lineup::apply(s, a);
+    });
+    tick(rt);
+}
+
+fn done(id: &str, status: &str, reason: Option<&str>) -> LineupChange {
+    LineupChange { id: id.into(), period: Period { id: 66, date: None }, status: status.into(), reason: reason.map(Into::into) }
+}
+
+#[test]
+fn every_state_fits_every_phone() {
+    every(|rt, _, what| {
+        for (scene, _) in SCENES {
+            for id in [NBA, NFL] {
+                roster(rt, id, scene);
+                fits(rt, &format!("{what}: {scene} {id}"));
+                for e in rt.elements() {
+                    let ours = e.path.split('/').any(|p| p == "league-Roster") && !e.exiting && e.rect[2] > 0.0;
+                    if ours && matches!(e.role, "button" | "tab" | "link") && e.key.is_some() {
+                        assert!(e.rect[3] >= 43.5, "{what}: {scene}: {:?} is {:?}", e.key, e.rect);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_swap_sends_on_one_tap_and_asks_nothing() {
+    let mut rt = phone();
+    go(&mut rt, GILGEOUS);
+    assert!(label(&rt, MAXEY).starts_with("Swap with Tyrese Maxey, G"), "{}", label(&rt, MAXEY));
+    assert_eq!(held(&rt), 0);
+    go(&mut rt, MAXEY);
+    assert_eq!((slot_of(&rt, 4278073), slot_of(&rt, 4431678)), (Some(5), Some(12)));
+    assert!(!said(&rt).contains("Takes effect"), "the day on screen says it");
+    assert!(voice::said().iter().any(|t| t == "Shai Gilgeous-Alexander moved"));
+}
+
+#[test]
+fn someone_locked_cant_be_picked_up_or_swapped_with() {
+    let mut rt = phone();
+    assert!(label(&rt, BRUNSON).contains("locked, the game has started"), "{}", label(&rt, BRUNSON));
+    go(&mut rt, GILGEOUS);
+    assert!(!label(&rt, BRUNSON).contains("Swap"));
+    go(&mut rt, BRUNSON);
+    assert_eq!((held(&rt), slot_of(&rt, 3934672)), (0, Some(0)));
+}
+
+#[test]
+fn a_move_that_counts_later_goes_to_that_day_and_waits() {
+    let mut rt = phone();
+    go(&mut rt, BANCHERO);
+    slide(&mut rt);
+    assert_eq!(period(&rt), 67);
+    assert!(said(&rt).contains("Saturday, December 26"));
+    go(&mut rt, "starters-empty-6");
+    assert!(said(&rt).contains(TOMORROW), "{}", said(&rt));
+    assert_eq!((held(&rt), slot_of(&rt, 4433218)), (0, Some(6)), "nothing is sent yet");
+    assert_eq!(label(&rt, "roster-move"), format!("Move Paolo Banchero. {TOMORROW}"));
+    // Anywhere else puts them back.
+    go(&mut rt, MAXEY);
+    assert_eq!(slot_of(&rt, 4433218), Some(13));
+    assert!(rect(&rt, "roster-move").is_none());
+    go(&mut rt, BANCHERO);
+    go(&mut rt, "starters-empty-6");
+    assert_eq!(slot_of(&rt, 4433218), Some(6), "it's the day on screen now: one tap");
+    // Today's is as it was.
+    tap_state(&mut rt, |s| lineup::show(s, NBA, 66));
+    slide(&mut rt);
+    assert_eq!(slot_of(&rt, 4433218), Some(13));
+}
+
+#[test]
+fn move_sends_what_waits_once() {
+    let mut rt = phone();
+    go(&mut rt, BANCHERO);
+    slide(&mut rt);
+    go(&mut rt, "starters-empty-6");
+    go(&mut rt, "roster-move");
+    assert_eq!(slot_of(&rt, 4433218), Some(6));
+    assert!(rect(&rt, "roster-move").is_none(), "there's nothing left to send");
+    assert_eq!(voice::said().iter().filter(|t| *t == "Paolo Banchero moved").count(), 1);
+}
+
+#[test]
+fn a_change_that_cant_be_kept_isnt_sent() {
+    let mut rt = phone();
+    tap_state(&mut rt, |s| {
+        s.phone.moves.viewer = Some("v1".into()); // the demo's own keeps nothing
+        s.phone.lineups.book = Book::Closed;
+    });
+    go(&mut rt, GILGEOUS);
+    go(&mut rt, MAXEY);
+    assert_eq!((held(&rt), slot_of(&rt, 4278073)), (0, Some(12)));
+    assert!(said(&rt).contains("couldn’t save the change"), "{}", said(&rt));
+}
+
+#[test]
+fn one_change_at_a_time() {
+    let mut rt = phone();
+    sending(&mut rt);
+    let n = held(&rt);
+    go(&mut rt, "man-4871144");
+    go(&mut rt, "man-4395651");
+    assert_eq!(held(&rt), n);
+    assert!(rt.state.phone.lineups.leagues[NBA].pick.is_none());
+}
+
+#[test]
+fn a_refusal_puts_them_back_and_says_why() {
+    let mut rt = phone();
+    let id = sending(&mut rt);
+    assert_eq!(slot_of(&rt, 4278073), Some(5));
+    answer(&mut rt, Answer::Sent { id: id.clone(), result: Ok(done(&id, "refused", Some("That slot is full."))), lost: false });
+    assert_eq!(slot_of(&rt, 4278073), Some(12));
+    assert!(said(&rt).contains("That slot is full."));
+    assert!(label(&rt, GILGEOUS).ends_with("not moved, That slot is full."), "{}", label(&rt, GILGEOUS));
+    assert!(voice::said().iter().any(|t| t.contains("wasn’t moved. That slot is full.")));
+}
+
+#[test]
+fn an_unknown_answer_keeps_the_league_until_its_record_says() {
+    let mut rt = phone();
+    let id = sending(&mut rt);
+    answer(&mut rt, Answer::Sent { id: id.clone(), result: Err(ActionError::Uncertain("cut".into())), lost: true });
+    assert!(said(&rt).contains("No answer from ESPN"), "{}", said(&rt));
+    // No record, too soon to say it never went.
+    answer(&mut rt, Answer::Followed { id: id.clone(), result: Ok(None) });
+    assert!(lineup::sent(&rt.state, NBA).is_some());
+    answer(&mut rt, Answer::Followed { id: id.clone(), result: Ok(Some(done(&id, "done", None))) });
+    assert!(lineup::sent(&rt.state, NBA).is_none());
+    assert_eq!(slot_of(&rt, 4278073), Some(5));
+}
+
+#[test]
+fn a_day_that_changed_is_shown_and_not_sent_by_itself() {
+    let mut rt = phone();
+    let id = sending(&mut rt);
+    let lands_on = LandsOn { period: 67, date: "2026-12-26".parse().ok(), is_now: false };
+    answer(&mut rt, Answer::Sent { id, result: Err(ActionError::Landing { lands_on, message: String::new() }), lost: false });
+    slide(&mut rt);
+    assert!(lineup::sent(&rt.state, NBA).is_none());
+    assert_eq!(period(&rt), 67);
+    assert!(said(&rt).contains("This now takes effect Saturday, December 26"), "{}", said(&rt));
+    for _ in 0..5 {
+        tick(&mut rt);
+    }
+    assert!(lineup::sent(&rt.state, NBA).is_none(), "only another tap sends it");
+    go(&mut rt, "roster-move");
+    assert_eq!(slot_of(&rt, 4278073), Some(5));
+}
+
+#[test]
+fn someone_picked_up_whose_game_starts_is_put_back() {
+    let mut rt = phone();
+    go(&mut rt, GILGEOUS);
+    let mut b: Board = rt.state.phone.lineups.leagues[NBA].boards[&66].ready().unwrap().clone();
+    for m in b.rows.iter_mut().filter_map(|r| r.player.as_mut()).filter(|m| m.id() == 4278073) {
+        m.lock.locked = true;
+        m.moves.clear();
+    }
+    tap_state(&mut rt, |s| lineup::came_in(s, NBA, b));
+    assert!(rt.state.phone.lineups.leagues[NBA].pick.is_none());
+    assert!(voice::said().contains(&"Shai Gilgeous-Alexander is locked".to_string()));
+    go(&mut rt, MAXEY);
+    assert_eq!(held(&rt), 0);
+}
+
+#[test]
+fn a_lineup_read_after_the_change_isnt_changed_again() {
+    let mut rt = phone();
+    sending(&mut rt);
+    let mut b: Board = rt.state.phone.lineups.leagues[NBA].boards[&66].ready().unwrap().clone();
+    b.make(&rt.state.phone.lineups.held.iter().find(|h| h.kept.league_id == NBA).unwrap().kept.change());
+    tap_state(&mut rt, |s| lineup::came_in(s, NBA, b));
+    assert_eq!((slot_of(&rt, 4278073), slot_of(&rt, 4431678)), (Some(5), Some(12)));
+}
+
+#[test]
+fn a_kept_change_locks_its_league_after_a_restart_and_is_only_its_viewers() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = Kept {
+        viewer: "demo".into(),
+        league_id: NBA.into(),
+        league: "Hoops".into(),
+        id: "ch".into(),
+        key: "key-1234".into(),
+        period: 66,
+        revision: "r1".into(),
+        lands: LandsOn { period: 66, date: None, is_now: true },
+        moves: vec![Step { man: 4278073, to: 5 }, Step { man: 4431678, to: 12 }],
+        who: "Shai Gilgeous-Alexander".into(),
+        sent_at: now() - 3 * MINUTE,
+    };
+    Book::Dir(dir.path().into()).write_as("lineup-changes.json", std::slice::from_ref(&kept)).unwrap();
+    let mut rt = phone();
+    tap_state(&mut rt, |s| lineup::load(s, Book::Dir(dir.path().into())));
+    assert_eq!(lineup::sent(&rt.state, NBA).map(|h| h.stage), Some(Stage::Checking));
+    assert!(said(&rt).contains("No answer from ESPN"));
+    tap_state(&mut rt, |s| s.phone.moves.viewer = Some("someone else".into()));
+    assert!(lineup::sent(&rt.state, NBA).is_none());
+    tap_state(&mut rt, |s| s.phone.moves.viewer = Some("demo".into()));
+    // Three minutes on, with no record of it: it never went.
+    answer(&mut rt, Answer::Followed { id: "ch".into(), result: Ok(None) });
+    assert!(lineup::sent(&rt.state, NBA).is_none());
+    assert!(said(&rt).contains("It never reached ESPN."));
+}
+
+#[test]
+fn a_league_that_cant_be_set_is_only_shown() {
+    let mut rt = phone();
+    for scene in ["roster-look-only", "roster-off"] {
+        roster(&mut rt, NBA, scene);
+        let before = said(&rt);
+        assert_eq!(before.contains("off for this iPhone"), scene == "roster-off", "{before}");
+        assert!(!before.contains("To fix"), "{scene}");
+        assert!(rt.state.phone.lineups.leagues[NBA].pick.is_none());
+    }
+}

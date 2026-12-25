@@ -2,10 +2,11 @@
 //! which changes would be taken. Sportsline's API gives all of it, the locks and dates too.
 
 use chrono::NaiveDate;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::Pick;
 use crate::api::accounts::{FantasyLeague, LineupPlayer};
+use crate::api::actions::{LandsOn, day};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -17,15 +18,18 @@ pub enum Kind {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Period {
+    #[serde(rename = "period")]
     pub id: i64,
     /// The day it is; None for a week.
-    #[serde(deserialize_with = "day")]
+    #[serde(default, with = "day")]
     pub date: Option<NaiveDate>,
 }
 
-fn day<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<NaiveDate>, D::Error> {
-    let t: Option<String> = Option::deserialize(d)?;
-    t.map(|t| t.parse().map_err(serde::de::Error::custom)).transpose()
+impl Period {
+    /// "Saturday, December 26", or "Week 17".
+    pub fn name(&self) -> String {
+        self.date.map_or_else(|| format!("Week {}", self.id), |d| d.format("%A, %B %-d").to_string())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -60,6 +64,9 @@ pub struct Game {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Lock {
     pub locked: bool,
+    /// game_started | first_game | period_over
+    #[serde(default)]
+    pub reason: Option<String>,
     /// When that's expected, by the schedule: how often to look, and nothing else.
     #[serde(default)]
     pub at: Option<String>,
@@ -69,16 +76,8 @@ pub struct Lock {
 #[serde(rename_all = "camelCase")]
 pub struct Way {
     pub slot_id: i64,
-    pub takes_effect: Effect,
-}
-
-/// The period a change lands in.
-#[derive(Clone, Debug, Deserialize)]
-pub struct Effect {
-    #[serde(flatten)]
-    pub period: Period,
-    /// After the period being shown.
-    pub later: bool,
+    /// The period it would land in.
+    pub lands_on: LandsOn,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -112,14 +111,18 @@ pub struct Board {
     pub periods: Periods,
     pub revision: String,
     pub editable: bool,
+    /// moves_off | period_over | season_over | team_locked, or one that isn't known here.
     pub read_only_reason: Option<String>,
     pub slots: Vec<Slot>,
     pub rows: Vec<Row>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// One Player to one slot, as it's kept and sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
+    #[serde(rename = "espnId")]
     pub man: i64,
+    #[serde(rename = "toSlotId")]
     pub to: i64,
 }
 
@@ -142,10 +145,9 @@ impl Man {
         self.moves.iter().find(|w| w.slot_id == to)
     }
 
-    /// The soonest anything can be done with them, when that's not in the period shown.
-    pub fn starts(&self) -> Option<Period> {
-        let soonest = self.moves.iter().min_by_key(|w| w.takes_effect.period.id)?;
-        soonest.takes_effect.later.then(|| soonest.takes_effect.period.clone())
+    /// The soonest anything can be done with them.
+    pub fn soonest(&self) -> Option<i64> {
+        self.moves.iter().map(|w| w.lands_on.period).min()
     }
 
     /// They have no Game in this period.
@@ -232,13 +234,32 @@ impl Board {
         ok.then_some(Change { moves })
     }
 
-    /// The period a change lands in, if not the one shown: the latest of its moves'.
-    pub fn lands(&self, c: &Change) -> Option<Period> {
-        let ways = c.moves.iter().filter_map(|m| self.man(m.man)?.way(m.to)).filter(|w| w.takes_effect.later);
-        ways.max_by_key(|w| w.takes_effect.period.id).map(|w| w.takes_effect.period.clone())
+    /// When a change lands: the latest of its moves.
+    pub fn lands(&self, c: &Change) -> Option<&LandsOn> {
+        let ways = c.moves.iter().filter_map(|m| self.man(m.man)?.way(m.to));
+        ways.map(|w| &w.lands_on).max_by_key(|l| l.period)
     }
 
+    /// The change means here what it meant where it was made: the same Players, still free to go, to
+    /// places still theirs to take.
+    pub fn takes(&self, c: &Change) -> bool {
+        let at = |m: i64| self.row_of(m).map(|i| self.rows[i].slot_id);
+        let free = |to: i64| self.kind(to) == Some(Kind::Bench) || self.rows.iter().any(|r| r.slot_id == to && r.player.is_none());
+        let goes = |s: &Step| at(s.man) != Some(s.to) && self.man(s.man).is_some_and(|m| !m.locked() && m.way(s.to).is_some());
+        self.editable
+            && c.moves.iter().all(goes)
+            && match c.moves.as_slice() {
+                [a] => free(a.to),
+                [a, b] => at(a.man) == Some(b.to) && at(b.man) == Some(a.to),
+                _ => false,
+            }
+    }
+
+    /// Whoever isn't there yet goes: a Lineup read since may have some or all of it.
     pub fn make(&mut self, c: &Change) {
+        if c.moves.iter().all(|m| self.row_of(m.man).is_none_or(|i| self.rows[i].slot_id == m.to)) {
+            return;
+        }
         match c.moves.as_slice() {
             [a, b] => {
                 if let (Some(i), Some(j)) = (self.row_of(a.man), self.row_of(b.man)) {
@@ -272,9 +293,9 @@ impl Board {
     }
 }
 
-/// "Sat", or "Week 17".
+/// "Sat", or "Week 17": a key in the strip of days.
 pub fn short(p: &Period) -> String {
-    p.date.map_or_else(|| format!("Week {}", p.id), |d| d.format("%a").to_string())
+    p.date.map_or_else(|| p.name(), |d| d.format("%a").to_string())
 }
 
 /// A Lineup that can't be changed from here: the Matchup's, as it is.
@@ -312,10 +333,11 @@ pub fn demo(league: &str, on: i64) -> Board {
     if on > 0 {
         // Nothing has started on a later day.
         let slots = b.slots.clone();
+        let lands = LandsOn { period: b.period.id, date: b.period.date, is_now: false };
         for r in &mut b.rows {
             let from = r.slot_id;
             let Some(m) = &mut r.player else { continue };
-            (m.lock.locked, m.p.points, m.p.day_line) = (false, None, None);
+            (m.lock, m.p.points, m.p.day_line) = (Lock::default(), None, None);
             if let Some(games) = m.games.as_mut().filter(|_| nba) {
                 // Two days in three.
                 let who = m.p.espn_id.unwrap_or_default() + on;
@@ -331,11 +353,11 @@ pub fn demo(league: &str, on: i64) -> Board {
                     slots
                         .iter()
                         .filter(|s| s.kind == Kind::Bench && s.slot_id != from)
-                        .map(|s| Way { slot_id: s.slot_id, takes_effect: Effect { period: b.period.clone(), later: false } }),
+                        .map(|s| Way { slot_id: s.slot_id, lands_on: lands.clone() }),
                 );
             }
             for w in &mut m.moves {
-                w.takes_effect = Effect { period: b.period.clone(), later: false };
+                w.lands_on = lands.clone();
             }
         }
     }

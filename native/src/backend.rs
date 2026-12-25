@@ -104,6 +104,9 @@ pub enum Act {
     /// A roster move from the phone, which it has written down first, and the reads around it.
     #[cfg(feature = "phone")]
     Roster(crate::phone::moves::net::Ask),
+    /// A Lineup: reading it, and a change the phone has written down first.
+    #[cfg(feature = "lineup")]
+    Lineup(crate::phone::lineup::net::Ask),
     CashOut(cashout::Effect),
     Trades,
     Decide {
@@ -223,6 +226,8 @@ pub enum Response {
     },
     #[cfg(feature = "phone")]
     Roster(Box<crate::phone::moves::net::Answer>),
+    #[cfg(feature = "lineup")]
+    Lineup(Box<crate::phone::lineup::net::Answer>),
     MoveMade {
         league_id: String,
         move_id: String,
@@ -280,6 +285,8 @@ fn act(client: &Client, a: Act) -> Response {
         }
         #[cfg(feature = "phone")]
         Act::Roster(ask) => Response::Roster(Box::new(crate::phone::moves::net::run(client, ask))),
+        #[cfg(feature = "lineup")]
+        Act::Lineup(ask) => Response::Lineup(Box::new(crate::phone::lineup::net::run(client, ask))),
         Act::Moves(league_id) => {
             let result = client.moves(&league_id);
             Response::Moves { league_id, result }

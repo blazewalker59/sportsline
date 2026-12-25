@@ -48,6 +48,8 @@ strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/str
 # The Mac's wording for how a sale ended is shared, so it's in here; no address to send one to is.)
 money='/cash-out|[Hh]old to sell at|[Hh]old to cash out|market makers|/v1/trades/'
 if grep -Eq "$money" "$tmp/strings"; then no "it can move money: $(grep -Eo "$money" "$tmp/strings" | sort -u | tr '\n' ' ')"; else ok "no cash out, and no calls that move money"; fi
+# Setting a Lineup waits for its owner's approval (docs/design/iphone.md, "ROSTER").
+if grep -Eq 'lineup-changes\.json|Lineup change kept on this' "$tmp/strings"; then no "it can set a Lineup"; else ok "can't set a Lineup"; fi
 grep -q 'No answer from ESPN' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
 # It has no Alerts yet, so it can't bring up the system's question or send any (src/notify.rs).
 if strings -a "$exe" | grep -q 'requestAuthorizationWithOptions'; then no "it can ask to send notifications"; else ok "can't ask to send notifications"; fi

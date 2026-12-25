@@ -33,6 +33,8 @@ mod sharp;
 mod sign_in;
 mod team;
 mod timeline;
+#[cfg(feature = "lineup")]
+pub mod voice;
 
 use std::time::{Duration, Instant};
 
@@ -492,6 +494,8 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     crate::live::in_front(visible);
     moves::on_visibility(s, visible);
+    #[cfg(feature = "lineup")]
+    lineup::on_visibility(s, visible);
     if visible {
         s.phone.tried = None; // a first load that failed is tried again now
         s.phone.predictions.look_again();
@@ -645,6 +649,10 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     changed |= keep_booting(s, tx) | settle_notice(s, tx) | settle_sheet(s, tx) | open_first(s, tx);
     changed |= nav::poll(s, tx);
     changed |= moves::poll(s, tx);
+    #[cfg(feature = "lineup")]
+    {
+        changed |= lineup::poll(s, tx);
+    }
     changed |= refresh::poll(s, tx);
     if s.phone.refreshing && !s.page_loading && !s.phone.refresh.asked() {
         s.phone.refreshing = false;
@@ -664,6 +672,10 @@ fn setup(s: &mut State, _: rune::Waker) {
     s.phone.predictions.dismissed = crate::prefs::load().sharp_dismissed;
     if let Some(dir) = crate::prefs::dir() {
         moves::load(s, moves::record::Book::Dir(dir));
+    }
+    #[cfg(feature = "lineup")]
+    if let Some(dir) = crate::prefs::dir() {
+        lineup::load(s, moves::record::Book::Dir(dir));
     }
     if cfg!(debug_assertions) {
         s.phone.open_first = std::env::var("SPORTSLINE_OPEN").ok();

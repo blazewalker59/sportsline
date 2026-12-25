@@ -8,11 +8,11 @@ use super::super::fantasy::source;
 use super::super::nav::{self, Page, small_key};
 use super::super::player::ruled;
 use super::super::{Frame, TOUCH, icons, league};
-use super::board::{Period, short};
-use super::{Board, Kind, Man, Row, Stage, Tab, go_on, show, tap};
+use super::board::{Period, look_only, short};
+use super::{Board, Held, Kind, Man, Row, Stage, Tab, again, go_on, now_takes, sent, show, shown, tap};
 use crate::api::accounts::FantasyLeague;
 use crate::app::{Load, State};
-use crate::ui::matchup::{game_state, injury_abbrev, injury_color, lineup_avatar, pts, short_name, sports_today};
+use crate::ui::matchup::{game_state, injury_abbrev, injury_color, injury_label, lineup_avatar, pts, short_name, sports_today};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 
@@ -23,27 +23,45 @@ const SLIDE: Spring = Spring::new(0.42, 0.0);
 pub fn view(s: &State, l: &FantasyLeague, body: El, f: Frame) -> El {
     let k = f.k;
     let wait = |body: El| body.child(nav::waiting("your roster", &[64.0, 420.0], k));
-    let Some(t) = s.phone.lineups.leagues.get(&l.id) else { return wait(body) };
-    let days = days(l, t, k);
-    let b = match (t.boards.get(&t.period), t.shown()) {
-        (_, Some(b)) => b,
-        (Some(Load::Failed(why)), _) => {
-            let again: fn(&mut State) = |s| {
-                nav::retry_failed(s);
-            };
-            return body.children(days).child(nav::trouble("roster-error", "Couldn’t load your roster.", why, again, k));
+    let none = Tab::default();
+    let t = s.phone.lineups.leagues.get(&l.id).unwrap_or(&none);
+    let absent = l.provider != "espn" || t.absent;
+    let days = if absent { None } else { days(l, t, k) };
+    let b = if absent {
+        let Some(b) = look_only(l) else { return body.child(super::super::game::quiet("no-lineups", "No Lineups yet.", k)) };
+        b
+    } else {
+        match (t.boards.get(&t.period), shown(s, &l.id)) {
+            (_, Some(b)) => b,
+            (Some(Load::Failed(why)), _) => {
+                let retry: fn(&mut State) = |s| {
+                    if let nav::Page::League(id) = s.phone.nav.top().clone() {
+                        again(s, &id);
+                    }
+                };
+                return body.children(days).child(nav::trouble("roster-error", "Couldn’t load your roster.", why, retry, k));
+            }
+            _ => return wait(body.children(days)),
         }
-        _ => return wait(body.children(days)),
     };
-    let r = Rows { s, l, t, b: &b, f };
+    let r = Rows { s, l, t, b: &b, sent: sent(s, &l.id), f };
     let body = body.gap(14.0).children(days);
     // A day comes in from its own side of the last one.
     let mut page = col().key(format!("roster-{}", t.period)).w_full().min_w(0.0).gap(14.0);
     page = page.transition(Transition::offset(if t.later { f.width } else { -f.width }, 0.0)).transition_motion(SLIDE, SLIDE);
-    page = page.child(figures(&b, k)).children(checking(t, l, k));
-    if let Some(why) = b.read_only_reason.as_ref().filter(|_| !b.editable) {
-        page = page.child(wrapping(why.clone()).key("roster-read-only").font(TEXT_SM_SEMI).color(k.fg));
+    if let Some(d) = b.period.date {
+        let day = d.format("%A, %B %-d").to_string();
+        page = page.child(text(day).key("roster-date").role("heading").font(TextStyle::new(17.0, 650.0)).color(k.fg));
     }
+    page = page.child(figures(&b, k));
+    page = page.children(r.sent.and_then(|h| checking(h, t, l, k)));
+    let off = (!absent).then(|| super::super::moves::switched_off(s, &l.id, k)).flatten();
+    page = match (off, b.read_only_reason.as_deref().filter(|_| !b.editable)) {
+        (Some(off), _) => page.child(off),
+        (_, Some("season_over")) => page.child(read_only("Season over", k)),
+        (_, Some("team_locked")) => page.child(read_only("ESPN has locked your team", k)),
+        _ => page,
+    };
     for (kind, key, name) in [(Kind::Starter, "starters", "Starters"), (Kind::Bench, "bench", "Bench"), (Kind::Ir, "ir", "IR")] {
         // Room on the bench is a place to go only while someone's picked up.
         let room = b.open_bench().filter(|p| kind == Kind::Bench && r.lit(p));
@@ -59,9 +77,13 @@ pub fn view(s: &State, l: &FantasyLeague, body: El, f: Frame) -> El {
     body.child(page)
 }
 
+fn read_only(what: &str, k: Sig) -> El {
+    wrapping(what.to_string()).key("roster-read-only").role("status").font(TEXT_SM_SEMI).color(k.fg)
+}
+
 /// The days that can be set, today first; for a week's Lineup, only once it's another week's.
 fn days(l: &FantasyLeague, t: &Tab, k: Sig) -> Option<El> {
-    let p = t.boards.values().find_map(|b| b.ready()).map(|b| &b.periods)?;
+    let p = t.boards.values().filter_map(|b| b.ready()).map(|b| &b.periods).max_by_key(|p| p.current.id)?;
     let weekly = p.unit == "week";
     if weekly && t.period == p.current.id {
         return None;
@@ -126,8 +148,12 @@ fn figures(b: &Board, k: Sig) -> El {
 }
 
 /// ESPN hasn't said: nothing else can be moved until its rosters have.
-fn checking(t: &Tab, l: &FantasyLeague, k: Sig) -> Option<El> {
-    t.sent.as_ref().filter(|x| x.stage == Stage::Checking)?;
+fn checking(h: &Held, t: &Tab, l: &FantasyLeague, k: Sig) -> Option<El> {
+    if h.stage != Stage::Checking {
+        return None;
+    }
+    // Its rows say who, on its own day.
+    let who = (h.kept.period != t.period).then(|| wrapping(h.kept.who.clone()).font(TEXT_XS).color(k.muted));
     Some(
         well(col(), k)
             .key("roster-checking")
@@ -136,7 +162,8 @@ fn checking(t: &Tab, l: &FantasyLeague, k: Sig) -> Option<El> {
             .padding(14.0)
             .gap(3.0)
             .radius(18.0)
-            .child(wrapping(format!("No answer from {}", source(l))).font(TEXT_SM_SEMI).color(k.fg)),
+            .child(wrapping(format!("No answer from {}", source(l))).font(TEXT_SM_SEMI).color(k.fg))
+            .children(who),
     )
 }
 
@@ -145,6 +172,7 @@ struct Rows<'a> {
     l: &'a FantasyLeague,
     t: &'a Tab,
     b: &'a Board,
+    sent: Option<&'a Held>,
     f: Frame,
 }
 
@@ -158,13 +186,19 @@ struct Match {
 impl Rows<'_> {
     /// What's picked up can go here.
     fn lit(&self, p: &Row) -> bool {
-        self.t.sent.is_none() && self.t.pick.as_ref().is_some_and(|x| self.b.change(x, &p.pick()).is_some())
+        self.sent.is_none() && self.t.pick.as_ref().is_some_and(|x| self.b.change(x, &p.pick()).is_some())
     }
 
     fn game(&self, m: &Man) -> Option<Match> {
         let team = m.p.team_abbrev.clone().unwrap_or_default();
-        let day = self.b.period.date.or_else(|| Some(sports_today(self.s)));
-        if let Some(g) = game_state(self.s, &self.l.sport, &m.p, day).filter(|g| !g.upcoming) {
+        let today = sports_today(self.s);
+        // The demo's Games are all on its own today.
+        let day = if self.s.is_demo() {
+            today + chrono::Duration::days(self.b.period.id - self.b.periods.current.id)
+        } else {
+            self.b.period.date.unwrap_or(today)
+        };
+        if let Some(g) = game_state(self.s, &self.l.sport, &m.p, Some(day)).filter(|g| !g.upcoming) {
             let score = &g.game.score;
             let (us, them) = if g.home { (score.home, score.away) } else { (score.away, score.home) };
             let other = if g.home { &g.game.away_team } else { &g.game.home_team };
@@ -237,7 +271,7 @@ impl Rows<'_> {
         // Everything that isn't a place to go steps back.
         let away = match &self.t.waits {
             Some(_) => waits.is_none(),
-            None => self.t.pick.is_some() && self.t.sent.is_none() && !picked && !lit,
+            None => self.t.pick.is_some() && self.sent.is_none() && !picked && !lit,
         };
         let mut item = col()
             .key(man.map_or_else(|| format!("{list}-empty-{i}"), |m| format!("man-{}", m.id())))
@@ -258,21 +292,25 @@ impl Rows<'_> {
         if let (Some(c), Some(m)) = (waits, man)
             && c.moves[0].man == m.id()
         {
-            let (id, name) = (self.l.id.clone(), format!("Move {}", short(&b.period)));
+            let id = self.l.id.clone();
+            let when = self.t.moved.as_ref().map(now_takes).or_else(|| b.lands(c).map(|l| l.effect())).unwrap_or_default();
+            let ink = if self.t.moved.is_some() { k.negative } else { k.fg };
             let key = row()
                 .key("roster-move")
                 .role("button")
-                .label(name.clone())
+                .label(format!("Move {}. {when}", m.p.name))
                 .focusable(true)
-                .w_full()
+                .shrink_by(0.0)
                 .h(TOUCH)
+                .px(22.0)
                 .center()
                 .radius(12.0)
                 .fill(k.fg)
                 .press_scale(0.98)
-                .child(text(name).font(TextStyle::new(15.0, 700.0)).color(k.bg))
+                .child(text("Move").font(TextStyle::new(15.0, 700.0)).color(k.bg))
                 .on_press(move |s: &mut State, tx: &mut Tx| go_on(s, &id, tx));
-            item = item.child(row().w_full().min_w(0.0).px(10.0).pb(10.0).child(key));
+            let when = wrapping(when).key("roster-effect").role("status").font(TEXT_SM_SEMI).color(ink).w(0.0).grow(1.0);
+            item = item.child(row().w_full().min_w(0.0).gap(12.0).center_y().px(10.0).pb(10.0).child(when).child(key));
         }
         let (id, here) = (self.l.id.clone(), p.pick());
         match man.and_then(|m| m.p.player_id.clone()).filter(|_| !movable) {
@@ -321,7 +359,7 @@ impl Rows<'_> {
         }
         let small = |t: String, ink| text(t).font(TextStyle::new(12.0, 500.0).features("\"tnum\"")).color(ink);
         let c = col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(top);
-        let sent = self.t.sent.as_ref().filter(|x| x.change.moves.iter().any(|s| s.man == m.id()));
+        let sent = self.sent.filter(|x| x.kept.period == self.b.period.id && x.moves(m.id()));
         if let Some(x) = sent {
             let doing = if x.stage == Stage::Saving { "Saving…" } else { "Checking…" };
             return c.child(small(doing.into(), k.muted));
@@ -385,15 +423,28 @@ impl Rows<'_> {
         let man = p.player.as_ref();
         let who = man.map_or("empty", |m| m.p.name.as_str());
         if lit {
-            return format!("Move to {}, {who}, {}", p.slot, short(&self.b.period));
+            let day = if self.b.period.id == self.b.periods.current.id { String::new() } else { format!(", {}", self.b.period.name()) };
+            return match man {
+                Some(_) => format!("Swap with {who}, {}{day}", p.slot),
+                None => format!("Move to {}, empty{day}", p.slot),
+            };
         }
         let mut t = format!("{}, {who}", p.slot);
         if let Some(m) = man {
             if m.locked() {
-                t += ", locked, the game has started";
+                t += match m.lock.reason.as_deref() {
+                    Some("game_started") => ", locked, the game has started",
+                    Some("first_game") => ", locked, the first game has started",
+                    _ => ", locked",
+                };
             }
-            if let Some(why) = m.problem(self.b.weekly()).filter(|_| p.kind == Kind::Starter) {
-                t += &format!(", {why}");
+            match m.problem(self.b.weekly()).filter(|_| p.kind == Kind::Starter) {
+                Some(why) => t += &format!(", {why}"),
+                None => {
+                    if let Some(i) = &m.p.injury {
+                        t += &format!(", {}", injury_label(i));
+                    }
+                }
             }
             if let Some(g) = self.game(m) {
                 t += &format!(", {}, {}", g.what, g.status);
@@ -403,6 +454,15 @@ impl Rows<'_> {
             }
             if let Some(x) = m.p.projected {
                 t += &format!(", projected {}", pts(Some(x)));
+            }
+            for x in m.p.day_line.iter().flatten() {
+                t += &format!(", {} {}", x.value, x.label);
+            }
+            if let Some(x) = self.sent.filter(|x| x.kept.period == self.b.period.id && x.moves(m.id())) {
+                t += if x.stage == Stage::Saving { ", saving" } else { ", checking" };
+            }
+            if let Some((_, why)) = self.t.refused.as_ref().filter(|(who, _)| *who == m.id()) {
+                t += &format!(", not moved, {why}");
             }
         }
         if picked {

@@ -494,6 +494,8 @@ impl State {
             }
             #[cfg(feature = "phone")]
             Response::Roster(a) => return crate::phone::moves::apply(self, *a),
+            #[cfg(feature = "lineup")]
+            Response::Lineup(a) => return crate::phone::lineup::apply(self, *a),
             other => return self.apply_action(other),
         }
         true

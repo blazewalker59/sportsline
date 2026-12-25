@@ -166,6 +166,8 @@ fn act(a: Act) -> Response {
         }
         #[cfg(feature = "phone")]
         Act::Roster(a) => Response::Roster(Box::new(crate::phone::moves::demo(a))),
+        #[cfg(feature = "lineup")]
+        Act::Lineup(a) => Response::Lineup(Box::new(crate::phone::lineup::demo(a))),
         Act::Moves(league_id) => {
             let roster: Vec<crate::api::actions::RosterPlayer> = fantasy()
                 .ok()

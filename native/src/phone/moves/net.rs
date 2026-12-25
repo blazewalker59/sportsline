@@ -83,14 +83,21 @@ fn send<T: Transport>(to: &T, m: &Move) -> (Result<FantasyMove, ActionError>, bo
     let Some(draft) = m.draft() else {
         return (Err(ActionError::Refused { status: 0, code: "empty".into(), message: "Choose a player first.".into() }), false);
     };
-    let t = Timely { to, until: m.sent_at + SEND_WITHIN, lost: Cell::new(false) };
-    let r = actions::post(
-        &t,
-        &format!("/api/v1/fantasy/{}/moves", m.league_id),
-        &m.key,
-        &draft.body(&m.id, m.lands.as_ref().map(|l| l.period)),
-    )
-    .and_then(|v| v.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(|| ActionError::Uncertain("unreadable answer".into())));
+    let body = draft.body(&m.id, m.lands.as_ref().map(|l| l.period));
+    deliver(to, m.sent_at, &format!("/api/v1/fantasy/{}/moves", m.league_id), &m.key, &body)
+}
+
+/// Send what was written down at `kept_at`, and whether a try before the last had no answer.
+pub fn deliver<T: Transport, R: serde::de::DeserializeOwned>(
+    to: &T,
+    kept_at: i64,
+    path: &str,
+    key: &str,
+    body: &Value,
+) -> (Result<R, ActionError>, bool) {
+    let t = Timely { to, until: kept_at + SEND_WITHIN, lost: Cell::new(false) };
+    let r = actions::post(&t, path, key, body)
+        .and_then(|v| v.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(|| ActionError::Uncertain("unreadable answer".into())));
     (r, t.lost.get())
 }
 

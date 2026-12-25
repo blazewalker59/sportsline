@@ -24,7 +24,7 @@ use crate::live::Conn;
 use crate::log;
 use crate::ui::matchup::sport_league;
 #[cfg(feature = "lineup")]
-pub use view::drop_key;
+pub use view::{drop_key, switched_off};
 pub use view::{found, player_key, section, sheet, table_key};
 
 /// Where a move stands.
@@ -147,7 +147,7 @@ pub struct Moves {
 }
 
 /// The demo's Viewer.
-const DEMO: &str = "demo";
+pub const DEMO: &str = "demo";
 /// An answer that hasn't come by now isn't coming.
 const ANSWER_WITHIN: i64 = MINUTE;
 const READ_AGAIN: i64 = 20 * record::SECOND;
@@ -155,6 +155,12 @@ const READ_AGAIN: i64 = 20 * record::SECOND;
 const STALE: Duration = Duration::from_secs(60);
 
 impl Moves {
+    /// For a scene: what it put there stays.
+    #[cfg(feature = "lineup")]
+    pub(super) fn just_read(&mut self, league_id: &str) {
+        self.read.insert(league_id.into(), Instant::now());
+    }
+
     pub fn sheet_up(&self) -> bool {
         self.sheet.is_some() || self.open.is_some()
     }
@@ -203,7 +209,7 @@ impl Moves {
 
 /// Stops the app dead at a step of a move (`SPORTSLINE_STOP_AT`), to see what it makes of it when
 /// it's opened again. Development builds only.
-fn stop_at(step: &str) {
+pub(super) fn stop_at(step: &str) {
     if cfg!(debug_assertions) && std::env::var("SPORTSLINE_STOP_AT").is_ok_and(|s| s == step) {
         // SAFETY: sends this process a signal; nothing of ours runs after it.
         unsafe { libc::raise(libc::SIGKILL) };
@@ -628,7 +634,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 fn read_for_screen(s: &mut State) -> bool {
     match s.phone.nav.top().clone() {
         Page::League(id) => {
-            let shown = league_of(s, &id).is_some_and(|l| l.provider == "espn") && league::tab(s, &id) == league::Tab::Players;
+            let tab = league::tab(s, &id);
+            let shown = tab == league::Tab::Players;
+            #[cfg(feature = "lineup")]
+            let shown = shown || tab == league::Tab::Roster;
+            let shown = shown && league_of(s, &id).is_some_and(|l| l.provider == "espn");
             shown && read(s, &id)
         }
         Page::Player(id) => {
@@ -674,6 +684,12 @@ fn read(s: &mut State, league_id: &str) -> bool {
     }
     ask(s, Ask::Read { league_id: league_id.into() });
     true
+}
+
+/// A league was changed some other way than a move: have ESPN's rosters read, and what shows them.
+#[cfg(feature = "lineup")]
+pub fn changed(s: &mut State, league_id: &str) {
+    s.phone.moves.changed.insert(league_id.into(), (now(), 0));
 }
 
 /// Asked for again by hand.

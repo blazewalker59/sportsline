@@ -1,8 +1,9 @@
 //! Named states of the demo's Lineups, for screenshots and tests (`--scene`, with
 //! `SPORTSLINE_OPEN=lineup:ID`). Nothing here sends anything.
 
-use super::board::{demo, look_only};
-use super::{Board, Change, Pick, Sent, Stage, Tab};
+use super::board::demo;
+use super::record::{Kept, MINUTE, now};
+use super::{Board, Change, Held, Pick, Stage, Tab};
 use crate::app::{Load, State};
 
 const NFL: &str = "fl_espn_nfl";
@@ -16,6 +17,7 @@ const ST_BROWN: i64 = 4374302;
 const MAXEY: i64 = 4431678;
 const GILGEOUS: i64 = 4278073;
 
+#[allow(clippy::type_complexity)] // as Rune takes them
 pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("roster", |s| {
         put(s, NBA, |_| {});
@@ -26,12 +28,16 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
         put(s, NBA, |t| t.pick = Some(Pick::Man(GILGEOUS)));
     }),
     ("roster-saving", |s| {
-        put(s, NFL, |t| sent(t, WADDLE, ST_BROWN, Stage::Saving));
-        put(s, NBA, |t| sent(t, GILGEOUS, MAXEY, Stage::Saving));
+        put(s, NFL, |_| {});
+        put(s, NBA, |_| {});
+        sent(s, NFL, WADDLE, ST_BROWN, Stage::Saving);
+        sent(s, NBA, GILGEOUS, MAXEY, Stage::Saving);
     }),
     ("roster-checking", |s| {
-        put(s, NFL, |t| sent(t, WADDLE, ST_BROWN, Stage::Checking));
-        put(s, NBA, |t| sent(t, GILGEOUS, MAXEY, Stage::Checking));
+        put(s, NFL, |_| {});
+        put(s, NBA, |_| {});
+        sent(s, NFL, WADDLE, ST_BROWN, Stage::Checking);
+        sent(s, NBA, GILGEOUS, MAXEY, Stage::Checking);
     }),
     ("roster-refused", |s| {
         put(s, NFL, |t| t.refused = Some((WADDLE, "ESPN: That slot is full.".into())));
@@ -47,6 +53,16 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
             });
         });
     }),
+    // It was sent for today, and the day's first Game had started.
+    ("roster-day-changed", |s| {
+        put(s, NBA, |t| {
+            tomorrow(t, |t| {
+                t.waits = t.board().and_then(|b| b.change(&Pick::Man(BANCHERO), &Pick::Empty(FORWARD)));
+                t.taken = true;
+                t.moved = t.board().and_then(|b| b.lands(t.waits.as_ref()?)).cloned();
+            });
+        });
+    }),
     // Tipped off with them picked up: they're back, and locked.
     ("roster-tipped", |s| {
         put(s, NBA, |t| {
@@ -55,15 +71,21 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
             }
         });
     }),
+    ("roster-off", |s| {
+        put(s, NFL, |_| {});
+        put(s, NBA, |_| {});
+        for id in [NFL, NBA] {
+            s.moves.insert(id.into(), Load::Locked(crate::api::actions::Scope::Roster));
+            s.phone.moves.just_read(id);
+        }
+    }),
     ("roster-look-only", |s| {
-        if let Load::Ready(f) = &mut s.fantasy {
-            f.leagues.iter_mut().for_each(|l| l.provider = "sleeper".into());
-        }
-        for l in s.fantasy.ready().map(|f| f.leagues.clone()).unwrap_or_default() {
-            if let Some(b) = look_only(&l) {
-                put(s, &l.id, |t| t.boards = [(b.period.id, Load::Ready(b))].into());
-            }
-        }
+        put(s, NFL, |t| t.absent = true);
+        put(s, NBA, |t| t.absent = true);
+    }),
+    ("roster-error", |s| {
+        put(s, NFL, failed);
+        put(s, NBA, failed);
     }),
 ];
 
@@ -89,8 +111,29 @@ fn change(t: &Tab, who: i64, other: i64) -> Option<Change> {
     t.board()?.change(&Pick::Man(who), &Pick::Man(other))
 }
 
-fn sent(t: &mut Tab, who: i64, other: i64, stage: Stage) {
-    t.sent = change(t, who, other).map(|change| Sent { change, period: t.period, stage });
+fn sent(s: &mut State, id: &str, who: i64, other: i64, stage: Stage) {
+    s.phone.moves.viewer = Some("demo".into());
+    let t = &s.phone.lineups.leagues[id];
+    let (Some(c), Some(b)) = (change(t, who, other), t.board()) else { return };
+    let kept = Kept {
+        viewer: "demo".into(),
+        league_id: id.into(),
+        league: "League".into(),
+        id: format!("change-{id}"),
+        key: "key".into(),
+        period: t.period,
+        revision: "r1".into(),
+        lands: b.lands(&c).cloned().expect("it lands"),
+        moves: c.moves,
+        who: b.man(who).map_or_else(String::new, |m| m.p.name.clone()),
+        sent_at: now(),
+    };
+    s.phone.lineups.held.push(Held::new(kept, stage));
+}
+
+fn failed(t: &mut Tab) {
+    t.boards.insert(t.period, Load::Failed("No connection.".into()));
+    t.read.insert(t.period, now() + MINUTE);
 }
 
 fn lock(b: &mut Board, who: i64) {

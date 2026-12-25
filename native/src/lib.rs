@@ -13,6 +13,10 @@
 //! - `media`: team logos, headshots and League marks (async loader, disk cache, `/logo`).
 //! - `update`: in-app updates (Check for Updates…, the signed manifest, install and rollback).
 
+// Setting a Lineup waits for its owner's approval too (docs/design/iphone.md, "ROSTER").
+#[cfg(all(feature = "lineup", target_os = "ios", not(target_abi = "sim")))]
+compile_error!("the `lineup` feature isn't approved for a build that can be installed");
+
 pub mod api;
 pub mod app;
 pub mod auth;

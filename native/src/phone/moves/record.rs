@@ -185,8 +185,12 @@ const FILE: &str = "roster-moves.json";
 impl Book {
     /// The kept moves. `Err`: there's a file, and it can't be read.
     pub fn read(&self) -> io::Result<Vec<Move>> {
+        self.read_as(FILE)
+    }
+
+    pub fn read_as<T: serde::de::DeserializeOwned>(&self, file: &str) -> io::Result<Vec<T>> {
         let Book::Dir(dir) = self else { return Ok(vec![]) };
-        match std::fs::read(dir.join(FILE)) {
+        match std::fs::read(dir.join(file)) {
             Ok(b) => serde_json::from_slice(&b).map_err(io::Error::other),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
             Err(e) => Err(e),
@@ -195,26 +199,34 @@ impl Book {
 
     /// Keep exactly these. Once it returns they're on disk, whole, whatever happens to the app or the phone.
     pub fn write(&self, moves: &[Move]) -> io::Result<()> {
+        self.write_as(FILE, moves)
+    }
+
+    pub fn write_as<T: Serialize>(&self, file: &str, kept: &[T]) -> io::Result<()> {
         match self {
             Book::Closed => Err(io::Error::other("nowhere to keep it")),
             Book::Demo => Ok(()),
-            Book::Dir(dir) => write(dir, moves),
+            Book::Dir(dir) => write(dir, file, kept),
         }
     }
 
     /// Set aside a file that can't be read, so the next move has somewhere to go.
     pub fn set_aside(&self) {
+        self.set_aside_as(FILE);
+    }
+
+    pub fn set_aside_as(&self, file: &str) {
         if let Book::Dir(dir) = self {
-            let _ = std::fs::rename(dir.join(FILE), dir.join("roster-moves.unreadable.json"));
+            let _ = std::fs::rename(dir.join(file), dir.join(file.replace(".json", ".unreadable.json")));
         }
     }
 }
 
-fn write(dir: &Path, moves: &[Move]) -> io::Result<()> {
+fn write<T: Serialize>(dir: &Path, file: &str, kept: &[T]) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let (tmp, file) = (dir.join("roster-moves.json.tmp"), dir.join(FILE));
+    let (tmp, file) = (dir.join(format!("{file}.tmp")), dir.join(file));
     let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(&serde_json::to_vec(moves).map_err(io::Error::other)?)?;
+    f.write_all(&serde_json::to_vec(kept).map_err(io::Error::other)?)?;
     f.sync_all()?;
     std::fs::rename(&tmp, &file)?;
     // The rename itself, too.
