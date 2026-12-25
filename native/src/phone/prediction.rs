@@ -1,6 +1,6 @@
 //! A Prediction in full (predictions/PredictionSheet.tsx, PredictionGames.tsx): its Odds now and
 //! since they got in, the money, every Leg with its Game, and those Games as they're played. In
-//! its Team's color, or its Game's two. Read-only: it doesn't sell.
+//! its Team's color, or its Game's two. It sells only with the `cash-out` feature.
 
 use rune::tok::TextStyle;
 use rune::{El, Tx, col, el, icon, row, text};
@@ -29,6 +29,10 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         |crown: Option<El>, body: El| nav::screen("prediction", crown, title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
     let mut body = col().gap(16.0);
     body = body.children(predictions::reading_again(s, f.k));
+    #[cfg(feature = "cash-out")]
+    {
+        body = body.children(super::cash_out::rows(s, Some(id), f.k));
+    }
     let Some(p) = found else {
         return finish(
             None,
@@ -45,8 +49,12 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         let ink = |t: &crate::api::TeamRef| nav::wash(t.colors.as_ref(), f.k);
         nav::crown(ink(a), b.map_or(ink(a), ink), f)
     });
-    body =
-        body.child(head(p, f, k)).child(kalshi(&p.id, k)).child(odds::chart(s, p, f, k)).child(money_card(p, f, k)).child(legs(s, p, f, k));
+    body = body
+        .child(head(p, f, k))
+        .child(on_kalshi(s, p, f, k))
+        .child(odds::chart(s, p, f, k))
+        .child(money_card(p, f, k))
+        .child(legs(s, p, f, k));
     body = body.children(games(s, p, f, k));
     finish(crown, body)
 }
@@ -89,6 +97,23 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
         since = since.child(label(format!("{} {} pts from {}", arrow(mv), mv.abs(), pct(e)), k)).child(label("when you got in", k));
     }
     c.child(row().w_full().min_w(0.0).gap(12.0).justify_between().items_end().flex_wrap().child(now).child(since))
+}
+
+/// What can be done with it on Kalshi.
+fn on_kalshi(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
+    #[cfg(feature = "cash-out")]
+    if p.status == "open" {
+        let cash = super::cash_out::key(s, p, k);
+        // Side by side where there's room for both names.
+        return if f.width < 360.0 {
+            col().w_full().gap(8.0).child(cash).child(kalshi(&p.id, k))
+        } else {
+            let half = |e: El| col().w(0.0).grow(1.0).min_w(0.0).child(e);
+            row().w_full().min_w(0.0).gap(8.0).child(half(kalshi(&p.id, k))).child(half(cash))
+        };
+    }
+    let _ = (s, f);
+    kalshi(&p.id, k)
 }
 
 /// Its own page on Kalshi; the Viewer's portfolio there for a combo.

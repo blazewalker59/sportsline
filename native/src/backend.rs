@@ -108,6 +108,9 @@ pub enum Act {
     #[cfg(feature = "lineup")]
     Lineup(crate::phone::lineup::net::Ask),
     CashOut(cashout::Effect),
+    /// A sale held for on the phone, which it has written down first.
+    #[cfg(feature = "cash-out")]
+    Sale(crate::phone::cash_out::net::Ask),
     Trades,
     Decide {
         key: String,
@@ -205,11 +208,14 @@ pub enum Response {
         result: std::result::Result<(), ActionError>,
     },
     LeagueOrdered(std::result::Result<LeagueSettings, ActionError>),
-    Quoted(std::result::Result<CashOutQuote, ActionError>),
+    /// By the key it was asked with: another sheet, or another count, may have been asked for since.
+    Quoted(String, std::result::Result<CashOutQuote, ActionError>),
     CashOutStatus(std::result::Result<CashOut, String>),
     Sold(std::result::Result<CashOut, ActionError>),
     /// A Combo's request closed (nothing to show).
     CashOutClosed,
+    #[cfg(feature = "cash-out")]
+    Sale(Box<crate::phone::cash_out::net::Answer>),
     Trades(Result<Trading>),
     Decided {
         id: String,
@@ -238,7 +244,7 @@ pub enum Response {
 }
 
 fn act(client: &Client, a: Act) -> Response {
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(any(not(target_os = "ios"), feature = "cash-out"))]
     use cashout::Effect;
     match a {
         Act::Follow { key, kind, target, following } => Response::Followed(client.follow(&key, kind, &target, following)),
@@ -251,31 +257,52 @@ fn act(client: &Client, a: Act) -> Response {
             Response::ReadMarked { read_at, result }
         }
         Act::LeagueOrder { key, order, hidden } => Response::LeagueOrdered(client.league_order(&key, &order, &hidden)),
-        // No build for the iPhone can sell, approve a trade or move a roster yet (docs/design/iphone.md,
-        // "Builds"): the calls aren't compiled in, whatever a screen does, and ios/check-app.sh looks.
+        // No build for the iPhone can approve a trade or move a roster yet, or sell without the
+        // `cash-out` feature (docs/design/iphone.md, "Builds"): the calls aren't compiled in, whatever
+        // a screen does, and ios/check-app.sh looks.
         #[cfg(target_os = "ios")]
-        Act::CashOut(_) | Act::Decide { .. } | Act::Move { .. } => {
+        Act::Decide { .. } | Act::Move { .. } => {
             log::warn("act", "not in the iPhone app");
             Response::CashOutClosed
         }
-        #[cfg(not(target_os = "ios"))]
-        Act::CashOut(Effect::Quote { prediction_id, key, count }) => Response::Quoted(client.cash_out_quote(&key, &prediction_id, count)),
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(all(target_os = "ios", not(feature = "cash-out")))]
+        Act::CashOut(_) => {
+            log::warn("act", "not in the iPhone app");
+            Response::CashOutClosed
+        }
+        // On the phone a sale is written down before it's sent: `Act::Sale`, never this.
+        #[cfg(feature = "cash-out")]
+        Act::CashOut(Effect::Sell { .. }) => {
+            log::warn("act", "a sale that wasn't written down isn't sent");
+            Response::CashOutClosed
+        }
+        #[cfg(feature = "cash-out")]
+        Act::Sale(ask) => Response::Sale(Box::new(crate::phone::cash_out::net::run(client, ask))),
+        #[cfg(feature = "cash-out")]
+        Act::CashOut(Effect::Quote { key, .. }) if !crate::phone::cash_out::net::local(&client.base) => {
+            Response::Quoted(key, Err(crate::phone::cash_out::net::refusal()))
+        }
+        #[cfg(any(not(target_os = "ios"), feature = "cash-out"))]
+        Act::CashOut(Effect::Quote { prediction_id, key, count }) => {
+            let r = client.cash_out_quote(&key, &prediction_id, count);
+            Response::Quoted(key, r)
+        }
+        #[cfg(any(not(target_os = "ios"), feature = "cash-out"))]
         Act::CashOut(Effect::Poll { cash_out_id }) => {
             Response::CashOutStatus(client.cash_out_status(&cash_out_id).map_err(|e| e.user_message()))
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", feature = "cash-out")))]
         Act::CashOut(Effect::Sell { prediction_id, key, cash_out_id, quote_id, min_proceeds }) => {
             Response::Sold(client.cash_out(&key, &prediction_id, &cash_out_id, &quote_id, min_proceeds))
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(any(not(target_os = "ios"), feature = "cash-out"))]
         Act::CashOut(Effect::Cancel { cash_out_id, key }) => {
             if let Err(e) = client.cancel_cash_out(&key, &cash_out_id) {
                 log::info("cash-out", format!("cancel {cash_out_id}: {e:?}"));
             }
             Response::CashOutClosed
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(any(not(target_os = "ios"), feature = "cash-out"))]
         Act::CashOut(Effect::Refresh) => Response::CashOutClosed,
         Act::Trades => Response::Trades(client.trades()),
         #[cfg(not(target_os = "ios"))]

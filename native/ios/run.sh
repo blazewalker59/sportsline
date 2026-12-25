@@ -2,7 +2,7 @@
 # Builds the iPhone app for the simulator, installs it on DEVICE and opens it against URL.
 #   URL=http://127.0.0.1:8799 [TOKEN=sl_…] [DEVICE="iPhone 17"] ios/run.sh
 # Development only: a debug build under its own id, and it refuses production. TOKEN skips
-# sign-in and is never stored. FEATURES=lineup adds ROSTER, which only the simulator can have.
+# sign-in and is never stored. FEATURES=lineup,cash-out adds ROSTER and cash out, which only the simulator can have.
 set -e
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"

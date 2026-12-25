@@ -63,6 +63,7 @@ pub fn enable() {
     ENABLED.store(true, Ordering::SeqCst);
 }
 
+/// Where the app keeps its files; None unless it's running for real.
 pub(crate) fn dir() -> Option<PathBuf> {
     if !ENABLED.load(Ordering::SeqCst) || cfg!(test) || rune::is_headless() {
         return None;

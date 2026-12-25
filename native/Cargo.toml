@@ -35,6 +35,9 @@ required-features = ["phone"]
 [features]
 # The iPhone front end (src/phone); never in the Mac app.
 phone = ["dep:iana-time-zone", "dep:regex-lite", "dep:rune-kit-core"]
+# Cash out on the iPhone (docs/design/iphone-cash-out.md): off until its owner approves it, and then
+# only against a server on this Mac. ios/device.sh and ios/testflight.sh refuse it.
+cash-out = ["phone"]
 # Phone sign-in through the app's own listener, in a release build (ios/device.sh only).
 loopback = []
 # Setting a Fantasy Lineup on the iPhone: off until its owner has seen the screens.
