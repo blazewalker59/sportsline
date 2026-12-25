@@ -452,7 +452,7 @@ fn item_line(sport: &str, i: &ActivityItem, marked: bool, k: Sig) -> El {
     let add = i.action == "add";
     let mut r = row().gap(8.0).center_y().min_w(0.0);
     if marked {
-        r = r.child(text(if add { "+" } else { "−" }).font(BODY_BOLD).color(if add { k.fg } else { k.muted }).w(12.0));
+        r = r.child(super::signal::move_sign(add, BODY_BOLD, k));
     }
     r.child(fantasy_avatar(sport, &i.player, false, 24.0, k))
         .child(text(i.player.name.clone()).font(SMALL).color(k.fg).truncate().shrink().min_w(0.0))

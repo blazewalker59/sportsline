@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::actions::{ActionError, FantasyMove, MoveDraft, MoveOptions, MovePlayer};
+use crate::api::actions::{ActionError, FantasyMove, LandsOn, MoveDraft, MoveOptions, MovePlayer};
 
 pub const SECOND: i64 = 1000;
 pub const MINUTE: i64 = 60 * SECOND;
@@ -48,6 +48,9 @@ pub struct Move {
     pub add: Option<MovePlayer>,
     pub drop: Option<MovePlayer>,
     pub bid: Option<i64>,
+    /// When it lands, as the Viewer was shown.
+    #[serde(default)]
+    pub lands: Option<LandsOn>,
     pub sent_at: i64,
 }
 
@@ -104,6 +107,7 @@ pub enum Over {
 
 /// What a look for it found.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // one at a time
 pub enum Found {
     Record(FantasyMove),
     /// The server has none under its id.
@@ -152,6 +156,9 @@ pub fn sent(r: Result<FantasyMove, ActionError>, lost: bool) -> Option<Over> {
         Err(ActionError::Uncertain(_)) => None,
         Err(_) if lost => None,
         Err(ActionError::MissingScope { .. }) => Some(Over::NoSwitch),
+        Err(ActionError::Landing { lands_on, .. }) => {
+            Some(Over::Nothing(format!("This now {}. Nothing changed.", lands_on.effect().replace("Takes", "takes"))))
+        }
         Err(e) => {
             let why = e.user_message();
             let said = ["Nothing was sent", "othing changed"].iter().any(|w| why.contains(w));
@@ -234,6 +241,7 @@ pub mod tests {
             add: Some(who(1, "Bub Carrington")),
             drop: Some(who(2, "Jordan Clarkson")),
             bid: Some(4),
+            lands: None,
             sent_at: 1_766_000_000_000,
         }
     }
@@ -248,12 +256,13 @@ pub mod tests {
             bid: None,
             status: status.into(),
             reason: None,
+            lands_on: None,
             created_at,
         }
     }
 
     fn list(moves: Vec<FantasyMove>) -> MoveOptions {
-        MoveOptions { enabled: true, roster: vec![], budget: None, moves }
+        MoveOptions { enabled: true, roster: vec![], budget: None, lands_on: None, moves }
     }
 
     #[test]

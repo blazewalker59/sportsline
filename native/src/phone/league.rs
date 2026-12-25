@@ -1243,7 +1243,7 @@ fn moved(sport: &str, i: &ActivityItem, marked: bool, k: Sig) -> El {
     let add = i.action == "add";
     let mut r = row().w_full().min_w(0.0).min_h(TOUCH).gap(8.0).center_y();
     if marked {
-        r = r.child(text(if add { "+" } else { "−" }).font(TEXT_SM_BOLD).color(if add { k.fg } else { k.muted }).w(12.0));
+        r = r.child(move_sign(add, TEXT_SM_BOLD, k));
     }
     let team = i.player.team_abbrev.clone().map(|t| text(t).font(TEXT_XS).color(k.muted));
     let r = r

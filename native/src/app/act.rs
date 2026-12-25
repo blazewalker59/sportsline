@@ -12,7 +12,7 @@ use rune::Tx;
 
 use super::{Load, State, Tab};
 use crate::api::actions::{
-    ActionError, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, PlayersQuery, Scope, TradeProposal, Trading, new_key,
+    ActionError, FantasyMove, FantasyPlayers, LandsOn, LeagueSettings, MoveDraft, PlayersQuery, Scope, TradeProposal, Trading, new_key,
 };
 use crate::api::{League, MeFollow, ViewerFollow};
 use crate::backend::{Act, Request, Response};
@@ -343,8 +343,14 @@ impl State {
             return;
         }
         sheet.state = MoveState::Sending;
-        let a =
-            Act::Move { key: new_key(), league_id: sheet.league_id.clone(), move_id: sheet.move_id.clone(), draft: sheet.draft.clone() };
+        let lands = self.moves.get(&sheet.league_id).and_then(|m| m.ready()).and_then(|m| m.lands_on.as_ref()).map(|l| l.period);
+        let a = Act::Move {
+            key: new_key(),
+            league_id: sheet.league_id.clone(),
+            move_id: sheet.move_id.clone(),
+            draft: sheet.draft.clone(),
+            lands,
+        };
         self.act(a);
     }
 
@@ -502,6 +508,13 @@ impl State {
                         sheet.state = MoveState::Checking;
                         self.load_moves(&league_id);
                     }
+                    // Nothing was sent: the new day shows, to be confirmed again.
+                    Err(ActionError::Landing { lands_on, .. }) => {
+                        sheet.state = MoveState::Confirm;
+                        if let Some(Load::Ready(m)) = self.moves.get_mut(&league_id) {
+                            m.lands_on = Some(lands_on);
+                        }
+                    }
                     Err(ActionError::MissingScope { .. }) => {
                         sheet.state =
                             MoveState::Failed(ActionError::MissingScope { scope: Scope::Roster, message: String::new() }.user_message());
@@ -555,10 +568,14 @@ pub fn move_outcome(m: &FantasyMove) -> String {
     let what = match m.kind.as_str() {
         "drop" => format!("Dropped {}", who(&m.drop)),
         "claim" => format!("Claimed {}", who(&m.add)),
+        _ if m.drop.is_some() => format!("Added {}, dropped {}", who(&m.add), who(&m.drop)),
         _ => format!("Added {}", who(&m.add)),
     };
     match m.status.as_str() {
-        "done" => format!("{what}."),
+        "done" => {
+            let when = m.lands_on.as_ref().and_then(LandsOn::later).map(|t| format!(" {t}.")).unwrap_or_default();
+            format!("{what}.{when}")
+        }
         "pending" => format!("{what}: waiting on waivers."),
         "refused" => format!("ESPN said no{}.", m.reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default()),
         "lost" => "It didn’t go through. Nothing changed.".into(),

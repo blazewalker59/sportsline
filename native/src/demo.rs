@@ -195,7 +195,7 @@ fn act(a: Act) -> Response {
             let result = if roster.is_empty() {
                 Err(not_found("Fantasy league"))
             } else {
-                Ok(MoveOptions { enabled: true, roster, budget: None, moves: vec![] })
+                Ok(MoveOptions { enabled: true, roster, budget: None, lands_on: None, moves: vec![] })
             };
             Response::Moves { league_id, result }
         }
@@ -221,6 +221,7 @@ fn act(a: Act) -> Response {
                 bid: None,
                 status: status.into(),
                 reason: None,
+                lands_on: None,
                 created_at: now_plus(0),
             });
             Response::MoveMade { league_id, move_id, result }

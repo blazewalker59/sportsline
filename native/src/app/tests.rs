@@ -327,9 +327,10 @@ fn a_lost_move_answer_settles_from_the_moves_list() {
         bid: None,
         status: "done".into(),
         reason: None,
+        lands_on: None,
         created_at: "t".into(),
     };
-    let options = crate::api::actions::MoveOptions { enabled: true, roster: vec![], budget: None, moves: vec![done] };
+    let options = crate::api::actions::MoveOptions { enabled: true, roster: vec![], budget: None, lands_on: None, moves: vec![done] };
     s.apply(Response::Moves { league_id: "fl_mock_1".into(), result: Ok(options) });
     assert!(matches!(s.move_sheet.as_ref().map(|m| &m.state), Some(act::MoveState::Done(m)) if m.status == "done"));
 }

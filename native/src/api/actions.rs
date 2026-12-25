@@ -183,6 +183,49 @@ pub struct MovePlayer {
     pub name: String,
 }
 
+/// When an add or drop lands, by ESPN's own word: in basketball and baseball it's the next day once
+/// the day's first Game has started. An older server doesn't say.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LandsOn {
+    /// ESPN's scoring period: a day, or a football week.
+    pub period: i64,
+    #[serde(default, with = "day")]
+    pub date: Option<chrono::NaiveDate>,
+    pub is_now: bool,
+}
+
+/// "2026-12-26", or null. One that can't be read is no day, not a failed answer.
+pub mod day {
+    use chrono::NaiveDate;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(d: &Option<NaiveDate>, s: S) -> Result<S::Ok, S::Error> {
+        d.map(|d| d.to_string()).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<NaiveDate>, D::Error> {
+        Ok(Option::<String>::deserialize(d)?.and_then(|t| t.parse().ok()))
+    }
+}
+
+impl LandsOn {
+    /// "Takes effect today", "Takes effect Saturday, December 26", or football's "Takes effect Week 17".
+    pub fn effect(&self) -> String {
+        let when = match (self.is_now, self.date) {
+            (true, _) => "today".to_string(),
+            (_, Some(d)) => d.format("%A, %B %-d").to_string(),
+            _ => format!("Week {}", self.period),
+        };
+        format!("Takes effect {when}")
+    }
+
+    /// The same, only when that's later: for a move already made.
+    pub fn later(&self) -> Option<String> {
+        (!self.is_now).then(|| self.effect())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FantasyMove {
@@ -195,6 +238,9 @@ pub struct FantasyMove {
     /// sending | done | pending | lost | refused | unknown
     pub status: String,
     pub reason: Option<String>,
+    /// None for a claim, which lands when waivers run.
+    #[serde(default)]
+    pub lands_on: Option<LandsOn>,
     pub created_at: String,
 }
 
@@ -211,6 +257,9 @@ pub struct MoveOptions {
     pub enabled: bool,
     pub roster: Vec<RosterPlayer>,
     pub budget: Option<Budget>,
+    /// When an add or drop made now lands.
+    #[serde(default, rename = "landsOn")]
+    pub lands_on: Option<LandsOn>,
     pub moves: Vec<FantasyMove>,
 }
 
@@ -223,11 +272,20 @@ pub enum MoveDraft {
     Claim { add: MovePlayer, drop: Option<MovePlayer>, bid: Option<i64> },
 }
 
+/// What dropping someone means.
+pub fn goes_to_waivers(name: &str) -> String {
+    format!("{name} goes to waivers, where any team can claim them.")
+}
+
+/// When a claim does.
+pub const CLAIM_EFFECT: &str = "Takes effect when waivers run, if your claim wins";
+
 impl MoveDraft {
-    /// The body of `POST /fantasy/{id}/moves`.
-    pub fn body(&self, move_id: &str) -> Value {
+    /// The body of `POST /fantasy/{id}/moves`. `lands`: the period the Viewer was shown; the server
+    /// sends nothing if it would land in another.
+    pub fn body(&self, move_id: &str, lands: Option<i64>) -> Value {
         let player = |p: &MovePlayer| serde_json::json!({ "espnId": p.espn_id, "name": p.name });
-        match self {
+        let mut body = match self {
             MoveDraft::Drop { player: p } => {
                 serde_json::json!({ "moveId": move_id, "kind": "drop", "add": null, "dropId": p.espn_id, "bid": null })
             }
@@ -237,7 +295,11 @@ impl MoveDraft {
             MoveDraft::Claim { add, drop, bid } => serde_json::json!({
                 "moveId": move_id, "kind": "claim", "add": player(add), "dropId": drop.as_ref().map(|d| d.espn_id), "bid": bid
             }),
+        };
+        if let Some(period) = lands.filter(|_| !matches!(self, MoveDraft::Claim { .. })) {
+            body["landsOn"] = period.into();
         }
+        body
     }
 }
 
@@ -367,6 +429,8 @@ pub enum ActionError {
     MissingScope { scope: Scope, message: String },
     /// A 409 the action itself gives (`price_moved`, `quote_expired`): nothing was sent.
     Conflict { code: String, message: String },
+    /// A roster move would land on another day than the Viewer was shown: nothing was sent.
+    Landing { lands_on: LandsOn, message: String },
     /// The server refused it (400, 404, 422…): nothing happened.
     Refused { status: u16, code: String, message: String },
     /// The sign-in is no longer accepted.
@@ -387,7 +451,9 @@ impl ActionError {
             ActionError::MissingScope { scope, .. } => {
                 format!("Turn on “{}” for this {} on the web’s Agents page.", scope.switch_name(), super::DEVICE)
             }
-            ActionError::Conflict { message, .. } | ActionError::Refused { message, .. } => message.clone(),
+            ActionError::Conflict { message, .. } | ActionError::Landing { message, .. } | ActionError::Refused { message, .. } => {
+                message.clone()
+            }
             ActionError::Unauthorized => "Your sign-in has expired or was revoked.".into(),
             ActionError::RateLimited { .. } => "Too many requests just now. Try again in a minute.".into(),
             ActionError::Uncertain(_) => "No answer from Sportsline. Checking whether it went through…".into(),
@@ -470,6 +536,8 @@ struct ErrorDetail {
     message: String,
     #[serde(default)]
     scope: Option<Scope>,
+    #[serde(default, rename = "landsOn")]
+    lands_on: Option<LandsOn>,
 }
 
 /// POST `body` to `path` as one action with `key`, retrying with the same key when that's safe.
@@ -506,7 +574,13 @@ pub fn post<T: Transport + ?Sized>(t: &T, path: &str, key: &str, body: &Value) -
                 }
                 t.sleep(Duration::from_secs(raw.retry_after.unwrap_or(1).clamp(1, 10)));
             }
-            409 => return Err(ActionError::Conflict { code, message }),
+            409 => {
+                let lands_on = err.and_then(|e| e.lands_on).filter(|_| code == "landing_changed");
+                return Err(match lands_on {
+                    Some(lands_on) => ActionError::Landing { lands_on, message },
+                    None => ActionError::Conflict { code, message },
+                });
+            }
             403 if code == "missing_scope" => {
                 let scope = err.and_then(|e| e.scope).unwrap_or(Scope::Account);
                 return Err(ActionError::MissingScope { scope, message });
@@ -584,8 +658,15 @@ impl Client {
         }
     }
 
-    pub fn roster_move(&self, key: &str, league_id: &str, move_id: &str, draft: &MoveDraft) -> Result<FantasyMove, ActionError> {
-        decode(post(self, &format!("/api/v1/fantasy/{league_id}/moves"), key, &draft.body(move_id))?)
+    pub fn roster_move(
+        &self,
+        key: &str,
+        league_id: &str,
+        move_id: &str,
+        draft: &MoveDraft,
+        lands: Option<i64>,
+    ) -> Result<FantasyMove, ActionError> {
+        decode(post(self, &format!("/api/v1/fantasy/{league_id}/moves"), key, &draft.body(move_id, lands))?)
     }
 
     // Reads that go with the actions.

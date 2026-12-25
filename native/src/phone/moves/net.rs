@@ -81,11 +81,16 @@ impl<T: Transport> Transport for Timely<'_, T> {
 
 fn send<T: Transport>(to: &T, m: &Move) -> (Result<FantasyMove, ActionError>, bool) {
     let Some(draft) = m.draft() else {
-        return (Err(ActionError::Refused { status: 0, code: "empty".into(), message: "Pick a player first.".into() }), false);
+        return (Err(ActionError::Refused { status: 0, code: "empty".into(), message: "Choose a player first.".into() }), false);
     };
     let t = Timely { to, until: m.sent_at + SEND_WITHIN, lost: Cell::new(false) };
-    let r = actions::post(&t, &format!("/api/v1/fantasy/{}/moves", m.league_id), &m.key, &draft.body(&m.id))
-        .and_then(|v| v.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(|| ActionError::Uncertain("unreadable answer".into())));
+    let r = actions::post(
+        &t,
+        &format!("/api/v1/fantasy/{}/moves", m.league_id),
+        &m.key,
+        &draft.body(&m.id, m.lands.as_ref().map(|l| l.period)),
+    )
+    .and_then(|v| v.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(|| ActionError::Uncertain("unreadable answer".into())));
     (r, t.lost.get())
 }
 

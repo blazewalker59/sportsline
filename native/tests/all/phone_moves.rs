@@ -2,7 +2,7 @@
 //! What's really sent is counted at the stand-in for ESPN (docs/design/iphone.md, "Roster moves").
 
 use super::*;
-use sportsline::api::actions::{ActionError, AvailablePlayer, FantasyMove, MoveOptions, Scope};
+use sportsline::api::actions::{ActionError, AvailablePlayer, FantasyMove, LandsOn, MoveOptions, Scope};
 use sportsline::phone::league::{self, Tab};
 use sportsline::phone::moves::net::Answer;
 use sportsline::phone::moves::record::{Book, Kind, MINUTE, Move, now};
@@ -17,6 +17,7 @@ fn options() -> MoveOptions {
     };
     let roster: Vec<_> = (1..=16).map(|i| player(i, if i == 2 { LONG } else { "Jordan Clarkson" })).collect();
     serde_json::from_value(serde_json::json!({
+        "landsOn": { "period": 40, "date": "2026-09-30", "isNow": false },
         "enabled": true, "roster": roster, "budget": { "left": 87, "total": 100, "minimum": 1 },
         "moves": [record("m1", "claim", "pending", None), record("m2", "add", "refused", Some("Your roster is full. Drop a player to add another.")),
                   record("m3", "drop", "done", None)]
@@ -28,7 +29,8 @@ fn record(id: &str, kind: &str, status: &str, reason: Option<&str>) -> FantasyMo
     serde_json::from_value(serde_json::json!({
         "id": id, "kind": kind, "status": status, "reason": reason, "bid": if kind == "claim" { Some(7) } else { None },
         "add": if kind == "drop" { None } else { Some(serde_json::json!({ "espnId": 901, "name": LONG })) },
-        "drop": { "espnId": 2, "name": LONG }, "createdAt": chrono::Utc::now().to_rfc3339()
+        "drop": { "espnId": 2, "name": LONG }, "landsOn": if kind == "claim" { None } else { Some(serde_json::json!({ "period": 40, "date": "2026-09-30", "isNow": false })) },
+        "createdAt": chrono::Utc::now().to_rfc3339()
     }))
     .unwrap()
 }
@@ -161,13 +163,13 @@ fn a_move_is_confirmed_once_and_named_in_full() {
     let mut rt = phone();
     players(&mut rt);
     start(&mut rt, Kind::Claim, Some(available(true)));
-    for word in ["Waiver claim", LONG, "In, if the claim wins", "Out, if the claim wins", "No one", "Confirm claim · $1"] {
+    for word in ["Waiver claim", LONG, "Drop a player", "Confirm claim · $1", WHEN_WAIVERS] {
         assert!(said(&rt).to_lowercase().contains(&word.to_lowercase()), "{word}: {}", said(&rt));
     }
-    assert!(!said(&rt).contains("team can then claim"), "no one is dropped");
+    assert!(!said(&rt).contains("goes to waivers"), "no one is dropped");
     go(&mut rt, "move-out");
     go(&mut rt, "drop-4");
-    assert!(said(&rt).contains("If your claim wins, any team can then claim Jordan Clarkson."), "{}", said(&rt));
+    assert!(said(&rt).contains("Jordan Clarkson goes to waivers, where any team can claim them."), "{}", said(&rt));
     go(&mut rt, "bid-up");
     assert!(said(&rt).contains("Confirm claim · $2"));
     go(&mut rt, "move-confirm");
@@ -176,7 +178,7 @@ fn a_move_is_confirmed_once_and_named_in_full() {
     let h = &s.phone.moves.list[0];
     assert_eq!(h.mv.words(), format!("Claim {LONG} ($2), drop Jordan Clarkson"));
     assert!(matches!(&h.stage, Stage::Over(_)) && s.phone.moves.lock(ID).is_none());
-    assert!(said(&rt).contains("Claim sent"), "{}", said(&rt));
+    assert!(said(&rt).contains("Waiting on waivers"), "{}", said(&rt));
     go(&mut rt, "move-done");
     assert!(rt.state.phone.moves.list.is_empty() && rect(&rt, "move-sheet").is_none());
 }
@@ -305,4 +307,173 @@ fn the_switch_being_off_hides_every_key() {
     assert!(rect(&rt, "moves-turn-on").is_some() && rect(&rt, "drop-a-player").is_none());
     assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("move-") && k != "move-locked")));
     assert!(said(&rt).contains("Roster moves are off for this iPhone"), "{}", said(&rt));
+}
+
+fn lands(period: i64, date: &str, is_now: bool) -> LandsOn {
+    LandsOn { period, date: date.parse().ok(), is_now }
+}
+
+/// The one line that says when.
+fn effect(rt: &Runtime<State>) -> Option<String> {
+    rt.elements().into_iter().rfind(|e| !e.exiting && e.key.as_deref() == Some("move-effect")).and_then(|e| e.text)
+}
+
+/// No one is put "in" or "out", released, cut or picked up.
+fn only_adds_and_drops(rt: &Runtime<State>) {
+    let words = said(rt).to_lowercase();
+    for no in [" in.", " out.", "in sat", "out sat", "who goes", "pick up", "release", " cut", "no one"] {
+        assert!(!words.contains(no), "{no}: {words}");
+    }
+}
+
+const AGAIN: &str = "This now takes effect Saturday, December 26. Confirm again.";
+const WHEN_WAIVERS: &str = "Takes effect when waivers run, if your claim wins";
+
+#[test]
+fn the_sheet_says_when_it_takes_effect_once() {
+    let mut rt = phone();
+    players(&mut rt);
+    for (when, said_) in [
+        (None, None),
+        (Some(lands(67, "2026-12-25", true)), Some("Takes effect today")),
+        (Some(lands(68, "2026-12-26", false)), Some("Takes effect Saturday, December 26")),
+        (Some(LandsOn { period: 17, date: None, is_now: false }), Some("Takes effect Week 17")),
+        (Some(LandsOn { period: 16, date: None, is_now: true }), Some("Takes effect today")),
+    ] {
+        tap_state(&mut rt, |s| {
+            s.moves.insert(ID.into(), Load::Ready(MoveOptions { lands_on: when.clone(), moves: vec![], ..options() }));
+        });
+        for (kind, who) in [(Kind::Add, Some(available(false))), (Kind::Drop, Some((&options().roster[3]).into()))] {
+            start(&mut rt, kind, who);
+            assert_eq!(effect(&rt).as_deref(), said_, "{when:?}");
+            assert_eq!(said(&rt).matches("Takes effect").count(), said_.iter().count(), "{when:?}");
+            only_adds_and_drops(&rt);
+        }
+        start(&mut rt, Kind::Claim, Some(available(true)));
+        assert_eq!(effect(&rt).as_deref(), Some(WHEN_WAIVERS));
+    }
+}
+
+#[test]
+fn a_move_that_does_both_is_an_add_drop() {
+    let mut rt = phone();
+    players(&mut rt);
+    start(&mut rt, Kind::Add, Some(available(false)));
+    assert!(said(&rt).contains("Confirm add") && !said(&rt).contains("Add/Drop"));
+    go(&mut rt, "move-out");
+    assert!(said(&rt).contains("Drop a player"));
+    go(&mut rt, "drop-4");
+    for word in ["Add/Drop", "Confirm add/drop", "Jordan Clarkson goes to waivers, where any team can claim them.", "+", "−"] {
+        assert!(said(&rt).contains(word), "{word}: {}", said(&rt));
+    }
+    go(&mut rt, "move-confirm");
+    assert!(said(&rt).contains("Added & dropped"), "{}", said(&rt));
+    only_adds_and_drops(&rt);
+}
+
+#[test]
+fn the_signs_can_be_read_on_every_ground() {
+    let light = |c: rune::Color| {
+        let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    };
+    for dark in [true, false] {
+        let k = sportsline::ui::theme::sig(dark);
+        for ink in [sportsline::ui::signal::plus(k), k.negative] {
+            for ground in [k.bg, k.surface, k.well] {
+                let (a, b) = (light(ink), light(ground));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= 4.5, "dark {dark}: {ratio}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_move_whose_day_changed_is_asked_again_and_not_sent_by_itself() {
+    let mut rt = phone();
+    players(&mut rt);
+    tap_state(&mut rt, |s| {
+        s.moves.insert(ID.into(), Load::Ready(MoveOptions { lands_on: Some(lands(67, "2026-12-25", true)), ..options() }));
+    });
+    start(&mut rt, Kind::Add, Some(available(false)));
+    go(&mut rt, "move-out");
+    go(&mut rt, "drop-4");
+    // Not the demo's answer: the server's, that a Game has started since.
+    let changed = |rt: &mut Runtime<State>, up: bool| {
+        rt.update(|s, _| {
+            let id = s.phone.moves.list[0].mv.id.clone();
+            s.phone.moves.list[0].stage = Stage::Sending;
+            s.phone.moves.open = up.then(|| id.clone());
+            let moved = ActionError::Landing { lands_on: lands(68, "2026-12-26", false), message: AGAIN.into() };
+            moves::apply(s, Answer::Sent { id, result: Err(moved), lost: false });
+        });
+        slide(rt);
+    };
+    go(&mut rt, "move-confirm");
+    let sent = rt.state.phone.moves.list[0].mv.clone();
+    assert_eq!(sent.lands.as_ref().map(|l| l.period), Some(67), "the day shown is the day sent");
+    changed(&mut rt, true);
+    assert!(rt.state.phone.moves.list.is_empty() && rt.state.phone.moves.lock(ID).is_none(), "nothing was sent");
+    assert_eq!(effect(&rt).as_deref(), Some(AGAIN));
+    assert!(said(&rt).contains("Confirm add/drop") && said(&rt).contains("Jordan Clarkson"), "{}", said(&rt));
+    go(&mut rt, "move-confirm");
+    let again = rt.state.phone.moves.list[0].mv.clone();
+    assert_eq!(again.lands.as_ref().map(|l| l.period), Some(68));
+    assert_eq!(again.id, sent.id, "the same move, so it can't be made twice");
+    assert_ne!(again.key, sent.key);
+    assert!(said(&rt).contains("Added & dropped") && said(&rt).contains("Takes effect Saturday, December 26"), "{}", said(&rt));
+    // With its sheet gone there's nothing to go back to.
+    changed(&mut rt, false);
+    assert!(rt.state.phone.moves.sheet.is_none() && rt.state.phone.moves.lock(ID).is_none());
+    assert!(
+        rt.state.notice.as_ref().is_some_and(|n| n.text.contains("This now takes effect Saturday, December 26. Nothing changed.")),
+        "{:?}",
+        rt.state.notice
+    );
+}
+
+#[test]
+fn a_day_that_changed_after_a_lost_try_settles_by_its_record() {
+    let mut rt = phone();
+    players(&mut rt);
+    tap_state(&mut rt, |s| {
+        s.phone.moves.list = vec![Held::new(held("mv", 0), Stage::Sending)];
+        s.phone.moves.open = Some("mv".into());
+    });
+    rt.update(|s, _| {
+        let moved = ActionError::Landing { lands_on: lands(68, "2026-12-26", false), message: String::new() };
+        moves::apply(s, Answer::Sent { id: "mv".into(), result: Err(moved), lost: true });
+    });
+    settle(&mut rt);
+    assert!(rt.state.phone.moves.lock(ID).is_some(), "the first try may have gone through");
+}
+
+#[test]
+fn your_moves_say_when_until_that_day_is_over() {
+    let mut rt = phone();
+    players(&mut rt);
+    let today = sportsline::ui::matchup::sports_today(&rt.state);
+    let day = |n: i64| Some(today + chrono::Duration::days(n));
+    let long = |n| day(n).unwrap().format("Takes effect %A, %B %-d").to_string();
+    for (date, is_now, said_) in [
+        (day(1), false, Some(long(1))),
+        (day(0), true, Some("Takes effect today".into())),
+        (day(-1), true, None),
+        // Football gives no date: the day it was made.
+        (None, true, Some("Takes effect today".into())),
+    ] {
+        tap_state(&mut rt, |s| {
+            let made = FantasyMove {
+                lands_on: Some(LandsOn { period: 68, date, is_now }),
+                created_at: format!("{today}T18:00:00Z"),
+                ..record("m9", "add", "done", None)
+            };
+            s.moves.insert(ID.into(), Load::Ready(MoveOptions { moves: vec![made], ..options() }));
+        });
+        let all = said(&rt);
+        assert_eq!(all.contains("Takes effect"), said_.is_some(), "{date:?}: {all}");
+        assert!(said_.is_none_or(|t| all.contains(&t)), "{date:?}: {all}");
+        only_adds_and_drops(&rt);
+    }
 }

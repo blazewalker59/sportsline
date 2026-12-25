@@ -363,8 +363,14 @@ on this Mac.
 - **Where:** a key beside each Player in a league's PLAYERS (ADD or CLAIM), DROP A PLAYER over
   the table, and ADD, CLAIM or DROP beside each ESPN league on a Player's own page. Your latest move stands
   over the table, the rest a tap away.
-- **The sheet** names the league, who comes in, who goes out (now, or if the claim wins), and the bid with what's left of
-  the budget. Dropping says any team can then claim them; on a claim, only if it wins. One Confirm.
+- **The words are add and drop.** A green + is beside who's added and a red − beside who's dropped: on the sheet, in the
+  outcome, in Your moves and in Activity. A move that does both is an Add/Drop.
+- **The sheet** names the league, who's added, who's dropped, and the bid with what's left of the budget. Dropping says
+  they go to waivers, where any team can claim them. One line by Confirm says when: "Takes effect today",
+  "Takes effect Saturday, December 26", or for a claim, when waivers run. One Confirm.
+- **The day is the server's** (`landsOn`), never worked out here; a server that gives none gets no line. The day shown is
+  sent with the move. If it would now land on another, nothing is sent: the sheet comes back with the new day, and only
+  another Confirm sends it.
 - **Sent once.** The move's id and key are made with the sheet. Confirm writes it to `roster-moves.json` first; if it
   can't be written it isn't sent. A retry sends the same id and key, never more than a minute after Confirm.
 - **No answer:** its league takes no other move, here or after a restart, until the server's record of it says how it came

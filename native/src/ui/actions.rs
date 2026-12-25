@@ -12,7 +12,9 @@ use super::theme::*;
 use super::{Ui, loading_or_error};
 use crate::api::League;
 use crate::api::accounts::Prediction;
-use crate::api::actions::{FantasyPlayers, MoveDraft, MoveOptions, REACTIONS, Scope, TradeProposal, Trading};
+use crate::api::actions::{
+    CLAIM_EFFECT, FantasyPlayers, LandsOn, MoveDraft, MoveOptions, REACTIONS, Scope, TradeProposal, Trading, goes_to_waivers,
+};
 use crate::app::act::{HOLD, MoveState, move_outcome, pending};
 use crate::app::extras::CountMode;
 use crate::app::{Load, State};
@@ -928,21 +930,20 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         .and_then(|l| l.ready())
         .map(|m| m.roster.iter().map(|p| crate::api::actions::MovePlayer { espn_id: p.espn_id, name: p.name.clone() }).collect())
         .unwrap_or_default();
-    let (title, question, fine) = match &sheet.draft {
-        MoveDraft::Drop { player } => {
-            ("Drop", format!("Drop {}?", player.name), "ESPN releases them now. You can’t undo a drop.".to_string())
-        }
-        MoveDraft::Add { add, drop } => (
-            "Add",
-            format!("Add {}{}?", add.name, drop.as_ref().map(|d| format!(", dropping {}", d.name)).unwrap_or_default()),
-            "They join your team now.".to_string(),
-        ),
-        MoveDraft::Claim { add, drop, .. } => (
-            "Claim",
-            format!("Claim {}{}?", add.name, drop.as_ref().map(|d| format!(", dropping {}", d.name)).unwrap_or_default()),
-            "They’re on waivers: the claim settles when waivers clear.".to_string(),
-        ),
+    let lands = s.moves.get(&sheet.league_id).and_then(|l| l.ready()).and_then(|m| m.lands_on.as_ref());
+    let effect = lands.map(LandsOn::effect);
+    let (title, confirm, add, drop, effect) = match &sheet.draft {
+        MoveDraft::Drop { player } => ("Drop player", "Confirm drop", None, Some(player), effect),
+        MoveDraft::Add { add, drop: None } => ("Add player", "Confirm add", Some(add), None, effect),
+        MoveDraft::Add { add, drop } => ("Add/Drop", "Confirm add/drop", Some(add), drop.as_ref(), effect),
+        MoveDraft::Claim { add, drop, .. } => ("Waiver claim", "Confirm claim", Some(add), drop.as_ref(), Some(CLAIM_EFFECT.to_string())),
     };
+    let warning = drop.map(|d| goes_to_waivers(&d.name));
+    let sides = [(true, add), (false, drop)].into_iter().filter_map(|(plus, p)| {
+        let name = wrapping(p?.name.clone()).font(HEADLINE).color(k.fg).w(0.0).grow(1.0);
+        Some(row().w_full().gap(8.0).items_start().child(super::signal::move_sign(plus, HEADLINE, k)).child(name))
+    });
+    let sides = col().w(0.0).grow(1.0).gap(4.0).children(sides.collect::<Vec<_>>());
     // Whom it's about, as the web's MoveSheet opens: their face beside the question.
     let who = match &sheet.draft {
         MoveDraft::Drop { player } => player,
@@ -961,11 +962,7 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         _ => (None, None, None, None),
     };
     let face = fantasy_player_avatar(&league_sport(s, &sheet.league_id), &who.name, who.espn_id, source, shot, abbrev, logo, 36.0, k);
-    let mut body = col()
-        .w_full()
-        .gap(12.0)
-        .child(row().w_full().gap(12.0).center_y().child(face).child(wrapping(question).font(HEADLINE).color(k.fg)))
-        .child(wrapping(fine).font(SMALL).color(k.muted));
+    let mut body = col().w_full().gap(12.0).child(row().w_full().gap(12.0).center_y().child(face).child(sides));
     // Adding with a drop: pick whom (optional, as the web's sheet).
     if let MoveDraft::Add { drop, .. } | MoveDraft::Claim { drop, .. } = &sheet.draft
         && matches!(sheet.state, MoveState::Confirm)
@@ -974,7 +971,7 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
             .key("drop-pick")
             .w_full()
             .gap(4.0)
-            .child(text("DROP SOMEONE TO MAKE ROOM?").font(LABEL_LIGHT).color(k.muted))
+            .child(text("DROP A PLAYER").font(LABEL_LIGHT).color(k.muted))
             .child(chip_key("drop-none", "NO DROP", drop.is_none(), k).on_press(|s: &mut State| set_drop(s, None)));
         for p in roster {
             let on = drop.as_ref().is_some_and(|d| d.espn_id == p.espn_id);
@@ -989,17 +986,26 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
     if let Some(bid) = super::fantasy_extras::bid_control(s, sheet, k) {
         body = body.child(bid);
     }
+    if matches!(sheet.state, MoveState::Confirm | MoveState::Failed(_)) {
+        body = body
+            .children(warning.map(|w| wrapping(w).key("move-warning").font(SMALL).color(k.muted)))
+            .children(effect.map(|t| wrapping(t).key("move-effect").font(BODY_BOLD).color(k.fg)));
+    }
     body = match &sheet.state {
         MoveState::Confirm => body.child(
             row()
                 .w_full()
                 .gap(10.0)
                 .child(button("move-cancel", "Cancel", false, k).w(0.0).grow(1.0).on_press(|s: &mut State| s.move_sheet = None))
-                .child(button("move-send", title, true, k).w(0.0).grow(1.0).on_press(|s: &mut State| s.send_move())),
+                .child(button("move-send", confirm, true, k).w(0.0).grow(1.0).on_press(|s: &mut State| s.send_move())),
         ),
         MoveState::Sending => body.child(text("Sending to ESPN…").key("move-sending").font(BODY_BOLD).color(k.fg)),
         MoveState::Checking => body.child(text("No answer yet. Checking your roster…").key("move-checking").font(SMALL).color(k.fg)),
-        MoveState::Done(m) => body.child(wrapping(move_outcome(m)).key("move-done").role("status").font(BODY_BOLD).color(k.fg)),
+        MoveState::Done(m) => {
+            let today = m.lands_on.as_ref().filter(|l| l.is_now && m.status == "done").map(|l| format!(" {}.", l.effect()));
+            let said = format!("{}{}", move_outcome(m), today.unwrap_or_default());
+            body.child(wrapping(said).key("move-done").role("status").font(BODY_BOLD).color(k.fg))
+        }
         MoveState::Failed(e) => body
             .child(wrapping(e.clone()).key("move-failed").font(SMALL).color(k.live))
             .child(row().child(button("move-retry", "Try again", false, k).on_press(|s: &mut State| s.send_move()))),

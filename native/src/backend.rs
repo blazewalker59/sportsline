@@ -121,6 +121,8 @@ pub enum Act {
         league_id: String,
         move_id: String,
         draft: MoveDraft,
+        /// The period the Viewer was shown it lands in.
+        lands: Option<i64>,
     },
     /// Re-read `/viewer` (after a Follow whose answer was lost).
     Viewer,
@@ -287,8 +289,8 @@ fn act(client: &Client, a: Act) -> Response {
             Response::Players { league_id, query, result }
         }
         #[cfg(not(target_os = "ios"))]
-        Act::Move { key, league_id, move_id, draft } => {
-            let result = client.roster_move(&key, &league_id, &move_id, &draft);
+        Act::Move { key, league_id, move_id, draft, lands } => {
+            let result = client.roster_move(&key, &league_id, &move_id, &draft, lands);
             Response::MoveMade { league_id, move_id, result }
         }
         Act::Viewer => Response::Viewer(client.viewer()),

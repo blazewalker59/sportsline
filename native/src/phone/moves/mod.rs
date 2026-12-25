@@ -16,7 +16,7 @@ use self::record::{Book, Kind, MINUTE, Move, NOT_SENT_AFTER, Over, SENDING_FOR, 
 use super::nav::Page;
 use super::{fantasy, league};
 use crate::api::accounts::FantasyLeague;
-use crate::api::actions::{AvailablePlayer, FantasyMove, MoveOptions, MovePlayer, RosterPlayer, Scope, new_key};
+use crate::api::actions::{ActionError, AvailablePlayer, FantasyMove, LandsOn, MoveOptions, MovePlayer, RosterPlayer, Scope, new_key};
 use crate::app::act::Notice;
 use crate::app::{Auth, Load, State};
 use crate::backend::{Act, Request};
@@ -27,6 +27,7 @@ pub use view::{found, player_key, section, sheet, table_key};
 
 /// Where a move stands.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // one to a move being sent
 pub enum Stage {
     Sending,
     /// No answer that says: the league's moves and rosters are being read.
@@ -39,11 +40,13 @@ pub struct Held {
     pub stage: Stage,
     reads: usize,
     last: Option<i64>,
+    /// What it was confirmed on, to go back to if its day has changed.
+    sheet: Option<Sheet>,
 }
 
 impl Held {
     pub fn new(mv: Move, stage: Stage) -> Held {
-        Held { mv, stage, reads: 0, last: None }
+        Held { mv, stage, reads: 0, last: None, sheet: None }
     }
 
     pub fn locks(&self) -> bool {
@@ -105,6 +108,10 @@ pub struct Sheet {
     pub drop: Option<Face>,
     /// Choosing who goes.
     pub picking: bool,
+    /// When it lands, as shown; the server sends nothing if that isn't so any more.
+    pub lands: Option<LandsOn>,
+    /// That changed after Confirm, and the server's words for it: the new day, to confirm again.
+    pub moved: Option<String>,
     pub problem: Option<String>,
 }
 
@@ -247,6 +254,7 @@ pub fn start(s: &mut State, league_id: &str, kind: Kind, who: Option<Face>) {
     }
     let Some(l) = league_of(s, league_id) else { return };
     let (league, sport) = (l.name.clone(), l.sport.clone());
+    let lands = options(s, league_id).and_then(|m| m.lands_on.clone()).filter(|_| kind != Kind::Claim);
     let least = bids(s, league_id).map_or(String::new(), |(least, _)| least.to_string());
     let (add, drop) = if kind == Kind::Drop { (None, who) } else { (who, None) };
     s.phone.moves.bid = TextEdit::new(least);
@@ -261,6 +269,8 @@ pub fn start(s: &mut State, league_id: &str, kind: Kind, who: Option<Face>) {
         picking: kind == Kind::Drop && drop.is_none(),
         add,
         drop,
+        lands,
+        moved: None,
         problem: None,
     });
 }
@@ -321,6 +331,7 @@ fn confirm(s: &mut State, tx: &mut Tx) {
         add: x.add.as_ref().map(|f| f.who.clone()),
         drop: x.drop.as_ref().map(|f| f.who.clone()),
         bid: bid.filter(|_| x.kind == Kind::Claim),
+        lands: x.lands.clone(),
         sent_at: now(),
     };
     s.phone.moves.list.push(Held::new(mv.clone(), Stage::Sending));
@@ -332,7 +343,11 @@ fn confirm(s: &mut State, tx: &mut Tx) {
     stop_at("saved");
     tx.haptic(Haptic::Impact(ImpactStrength::Medium));
     tx.blur();
-    (s.phone.moves.open, s.phone.moves.sheet) = (Some(mv.id.clone()), None);
+    s.phone.moves.open = Some(mv.id.clone());
+    let sheet = s.phone.moves.sheet.take();
+    if let Some(h) = s.phone.moves.list.last_mut() {
+        h.sheet = sheet;
+    }
     ask(s, Ask::Send(mv));
 }
 
@@ -384,11 +399,22 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
     match a {
         Answer::Sent { id, result, lost } => {
             stop_at("answered");
-            let over = record::sent(result, lost);
             let Some(h) = s.phone.moves.list.iter_mut().find(|h| h.mv.id == id) else { return false };
             if h.stage != Stage::Sending {
                 return false; // given up on; its record is being read
             }
+            if let (false, Err(ActionError::Landing { lands_on, message })) = (lost, &result) {
+                let (league_id, sheet) = (h.mv.league_id.clone(), h.sheet.take());
+                if let Some(Load::Ready(m)) = s.moves.get_mut(&league_id) {
+                    m.lands_on = Some(lands_on.clone());
+                }
+                if let Some(sheet) = sheet.filter(|_| s.phone.moves.open.as_deref() == Some(id.as_str())) {
+                    ask_again(s, &id, sheet, lands_on.clone(), message.clone());
+                    return true;
+                }
+            }
+            let over = record::sent(result, lost);
+            let Some(h) = s.phone.moves.list.iter_mut().find(|h| h.mv.id == id) else { return false };
             match over {
                 Some(o) => finish(s, &id, o),
                 None => {
@@ -431,6 +457,17 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
     true
 }
 
+/// Nothing was sent: the move would land on another day than the one confirmed. Its sheet is back, with
+/// the new day, and only another Confirm sends it.
+fn ask_again(s: &mut State, id: &str, sheet: Sheet, lands: LandsOn, said: String) {
+    let m = &mut s.phone.moves;
+    m.list.retain(|h| h.mv.id != id);
+    m.open = None;
+    // The same move, so it still can't be made twice; a new key, since that one has its answer.
+    m.sheet = Some(Sheet { key: new_key(), lands: Some(lands), moved: Some(said), ..sheet });
+    m.keep();
+}
+
 /// A league's moves as just read. A failed read leaves what's there.
 fn keep_options(s: &mut State, league_id: String, result: Result<MoveOptions, crate::api::Error>) {
     let load = match result {
@@ -466,6 +503,7 @@ fn adopt(s: &mut State, league_id: &str, m: &MoveOptions) {
                 add: r.add.clone(),
                 drop: r.drop.clone(),
                 bid: r.bid.map(|b| b as i64),
+                lands: r.lands_on.clone(),
                 sent_at: chrono::DateTime::parse_from_rfc3339(&r.created_at).map_or_else(|_| now(), |t| t.timestamp_millis()),
             };
             let mut h = Held::new(mv, Stage::Checking);
@@ -489,7 +527,7 @@ fn finish(s: &mut State, id: &str, over: Over) {
     let league_id = h.mv.league_id.clone();
     if !up {
         let (head, line) = view::words(&h.mv, &over);
-        s.notice = Some(Notice { text: format!("{}: {head}. {line}", h.mv.league), scope: None });
+        s.notice = Some(Notice { text: format!("{}: {}. {head}. {line}", h.mv.league, h.mv.words()).trim().into(), scope: None });
     }
     match &over {
         Over::NoSwitch => {
@@ -653,6 +691,7 @@ pub fn demo(a: Ask) -> Answer {
                 bid: mv.bid.map(|b| b as f64),
                 status: if mv.kind == Kind::Claim { "pending" } else { "done" }.into(),
                 reason: None,
+                lands_on: mv.lands,
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
             Answer::Sent { id: mv.id, result: Ok(r), lost: false }

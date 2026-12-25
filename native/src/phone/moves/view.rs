@@ -1,6 +1,7 @@
 //! What roster moves look like: the keys beside a Player, the Viewer's latest moves in a league, and
 //! the sheet a move is confirmed on and comes out on (components/fantasy/MoveSheet.tsx).
 
+use chrono::NaiveDate;
 use rune::tok::TextStyle;
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
@@ -11,12 +12,13 @@ use super::super::{Frame, TOUCH, icons, wide_key};
 use super::record::{Kind, Move, Over};
 use super::{Face, Stage, again, bid, bids, check_now, checking_now, close, confirm, kind, options, pick, ready, start, step_bid};
 use crate::api::accounts::FantasyLeague;
-use crate::api::actions::{AvailablePlayer, FantasyMove};
+use crate::api::actions::{AvailablePlayer, CLAIM_EFFECT, FantasyMove, LandsOn, MovePlayer, goes_to_waivers};
 use crate::app::{Load, State};
 use crate::media::source::fantasy_headshot;
-use crate::ui::format::{ago, num};
+use crate::timeline::sports_day_of;
+use crate::ui::format::{ago, num, parse_instant};
 use crate::ui::images;
-use crate::ui::matchup::{injury_color, injury_label};
+use crate::ui::matchup::{injury_color, injury_label, sports_today};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 
@@ -122,7 +124,7 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
         let id = h.mv.id.clone();
         let said = if h.stage == Stage::Sending { "Sending" } else { "No answer yet" };
         rows.push(
-            line(&h.mv.words(), None, said, k.fg, k)
+            line(moved(&h.mv.add, &h.mv.drop, h.mv.bid, TEXT_SM_SEMI, k), &[], said, k.fg, k)
                 .key("move-locked")
                 .role("button")
                 .label(format!("{said}. {}", h.mv.words()))
@@ -132,12 +134,15 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
                 .on_press(move |s: &mut State| s.phone.moves.open = Some(id.clone())),
         );
     }
+    let today = Some(sports_today(s));
     let others: Vec<_> = m.moves.iter().filter(|r| lock.is_none_or(|h| h.mv.id != r.id)).collect();
     let shown = if s.phone.moves.all { others.len() } else { LATEST - rows.len() };
     for r in others.iter().take(shown) {
-        let what = super::record::words(kind(r), r.add.as_ref(), r.drop.as_ref(), r.bid.map(|b| b as i64));
+        let bid = r.bid.map(|b| b as i64).filter(|_| kind(r) == Kind::Claim);
         let (said, ink) = status(r, k);
-        rows.push(line(&what, r.reason.as_deref(), &format!("{said} · {}", ago(&r.created_at)), ink, k).role("listitem"));
+        let under: Vec<String> = r.reason.clone().into_iter().chain(effect(r, today)).collect();
+        let what = moved(&r.add, &r.drop, bid, TEXT_SM_SEMI, k);
+        rows.push(line(what, &under, &format!("{said} · {}", ago(&r.created_at)), ink, k).role("listitem"));
     }
     if others.len() > shown {
         rows.push(
@@ -166,6 +171,19 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
     Some(c)
 }
 
+/// When a listed move takes effect, until that day is over.
+fn effect(r: &FantasyMove, today: Option<NaiveDate>) -> Option<String> {
+    match (r.status.as_str(), kind(r)) {
+        ("pending", Kind::Claim) => Some(CLAIM_EFFECT.into()),
+        ("done" | "pending", Kind::Add | Kind::Drop) => {
+            let lands = r.lands_on.as_ref()?;
+            let day = || lands.date.or_else(|| parse_instant(&r.created_at).map(sports_day_of));
+            (!lands.is_now || day() == today).then(|| lands.effect())
+        }
+        _ => None,
+    }
+}
+
 fn status(r: &FantasyMove, k: Sig) -> (&'static str, rune::Color) {
     match r.status.as_str() {
         "done" => ("Done", k.fg),
@@ -176,14 +194,26 @@ fn status(r: &FantasyMove, k: Sig) -> (&'static str, rune::Color) {
     }
 }
 
-fn line(what: &str, why: Option<&str>, said: &str, ink: rune::Color, k: Sig) -> El {
+/// Who's added and who's dropped, a line each.
+fn moved(add: &Option<MovePlayer>, drop: &Option<MovePlayer>, bid: Option<i64>, font: TextStyle, k: Sig) -> El {
+    let side = |plus: bool, name: String| {
+        let name = wrapping(name).font(font).color(k.fg).w(0.0).grow(1.0);
+        row().w_full().min_w(0.0).gap(6.0).items_start().child(move_sign(plus, font, k)).child(name)
+    };
+    let bid = bid.map(|b| format!(" (${b})")).unwrap_or_default();
+    let add = add.as_ref().map(|p| side(true, format!("{}{bid}", p.name)));
+    let drop = drop.as_ref().map(|p| side(false, p.name.clone()));
+    col().w_full().min_w(0.0).gap(1.0).children(add).children(drop)
+}
+
+fn line(what: El, under: &[String], said: &str, ink: rune::Color, k: Sig) -> El {
     let words = col()
         .w(0.0)
         .grow(1.0)
         .min_w(0.0)
         .gap(1.0)
-        .child(wrapping(what.to_string()).font(TEXT_SM_SEMI).color(k.fg))
-        .children(why.map(|w| wrapping(w.to_string()).font(TEXT_XS).color(k.muted)))
+        .child(what)
+        .children(under.iter().map(|w| wrapping(w.clone()).font(TEXT_XS).color(k.muted)).collect::<Vec<_>>())
         .child(wrapping(said.to_string()).font(TEXT_XS).color(ink));
     row().w_full().min_w(0.0).min_h(TOUCH).px(14.0).py(9.0).gap(10.0).center_y().child(words)
 }
@@ -209,16 +239,21 @@ fn off(what: &str, url: String, k: Sig) -> El {
 pub fn sheet(s: &State, f: Frame) -> Option<El> {
     let k = f.k;
     let m = &s.phone.moves;
-    let (name, body, warning, foot) = if let Some(h) = m.open.as_ref().and_then(|id| m.get(id)) {
+    let (name, body, warning, effect, foot) = if let Some(h) = m.open.as_ref().and_then(|id| m.get(id)) {
         let (body, foot) = sent_sheet(s, h, f);
-        (title(h.mv.kind), body, None, foot)
+        (title(h.mv.kind, h.mv.drop.is_some()), body, None, None, foot)
     } else {
         let x = m.sheet.as_ref()?;
         if x.picking {
-            (if x.kind == Kind::Drop { "Drop player" } else { "Who goes?" }, picker(s, x, k), None, vec![])
+            ("Drop a player", picker(s, x, k), None, None, vec![])
         } else {
             let (body, key) = confirm_sheet(s, x, f);
-            (title(x.kind), body, warning(x), vec![key])
+            let effect = if x.kind == Kind::Claim {
+                Some(CLAIM_EFFECT.into())
+            } else {
+                x.moved.clone().or_else(|| x.lands.as_ref().map(LandsOn::effect))
+            };
+            (title(x.kind, x.drop.is_some()), body, warning(x), effect, vec![key])
         }
     };
     let back = m.open.is_none() && m.sheet.as_ref().is_some_and(|x| x.picking && (x.kind != Kind::Drop || x.drop.is_some()));
@@ -242,23 +277,29 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
         .children(league.map(|l| wrapping(l.clone()).key("move-league").font(TEXT_SM).color(k.muted).max_lines(2)));
     let head = row().w_full().min_w(0.0).items_start().child(names).child(shut);
     // The keys stay put; what's over them scrolls when a small phone or large text needs it.
-    let lines = warning.as_ref().map_or(0.0, |w| (w.chars().count() as f32 * 7.0 / (f.width - 32.0)).ceil());
-    let said = if lines > 0.0 { lines * 20.0 + 12.0 } else { 0.0 };
+    let high = |t: &Option<String>| t.as_ref().map_or(0.0, |t| (t.chars().count() as f32 * 7.5 / (f.width - 32.0)).ceil() * 20.0 + 12.0);
+    let said = high(&warning) + high(&effect);
     let room = (f.height - f.top - f.bottom - 102.0 - said - foot.len() as f32 * 62.0).max(80.0);
     let feed = col().key("move-scroll").w_full().max_h(room).min_h(0.0).child(body).scroll(ScrollSpec::default());
     let warning = warning.map(|w| wrapping(w).key("move-warning").font(TEXT_SM).color(k.fg));
-    let all = col().w_full().min_w(0.0).gap(12.0).child(head).child(feed).children(warning).children(foot);
+    // A day that isn't the one that was confirmed stands out.
+    let moved = m.sheet.as_ref().is_some_and(|x| x.moved.is_some());
+    let effect = effect.map(|t| {
+        let e = wrapping(t).key("move-effect").font(TEXT_SM_SEMI);
+        if moved { e.color(k.negative).role("alert") } else { e.color(k.fg) }
+    });
+    let all = col().w_full().min_w(0.0).gap(12.0).child(head).child(feed).children(warning).children(effect).children(foot);
     Some(super::super::sheet("move-sheet", name, f, all, close))
 }
 
 /// What dropping them means. It stays with Confirm, whole, whatever the text size or keyboard.
 fn warning(x: &super::Sheet) -> Option<String> {
-    let when = if x.kind == Kind::Claim { "If your claim wins, any" } else { "Any" };
-    Some(format!("{when} team can then claim {}.", x.drop.as_ref()?.who.name))
+    Some(goes_to_waivers(&x.drop.as_ref()?.who.name))
 }
 
-fn title(kind: Kind) -> &'static str {
+fn title(kind: Kind, drops: bool) -> &'static str {
     match kind {
+        Kind::Add if drops => "Add/Drop",
         Kind::Add => "Add player",
         Kind::Claim => "Waiver claim",
         Kind::Drop => "Drop player",
@@ -287,8 +328,9 @@ fn who(sport: &str, p: &Face, size: f32, k: Sig) -> [El; 2] {
     [face(sport, p, size, k), words]
 }
 
-fn side(name: &str, body: El, k: Sig) -> El {
-    col().w_full().min_w(0.0).px(14.0).pt(10.0).pb(10.0).gap(6.0).child(label(name, k)).child(body)
+fn side(add: bool, body: El, k: Sig) -> El {
+    let sign = move_sign(add, TextStyle::new(22.0, 700.0), k);
+    row().w_full().min_w(0.0).px(14.0).py(12.0).gap(10.0).center_y().child(sign).child(body.w(0.0).grow(1.0))
 }
 
 fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
@@ -299,20 +341,19 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
     let mut card = panel(k).key("move-card").clip_rounded(18.0);
     if let Some(p) = &x.add {
         let r = row().key("move-in").w_full().min_w(0.0).gap(12.0).center_y().children(who(&x.sport, p, face, k));
-        card = card.child(ruled(side(if claim { "In, if the claim wins" } else { "In now" }, r, k), false, k));
+        card = card.child(ruled(side(true, r, k), false, k));
     }
-    let out = if claim { "Out, if the claim wins" } else { "Out now" };
     let mut r = row().w_full().min_w(0.0).min_h(face).gap(12.0).center_y();
     r = match &x.drop {
         Some(p) => r.children(who(&x.sport, p, face, k)),
-        None => r.child(wrapping("No one").font(TextStyle::new(16.0, 600.0).lh(20.0)).color(k.muted).w(0.0).grow(1.0)),
+        None => r.child(wrapping("Drop a player").font(TextStyle::new(16.0, 600.0).lh(20.0)).color(k.muted).w(0.0).grow(1.0)),
     };
-    let said = x.drop.as_ref().map_or("No one".to_string(), |p| p.who.name.clone());
+    let said = x.drop.as_ref().map_or("Drop a player".to_string(), |p| format!("Drop {}. Change", p.who.name));
     card = card.child(
-        side(out, r.child(icon(&icons::CHEVRON_RIGHT, 16.0).color(k.muted)), k)
+        side(false, r.child(icon(&icons::CHEVRON_RIGHT, 16.0).color(k.muted)), k)
             .key("move-out")
             .role("button")
-            .label(format!("{out}: {said}. Change"))
+            .label(said)
             .focusable(true)
             .press_fill(k.well)
             .on_press(|s: &mut State, tx: &mut Tx| {
@@ -378,6 +419,7 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
         body = body.child(wrapping(why.clone()).key("move-problem").role("alert").font(TEXT_SM).color(k.negative));
     }
     let name = match x.kind {
+        Kind::Add if x.drop.is_some() => "Confirm add/drop".to_string(),
         Kind::Add => "Confirm add".to_string(),
         Kind::Claim => amount.map_or("Confirm claim".into(), |b| format!("Confirm claim · ${b}")),
         Kind::Drop => "Confirm drop".into(),
@@ -431,24 +473,20 @@ fn picker(s: &State, x: &super::Sheet, k: Sig) -> El {
 /// How it came out, in a head and a line.
 pub fn words(mv: &Move, over: &Over) -> (&'static str, String) {
     match over {
-        Over::Record(r) => {
-            let name = |p: &Option<crate::api::actions::MovePlayer>| p.as_ref().map_or_else(String::new, |p| p.name.clone());
-            match r.status.as_str() {
-                "done" => {
-                    let what = match mv.kind {
-                        Kind::Add => "Added",
-                        Kind::Claim => "Claim won",
-                        Kind::Drop => "Dropped",
-                    };
-                    let sides = [(&mv.add, "in"), (&mv.drop, "out")];
-                    let sides = sides.iter().filter_map(|(p, way)| Some(format!("{} {way}", p.as_ref()?.name))).collect::<Vec<_>>();
-                    (what, format!("{}.", sides.join(", ")))
-                }
-                "pending" => ("Claim sent", format!("{}, when waivers run.", mv.words())),
-                "lost" => ("Claim lost", format!("Another team got {}.", name(&mv.add))),
-                _ => ("ESPN refused it", r.reason.clone().unwrap_or_else(|| "Nothing changed.".into())),
+        Over::Record(r) => match r.status.as_str() {
+            "done" => {
+                let what = match mv.kind {
+                    Kind::Add if mv.drop.is_some() => "Added & dropped",
+                    Kind::Add => "Added",
+                    Kind::Claim => "Claim won",
+                    Kind::Drop => "Dropped",
+                };
+                (what, r.lands_on.as_ref().map(|l| l.effect()).unwrap_or_default())
             }
-        }
+            "pending" => ("Waiting on waivers", CLAIM_EFFECT.into()),
+            "lost" => ("Another team won the claim", String::new()),
+            _ => ("ESPN refused it", r.reason.clone().unwrap_or_else(|| "Nothing changed.".into())),
+        },
         Over::Nothing(why) => ("Not made", why.clone()),
         Over::NoSwitch => ("Not sent", "Roster moves are off for this iPhone.".into()),
     }
@@ -477,10 +515,9 @@ fn sent_sheet(s: &State, h: &super::Held, f: Frame) -> (El, Vec<El>) {
     if !line.is_empty() {
         c = c.child(wrapping(line).font(TEXT_SM).color(k.fg));
     }
-    // What was asked, where the outcome doesn't say it itself.
-    let said = matches!(&h.stage, Stage::Over(Over::Record(r)) if matches!(r.status.as_str(), "done" | "pending"));
-    let what = (!said).then(|| wrapping(h.mv.words()).key("move-words").font(TEXT_SM_SEMI).color(k.fg));
-    let mut body = col().w_full().min_w(0.0).gap(12.0).children(what).child(c);
+    let bid = h.mv.bid.filter(|_| h.mv.kind == Kind::Claim);
+    let what = moved(&h.mv.add, &h.mv.drop, bid, TextStyle::new(16.0, 600.0).lh(20.0), k).key("move-words");
+    let mut body = col().w_full().min_w(0.0).gap(12.0).child(what).child(c);
     if matches!(h.stage, Stage::Over(Over::NoSwitch)) {
         body = body.child(row().child(link_key(
             "moves-turn-on",
