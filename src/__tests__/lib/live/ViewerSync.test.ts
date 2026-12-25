@@ -133,6 +133,17 @@ describe.skipIf(!isBun)('ViewerSync', () => {
     expect(await sync().hitRefresh('predictions')).toBe(0)
   })
 
+  it('never holds a sale’s refresh back for the Viewer’s own, or another sale’s', async () => {
+    for (let i = 0; i < 5; i++) await sync().hitRefresh('predictions')
+    expect(await sync().hitRefresh('predictions')).toBeGreaterThan(0)
+    for (let sale = 0; sale < 10; sale++)
+      expect(await sync().hitRefresh('predictions', `s${sale}`)).toBe(0)
+    // One sale can't be used to ask without end.
+    for (let i = 0; i < 3; i++) await sync().hitRefresh('predictions', 's0')
+    expect(await sync().hitRefresh('predictions', 's0')).toBe(60)
+    expect(await sync().hitRefresh('predictions', 's1')).toBe(0)
+  })
+
   it('backs off a failing ESPN sync, then returns to its interval', async () => {
     sqlite.run(
       "INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at) VALUES ('u1','s','i','s2','i','ok','2026-10-01T00:00:00Z')",

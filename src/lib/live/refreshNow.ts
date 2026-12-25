@@ -17,6 +17,7 @@ import { SleeperError } from '@/lib/fantasy/sleeper/client'
 import { syncAccount as syncSleeper } from '@/lib/fantasy/sleeper/sync'
 import { syncAccount as syncEspn } from '@/lib/fantasy/sync'
 import { KalshiError } from '@/lib/kalshi/client'
+import { findCashOut } from '@/lib/kalshi/cashOutRun'
 import { readKalshiConnection } from '@/lib/kalshi/read'
 import { refreshPrices, syncAccount as syncKalshi } from '@/lib/kalshi/sync'
 import { reportError } from '@/lib/ops/errors'
@@ -27,24 +28,43 @@ async function allow(
   env: CloudflareEnv,
   viewerId: string,
   what: Refresh,
+  saleId?: string,
 ): Promise<void> {
   let wait = 0
   try {
     wait = await env.VIEWER_SYNC.get(
       env.VIEWER_SYNC.idFromName(viewerId),
-    ).hitRefresh(what)
+    ).hitRefresh(what, saleId)
   } catch (error) {
     await reportError(env, 'refresh', error, { viewerId, step: 'rate-limit' })
   }
   if (wait > 0) throw new TooSoon(wait)
 }
 
-/** Their Predictions and those markets' prices, from Kalshi. */
+/** `id` if it's a cash out of theirs that sold, else undefined. */
+async function soldBy(
+  env: CloudflareEnv,
+  viewerId: string,
+  id: string,
+): Promise<string | undefined> {
+  const sale = await findCashOut(env, viewerId, id)
+  return sale?.status === 'filled' || sale?.status === 'partial'
+    ? id
+    : undefined
+}
+
+/**
+ * Their Predictions and those markets' prices, from Kalshi. After a cash
+ * out (`cashOutId`), it isn't held back by the refreshes they've already
+ * asked for: what they just sold would still be listed as theirs.
+ */
 export async function refreshPredictions(
   env: CloudflareEnv,
   viewerId: string,
+  cashOutId?: string,
 ): Promise<{ open: number; settled: number }> {
-  await allow(env, viewerId, 'predictions')
+  const sale = cashOutId && (await soldBy(env, viewerId, cashOutId))
+  await allow(env, viewerId, 'predictions', sale || undefined)
   const counts = await syncKalshi(env, viewerId)
   // Only this Viewer's markets: never read with every Viewer's key.
   await refreshPrices(env, viewerId)

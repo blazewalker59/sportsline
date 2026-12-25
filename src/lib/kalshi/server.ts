@@ -147,6 +147,10 @@ export const disconnectKalshi = createServerFn({ method: 'POST' })
 
 export const syncKalshiNow = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .handler(({ context: { viewerId } }) =>
-    refreshPredictions(getCloudflareEnv(), viewerId),
+  // The cash out it follows, if it follows one (./cashOutServer).
+  .validator((data?: { cashOutId: string }) =>
+    z.object({ cashOutId: z.uuid() }).optional().parse(data),
+  )
+  .handler(({ data, context: { viewerId } }) =>
+    refreshPredictions(getCloudflareEnv(), viewerId, data?.cashOutId),
   )

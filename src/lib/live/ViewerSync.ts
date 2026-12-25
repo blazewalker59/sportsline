@@ -88,13 +88,29 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
    * Count a refresh the Viewer asked for (./refreshNow): 0, or the seconds
    * to wait. Stored, not only in memory: between two pulls to refresh this
    * object may well be evicted.
+   *
+   * The one after a cash out (`saleId`, checked by the caller) counts by
+   * that sale instead: the Viewer's own refreshes never hold it back.
    */
-  async hitRefresh(what: Refresh): Promise<number> {
+  async hitRefresh(what: Refresh, saleId?: string): Promise<number> {
+    if (saleId !== undefined) return this.hitSale(saleId)
     const key = `refresh:${what}`
     const kept = await this.ctx.storage.get<RateWindow>(key)
     const windows = new Map(kept ? [[key, kept]] : [])
     const wait = hit(windows, key, Date.now(), REFRESHES_PER_MINUTE)
     if (wait === 0) await this.ctx.storage.put(key, windows.get(key))
+    return wait
+  }
+
+  private async hitSale(saleId: string): Promise<number> {
+    const now = Date.now()
+    const kept =
+      await this.ctx.storage.get<Array<[string, RateWindow]>>('refresh:sales')
+    const windows = new Map(
+      (kept ?? []).filter(([, w]) => now - w.start < MINUTE),
+    )
+    const wait = hit(windows, saleId, now, REFRESHES_PER_MINUTE)
+    if (wait === 0) await this.ctx.storage.put('refresh:sales', [...windows])
     return wait
   }
 
