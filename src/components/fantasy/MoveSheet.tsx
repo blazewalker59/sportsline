@@ -86,7 +86,7 @@ export function MoveSheet({
   }
   const both = intent.kind === 'add' && drop !== null
   const result = make.data
-  const effect = takesEffect(move)
+  const effect = takesEffect(sport, move)
   return (
     <Sheet title={both ? 'Add/Drop' : TITLE[intent.kind]} onClose={onClose}>
       {intent.kind !== 'drop' && (
@@ -136,7 +136,7 @@ export function MoveSheet({
             <p>{outcomeText(result)}</p>
             <MovePlayers move={result} />
             {(result.status === 'done' || result.status === 'pending') && (
-              <Effect>{takesEffect(result)}</Effect>
+              <Effect>{takesEffect(sport, result)}</Effect>
             )}
           </div>
         </div>

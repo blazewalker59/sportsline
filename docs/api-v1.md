@@ -340,7 +340,7 @@ The same actions as the web app, through the same functions with the same valida
 | `read` | every `GET` above | on |
 | `account` | Follows, Reactions, Read Marker, League order, price display, Who Has? answers, Alert levels | on |
 | `trade` | cash out; Agents' trades (list, approve, reject) | **off** |
-| `roster` | ESPN roster moves | **off** |
+| `roster` | ESPN roster moves and lineups | **off** |
 
 The Viewer switches `trade` ("Can cash out") and `roster` ("Can make roster moves") on or off per device on the Agents page, in the web app. Nothing on `/api/v1` changes a token's scopes. Without one: 403 `{"error":{"code":"missing_scope","scope":"trade","message":"…"}}`; show the message (it says where to switch it on).
 

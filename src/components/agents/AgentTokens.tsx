@@ -250,7 +250,7 @@ function MacAppScopes({
     {
       scope: 'roster' as const,
       label: 'Can make roster moves',
-      note: 'Add, claim and drop Players in your ESPN leagues.',
+      note: 'Add, drop and claim players, and set your lineup, in your ESPN leagues.',
     },
   ]
   return (
@@ -266,7 +266,7 @@ function MacAppScopes({
               if (
                 on &&
                 !confirm(
-                  `Let “${t.name}” ${o.scope === 'trade' ? 'cash out Predictions and approve trades' : 'make roster moves'}? You can switch it off here at any time.`,
+                  `Let “${t.name}” ${o.scope === 'trade' ? 'cash out Predictions and approve trades' : 'add, drop and claim players, and set your lineup, on ESPN'}? You can switch it off here at any time.`,
                 )
               )
                 return

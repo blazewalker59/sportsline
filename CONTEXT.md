@@ -255,7 +255,7 @@ One stat a head-to-head category league plays (runs, ERA, FG%, turnovers): each 
 _Avoid_: cat, stat category
 
 **ESPN connection**:
-A Viewer's link to their ESPN fantasy leagues, through their ESPN session cookies (docs/adr/0004). Read-only by Sportsline's choice, not ESPN's, except for the Roster moves a Viewer turns on and confirms (docs/adr/0010).
+A Viewer's link to their ESPN fantasy leagues, through their ESPN session cookies (docs/adr/0004). Read-only by Sportsline's choice, not ESPN's, except for the Roster moves and Lineup changes a Viewer turns on and makes (docs/adr/0010).
 _Avoid_: login, integration
 
 **Sleeper connection**:

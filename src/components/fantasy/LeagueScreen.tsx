@@ -27,6 +27,7 @@ import type { MoveIntent } from './MoveSheet'
 import type { FantasyLeagueView } from '@/lib/fantasy/server'
 import type { LeagueMatchup, LeagueMatchupSide } from '@/lib/fantasy/matchup'
 import type { FantasyMove } from '@/lib/fantasy/moves'
+import type { FantasySport } from '@/lib/fantasy/sports'
 import type { Standings } from '@/lib/fantasy/standings'
 import type { GameSummary } from '@/lib/model/timeline'
 import { AppHeader } from '@/components/layout/AppHeader'
@@ -303,6 +304,7 @@ function PlayersTab({ league }: { league: FantasyLeagueView }) {
       )}
       {moves && (
         <YourMoves
+          sport={league.sport}
           moves={moves.moves}
           canDrop={moves.roster.length > 0}
           onDrop={() => setIntent({ kind: 'drop' })}
@@ -344,7 +346,11 @@ function PlayersTab({ league }: { league: FantasyLeagueView }) {
 }
 
 /** When a listed move takes effect: nothing once that day is over. */
-function effectOf(m: FantasyMove, now: number | null): string | null {
+function effectOf(
+  sport: FantasySport,
+  m: FantasyMove,
+  now: number | null,
+): string | null {
   if (m.status !== 'done' && m.status !== 'pending') return null
   if (m.kind === 'add' || m.kind === 'drop') {
     const day = m.landsOn?.date ?? sportsDayOf(new Date(m.createdAt))
@@ -354,15 +360,17 @@ function effectOf(m: FantasyMove, now: number | null): string | null {
     )
       return null
   }
-  return takesEffect(m)
+  return takesEffect(sport, m)
 }
 
 /** The Viewer's latest moves in the league with how each came out, and Drop. */
 function YourMoves({
+  sport,
   moves,
   canDrop,
   onDrop,
 }: {
+  sport: FantasySport
   moves: ReadonlyArray<FantasyMove>
   canDrop: boolean
   onDrop: () => void
@@ -389,9 +397,9 @@ function YourMoves({
             <li key={m.id} className="flex items-start gap-2 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <MovePlayers move={m} />
-                {effectOf(m, now) && (
+                {effectOf(sport, m, now) && (
                   <span className="block text-2xs text-balance">
-                    {effectOf(m, now)}
+                    {effectOf(sport, m, now)}
                   </span>
                 )}
                 {m.reason && (
