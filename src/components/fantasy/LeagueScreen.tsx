@@ -13,6 +13,7 @@ import { Link } from '@tanstack/react-router'
 import { Fragment, useState } from 'react'
 import { ActivityFeed } from './ActivityFeed'
 import { AvailablePlayers } from './AvailablePlayers'
+import { MovePlayers } from './MovePlayers'
 import { MoveSheet } from './MoveSheet'
 import { MatchupSheet } from './FantasyParts'
 import { LeadersView } from './LeadersView'
@@ -47,7 +48,8 @@ import {
   moveOptionsQuery,
   whatIfQuery,
 } from '@/lib/fantasy/queries'
-import { MOVE_STATUS, landsLabel, moveSummary } from '@/lib/fantasy/moves'
+import { MOVE_STATUS, takesEffect } from '@/lib/fantasy/moves'
+import { sportsDayOf } from '@/lib/model/sportsDay'
 import { timeAgo, useNow } from '@/components/timeline/format'
 import { SPORTS } from '@/lib/fantasy/sports'
 import { useFantasyLeague } from '@/lib/fantasy/useFantasy'
@@ -341,6 +343,20 @@ function PlayersTab({ league }: { league: FantasyLeagueView }) {
   )
 }
 
+/** When a listed move takes effect: nothing once that day is over. */
+function effectOf(m: FantasyMove, now: number | null): string | null {
+  if (m.status !== 'done' && m.status !== 'pending') return null
+  if (m.kind === 'add' || m.kind === 'drop') {
+    const day = m.landsOn?.date ?? sportsDayOf(new Date(m.createdAt))
+    if (
+      m.landsOn?.isNow &&
+      (now === null || day !== sportsDayOf(new Date(now)))
+    )
+      return null
+  }
+  return takesEffect(m)
+}
+
 /** The Viewer's latest moves in the league with how each came out, and Drop. */
 function YourMoves({
   moves,
@@ -371,14 +387,15 @@ function YourMoves({
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
           {moves.map((m) => (
             <li key={m.id} className="flex items-start gap-2 px-3 py-2">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold">
-                  {moveSummary(m)}
-                </span>
+              <div className="min-w-0 flex-1">
+                <MovePlayers move={m} />
+                {effectOf(m, now) && (
+                  <span className="block text-2xs">{effectOf(m, now)}</span>
+                )}
                 {m.reason && (
                   <span className="block text-2xs text-muted">{m.reason}</span>
                 )}
-              </span>
+              </div>
               <span className="shrink-0 text-right text-2xs">
                 <span
                   className={cn(
@@ -391,9 +408,6 @@ function YourMoves({
                   )}
                 >
                   {MOVE_STATUS[m.status]}
-                  {m.status === 'done' &&
-                    landsLabel(m.landsOn) &&
-                    ` · ${landsLabel(m.landsOn)}`}
                 </span>
                 {now !== null && (
                   <span className="block text-3xs text-muted uppercase">

@@ -44,12 +44,19 @@ const sheet = (intent: MoveIntent, isNow: boolean) => {
 }
 
 describe('MoveSheet', () => {
-  it('shows the day an add lands, only when it isn’t today', () => {
-    expect(sheet({ kind: 'add', player }, false)).toContain('In Sat')
-    expect(sheet({ kind: 'add', player }, true)).not.toContain('Sat')
+  it('says once when the move takes effect', () => {
+    const later = sheet({ kind: 'add', player }, false)
+    expect(later.split('Takes effect Saturday, December 26')).toHaveLength(2)
+    expect(sheet({ kind: 'add', player }, true)).toContain('Takes effect today')
+    expect(sheet({ kind: 'claim', player }, false)).toContain(
+      'Takes effect when waivers run, if your claim wins',
+    )
   })
 
-  it('gives a claim no day', () => {
-    expect(sheet({ kind: 'claim', player }, false)).not.toContain('Sat')
+  it('marks who’s added with a + read as “Add”, and names the button', () => {
+    const html = sheet({ kind: 'add', player }, true)
+    expect(html).toMatch(/aria-label="Add"[^>]*>\+</)
+    expect(html).toContain('Confirm add<')
+    expect(sheet({ kind: 'drop' }, true)).toContain('Confirm drop<')
   })
 })
