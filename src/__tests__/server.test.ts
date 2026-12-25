@@ -3,6 +3,8 @@
  * and the Scheduler kick. Dependencies are stand-ins.
  */
 
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
 import {
   afterEach,
   beforeAll,
@@ -196,6 +198,24 @@ describe('worker routing', () => {
       ctx(),
     )
     expect(write.status).toBe(308)
+  })
+
+  it('names the iPhone app to Apple, with production’s own settings', async () => {
+    const { config } = ts.parseConfigFileTextToJson(
+      'wrangler.jsonc',
+      readFileSync('wrangler.jsonc', 'utf8'),
+    ) as { config: { env: { production: { vars: Record<string, string> } } } }
+    const { vars } = config.env.production
+    const res = await get(
+      `https://${vars.CANONICAL_HOST}/.well-known/apple-app-site-association`,
+      { ...testEnv(), ...vars },
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get('location')).toBeNull()
+    expect(res.headers.get('content-type')).toBe('application/json')
+    expect(await res.json()).toEqual({
+      webcredentials: { apps: ['V9VDN6JF7R.dev.sportsline.phone'] },
+    })
   })
 
   it('answers /health and starts the scheduler', async () => {
