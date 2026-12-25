@@ -80,10 +80,12 @@ Developer Mode on the phone, and run `native/ios/device.sh` with your personal t
 | Works | Doesn't |
 |---|---|
 | The app itself, on your own phone | Lasts **7 days**, then stops opening until it's installed again |
-| Sign-in the Mac app's way (loopback), which the server offers today | **Associated Domains**, so not the universal link |
+| Sign-in the Mac app's way (loopback) | **Associated Domains**, so not the universal link |
 | Keychain, haptics, local notifications | **Push** |
 | | TestFlight, or anyone else's phone |
 
+- It signs with `ios/Personal.entitlements`, which is empty. Leaving entitlements unset isn't enough: Xcode then still asks
+  for the app's own, with Associated Domains, and a free team is refused.
 - It uses its own id, `dev.sportsline.phone.personal`. **Never use `dev.sportsline.phone` with a free team**: an id it
   has used may not be available to the paid team.
 - Loopback sign-in can fail if you leave the sheet for a passcode app, as iOS may suspend ours. Try again without leaving.
