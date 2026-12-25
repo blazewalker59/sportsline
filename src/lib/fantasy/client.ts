@@ -15,6 +15,7 @@ import type { WireAvailable } from './freeAgents'
 import type { WireLineupChange } from './lineup'
 import type { WireMove } from './moves'
 import type { WireProSchedule } from './proSchedule'
+import type { FetchOptions } from '@/lib/sources/pool'
 import {
   BROWSER_USER_AGENT,
   fetchWithRetry,
@@ -45,6 +46,7 @@ async function get<T>(
   session: EspnSession | null,
   /** ESPN's x-fantasy-filter: which of a view's records to send. */
   filter?: unknown,
+  options?: FetchOptions,
 ): Promise<T> {
   const headers: Record<string, string> = {
     accept: 'application/json',
@@ -54,7 +56,7 @@ async function get<T>(
   if (session) {
     headers.cookie = `espn_s2=${session.espnS2}; SWID=${bracedSwid(session.swid)}`
   }
-  const res = await fetchWithRetry(url, { headers })
+  const res = await fetchWithRetry(url, { headers }, undefined, options)
   if (!res.ok) {
     throw new EspnError(res.status, `ESPN ${res.status}`)
   }
@@ -209,6 +211,7 @@ export async function proSchedule(
   sport: FantasySport,
   season: number,
   now: number = Date.now(),
+  options?: FetchOptions,
 ): Promise<WireProSchedule> {
   const key = `${sport}:${season}`
   const kept = schedules.get(key)
@@ -216,9 +219,39 @@ export async function proSchedule(
   const wire = await get<WireProSchedule>(
     `https://lm-api-reads.fantasy.espn.com/apis/v3/games/${SPORTS[sport].code}/seasons/${season}?view=proTeamSchedules_wl`,
     null,
+    undefined,
+    options,
   )
   schedules.set(key, { at: now, wire })
   return wire
+}
+
+/** How long a Lineup waits for the schedule, and leaves one that failed. */
+const QUICK_SCHEDULE_MS = 1_000
+const SCHEDULE_DOWN_MS = 60_000
+const downUntil = new Map<string, number>()
+
+/**
+ * The pro schedule where it's only for show: one short try, then the last
+ * one this isolate read, however old, or null. Never rejects.
+ */
+export async function quickSchedule(
+  sport: FantasySport,
+  season: number,
+  now: number = Date.now(),
+): Promise<WireProSchedule | null> {
+  const key = `${sport}:${season}`
+  const last = () => schedules.get(key)?.wire ?? null
+  if (now < (downUntil.get(key) ?? 0)) return last()
+  try {
+    return await proSchedule(sport, season, now, {
+      attempts: 1,
+      timeoutMs: QUICK_SCHEDULE_MS,
+    })
+  } catch {
+    downUntil.set(key, now + SCHEDULE_DOWN_MS)
+    return last()
+  }
 }
 
 export interface PlayerCard {

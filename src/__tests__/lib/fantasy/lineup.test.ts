@@ -28,6 +28,8 @@ const state = vi.hoisted(() => ({
   /** What ESPN answers, and whether it makes the change. */
   reply: { status: 200, body: {} } as { status: number | null; body: unknown },
   makes: true,
+  /** In place of the schedule: one that's slow, or down. */
+  schedule: null as Promise<null> | null,
 }))
 
 vi.mock('@/lib/db', async (original) => ({
@@ -108,7 +110,8 @@ vi.mock('@/lib/fantasy/client', async (original) => ({
     state.reads.push(day)
     return Promise.resolve(leagueOn(day ?? 40))
   },
-  proSchedule: () =>
+  quickSchedule: () =>
+    state.schedule ??
     Promise.resolve({
       settings: {
         proTeams: [
@@ -209,6 +212,7 @@ describe.skipIf(!isBun)('setting a lineup', () => {
       posts: [],
       reply: { status: 200, body: {} },
       makes: true,
+      schedule: null,
     })
     const made = await sqliteDb()
     db = made.db as unknown as Db.Database
@@ -345,6 +349,31 @@ describe.skipIf(!isBun)('setting a lineup', () => {
           { name: 'Pat Point', from: 'PG', to: 'Bench' },
           { name: 'Ben Bench', from: 'Bench', to: 'PG' },
         ],
+      })
+    })
+
+    it('never waits for the schedule, which only names the day', async () => {
+      const r = await change({ 4: 11 })
+      state.schedule = new Promise(() => {})
+      const made = await send(r)
+      expect(made).toMatchObject({
+        status: 'done',
+        landsOn: { period: 40, date: null, isNow: true },
+      })
+      expect(state.posts).toHaveLength(1)
+    })
+
+    it('reads, and refuses for a new day, without a schedule', async () => {
+      state.schedule = Promise.resolve(null)
+      expect((await read()).rows[0].player).toMatchObject({
+        games: null,
+        lock: { locked: false, at: null },
+      })
+      const r = await change({ 5: 12 })
+      state.status = { transactionScoringPeriod: 41 }
+      await expect(send(r)).rejects.toMatchObject({
+        message: 'This now takes effect on another day. Confirm again.',
+        landsOn: { period: 41, date: null, isNow: false },
       })
     })
 

@@ -155,6 +155,7 @@ vi.mock('@/lib/fantasy/client', async (original) => ({
   availablePlayers: () => Promise.resolve(state.available),
   // No pro schedule: Players have no next Game (and nothing leaves the process).
   proSchedule: () => Promise.reject(new Error('offline')),
+  quickSchedule: () => Promise.resolve(null),
   postMove: (...args: Array<unknown>) => {
     state.espnPosts.push(args[4])
     return Promise.resolve({ status: 200, body: { status: 'EXECUTED' } })

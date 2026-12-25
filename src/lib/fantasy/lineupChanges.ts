@@ -12,7 +12,7 @@ import {
   bracedSwid,
   leagueLineup,
   postMove,
-  proSchedule,
+  quickSchedule,
 } from './client'
 import {
   CHANGES_PER_HOUR,
@@ -34,6 +34,7 @@ import { attachOurs, loadSession } from './sync'
 import type { EspnSession } from './client'
 import type { FantasyLineup, LineupChange, WireTeam } from './lineup'
 import type { WireLeague } from './matchup'
+import type { WireProSchedule } from './proSchedule'
 import type { Device } from '@/lib/agents/tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { fantasyLeagues } from '@/lib/db/schema'
@@ -151,9 +152,6 @@ async function readTeam(
   return { league, team }
 }
 
-const readSchedule = (row: LeagueRow) =>
-  proSchedule(row.sport, row.season).catch(() => null)
-
 async function sessionOf(env: Env, viewerId: string): Promise<EspnSession> {
   const session = await loadSession(env, viewerId)
   if (!session) throw new UserError('Connect ESPN again to see your lineup.')
@@ -207,7 +205,7 @@ export async function readLineup(
   const session = await sessionOf(env, viewerId)
   const [{ league, team }, schedule, enabled] = await Promise.all([
     readTeam(session, row, wanted),
-    readSchedule(row),
+    quickSchedule(row.sport, row.season),
     movesEnabled(db, viewerId),
   ])
   const shown = wanted ?? movePeriods(league).current
@@ -315,23 +313,28 @@ export async function changeLineup(
 
   const { sport } = row
   const session = await sessionOf(env, viewerId)
-  const [shown, schedule] = await Promise.all([
-    readTeam(session, row, request.period),
-    readSchedule(row),
-  ])
+  // Only for the dates it names: a change never waits for it.
+  let schedule: WireProSchedule | null = null
+  const scheduled = quickSchedule(sport, row.season).then((wire) => {
+    schedule = wire
+  })
+  const shown = await readTeam(session, row, request.period)
   const { current, lands } = movePeriods(shown.league)
   if (request.period > lastPeriod(shown.league))
     throw new UserError('That’s after the season ends.')
-  const moved = (to: number) => {
+  const moved = async (to: number) => {
+    // Nothing is being sent, and the new day is the answer: worth a wait.
+    await scheduled
     const landsOn = landing(sport, schedule, shown.league, to)
-    return new LandingChanged(
-      `This now ${takesEffect({ kind: 'add', landsOn })?.replace('Takes', 'takes')}. Confirm again.`,
-      landsOn,
-    )
+    const said =
+      landsOn.isNow || landsOn.date || sport === 'football'
+        ? takesEffect({ kind: 'add', landsOn })?.replace('Takes', 'takes')
+        : 'takes effect on another day'
+    return new LandingChanged(`This now ${said}. Confirm again.`, landsOn)
   }
   // The day turned over since they were shown it.
   if (request.period < current)
-    throw moved(
+    throw await moved(
       landingPeriod(sport, shown.league, shown.team, current, request.moves),
     )
   const locked = lockedIn(shown.team, request.moves)
@@ -348,7 +351,7 @@ export async function changeLineup(
     request.period,
     request.moves,
   )
-  if (to !== request.landsOn) throw moved(to)
+  if (to !== request.landsOn) throw await moved(to)
   // An IR move past the one day it can land on.
   if (
     request.period > lands &&
@@ -367,6 +370,13 @@ export async function changeLineup(
   const plan = planLineup(sport, landed.league, landed.team, request.moves)
   if ('refused' in plan) throw new UserError(plan.refused)
 
+  const dates = () => ({
+    period: {
+      period: request.period,
+      date: landing(sport, schedule, shown.league, request.period).date,
+    },
+    landsOn: landing(sport, schedule, shown.league, to),
+  })
   const stamp = now.toISOString()
   // The league's one change on its way is its own unique row (schema.ts),
   // so of two at once only one is recorded, and only that one is sent.
@@ -376,11 +386,7 @@ export async function changeLineup(
       id: request.changeId,
       viewerId,
       leagueRowId: row.id,
-      period: {
-        period: request.period,
-        date: landing(sport, schedule, shown.league, request.period).date,
-      },
-      landsOn: landing(sport, schedule, shown.league, to),
+      ...dates(),
       moves: plan.moves,
       request: requestKey(request),
       status: 'sending',
@@ -412,6 +418,8 @@ export async function changeLineup(
   )
   const read = readMoveReply('add', reply.status, reply.body)
   const outcome = {
+    // The schedule may have come while ESPN was answering.
+    ...dates(),
     status:
       read.status === 'done' || read.status === 'refused'
         ? read.status
