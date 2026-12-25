@@ -43,7 +43,6 @@ export function StakeTags({
             fantasy.side === 'mine' ? 'text-live' : 'text-notable',
           )}
         >
-          <Dot mine={fantasy.side === 'mine'} />
           {fantasy.side === 'mine' ? '★ Your starter' : 'Opponent'} ·{' '}
           {fantasy.names.join(', ')}
         </span>
@@ -54,7 +53,6 @@ export function StakeTags({
           data-stake="leg"
           className="inline-flex items-center gap-1.5 text-live tabular-nums"
         >
-          <Dot mine />
           {leg.title}
           {leg.progress && (
             <>
@@ -69,18 +67,6 @@ export function StakeTags({
         </span>
       ))}
     </span>
-  )
-}
-
-function Dot({ mine }: { mine: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        'size-1.5 shrink-0 rounded-full',
-        mine ? 'bg-signal' : 'bg-notable',
-      )}
-    />
   )
 }
 

@@ -19,7 +19,6 @@ import { InlineError, ScreenError } from '@/components/layout/RouteStates'
 import { CardSkeleton, RowsSkeleton } from '@/components/layout/Skeleton'
 import { GRIP_DOTS, useDragReorder } from '@/components/layout/useDragReorder'
 import { LeagueLogo } from '@/components/brand/LeagueLogo'
-import { timeAgo, useNow } from '@/components/timeline/format'
 import { SPORTS } from '@/lib/fantasy/sports'
 import {
   useAddFantasyLeague,
@@ -80,7 +79,6 @@ export function FantasyScreen() {
 
 /** ESPN and Sleeper: each connected or not, connected from right here. */
 function Connections() {
-  const now = useNow()
   const espn = useEspnConnection()
   const sleeper = useSleeperConnection()
   const sync = useSyncFantasy()
@@ -94,22 +92,15 @@ function Connections() {
     false,
   )
   const open = chosen === undefined ? (returning ? 'espn' : null) : chosen
-  const status = (c: {
-    status: 'ok' | 'error'
-    lastError: string | null
-    syncedAt: string | null
-  }) =>
-    c.status === 'error'
-      ? (c.lastError ?? 'Last sync failed')
-      : c.syncedAt
-        ? `Synced ${timeAgo(c.syncedAt, now)}`
-        : 'Syncing…'
+  /** Said only when the last sync failed. */
+  const failure = (c: { status: 'ok' | 'error'; lastError: string | null }) =>
+    c.status === 'error' ? (c.lastError ?? 'Last sync failed') : null
   const rows = [
     {
       key: 'espn' as const,
       name: 'ESPN',
       data: espn.data,
-      detail: espn.data ? status(espn.data) : 'Not connected',
+      detail: espn.data ? failure(espn.data) : 'Not connected',
       disconnect: () => {
         if (
           window.confirm('Disconnect ESPN and delete its cookies and leagues?')
@@ -122,7 +113,9 @@ function Connections() {
       name: 'Sleeper',
       data: sleeper.data,
       detail: sleeper.data
-        ? `@${sleeper.data.username} · ${status(sleeper.data)}`
+        ? [`@${sleeper.data.username}`, failure(sleeper.data)]
+            .filter(Boolean)
+            .join(' · ')
         : 'Not connected',
       disconnect: () => {
         if (window.confirm('Disconnect Sleeper and remove its leagues?'))
@@ -148,22 +141,19 @@ function Connections() {
         {rows.map((r) => (
           <li key={r.key}>
             <div className="flex items-center gap-3 px-3 py-2.5 text-sm">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'led',
-                  !r.data
-                    ? 'led-off'
-                    : r.data.status === 'ok'
-                      ? 'led-ink'
-                      : 'bg-negative shadow-none',
-                )}
-              />
+              {r.data?.status === 'error' && (
+                <span
+                  aria-hidden="true"
+                  className="led bg-negative shadow-none"
+                />
+              )}
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{r.name}</span>
-                <span className="block truncate text-xs text-muted">
-                  {r.detail}
-                </span>
+                {r.detail && (
+                  <span className="block truncate text-xs text-muted">
+                    {r.detail}
+                  </span>
+                )}
               </span>
               {r.data ? (
                 <button

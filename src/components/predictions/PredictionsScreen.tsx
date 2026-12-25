@@ -29,7 +29,6 @@ import { AppHeader } from '@/components/layout/AppHeader'
 import { SectionLabel } from '@/components/signal/Section'
 import { InlineError, ScreenError } from '@/components/layout/RouteStates'
 import { CardSkeleton, RowsSkeleton } from '@/components/layout/Skeleton'
-import { timeAgo, useNow } from '@/components/timeline/format'
 import {
   useConnectKalshi,
   useDisconnectKalshi,
@@ -151,7 +150,6 @@ const FIELD =
   'well rounded-control px-3 py-2 font-mono text-sm tracking-normal text-foreground normal-case'
 
 function Connected() {
-  const now = useNow()
   const connection = useKalshiConnection()
   const list = usePredictions()
   const sync = useSyncKalshi()
@@ -194,22 +192,16 @@ function Connected() {
       <section className="flex flex-col gap-3">
         <SectionLabel title="Kalshi" index="E4" />
         <div className="flex items-center gap-3 rounded-card bg-surface px-4 py-3 text-sm">
-          <span
-            aria-hidden="true"
-            className={cn(
-              'led shadow-none',
-              c.status === 'ok' ? 'bg-positive' : 'bg-negative',
-            )}
-          />
+          {c.status === 'error' && (
+            <span aria-hidden="true" className="led bg-negative shadow-none" />
+          )}
           <span className="min-w-0 flex-1">
             <span className="block font-semibold">Kalshi connected</span>
-            <span className="block truncate text-3xs text-muted uppercase">
-              {c.status === 'error'
-                ? (c.lastError ?? 'Last sync failed')
-                : c.syncedAt
-                  ? `Synced ${timeAgo(c.syncedAt, now)}`
-                  : 'Syncing…'}
-            </span>
+            {c.status === 'error' && (
+              <span className="block truncate text-3xs text-muted uppercase">
+                {c.lastError ?? 'Last sync failed'}
+              </span>
+            )}
           </span>
           <button
             type="button"

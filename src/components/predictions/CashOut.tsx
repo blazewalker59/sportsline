@@ -441,10 +441,7 @@ function Checked({
         role="status"
         className="flex flex-col gap-3 rounded-card bg-surface p-4"
       >
-        <span className="flex items-center gap-2 text-3xs text-muted uppercase">
-          <span aria-hidden="true" className="led led-pulse" />
-          Checking with Kalshi…
-        </span>
+        <span className={LABEL}>Checking with Kalshi…</span>
         <p className="text-sm">
           Kalshi’s answer didn’t reach us, so it may have sold. Checking;
           nothing is sent again.
@@ -758,10 +755,7 @@ function ComboCashOut({
       </div>
     ) : (
       <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-        <span className="flex items-center gap-2 text-3xs text-muted uppercase">
-          <span aria-hidden="true" className="led led-pulse" />
-          Asking Kalshi’s market makers
-        </span>
+        <span className={LABEL}>Asking Kalshi’s market makers</span>
         <Meter
           value={waited / QUOTE_WAIT_MS}
           segments={24}

@@ -92,11 +92,7 @@ function Champions({ history }: { history: LeagueHistory }) {
                 <span className="flex items-center gap-2 text-sm font-semibold">
                   <span className="truncate">{c.champion.manager}</span>
                   {c.mine && (
-                    <span className="inline-flex shrink-0 items-center gap-1 text-3xs font-normal text-scoring uppercase">
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-signal"
-                      />
+                    <span className="shrink-0 text-3xs font-normal text-live uppercase">
                       You
                     </span>
                   )}
@@ -112,13 +108,7 @@ function Champions({ history }: { history: LeagueHistory }) {
               </span>
             )}
             {c.champion ? (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'w-3.5 text-center text-xs',
-                  c.mine && 'text-scoring',
-                )}
-              >
+              <span aria-hidden="true" className="w-3.5 text-center text-xs">
                 ●
               </span>
             ) : (

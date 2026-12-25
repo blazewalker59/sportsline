@@ -134,10 +134,6 @@ function Back({ play }: { play: DemoPlay }) {
       <span className="mt-auto flex items-center gap-1.5 text-[12.5px] leading-snug">
         {play.stake ? (
           <>
-            <span
-              aria-hidden="true"
-              className="size-1.5 rounded-full bg-signal"
-            />
             <span className="font-semibold">
               {play.stake.kind === 'prediction' ? 'Prediction' : 'Fantasy'}
             </span>
