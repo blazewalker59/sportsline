@@ -18,6 +18,9 @@ export const PAUSE_SECONDS: Record<Pause, number> = { long: 60, short: 20 }
 /** Pre-game, a LiveGame wakes this long before first pitch/puck/tip. */
 export const WARMUP_MINUTES = 15
 
+/** A Game still live this long after it started has been lost track of. */
+export const STUCK_AFTER_MS = 12 * 3_600_000
+
 /** Milliseconds until the next poll, or null to stop polling. */
 export function nextPollDelay(
   status: GameStatus,

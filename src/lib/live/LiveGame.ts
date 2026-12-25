@@ -17,6 +17,7 @@ import {
 } from './diff'
 import { chunk, resolve } from './identity'
 import {
+  STUCK_AFTER_MS,
   TRANSIENT_REPORT_AFTER,
   isRateLimited,
   isTransient,
@@ -417,7 +418,14 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
     // Sources without wall-clock times give estimates (SourceItem
     // .timeEstimated). An item first seen on a live poll happened about now;
     // only a Game's history, backfilled on the first poll, keeps the estimate.
-    const backfilling = !(await this.ctx.storage.get<boolean>(POLLED_KEY))
+    // So does what's found once polling gave up and the Game was long over
+    // (finishStuckGames): it's no news either.
+    const lostTrack =
+      ((await this.ctx.storage.get<number>(ERRORS_KEY)) ?? 0) >=
+        MAX_CONSECUTIVE_ERRORS &&
+      Date.now() - Date.parse(snapshot.startsAt) > STUCK_AFTER_MS
+    const backfilling =
+      lostTrack || !(await this.ctx.storage.get<boolean>(POLLED_KEY))
     /** Items this poll is the first to record: candidates for Alerts. */
     const freshIds = new Set<string>()
 
