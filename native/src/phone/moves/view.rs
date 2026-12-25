@@ -12,7 +12,7 @@ use super::super::{Frame, TOUCH, icons, wide_key};
 use super::record::{Kind, Move, Over};
 use super::{Face, Stage, again, bid, bids, check_now, checking_now, close, confirm, kind, options, pick, ready, start, step_bid};
 use crate::api::accounts::FantasyLeague;
-use crate::api::actions::{AvailablePlayer, CLAIM_EFFECT, FantasyMove, LandsOn, MovePlayer};
+use crate::api::actions::{AvailablePlayer, CLAIM_EFFECT, Counts, FantasyMove, MovePlayer};
 use crate::app::{Load, State};
 use crate::media::source::fantasy_headshot;
 use crate::timeline::sports_day_of;
@@ -157,12 +157,13 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
         );
     }
     let today = Some(sports_today(s));
+    let by = s.counts(&l.id);
     let others: Vec<_> = m.moves.iter().filter(|r| lock.is_none_or(|h| h.mv.id != r.id)).collect();
     let shown = if s.phone.moves.all { others.len() } else { LATEST - rows.len() };
     for r in others.iter().take(shown) {
         let bid = r.bid.map(|b| b as i64).filter(|_| kind(r) == Kind::Claim);
         let (said, ink) = status(r, k);
-        let under: Vec<String> = r.reason.clone().into_iter().chain(effect(r, today)).collect();
+        let under: Vec<String> = r.reason.clone().into_iter().chain(effect(r, today, by)).collect();
         let what = moved(&r.add, &r.drop, bid, TEXT_SM_SEMI, k);
         rows.push(line(what, &under, &format!("{said} · {}", ago(&r.created_at)), ink, k).role("listitem"));
     }
@@ -194,13 +195,15 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
 }
 
 /// When a listed move takes effect, until that day is over.
-fn effect(r: &FantasyMove, today: Option<NaiveDate>) -> Option<String> {
+fn effect(r: &FantasyMove, today: Option<NaiveDate>, by: Counts) -> Option<String> {
     match (r.status.as_str(), kind(r)) {
         ("pending", Kind::Claim) => Some(CLAIM_EFFECT.into()),
         ("done" | "pending", Kind::Add | Kind::Drop) => {
             let lands = r.lands_on.as_ref()?;
             let day = || lands.date.or_else(|| parse_instant(&r.created_at).map(sports_day_of));
-            (!lands.is_now || day() == today).then(|| lands.effect())
+            // A day that has a date, or a week, is still to come while it isn't now's. One without was the day after.
+            let ahead = !lands.is_now && (lands.date.is_some() || by.weeks);
+            (ahead || day() == today).then(|| lands.effect(by))
         }
         _ => None,
     }
@@ -273,7 +276,7 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
             let effect = if x.kind == Kind::Claim {
                 Some(CLAIM_EFFECT.into())
             } else {
-                x.moved.clone().or_else(|| x.lands.as_ref().map(LandsOn::effect))
+                x.moved.clone().or_else(|| x.lands.as_ref().map(|l| l.effect(s.counts(&x.league_id))))
             };
             (title(x.kind, x.drop.is_some()), body, effect, vec![key])
         }
@@ -486,7 +489,7 @@ fn picker(s: &State, x: &super::Sheet, k: Sig) -> El {
 // ---------------------------------------------------------------- Once it's sent
 
 /// How it came out, in a head and a line.
-pub fn words(mv: &Move, over: &Over) -> (&'static str, String) {
+pub fn words(mv: &Move, over: &Over, by: Counts) -> (&'static str, String) {
     match over {
         Over::Record(r) => match r.status.as_str() {
             "done" => {
@@ -496,7 +499,7 @@ pub fn words(mv: &Move, over: &Over) -> (&'static str, String) {
                     Kind::Claim => "Claim won",
                     Kind::Drop => "Dropped",
                 };
-                (what, r.lands_on.as_ref().map(|l| l.effect()).unwrap_or_default())
+                (what, r.lands_on.as_ref().map(|l| l.effect(by)).unwrap_or_default())
             }
             "pending" => ("Waiting on waivers", CLAIM_EFFECT.into()),
             "lost" => ("Another team won the claim", String::new()),
@@ -522,7 +525,7 @@ fn sent_sheet(s: &State, h: &super::Held, f: Frame) -> (El, Vec<El>) {
         }
         Stage::Over(o) => {
             foot.push(wide_key("move-done", "Close", true, k).on_press(close));
-            words(&h.mv, o)
+            words(&h.mv, o, s.counts(&h.mv.league_id))
         }
     };
     let mut c = well(col(), k).key("move-outcome").role("status").w_full().min_w(0.0).padding(16.0).gap(6.0).radius(18.0);

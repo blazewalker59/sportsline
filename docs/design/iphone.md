@@ -387,6 +387,9 @@ or a development build talking to a server on this Mac, show it.
 - **What's there:** starters in the server's slot order with the empty places among them, then Bench and IR. A starter
   who is out, suspended or without a Game, and an empty place, are counted under TO FIX. Games that couldn't be read
   (`games: null`) say nothing and aren't counted.
+- **When it takes effect:** the server's date; "Week 17" only in football. ESPN's schedule can be down, and then a day has no date:
+  "today" if it's now's, "tomorrow" only if it's the next period, else "later". The add/drop sheet says the same
+  (`LandsOn::effect`), in the app's own words even when the server sends some. The strip is then Today and Tomorrow.
 - **The day** is a strip of keys, today first, with its full date as the heading. Football has its week and no strip.
 - **To move someone,** tap them: only the places the server gives them stay lit. Tap one and it's sent, with no
   Confirm. A tap on an empty place first works the same way round, or opens PLAYERS for that slot.

@@ -13,7 +13,7 @@ use super::{Ui, loading_or_error};
 use crate::api::League;
 use crate::api::accounts::Prediction;
 use crate::api::actions::{
-    CLAIM_EFFECT, FantasyPlayers, LandsOn, MoveDraft, MoveOptions, REACTIONS, Scope, TradeProposal, Trading, goes_to_waivers,
+    CLAIM_EFFECT, FantasyPlayers, MoveDraft, MoveOptions, REACTIONS, Scope, TradeProposal, Trading, goes_to_waivers,
 };
 use crate::app::act::{HOLD, MoveState, move_outcome, pending};
 use crate::app::extras::CountMode;
@@ -727,8 +727,13 @@ pub fn roster_section(s: &State, league_id: &str, k: Sig) -> Option<El> {
         );
     }
     c = c.child(panel(k).child(list));
+    let (by, today) = (s.counts(league_id), super::matchup::sports_today(s));
     for mv in m.moves.iter().take(5) {
-        c = c.child(wrapping(move_outcome(mv)).font(LABEL_LIGHT).color(k.muted).pt(6.0));
+        // A day without a date was the one after it was made: once that's here, it isn't still to come.
+        let made = parse_instant(&mv.created_at).map(crate::timeline::sports_day_of);
+        let past = mv.lands_on.as_ref().is_some_and(|l| l.date.is_none() && !by.weeks) && made != Some(today);
+        let mv = &crate::api::actions::FantasyMove { lands_on: mv.lands_on.clone().filter(|_| !past), ..mv.clone() };
+        c = c.child(wrapping(move_outcome(mv, by)).font(LABEL_LIGHT).color(k.muted).pt(6.0));
     }
     Some(c)
 }
@@ -931,7 +936,7 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         .map(|m| m.roster.iter().map(|p| crate::api::actions::MovePlayer { espn_id: p.espn_id, name: p.name.clone() }).collect())
         .unwrap_or_default();
     let lands = s.moves.get(&sheet.league_id).and_then(|l| l.ready()).and_then(|m| m.lands_on.as_ref());
-    let effect = lands.map(LandsOn::effect);
+    let effect = lands.map(|l| l.effect(s.counts(&sheet.league_id)));
     let (title, confirm, add, drop, effect) = match &sheet.draft {
         MoveDraft::Drop { player } => ("Drop player", "Confirm drop", None, Some(player), effect),
         MoveDraft::Add { add, drop: None } => ("Add player", "Confirm add", Some(add), None, effect),
@@ -1002,8 +1007,9 @@ pub fn move_sheet(s: &State, ui: Ui) -> Option<El> {
         MoveState::Sending => body.child(text("Sending to ESPN…").key("move-sending").font(BODY_BOLD).color(k.fg)),
         MoveState::Checking => body.child(text("No answer yet. Checking your roster…").key("move-checking").font(SMALL).color(k.fg)),
         MoveState::Done(m) => {
-            let today = m.lands_on.as_ref().filter(|l| l.is_now && m.status == "done").map(|l| format!(" {}.", l.effect()));
-            let said = format!("{}{}", move_outcome(m), today.unwrap_or_default());
+            let by = s.counts(&sheet.league_id);
+            let today = m.lands_on.as_ref().filter(|l| l.is_now && m.status == "done").map(|l| format!(" {}.", l.effect(by)));
+            let said = format!("{}{}", move_outcome(m, by), today.unwrap_or_default());
             body.child(wrapping(said).key("move-done").role("status").font(BODY_BOLD).color(k.fg))
         }
         MoveState::Failed(e) => body

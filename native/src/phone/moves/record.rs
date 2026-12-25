@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::actions::{ActionError, FantasyMove, LandsOn, MoveDraft, MoveOptions, MovePlayer};
+use crate::api::actions::{ActionError, Counts, FantasyMove, LandsOn, MoveDraft, MoveOptions, MovePlayer};
 
 pub const SECOND: i64 = 1000;
 pub const MINUTE: i64 = 60 * SECOND;
@@ -150,15 +150,13 @@ fn settled(r: &FantasyMove) -> bool {
 
 /// What the answer to sending it settles; None: look for its record. `lost`: an earlier try had no
 /// answer, so a refusal of a later one doesn't say what became of the first.
-pub fn sent(r: Result<FantasyMove, ActionError>, lost: bool) -> Option<Over> {
+pub fn sent(r: Result<FantasyMove, ActionError>, lost: bool, by: Counts) -> Option<Over> {
     match r {
         Ok(r) => settled(&r).then_some(Over::Record(r)),
         Err(ActionError::Uncertain(_)) => None,
         Err(_) if lost => None,
         Err(ActionError::MissingScope { .. }) => Some(Over::NoSwitch),
-        Err(ActionError::Landing { lands_on, .. }) => {
-            Some(Over::Nothing(format!("This now {}. Nothing changed.", lands_on.effect().replace("Takes", "takes"))))
-        }
+        Err(ActionError::Landing { lands_on, .. }) => Some(Over::Nothing(format!("{}. Nothing changed.", lands_on.now_effect(by)))),
         Err(e) => {
             let why = e.user_message();
             let said = ["Nothing was sent", "othing changed"].iter().any(|w| why.contains(w));
@@ -327,20 +325,20 @@ pub mod tests {
     fn a_refusal_counts_only_when_no_earlier_try_was_lost() {
         let refused = |m: &str| Err(ActionError::Refused { status: 400, code: "bad_request".into(), message: m.into() });
         let scope = || Err(ActionError::MissingScope { scope: Scope::Roster, message: String::new() });
-        assert_eq!(sent(scope(), false), Some(Over::NoSwitch));
-        assert_eq!(sent(scope(), true), None);
+        assert_eq!(sent(scope(), false, Counts::default()), Some(Over::NoSwitch));
+        assert_eq!(sent(scope(), true, Counts::default()), None);
         assert_eq!(
-            sent(refused("Bub Carrington is on another team now."), false),
+            sent(refused("Bub Carrington is on another team now."), false, Counts::default()),
             Some(Over::Nothing("Bub Carrington is on another team now. Nothing changed.".into()))
         );
         assert_eq!(
-            sent(refused("Couldn’t read the league from ESPN. Nothing was sent."), false),
+            sent(refused("Couldn’t read the league from ESPN. Nothing was sent."), false, Counts::default()),
             Some(Over::Nothing("Couldn’t read the league from ESPN. Nothing was sent.".into()))
         );
-        assert_eq!(sent(refused("x"), true), None);
-        assert_eq!(sent(Err(ActionError::Uncertain("cut".into())), false), None);
-        assert_eq!(sent(Ok(record("mv", "unknown", 0)), false), None);
-        assert!(matches!(sent(Ok(record("mv", "pending", 0)), true), Some(Over::Record(_))));
+        assert_eq!(sent(refused("x"), true, Counts::default()), None);
+        assert_eq!(sent(Err(ActionError::Uncertain("cut".into())), false, Counts::default()), None);
+        assert_eq!(sent(Ok(record("mv", "unknown", 0)), false, Counts::default()), None);
+        assert!(matches!(sent(Ok(record("mv", "pending", 0)), true, Counts::default()), Some(Over::Record(_))));
     }
 
     #[test]

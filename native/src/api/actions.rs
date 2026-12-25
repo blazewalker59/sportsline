@@ -209,20 +209,35 @@ pub mod day {
     }
 }
 
+/// What a league counts its periods in, and the one it's in as last read: that can be behind, never ahead.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub weeks: bool,
+    pub now: Option<i64>,
+}
+
 impl LandsOn {
     /// "Takes effect today", "Takes effect Saturday, December 26", or football's "Takes effect Week 17".
-    pub fn effect(&self) -> String {
+    /// A day has no date while ESPN's schedule is down: then "tomorrow" if it's the next one, else "later".
+    pub fn effect(&self, by: Counts) -> String {
         let when = match (self.is_now, self.date) {
             (true, _) => "today".to_string(),
             (_, Some(d)) => d.format("%A, %B %-d").to_string(),
-            _ => format!("Week {}", self.period),
+            _ if by.weeks => format!("Week {}", self.period),
+            _ if by.now == Some(self.period - 1) => "tomorrow".to_string(),
+            _ => "later".to_string(),
         };
         format!("Takes effect {when}")
     }
 
+    /// "This now takes effect Saturday, December 26": it isn't the day it was.
+    pub fn now_effect(&self, by: Counts) -> String {
+        self.effect(by).replacen("Takes", "This now takes", 1)
+    }
+
     /// The same, only when that's later: for a move already made.
-    pub fn later(&self) -> Option<String> {
-        (!self.is_now).then(|| self.effect())
+    pub fn later(&self, by: Counts) -> Option<String> {
+        (!self.is_now).then(|| self.effect(by))
     }
 }
 

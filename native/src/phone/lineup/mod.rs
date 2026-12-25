@@ -477,20 +477,6 @@ fn was_read(s: &mut State, id: &str, period: Option<i64>, asked_at: i64, result:
     true
 }
 
-/// "Takes effect Saturday, December 26". A day has no date while the schedule can't be read: it's
-/// tomorrow, the only later one a change of today's can land on.
-fn takes(l: &LandsOn, weekly: bool) -> String {
-    match l.is_now || weekly || l.date.is_some() {
-        true => l.effect(),
-        false => "Takes effect tomorrow".into(),
-    }
-}
-
-/// "This now takes effect Saturday, December 26".
-fn now_takes(l: &LandsOn, weekly: bool) -> String {
-    takes(l, weekly).replacen("Takes", "This now takes", 1)
-}
-
 /// Nothing was sent: it would land on another day than the one shown. It waits there, with the new day,
 /// for another tap.
 fn ask_again(s: &mut State, id: &str, lands: &LandsOn) {
@@ -499,8 +485,8 @@ fn ask_again(s: &mut State, id: &str, lands: &LandsOn) {
     keep(s);
     let league = kept.league_id.clone();
     s.phone.lineups.feel = Some(Haptic::Notify(HapticOutcome::Warning));
-    let weekly = tab(s, &league).and_then(|t| t.board()).is_none_or(|b| b.weekly());
-    let now_takes = now_takes(lands, weekly);
+    let by = tab(s, &league).and_then(|t| t.board()).map(|b| b.periods.counts());
+    let now_takes = lands.now_effect(by.unwrap_or_else(|| s.counts(&league)));
     voice::say(&now_takes);
     if !on_screen(s, &league) {
         s.notice = Some(Notice { text: format!("{}: {} wasn’t moved. {}.", kept.league, kept.who, now_takes), scope: None });

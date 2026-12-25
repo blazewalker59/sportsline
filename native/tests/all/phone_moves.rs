@@ -313,6 +313,26 @@ fn lands(period: i64, date: &str, is_now: bool) -> LandsOn {
     LandsOn { period, date: date.parse().ok(), is_now }
 }
 
+/// The open league's sport, and the period it's in.
+fn counts(rt: &mut Runtime<State>, sport: &str, period: i64) {
+    rt.update(|s, _| {
+        let listed = match &mut s.fantasy {
+            Load::Ready(f) => f.leagues.iter_mut().find(|l| l.id == ID),
+            _ => None,
+        };
+        let open = match &mut s.league {
+            Some((id, Load::Ready(p))) if id == ID => Some(&mut p.league),
+            _ => None,
+        };
+        for l in listed.into_iter().chain(open) {
+            l.sport = sport.into();
+            if let Some(m) = &mut l.matchup {
+                m.scoring_period = Some(period);
+            }
+        }
+    });
+}
+
 /// The one line that says when.
 fn effect(rt: &Runtime<State>) -> Option<String> {
     rt.elements().into_iter().rfind(|e| !e.exiting && e.key.as_deref() == Some("move-effect")).and_then(|e| e.text)
@@ -333,13 +353,19 @@ const WHEN_WAIVERS: &str = "Takes effect when waivers run, if your claim wins";
 fn the_sheet_says_when_it_takes_effect_once() {
     let mut rt = phone();
     players(&mut rt);
-    for (when, said_) in [
-        (None, None),
-        (Some(lands(67, "2026-12-25", true)), Some("Takes effect today")),
-        (Some(lands(68, "2026-12-26", false)), Some("Takes effect Saturday, December 26")),
-        (Some(LandsOn { period: 17, date: None, is_now: false }), Some("Takes effect Week 17")),
-        (Some(LandsOn { period: 16, date: None, is_now: true }), Some("Takes effect today")),
+    let undated = |period, is_now| Some(LandsOn { period, date: None, is_now });
+    for (sport, now, when, said_) in [
+        ("basketball", 67, None, None),
+        ("basketball", 67, Some(lands(67, "2026-12-25", true)), Some("Takes effect today")),
+        ("basketball", 67, Some(lands(68, "2026-12-26", false)), Some("Takes effect Saturday, December 26")),
+        ("football", 16, undated(17, false), Some("Takes effect Week 17")),
+        ("football", 16, undated(16, true), Some("Takes effect today")),
+        // ESPN's schedule is down.
+        ("basketball", 67, undated(67, true), Some("Takes effect today")),
+        ("basketball", 67, undated(68, false), Some("Takes effect tomorrow")),
+        ("baseball", 66, undated(68, false), Some("Takes effect later")),
     ] {
+        counts(&mut rt, sport, now);
         tap_state(&mut rt, |s| {
             s.moves.insert(ID.into(), Load::Ready(MoveOptions { lands_on: when.clone(), moves: vec![], ..options() }));
         });
@@ -405,7 +431,10 @@ fn a_move_whose_day_changed_is_asked_again_and_not_sent_by_itself() {
             let id = s.phone.moves.list[0].mv.id.clone();
             s.phone.moves.list[0].stage = Stage::Sending;
             s.phone.moves.open = up.then(|| id.clone());
-            let moved = ActionError::Landing { lands_on: lands(68, "2026-12-26", false), message: AGAIN.into() };
+            let moved = ActionError::Landing {
+                lands_on: lands(68, "2026-12-26", false),
+                message: "This now takes effect Week 68. Confirm again.".into(),
+            };
             moves::apply(s, Answer::Sent { id, result: Err(moved), lost: false });
         });
         slide(rt);
@@ -456,6 +485,7 @@ fn your_moves_say_when_until_that_day_is_over() {
     let today = sportsline::ui::matchup::sports_today(&rt.state);
     let day = |n: i64| Some(today + chrono::Duration::days(n));
     let long = |n| day(n).unwrap().format("Takes effect %A, %B %-d").to_string();
+    counts(&mut rt, "football", 67);
     for (date, is_now, said_) in [
         (day(1), false, Some(long(1))),
         (day(0), true, Some("Takes effect today".into())),
@@ -475,5 +505,25 @@ fn your_moves_say_when_until_that_day_is_over() {
         assert_eq!(all.contains("Takes effect"), said_.is_some(), "{date:?}: {all}");
         assert!(said_.is_none_or(|t| all.contains(&t)), "{date:?}: {all}");
         only_adds_and_drops(&rt);
+    }
+}
+
+#[test]
+fn a_day_without_a_date_isnt_still_to_come_the_day_after() {
+    let mut rt = phone();
+    players(&mut rt);
+    counts(&mut rt, "basketball", 67);
+    let today = sportsline::ui::matchup::sports_today(&rt.state);
+    for (ago, said_) in [(0, true), (1, false)] {
+        tap_state(&mut rt, |s| {
+            let made = FantasyMove {
+                lands_on: Some(LandsOn { period: 68, date: None, is_now: false }),
+                created_at: format!("{}T18:00:00Z", today - chrono::Duration::days(ago)),
+                ..record("m9", "add", "done", None)
+            };
+            s.moves.insert(ID.into(), Load::Ready(MoveOptions { moves: vec![made], ..options() }));
+        });
+        assert_eq!(said(&rt).contains("Takes effect tomorrow"), said_, "{ago}: {}", said(&rt));
+        assert!(!said(&rt).contains("Week 68"), "{}", said(&rt));
     }
 }

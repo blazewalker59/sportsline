@@ -212,8 +212,17 @@ fn a_move_says_the_day_it_was_shown_and_hears_of_another() {
 #[test]
 fn a_landing_day_in_words() {
     let l = |date: Option<&str>, is_now| LandsOn { period: 17, date: date.and_then(|d| d.parse().ok()), is_now };
-    assert_eq!(l(Some("2026-12-26"), false).effect(), "Takes effect Saturday, December 26");
-    assert_eq!(l(None, false).effect(), "Takes effect Week 17");
-    assert_eq!(l(Some("2026-12-25"), true).effect(), "Takes effect today");
-    assert_eq!(l(Some("2026-12-25"), true).later(), None);
+    let days = |now| Counts { weeks: false, now };
+    let weeks = Counts { weeks: true, now: Some(16) };
+    assert_eq!(l(Some("2026-12-26"), false).effect(days(Some(16))), "Takes effect Saturday, December 26");
+    assert_eq!(l(None, false).effect(weeks), "Takes effect Week 17");
+    assert_eq!(l(Some("2026-12-25"), true).effect(days(None)), "Takes effect today");
+    assert_eq!(l(Some("2026-12-25"), true).later(days(None)), None);
+    // The schedule's down: never a period's number.
+    assert_eq!(l(None, true).effect(days(Some(17))), "Takes effect today");
+    assert_eq!(l(None, false).effect(days(Some(16))), "Takes effect tomorrow");
+    for now in [None, Some(15), Some(17)] {
+        assert_eq!(l(None, false).effect(days(now)), "Takes effect later");
+    }
+    assert_eq!(l(None, false).now_effect(days(None)), "This now takes effect later");
 }

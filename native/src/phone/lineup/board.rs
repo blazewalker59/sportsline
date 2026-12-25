@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Pick;
 use crate::api::accounts::{FantasyLeague, LineupPlayer};
-use crate::api::actions::{LandsOn, day};
+use crate::api::actions::{Counts, LandsOn, day};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,19 +36,37 @@ pub struct Period {
     pub date: Option<NaiveDate>,
 }
 
-impl Period {
-    /// "Saturday, December 26", or "Week 17".
-    pub fn name(&self) -> String {
-        self.date.map_or_else(|| format!("Week {}", self.id), |d| d.format("%A, %B %-d").to_string())
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct Periods {
     /// day | week
     pub unit: String,
     pub current: Period,
     pub last: Period,
+}
+
+impl Periods {
+    pub fn counts(&self) -> Counts {
+        Counts { weeks: self.unit == "week", now: Some(self.current.id) }
+    }
+
+    /// "Saturday, December 26", or "Week 17"; "Tomorrow" or "Later" for a day whose date isn't known.
+    pub fn name(&self, p: &Period) -> String {
+        match (p.date, p.id - self.current.id) {
+            (Some(d), _) => d.format("%A, %B %-d").to_string(),
+            _ if self.unit == "week" => format!("Week {}", p.id),
+            (_, 0) => "Today".into(),
+            (_, 1) => "Tomorrow".into(),
+            _ => "Later".into(),
+        }
+    }
+
+    /// The same for a key in the strip: "Today", "Sat", "Week 17".
+    pub fn short(&self, p: &Period) -> String {
+        match p.date {
+            Some(d) if p.id != self.current.id => d.format("%a").to_string(),
+            _ => self.name(&Period { date: None, ..p.clone() }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -304,11 +322,6 @@ impl Board {
         let should: Vec<f64> = men().filter_map(|m| m.p.projected).collect();
         (men().filter_map(|m| m.p.points).sum::<f64>() + 0.0, (!should.is_empty()).then(|| should.iter().sum()))
     }
-}
-
-/// "Sat", or "Week 17": a key in the strip of days.
-pub fn short(p: &Period) -> String {
-    p.date.map_or_else(|| p.name(), |d| d.format("%a").to_string())
 }
 
 /// A Lineup that can't be changed from here: the Matchup's, as it is.

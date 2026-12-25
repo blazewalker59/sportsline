@@ -12,7 +12,7 @@ use rune::Tx;
 
 use super::{Load, State, Tab};
 use crate::api::actions::{
-    ActionError, FantasyMove, FantasyPlayers, LandsOn, LeagueSettings, MoveDraft, PlayersQuery, Scope, TradeProposal, Trading, new_key,
+    ActionError, Counts, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, PlayersQuery, Scope, TradeProposal, Trading, new_key,
 };
 use crate::api::{League, MeFollow, ViewerFollow};
 use crate::backend::{Act, Request, Response};
@@ -562,8 +562,19 @@ pub fn trade_outcome(t: &TradeProposal) -> String {
     }
 }
 
+impl State {
+    /// How a league counts its days or weeks, for saying when a move lands.
+    pub fn counts(&self, league_id: &str) -> Counts {
+        let listed = self.fantasy.ready().into_iter().flat_map(|f| &f.leagues).find(|l| l.id == league_id);
+        let open = self.league.as_ref().filter(|(id, _)| id == league_id).and_then(|(_, l)| l.ready()).map(|p| &p.league);
+        let both = [listed, open];
+        let known = both.iter().flatten();
+        Counts { weeks: known.clone().any(|l| l.sport == "football"), now: known.filter_map(|l| l.matchup.as_ref()?.scoring_period).max() }
+    }
+}
+
 /// What a sent move did, in words.
-pub fn move_outcome(m: &FantasyMove) -> String {
+pub fn move_outcome(m: &FantasyMove, by: Counts) -> String {
     let who = |p: &Option<crate::api::actions::MovePlayer>| p.as_ref().map(|p| p.name.clone()).unwrap_or_default();
     let what = match m.kind.as_str() {
         "drop" => format!("Dropped {}", who(&m.drop)),
@@ -573,7 +584,7 @@ pub fn move_outcome(m: &FantasyMove) -> String {
     };
     match m.status.as_str() {
         "done" => {
-            let when = m.lands_on.as_ref().and_then(LandsOn::later).map(|t| format!(" {t}.")).unwrap_or_default();
+            let when = m.lands_on.as_ref().and_then(|l| l.later(by)).map(|t| format!(" {t}.")).unwrap_or_default();
             format!("{what}.{when}")
         }
         "pending" => format!("{what}: waiting on waivers."),

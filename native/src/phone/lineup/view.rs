@@ -8,8 +8,8 @@ use super::super::fantasy::source;
 use super::super::nav::{self, Page, small_key};
 use super::super::player::ruled;
 use super::super::{Frame, TOUCH, icons, league};
-use super::board::{Period, look_only, short};
-use super::{Board, Held, Kind, Man, Row, Stage, Tab, again, go_on, now_takes, sent, show, shown, takes, tap};
+use super::board::{Period, look_only};
+use super::{Board, Held, Kind, Man, Row, Stage, Tab, again, go_on, sent, show, shown, tap};
 use crate::api::accounts::FantasyLeague;
 use crate::app::{Load, State};
 use crate::ui::matchup::{game_state, injury_abbrev, injury_color, injury_label, lineup_avatar, pts, short_name, sports_today};
@@ -49,8 +49,8 @@ pub fn view(s: &State, l: &FantasyLeague, body: El, f: Frame) -> El {
     // A day comes in from its own side of the last one.
     let mut page = col().key(format!("roster-{}", t.period)).w_full().min_w(0.0).gap(14.0);
     page = page.transition(Transition::offset(if t.later { f.width } else { -f.width }, 0.0)).transition_motion(SLIDE, SLIDE);
-    if let Some(d) = b.period.date {
-        let day = d.format("%A, %B %-d").to_string();
+    if !b.weekly() {
+        let day = b.periods.name(&b.period);
         page = page.child(text(day).key("roster-date").role("heading").font(TextStyle::new(17.0, 650.0)).color(k.fg));
     }
     page = page.child(figures(&b, k));
@@ -86,16 +86,22 @@ fn read_only(what: &str, k: Sig) -> El {
 fn days(l: &FantasyLeague, t: &Tab, k: Sig) -> Option<El> {
     let p = t.boards.values().filter_map(|b| b.ready()).map(|b| &b.periods).max_by_key(|p| p.current.id)?;
     let weekly = p.unit == "week";
-    // Without the schedule a day has no date, so nothing to be called by: only now's is shown.
-    if t.period == p.current.id && (weekly || p.current.date.is_none()) {
+    if weekly && t.period == p.current.id {
         return None;
     }
     let mut keys = row().key("roster-days").role("tablist").label(if weekly { "Week" } else { "Day" }).gap(2.0).padding(4.0);
-    let many = if weekly { t.period - p.current.id + 1 } else { DAYS };
-    for n in 0..many.min(p.last.id - p.current.id + 1) {
+    let ahead = t.period - p.current.id;
+    // Days without dates can't be told apart past tomorrow.
+    let many = match p.current.date {
+        _ if weekly => ahead + 1,
+        Some(_) => DAYS,
+        None => 2,
+    };
+    let past = (!weekly && p.current.date.is_none() && ahead >= many).then_some(ahead);
+    for n in (0..many.min(p.last.id - p.current.id + 1)).chain(past) {
         let at = Period { id: p.current.id + n, date: p.current.date.map(|d| d + chrono::Duration::days(n)) };
         let (id, on) = (at.id, at.id == t.period);
-        let name = if n == 0 && !weekly { "Today".to_string() } else { short(&at) };
+        let name = p.short(&at);
         let ink = if on { k.fg } else { k.muted };
         let league = l.id.clone();
         keys = keys.child(
@@ -308,8 +314,8 @@ impl Rows<'_> {
                 .t
                 .moved
                 .as_ref()
-                .map(|l| now_takes(l, b.weekly()))
-                .or_else(|| b.lands(c).map(|l| takes(l, b.weekly())))
+                .map(|l| l.now_effect(b.periods.counts()))
+                .or_else(|| b.lands(c).map(|l| l.effect(b.periods.counts())))
                 .unwrap_or_default();
             // The month and its day stay on one line.
             let drawn = match when.rsplit_once(' ') {
@@ -452,7 +458,11 @@ impl Rows<'_> {
         let man = p.player.as_ref();
         let who = man.map_or("empty", |m| m.p.name.as_str());
         if lit {
-            let day = if self.b.period.id == self.b.periods.current.id { String::new() } else { format!(", {}", self.b.period.name()) };
+            let day = if self.b.period.id == self.b.periods.current.id {
+                String::new()
+            } else {
+                format!(", {}", self.b.periods.name(&self.b.period))
+            };
             return match man {
                 Some(_) => format!("Swap with {who}, {}{day}", p.slot),
                 None => format!("Move to {}, empty{day}", p.slot),

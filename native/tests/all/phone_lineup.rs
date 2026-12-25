@@ -254,6 +254,24 @@ fn a_day_that_changed_is_shown_and_not_sent_by_itself() {
 }
 
 #[test]
+fn a_day_without_a_date_is_tomorrow_only_when_its_next() {
+    for (lands, says) in [(67, "This now takes effect tomorrow"), (68, "This now takes effect later")] {
+        let mut rt = phone();
+        rt.update(|s, _| {
+            for b in s.phone.lineups.leagues.get_mut(NBA).unwrap().boards.values_mut() {
+                let Load::Ready(b) = b else { continue };
+                (b.period.date, b.periods.current.date) = (None, None);
+            }
+        });
+        let id = sending(&mut rt);
+        let lands_on = LandsOn { period: lands, date: None, is_now: false };
+        answer(&mut rt, Answer::Sent { id, result: Err(ActionError::Landing { lands_on, message: String::new() }), lost: false });
+        assert!(voice::said().iter().any(|t| t.contains(says)), "{lands}: {:?}", voice::said());
+        assert!(lineup::sent(&rt.state, NBA).is_none(), "asked about, not sent");
+    }
+}
+
+#[test]
 fn someone_picked_up_whose_game_starts_is_put_back() {
     let mut rt = phone();
     go(&mut rt, GILGEOUS);
@@ -331,7 +349,8 @@ fn a_schedule_that_couldnt_be_read_says_nothing() {
         assert_eq!(b.problems(), 2, "who is out, and the empty place");
         (b.period.date, b.periods.current.date, b.periods.last.date) = (None, None, None);
     });
-    assert!(!said(&rt).to_uppercase().contains("WEEK") && rect(&rt, "roster-days").is_none(), "{}", said(&rt));
+    assert!(!said(&rt).to_uppercase().contains("WEEK"), "{}", said(&rt));
+    assert!(rect(&rt, "roster-day-66").is_some() && rect(&rt, "roster-day-67").is_some() && rect(&rt, "roster-day-68").is_none());
     assert!(!said(&rt).contains("No game"), "{}", said(&rt));
     assert!(!said(&rt).to_uppercase().contains("OF 10"), "{}", said(&rt));
 }

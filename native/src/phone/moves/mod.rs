@@ -407,21 +407,22 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
     match a {
         Answer::Sent { id, result, lost } => {
             stop_at("answered");
+            let by = s.phone.moves.get(&id).map(|h| s.counts(&h.mv.league_id)).unwrap_or_default();
             let Some(h) = s.phone.moves.list.iter_mut().find(|h| h.mv.id == id) else { return false };
             if h.stage != Stage::Sending {
                 return false; // given up on; its record is being read
             }
-            if let (false, Err(ActionError::Landing { lands_on, message })) = (lost, &result) {
+            if let (false, Err(ActionError::Landing { lands_on, .. })) = (lost, &result) {
                 let (league_id, sheet) = (h.mv.league_id.clone(), h.sheet.take());
                 if let Some(Load::Ready(m)) = s.moves.get_mut(&league_id) {
                     m.lands_on = Some(lands_on.clone());
                 }
                 if let Some(sheet) = sheet.filter(|_| s.phone.moves.open.as_deref() == Some(id.as_str())) {
-                    ask_again(s, &id, sheet, lands_on.clone(), message.clone());
+                    ask_again(s, &id, sheet, lands_on.clone());
                     return true;
                 }
             }
-            let over = record::sent(result, lost);
+            let over = record::sent(result, lost, by);
             let Some(h) = s.phone.moves.list.iter_mut().find(|h| h.mv.id == id) else { return false };
             match over {
                 Some(o) => finish(s, &id, o),
@@ -467,7 +468,9 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
 
 /// Nothing was sent: the move would land on another day than the one confirmed. Its sheet is back, with
 /// the new day, and only another Confirm sends it.
-fn ask_again(s: &mut State, id: &str, sheet: Sheet, lands: LandsOn, said: String) {
+fn ask_again(s: &mut State, id: &str, sheet: Sheet, lands: LandsOn) {
+    // In our words: the server's may count a day as a week.
+    let said = format!("{}. Confirm again.", lands.now_effect(s.counts(&sheet.league_id)));
     let m = &mut s.phone.moves;
     m.list.retain(|h| h.mv.id != id);
     m.open = None;
@@ -531,10 +534,11 @@ pub fn kind(r: &FantasyMove) -> Kind {
 
 fn finish(s: &mut State, id: &str, over: Over) {
     let up = s.phone.moves.open.as_deref() == Some(id);
+    let by = s.phone.moves.get(id).map(|h| s.counts(&h.mv.league_id)).unwrap_or_default();
     let Some(h) = s.phone.moves.list.iter_mut().find(|h| h.mv.id == id) else { return };
     let league_id = h.mv.league_id.clone();
     if !up {
-        let (head, line) = view::words(&h.mv, &over);
+        let (head, line) = view::words(&h.mv, &over, by);
         s.notice = Some(Notice { text: format!("{}: {}. {head}. {line}", h.mv.league, h.mv.words()).trim().into(), scope: None });
     }
     match &over {
