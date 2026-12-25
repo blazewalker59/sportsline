@@ -119,9 +119,9 @@
       // Requests on any other host (www, workers.dev) redirect here.
       "vars": {
         "CANONICAL_HOST": "sportsline.dev",
-        // The iPhone app's `<Team ID>.<bundle id>`, once it has one:
-        // "IOS_APP_IDS": "XXXXXXXXXX.dev.sportsline.phone". Until then
-        // /.well-known/apple-app-site-association is a 404.
+        // The iPhone app that gets our sign-in redirect: `<Team ID>.<bundle
+        // id>`, both public. /.well-known/apple-app-site-association names it.
+        "IOS_APP_IDS": "V9VDN6JF7R.dev.sportsline.phone",
         // Web Push (Alerts): the public half of the VAPID key pair; the
         // private half is the VAPID_PRIVATE_JWK secret.
         "VAPID_PUBLIC_KEY": "BC0pDiE5foLBri7xunT8n5DgXHTk657Xi4tf1lcw6f5ZO2DO7Vz1Lm1JzBPltfQ8cuykUX2Nb-83g-qiNd1tVXs",
