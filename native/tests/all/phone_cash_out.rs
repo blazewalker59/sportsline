@@ -438,3 +438,29 @@ fn a_kept_sale_locks_again_after_a_restart() {
     rt.update(|s, _| cash_out::load(s, book));
     assert!(rt.state.notice.as_ref().expect("said").text.contains("Check Kalshi"));
 }
+
+/// Nothing else happens as a price runs out: that alone takes it and its hold off the screen.
+#[test]
+fn a_price_that_runs_out_comes_off_the_screen() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    at(&mut rt, ONE);
+    tap_state(&mut rt, |s| cash_out::open(s, ONE));
+    for _ in 0..200 {
+        if rect(&rt, "hold-confirm").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        slide(&mut rt);
+    }
+    assert!(rect(&rt, "hold-confirm").is_some(), "a price to hold for");
+    rt.update(|s, _| {
+        if let Some(Phase::Single { expires, .. }) = s.cash.as_mut().map(|c| &mut c.flow.phase) {
+            *expires = chrono::Utc::now() - chrono::Duration::seconds(1);
+        }
+    });
+    let mut said = false;
+    rt.update(|s, tx| said = s.tick_cash_out(std::time::Instant::now(), tx));
+    assert!(said, "the screen is told to draw again");
+    settle(&mut rt);
+    assert!(rect(&rt, "hold-confirm").is_none() && rect(&rt, "cash-out-expired").is_some());
+}

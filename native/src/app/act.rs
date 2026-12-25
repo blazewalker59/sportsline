@@ -276,8 +276,10 @@ impl State {
     pub fn tick_cash_out(&mut self, now: Instant, tx: &mut Tx) -> bool {
         let blocked = self.sell_blocked().is_some();
         let Some(sheet) = &mut self.cash else { return false };
+        let was = std::mem::discriminant(&sheet.flow.phase);
         let mut effects = sheet.flow.tick(Utc::now());
-        let mut changed = !effects.is_empty();
+        // A price that ran out asks for nothing, and still has to come off the screen.
+        let mut changed = !effects.is_empty() || std::mem::discriminant(&sheet.flow.phase) != was;
         if let Some(t) = sheet.hold {
             changed = true;
             if blocked {
