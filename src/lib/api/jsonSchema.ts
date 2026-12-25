@@ -22,6 +22,7 @@ import {
 import { reactionInput } from '@/lib/reactions/actions'
 import { cashOutInput, cashOutQuoteInput } from '@/lib/kalshi/cashOutQuote'
 import { moveInput } from '@/lib/fantasy/rosterMoves'
+import { lineupChangeInput, lineupInput } from '@/lib/fantasy/lineupChanges'
 import { availableViewInput } from '@/lib/fantasy/availableView'
 import { predictionDetailInput } from '@/lib/kalshi/detailRead'
 import { recordSummaryInput } from '@/lib/kalshi/recordSummary'
@@ -44,6 +45,8 @@ const API_INPUTS = {
   'cash-out-quote.input': cashOutQuoteInput,
   'cash-out.input': cashOutInput,
   'roster-move.input': moveInput,
+  'fantasy-lineup.input': lineupInput,
+  'fantasy-lineup-change.input': lineupChangeInput,
   'fantasy-players.input': availableViewInput,
 } as const
 

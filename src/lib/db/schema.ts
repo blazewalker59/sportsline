@@ -16,6 +16,7 @@ import {
   sqliteTable,
   text,
   unique,
+  uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
 import type { FantasySport } from '@/lib/fantasy/sports'
 import type { MatchupView } from '@/lib/fantasy/matchup'
@@ -23,6 +24,7 @@ import type { ScoringLeaders } from '@/lib/fantasy/leaders'
 import type { WhatIfMatchup } from '@/lib/fantasy/whatIf'
 import type { HistorySeason } from '@/lib/fantasy/history'
 import type { Standings } from '@/lib/fantasy/standings'
+import type { LineupChange } from '@/lib/fantasy/lineup'
 import type {
   LandsOn,
   MoveKind,
@@ -760,6 +762,47 @@ export const fantasyMoves = sqliteTable(
   (table) => [
     index('fantasy_moves_viewer_idx').on(table.viewerId, table.createdAt),
     index('fantasy_moves_league_idx').on(table.leagueRowId, table.status),
+  ],
+)
+
+/**
+ * A lineup change a Viewer made in an ESPN league (docs/adr/0010), kept
+ * with its outcome. Its id is the app's, so it's only ever sent once, and
+ * a league has one on its way at a time.
+ */
+export const lineupChanges = sqliteTable(
+  'lineup_changes',
+  {
+    id: text('id').primaryKey(),
+    viewerId: text('viewer_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    leagueRowId: text('league_row_id')
+      .notNull()
+      .references(() => fantasyLeagues.id, { onDelete: 'cascade' }),
+    /** The Lineup it was made on, and when ESPN lands it. */
+    period: text('period', { mode: 'json' })
+      .$type<LineupChange['period']>()
+      .notNull(),
+    landsOn: text('lands_on', { mode: 'json' }).$type<LandsOn>().notNull(),
+    moves: text('moves', { mode: 'json' })
+      .$type<LineupChange['moves']>()
+      .notNull(),
+    /** What was asked, to tell a resend from the id used for another. */
+    request: text('request').notNull(),
+    status: text('status').$type<LineupChange['status']>().notNull(),
+    reason: text('reason'),
+    deviceTokenId: text('device_token_id'),
+    deviceName: text('device_name'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('lineup_changes_viewer_idx').on(table.viewerId, table.createdAt),
+    index('lineup_changes_league_idx').on(table.leagueRowId, table.status),
+    uniqueIndex('lineup_changes_sending_idx')
+      .on(table.leagueRowId)
+      .where(sql`${table.status} = 'sending'`),
   ],
 )
 

@@ -23,6 +23,8 @@
                 "price_moved",
                 "quote_expired",
                 "landing_changed",
+                "player_locked",
+                "lineup_changed",
                 "rate_limited",
                 "internal"
               ]

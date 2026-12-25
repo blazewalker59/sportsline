@@ -8,20 +8,20 @@
 
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { z } from 'zod'
-import { bracedSwid, leagueRosters, postMove, proSchedule } from './client'
+import { bracedSwid, leagueRosters, postMove, quickSchedule } from './client'
 import { myTeamId } from './matchup'
 import {
   MOVES_PER_HOUR,
   STUCK_MS,
   budgetOf,
   checkMove,
+  landingChangedText,
   moveBody,
   movePeriods,
   readMoveReply,
   rosteredBy,
-  takesEffect,
 } from './moves'
-import { periodDay } from './proSchedule'
+import { landing } from './lineup'
 import { loadSession } from './sync'
 import type { moveOptionsSchema, rosterPlayerSchema } from '@/lib/api/schemas'
 import type {
@@ -31,7 +31,7 @@ import type {
   MoveKind,
   MovePlayer,
 } from './moves'
-import type { WireLeague } from './matchup'
+import type { WireProSchedule } from './proSchedule'
 import type { Device } from '@/lib/agents/tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { fantasyLeagues } from '@/lib/db/schema'
@@ -53,23 +53,8 @@ export type MoveOptions = z.output<typeof moveOptionsSchema>
 /** How many of a league's moves the Players tab lists. */
 const MOVES_SHOWN = 8
 
-/** When an add or drop made now lands, by ESPN's own word (movePeriods). */
-async function landingOf(
-  row: Pick<LeagueRow, 'sport' | 'season'>,
-  league: WireLeague,
-): Promise<LandsOn> {
-  const { current, lands } = movePeriods(league)
-  const date =
-    row.sport === 'football'
-      ? null
-      : await proSchedule(row.sport, row.season)
-          .then((wire) => periodDay(wire, lands))
-          .catch(() => null)
-  return { period: lands, date, isNow: lands === current }
-}
-
 /** A kept move's landing, now that its day may have come. */
-function landedBy(lands: LandsOn | null, now: Date): LandsOn | null {
+export function landedBy(lands: LandsOn | null, now: Date): LandsOn | null {
   return lands?.date && lands.date <= sportsDayOf(now)
     ? { ...lands, isNow: true }
     : lands
@@ -93,7 +78,10 @@ function moveOf(
   }
 }
 
-async function movesEnabled(db: Database, viewerId: string): Promise<boolean> {
+export async function movesEnabled(
+  db: Database,
+  viewerId: string,
+): Promise<boolean> {
   const account = await db
     .select({ movesEnabled: espnAccounts.movesEnabled })
     .from(espnAccounts)
@@ -132,6 +120,7 @@ export async function moveOptions(
   if (enabled && row.teamId !== null) {
     const session = await loadSession(env, viewerId)
     if (session) {
+      const schedule = quickSchedule(row.sport, row.season)
       const league = await leagueRosters(
         session,
         row.sport,
@@ -140,7 +129,9 @@ export async function moveOptions(
       ).catch(() => null)
       const teamId = league ? myTeamId(league, session.swid, row.teamId) : null
       budget = league && teamId !== null ? budgetOf(league, teamId) : null
-      landsOn = league && (await landingOf(row, league))
+      landsOn =
+        league &&
+        landing(row.sport, await schedule, league, movePeriods(league).lands)
     }
   }
   const moves = await db
@@ -268,22 +259,35 @@ export async function sendMove(
         'Couldn’t read the league from ESPN. Nothing was sent.',
       )
     })
+  // Only for the day it names: a move never waits for it.
+  let schedule: WireProSchedule | null = null
+  const scheduled = quickSchedule(row.sport, row.season).then((wire) => {
+    schedule = wire
+  })
   const league = await read()
   const { current, lands } = movePeriods(league)
-  const landsOn = request.kind === 'claim' ? null : await landingOf(row, league)
-  if (landsOn && request.landsOn != null && request.landsOn !== landsOn.period)
-    throw new LandingChanged(
-      `This now ${takesEffect({ kind: request.kind, landsOn })?.replace('Takes', 'takes')}. Confirm again.`,
-      landsOn,
-    )
+  const landsOn = () =>
+    request.kind === 'claim'
+      ? null
+      : landing(row.sport, schedule, league, lands)
+  if (
+    request.kind !== 'claim' &&
+    request.landsOn != null &&
+    request.landsOn !== lands
+  ) {
+    // Nothing is being sent, and the new day is the answer: worth a wait.
+    await scheduled
+    const next = landing(row.sport, schedule, league, lands)
+    throw new LandingChanged(landingChangedText(row.sport, next), next)
+  }
   const teamId = myTeamId(league, session.swid, row.teamId)
   if (teamId === null)
     throw new UserError('Couldn’t find your team in this league.')
   // Moves already made for tomorrow are only on tomorrow's rosters.
-  const landing = lands === current ? league : await read(lands)
-  const rosters = rosteredBy(landing)
+  const landed = lands === current ? league : await read(lands)
+  const rosters = rosteredBy(landed)
   const named = new Map(
-    (landing.teams ?? []).flatMap((t) =>
+    (landed.teams ?? []).flatMap((t) =>
       (t.roster?.entries ?? []).flatMap((e) => {
         const p = e.playerPoolEntry?.player
         const id = p?.id ?? e.playerId
@@ -318,7 +322,7 @@ export async function sendMove(
       add,
       drop,
       bid,
-      landsOn,
+      landsOn: landsOn(),
       status: 'sending',
       reason: null,
       deviceTokenId: request.device?.tokenId ?? null,
@@ -351,11 +355,15 @@ export async function sendMove(
       bid,
     }),
   })
-  const outcome = readMoveReply(request.kind, reply.status, reply.body)
+  const outcome = {
+    ...readMoveReply(request.kind, reply.status, reply.body),
+    // The schedule may have come while ESPN was answering.
+    landsOn: landsOn(),
+  }
   const updatedAt = new Date().toISOString()
   await db
     .update(fantasyMoves)
-    .set({ status: outcome.status, reason: outcome.reason, updatedAt })
+    .set({ ...outcome, updatedAt })
     .where(eq(fantasyMoves.id, request.moveId))
   if (outcome.status === 'unknown' || (reply.status ?? 0) >= 500)
     await reportError(
@@ -367,5 +375,5 @@ export async function sendMove(
         step: 'roster-move',
       },
     )
-  return { ...moveOf(recorded[0]), ...outcome, updatedAt }
+  return moveOf({ ...recorded[0], ...outcome, updatedAt })
 }

@@ -1,0 +1,130 @@
+{
+  "title": "fantasy-lineup-change.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LineupChange",
+  "$defs": {
+    "LineupChange": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "leagueId": {
+          "type": "string"
+        },
+        "period": {
+          "$ref": "#/$defs/LineupPeriod"
+        },
+        "landsOn": {
+          "$ref": "#/$defs/LandsOn"
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "espnId": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "fromSlotId": {
+                "type": "integer"
+              },
+              "from": {
+                "type": "string"
+              },
+              "toSlotId": {
+                "type": "integer"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "espnId",
+              "name",
+              "fromSlotId",
+              "from",
+              "toSlotId",
+              "to"
+            ]
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "sending",
+            "done",
+            "refused",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "leagueId",
+        "period",
+        "landsOn",
+        "moves",
+        "status",
+        "reason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LineupPeriod": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "integer"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "period",
+        "date"
+      ]
+    },
+    "LandsOn": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "integer"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isNow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "period",
+        "date",
+        "isNow"
+      ]
+    }
+  }
+}
