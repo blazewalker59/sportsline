@@ -2,6 +2,8 @@
 
 _Amended by ADR 0013 ("Actions from native"): a Mac app the Viewer has allowed roster moves can make the same moves over `/api/v1`, through the same code and checks._
 
+_Amended December 2026: a move says when it lands, and a drop alone is sent as ESPN's own site sends it ("Landing")._
+
 The league page lists each Fantasy league's Available players (CONTEXT.md). Viewers want to act on what they find there: pick up a free agent, put in a waiver claim, drop someone to make room. Until now ESPN connections were read-only by Sportsline's choice (docs/adr/0004), not ESPN's: the stored `SWID` and `espn_s2` cookies are the Viewer's full ESPN session and could always make moves. This changes that choice for roster moves only. It doesn't change what's stored or how it's sealed.
 
 **The moves.** In an ESPN league, a Viewer can, for their own team only:
@@ -25,7 +27,7 @@ Nothing is sent before Confirm.
 **Sending.** On Confirm, Sportsline:
 1. Re-reads the league from ESPN, checking that the Player is still a free agent (or on waivers, for a claim) and that the Player to drop is still on the Viewer's team. If either has changed, it stops and says so.
 2. Records the move under an id the page made when the sheet opened. A second Confirm for the same id (a double tap, a resend) finds it recorded and sends nothing.
-3. Sends it once to ESPN's transactions endpoint (`POST lm-api-writes.fantasy.espn.com/apis/v3/games/{sport}/seasons/{season}/segments/0/leagues/{league}/transactions/`). The body gives the move's type (`FREEAGENT` or `WAIVER`), the Viewer's team and member id, the scoring period, the bid, and each Player added or dropped.
+3. Sends it once to ESPN's transactions endpoint (`POST lm-api-writes.fantasy.espn.com/apis/v3/games/{sport}/seasons/{season}/segments/0/leagues/{league}/transactions/`). The body gives the move's type (`FREEAGENT` for an add, with a drop or not; `WAIVER` for a claim; `ROSTER` for a drop alone), the Viewer's team and member id, the current scoring period, a claim's bid, and each Player added or dropped.
 4. Never retries automatically, since a lost reply might mean the move went through.
 
 ESPN enforces the league's own rules: roster limits, positions, Players whose Game has started, acquisition limits. Sportsline doesn't copy them; when ESPN refuses, its reason is shown.
@@ -38,6 +40,11 @@ ESPN enforces the league's own rules: roster limits, positions, Players whose Ga
 - **unknown:** sent, but no answer came back (no reply, a timeout, a 5xx), so it may have gone through.
 
 An unknown move is looked up at the league's next syncs, in the rosters they read: an add or drop is done once ESPN's rosters show it, and refused if they still don't after 15 minutes. A claim with no answer is taken as pending, since it may be waiting for waivers. A pending claim is followed the same way until it's won (done) or lost. A move still sending after 2 minutes lost its Worker and is treated as unknown. The Activity tab already shows what happened on ESPN, so a Viewer can always check there.
+
+**Landing.** In basketball and baseball, an add or drop made after the day's first scheduled Game (anyone's) lands the next day; in football it lands now. That's ESPN's rule ("Lineup and Roster Lock Times", ESPN Fan Support), and ESPN gives the scoring period a move made now lands in as `status.transactionScoringPeriod`, so Sportsline reads it rather than working it out from the clock.
+- The sheet shows the day when it isn't today, and sends back the one it showed. If that has changed by the time it's sent (a Game started, the day turned over), nothing is sent and the new day comes back to confirm. A client that sends none isn't checked.
+- The day is kept on the move. A claim has none: it lands when waivers run, if it wins.
+- The checks before sending, and settling an unknown add or drop, read the rosters of the day it lands: today's never show it.
 
 **Limits.** One move at a time per league, and at most 10 moves per Viewer per hour, so a bug or a stuck button can't churn a roster.
 

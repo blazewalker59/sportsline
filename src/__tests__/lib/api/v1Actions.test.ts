@@ -1352,6 +1352,20 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(state.espnPosts).toHaveLength(1)
     })
 
+    it('answers 409 landing_changed with the new day, and no day is no check', async () => {
+      const post = (body: unknown) =>
+        serve(call('POST', `/fantasy/${LEAGUE_ID}/moves`, { body }))
+      const body = move()
+      const changed = await post({ ...body, landsOn: 1 })
+      expect(changed.status).toBe(409)
+      expect(apiErrorSchema.parse(await changed.json()).error).toMatchObject({
+        code: 'landing_changed',
+        landsOn: { date: null, isNow: true },
+      })
+      expect(state.espnPosts).toHaveLength(0)
+      expect((await post(body)).status).toBe(200)
+    })
+
     it('makes the same move as the web’s league page', async () => {
       const web = await asWeb(
         (await provider('fantasy')).makeMove_createServerFn_handler,

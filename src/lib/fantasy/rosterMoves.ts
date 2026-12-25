@@ -8,27 +8,38 @@
 
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { z } from 'zod'
-import { bracedSwid, leagueRosters, postMove } from './client'
+import { bracedSwid, leagueRosters, postMove, proSchedule } from './client'
 import { myTeamId } from './matchup'
 import {
   MOVES_PER_HOUR,
   STUCK_MS,
   budgetOf,
   checkMove,
+  landsLabel,
   moveBody,
+  movePeriods,
   readMoveReply,
   rosteredBy,
 } from './moves'
+import { periodDay } from './proSchedule'
 import { loadSession } from './sync'
 import type { moveOptionsSchema, rosterPlayerSchema } from '@/lib/api/schemas'
-import type { FantasyMove, MoveBudget, MoveKind, MovePlayer } from './moves'
+import type {
+  FantasyMove,
+  LandsOn,
+  MoveBudget,
+  MoveKind,
+  MovePlayer,
+} from './moves'
+import type { WireLeague } from './matchup'
 import type { Device } from '@/lib/agents/tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
 import { espnAccounts, fantasyMoves } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
-import { TryAgain, UserError } from '@/lib/userError'
+import { sportsDayOf } from '@/lib/model/sportsDay'
+import { LandingChanged, TryAgain, UserError } from '@/lib/userError'
 
 type LeagueRow = typeof fantasyLeagues.$inferSelect
 type Env = Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>
@@ -42,13 +53,39 @@ export type MoveOptions = z.output<typeof moveOptionsSchema>
 /** How many of a league's moves the Players tab lists. */
 const MOVES_SHOWN = 8
 
-function moveOf(r: typeof fantasyMoves.$inferSelect): FantasyMove {
+/** When an add or drop made now lands, by ESPN's own word (movePeriods). */
+async function landingOf(
+  row: Pick<LeagueRow, 'sport' | 'season'>,
+  league: WireLeague,
+): Promise<LandsOn> {
+  const { current, lands } = movePeriods(league)
+  const date =
+    row.sport === 'football'
+      ? null
+      : await proSchedule(row.sport, row.season)
+          .then((wire) => periodDay(wire, lands))
+          .catch(() => null)
+  return { period: lands, date, isNow: lands === current }
+}
+
+/** A kept move's landing, now that its day may have come. */
+function landedBy(lands: LandsOn | null, now: Date): LandsOn | null {
+  return lands?.date && lands.date <= sportsDayOf(now)
+    ? { ...lands, isNow: true }
+    : lands
+}
+
+function moveOf(
+  r: typeof fantasyMoves.$inferSelect,
+  now = new Date(),
+): FantasyMove {
   return {
     id: r.id,
     kind: r.kind,
     add: r.add ?? null,
     drop: r.drop ?? null,
     bid: r.bid,
+    landsOn: landedBy(r.landsOn ?? null, now),
     status: r.status,
     reason: r.reason,
     createdAt: r.createdAt,
@@ -91,6 +128,7 @@ export async function moveOptions(
     }))
     .sort((a, b) => Number(b.starter) - Number(a.starter))
   let budget: MoveBudget | null = null
+  let landsOn: LandsOn | null = null
   if (enabled && row.teamId !== null) {
     const session = await loadSession(env, viewerId)
     if (session) {
@@ -102,6 +140,7 @@ export async function moveOptions(
       ).catch(() => null)
       const teamId = league ? myTeamId(league, session.swid, row.teamId) : null
       budget = league && teamId !== null ? budgetOf(league, teamId) : null
+      landsOn = league && (await landingOf(row, league))
     }
   }
   const moves = await db
@@ -110,7 +149,13 @@ export async function moveOptions(
     .where(eq(fantasyMoves.leagueRowId, row.id))
     .orderBy(desc(fantasyMoves.createdAt))
     .limit(MOVES_SHOWN)
-  return { enabled, roster, budget, moves: moves.map(moveOf) }
+  return {
+    enabled,
+    roster,
+    budget,
+    landsOn,
+    moves: moves.map((m) => moveOf(m)),
+  }
 }
 
 /** A move as the web's sheet and `/api/v1` send it (docs/adr/0010). */
@@ -123,6 +168,11 @@ export const moveInput = z
       .nullable(),
     dropId: z.number().int().nullable(),
     bid: z.number().int().min(0).max(100_000).nullable(),
+    /**
+     * The `landsOn.period` the Viewer was shown: the move is refused if it
+     * would land in another. Left out: not checked. Ignored for a claim.
+     */
+    landsOn: z.number().int().nullish(),
   })
   .meta({ id: 'RosterMoveInput' })
 
@@ -135,6 +185,8 @@ export interface MoveRequest {
   /** Who to drop: an ESPN id, named from the Viewer's roster. */
   dropId: number | null
   bid: number | null
+  /** The scoring period the Viewer was told it lands in. */
+  landsOn?: number | null
   /** The Mac app it came from, for the record (absent: the web). */
   device?: Device | null
 }
@@ -204,20 +256,34 @@ export async function sendMove(
     throw new TryAgain('Another move in this league is still on its way.')
   const session = await loadSession(env, viewerId)
   if (!session) throw new UserError('Connect ESPN again to make moves.')
-  const league = await leagueRosters(
-    session,
-    row.sport,
-    row.season,
-    row.leagueId,
-  ).catch(() => {
-    throw new TryAgain('Couldn’t read the league from ESPN. Nothing was sent.')
-  })
+  const read = (scoringPeriod?: number) =>
+    leagueRosters(
+      session,
+      row.sport,
+      row.season,
+      row.leagueId,
+      scoringPeriod,
+    ).catch(() => {
+      throw new TryAgain(
+        'Couldn’t read the league from ESPN. Nothing was sent.',
+      )
+    })
+  const league = await read()
+  const { current, lands } = movePeriods(league)
+  const landsOn = request.kind === 'claim' ? null : await landingOf(row, league)
+  if (landsOn && request.landsOn != null && request.landsOn !== landsOn.period)
+    throw new LandingChanged(
+      `It now lands ${landsLabel(landsOn) ?? (row.sport === 'football' ? 'this week' : 'today')}. Confirm again.`,
+      landsOn,
+    )
   const teamId = myTeamId(league, session.swid, row.teamId)
   if (teamId === null)
     throw new UserError('Couldn’t find your team in this league.')
-  const rosters = rosteredBy(league)
+  // Moves already made for tomorrow are only on tomorrow's rosters.
+  const landing = lands === current ? league : await read(lands)
+  const rosters = rosteredBy(landing)
   const named = new Map(
-    (league.teams ?? []).flatMap((t) =>
+    (landing.teams ?? []).flatMap((t) =>
       (t.roster?.entries ?? []).flatMap((e) => {
         const p = e.playerPoolEntry?.player
         const id = p?.id ?? e.playerId
@@ -252,6 +318,7 @@ export async function sendMove(
       add,
       drop,
       bid,
+      landsOn,
       status: 'sending',
       reason: null,
       deviceTokenId: request.device?.tokenId ?? null,
@@ -278,8 +345,7 @@ export async function sendMove(
       kind: request.kind,
       teamId,
       memberId: bracedSwid(session.swid),
-      scoringPeriod:
-        league.scoringPeriodId ?? league.status?.latestScoringPeriod ?? 1,
+      scoringPeriod: current,
       add: add?.espnId ?? null,
       drop: drop?.espnId ?? null,
       bid,

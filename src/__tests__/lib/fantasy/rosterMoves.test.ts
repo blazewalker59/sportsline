@@ -17,6 +17,10 @@ import type { WireMove } from '@/lib/fantasy/moves'
 const state = vi.hoisted(() => ({
   db: null as unknown,
   league: null as unknown,
+  /** Tomorrow's rosters, once a move would land there. */
+  tomorrow: null as unknown,
+  /** The scoring periods whose rosters were read. */
+  reads: [] as Array<number | undefined>,
   posts: [] as Array<unknown>,
   reply: { status: 200, body: {} } as { status: number | null; body: unknown },
   reports: [] as Array<string>,
@@ -43,7 +47,29 @@ vi.mock('@/lib/kalshi/vault', async (original) => ({
 
 vi.mock('@/lib/fantasy/client', async (original) => ({
   ...(await original<typeof FantasyClient>()),
-  leagueRosters: () => Promise.resolve(state.league),
+  leagueRosters: (
+    _s: unknown,
+    _sport: unknown,
+    _season: unknown,
+    _id: unknown,
+    period?: number,
+  ) => {
+    state.reads.push(period)
+    return Promise.resolve(period === undefined ? state.league : state.tomorrow)
+  },
+  proSchedule: () =>
+    Promise.resolve({
+      settings: {
+        proTeams: [
+          {
+            id: 1,
+            proGamesByScoringPeriod: {
+              '40': [{ date: Date.parse('2026-11-28T17:00:00Z') }],
+            },
+          },
+        ],
+      },
+    }),
   postMove: (
     _s: unknown,
     _sport: unknown,
@@ -106,6 +132,15 @@ describe.skipIf(!isBun)('roster moves', () => {
     dropId: 22,
     bid: null,
   })
+  const noRead = () => Promise.reject(new Error('unexpected read'))
+  /** The day's first Game has started: a move now lands tomorrow. */
+  const gamesStarted = () => {
+    state.league = {
+      ...structuredClone(LEAGUE),
+      status: { latestScoringPeriod: 40, transactionScoringPeriod: 41 },
+    }
+    state.tomorrow = structuredClone(LEAGUE)
+  }
   const stored = () =>
     sqlite
       .query('SELECT id, kind, status, reason, bid, "drop" FROM fantasy_moves')
@@ -120,6 +155,8 @@ describe.skipIf(!isBun)('roster moves', () => {
     db = fresh.db as unknown as Db.Database
     state.db = db
     state.league = structuredClone(LEAGUE)
+    state.tomorrow = null
+    state.reads = []
     state.posts = []
     state.reply = { status: 200, body: { status: 'EXECUTED' } }
     state.reports = []
@@ -253,10 +290,120 @@ describe.skipIf(!isBun)('roster moves', () => {
     await moves.sendMove(env, 'u1', row, add())
     const after: WireLeague = structuredClone(LEAGUE)
     after.teams![0].roster!.entries = [entry(11, 'Keegan Murray')]
-    await sync.settleMoves(db, row, after, 3)
+    await sync.settleMoves(db, row, after, 3, noRead)
     expect(stored()).toEqual([
       expect.objectContaining({ status: 'done', reason: null }),
     ])
+  })
+
+  describe('once the day’s first Game has started', () => {
+    beforeEach(gamesStarted)
+    const tomorrow = { period: 41, date: '2026-11-29', isNow: false }
+
+    it('says a move lands tomorrow, and keeps that', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: Date.parse('2026-11-28T20:00Z'),
+      })
+      try {
+        const options = await moves.moveOptions(env, 'u1', row)
+        expect(options?.landsOn).toEqual(tomorrow)
+        const made = await moves.sendMove(env, 'u1', row, {
+          ...add(),
+          landsOn: 41,
+        })
+        expect(made).toMatchObject({ status: 'done', landsOn: tomorrow })
+        // ESPN's own site still sends the current period.
+        expect(state.posts).toEqual([
+          expect.objectContaining({ scoringPeriodId: 40 }),
+        ])
+        // By then it has landed.
+        vi.setSystemTime(Date.parse('2026-11-29T15:00Z'))
+        expect((await moves.sendMove(env, 'u1', row, add())).landsOn).toEqual({
+          ...tomorrow,
+          isNow: true,
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('refuses one shown as landing today, with the new day, sending nothing', async () => {
+      await expect(
+        moves.sendMove(env, 'u1', row, { ...add(), landsOn: 40 }),
+      ).rejects.toMatchObject({
+        name: 'LandingChanged',
+        status: 409,
+        message: 'It now lands Sun. Confirm again.',
+        landsOn: tomorrow,
+      })
+      expect(state.posts).toEqual([])
+      expect(stored()).toEqual([])
+      // Confirmed again, with the same id: it goes.
+      const made = await moves.sendMove(env, 'u1', row, {
+        ...add(),
+        landsOn: 41,
+      })
+      expect(made.status).toBe('done')
+    })
+
+    it('takes one from an app that sends no day, as before', async () => {
+      expect((await moves.sendMove(env, 'u1', row, add())).status).toBe('done')
+      expect(state.posts).toHaveLength(1)
+    })
+
+    it('checks tomorrow’s rosters, where moves already made are', async () => {
+      const after = structuredClone(LEAGUE)
+      after.teams![0].roster!.entries = [entry(11, 'Keegan Murray')]
+      state.tomorrow = after
+      await expect(moves.sendMove(env, 'u1', row, add())).rejects.toThrow(
+        'Keegan Murray is already on your team.',
+      )
+      expect(state.reads).toEqual([undefined, 41])
+    })
+
+    it('gives a claim no day: that’s when waivers run', async () => {
+      const made = await moves.sendMove(env, 'u1', row, {
+        ...add(),
+        kind: 'claim',
+        bid: 5,
+        landsOn: 40,
+      })
+      expect(made).toMatchObject({ status: 'pending', landsOn: null })
+    })
+
+    it('settles an unanswered add from tomorrow’s rosters, not today’s', async () => {
+      state.reply = { status: null, body: null }
+      await moves.sendMove(env, 'u1', row, add())
+      const later = new Date(Date.now() + 20 * 60_000)
+      const today = state.league as WireLeague
+      // Tomorrow's can't be read: not called refused for it.
+      await sync.settleMoves(db, row, today, 3, noRead, later)
+      expect(stored()).toEqual([expect.objectContaining({ status: 'unknown' })])
+      const after = structuredClone(LEAGUE)
+      after.teams![0].roster!.entries = [entry(11, 'Keegan Murray')]
+      const asked: Array<number> = []
+      await sync.settleMoves(
+        db,
+        row,
+        today,
+        3,
+        (period) => {
+          asked.push(period)
+          return Promise.resolve(after)
+        },
+        later,
+      )
+      expect(asked).toEqual([41])
+      expect(stored()).toEqual([expect.objectContaining({ status: 'done' })])
+    })
+
+    it('reads nothing more for a claim waiting on waivers', async () => {
+      state.reply = { status: 200, body: {} }
+      await moves.sendMove(env, 'u1', row, { ...add(), kind: 'claim', bid: 5 })
+      await sync.settleMoves(db, row, state.league as WireLeague, 3, noRead)
+      expect(stored()).toEqual([expect.objectContaining({ status: 'pending' })])
+    })
   })
 
   it('offers the roster, the budget and the latest moves', async () => {

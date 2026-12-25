@@ -130,6 +130,7 @@ export function useMakeMove(leagueId: string) {
       add: MovePlayer | null
       dropId: number | null
       bid: number | null
+      landsOn: number | null
     }) => makeMove({ data: { leagueId, ...move } }),
     onSettled: () => {
       for (const { queryKey } of [

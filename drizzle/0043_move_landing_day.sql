@@ -1,0 +1,1 @@
+ALTER TABLE `fantasy_moves` ADD `lands_on` text;

@@ -6,6 +6,7 @@
 
 import type { z } from 'zod'
 import type { nextGameSchema } from '@/lib/api/schemas'
+import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 
 /** A Player's Team's next Game, as a row shows it. */
 export type NextGame = z.output<typeof nextGameSchema>
@@ -35,6 +36,31 @@ export interface WireProSchedule {
  * still be on.
  */
 export const IN_PROGRESS_MS = 4 * 60 * 60_000
+
+/**
+ * The day a daily sport's scoring period is: ESPN numbers a season's days
+ * in a row, so it's counted from the nearest one with a Game. Null when
+ * the schedule has none.
+ */
+export function periodDay(
+  wire: WireProSchedule,
+  period: number,
+): string | null {
+  let best: { period: number; date: number } | null = null
+  for (const t of wire.settings?.proTeams ?? [])
+    for (const [key, games] of Object.entries(t.proGamesByScoringPeriod ?? {}))
+      for (const g of games)
+        if (
+          g.date !== undefined &&
+          (!best ||
+            Math.abs(Number(key) - period) < Math.abs(best.period - period))
+        )
+          best = { period: Number(key), date: g.date }
+  return (
+    best &&
+    shiftSportsDay(sportsDayOf(new Date(best.date)), period - best.period)
+  )
+}
 
 /** Each pro Team's next Game from `now`, by ESPN pro team id. */
 export function nextGames(

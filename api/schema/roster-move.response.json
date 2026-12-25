@@ -43,6 +43,16 @@
             "null"
           ]
         },
+        "landsOn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LandsOn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "type": "string",
           "enum": [
@@ -73,6 +83,7 @@
         "add",
         "drop",
         "bid",
+        "landsOn",
         "status",
         "reason",
         "createdAt",
@@ -92,6 +103,28 @@
       "required": [
         "espnId",
         "name"
+      ]
+    },
+    "LandsOn": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "integer"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isNow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "period",
+        "date",
+        "isNow"
       ]
     }
   }
