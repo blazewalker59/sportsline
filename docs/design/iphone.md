@@ -110,30 +110,28 @@ The Viewer never leaves Sportsline, sees the real address, and has their saved p
 | | Address | Used for |
 |---|---|---|
 | 1. Our own web address | `https://sportsline.dev/native/connect/done` | **The released app.** iOS hands it only to an app that sportsline.dev names |
-| 2. The app's scheme | `sportsline://native/callback` | The fallback when iOS can't confirm that link, and local builds, which have no Team ID |
+| 2. The app's scheme | `sportsline://native/callback` | The fallback when iOS can't confirm that link, and local builds |
 | 3. Loopback | `http://127.0.0.1:<port>/callback` | Development only, until 1 and 2 exist. Not in the released app |
 
 1 and 2 carry the same one-use code, which is useless without a secret only the app holds. 2, and falling back to it
-from 1, work in the simulator against PR 116; 1 itself needs the Team ID and a real iPhone. The device token is kept in the iPhone's Keychain.
+from 1, work in the simulator; 1 itself needs a signed build on a real iPhone. The device token is kept in the iPhone's Keychain.
 
 **Minimum iOS version: 17.4**, the first with https callbacks (`ASWebAuthenticationSession.Callback`, from Apple's SDK
 headers). The app needs nothing newer.
 
-**Needed from the owner:** the Team ID and an App ID, `dev.sportsline.phone`, once their Apple enrollment clears
-(docs/ios-release.md has the list). Nothing waits on it: the server work, local builds and the fallback don't use it.
-It's one value, `SPORTSLINE_TEAM_ID` in `native/ios/App.xcconfig`, repeated only in the association file below. Until
-it's known, leave that file out rather than publish a placeholder, which Apple would cache.
+**The Team ID** is `SPORTSLINE_TEAM_ID` in `native/ios/App.xcconfig`, repeated only in `IOS_APP_IDS` (`wrangler.jsonc`),
+which the server's association file is made from. What the owner sets up with Apple is in docs/ios-release.md.
 
 ## Handover: phone sign-in in the TypeScript API
 
-Status: **built in PR 116, not merged yet.** **It needs storage**, but no migration: the codes go in
+Status: **built, on `main` (PR 116).** **It needs storage**, but no migration: the codes go in
 Better Auth's existing `verification` table.
 
 | File | Change |
 |---|---|
 | `src/lib/native/connect.ts` | The phone's redirects, the challenge, issuing and redeeming codes, the `done` page |
 | `src/server.ts` | Also send `/native/connect/token` and `/native/connect/done` to `serveNativeConnect` |
-| `public/.well-known/apple-app-site-association`, `public/_headers` | New file naming the app, served as `application/json` |
+| `src/lib/native/appleAppSite.ts`, `IOS_APP_IDS` in `wrangler.jsonc` | The association file, made from the setting |
 | `src/__tests__/lib/native/connect.test.ts` | The server tests below |
 | `docs/api-v1.md`, `docs/adr/0013-…` | The flow, and why the phone's differs |
 | `src/components/agents/AgentTokens.tsx`, `src/lib/api/v1.ts` | Wording that says "Mac" to an iPhone |
@@ -217,16 +215,15 @@ reads this table, which every Google sign-in does, so abandoned codes need no cl
 
 ### The link between app and site
 
-`public/.well-known/apple-app-site-association`, which Apple reads from sportsline.dev:
+`/.well-known/apple-app-site-association`, which Apple reads from sportsline.dev:
 
 ```json
-{ "webcredentials": { "apps": ["<TEAM ID>.dev.sportsline.phone"] } }
+{ "webcredentials": { "apps": ["V9VDN6JF7R.dev.sportsline.phone"] } }
 ```
 
 - The https callback is checked through **`webcredentials`**, not `applinks`. `applinks` is only needed if links to
   Games should open the app one day.
-- It must answer 200 with no redirect. The name has no extension, so add its `Content-Type: application/json` to
-  `public/_headers`.
+- It must answer 200 with no redirect, as `application/json`.
 - Apple's servers fetch and cache it, so it must be live **before** the first build that uses it, and Cloudflare's bot
   rules mustn't block it. What Apple holds: `https://app-site-association.cdn-apple.com/a/v1/sportsline.dev`.
 - The app carries the entitlement `webcredentials:sportsline.dev`. Test builds add `?mode=developer` to skip the cache.

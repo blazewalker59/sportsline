@@ -1,7 +1,7 @@
 # Releasing the iPhone app
 
-How a build gets to TestFlight, and what has to exist first. **Nothing here has been run against Apple yet**: there's
-no Team ID, and signing, uploading and cloud certificates are unproven until enrollment clears.
+How a build gets to TestFlight, and what has to exist first. **Nothing here has been run against Apple yet**: signing,
+uploading and cloud certificates are unproven until the first upload.
 
 ## A build, once set up
 
@@ -21,13 +21,13 @@ Or on GitHub: Actions → "iPhone TestFlight" → Run workflow, with **upload** 
 
 ## What the owner creates once
 
-After enrollment clears, in this order:
+In this order:
 
 | # | What | Where | Goes to |
 |---|---|---|---|
-| 1 | Team ID | developer.apple.com → Membership details | `SPORTSLINE_TEAM_ID` in `native/ios/App.xcconfig`, and `public/.well-known/apple-app-site-association` in the API. Not secret |
+| 1 | Team ID | developer.apple.com → Membership details | Done: `SPORTSLINE_TEAM_ID` in `native/ios/App.xcconfig`, and `IOS_APP_IDS` in `wrangler.jsonc`. Not secret |
 | 2 | App ID `dev.sportsline.phone`, explicit, with **Associated Domains** and **Push Notifications** | developer.apple.com → Identifiers | Nowhere |
-| 3 | App record: iOS, "Sportsline" (or another name if it's taken), that App ID, SKU `sportsline-ios` | App Store Connect → Apps → + | Nowhere |
+| 3 | App record: iOS, any free name ("The name", below), that App ID, SKU `sportsline-ios` | App Store Connect → Apps → + | Nowhere |
 | 4 | Export compliance answer | See below | Already in `Info.plist`; confirm it |
 | 5 | API key, **team key**, role **Admin** | App Store Connect → Users and Access → Integrations | The three secrets below |
 | 6 | Internal testing group with yourself in it, automatic distribution on | The app → TestFlight | Nowhere |
@@ -49,10 +49,29 @@ reach the key without your approval. The script refuses a key kept inside the re
 
 ### Export compliance
 
-`Info.plist` says `ITSAppUsesNonExemptEncryption` = `false`, so builds don't wait on a question each time. The app uses
-only standard encryption, for HTTPS and WSS. But that code is its own (rustls), not the iPhone's, and Apple asks about
-that case separately, with extra paperwork for France. **It's the owner's declaration to make**: go through App Store
-Connect's questions once, and if they ask for documents, change the key before the first upload.
+`Info.plist` says `ITSAppUsesNonExemptEncryption` = `false`, so builds don't wait on a question each time. **It's the
+owner's declaration to make.** The app uses only standard encryption (TLS, for HTTPS and WSS), but from its own library
+(rustls), not the iPhone's. Apple's table for that case
+([Export compliance documentation for encryption](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption)):
+
+> Your app uses an industry standard algorithm, not provided within the Apple operating system: Upload your French
+> encryption declaration in App Store Connect. (Only required if you're distributing your app on the App Store in France.)
+
+So `false` fits while the app isn't on the App Store in France. Before it is, file the French declaration or leave France
+out. Apple leaves the US rules to the owner too, including whether a year-end self-classification report is due
+([Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)).
+
+### The name
+
+The App Store's name is typed in App Store Connect and is nowhere in the code. The name under the icon is
+`CFBundleDisplayName` in `Info.plist`, "Sportsline". If the listing's name is taken, pick another there; nothing here changes.
+
+### Sign-in's web address
+
+`IOS_APP_IDS` in `wrangler.jsonc` (production) names the app to Apple, and is on `main`. **Deploy it before the first
+install.** An iPhone asks Apple's servers, not ours, when the app is installed, and then only about once a week. Apple's
+servers fetch our file within 24 hours ([Supporting associated domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)).
+If the app is installed too early, sign-in still works by the `sportsline://` fallback; delete and reinstall to ask again.
 
 ## Rune's `scripts/ios-app` and App Store Connect
 
@@ -72,9 +91,9 @@ So the app has a small Xcode project (`native/ios/Sportsline.xcodeproj`) instead
 Xcode does the rest. It doesn't depend on Rune's script, so moving the pin doesn't affect it. `check-app.sh` tests each
 row above on the built app, and compares the restricted APIs the binary really calls with the privacy manifest.
 
-## On your own iPhone before enrollment clears
+## On your own iPhone, without TestFlight
 
-**A free Apple account can do it**, from this Mac by cable. You sign in to Xcode (Settings → Accounts), turn on
+**From this Mac by cable.** A free Apple account is enough; the limits below are a free account's. You sign in to Xcode (Settings → Accounts), turn on
 Developer Mode on the phone, and run `native/ios/device.sh` with your personal team's id and the phone's.
 
 | Works | Doesn't |
@@ -89,5 +108,9 @@ Developer Mode on the phone, and run `native/ios/device.sh` with your personal t
 - It uses its own id, `dev.sportsline.phone.personal`. **Never use `dev.sportsline.phone` with a free team**: an id it
   has used may not be available to the paid team.
 - Loopback sign-in can fail if you leave the sheet for a passcode app, as iOS may suspend ours. Try again without leaving.
+- **Beside the TestFlight app:** two apps, each with its own id, Keychain item and sign-in. Neither registers
+  `sportsline://` with iOS, and this one signs in by loopback. Apple also gives a sign-in's answer only to the app that
+  opened the sheet, whatever schemes others claim
+  ([ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)).
 - Apple also limits free accounts to 3 such apps on a phone.
 - This registers your phone and a certificate with Apple under your account, so it's yours to run.

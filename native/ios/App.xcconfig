@@ -1,8 +1,8 @@
 // The iPhone app's settings, for every way of building it. The one place to change them.
 
-// The Apple Developer Team ID (10 characters, not a secret). Empty until enrollment clears.
-// public/.well-known/apple-app-site-association needs the same value.
-SPORTSLINE_TEAM_ID =
+// The Apple Developer Team ID (not a secret: apple-app-site-association says it to anyone who asks).
+// IOS_APP_IDS in wrangler.jsonc needs the same value.
+SPORTSLINE_TEAM_ID = V9VDN6JF7R
 
 PRODUCT_BUNDLE_IDENTIFIER = dev.sportsline.phone
 // What people see. Raise it when a build is worth a new number; TestFlight groups builds by it.
