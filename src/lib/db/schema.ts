@@ -35,6 +35,7 @@ import type {
   Json,
   League,
   MilestoneKind,
+  RevisedFact,
   Side,
   Significance,
   Situation,
@@ -227,6 +228,10 @@ export const timelineItems = sqliteTable(
     milestone: text('milestone').$type<MilestoneKind>(),
     status: text('status').$type<'active' | 'overturned'>().notNull(),
     revisedAt: text('revised_at'),
+    /** What its Revisions changed that matters (src/lib/live/revisedFacts.ts). */
+    revisedFacts: text('revised_facts', { mode: 'json' }).$type<
+      Array<RevisedFact>
+    >(),
     overturnOf: text('overturn_of'),
     players: text('players', { mode: 'json' })
       .$type<Array<TimelinePlayer>>()

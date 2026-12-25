@@ -421,7 +421,20 @@ describe.skipIf(!isBun)('LiveGame', () => {
       segmentLabel: 'Top 2nd',
       awayScore: 2,
       revisedAt: new Date(NOW).toISOString(),
+      revisedFacts: ['result'],
     })
+  })
+
+  it('a revision that only rewords a play marks nothing', async () => {
+    const game = instance()
+    await game.track(tracked)
+    state.snap = snap([play('a', { description: 'Single' })])
+    await game.alarm()
+    state.snap = snap([play('a', { description: 'Single to left' })])
+    await game.alarm()
+    const revised = (await rows()).find((row) => row.itemKey === 'a')
+    expect(revised?.revisedAt).not.toBeNull()
+    expect(revised?.revisedFacts).toEqual([])
   })
 
   it('records an Overturn beside the original and stores a box score', async () => {

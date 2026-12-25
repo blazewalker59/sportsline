@@ -88,6 +88,7 @@ export function itemRow(
     milestone: item.kind === 'milestone' ? item.milestone : null,
     status: 'active',
     revisedAt: null,
+    revisedFacts: null,
     overturnOf: null,
     players,
     detail:
@@ -174,6 +175,7 @@ function itemFacts(row: ItemRow, away: TeamRef, home: TeamRef): ItemFacts {
     milestone: row.milestone,
     status: row.status,
     revisedAt: row.revisedAt,
+    revisedFacts: row.revisedFacts ?? [],
     overturnOf: row.overturnOf,
     players: row.players,
     detail: withLeague<PlayDetail>(row.league, row.detail),

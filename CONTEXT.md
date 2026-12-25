@@ -43,7 +43,7 @@ A League-specific category of Play (e.g. home run, strikeout, three-pointer, sac
 A single pitch within an MLB plate appearance. Pitches are detail inside a Play, never Plays themselves.
 
 **Revision**:
-A Source's change to the facts of an existing Play (e.g. a hit rescored as an error, a two scored as a three). The Play keeps its place on the Timeline and is marked as updated.
+A Source's change to the facts of an existing Play (e.g. a hit rescored as an error, a two scored as a three). The Play keeps its place on the Timeline. It is marked only when its points, result, yards or who made it changed: Sources revise nearly every Play, mostly to add tacklers and assists or reword it.
 _Avoid_: edit, correction
 
 **Overturn**:
