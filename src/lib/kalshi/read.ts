@@ -238,41 +238,33 @@ export async function readPredictionRecord({
   viewer,
 }: Pick<ViewerContext, 'db' | 'viewer'>): Promise<Array<RecordEntry>> {
   const viewerId = viewer.id
-  const rows = await db
-    .select()
-    .from(predictions)
-    .where(eq(predictions.viewerId, viewerId))
-  if (rows.length === 0) return []
-  const legs = await inChunks(
-    rows.map((r) => r.id),
-    (part) =>
-      db
-        .select({
-          predictionId: predictionLegs.predictionId,
-          eventTicker: predictionLegs.eventTicker,
-          marketTicker: predictionLegs.marketTicker,
-          side: predictionLegs.side,
-          playerId: predictionLegs.playerId,
-        })
-        .from(predictionLegs)
-        .where(inArray(predictionLegs.predictionId, part)),
-  )
-  const results = new Map(
-    (
-      await inChunks([...new Set(legs.map((l) => l.marketTicker))], (part) =>
-        db
-          .select({
-            ticker: kalshiMarkets.ticker,
-            result: kalshiMarkets.result,
-          })
-          .from(kalshiMarkets)
-          .where(inArray(kalshiMarkets.ticker, part)),
+  // One trip to D1 however many there are: the Legs by the Viewer, not by
+  // each Prediction's id.
+  const [rows, legs] = await Promise.all([
+    db.select().from(predictions).where(eq(predictions.viewerId, viewerId)),
+    db
+      .select({
+        predictionId: predictionLegs.predictionId,
+        eventTicker: predictionLegs.eventTicker,
+        side: predictionLegs.side,
+        playerId: predictionLegs.playerId,
+        result: kalshiMarkets.result,
+      })
+      .from(predictions)
+      .innerJoin(
+        predictionLegs,
+        eq(predictionLegs.predictionId, predictions.id),
       )
-    ).map((m) => [m.ticker, m.result]),
-  )
+      .leftJoin(
+        kalshiMarkets,
+        eq(kalshiMarkets.ticker, predictionLegs.marketTicker),
+      )
+      .where(eq(predictions.viewerId, viewerId))
+      .orderBy(predictionLegs.predictionId, predictionLegs.position),
+  ])
   const legsOf = new Map<string, Array<RecordEntry['legs'][number]>>()
   for (const l of legs) {
-    const r = results.get(l.marketTicker)
+    const r = l.result
     const list = legsOf.get(l.predictionId) ?? []
     list.push({
       series: l.eventTicker.split('-')[0],

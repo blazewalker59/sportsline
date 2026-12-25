@@ -196,13 +196,13 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
 
       {deviceTokens?.length ? (
         <section>
-          <SectionLabel title="Mac apps" index="J2·M">
+          <SectionLabel title="Mac and iPhone apps" index="J2·M">
             {deviceTokens.length}
           </SectionLabel>
           <p className="mb-2 text-xs text-muted">
-            A Mac app reads, and changes your Follows, Reactions and League
-            order. Cashing out and roster moves stay off until you switch them
-            on for that Mac here.
+            The app reads, and changes your Follows, Reactions and League order.
+            Cashing out and roster moves stay off until you switch them on for
+            that device here.
           </p>
           <ul className="divide-y divide-border rounded-card bg-surface">
             {deviceTokens.map((t) => (
@@ -214,7 +214,7 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
                 onRevoke={() => {
                   if (
                     confirm(
-                      `Sign out “${t.name}”? The Mac app stops working until you connect it again.`,
+                      `Sign out “${t.name}”? The app stops working there until you sign in again.`,
                     )
                   )
                     revoke.mutate(t.id)
@@ -239,7 +239,7 @@ export function Tokens({ tradingReady }: { tradingReady: boolean }) {
   )
 }
 
-/** What a Mac app may do beyond reading: each switched on per Mac. */
+/** What an app may do beyond reading: each switched on per device. */
 function MacAppScopes({
   token: t,
   busy,
@@ -317,7 +317,7 @@ function TokenRow({
           <span className="truncate font-semibold">{t.name}</span>
           {t.kind === 'device' && (
             <span className="well shrink-0 rounded-[5px] px-1.5 py-0.5 text-3xs uppercase">
-              Mac app
+              App
             </span>
           )}
           {t.kind !== 'device' && t.scopes.includes('trade') && (

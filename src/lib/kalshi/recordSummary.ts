@@ -61,8 +61,12 @@ export async function readRecordSummary(
   if (input.range === 'custom' && custom.from > custom.to)
     throw new UserError('from: must not be after to')
   const range = recordRange(input.range, custom, timeZone, now)
-  const linked = (await readKalshiConnection(ctx)) !== null
-  const entries = linked ? await readPredictionRecord(ctx) : []
+  const [connection, made] = await Promise.all([
+    readKalshiConnection(ctx),
+    readPredictionRecord(ctx),
+  ])
+  const linked = connection !== null
+  const entries = linked ? made : []
   return {
     linked,
     range: {
