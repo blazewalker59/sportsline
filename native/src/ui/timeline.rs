@@ -46,7 +46,7 @@ fn command_pill(id: &'static str, text_: String, on: bool, k: Sig) -> El {
         .press_scale(0.97)
         .child(text(text_).font(LABEL).color(if on { k.bg } else { k.fg }))
         .child(super::keys::hint(id, k))
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             run(s, id, tx);
         });
     ring(super::keys::shortcut(r, id), 10.0)
@@ -273,7 +273,7 @@ fn day_strip(s: &State, k: Sig) -> El {
             .radius(10.0)
             .fill(if on { k.fg } else { k.well })
             .child(text(label.to_uppercase()).font(LABEL).color(if on { k.bg } else { k.fg }))
-            .on_press_tx(move |s: &mut State, tx| {
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 s.select_day(Some(pick.clone()));
                 // A click picks and closes; arrows (the keyboard) keep the picker open.
                 if !tx.focus_visible() {
@@ -450,7 +450,7 @@ fn catch_up_card(s: &State, k: Sig) -> Option<El> {
             ),
         )
         .child(super::keys::hint("timeline.catch-up", k))
-        .on_press_tx(|s: &mut State, tx| {
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
             run(s, "timeline.catch-up", tx);
         });
     let dismiss = text("×")
@@ -463,7 +463,7 @@ fn catch_up_card(s: &State, k: Sig) -> Option<El> {
         .px(8.0)
         .py(4.0)
         .radius(8.0)
-        .on_press_tx(|s: &mut State, tx| {
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
             run(s, "timeline.dismiss-catch-up", tx);
         });
     Some(

@@ -146,6 +146,10 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
     atomicBatch(state.opened.sqlite, state.opened.db)
     state.env = {
       DB: {},
+      VIEWER_SYNC: {
+        idFromName: (id: string) => id,
+        get: () => ({ hitRefresh: () => Promise.resolve(0) }),
+      },
       ESPN_ENCRYPTION_KEY: SECRET,
     } as unknown as CloudflareEnv
     opened().sqlite.run(

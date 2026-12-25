@@ -34,6 +34,18 @@ import { RECORD_RANGES } from '@/lib/kalshi/recordRange'
 const int = () => z.number().int()
 const sideSchema = z.enum(['yes', 'no'])
 
+// ─── A past Sports Day ──────────────────────────────────────────────────────
+
+/** `POST /api/v1/sports-days/:day/ensure` */
+export const ensuredDaySchema = z
+  .object({
+    /** How many Games the day has now. */
+    games: int(),
+    /** They were stored just now: their Plays are still on their way. */
+    loading: z.boolean(),
+  })
+  .meta({ id: 'EnsuredDay' })
+
 // ─── Sharp picks (docs/adr/0006) ────────────────────────────────────────────
 
 const pickGradeSchema = z
@@ -475,6 +487,7 @@ export const fantasyLeagueSettingsSchema = z
 
 /** Everything these add to api/schema/, by file name. */
 export const API_EXTRA_SCHEMAS = {
+  'sports-day.response': ensuredDaySchema,
   'sharp.response': sharpSlateSchema,
   'sharp-history.response': sharpHistorySchema,
   'prediction-detail.response': predictionDetailSchema,

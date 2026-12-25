@@ -615,7 +615,7 @@ fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>, k: Sig) -
             .opacity(if on { 1.0 } else { 0.3 })
             .child(text(glyph.to_string()).font(rune::tok::TextStyle::new(20.0, 600.0)).color(k.fg))
             .child(super::keys::hint(cmd, k))
-            .on_press_tx(move |s: &mut State, tx| {
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 crate::keys::run(s, cmd, tx);
             });
         super::keys::shortcut(key_cap(b, false, k), cmd)

@@ -211,7 +211,7 @@ fn play_row(s: &State, it: &TimelineItem, k: Sig) -> El {
     let row_el = control(line.key(format!("pane-play-{}", it.id)), "button", it.description.clone())
         .checked(open)
         .focus_fill(k.well)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_entity(Open::Play(id.clone()), Some(tx)));
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_entity(Open::Play(id.clone()), Some(tx)));
     let mut entry = col().key(format!("pane-item-{}", it.id)).w_full().min_w(0.0).child(row_el);
     // Its Reactions and Follows inline while it's the open one (the pane's actions).
     if open && it.kind == ItemKind::Play {

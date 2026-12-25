@@ -56,7 +56,7 @@ pub fn view(s: &State, ui: Ui) -> El {
                 .child(
                     row()
                         .gap(8.0)
-                        .child(button("sign-in-reopen", "Open the page again", false, k).on_press_tx(|s: &mut State, tx: &mut Tx| {
+                        .child(button("sign-in-reopen", "Open the page again", false, k).on_press(|s: &mut State, tx: &mut Tx| {
                             if let Some(u) = s.signin_url.clone() {
                                 let _ = tx.open_url(&u);
                             }
@@ -77,9 +77,7 @@ pub fn view(s: &State, ui: Ui) -> El {
                     .child(wrapping(e.clone()).key("sign-in-error").font(SMALL).color(k.live).px(10.0).py(8.0).radius(10.0).fill(k.well));
             }
             card = card
-                .child(
-                    button("sign-in-google", "Sign in with Google", true, k).on_press_tx(|s: &mut State, tx: &mut Tx| start(s, Some(tx))),
-                )
+                .child(button("sign-in-google", "Sign in with Google", true, k).on_press(|s: &mut State, tx: &mut Tx| start(s, Some(tx))))
                 .child(button("try-demo", "Try the demo (sample data)", false, k).on_press(|s: &mut State| s.start_demo()))
                 .child(text(format!("SERVER · {host}")).font(LABEL_LIGHT).color(k.muted));
         }

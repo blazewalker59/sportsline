@@ -13,8 +13,10 @@
 
 import type { Route } from './v1'
 import { UserError } from '@/lib/userError'
+import { syncFantasyAs, syncPredictionsAs } from '@/lib/live/refreshNow'
 import { pickHistory, slateOn } from '@/lib/sharp/queries'
 import { sportsDayOf } from '@/lib/model/sportsDay'
+import { ensureDay, ensureDayInput } from '@/lib/timeline/ensureDay'
 import {
   predictionDetailInput,
   readPredictionDetail,
@@ -73,6 +75,15 @@ function num(value: string | undefined): number | undefined {
 }
 
 export const EXTRA_ROUTES: ReadonlyArray<Route> = [
+  // ─── A past Sports Day no one has opened yet ────────────────────────────
+  {
+    method: 'POST',
+    pattern: /^\/sports-days\/([^/]+)\/ensure$/,
+    scope: 'account',
+    handle: ({ ctx, params: [sportsDay] }) =>
+      ensureDay(ctx, ensureDayInput.parse({ sportsDay })),
+  },
+
   // ─── Sharp picks (docs/adr/0006) ────────────────────────────────────────
   get(/^\/sharp$/, ({ ctx }) => slateOn(ctx.db, sportsDayOf(new Date()))),
   get(/^\/sharp\/history$/, ({ ctx }) => pickHistory(ctx.db)),
@@ -175,5 +186,19 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
       if (!answer) throw new UserError('No such Who Has? encounter', 404)
       return answer
     },
+  },
+
+  // ─── Read the Viewer's accounts now, as the web's Sync now ─────────────
+  {
+    method: 'POST',
+    pattern: /^\/predictions\/sync$/,
+    scope: 'account',
+    handle: ({ ctx }) => syncPredictionsAs(ctx),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/fantasy\/sync$/,
+    scope: 'account',
+    handle: ({ ctx }) => syncFantasyAs(ctx),
   },
 ]

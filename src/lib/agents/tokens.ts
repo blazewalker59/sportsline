@@ -154,6 +154,28 @@ export async function verifyToken(
 }
 
 /**
+ * A native app signing itself out: its own token stops working at once, as
+ * if revoked on the Agents page.
+ */
+export async function revokeDevice(
+  db: Database,
+  { tokenId, viewerId }: Pick<Caller, 'tokenId' | 'viewerId'>,
+  now = new Date(),
+): Promise<void> {
+  await db
+    .update(apiTokens)
+    .set({ revokedAt: now.toISOString() })
+    .where(
+      and(
+        eq(apiTokens.id, tokenId),
+        eq(apiTokens.viewerId, viewerId),
+        eq(apiTokens.kind, 'device'),
+        isNull(apiTokens.revokedAt),
+      ),
+    )
+}
+
+/**
  * Switch a Mac app's opt-in scopes (`trade`, `roster`). Called only from
  * the Agents page, behind the Viewer's session: no /api/v1 route reaches
  * it, so a device token can never grant itself anything. Returns the

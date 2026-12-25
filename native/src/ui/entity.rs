@@ -47,7 +47,7 @@ pub fn cmd_button(id: &'static str, label: impl Into<String>, on: bool, k: Sig) 
         b = b.child(badge);
     }
     let b = super::keys::shortcut(b, c.id);
-    control(b, "button", c.name).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    control(b, "button", c.name).on_press(move |s: &mut State, tx: &mut Tx| {
         (c.run)(s, tx);
     })
 }
@@ -73,7 +73,7 @@ pub fn cmd_tab(id: &'static str, label: impl Into<String>, on: bool, k: Sig) -> 
         t = t.child(badge);
     }
     let t = super::keys::shortcut(t, c.id);
-    control(t, "tab", c.name).checked(on).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    control(t, "tab", c.name).checked(on).on_press(move |s: &mut State, tx: &mut Tx| {
         (c.run)(s, tx);
     })
 }
@@ -215,7 +215,7 @@ pub fn team_mark(t: &TeamRef, k: Sig) -> El {
 /// Something that opens an entity in the pane when pressed (Return / Space from the keyboard),
 /// remembering itself so Back returns focus here.
 pub fn opens(e: El, key: impl Into<String>, label: impl Into<String>, what: Open) -> El {
-    control(e.key(key.into()), "button", label).on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_entity(what.clone(), Some(tx)))
+    control(e.key(key.into()), "button", label).on_press(move |s: &mut State, tx: &mut Tx| s.open_entity(what.clone(), Some(tx)))
 }
 
 /// A row's trailing chevron, for rows that open something.

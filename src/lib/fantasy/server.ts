@@ -7,7 +7,6 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { EspnError, bracedSwid, fanProfile } from './client'
-import { discoverConnectedLeagues } from './discoverNow'
 import { leagueFromUrl } from './discovery'
 import { seasonOf } from './sports'
 import { leagueRowId, loadSession, syncAccount, syncLeague } from './sync'
@@ -58,6 +57,7 @@ import { getCloudflareEnv } from '@/lib/db'
 import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
 import { seal } from '@/lib/kalshi/vault'
 import { reportError } from '@/lib/ops/errors'
+import { refreshFantasy } from '@/lib/live/refreshNow'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { UserError } from '@/lib/userError'
 
@@ -204,13 +204,16 @@ export const setEspnMoves = createServerFn({ method: 'POST' })
 export const syncFantasyNow = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
   .handler(async ({ context: { db, viewerId } }) => {
-    const env = getCloudflareEnv()
-    const connected = await discoverConnectedLeagues(env, db, viewerId)
-    const [espn, sleeperCount] = await Promise.all([
-      connected.espn ? syncAccount(env, viewerId) : 0,
-      connected.sleeper ? syncSleeper(env, viewerId) : 0,
-    ])
-    return espn + sleeperCount
+    let synced = 0
+    for (const { result } of await refreshFantasy(
+      getCloudflareEnv(),
+      db,
+      viewerId,
+    )) {
+      if (result.status === 'rejected') throw result.reason
+      synced += result.value
+    }
+    return synced
   })
 
 export const getSleeperConnection = createServerFn({ method: 'GET' })
