@@ -22,12 +22,16 @@ const player = {
   projected: null,
 }
 
-const sheet = (intent: MoveIntent, isNow: boolean) => {
+const sheet = (
+  intent: MoveIntent,
+  isNow: boolean,
+  date: string | null = '2026-12-26',
+) => {
   const options: MoveOptions = {
     enabled: true,
     roster: [],
     budget: null,
-    landsOn: { period: 68, date: '2026-12-26', isNow },
+    landsOn: { period: 68, date, isNow },
     moves: [],
   }
   return renderToStaticMarkup(
@@ -50,6 +54,12 @@ describe('MoveSheet', () => {
     expect(sheet({ kind: 'add', player }, true)).toContain('Takes effect today')
     expect(sheet({ kind: 'claim', player }, false)).toContain(
       'Takes effect when waivers run, if your claim wins',
+    )
+  })
+
+  it('leaves the line out when the day isn’t known', () => {
+    expect(sheet({ kind: 'add', player }, false, null)).not.toContain(
+      'Takes effect',
     )
   })
 

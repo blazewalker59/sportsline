@@ -14,6 +14,7 @@ import type {
   movePlayerSchema,
 } from '@/lib/api/schemas'
 import type { WireLeague } from './matchup'
+import type { FantasySport } from './sports'
 import { formatDay } from '@/lib/time/format'
 
 export type MoveKind = FantasyMove['kind']
@@ -260,9 +261,11 @@ export function budgetOf(
 
 /**
  * When a move takes effect, in words: today, the day (in football, the
- * week), or for a claim when waivers run. Null when ESPN didn't say.
+ * week), or for a claim when waivers run. Null when ESPN didn't say, or
+ * its day isn't known.
  */
 export function takesEffect(
+  sport: FantasySport,
   move: Pick<FantasyMove, 'kind' | 'landsOn'>,
 ): string | null {
   if (move.kind === 'claim')
@@ -270,11 +273,23 @@ export function takesEffect(
   const on = move.landsOn
   if (!on) return null
   if (on.isNow) return 'Takes effect today'
+  if (!on.date && sport !== 'football') return null
   return `Takes effect ${
     on.date
       ? formatDay(on.date, { weekday: 'long', month: 'long', day: 'numeric' })
       : `Week ${on.period}`
   }`
+}
+
+/** Why a move or lineup change wasn't sent: it lands another day now. */
+export function landingChangedText(
+  sport: FantasySport,
+  landsOn: LandsOn,
+): string {
+  const when =
+    takesEffect(sport, { kind: 'add', landsOn }) ??
+    'Takes effect on another day'
+  return `This now ${when.replace('Takes', 'takes')}. Confirm again.`
 }
 
 /** How a move's outcome reads beside it. */
