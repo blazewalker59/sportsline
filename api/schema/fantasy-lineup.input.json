@@ -1,0 +1,16 @@
+{
+  "title": "fantasy-lineup.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LineupInput",
+  "$defs": {
+    "LineupInput": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "string",
+          "pattern": "^\\d{1,4}$"
+        }
+      }
+    }
+  }
+}
