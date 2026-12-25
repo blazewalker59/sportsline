@@ -12,6 +12,7 @@ import {
   getLeagueActivity,
   getLeagueHistory,
   getLeagueMatchup,
+  getLineup,
   getMatchupDay,
   getMatchupRace,
   getMoveOptions,
@@ -20,6 +21,7 @@ import {
   getWhoHas,
 } from './server'
 import { getMatchupGames } from './schedule'
+import { readAgainIn } from './lineupBoard'
 import type { League } from '@/lib/model/types'
 
 /**
@@ -171,6 +173,26 @@ export function availablePlayersQuery(leagueId: string) {
     queryFn: () => getAvailablePlayers({ data: { leagueId } }),
     refetchInterval: 10 * 60_000,
     staleTime: 5 * 60_000,
+  })
+}
+
+/** Every period of a league's Lineup. */
+export const lineupKey = (leagueId: string) => ['lineup', leagueId] as const
+
+/**
+ * The Viewer's Lineup in an ESPN league, for a scoring period or (null)
+ * now's: read from ESPN each time it's looked at, again as its locks come
+ * near, and a minute after a read that failed.
+ */
+export function lineupQuery(leagueId: string, period: number | null) {
+  return queryOptions({
+    queryKey: [...lineupKey(leagueId), period] as const,
+    queryFn: () => getLineup({ data: { leagueId, period } }),
+    refetchInterval: ({ state: { data, error } }) =>
+      error ? 60_000 : data ? readAgainIn(data, Date.now()) : false,
+    refetchOnWindowFocus: 'always',
+    staleTime: 5_000,
+    retry: false,
   })
 }
 

@@ -105,7 +105,16 @@ export const GENERIC_MESSAGE = 'Something went wrong. Try again.'
 export const userErrorAdapter = createSerializationAdapter({
   key: 'sportsline-user-error',
   test: (value): value is UserError => value instanceof UserError,
-  toSerializable: (error) => ({ message: error.message, status: error.status }),
-  fromSerializable: ({ message, status }) =>
-    status === 401 ? new SignInRequired() : new UserError(message, status),
+  toSerializable: (error) => ({
+    message: error.message,
+    status: error.status,
+    // The new day, for a Lineup change to be confirmed again on.
+    landsOn: error instanceof LandingChanged ? error.landsOn : null,
+  }),
+  fromSerializable: ({ message, status, landsOn }) =>
+    status === 401
+      ? new SignInRequired()
+      : landsOn
+        ? new LandingChanged(message, landsOn)
+        : new UserError(message, status),
 })

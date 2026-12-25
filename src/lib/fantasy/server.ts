@@ -33,6 +33,13 @@ import {
   whoHasAnswerInput,
   whoHasIdInput,
 } from './extrasRead'
+import {
+  changeLineup,
+  lineupChangeIdInput,
+  lineupChangeInput,
+  readLineup,
+  readLineupChange,
+} from './lineupChanges'
 import { moveInput, moveOptions, sendMove } from './rosterMoves'
 import { readAvailablePlayers } from './availableRead'
 import { saveFantasyLeagueSettings } from './leagueSettings'
@@ -46,6 +53,7 @@ import type { MatchupDay, MatchupView } from './matchup'
 import type { RacePoint } from './race'
 import type { LeagueActivity } from './activity'
 import type { AvailablePlayers } from './freeAgents'
+import type { FantasyLineup, LineupChange } from './lineup'
 import type { FantasyMove } from './moves'
 import type { MoveOptions } from './rosterMoves'
 import type { LeagueWhatIf } from './whatIfRead'
@@ -587,6 +595,72 @@ export const makeMove = createServerFn({ method: 'POST' })
       if (!row) throw new UserError('League not found.')
       const { leagueId: _, ...request } = data
       return sendMove(env, viewerId, row, request)
+    },
+  )
+
+/**
+ * The Viewer's Lineup in an ESPN league, read from ESPN now: for a scoring
+ * period, or now's. Null outside ESPN (docs/adr/0010, "Lineups").
+ */
+export const getLineup = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .validator((data: { leagueId: string; period: number | null }) =>
+    z
+      .object({
+        leagueId: leagueIdInput,
+        period: lineupChangeInput.shape.period.nullable(),
+      })
+      .parse(data),
+  )
+  .handler(
+    async ({
+      data,
+      context: { db, viewerId },
+    }): Promise<FantasyLineup | null> => {
+      const row = await viewerLeague(db, viewerId, data.leagueId)
+      return row
+        ? readLineup(
+            getCloudflareEnv(),
+            viewerId,
+            row,
+            data.period ?? undefined,
+          )
+        : null
+    },
+  )
+
+const LINEUP_CHANGE = lineupChangeInput.extend({ leagueId: leagueIdInput })
+
+/** Make a Lineup change: checked, kept, and sent to ESPN once by its id. */
+export const sendLineupChange = createServerFn({ method: 'POST' })
+  .middleware([viewerMiddleware])
+  .validator((data: z.input<typeof LINEUP_CHANGE>) => LINEUP_CHANGE.parse(data))
+  .handler(
+    async ({ data, context: { db, viewerId } }): Promise<LineupChange> => {
+      const { leagueId, ...request } = data
+      const row = await viewerLeague(db, viewerId, leagueId)
+      if (!row) throw new UserError('League not found.')
+      return changeLineup(getCloudflareEnv(), viewerId, row, request)
+    },
+  )
+
+/** How a Lineup change stands; null if there's no record of one. */
+export const getLineupChange = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .validator((data: { leagueId: string; changeId: string }) =>
+    z
+      .object({ leagueId: leagueIdInput, changeId: lineupChangeIdInput })
+      .parse(data),
+  )
+  .handler(
+    async ({
+      data,
+      context: { db, viewerId },
+    }): Promise<LineupChange | null> => {
+      const row = await viewerLeague(db, viewerId, data.leagueId)
+      return row
+        ? readLineupChange(getCloudflareEnv(), viewerId, row, data.changeId)
+        : null
     },
   )
 
