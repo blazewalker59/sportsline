@@ -44,10 +44,11 @@ if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback s
 # It cashes out, sets Lineups and makes roster moves, each off for a phone until its Viewer turns it on
 # (docs/design/iphone-cash-out.md, iphone.md "ROSTER"). It never approves an Agent's trade: the list is only read, and
 # the linker can set another address right after its own.
-# (Release builds fold strings of 16 bytes or fewer into code, where `strings` can't see them: only longer ones prove anything.)
+# (Release builds fold strings of 16 bytes or fewer into code, where `strings` can't see them: only longer ones prove anything;
+# and it stops at a curly apostrophe.)
 strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/strings"
 if grep -q '/v1/trades/' "$tmp/strings"; then no "it can approve a trade"; else ok "can't approve a trade"; fi
-grep -q '/cash-out' "$tmp/strings" && grep -q 'couldn’t save the sale' "$tmp/strings" && ok "cashes out" || no "cash out is missing"
+grep -q '/cash-out' "$tmp/strings" && grep -q 't save the sale, so it wasn' "$tmp/strings" && ok "cashes out" || no "cash out is missing"
 grep -q 'lineup-changes\.json' "$tmp/strings" && ok "sets a Lineup" || no "ROSTER is missing"
 # Only a development build stops itself mid-sale, or keeps moves to a server on this Mac.
 if grep -Eq 'SPORTSLINE_STOP_AT|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
