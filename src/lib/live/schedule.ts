@@ -12,6 +12,7 @@ import { and, desc, eq, inArray, lt, notInArray, sql } from 'drizzle-orm'
 import { chunk, resolve } from './identity'
 import {
   RATE_LIMIT_GRACE_MS,
+  STUCK_AFTER_MS,
   WARMUP_MINUTES,
   isRateLimited,
   isRefused,
@@ -323,8 +324,6 @@ export async function syncLeague(
   }
 }
 
-/** A Game still live this long after it started has been lost track of. */
-export const STUCK_AFTER_MS = 12 * 3_600_000
 /** Stuck this long, the hourly check hasn't been able to finish it. */
 const STUCK_REPORT_AFTER_MS = 36 * 3_600_000
 /** Stuck Games looked at in one pass, the latest first. */
