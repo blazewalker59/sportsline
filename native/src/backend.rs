@@ -301,6 +301,13 @@ fn fetch(client: &Client, req: Request) -> Response {
             let r = client.game(&id);
             Response::Game(id, r)
         }
+        // The whole Record goes unread (its summary is asked for by range): a phone doesn't fetch it,
+        // every 30 seconds least of all.
+        #[cfg(feature = "phone")]
+        Request::Predictions => Response::Predictions(
+            client.predictions().map(|p| (p, crate::api::accounts::PredictionRecord { linked: true, record: vec![] })),
+        ),
+        #[cfg(not(feature = "phone"))]
         Request::Predictions => Response::Predictions(client.predictions().and_then(|p| Ok((p, client.prediction_record()?)))),
         Request::Fantasy => Response::Fantasy(client.fantasy()),
         Request::League(id) => {
