@@ -73,6 +73,10 @@ vi.mock('@/lib/live/schedule', () => ({
     if (state.schedulesThrow) return Promise.reject(new Error('schedule down'))
     return Promise.resolve()
   },
+  finishStuckGames: () => {
+    state.order.push('stuck-games')
+    return Promise.resolve(0)
+  },
 }))
 
 vi.mock('@/lib/live/roster', () => ({

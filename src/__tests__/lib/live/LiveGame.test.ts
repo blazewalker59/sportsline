@@ -1045,6 +1045,41 @@ describe.skipIf(!isBun)('LiveGame', () => {
     })
   })
 
+  it.each([
+    ['a day late, as history', 24, false],
+    ['the same evening, as news', 2, true],
+  ])('takes what it missed after giving up: %s', async (_, hours, news) => {
+    const game = instance()
+    await game.track(tracked)
+    state.snap = snap([play('old')])
+    await game.alarm()
+    // Twenty failed polls in a row: it stopped, until something wakes it.
+    ctx.data.set('errors', 20)
+    const start = Date.parse(state.snap.startsAt)
+    const woken = start + hours * 3_600_000
+    vi.setSystemTime(woken)
+    const estimate = new Date(start + 90 * 60_000).toISOString()
+    state.snap = snap(
+      [
+        play('old'),
+        play('hr', {
+          sequence: 5,
+          significance: 'scoring',
+          timeEstimated: true,
+          occurredAt: estimate,
+        }),
+      ],
+      { status: 'final' },
+    )
+    await game.alarm()
+    const missed = (await rows()).find((row) => row.itemKey === 'hr')
+    expect(missed?.occurredAt).toBe(
+      news ? new Date(woken).toISOString() : estimate,
+    )
+    expect(state.alertBatches).toBe(news ? 1 : 0)
+    expect(gameRow()[0]).toMatchObject({ status: 'final' })
+  })
+
   it('forgets the Alert cap once the Game is final', async () => {
     const game = instance()
     await game.track(tracked)
