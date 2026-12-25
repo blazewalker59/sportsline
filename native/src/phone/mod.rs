@@ -565,6 +565,8 @@ fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
         || p.reacting.is_some()
         || p.fantasy.who_has_up;
     let up = up || p.moves.sheet_up();
+    #[cfg(feature = "cash-out")]
+    let up = up || p.sales.open.is_some() || s.cash.is_some();
     if !up {
         p.sheet_since = None;
         return false;

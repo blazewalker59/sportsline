@@ -17,5 +17,5 @@ xcodebuild -quiet -project ios/Sportsline.xcodeproj -scheme Sportsline -configur
   -destination "id=$PHONE" -derivedDataPath target/xcode-device -allowProvisioningUpdates -allowProvisioningDeviceRegistration build \
   PRODUCT_BUNDLE_IDENTIFIER="$ID" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_ENTITLEMENTS=Personal.entitlements SPORTSLINE_FEATURES=loopback
 app=target/xcode-device/Build/Products/Release-iphoneos/Sportsline.app
-if strings -a "$app/Sportsline" | grep -Eq '/cash-outs/|/cash-out/quote|minProceeds'; then echo "device.sh: this build can sell; not installing it" >&2; exit 1; fi
+if strings -a "$app/Sportsline" | grep -Eq '/cash-out|[Hh]old to sell at|[Hh]old to cash out'; then echo "device.sh: this build can sell; not installing it" >&2; exit 1; fi
 xcrun devicectl device install app --device "$PHONE" target/xcode-device/Build/Products/Release-iphoneos/Sportsline.app
