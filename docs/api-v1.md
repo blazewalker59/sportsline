@@ -343,10 +343,20 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | `POST /api/v1/league-order` | `{order:[League], hidden:[League]}` | the saved `{order, hidden}`, normalized |
 | `POST /api/v1/price-display` | `{priceDisplay}`: `cents` or `multiplier` | the saved `{priceDisplay}` (`price-display.response.json`); every client shows Kalshi prices this way (`/viewer`'s `priceDisplay`) |
 | `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
+| `POST /api/v1/predictions/sync` | none | 204 once the Viewer's Kalshi positions, settlements and prices have been read; then read `/predictions` again. See [Refreshing](#refreshing) |
+| `POST /api/v1/fantasy/sync` | none | 204 once their ESPN and Sleeper leagues have been read; then read `/fantasy` again. See [Refreshing](#refreshing) |
 
 `target` is a League (`nfl`…; college Leagues are followed by Team), a Team id or a Player id.
 
 A Reaction's answer stays 204 by default, so clients built against it keep working; send `Prefer: return=representation` to get the counts back and skip a refetch. A retry must send the same `Prefer` as the first request (a different one is a 422 `idempotency_mismatch`, since the answer's shape differs). 404 if the item isn't on the Timeline.
+
+### Refreshing
+
+Kalshi, ESPN and Sleeper are read in the background anyway (prices every minute, positions every 5, Fantasy every 2, sooner while Games are live). `/predictions/sync` and `/fantasy/sync` are for a Viewer who asks: a pull to refresh, or after a cash out. Don't call them on a timer or when a screen opens. They can take several seconds.
+
+- **4 a minute each for a Viewer**, over all their devices and the web. Past that, 429 `rate_limited` with `Retry-After`: read the stored data again and say nothing.
+- 400 when the service isn't linked, no longer accepts the connection, or didn't answer (the message says which, for the Viewer). For the last, and a 429, the same `Idempotency-Key` runs again.
+- `/fantasy/sync` is a 204 if either service answered; the other's trouble is on its connection in `/fantasy`.
 
 ### Cash out (`trade`)
 

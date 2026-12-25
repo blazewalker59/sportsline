@@ -61,7 +61,7 @@ import {
   readTimelineChanges,
   timelineChangesInput,
 } from '@/lib/timeline/changes'
-import { PriceConflict, TryAgain, UserError } from '@/lib/userError'
+import { PriceConflict, TooSoon, TryAgain, UserError } from '@/lib/userError'
 import { readViewerState, viewerView } from '@/lib/viewer/read'
 import { apiScopes, revokeDevice } from '@/lib/agents/tokens'
 import {
@@ -781,6 +781,11 @@ async function errorResponse(
       'bad_request',
       `${where}${issue?.message ?? 'Invalid request'}`,
     )
+  }
+  if (error instanceof TooSoon) {
+    return apiError(429, 'rate_limited', error.message, {
+      'retry-after': String(error.seconds),
+    })
   }
   if (error instanceof PriceConflict) {
     return apiError(409, error.code, error.message)

@@ -49,6 +49,14 @@ export class TryAgain extends UserError {
   }
 }
 
+/** Asked again too soon: how long to wait. `/api/v1` answers 429. */
+export class TooSoon extends TryAgain {
+  constructor(readonly seconds: number) {
+    super(`That was just refreshed. Try again in ${seconds} seconds.`)
+    this.name = 'TooSoon'
+  }
+}
+
 /** The session is missing or over: a 401, which shows the Landing. */
 export class SignInRequired extends UserError {
   constructor() {

@@ -67,6 +67,12 @@ export function hitAllowance(
   )
 }
 
+/** What a Viewer can ask to have read from their accounts now. */
+export type Refresh = 'predictions' | 'fantasy'
+
+/** How often each may be asked for, by a Viewer, across their devices. */
+export const REFRESHES_PER_MINUTE = 4
+
 /** Count a request by this caller's token: 0, or the seconds to wait. */
 export async function rateLimit(
   env: Pick<CloudflareEnv, 'VIEWER_SYNC'>,
