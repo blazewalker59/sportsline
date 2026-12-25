@@ -366,8 +366,8 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, Vec<El>) {
         body = body.child(c);
     }
     if let Some(p) = &x.drop {
-        let when = if claim { "If the claim wins, " } else { "" };
-        let text = format!("{when}{} goes to waivers, where any team can claim them.", p.who.name);
+        // One line, so it's whole over the keyboard on a small phone.
+        let text = format!("Any team can then claim {}.", p.who.name);
         body = body.child(wrapping(text).key("move-warning").font(TEXT_SM).color(k.fg));
     }
     if let Some(why) = &x.problem {
