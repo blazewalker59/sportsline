@@ -19,8 +19,8 @@ pub fn list(s: &State, ui: Ui) -> El {
         return league_page(s, id, load, k);
     }
     let mut list = page("fantasy").child(row().w_full().justify_between().center_y().child(text("FANTASY").font(LABEL).color(k.fg)).child(
-        super::keys::hinted_pill("refresh-fantasy", "REFRESH", "view.refresh", super::keys::At::Corner, k).on_press_tx(
-            |s: &mut State, tx| {
+        super::keys::hinted_pill("refresh-fantasy", "REFRESH", "view.refresh", super::keys::At::Corner, k).on_press(
+            |s: &mut State, tx: &mut rune::Tx| {
                 crate::keys::run(s, "view.refresh", tx);
             },
         ),

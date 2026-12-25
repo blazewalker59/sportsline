@@ -511,8 +511,10 @@ from it with `sips` and `iconutil` (`--master` redraws the master first). Both a
   (key pair, sign, verify); `scripts/make-update-key.sh`, `scripts/make-signing-cert.sh`;
   `tests/all/updates.rs` (the sheet's keys, the menu item, Settings).
 
-Rune is pinned to `dev` rev `804d4a0910a3ed623ff244e72fc20490cdb98ce3`. When bumping it, update
-every line in `[patch.crates-io]` in `Cargo.toml` to the same rev.
+Rune is pinned to `dev` rev `d8d023646447a5d64c9ee0eac125885314c74e19`, shared with the iPhone
+app. When bumping it, change `rune` and `rune-notify` in `Cargo.toml` together. Rune needs no
+`[patch.crates-io]` entries. Check its macOS and iOS CI at the rev first: `dev` often has failing
+macOS tests, and a run can look clean because its test shards stopped early.
 
 ## Known gaps
 

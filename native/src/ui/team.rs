@@ -242,7 +242,7 @@ fn game_row(g: &TeamGame, t: &TeamPane, k: Sig) -> El {
         let game = g.clone();
         control(result.key(format!("open-{}", g.source_game_id)), "button", format!("Open this game: {what}"))
             .disabled(opening)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_team_game(&game, Some(tx)))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_team_game(&game, Some(tx)))
     } else {
         result.role("text").label(what)
     };

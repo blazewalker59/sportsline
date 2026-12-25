@@ -53,7 +53,7 @@ pub fn section(s: &State, k: Sig) -> Option<El> {
         .child(text(format!("{} · {}", what.to_uppercase(), options.len())).font(LABEL_3XS_BOLD).color(k.muted))
         .child(el().h(1.0).min_w(16.0).w(0.0).grow(1.0).fill(k.border));
     let step = |key: &'static str, label: &str, id: &'static str| {
-        super::keys::hinted_pill(key, label, id, super::keys::At::Corner, k).on_press_tx(move |s: &mut State, tx| {
+        super::keys::hinted_pill(key, label, id, super::keys::At::Corner, k).on_press(move |s: &mut State, tx: &mut Tx| {
             crate::keys::run(s, id, tx);
         })
     };
