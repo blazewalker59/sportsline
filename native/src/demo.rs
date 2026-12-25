@@ -124,6 +124,7 @@ fn act(a: Act) -> Response {
             Response::Followed(Ok(follows_list()))
         }
         Act::React { item_id, emoji, .. } => Response::Reacted { item_id, emoji, result: Ok(()) },
+        Act::Reactions { turn } => Response::Reactions { turn, result: Ok(Default::default()) },
         Act::ReadMarker { read_at, .. } => Response::ReadMarked { read_at, result: Ok(()) },
         Act::LeagueOrder { order, hidden, .. } => Response::LeagueOrdered(Ok(LeagueSettings { order, hidden })),
         Act::CashOut(Effect::Quote { prediction_id, count, .. }) => {

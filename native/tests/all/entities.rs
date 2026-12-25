@@ -313,3 +313,31 @@ fn entity_controls_have_roles_labels_and_take_focus() {
     }
     assert_eq!(read(&mut rt, |s| s.tab), Tab::Timeline);
 }
+
+#[test]
+fn a_plays_reactions_are_by_it_and_on_screen_and_light_the_viewers_own() {
+    use sportsline::api::ItemReactions;
+    use sportsline::backend::Response;
+    for size in SIZES {
+        let mut rt = demo(size);
+        act(&mut rt, |s| {
+            s.select(Some("gm_nyy_bos".into()));
+            s.open_entity(Open::Play("mock-3".into()), None);
+        });
+        let at = |rt: &Runtime<State>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k)).map(|e| e.rect);
+        let last = at(&rt, "react-mock-3-5").expect("the six Reactions");
+        assert!(last[1] + last[3] <= size.1, "without scrolling at {size:?}: {last:?}");
+        assert!(last[1] + last[3] <= at(&rt, "play-pitches").expect("the pitches")[1], "above the pitches");
+        // Given on another device: the Game, read again, says so.
+        act(&mut rt, |s| {
+            let mut d = s.detail.as_ref().and_then(|d| d.load.ready()).expect("the Game").clone();
+            let it = d.items.iter_mut().find(|i| i.id == "mock-3").expect("the Play");
+            it.reactions = Some(ItemReactions { counts: vec![], mine: Some("👏".into()) });
+            s.apply(Response::Game("gm_nyy_bos".into(), Ok(d)));
+        });
+        let edge =
+            |rt: &Runtime<State>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k)).and_then(|e| e.border_color);
+        assert_ne!(edge(&rt, "react-mock-3-5"), edge(&rt, "react-mock-3-0"), "theirs is lit");
+        assert_eq!(edge(&rt, "react-mock-3-1"), edge(&rt, "react-mock-3-0"), "and only theirs");
+    }
+}

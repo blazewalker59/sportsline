@@ -6,6 +6,7 @@ pub mod commands;
 pub mod entity;
 pub mod extras;
 pub mod fantasy_extras;
+pub mod reactions;
 mod scenes;
 /// The narrowing cards' scenes, for the headless tests.
 pub use scenes::{narrow_fantasy, narrow_following, narrow_predictions};
@@ -327,6 +328,7 @@ impl State {
 
     /// Fold one answer into state. Returns whether anything on screen changed.
     pub fn apply(&mut self, r: Response) -> bool {
+        self.note_reactions(&r);
         match r {
             Response::Booted(Ok(b)) => {
                 self.viewer = Some(b.me.viewer.name.clone());
@@ -610,6 +612,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.flush_read_marker(clock);
     changed |= s.tick_cash_out(clock, tx);
     changed |= s.tick_player_detail(clock, tx);
+    s.tick_reactions(clock, tx);
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));
     }

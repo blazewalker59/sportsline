@@ -191,7 +191,7 @@ fn play_row(s: &State, it: &TimelineItem, k: Sig) -> El {
         t = t.strike(0, desc.len(), None);
     }
     let clock = it.segment_label.split_once(' ').map(|(_, c)| c.to_string()).unwrap_or_default();
-    let reaction = s.account.reactions.get(&it.id).cloned().flatten().unwrap_or_default();
+    let reaction = s.my_reaction(&it.id).unwrap_or_default().to_string();
     let id = it.id.clone();
     let line = row()
         .w_full()

@@ -406,6 +406,14 @@ pub const SCENES: &[Scene] = &[
     }),
     ("play-mlb", |s| super::entity::scene(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())))),
     ("play-mlb-dark", |s| super::entity::scene_dark(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())))),
+    ("play-mlb-reacted", |s| {
+        super::entity::scene(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())));
+        reacted_elsewhere(s, "mock-3");
+    }),
+    ("play-mlb-reacted-dark", |s| {
+        super::entity::scene_dark(s, "gm_nyy_bos", Some(super::entity::Open::Play("mock-3".into())));
+        reacted_elsewhere(s, "mock-3");
+    }),
     ("play-nfl", |s| super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Play("gm_kc_buf~1".into())))),
     ("play-nhl", |s| super::entity::scene(s, "gm_tor_mtl", Some(super::entity::Open::Play("mock-8".into())))),
     ("play-nhl-dark", |s| super::entity::scene_dark(s, "gm_tor_mtl", Some(super::entity::Open::Play("mock-8".into())))),
@@ -585,6 +593,15 @@ pub fn narrow_following(s: &mut State, dark: bool) {
     s.go(Tab::Timeline);
     s.select_scope("following");
     s.view.board_row = true;
+}
+
+/// A Reaction given on another device, as the open Game says when it's read again.
+fn reacted_elsewhere(s: &mut State, play: &str) {
+    let Some(mut d) = s.detail.as_ref().and_then(|d| d.load.ready()).cloned() else { return };
+    for it in d.items.iter_mut().filter(|i| i.id == play) {
+        it.reactions = Some(crate::api::ItemReactions { counts: vec![], mine: Some("🔥".into()) });
+    }
+    s.apply(crate::backend::Response::Game(d.game.id.clone(), Ok(d)));
 }
 
 /// As if the Viewer last looked `mins` ago (the Catch-up counts from there).
