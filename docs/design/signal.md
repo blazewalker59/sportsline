@@ -12,7 +12,7 @@ every screen below has a reference there.
    `.led`) is for what is happening now (a live Game, the Play just made, a
    Starter in play) and for the Viewer's own stake in it (their Starter, their
    Leg). Nothing else is orange: not buttons, not links, not headings, not
-   decoration. `text-live` / `text-scoring` / `text-in-play` are the same
+   the current tab, not decoration. `text-live` / `text-scoring` / `text-in-play` are the same
    orange, deepened for text contrast.
 2. **Numbers in heavy Inter, never in dots.** The figure a screen is about
    (a score, a clock, a portfolio's worth, a Matchup's points, a win chance)

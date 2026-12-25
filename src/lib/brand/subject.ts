@@ -8,7 +8,14 @@
  */
 
 import type { TeamColors } from './teamColors'
-import { contrast, nameColors } from '@/lib/timeline/chat'
+import {
+  INK,
+  contrast,
+  inkBase,
+  mix,
+  nameColors,
+  readable,
+} from '@/lib/timeline/chat'
 
 export interface ThemeColors {
   light: string
@@ -49,18 +56,43 @@ export function washColor(
     : colors.primary
 }
 
+/** How much of the wash the crown takes (styles.css --subject-crown). */
+const CROWN = { light: 0.16, dark: 0.26 } as const
+
+/**
+ * What a team's ink starts from so that, pulled toward black or white in
+ * styles.css (.subject-ink), it reads on its own crown.
+ */
+function crownInk(base: string, wash: string, theme: keyof typeof PAGE) {
+  const toward = theme === 'light' ? '#000000' : '#ffffff'
+  const amount = INK[theme]
+  const drawn = mix(base, toward, amount)
+  const ink = readable(drawn, mix(wash, PAGE[theme], CROWN[theme]))
+  if (ink === drawn) return base
+  const undo = (i: number) => {
+    const [to, of] = [toward, ink].map((c) => parseInt(c.slice(i, i + 2), 16))
+    const v = Math.round((of - to * (1 - amount)) / amount)
+    return Math.min(255, Math.max(0, v)).toString(16).padStart(2, '0')
+  }
+  return `#${undo(1)}${undo(3)}${undo(5)}`
+}
+
 /** A real team's side, or null without (valid) colors. */
 export function teamSubject(
   colors: TeamColors | null | undefined,
 ): SubjectSide | null {
   if (!colors || !isHex(colors.primary)) return null
-  const ink = nameColors(colors)!
+  const base = inkBase(colors)
+  const wash = {
+    light: washColor(colors, 'light'),
+    dark: washColor(colors, 'dark'),
+  }
   return {
-    wash: {
-      light: washColor(colors, 'light'),
-      dark: washColor(colors, 'dark'),
+    wash,
+    ink: {
+      light: crownInk(base.light, wash.light, 'light'),
+      dark: crownInk(base.dark, wash.dark, 'dark'),
     },
-    ink,
   }
 }
 

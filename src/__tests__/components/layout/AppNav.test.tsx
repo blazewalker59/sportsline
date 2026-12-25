@@ -321,10 +321,8 @@ describe('the dock stylesheet', () => {
     expect(rules).toContain('var(--foreground)')
   })
 
-  it('lights the current key', () => {
-    expect(
-      block(".glass-nav-tab[aria-current='page'] .glass-nav-icon::after"),
-    ).toContain('var(--signal)')
+  it('keeps orange off the current key: it means live, not here', () => {
+    expect(css).not.toMatch(/\.glass-nav[^{}]*\{[^}]*--signal/)
   })
 
   it('holds the lozenge and the press still for reduced motion', () => {
@@ -339,9 +337,5 @@ describe('the dock stylesheet', () => {
   it('lets the lozenge slide through a Scope change’s View Transition', () => {
     expect(block('::view-transition-old(app-nav)')).toContain('display: none')
     expect(block('::view-transition-new(app-nav)')).toContain('animation: none')
-  })
-
-  it('styles the current tab by aria-current', () => {
-    expect(css).toContain(".glass-nav-tab[aria-current='page'] .glass-nav-icon")
   })
 })

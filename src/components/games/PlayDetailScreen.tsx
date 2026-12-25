@@ -225,6 +225,19 @@ export function PlaySheet({
   )
 }
 
+const FACT_WORDS: Record<string, string> = {
+  score: 'score',
+  result: 'result',
+  yards: 'yards',
+  players: 'player',
+}
+
+/** "Revised yards", "Revised result, player". */
+function revisedLabel(facts: ReadonlyArray<string>): string {
+  const words = facts.flatMap((f) => FACT_WORDS[f] ?? [])
+  return ['Revised', words.join(', ')].filter(Boolean).join(' ')
+}
+
 function Play({ detail }: { detail: PlayDetail }) {
   const { item, game } = detail
   const mlb = item.league === 'mlb' ? (item.detail as MlbDetail | null) : null
@@ -291,11 +304,11 @@ function Play({ detail }: { detail: PlayDetail }) {
               Later overturned
             </span>
           )}
-          {item.revisedAt && item.status === 'active' && (
+          {item.revisedFacts?.length && item.status === 'active' ? (
             <span className="rounded-[5px] border border-border px-1.5 text-muted">
-              Updated by the scorer
+              {revisedLabel(item.revisedFacts)}
             </span>
-          )}
+          ) : null}
           {mlb?.reviewed && (
             <span className="rounded-[5px] border border-border px-1.5 text-muted">
               Reviewed
