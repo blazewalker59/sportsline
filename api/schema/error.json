@@ -22,6 +22,9 @@
                 "idempotency_mismatch",
                 "price_moved",
                 "quote_expired",
+                "landing_changed",
+                "player_locked",
+                "lineup_changed",
                 "rate_limited",
                 "internal"
               ]
@@ -37,6 +40,9 @@
                 "trade",
                 "roster"
               ]
+            },
+            "landsOn": {
+              "$ref": "#/$defs/LandsOn"
             }
           },
           "required": [
@@ -47,6 +53,28 @@
       },
       "required": [
         "error"
+      ]
+    },
+    "LandsOn": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "integer"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isNow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "period",
+        "date",
+        "isNow"
       ]
     }
   }

@@ -1,0 +1,390 @@
+{
+  "title": "fantasy-lineup.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/FantasyLineup",
+  "$defs": {
+    "FantasyLineup": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "$ref": "#/$defs/LineupPeriod"
+        },
+        "periods": {
+          "type": "object",
+          "properties": {
+            "unit": {
+              "type": "string",
+              "enum": [
+                "day",
+                "week"
+              ]
+            },
+            "current": {
+              "$ref": "#/$defs/LineupPeriod"
+            },
+            "last": {
+              "$ref": "#/$defs/LineupPeriod"
+            }
+          },
+          "required": [
+            "unit",
+            "current",
+            "last"
+          ]
+        },
+        "revision": {
+          "type": "string"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "readOnlyReason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "moves_off",
+                "period_over",
+                "season_over",
+                "team_locked"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LineupSlot"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slotId": {
+                "type": "integer"
+              },
+              "slot": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "starter",
+                  "bench",
+                  "ir"
+                ]
+              },
+              "player": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/LineupEntry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "slotId",
+              "slot",
+              "kind",
+              "player"
+            ]
+          }
+        }
+      },
+      "required": [
+        "period",
+        "periods",
+        "revision",
+        "editable",
+        "readOnlyReason",
+        "slots",
+        "rows"
+      ]
+    },
+    "LineupPeriod": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "integer"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "period",
+        "date"
+      ]
+    },
+    "LineupSlot": {
+      "type": "object",
+      "properties": {
+        "slotId": {
+          "type": "integer"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "starter",
+            "bench",
+            "ir"
+          ]
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slotId",
+        "slot",
+        "kind",
+        "count"
+      ]
+    },
+    "LineupEntry": {
+      "type": "object",
+      "properties": {
+        "espnId": {
+          "type": "integer"
+        },
+        "sourcePlayerId": {
+          "type": "string"
+        },
+        "headshot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "slotId": {
+          "type": "integer"
+        },
+        "positionId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "starter": {
+          "type": "boolean"
+        },
+        "points": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "projected": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "proTeamId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "injury": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dayLine": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamLogo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamAbbrev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "average": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "lock": {
+          "type": "object",
+          "properties": {
+            "locked": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "locked",
+            "reason",
+            "at"
+          ]
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slotId": {
+                "type": "integer"
+              },
+              "landsOn": {
+                "$ref": "#/$defs/LandsOn"
+              }
+            },
+            "required": [
+              "slotId",
+              "landsOn"
+            ]
+          }
+        },
+        "games": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "startsAt": {
+                    "type": "integer"
+                  },
+                  "opponent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "home": {
+                    "type": "boolean"
+                  },
+                  "tbd": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "startsAt",
+                  "opponent",
+                  "home",
+                  "tbd"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "espnId",
+        "name",
+        "slot",
+        "slotId",
+        "positionId",
+        "starter",
+        "points",
+        "projected",
+        "proTeamId",
+        "injury",
+        "average",
+        "lock",
+        "moves",
+        "games"
+      ]
+    },
+    "LandsOn": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "integer"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isNow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "period",
+        "date",
+        "isNow"
+      ]
+    }
+  }
+}

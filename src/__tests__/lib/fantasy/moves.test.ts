@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WireLeague } from '@/lib/fantasy/matchup'
-import type { FantasyMove } from '@/lib/fantasy/moves'
+import type { FantasyMove, LandsOn, MoveKind } from '@/lib/fantasy/moves'
 import {
   NOT_FOUND_MS,
   STUCK_MS,
@@ -8,10 +8,11 @@ import {
   checkMove,
   espnReason,
   moveBody,
-  moveSummary,
+  movePeriods,
   readMoveReply,
   rosteredBy,
   settleMove,
+  takesEffect,
 } from '@/lib/fantasy/moves'
 
 const murray = { espnId: 11, name: 'Keegan Murray' }
@@ -44,18 +45,20 @@ describe('moveBody', () => {
     })
   })
 
-  it('sends an add or a drop as a free-agent move, bidding nothing', () => {
-    const drop = moveBody({
-      kind: 'drop',
+  it('sends an add as a free-agent move and a drop alone as a roster one, neither with a bid', () => {
+    const base = {
       teamId: 3,
       memberId: '{ABCD}',
       scoringPeriod: 40,
-      add: null,
       drop: 22,
       bid: 5,
-    })
-    expect(drop.type).toBe('FREEAGENT')
-    expect(drop.bidAmount).toBe(0)
+    }
+    const add = moveBody({ ...base, kind: 'add', add: 11 })
+    expect(add.type).toBe('FREEAGENT')
+    expect(add).not.toHaveProperty('bidAmount')
+    const drop = moveBody({ ...base, kind: 'drop', add: null })
+    expect(drop.type).toBe('ROSTER')
+    expect(drop).not.toHaveProperty('bidAmount')
     expect(drop.items).toEqual([{ playerId: 22, type: 'DROP', fromTeamId: 3 }])
   })
 })
@@ -235,16 +238,46 @@ describe('budgetOf', () => {
   })
 })
 
-describe('moveSummary', () => {
-  it('says the move in words', () => {
-    expect(
-      moveSummary({ kind: 'claim', add: murray, drop: clarkson, bid: 4 }),
-    ).toBe('Claim Keegan Murray ($4), drop Jordan Clarkson')
-    expect(
-      moveSummary({ kind: 'add', add: murray, drop: null, bid: null }),
-    ).toBe('Add Keegan Murray')
-    expect(
-      moveSummary({ kind: 'drop', add: null, drop: clarkson, bid: null }),
-    ).toBe('Drop Jordan Clarkson')
+describe('movePeriods', () => {
+  const at = (latest?: number, transaction?: number): WireLeague => ({
+    scoringPeriodId: 40,
+    status: {
+      latestScoringPeriod: latest,
+      transactionScoringPeriod: transaction,
+    },
+  })
+
+  it('takes ESPN’s word for when a move lands', () => {
+    expect(movePeriods(at(67, 67))).toEqual({ current: 67, lands: 67 })
+    expect(movePeriods(at(67, 68))).toEqual({ current: 67, lands: 68 })
+  })
+
+  it('never lands one before now, or nowhere', () => {
+    expect(movePeriods(at(1, 0))).toEqual({ current: 1, lands: 1 })
+    expect(movePeriods({ scoringPeriodId: 40 })).toEqual({
+      current: 40,
+      lands: 40,
+    })
+  })
+})
+
+describe('takesEffect', () => {
+  const on = (landsOn: LandsOn | null, kind: MoveKind = 'add') =>
+    takesEffect({ kind, landsOn })
+
+  it('is today, the day in full, or the week', () => {
+    const lands = { period: 68, date: '2026-12-26', isNow: false }
+    expect(on(lands)).toBe('Takes effect Saturday, December 26')
+    expect(on({ ...lands, isNow: true })).toBe('Takes effect today')
+    expect(on({ period: 17, date: null, isNow: false }, 'drop')).toBe(
+      'Takes effect Week 17',
+    )
+  })
+
+  it('is when waivers run for a claim, and nothing if ESPN didn’t say', () => {
+    expect(on(null, 'claim')).toBe(
+      'Takes effect when waivers run, if your claim wins',
+    )
+    expect(on(null)).toBeNull()
   })
 })

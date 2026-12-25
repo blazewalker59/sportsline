@@ -1329,6 +1329,21 @@ export const movePlayerSchema = z
   .object({ espnId: int(), name: z.string() })
   .meta({ id: 'MovePlayer' })
 
+/**
+ * When an add or drop lands, as ESPN has it: in basketball and baseball
+ * that's the next day once the day's first Game has started.
+ */
+export const landsOnSchema = z
+  .object({
+    /** ESPN's scoring period: a day; in football, the week. */
+    period: int(),
+    /** Its day (YYYY-MM-DD). Null in football, or if it isn't known. */
+    date: z.string().nullable(),
+    /** It's the current day or week. */
+    isNow: z.boolean(),
+  })
+  .meta({ id: 'LandsOn' })
+
 /** A roster move as kept, with its outcome (docs/adr/0010). */
 export const fantasyMoveSchema = z
   .object({
@@ -1338,6 +1353,8 @@ export const fantasyMoveSchema = z
     drop: movePlayerSchema.nullable(),
     /** A claim's bid, where the league bids. */
     bid: int().nullable(),
+    /** When it lands. Null for a claim: when waivers run, if it wins. */
+    landsOn: landsOnSchema.nullable(),
     /**
      * - sending: on its way (a move stuck here, its Worker gone, is unknown)
      * - done: ESPN made it (a claim: won)
@@ -1400,6 +1417,11 @@ export const moveOptionsSchema = z
     roster: z.array(rosterPlayerSchema),
     /** A budget league's bidding, read from ESPN now (null: no budget). */
     budget: moveBudgetSchema.nullable(),
+    /**
+     * When an add or drop made now lands (not a claim). Null when moves
+     * are off or ESPN couldn't be read.
+     */
+    landsOn: landsOnSchema.nullable(),
     /** Their latest moves here, newest first. */
     moves: z.array(fantasyMoveSchema),
   })
@@ -1430,6 +1452,98 @@ export const nextGameSchema = z.object({
   /** ESPN hasn't set the start time yet: show the day only. */
   tbd: z.boolean(),
 })
+
+/** ESPN's scoring period: a day; in football, the week (no date). */
+export const lineupPeriodSchema = landsOnSchema
+  .omit({ isNow: true })
+  .meta({ id: 'LineupPeriod' })
+
+/** One kind of place in a league's Lineup, and how many it has. */
+export const lineupSlotSchema = z
+  .object({
+    slotId: int(),
+    slot: z.string(),
+    kind: z.enum(['starter', 'bench', 'ir']),
+    count: int(),
+  })
+  .meta({ id: 'LineupSlot' })
+
+/** A Player in the Lineup being set. */
+export const lineupEntrySchema = lineupPlayerSchema
+  .omit({ breakdown: true, dayStats: true, owned: true })
+  .extend({
+    /** Fantasy points a game this season (null in a category league). */
+    average: z.number().nullable(),
+    lock: z.object({
+      /** ESPN's own lock: they can't change slot in this period. */
+      locked: z.boolean(),
+      /** `game_started`, `first_game` or `period_over`; may gain more. */
+      reason: z.string().nullable(),
+      /** When they lock by the schedule, to show only. */
+      at: z.string().nullable(),
+    }),
+    /** Every place they can go, and when that would land. */
+    moves: z.array(z.object({ slotId: int(), landsOn: landsOnSchema })),
+    /** Their Games in the period. Null if the schedule couldn't be read. */
+    games: z.array(nextGameSchema).nullable(),
+  })
+  .meta({ id: 'LineupEntry' })
+
+/** `GET /api/v1/fantasy/{leagueId}/lineup`: read from ESPN now. */
+export const fantasyLineupSchema = z
+  .object({
+    period: lineupPeriodSchema,
+    periods: z.object({
+      unit: z.enum(['day', 'week']),
+      /** ESPN's own idea of now. */
+      current: lineupPeriodSchema,
+      last: lineupPeriodSchema,
+    }),
+    /** Stands for who is in which slot: sent back with a change. */
+    revision: z.string(),
+    editable: z.boolean(),
+    readOnlyReason: z
+      .enum(['moves_off', 'period_over', 'season_over', 'team_locked'])
+      .nullable(),
+    slots: z.array(lineupSlotSchema),
+    /** The screen, top to bottom; a null Player is an empty place. */
+    rows: z.array(
+      lineupSlotSchema
+        .omit({ count: true })
+        .extend({ player: lineupEntrySchema.nullable() }),
+    ),
+  })
+  .meta({ id: 'FantasyLineup' })
+
+/** A lineup change as kept, with its outcome (docs/adr/0010). */
+export const lineupChangeSchema = z
+  .object({
+    id: z.string(),
+    leagueId: z.string(),
+    period: lineupPeriodSchema,
+    landsOn: landsOnSchema,
+    moves: z.array(
+      z.object({
+        espnId: int(),
+        name: z.string(),
+        fromSlotId: int(),
+        from: z.string(),
+        toSlotId: int(),
+        to: z.string(),
+      }),
+    ),
+    /**
+     * - sending: on its way
+     * - done: ESPN made it
+     * - refused: ESPN said no, or never got it, so nothing changed
+     * - unknown: sent, but it isn't known whether it went through
+     */
+    status: z.enum(['sending', 'done', 'refused', 'unknown']),
+    reason: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .meta({ id: 'LineupChange' })
 
 /** One of a league's Available players: what a roster add picks from. */
 export const availablePlayerSchema = activityPlayerSchema
@@ -1511,6 +1625,9 @@ export const API_ERROR_CODES = [
   'idempotency_mismatch',
   'price_moved',
   'quote_expired',
+  'landing_changed',
+  'player_locked',
+  'lineup_changed',
   'rate_limited',
   'internal',
 ] as const
@@ -1524,6 +1641,8 @@ export const apiErrorSchema = z
       message: z.string(),
       /** With `missing_scope`: the scope the token needs. */
       scope: tokenScopeSchema.optional(),
+      /** With `landing_changed`: when the move would land now. */
+      landsOn: landsOnSchema.optional(),
     }),
   })
   .meta({ id: 'ApiError' })
@@ -1554,6 +1673,8 @@ export const API_SCHEMAS = {
   'roster-moves.response': moveOptionsSchema,
   'fantasy-players.response': fantasyPlayersSchema,
   'roster-move.response': fantasyMoveSchema,
+  'fantasy-lineup.response': fantasyLineupSchema,
+  'fantasy-lineup-change.response': lineupChangeSchema,
   'timeline-changes.response': timelineChangesSchema,
   'live.frame': liveFrameSchema,
   error: apiErrorSchema,

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "aa6b4010-6563-460c-88f0-d53f517b8331",
+  "id": "15bae9db-66c7-4932-ba24-66b1eaebc8da",
   "prevId": "e2498b2f-9ed0-4688-bfdc-1b24a34300be",
   "tables": {
     "account": {
@@ -1229,6 +1229,13 @@
         "bid": {
           "name": "bid",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lands_on": {
+          "name": "lands_on",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -2691,13 +2698,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "token_id": {
-          "name": "token_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -2705,11 +2705,6 @@
           "name": "push_subscriptions_viewer_idx",
           "columns": ["viewer_id"],
           "isUnique": false
-        },
-        "push_subscriptions_token_idx": {
-          "name": "push_subscriptions_token_idx",
-          "columns": ["token_id"],
-          "isUnique": true
         }
       },
       "foreignKeys": {
@@ -2718,15 +2713,6 @@
           "tableFrom": "push_subscriptions",
           "tableTo": "user",
           "columnsFrom": ["viewer_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "push_subscriptions_token_id_api_tokens_id_fk": {
-          "name": "push_subscriptions_token_id_api_tokens_id_fk",
-          "tableFrom": "push_subscriptions",
-          "tableTo": "api_tokens",
-          "columnsFrom": ["token_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"

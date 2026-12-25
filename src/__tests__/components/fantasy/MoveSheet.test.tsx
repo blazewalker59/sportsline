@@ -8,6 +8,7 @@ const move = (over: Partial<FantasyMove>): FantasyMove => ({
   add: { espnId: 2, name: 'Bub Carrington' },
   drop: null,
   bid: 3,
+  landsOn: null,
   status: 'pending',
   reason: null,
   createdAt: 'x',
@@ -24,8 +25,12 @@ describe('outcomeText', () => {
     expect(outcomeText(move({ status: 'unknown' }))).toContain(
       'It may have gone through',
     )
-    expect(outcomeText(move({ kind: 'add', bid: null, status: 'done' }))).toBe(
-      'Done: Add Bub Carrington.',
-    )
+    const add = { kind: 'add', bid: null, status: 'done' } as const
+    const al = { espnId: 3, name: 'Al' }
+    expect(outcomeText(move(add))).toBe('Added')
+    expect(outcomeText(move({ ...add, drop: al }))).toBe('Added & dropped')
+    expect(
+      outcomeText(move({ ...add, kind: 'drop', add: null, drop: al })),
+    ).toBe('Dropped')
   })
 })

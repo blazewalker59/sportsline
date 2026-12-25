@@ -12,8 +12,10 @@ import type { FantasySport } from './sports'
 import type { WireTopic, WireWaiver } from './activity'
 import type { WireLeague } from './matchup'
 import type { WireAvailable } from './freeAgents'
+import type { WireLineupChange } from './lineup'
 import type { WireMove } from './moves'
 import type { WireProSchedule } from './proSchedule'
+import type { FetchOptions } from '@/lib/sources/pool'
 import {
   BROWSER_USER_AGENT,
   fetchWithRetry,
@@ -44,6 +46,7 @@ async function get<T>(
   session: EspnSession | null,
   /** ESPN's x-fantasy-filter: which of a view's records to send. */
   filter?: unknown,
+  options?: FetchOptions,
 ): Promise<T> {
   const headers: Record<string, string> = {
     accept: 'application/json',
@@ -53,7 +56,7 @@ async function get<T>(
   if (session) {
     headers.cookie = `espn_s2=${session.espnS2}; SWID=${bracedSwid(session.swid)}`
   }
-  const res = await fetchWithRetry(url, { headers })
+  const res = await fetchWithRetry(url, { headers }, undefined, options)
   if (!res.ok) {
     throw new EspnError(res.status, `ESPN ${res.status}`)
   }
@@ -208,6 +211,7 @@ export async function proSchedule(
   sport: FantasySport,
   season: number,
   now: number = Date.now(),
+  options?: FetchOptions,
 ): Promise<WireProSchedule> {
   const key = `${sport}:${season}`
   const kept = schedules.get(key)
@@ -215,9 +219,39 @@ export async function proSchedule(
   const wire = await get<WireProSchedule>(
     `https://lm-api-reads.fantasy.espn.com/apis/v3/games/${SPORTS[sport].code}/seasons/${season}?view=proTeamSchedules_wl`,
     null,
+    undefined,
+    options,
   )
   schedules.set(key, { at: now, wire })
   return wire
+}
+
+/** How long a Lineup waits for the schedule, and leaves one that failed. */
+const QUICK_SCHEDULE_MS = 1_000
+const SCHEDULE_DOWN_MS = 60_000
+const downUntil = new Map<string, number>()
+
+/**
+ * The pro schedule where it's only for show: one short try, then the last
+ * one this isolate read, however old, or null. Never rejects.
+ */
+export async function quickSchedule(
+  sport: FantasySport,
+  season: number,
+  now: number = Date.now(),
+): Promise<WireProSchedule | null> {
+  const key = `${sport}:${season}`
+  const last = () => schedules.get(key)?.wire ?? null
+  if (now < (downUntil.get(key) ?? 0)) return last()
+  try {
+    return await proSchedule(sport, season, now, {
+      attempts: 1,
+      timeoutMs: QUICK_SCHEDULE_MS,
+    })
+  } catch {
+    downUntil.set(key, now + SCHEDULE_DOWN_MS)
+    return last()
+  }
 }
 
 export interface PlayerCard {
@@ -314,26 +348,52 @@ export async function seasonLeague(
 export const HISTORY_ADDRESS_FROM = 2018
 
 /**
- * A league's teams, rosters and settings (waiver budgets) as they are now:
- * the check before a move, lighter than the whole of leagueViews.
+ * A league's teams, rosters and settings (waiver budgets) as they are now,
+ * or in a scoring period: the check before a move, lighter than the whole
+ * of leagueViews.
  */
 export function leagueRosters(
   session: EspnSession,
   sport: FantasySport,
   season: number,
   leagueId: string,
+  scoringPeriod?: number,
 ): Promise<WireLeague> {
+  const period =
+    scoringPeriod === undefined ? '' : `&scoringPeriodId=${scoringPeriod}`
   return get(
-    `${leagueUrl(sport, season, leagueId)}?view=mTeam&view=mRoster&view=mSettings`,
+    `${leagueUrl(sport, season, leagueId)}?view=mTeam&view=mRoster&view=mSettings&view=mStatus${period}`,
     session,
   )
+}
+
+/**
+ * One team's roster in a scoring period (or now), with the league's owners,
+ * settings and status: a Lineup to set. Every team's roster without a team.
+ */
+export function leagueLineup(
+  session: EspnSession,
+  sport: FantasySport,
+  season: number,
+  leagueId: string,
+  teamId: number | null,
+  scoringPeriod?: number,
+): Promise<WireLeague> {
+  const query = [
+    'view=mTeam&view=mRoster&view=mSettings&view=mStatus',
+    ...(teamId === null ? [] : [`rosterForTeamId=${teamId}`]),
+    ...(scoringPeriod === undefined
+      ? []
+      : [`scoringPeriodId=${scoringPeriod}`]),
+  ].join('&')
+  return get(`${leagueUrl(sport, season, leagueId)}?${query}`, session)
 }
 
 /** How long a move waits for ESPN before it's recorded as unknown. */
 const MOVE_TIMEOUT_MS = 20_000
 
 /**
- * Send a roster move to ESPN, once: never retried, since a lost answer
+ * Send a roster move or lineup change to ESPN, once: never retried, since a lost answer
  * might mean it went through. A status of null means none came back.
  */
 export async function postMove(
@@ -341,7 +401,7 @@ export async function postMove(
   sport: FantasySport,
   season: number,
   leagueId: string,
-  move: WireMove,
+  move: WireMove | WireLineupChange,
 ): Promise<{ status: number | null; body: unknown }> {
   const url = `https://lm-api-writes.fantasy.espn.com/apis/v3/games/${SPORTS[sport].code}/seasons/${season}/segments/0/leagues/${encodeURIComponent(leagueId)}/transactions/`
   try {

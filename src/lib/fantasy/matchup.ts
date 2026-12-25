@@ -34,27 +34,35 @@ import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 // ─── ESPN's shapes (loose) ─────────────────────────────────────────────────
 
 interface WireStat {
+  /** Which line it is: `002027` is the 2027 season's own. */
+  id?: string
   scoringPeriodId?: number
   statSourceId?: number
   statSplitTypeId?: number
   appliedTotal?: number
+  /** Fantasy points a game, on a season's line. */
+  appliedAverage?: number
   /** Points awarded per stat id. */
   appliedStats?: Record<string, number>
   /** Raw values per stat id. */
   stats?: Record<string, number | string>
 }
 
-interface WireEntry {
+export interface WireEntry {
   lineupSlotId?: number
   playerId?: number
   playerPoolEntry?: {
     appliedStatTotal?: number
+    /** ESPN won't let them change slot in the scoring period read. */
+    lineupLocked?: boolean
     player?: {
       id?: number
       fullName?: string
       proTeamId?: number
       defaultPositionId?: number
       injuryStatus?: string
+      /** ESPN lets them go to IR. */
+      injured?: boolean
       stats?: Array<WireStat>
       /** Share of ESPN's leagues that roster the Player. */
       ownership?: { percentOwned?: number }
@@ -91,6 +99,8 @@ export interface WireLeague {
   status?: {
     currentMatchupPeriod?: number
     latestScoringPeriod?: number
+    /** The scoring period an add or drop made now lands in (moves.ts). */
+    transactionScoringPeriod?: number
     finalScoringPeriod?: number
     /** The league's earlier seasons on ESPN (fantasy/history.ts). */
     previousSeasons?: Array<number>
@@ -116,7 +126,13 @@ export interface WireLeague {
       matchupPeriodCount?: number
     }
     /** How many of each lineup slot the league starts, by slot id. */
-    rosterSettings?: { lineupSlotCounts?: Record<string, number> }
+    rosterSettings?: {
+      lineupSlotCounts?: Record<string, number>
+      /** The bench may hold more while starting places are empty. */
+      isBenchUnlimited?: boolean
+      /** INDIVIDUAL_GAME, or everyone at a day's or week's first Game. */
+      lineupLocktimeType?: string
+    }
     scoringSettings?: {
       scoringType?: string
       scoringItems?: Array<{ statId?: number; isReverseItem?: boolean }>
@@ -138,6 +154,8 @@ export interface WireLeague {
     nickname?: string
     owners?: Array<string>
     primaryOwner?: string
+    /** ESPN has stopped the team making changes. */
+    isTransactionLocked?: boolean
     logo?: string
     roster?: { entries?: Array<WireEntry> }
     /** The season's moves so far: in a budget league, what's been bid. */
@@ -214,7 +232,7 @@ export interface MatchupDay {
   opponent: Array<LineupPlayer> | null
 }
 
-const round = (n: number) => Math.round(n * 100) / 100
+export const round = (n: number) => Math.round(n * 100) / 100
 
 export function teamName(t: NonNullable<WireLeague['teams']>[number]): string {
   return (
@@ -244,7 +262,7 @@ function dayStats(e: WireEntry, scoringPeriod: number): Stats {
   )
 }
 
-function lineupOf(
+export function lineupOf(
   sport: FantasySport,
   entries: ReadonlyArray<WireEntry>,
   scoringPeriod: number,

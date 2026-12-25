@@ -61,7 +61,14 @@ import {
   readTimelineChanges,
   timelineChangesInput,
 } from '@/lib/timeline/changes'
-import { PriceConflict, TooSoon, TryAgain, UserError } from '@/lib/userError'
+import {
+  LandingChanged,
+  LineupConflict,
+  PriceConflict,
+  TooSoon,
+  TryAgain,
+  UserError,
+} from '@/lib/userError'
 import { readViewerState, viewerView } from '@/lib/viewer/read'
 import { apiScopes, revokeDevice } from '@/lib/agents/tokens'
 import {
@@ -94,6 +101,15 @@ import {
   readCashOut,
   sentCashOut,
 } from '@/lib/kalshi/cashOutRun'
+import {
+  changeLineup,
+  lineupChangeIdInput,
+  lineupChangeInput,
+  lineupInput,
+  readLineup,
+  readLineupChange,
+  sentLineupChange,
+} from '@/lib/fantasy/lineupChanges'
 import { moveInput, moveOptions, sendMove } from '@/lib/fantasy/rosterMoves'
 import { readAvailablePlayers } from '@/lib/fantasy/availableRead'
 import { availableView, availableViewInput } from '@/lib/fantasy/availableView'
@@ -420,6 +436,45 @@ const ROUTES: Array<Route> = [
         device,
       })
     },
+  ),
+
+  // ─── The Lineup (docs/adr/0010, "Lineups") ──────────────────────────────
+  get(/^\/fantasy\/([^/]+)\/lineup$/, async ({ ctx, url, params: [id] }) => {
+    const input = lineupInput.parse({ period: param(url, 'period') })
+    const row = await viewerLeague(ctx, id)
+    const lineup = row
+      ? await readLineup(ctx.env, ctx.viewer.id, row, input.period)
+      : null
+    if (!lineup) throw new UserError('No such ESPN league', 404)
+    return lineup
+  }),
+  post(
+    /^\/fantasy\/([^/]+)\/lineup$/,
+    'roster',
+    async ({ ctx, params: [id], body, device }) => {
+      const input = lineupChangeInput.parse(body)
+      const row = await viewerLeague(ctx, id)
+      if (!row) throw new UserError('No such ESPN league', 404)
+      return changeLineup(ctx.env, ctx.viewer.id, row, { ...input, device })
+    },
+    async ({ ctx, body }) => {
+      const input = lineupChangeInput.safeParse(body)
+      return input.success
+        ? sentLineupChange(ctx.env, ctx.viewer.id, input.data.changeId)
+        : undefined
+    },
+  ),
+  get(
+    /^\/fantasy\/([^/]+)\/lineup\/changes\/([^/]+)$/,
+    async ({ ctx, params: [id, change] }) => {
+      const changeId = lineupChangeIdInput.parse(change)
+      const row = await viewerLeague(ctx, id)
+      const found =
+        row && (await readLineupChange(ctx.env, ctx.viewer.id, row, changeId))
+      if (!found) throw new UserError('No such lineup change', 404)
+      return found
+    },
+    'roster',
   ),
 
   // Sharp, a Prediction's odds, the Record, Fantasy extras, Who Has?.
@@ -789,6 +844,28 @@ async function errorResponse(
   }
   if (error instanceof PriceConflict) {
     return apiError(409, error.code, error.message)
+  }
+  if (error instanceof LineupConflict) {
+    const body: ApiError = {
+      error: { code: error.code, message: error.message },
+    }
+    return Response.json(body, {
+      status: 409,
+      headers: { 'cache-control': 'no-store' },
+    })
+  }
+  if (error instanceof LandingChanged) {
+    const body: ApiError = {
+      error: {
+        code: 'landing_changed',
+        message: error.message,
+        landsOn: error.landsOn,
+      },
+    }
+    return Response.json(body, {
+      status: 409,
+      headers: { 'cache-control': 'no-store' },
+    })
   }
   // An action's own id (a moveId) already used for something else.
   if (error instanceof UserError && error.status === 422) {

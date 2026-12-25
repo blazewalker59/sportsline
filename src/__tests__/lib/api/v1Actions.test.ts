@@ -23,10 +23,12 @@ import {
   apiErrorSchema,
   cashOutQuoteSchema,
   cashOutViewSchema,
+  fantasyLineupSchema,
   fantasyMoveSchema,
   fantasyPlayersSchema,
   followsSchema,
   leagueSettingsSchema,
+  lineupChangeSchema,
   moveOptionsSchema,
   priceDisplaySchema,
   tradeDecisionSchema,
@@ -149,9 +151,11 @@ vi.mock('@/lib/kalshi/orders', async (original) => ({
 vi.mock('@/lib/fantasy/client', async (original) => ({
   ...(await original<typeof FantasyClient>()),
   leagueRosters: () => Promise.resolve(state.league),
+  leagueLineup: () => Promise.resolve(LINEUP),
   availablePlayers: () => Promise.resolve(state.available),
   // No pro schedule: Players have no next Game (and nothing leaves the process).
   proSchedule: () => Promise.reject(new Error('offline')),
+  quickSchedule: () => Promise.resolve(null),
   postMove: (...args: Array<unknown>) => {
     state.espnPosts.push(args[4])
     return Promise.resolve({ status: 200, body: { status: 'EXECUTED' } })
@@ -193,6 +197,30 @@ const LEAGUE: WireLeague = {
       },
     },
     { id: 4, owners: ['{OTHER}'], roster: { entries: [entry(33, 'Taken')] } },
+  ],
+}
+
+/** The Viewer's roster as a Lineup to set: one starter, one on the bench. */
+const place = (id: number, slot: number, locked = false) => ({
+  lineupSlotId: slot,
+  playerPoolEntry: {
+    lineupLocked: locked,
+    player: { id, fullName: `P${id}`, eligibleSlots: [0, 11, 12] },
+  },
+})
+const LINEUP: WireLeague = {
+  status: { latestScoringPeriod: 40, finalScoringPeriod: 167 },
+  settings: {
+    rosterSettings: { lineupSlotCounts: { 0: 1, 11: 1, 12: 2 } },
+  },
+  teams: [
+    {
+      id: 3,
+      owners: ['{ABCD}'],
+      roster: {
+        entries: [place(22, 0), place(23, 12), place(24, 12, true)],
+      },
+    },
   ],
 }
 
@@ -1352,6 +1380,20 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(state.espnPosts).toHaveLength(1)
     })
 
+    it('answers 409 landing_changed with the new day, and no day is no check', async () => {
+      const post = (body: unknown) =>
+        serve(call('POST', `/fantasy/${LEAGUE_ID}/moves`, { body }))
+      const body = move()
+      const changed = await post({ ...body, landsOn: 1 })
+      expect(changed.status).toBe(409)
+      expect(apiErrorSchema.parse(await changed.json()).error).toMatchObject({
+        code: 'landing_changed',
+        landsOn: { date: null, isNow: true },
+      })
+      expect(state.espnPosts).toHaveLength(0)
+      expect((await post(body)).status).toBe(200)
+    })
+
     it('makes the same move as the web’s league page', async () => {
       const web = await asWeb(
         (await provider('fantasy')).makeMove_createServerFn_handler,
@@ -1377,6 +1419,90 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       }: ReturnType<typeof fantasyMoveSchema.parse>) => m
       expect(strip(native)).toEqual(strip(fantasyMoveSchema.parse(web.result)))
       expect(state.espnPosts).toHaveLength(2)
+    })
+  })
+
+  describe('the lineup', () => {
+    const at = `/fantasy/${LEAGUE_ID}/lineup`
+    const lineup = async () =>
+      fantasyLineupSchema.parse(await (await serve(call('GET', at))).json())
+    const change = async (espnId = 23, over = {}) => ({
+      changeId: uuid(),
+      period: 40,
+      revision: (await lineup()).revision,
+      landsOn: 40,
+      moves: [{ espnId, toSlotId: 11 }],
+      ...over,
+    })
+    const post = (body: unknown, key = uuid()) =>
+      serve(call('POST', at, { body, key }))
+
+    it('reads with `read`, and only the Viewer’s own ESPN league', async () => {
+      const l = await lineup()
+      expect(l.rows.map((r) => r.player?.espnId ?? null)).toEqual([
+        22,
+        null,
+        23,
+        24,
+      ])
+      // The schedule can't be read here: said, not shown as a day off.
+      expect(l.rows[0].player?.games).toBeNull()
+      expect((await serve(call('GET', `${at}?period=x`))).status).toBe(400)
+      expect(
+        (await serve(call('GET', '/fantasy/u2~basketball~7/lineup'))).status,
+      ).toBe(404)
+      expect((await serve(call('GET', at, { token: null }))).status).toBe(401)
+    })
+
+    it('needs `roster` to change it, or to follow a change', async () => {
+      const body = await change()
+      const refused = await post(body)
+      expect(refused.status).toBe(403)
+      expect(await errorOf(refused)).toMatchObject({ code: 'missing_scope' })
+      expect(
+        (await serve(call('GET', `${at}/changes/${body.changeId}`))).status,
+      ).toBe(403)
+      expect(state.espnPosts).toEqual([])
+    })
+
+    it('sends a change once, replays it, and says how it stands', async () => {
+      await allow({ roster: true })
+      const body = await change()
+      const key = uuid()
+      const first = lineupChangeSchema.parse(
+        await (await post(body, key)).json(),
+      )
+      expect(first).toMatchObject({ status: 'done', id: body.changeId })
+      // The same request, and the same change under a new key.
+      expect(await (await post(body, key)).json()).toEqual(first)
+      expect((await post(body)).status).toBe(200)
+      expect(state.espnPosts).toHaveLength(1)
+      const read = await serve(call('GET', `${at}/changes/${body.changeId}`))
+      expect(lineupChangeSchema.parse(await read.json()).status).toBe('done')
+      expect((await serve(call('GET', `${at}/changes/${uuid()}`))).status).toBe(
+        404,
+      )
+    })
+
+    it('answers why it wasn’t sent', async () => {
+      await allow({ roster: true })
+      const code = async (body: unknown) => {
+        const res = await post(body)
+        return [res.status, (await errorOf(res)).code]
+      }
+      expect(await code(await change(24))).toEqual([409, 'player_locked'])
+      expect(await code(await change(23, { revision: 'old' }))).toEqual([
+        409,
+        'lineup_changed',
+      ])
+      expect(await code(await change(23, { landsOn: 41 }))).toEqual([
+        409,
+        'landing_changed',
+      ])
+      expect(
+        await code(await change(23, { moves: [{ espnId: 23, toSlotId: 4 }] })),
+      ).toEqual([400, 'bad_request'])
+      expect(state.espnPosts).toEqual([])
     })
   })
 

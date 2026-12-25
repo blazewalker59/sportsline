@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WireProSchedule } from '@/lib/fantasy/proSchedule'
-import { IN_PROGRESS_MS, nextGames } from '@/lib/fantasy/proSchedule'
+import { IN_PROGRESS_MS, nextGames, periodDay } from '@/lib/fantasy/proSchedule'
 
 const NOW = Date.parse('2026-10-31T16:00:00Z')
 const HOUR = 60 * 60_000
@@ -83,5 +83,31 @@ describe('nextGames', () => {
   it('leaves out free agency and Teams with nothing left', () => {
     expect(next.has(0)).toBe(false)
     expect(next.has(14)).toBe(false)
+  })
+})
+
+describe('periodDay', () => {
+  const at = (iso: string) => ({ date: Date.parse(iso) })
+  const season: WireProSchedule = {
+    settings: {
+      proTeams: [
+        {
+          id: 18,
+          proGamesByScoringPeriod: {
+            '65': [at('2026-12-24T03:30:00Z')],
+            '67': [at('2026-12-25T17:00:00Z')],
+          },
+        },
+      ],
+    },
+  }
+
+  it('is a Game’s day in Eastern time, counted on over days without one', () => {
+    expect(periodDay(season, 67)).toBe('2026-12-25')
+    // A late West Coast Game, already the 24th in UTC.
+    expect(periodDay(season, 65)).toBe('2026-12-23')
+    expect(periodDay(season, 68)).toBe('2026-12-26')
+    expect(periodDay(season, 75)).toBe('2027-01-02')
+    expect(periodDay({}, 67)).toBeNull()
   })
 })
