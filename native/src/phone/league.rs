@@ -162,7 +162,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
                 .padding(14.0)
                 .gap(3.0)
                 .radius(18.0)
-                .child(wrapping("The last sync failed, so this may be old.").font(TEXT_SM_SEMI).color(k.fg))
+                .child(wrapping("Last sync failed").font(TEXT_SM_SEMI).color(k.fg))
                 .child(wrapping(e.clone()).font(TEXT_XS).color(k.muted)),
         );
     }
@@ -267,10 +267,7 @@ fn overview(s: &State, page: &FantasyLeaguePage, look: &Look, mut body: El, f: F
         }
         None => body = body.child(super::game::quiet("no-matchup", "No Matchup this week.", k)),
     }
-    body.child(match &page.leaders {
-        Some(x) => leaders(l, x, look, f),
-        None => super::game::quiet("no-leaders", "Scoring leaders show after the league’s next sync.", k),
-    })
+    body.children(page.leaders.as_ref().map(|x| leaders(l, x, look, f)))
 }
 
 /// Another Matchup in the league, small: it opens in full.
@@ -360,22 +357,20 @@ fn leaders(l: &FantasyLeague, x: &ScoringLeaders, look: &Look, f: Frame) -> El {
                     .child(text(t.name.clone()).font(TEXT_SM_SEMI).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0))
                     .child(text(t.value.clone().unwrap_or_default()).font(bold).color(k.fg))
             };
-            let note = g.reverse.then(|| format!("Lowest first: fewer wins {}.", g.label));
             let rest = g.teams.iter().skip(1).map(|t| (team(t), t.mine)).collect();
-            all.push(category(g.stat_id, &g.label, false, (team(&g.teams[0]), g.teams[0].mine), rest, note, open, k));
+            all.push(category(g.stat_id, &g.label, g.reverse.then_some("fewest"), (team(&g.teams[0]), g.teams[0].mine), rest, open, k));
         }
     } else {
         for g in if look.whole { whole.unwrap_or(&x.categories) } else { &x.categories } {
             let Some(first) = g.players.first() else { continue };
             let open = look.category == Some(g.stat_id);
             let one = |p: &LeaderPlayer| leader(&l.sport, p, k).w(0.0).grow(1.0);
-            let note = match &g.minimum {
-                Some(m) => Some(format!("{m} to rank{}.", if g.reverse { ", lowest first" } else { "" })),
-                None if g.reverse => Some(format!("Most first: fewer wins {}.", g.label)),
-                None => None,
+            let order = match &g.minimum {
+                Some(_) => g.reverse.then_some("lowest"),
+                None => g.reverse.then_some("most"),
             };
             let rest = g.players.iter().skip(1).map(|p| (one(p), p.mine)).collect();
-            all.push(category(g.stat_id, &g.label, g.reverse && g.minimum.is_none(), (one(first), first.mine), rest, note, open, k));
+            all.push(category(g.stat_id, &g.label, order, (one(first), first.mine), rest, open, k));
         }
     }
     if all.is_empty() {
@@ -398,15 +393,15 @@ fn set_whole(s: &mut State, on: bool) {
 
 /// A Category's leader, opening to its whole list.
 #[allow(clippy::too_many_arguments)]
-fn category(stat: i64, name: &str, most: bool, first: (El, bool), rest: Vec<(El, bool)>, note: Option<String>, open: bool, k: Sig) -> El {
+fn category(stat: i64, name: &str, order: Option<&str>, first: (El, bool), rest: Vec<(El, bool)>, open: bool, k: Sig) -> El {
     let toggle = move |s: &mut State| {
         if let Some(l) = look(s) {
             l.category = if l.category == Some(stat) { None } else { Some(stat) };
         }
     };
     let mut words = col().child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(k.muted));
-    if most {
-        words = words.child(label("most", k));
+    if let Some(o) = order {
+        words = words.child(label(o, k));
     }
     let key = |key: String| el().key(key).role("button").expanded(open).focusable(true).min_h(TOUCH).on_press(toggle);
     let more = !rest.is_empty();
@@ -426,12 +421,7 @@ fn category(stat: i64, name: &str, most: bool, first: (El, bool), rest: Vec<(El,
     });
     let mut c = col().w_full().min_w(0.0).child(head);
     if open {
-        let mut inside = col()
-            .key(format!("category-list-{stat}"))
-            .w_full()
-            .fill(k.well)
-            .py(4.0)
-            .children(note.map(|t| wrapping(t).font(TEXT_XS).color(k.muted).px(12.0).py(4.0)));
+        let mut inside = col().key(format!("category-list-{stat}")).w_full().fill(k.well).py(4.0);
         for (i, (e, mine)) in rest.into_iter().enumerate() {
             inside = inside.child(
                 row()
@@ -624,7 +614,7 @@ fn standings(s: &State, page: &FantasyLeaguePage, look: &Look, f: Frame) -> El {
     }
     c.child(match &page.standings {
         Some(st) if !st.rows.is_empty() => actual(st, f),
-        _ => super::game::quiet("no-standings", "Standings show after the league’s next sync.", k),
+        _ => super::game::quiet("no-standings", "No standings yet.", k),
     })
 }
 
@@ -660,10 +650,12 @@ fn actual(st: &Standings, f: Frame) -> El {
         e = e.child(cell(streak, 32.0, r.mine, if up { k.fg } else { k.muted }));
         // Under the last playoff place, a heavier line.
         let last = r.rank == cut && i + 1 < n;
-        t = t.child(if last { e.border_sides([0.0, 0.0, 2.0, 0.0], k.muted) } else { super::player::ruled(e, i + 1 == n, k) });
-    }
-    if cut > 0.0 && (cut as usize) < n {
-        t = t.child(label(format!("Top {} make the playoffs.", num(cut)), k).py(8.0));
+        t = t.child(if last { e } else { super::player::ruled(e, i + 1 == n, k) });
+        if last {
+            let rule = || el().h(2.0).w(0.0).grow(1.0).fill(k.muted);
+            let name = label("Playoff line", k);
+            t = t.child(row().key("playoff-line").w_full().min_w(0.0).gap(8.0).center_y().child(rule()).child(name).child(rule()));
+        }
     }
     t
 }
@@ -671,7 +663,7 @@ fn actual(st: &Standings, f: Frame) -> El {
 fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
     let k = f.k;
     if w.rows.is_empty() {
-        return super::game::quiet("no-what-if", "What-if standings show once a week of the season is finished.", k);
+        return super::game::quiet("no-what-if", "No finished weeks yet.", k);
     }
     let bench = f.width >= 360.0;
     let mut cols = vec![("What if", 62.0), ("Actual", 48.0)];
@@ -1108,9 +1100,7 @@ fn history(s: &State, l: &FantasyLeague, f: Frame) -> El {
         col().w_full().min_w(0.0).child(section_label("Records", None, None, k)).child(p)
     }));
     let missing = h.missing.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
-    let missing = if missing.is_empty() { String::new() } else { format!(" Couldn’t read {missing}; they’re tried again next time.") };
-    let foot = format!("Records count the regular season and the playoffs, not consolation games.{missing}");
-    c.child(wrapping(foot).font(TEXT_XS).color(k.muted))
+    c.children((!missing.is_empty()).then(|| wrapping(format!("Couldn’t read {missing}.")).font(TEXT_XS).color(k.muted).role("alert")))
 }
 
 fn champions(h: &LeagueHistory, k: Sig) -> El {
@@ -1150,19 +1140,19 @@ fn managers(h: &LeagueHistory, k: Sig) -> El {
     for (i, m) in h.managers.iter().enumerate() {
         let trips = m.playoff_wins + m.playoff_losses > 0;
         let playoffs = if trips { format!("{} ({}-{})", m.playoffs, m.playoff_wins, m.playoff_losses) } else { m.playoffs.to_string() };
-        let glyphs =
-            (m.titles + m.finals > 0).then(|| format!("{}{}", "●".repeat(m.titles.max(0) as usize), "○".repeat(m.finals.max(0) as usize)));
+        let count = |n: i64, one: &str, many: &str| (n > 0).then(|| format!("{n} {}", plural(n as f64, one, many)));
+        let won_lost = [count(m.titles, "title", "titles"), count(m.finals, "lost final", "lost finals")];
+        let honors = won_lost.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let honors = (!honors.is_empty()).then_some(honors);
         let e = line(row())
             .role("listitem")
             .label(format!("{}: {}, {} titles, {} lost finals", m.name, record(m.wins, m.losses, m.ties), m.titles, m.finals))
-            .child(named(None, &m.name, m.mine, glyphs, k))
+            .child(named(None, &m.name, m.mine, honors, k))
             .child(cell(m.seasons.to_string(), 26.0, false, k.muted))
             .child(cell(record(m.wins, m.losses, m.ties), won, m.mine, k.fg))
             .child(cell(playoffs, 62.0, m.mine, k.fg));
         t = t.child(super::player::ruled(e, i + 1 == h.managers.len(), k));
     }
-    let foot = "Regular season W-L · playoff trips (W-L) · ● title ○ lost final";
-    let t = t.child(wrapping(foot).font(TEXT_XS).color(k.muted).py(8.0));
     col().w_full().min_w(0.0).child(section_label("All-time", None, None, k)).child(t)
 }
 

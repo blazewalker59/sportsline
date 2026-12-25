@@ -67,8 +67,6 @@ pub struct Phone {
     pub unfolded: std::collections::HashSet<String>,
     /// The list of what's live is up.
     pub live_list: bool,
-    /// How a season's stats compare is explained.
-    pub about_stats: bool,
     /// The screens over the Timeline.
     pub nav: nav::Nav,
     /// Each opened Game's screen, as it was left.
@@ -408,17 +406,14 @@ fn account_sheet(s: &State, f: Frame) -> El {
     let k = f.k;
     let who = s.viewer.clone().unwrap_or_else(|| "Signed in".into());
     let out = if s.is_demo() { "Leave the demo" } else { "Sign out" };
-    let predictions = menu_row("menu-predictions", "Predictions", "Record and Kalshi connection", &icons::PREDICTIONS, k).on_press(
-        |s: &mut State, tx: &mut rune::Tx| {
-            s.phone.account = false;
-            nav::open(s, nav::Page::Predictions, tx);
-        },
-    );
-    let leagues =
-        menu_row("menu-fantasy", "Fantasy", "Leagues and connections", &icons::FANTASY, k).on_press(|s: &mut State, tx: &mut rune::Tx| {
-            s.phone.account = false;
-            nav::open(s, nav::Page::Fantasy, tx);
-        });
+    let predictions = menu_row("menu-predictions", "Predictions", &icons::PREDICTIONS, k).on_press(|s: &mut State, tx: &mut rune::Tx| {
+        s.phone.account = false;
+        nav::open(s, nav::Page::Predictions, tx);
+    });
+    let leagues = menu_row("menu-fantasy", "Fantasy", &icons::FANTASY, k).on_press(|s: &mut State, tx: &mut rune::Tx| {
+        s.phone.account = false;
+        nav::open(s, nav::Page::Fantasy, tx);
+    });
     let body = col()
         .w_full()
         .gap(12.0)
@@ -439,11 +434,11 @@ fn account_sheet(s: &State, f: Frame) -> El {
 }
 
 /// A place in the account's menu (AppHeader.tsx `MenuItem`).
-fn menu_row(key: &'static str, name: &str, hint: &str, glyph: &'static rune::Icon, k: Sig) -> El {
+fn menu_row(key: &'static str, name: &str, glyph: &'static rune::Icon, k: Sig) -> El {
     row()
         .key(key)
         .role("button")
-        .label(format!("{name}. {hint}"))
+        .label(name.to_string())
         .focusable(true)
         .w_full()
         .min_w(0.0)
@@ -452,15 +447,7 @@ fn menu_row(key: &'static str, name: &str, hint: &str, glyph: &'static rune::Ico
         .center_y()
         .press_scale(0.98)
         .child(well(el().size(36.0, 36.0).radius(10.0).center(), k).child(icon(glyph, 18.0).color(k.fg)))
-        .child(
-            col()
-                .w(0.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(1.0)
-                .child(text(name.to_string()).font(TextStyle::new(16.0, 600.0)).color(k.fg))
-                .child(wrapping(hint.to_string()).font(TEXT_XS).color(k.muted)),
-        )
+        .child(text(name.to_string()).font(TextStyle::new(16.0, 600.0)).color(k.fg).w(0.0).grow(1.0).min_w(0.0))
         .child(icon(&icons::CHEVRON_RIGHT, 16.0).color(k.muted))
 }
 

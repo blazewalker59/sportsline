@@ -21,7 +21,6 @@ use crate::backend::Request;
 use crate::live::Conn;
 use crate::timeline::Narrow;
 use crate::ui::fantasy_extras as fx;
-use crate::ui::format::*;
 use crate::ui::matchup::{matchup_window, period_label, score_text, scoreboard, sport_league, sports_today, starters_in_play};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
@@ -313,7 +312,7 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
     let title = if options.is_empty() { "Matchups".to_string() } else { format!("Matchups · {}", options.len()) };
     let page = page.child(section_label(title, None, Some(leagues), k));
     if options.is_empty() {
-        return Some(page.child(super::game::quiet("no-matchups", "No Matchup this week. Your leagues are a tap away.", k)));
+        return Some(page.child(super::game::quiet("no-matchups", "No Matchup this week.", k)));
     }
     let only = options.len() == 1;
     let width = if only { f.width - 32.0 } else { (f.width - 64.0).min(264.0) };
@@ -341,30 +340,17 @@ pub fn link(s: &State, key: &'static str, k: Sig) -> El {
         .padding(16.0)
         .gap(8.0)
         .child(row().gap(8.0).center_y().child(icon(&icons::FANTASY, 16.0).color(k.muted)).child(label("Not linked", k)))
-        .child(wrapping("Link ESPN or Sleeper on the web").font(TITLE).color(k.fg))
-        .child(
-            wrapping(
-                "Fantasy follows your Matchups live: your Starters’ and your opponent’s Plays, and your score as it moves. \
-                 Connect ESPN, Sleeper or both on Sportsline’s Fantasy page, then pull down here.",
-            )
-            .font(TEXT_SM)
-            .color(k.muted),
-        )
-        .child(row().child(link_key("link-fantasy", "Open the page", "Open Fantasy on the web", site, k)))
+        .child(wrapping("Link ESPN or Sleeper").font(TITLE).color(k.fg))
+        .child(row().child(link_key("link-fantasy", "Link on the web", "Open Fantasy on the web", site, k)))
 }
 
 /// Linked, with no Matchup for the feed to follow: the leagues are still there to look at.
 pub fn no_matchups(k: Sig) -> El {
-    panel(k)
-        .key("scope-setup")
-        .padding(16.0)
-        .gap(8.0)
-        .child(row().gap(8.0).center_y().child(icon(&icons::FANTASY, 16.0).color(k.muted)).child(label("No Matchups", k)))
-        .child(wrapping("No Matchups right now").font(TITLE).color(k.fg))
-        .child(wrapping("When your leagues have a Matchup on, both sides’ Starters’ Plays show here.").font(TEXT_SM).color(k.muted))
-        .child(row().child(
+    panel(k).key("scope-setup").padding(16.0).gap(8.0).child(wrapping("No Matchup this week").font(TITLE).color(k.fg)).child(
+        row().child(
             nav::small_key("setup-leagues", "Your leagues ›", k).on_press(|s: &mut State, tx: &mut Tx| nav::open(s, Page::Fantasy, tx)),
-        ))
+        ),
+    )
 }
 
 // ---------------------------------------------------------------- The leagues
@@ -431,11 +417,7 @@ fn leagues(all: &Fantasy, k: Sig) -> El {
     let count = (!all.leagues.is_empty()).then(|| label(all.leagues.len().to_string(), k));
     let c = col().key("leagues").w_full().min_w(0.0).gap(6.0).child(section_label("Your leagues", None, count, k));
     if all.leagues.is_empty() {
-        return c.child(super::game::quiet(
-            "no-leagues",
-            "No leagues found yet. Add one by its URL on Sportsline’s Fantasy page on the web.",
-            k,
-        ));
+        return c.child(super::game::quiet("no-leagues", "No leagues yet.", k));
     }
     let mut list = panel(k).key("league-list").role("list").label("Your leagues, in order");
     for (i, l) in all.leagues.iter().enumerate() {
@@ -536,10 +518,7 @@ fn league_score(l: &FantasyLeague, m: &Matchup, k: Sig) -> El {
 fn connections(s: &State, all: &Fantasy, k: Sig) -> El {
     let status = |status: &str, error: Option<&String>, at: Option<&String>| match (status, at) {
         ("error", _) => error.cloned().unwrap_or_else(|| "Last sync failed".into()),
-        (_, Some(at)) => match ago(at).as_str() {
-            "now" => "Synced just now".into(),
-            t => format!("Synced {t} ago"),
-        },
+        (_, Some(_)) => "Connected".into(),
         _ => "Syncing…".into(),
     };
     let espn = all.espn.as_ref().map(|c| (c.status == "ok", status(&c.status, c.last_error.as_ref(), c.synced_at.as_ref())));

@@ -210,16 +210,12 @@ pub fn chart(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
         }
         _ => return nav::waiting("the odds", &[HEIGHT + 80.0], k),
     };
-    let Some(all) = series(d, p.entry_chance) else { return quiet("No odds history kept for this one.") };
-    let look = s.phone.predictions.odds.get(&p.id).cloned().unwrap_or_default();
+    let Some(all) = series(d, p.entry_chance) else { return quiet("No odds history.") };
+    let mut look = s.phone.predictions.odds.get(&p.id).cloned().unwrap_or_default();
     let w = f.width - 32.0 - 2.0 - 20.0;
     let now = all.rows[all.rows.len() - 1].1;
     let live = p.status == "open";
-    let mut said = row().gap(5.0).center_y().child(text(pct(now)).font(TEXT_XS_SEMI).color(k.fg));
-    if let Some(e) = all.entry {
-        let mv = ((now - e) * 100.0).round();
-        said = said.child(text(format!("· {}{} since you got in", super::kalshi::arrow(mv), mv.abs())).font(TEXT_XS).color(k.muted));
-    }
+    let said = text(pct(now)).font(TEXT_XS_SEMI).color(k.fg);
     let name = |t: &str, mark: El| row().gap(5.0).center_y().child(mark).child(label(t, k));
     let mut names = row().max_w_full().min_w(0.0).gap(12.0).flex_wrap().child(name("Your odds", el().size(12.0, 2.0).fill(k.fg)));
     if all.entry.is_some() {
@@ -231,9 +227,14 @@ pub fn chart(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
     }
     let head = row().w_full().min_w(0.0).gap(6.0).justify_between().flex_wrap().child(names).child(said);
     let shown = all.shown(look.window);
-    let mut card = panel(k).key("odds").padding(10.0).gap(10.0).child(head).child(plot(p, d, &all, shown, &look, live, w, k));
     let plays: Vec<Swing> = all.plays.iter().filter(|x| x.t >= shown.0 && x.t <= shown.1).copied().collect();
-    if !all.plays.is_empty() {
+    // The latest scoring play in sight until another is picked.
+    let key = |q: &Swing| key_of(&d.moves[q.of]);
+    if !look.pick.as_ref().is_some_and(|p| plays.iter().any(|q| key(q) == *p)) {
+        look.pick = plays.last().map(key);
+    }
+    let mut card = panel(k).key("odds").padding(10.0).gap(10.0).child(head).child(plot(p, d, &all, shown, &look, live, w, k));
+    if !plays.is_empty() {
         card = card.child(reader(p, d, &plays, &look, k));
     }
     if all.action() != all.extent() || look.window != Window::Action {
@@ -336,8 +337,7 @@ fn reader(p: &Prediction, d: &PredictionDetail, plays: &[Swing], look: &View, k:
     };
     let last = plays.len().saturating_sub(1);
     let middle = match at {
-        None if plays.is_empty() => wrapping("No scoring plays in this stretch").font(TEXT_XS).color(k.muted).align(Align::Center),
-        None => wrapping("Tap the chart for a scoring play").font(TEXT_XS).color(k.fg).align(Align::Center),
+        None => el(),
         Some(i) => {
             let (q, m) = (&plays[i], &d.moves[plays[i].of]);
             let swing = ((q.after - q.chance) * 100.0).round();

@@ -422,7 +422,6 @@ fn players_and_teams_fit_every_phone() {
                 screen.player.name = "Bartholomew Featherstonehaugh-Montgomery III".into();
                 screen.player.headshot_url = None;
                 screen.player.team.as_mut().expect("their Team").name = Some(LONG.into());
-                s.phone.about_stats = true;
             });
             settle(rt);
             fits(rt, &format!("{what}, {id} with long names"));
@@ -646,7 +645,6 @@ fn predictions_fit_every_phone() {
             open(rt, Page::Predictions);
             for custom in [false, true] {
                 rt.update(|s, _| {
-                    s.more.explain = custom;
                     s.set_range(if custom { RangeKey::Custom } else { RangeKey::All });
                     let ids: Vec<String> =
                         s.more.slate.ready().and_then(Option::as_ref).expect("a slate").picks.iter().map(|p| p.id.clone()).collect();

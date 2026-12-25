@@ -1,5 +1,5 @@
 //! Sharp picks on the phone (predictions/SharpPicks.tsx; CONTEXT.md, "Sharp pick"): the day's slate,
-//! each pick opening for its price and sources, how picks work, and the picks' own record.
+//! each pick opening for its price and sources, and the picks' own record.
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use rune::{Color, El, Tx, col, el, icon, row, text};
@@ -17,14 +17,8 @@ use crate::ui::record::CalCopy;
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 
-const PICKS: CalCopy = CalCopy {
-    x: "Fair chance at the pick",
-    y: "How often it won",
-    legend: "Picks, by fair chance",
-    versus: "the fair price said",
-    noun: "settled picks",
-    footnote: "On the line, the fair prices were right.",
-};
+const PICKS: CalCopy =
+    CalCopy { x: "Fair price", y: "Won", legend: "Won vs. fair price", versus: "the fair price said", noun: "settled picks", footnote: "" };
 
 /// The slate, or what there is instead; nothing until it's read, as on the web.
 pub fn section(s: &State, f: Frame) -> Option<El> {
@@ -38,25 +32,8 @@ pub fn section(s: &State, f: Frame) -> Option<El> {
     c = c.child(match &s.more.slate {
         Load::Ready(Some(x)) => panel(k).key("slate").child(slate(s, x, f)),
         Load::Failed(why) => nav::trouble("slate-error", "Couldn’t load today’s Sharp picks.", why, State::load_sharp, k),
-        _ => super::game::quiet("no-slate", "The first slate comes out at 10am Eastern.", k),
+        _ => super::game::quiet("no-slate", "No picks yet today.", k),
     });
-    let on = s.more.explain;
-    c = c.child(
-        row().child(
-            nav::small_key("how-picks", if on { "Hide how picks work" } else { "How picks work" }, k)
-                .expanded(on)
-                .on_press(|s: &mut State| s.more.explain = !s.more.explain),
-        ),
-    );
-    if on {
-        c = c.child(
-            col()
-                .key("how-picks-work")
-                .w_full()
-                .gap(8.0)
-                .children(crate::ui::sharp::how_it_works(k).map(|e| row().w_full().min_w(0.0).child(e))),
-        );
-    }
     Some(c.children(s.more.history.ready().and_then(|h| track_record(h, f))))
 }
 
@@ -157,7 +134,7 @@ fn pick(s: &State, p: &SharpPick, f: Frame) -> El {
         return c;
     }
     let more = col().key(format!("pick-more-{}", p.id)).w_full().min_w(0.0).gap(8.0).px(16.0).pb(12.0);
-    c.child(if combo { combo_more(legs, shown, &worth, more, k) } else { single_more(p, more, k) })
+    c.child(if combo { combo_more(legs, shown, more, k) } else { single_more(p, more, k) })
 }
 
 fn single_more(p: &SharpPick, c: El, k: Sig) -> El {
@@ -205,7 +182,7 @@ fn single_more(p: &SharpPick, c: El, k: Sig) -> El {
     }
 }
 
-fn combo_more(legs: &[PickLeg], shown: PriceDisplay, worth: &str, mut c: El, k: Sig) -> El {
+fn combo_more(legs: &[PickLeg], shown: PriceDisplay, mut c: El, k: Sig) -> El {
     for (i, l) in legs.iter().enumerate() {
         let mark = match l.result {
             Some(PickResult::Won) => "● ",
@@ -237,8 +214,7 @@ fn combo_more(legs: &[PickLeg], shown: PriceDisplay, worth: &str, mut c: El, k: 
                 .child(icon(&icons::CHEVRON_RIGHT, 12.0).color(k.muted)),
         );
     }
-    let rule = if shown == PriceDisplay::Multiplier { format!("paying {worth} or more") } else { format!("under {worth}") };
-    c.child(wrapping(format!("Kalshi prices a combo when you build it. Any quote {rule} is worth taking.")).font(TEXT_XS).color(k.muted))
+    c
 }
 
 /// How the picks themselves have done: against the close first, then results.
@@ -253,7 +229,7 @@ fn track_record(rows: &[PickOutcome], f: Frame) -> Option<El> {
         |v: Option<f64>| v.map_or("—".to_string(), |r| format!("{}{}%", if r >= 0.0 { "+" } else { "−" }, (r * 100.0).abs().round()));
     let clv = |v: Option<f64>| v.map_or("—".to_string(), pts);
     let beat = if one.closed > 0 { format!("{}%", (one.beat_close as f64 / one.closed as f64 * 100.0).round()) } else { "—".into() };
-    let of = if one.closed > 0 { format!("{} of {}", one.beat_close, one.closed) } else { "after first starts".into() };
+    let of = (one.closed > 0).then(|| format!("{} of {}", one.beat_close, one.closed));
     let mut c = col()
         .key("picks-record")
         .w_full()
@@ -263,8 +239,8 @@ fn track_record(rows: &[PickOutcome], f: Frame) -> Option<El> {
         .child(stats(
             "picks-stats",
             vec![
-                ("Beat the close", beat, k.fg, Some(of)),
-                ("Avg vs close", clv(one.avg_clv), k.fg, Some("closing line value".into())),
+                ("Beat the close", beat, k.fg, of),
+                ("Avg vs close", clv(one.avg_clv), k.fg, None),
                 (
                     "Record",
                     format!("{}–{}", one.won, one.lost),

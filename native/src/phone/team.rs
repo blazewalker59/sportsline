@@ -374,7 +374,7 @@ fn roster_groups(league: League, players: &[RosterPlayer]) -> Vec<(&'static str,
 
 fn roster(all: &[RosterPlayer], league: League, k: Sig, mut body: El) -> El {
     if all.is_empty() {
-        return body.child(quiet("no-roster", "The roster isn’t synced yet.", k));
+        return body.child(quiet("no-roster", "No roster yet.", k));
     }
     for (name, players) in roster_groups(league, all) {
         let mut card = panel(k).role("list").label(name);

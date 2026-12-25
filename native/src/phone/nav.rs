@@ -421,7 +421,7 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
     );
     // These are read again by a pull; `/live` keeps the others.
     let pulled = matches!(key, "player" | "team" | "predictions" | "prediction" | "fantasy" | "league" | "matchup");
-    let feed = if pulled { super::timeline::under_pull(feed, f.k) } else { feed };
+    let feed = if pulled { super::timeline::under_pull(feed) } else { feed };
     let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     if let Some(c) = crown {
         page = page.child(c);

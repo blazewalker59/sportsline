@@ -10,7 +10,7 @@ use super::nav::{self, Page};
 use super::{Frame, TOUCH, icons, play_text};
 use crate::api::detail::{Bases, FootballPlay, HockeyPlay, MlbPlay, PlayDetail, play_detail};
 use crate::api::plays::{PlayPlayer, PlayView};
-use crate::api::{ItemKind, ItemStatus, League, Side, Significance, TimelineItem};
+use crate::api::{ItemKind, ItemStatus, Side, Significance, TimelineItem};
 use crate::app::{Load, State};
 use crate::timeline::is_live;
 use crate::ui::entity::{clock, role_label};
@@ -56,7 +56,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         _ => {}
     }
     body = match load {
-        Some(Load::Ready(p)) if !p.players.is_empty() => body.child(players(&p.players, it.league, k)),
+        Some(Load::Ready(p)) if !p.players.is_empty() => body.child(players(&p.players, k)),
         Some(Load::Ready(_)) => body,
         Some(Load::Failed(why)) => body.child(nav::problem("play", why, k)),
         _ => body.child(nav::waiting("players", &[68.0, 68.0], k)),
@@ -251,8 +251,7 @@ fn mlb(m: &MlbPlay, f: Frame, k: Sig, mut body: El) -> El {
             .w_full()
             .gap(6.0)
             .child(section_label(format!("{n} {}", plural(n as f64, "pitch", "pitches")), None, None, k))
-            .child(card.child(list))
-            .child(label("Catcher’s view.", k).px(4.0)),
+            .child(card.child(list)),
     )
 }
 
@@ -300,7 +299,7 @@ fn hockey(h: &HockeyPlay, lit: bool, k: Sig, mut body: El) -> El {
 }
 
 /// Who was in it, and what they did (with their line so far, in baseball).
-fn players(all: &[PlayPlayer], league: League, k: Sig) -> El {
+fn players(all: &[PlayPlayer], k: Sig) -> El {
     let mut card = panel(k).key("play-players").role("list").label("Players");
     for (i, p) in all.iter().enumerate() {
         let mut who = col()
@@ -334,11 +333,5 @@ fn players(all: &[PlayPlayer], league: League, k: Sig) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Player(id.clone()), tx)),
         );
     }
-    let c =
-        col().w_full().gap(6.0).child(section_label(if all.len() == 1 { "Involved player" } else { "Players" }, None, None, k)).child(card);
-    if league == League::Mlb {
-        c.child(wrapping("STATS ARE FOR THIS GAME, THROUGH THIS PLAY.").font(LABEL_3XS).color(k.muted).px(4.0))
-    } else {
-        c
-    }
+    col().w_full().gap(6.0).child(section_label(if all.len() == 1 { "Player" } else { "Players" }, None, None, k)).child(card)
 }

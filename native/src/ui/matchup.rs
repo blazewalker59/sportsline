@@ -614,7 +614,7 @@ pub(crate) fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>
     let name =
         if summary { "Summary".to_string() } else { cur.map(|d| day_label(m, d, sports_today(s))).unwrap_or_else(|| "Today".into()) };
     let detail = if summary {
-        "The whole matchup so far".to_string()
+        if phone { "All days" } else { "The whole matchup so far" }.to_string()
     } else {
         match (cur, m.days.as_ref()) {
             (Some(d), Some(ds)) if ds.contains(&d) => format!("Day {} of {}", ds.iter().position(|x| *x == d).unwrap_or(0) + 1, ds.len()),

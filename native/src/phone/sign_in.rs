@@ -175,26 +175,18 @@ pub fn view(s: &State, f: Frame) -> El {
         .child(mark(24.0, k))
         .child(text("sportsline").font(TextStyle::new(21.0, 800.0).mono().tracking(-0.4)).color(k.fg));
     let lead = "Every play that matters, live.";
-    let pitch = col()
-        .w_full()
-        .gap(10.0)
-        .child(
-            wrapping(lead)
-                .font(TextStyle::new(34.0, 800.0).lh(38.0).tracking(-1.0))
-                .color(k.fg)
-                .spans(vec![Span { color: Some(k.live), ..Span::new(lead.len() - 5, lead.len()).weight(800.0) }]),
-        )
-        .child(
-            wrapping("Live play-by-play for your teams, fantasy rosters and Kalshi positions.")
-                .font(TextStyle::new(16.0, 400.0).lh(22.0))
-                .color(k.muted),
-        );
+    let pitch = col().w_full().gap(10.0).child(
+        wrapping(lead)
+            .font(TextStyle::new(34.0, 800.0).lh(38.0).tracking(-1.0))
+            .color(k.fg)
+            .spans(vec![Span { color: Some(k.live), ..Span::new(lead.len() - 5, lead.len()).weight(800.0) }]),
+    );
     let page = page.child(brand).child(el().h(0.0).grow(1.0)).child(pitch).child(el().h(28.0));
     let mut foot = col().w_full().gap(12.0);
     match &s.auth {
-        Auth::Checking => foot = foot.child(label("Checking for a saved sign-in…", k).key("checking").role("status")),
+        Auth::Checking => foot = foot.child(label("Signing you in…", k).key("checking").role("status")),
         Auth::Waiting => {
-            let doing = if s.phone.attempt.is_some() { "Finish signing in with Google on the sheet." } else { "Signing you in…" };
+            let doing = if s.phone.attempt.is_some() { "Waiting for Google…" } else { "Signing you in…" };
             foot = foot
                 .child(wrapping(doing).key("waiting").role("status").font(TEXT_SM).color(k.muted))
                 .child(wide_key("sign-in-cancel", "Cancel", false, k).on_press(|s: &mut State| s.signed_out(None)));
@@ -211,7 +203,7 @@ pub fn view(s: &State, f: Frame) -> El {
             }
             foot = foot
                 .child(wide_key_with("sign-in-google", "Continue with Google", true, Some(google()), k).on_press(start))
-                .child(wide_key("try-demo", "Look around with sample data", false, k).on_press(|s: &mut State| s.start_demo()));
+                .child(wide_key("try-demo", "Try the demo", false, k).on_press(|s: &mut State| s.start_demo()));
         }
         Auth::Demo | Auth::SignedIn { .. } => {}
     }

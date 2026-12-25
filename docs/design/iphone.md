@@ -81,6 +81,24 @@ its navigation stack; the Mac app doesn't build it.
 - **Coming back** after time in the background asks `/timeline/changes` for the gap and reconnects `/live`; it
   doesn't start over. That also keeps the app well inside its token's rate limit.
 
+## Words
+
+**No unconfident UI.** The screen tells the story; it never explains itself. No line says where data comes from, how often
+it updates, how a feature works, what a chart or a control means, or what the Viewer is looking at. If a screen is unclear
+without one, the design is wrong: change the label or the layout, or hide the empty section. A shorter explanation is
+still an explanation.
+
+What there may be:
+
+- the data, and short labels for it;
+- an error, with what to do about it as a key;
+- a plain empty state ("No Plays yet.");
+- stale or offline, only while it's true;
+- what someone needs before an irreversible or real-money action: the price, the fee, the worst price, what's added and
+  what's dropped, and a sale or a move that isn't confirmed.
+
+A switch that's off gets one short action, not a description. Labels for VoiceOver stay, and may say more.
+
 ## Sign-in
 
 The Mac app waits on a `127.0.0.1` listener while Safari is in front. On an iPhone that would fail: iOS suspends

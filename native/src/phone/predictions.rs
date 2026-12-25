@@ -267,14 +267,13 @@ pub fn setup(s: &State, what: &str, k: Sig) -> Option<El> {
         "predictions" => Some(link(s, "scope-setup", k)),
         "fantasy" => Some(super::fantasy::link(s, "scope-setup", k)),
         "fantasy-matchups" => Some(super::fantasy::no_matchups(k)),
-        "following" => Some(
-            panel(k)
-                .key("scope-setup")
-                .padding(16.0)
-                .gap(6.0)
-                .child(wrapping("Nothing followed yet").font(TITLE).color(k.fg))
-                .child(wrapping("Open a Team or a Player and follow them. Their Plays show here.").font(TEXT_SM).color(k.muted)),
-        ),
+        "following" => {
+            Some(panel(k).key("scope-setup").padding(16.0).gap(6.0).child(wrapping("Nothing followed yet").font(TITLE).color(k.fg)).child(
+                row().child(
+                    nav::small_key("setup-all", "All Leagues ›", k).on_press(|s: &mut State, tx: &mut Tx| super::pick_tab(s, "all", tx)),
+                ),
+            ))
+        }
         _ => None,
     }
 }
@@ -287,16 +286,8 @@ fn link(s: &State, key: &'static str, k: Sig) -> El {
         .padding(16.0)
         .gap(8.0)
         .child(row().gap(8.0).center_y().child(icon(&icons::PREDICTIONS, 16.0).color(k.muted)).child(label("Not linked", k)))
-        .child(wrapping("Link Kalshi on the web").font(TITLE).color(k.fg))
-        .child(
-            wrapping(
-                "Predictions shows Plays from the Games your open Predictions depend on, with their Odds moving live. Add a \
-                 read-only Kalshi key on Sportsline’s Predictions page, then pull down here.",
-            )
-            .font(TEXT_SM)
-            .color(k.muted),
-        )
-        .child(row().child(link_key("link-kalshi", "Open the page", "Open Predictions on the web", site, k)))
+        .child(wrapping("Link Kalshi").font(TITLE).color(k.fg))
+        .child(row().child(link_key("link-kalshi", "Link on the web", "Open Predictions on the web", site, k)))
 }
 
 // ---------------------------------------------------------------- Everything
@@ -329,7 +320,7 @@ pub fn view(s: &State, f: Frame) -> El {
     }
     let (open, past): (Vec<&Prediction>, Vec<&Prediction>) = all.predictions.iter().partition(|p| p.status == "open");
     if let Some(c) = all.connection.as_ref().filter(|c| c.status == "error") {
-        let why = c.last_error.clone().unwrap_or_else(|| "the last read failed".into());
+        let site = format!("{}/predictions", s.config.base);
         body = body.child(
             well(col(), k)
                 .key("kalshi-error")
@@ -338,8 +329,9 @@ pub fn view(s: &State, f: Frame) -> El {
                 .padding(14.0)
                 .gap(3.0)
                 .radius(18.0)
-                .child(wrapping("Kalshi isn’t answering, so these may be old.").font(TEXT_SM_SEMI).color(k.fg))
-                .child(wrapping(format!("{why} Check the key on Sportsline’s Predictions page on the web.")).font(TEXT_XS).color(k.muted)),
+                .child(wrapping("Kalshi isn’t answering").font(TEXT_SM_SEMI).color(k.fg))
+                .children(c.last_error.clone().map(|why| wrapping(why).font(TEXT_XS).color(k.muted)))
+                .child(row().pt(6.0).child(link_key("kalshi-fix", "Check the key", "Check the Kalshi key on the web", site, k))),
         );
     }
     if !open.is_empty() {
@@ -423,11 +415,7 @@ fn opened(s: &State, open: &[&Prediction], f: Frame) -> El {
     let count = (!open.is_empty()).then(|| label(open.len().to_string(), k));
     let mut c = col().key("open-predictions").w_full().min_w(0.0).gap(10.0).child(section_label("Open", None, count, k));
     if open.is_empty() {
-        return c.child(super::game::quiet(
-            "none-open",
-            "No open Predictions. New ones appear within a few minutes of making them on Kalshi.",
-            k,
-        ));
+        return c.child(super::game::quiet("none-open", "No open Predictions.", k));
     }
     for p in open {
         c = c.child(open_panel(s, p, f));
@@ -544,10 +532,8 @@ fn connection(s: &State, f: Frame) -> El {
     let ok = c.is_some_and(|c| c.status == "ok");
     let said = match c {
         Some(c) if !ok => c.last_error.clone().unwrap_or_else(|| "Last read failed".into()),
-        Some(c) => c.synced_at.as_deref().map_or("Reading…".into(), |at| match ago(at).as_str() {
-            "now" => "Read just now".into(),
-            t => format!("Read {t} ago"),
-        }),
+        Some(c) if c.synced_at.is_none() => "Reading…".into(),
+        Some(_) => "Connected".into(),
         None => String::new(),
     };
     let words = col()
@@ -555,7 +541,7 @@ fn connection(s: &State, f: Frame) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(wrapping("Kalshi connected").font(TEXT_SM_SEMI).color(k.fg))
+        .child(wrapping("Kalshi").font(TEXT_SM_SEMI).color(k.fg))
         .child(wrapping(said).font(TEXT_XS).color(k.muted));
     let site = format!("{}/predictions", s.config.base);
     let account = panel(k).key("kalshi-account").child(
@@ -571,20 +557,14 @@ fn connection(s: &State, f: Frame) -> El {
             .child(link_key("kalshi-manage", "Manage", "Manage the connection on the web", site, k)),
     );
     let shown = s.more.price_display;
-    let means =
-        if shown == PriceDisplay::Multiplier { "What $1 pays back, after Kalshi’s fee: 1.79x" } else { "What a contract costs: 54¢" };
-    let prices = col()
-        .w_full()
-        .gap(8.0)
-        .child(col().gap(2.0).child(text("Show prices as").font(TEXT_SM).color(k.fg)).child(wrapping(means).font(TEXT_XS).color(k.muted)))
-        .child(choice(
-            "price-display",
-            "Show prices as",
-            &[(PriceDisplay::Cents, "Cents"), (PriceDisplay::Multiplier, "Multiplier")],
-            shown,
-            State::set_price_display,
-            k,
-        ));
+    let prices = col().w_full().gap(8.0).child(text("Show prices as").font(TEXT_SM).color(k.fg)).child(choice(
+        "price-display",
+        "Show prices as",
+        &[(PriceDisplay::Cents, "Cents"), (PriceDisplay::Multiplier, "Multiplier")],
+        shown,
+        State::set_price_display,
+        k,
+    ));
     let _ = f;
     col().key("kalshi").w_full().min_w(0.0).gap(12.0).child(section_label("Kalshi", None, None, k)).child(account).child(prices)
 }
@@ -612,18 +592,8 @@ fn portfolio(s: &State, f: Frame) -> El {
     for (i, p) in open.iter().enumerate() {
         list = list.child(super::player::ruled(portfolio_row(s, p, k), i + 1 == open.len(), k));
     }
-    let body = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(12.0)
-        .pb(4.0)
-        .child(well(col(), k).w_full().padding(12.0).radius(14.0).child(sums))
-        .child(list)
-        .child(
-            wrapping("Cash out is what selling now would bring at Kalshi’s current prices; a winning contract pays $1.")
-                .font(TEXT_XS)
-                .color(k.muted),
-        );
+    let body =
+        col().w_full().min_w(0.0).gap(12.0).pb(4.0).child(well(col(), k).w_full().padding(12.0).radius(14.0).child(sums)).child(list);
     let all = super::wide_key("portfolio-all", "Record and settled", false, k)
         .on_press(|s: &mut State, tx: &mut Tx| nav::open(s, Page::Predictions, tx));
     let room = f.height / f.zoom - f.top - f.bottom - 190.0;
@@ -738,13 +708,13 @@ pub fn banner(s: &State, f: Frame) -> Option<El> {
             row()
                 .key("picks-all")
                 .role("button")
-                .label("Record and how picks work")
+                .label("Picks record")
                 .focusable(true)
                 .w_full()
                 .h(TOUCH)
                 .center()
                 .border_sides([1.0, 0.0, 0.0, 0.0], k.border)
-                .child(text("RECORD AND HOW PICKS WORK ›").font(LABEL_3XS_BOLD).color(k.fg))
+                .child(text("PICKS RECORD ›").font(LABEL_3XS_BOLD).color(k.fg))
                 .on_press(|s: &mut State, tx: &mut Tx| nav::open(s, Page::Predictions, tx)),
         );
     }

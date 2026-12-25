@@ -8,7 +8,7 @@ PRODUCT_BUNDLE_IDENTIFIER = dev.sportsline.phone
 // What people see. Raise it when a build is worth a new number; TestFlight groups builds by it.
 MARKETING_VERSION = 0.1.0
 // ios/testflight.sh sets the build number: the UTC time, so it only ever grows.
-CURRENT_PROJECT_VERSION = 4.2
+CURRENT_PROJECT_VERSION = 4.3
 // The first iOS with https callbacks for sign-in (docs/design/iphone.md).
 IPHONEOS_DEPLOYMENT_TARGET = 17.4
 

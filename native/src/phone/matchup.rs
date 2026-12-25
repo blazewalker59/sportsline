@@ -67,7 +67,8 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     body = body.children(day_nav(s, id, m, e, true, k));
     body = match category_bars(s, id, m, e, colors, true, k) {
         Some(bars) => body.child(bars),
-        None if own => body.children(fx::race_card(s, id, m, colors, f.width < 350.0, k)),
+        // Nothing to draw until the score has moved.
+        None if own && e.is_some_and(|e| raced(&e.race, m)) => body.children(fx::race_card(s, id, m, colors, f.width < 350.0, k)),
         None => body,
     };
     let rows = Rows {
@@ -89,7 +90,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     } else if let Some(d) = day {
         match e.and_then(|e| e.day_load(d)) {
             Some(Load::Ready(Some(d))) => Ok((&d.mine, d.opponent.as_deref().unwrap_or_default())),
-            Some(Load::Ready(None)) => Err(super::game::quiet("no-day", "ESPN has nothing for this day.", k)),
+            Some(Load::Ready(None)) => Err(super::game::quiet("no-day", "No Lineups for this day.", k)),
             Some(Load::Failed(why)) => Err(nav::trouble("day-error", "Couldn’t load that day’s Lineups.", why, again, k)),
             _ => Err(nav::waiting(&format!("{}’s Lineups", day_label(m, d, today)), &[420.0], k)),
         }
@@ -123,4 +124,11 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         body = body.child(open.on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::League(id.clone()), tx)));
     }
     shell(title, nav::crown(Some(colors.0), Some(colors.1), f), Some(pinned), body)
+}
+
+/// Whether the race has two scores to draw a line between (`race_card` adds the one shown now).
+fn raced(race: &Load<Vec<crate::api::fantasy_extras::RacePoint>>, m: &crate::api::accounts::Matchup) -> bool {
+    let Load::Ready(p) = race else { return false };
+    let now = m.opponent.as_ref().map(|o| (m.mine.score, o.score));
+    p.len() >= 2 || p.last().is_some_and(|l| Some((l.mine, l.opponent)) != now)
 }

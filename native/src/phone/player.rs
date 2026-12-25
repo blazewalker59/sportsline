@@ -5,12 +5,12 @@
 use std::sync::OnceLock;
 
 use rune::tok::TextStyle;
-use rune::{Align, El, Tx, col, el, icon, row, text};
+use rune::{Align, El, Tx, col, el, row, text};
 use serde_json::Value;
 
 use super::game::{cell, quiet, started};
 use super::nav::{self, Page};
-use super::{FADE, Frame, TOUCH, icons, timeline};
+use super::{FADE, Frame, TOUCH, timeline};
 use crate::api::accounts::Prediction;
 use crate::api::players::{
     Form, PlayerDetail, PlayerLine, PlayerOverview, PlayerProfile, PlayerScreen, RecentGame, SeasonStat, SeasonStats,
@@ -158,7 +158,7 @@ fn detail(s: &State, d: &PlayerDetail, who: &PlayerProfile, f: Frame, k: Sig, mu
         body = body.child(titled("Latest", None, c, k).key("player-latest"));
     }
     if let Some(season) = &o.season {
-        body = body.child(season_stats(s, season, who, f, k));
+        body = body.child(season_stats(season, who, f, k));
     }
     body.children(news(o, k))
 }
@@ -448,7 +448,7 @@ fn compare(group: Option<&str>, st: &SeasonStat) -> Option<(f64, i8)> {
 
 const NBA_ORDER: [&str; 10] = ["PTS", "REB", "AST", "STL", "BLK", "FG%", "3P%", "FT%", "PF", "TO"];
 
-fn season_stats(s: &State, season: &SeasonStats, who: &PlayerProfile, f: Frame, k: Sig) -> El {
+fn season_stats(season: &SeasonStats, who: &PlayerProfile, f: Frame, k: Sig) -> El {
     let group = nba_group(who.position.as_deref()).filter(|_| who.league == League::Nba);
     let (usage, mut metrics): (Vec<&SeasonStat>, Vec<&SeasonStat>) =
         season.stats.iter().partition(|st| group.is_some() && matches!(st.label.as_str(), "GP" | "MIN"));
@@ -462,7 +462,7 @@ fn season_stats(s: &State, season: &SeasonStats, who: &PlayerProfile, f: Frame, 
     let across = if room / across as f32 >= 60.0 || (!standard && room / 4.0 >= 52.0) { across } else { across / 2 + 1 };
     let mut all = col().w_full().min_w(0.0).gap(8.0);
     if let Some(g) = group {
-        all = all.child(about_stats(s, g, k));
+        all = all.child(against(g, k));
     }
     // Consecutive stats of a group (Passing, then Rushing) share a grid.
     for run in metrics.chunk_by(|a, b| a.group == b.group) {
@@ -506,46 +506,9 @@ fn stat(e: El, st: &SeasonStat, group: Option<&str>, k: Sig) -> El {
         .child(tag)
 }
 
-/// What Strong and Weak are measured against; a tap explains it.
-fn about_stats(s: &State, group: &str, k: Sig) -> El {
-    let b = benchmarks();
-    let n = |v: &Value| v.as_f64().map(num).unwrap_or_default();
-    let open = s.phone.about_stats;
-    let head = row()
-        .key("about-stats")
-        .role("button")
-        .checked(open)
-        .focusable(true)
-        .w_full()
-        .min_w(0.0)
-        .min_h(TOUCH)
-        .my(-8.0)
-        .gap(6.0)
-        .center_y()
-        .child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 12.0).color(k.muted))
-        .child(
-            wrapping(format!("vs. {} NBA {group} · Position median", b["season"].as_str().unwrap_or_default()))
-                .font(TEXT_XS)
-                .color(k.muted),
-        )
-        .on_press(|s: &mut State| s.phone.about_stats = !s.phone.about_stats);
-    let mut c = col().w_full().min_w(0.0).child(head);
-    if open {
-        c = c.child(
-            wrapping(format!(
-                "Strong and weak mark the best and worst thirds for each stat. Typical covers the middle third and ties at the cutoffs. \
-                 Fewer fouls and turnovers are better. ESPN regular season: {} {group} with {}+ games, and {}+ attempts for each shooting \
-                 percentage. Per-game stats aren’t adjusted for minutes.",
-                n(&b[group]["count"]),
-                n(&b["minGames"]),
-                n(&b["minAttempts"])
-            ))
-            .font(TEXT_XS)
-            .color(k.muted)
-            .py(6.0),
-        );
-    }
-    c
+/// Whom the medians and grades under it are of.
+fn against(group: &str, k: Sig) -> El {
+    label(format!("vs. {} NBA {group}", benchmarks()["season"].as_str().unwrap_or_default()), k)
 }
 
 // ---------------------------------------------------------------- The Viewer's stake in them
@@ -624,7 +587,7 @@ fn plays(s: &State, p: &PlayerPane, screen: &PlayerScreen, f: Frame) -> El {
     let k = f.k;
     let mut c = col().key("player-plays").w_full().min_w(0.0).gap(12.0).child(section_label("Plays", None, None, k));
     if screen.items.is_empty() {
-        return c.child(quiet("no-plays", "No plays yet. Their plays will collect here.", k));
+        return c.child(quiet("no-plays", "No plays yet.", k));
     }
     let w = (f.width - 72.0).min(300.0);
     for run in screen.items.chunk_by(|a, b| a.sports_day == b.sports_day) {

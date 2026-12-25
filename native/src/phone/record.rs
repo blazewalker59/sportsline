@@ -9,12 +9,12 @@ use rune::{Align, Color, El, Shape, Tx, canvas, col, el, icon, row, text};
 
 use super::kalshi::*;
 use super::{Frame, TOUCH, icons, nav};
-use crate::api::record::{Calibration, Line, Outcome, RangeKey, Record, Tone};
+use crate::api::record::{Calibration, Line, Outcome, RangeKey, Record};
 use crate::app::extras::Breakdown;
 use crate::app::{Load, State};
 use crate::ui::charts::{Swatch, chart_card, circle_points, dashed, nice_max};
 use crate::ui::format::*;
-use crate::ui::record::{CalCopy, YOURS, edge_text, pct_or_dash};
+use crate::ui::record::{CalCopy, edge_text, pct_or_dash};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 
@@ -49,32 +49,13 @@ pub fn section(s: &State, f: Frame) -> El {
                 Some(if t.settled > 0 { format!("{} settled", t.settled) } else { "none settled".into() }),
             ),
             ("Win rate", pct_or_dash(t.line.win_rate()), k.fg, Some(format!("{}–{}", t.line.won, t.line.lost))),
-            ("Return", pct_or_dash(t.roi), t.roi.map_or(k.fg, |r| money_ink(r, k)), Some("on settled".into())),
+            ("Return", pct_or_dash(t.roi), t.roi.map_or(k.fg, |r| money_ink(r, k)), None),
             ("Avg stake", usd(t.avg_stake), k.fg, None),
         ],
         f,
         k,
     ));
     c = c.children(trend(r, f)).children(calibration("record-calibration", &sum.calibration, &YOURS, f));
-    if !r.insights.is_empty() {
-        let mut list = panel(k).key("insights").px(16.0).py(12.0).gap(8.0);
-        for i in &r.insights {
-            let (glyph, ink) = match i.tone {
-                Tone::Good => ("▲", k.gain),
-                Tone::Bad => ("▼", k.negative),
-                Tone::Neutral => ("◐", k.muted),
-            };
-            list = list.child(
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(8.0)
-                    .child(text(glyph).font(TEXT_XS.lh(18.0)).color(ink).w(12.0))
-                    .child(wrapping(i.text.clone()).font(TextStyle::new(13.0, 400.0).lh(18.0)).color(k.fg).w(0.0).grow(1.0)),
-            );
-        }
-        c = c.child(list);
-    }
     c.child(breakdowns(s, r, f)).child(foot(r, k))
 }
 
@@ -87,6 +68,9 @@ fn foot(r: &Record, k: Sig) -> El {
     }
     if r.longest_win > 1 {
         notes.push(("Longest win run", r.longest_win.to_string(), k.muted));
+    }
+    if r.near_misses > 0 {
+        notes.push(("Combos lost by a leg", r.near_misses.to_string(), k.muted));
     }
     for (name, one) in [("Best", &t.best), ("Worst", &t.worst)] {
         if let Some(d) = one.as_ref().and_then(|e| e.pnl) {
@@ -311,6 +295,9 @@ fn trend(r: &Record, f: Frame) -> Option<El> {
     Some(chart_card("record-trend", names, Some(text(usd_change(run)).font(TEXT_SM_BOLD).color(ink)), plot, k))
 }
 
+const YOURS: CalCopy =
+    CalCopy { x: "Price paid", y: "Won", legend: "Won vs. price", versus: "the odds implied", noun: "settled predictions", footnote: "" };
+
 /// How often they won against the chance they bought in at: above the line beats the price.
 pub fn calibration(key: &'static str, c: &Calibration, words: &CalCopy, f: Frame) -> Option<El> {
     let k = f.k;
@@ -345,8 +332,7 @@ pub fn calibration(key: &'static str, c: &Calibration, words: &CalCopy, f: Frame
         .gap(4.0)
         .child(label(format!("↑ {}", words.y), k))
         .child(plot.child(canvas(sh).size(w, h)).child(over))
-        .child(row().w_full().justify_end().child(label(format!("{} →", words.x), k)))
-        .child(wrapping(format!("{said}, over {} {}. {}", c.count, words.noun, words.footnote)).font(TEXT_XS).color(k.muted).pt(4.0));
+        .child(row().w_full().justify_end().child(label(format!("{} →", words.x), k)));
     let points = (edge * 100.0).round();
     let head = text(format!(
         "{}{} pts",
@@ -361,7 +347,7 @@ pub fn calibration(key: &'static str, c: &Calibration, words: &CalCopy, f: Frame
     ))
     .font(TEXT_SM_BOLD)
     .color(money_ink(points, k));
-    Some(chart_card(key, vec![(if f.width < 330.0 { "By price" } else { words.legend }.into(), k.fg, Swatch::Box)], Some(head), body, k))
+    Some(chart_card(key, vec![(words.legend.into(), k.fg, Swatch::Box)], Some(head), body, k))
 }
 
 // ---------------------------------------------------------------- Where they win and lose
@@ -390,11 +376,7 @@ fn breakdowns(s: &State, r: &Record, f: Frame) -> El {
         let all = Line { won: r.legs.won, lost: r.legs.lost, ..Line::default() };
         rows.push(("All legs".into(), line(&all)));
         let c = c.child(table("leg-table", "Leg", &[("Hit", 38.0), ("Miss", 38.0), ("Rate", 46.0)], rows, k));
-        if r.near_misses == 0 {
-            return c;
-        }
-        let what = plural(r.near_misses as f64, "combo", "combos");
-        return c.child(wrapping(format!("{} lost {what} missed by a single leg.", r.near_misses)).font(TEXT_XS).color(k.muted));
+        return c;
     }
     let lines = match tab {
         Breakdown::Market => &r.by_market,

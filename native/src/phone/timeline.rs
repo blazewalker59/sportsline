@@ -78,26 +78,19 @@ pub fn view(s: &State, f: Frame) -> El {
             }
             false
         });
-    let body = under_pull(feed, f.k);
+    let body = under_pull(feed);
     col().key("timeline-screen").w_full().h_full().min_h(0.0).child(header(s, f)).child(body)
 }
 
 /// A scroller over the light its pull uncovers.
-pub fn under_pull(feed: El, k: Sig) -> El {
-    let light = row()
-        .key("pull-light")
-        .w_full()
-        .center()
-        .gap(8.0)
-        .child(led_lit(8.0))
-        .child(label("Let go to refresh", k))
-        .live_opacity(&PULLED.with(Live::clone));
+pub fn under_pull(feed: El) -> El {
+    let light = row().key("pull-light").w_full().center().child(led_lit(8.0)).live_opacity(&PULLED.with(Live::clone));
     col().key("body").w_full().h(0.0).grow(1.0).min_h(0.0).child(el().absolute(0.0, 14.0).w_full().child(light)).child(feed)
 }
 
 /// Said at the top while it's read again.
 pub fn reading_again(k: Sig) -> El {
-    row().key("refreshing").role("status").w_full().center().gap(8.0).child(led_lit(8.0)).child(label("Reading again", k))
+    row().key("refreshing").role("status").w_full().center().gap(8.0).child(led_lit(8.0)).child(label("Refreshing", k))
 }
 
 fn content(s: &State, f: Frame, mut page: El) -> El {
@@ -588,11 +581,11 @@ fn feed(s: &State, f: Frame, mut page: El) -> El {
         let msg = if loading {
             "Loading…"
         } else if s.view.highlights && !s.tl.items.is_empty() {
-            "No highlights yet. Turn Highlights off to see every Play."
+            "No highlights yet."
         } else if !s.view.is_today() {
             "Nothing on this Sports Day."
         } else {
-            "Nothing yet. Plays appear here as they happen."
+            "No Plays yet."
         };
         page = page
             .child(well(wrapping(msg).key("empty").role("status").font(TEXT_SM).color(k.muted), k).w_full().px(16.0).py(28.0).radius(18.0));
@@ -744,8 +737,9 @@ fn in_progress(s: &State, k: Sig) -> Option<El> {
         let ring = el().absolute(at - 2.0, at - 2.0).size(28.0, 28.0).radius(14.0).center().fill(k.bg);
         stack = stack.child(ring.child(images::team_avatar(team_of(g, *side), g.league, 24.0, k)));
     }
+    let which: Vec<String> = live.iter().map(|(g, ..)| format!("{}–{}", g.away_team.abbreviation, g.home_team.abbreviation)).collect();
     Some(
-        typing_bubble(stack, format!("{} games live", live.len()), "tap to see all".into(), false, k)
+        typing_bubble(stack, format!("{} games live", live.len()), which.join(", "), false, k)
             .key("typing-all")
             .role("button")
             .label(format!("{} games in progress. Show them", live.len()))

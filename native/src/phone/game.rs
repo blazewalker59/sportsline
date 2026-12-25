@@ -73,8 +73,8 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             let what = match g.status.as_str() {
                 "postponed" => "This game was postponed.".to_string(),
                 _ => match start_time(&g.starts_at) {
-                    Some(at) => format!("Starts at {at}. Plays appear here as they happen."),
-                    None => "Plays appear here as they happen.".into(),
+                    Some(at) => format!("Starts at {at}"),
+                    None => "Not started".into(),
                 },
             };
             let body = body.child(quiet("not-started", &what, k));
@@ -384,7 +384,9 @@ fn flow(s: &State, d: &GameDetail, g: &GameSummary, f: Frame) -> Option<El> {
     if flow.end < 2.0 {
         return None;
     }
-    let pick = s.game_ui(&g.id).flow_pick;
+    // The latest scoring play until another is picked.
+    let latest = || scoring_plays(&d.items).last().map(|i| i.id.clone());
+    let pick = s.game_ui(&g.id).flow_pick.or_else(latest);
     let w = f.width - 32.0 - 2.0 - 20.0;
     let (a, h) = (&g.away_team.abbreviation, &g.home_team.abbreviation);
     let key = |name: &str, dashed: bool| {
@@ -447,7 +449,7 @@ fn key_play(d: &GameDetail, g: &GameSummary, pick: Option<&str>, k: Sig) -> El {
     };
     let last = all.len() - 1;
     let middle = match at {
-        None => wrapping("Tap the chart for a scoring play").font(TEXT_XS).color(k.fg).align(Align::Center),
+        None => el(),
         Some(i) => {
             let it = all[i];
             let what = it.headline.clone().or_else(|| it.play_type.as_deref().map(humanize)).unwrap_or_else(|| "Score".into());
@@ -688,9 +690,6 @@ fn team_totals(b: &GameBox, g: &GameSummary, f: Frame) -> El {
                 )
                 .child(lean_meter(stat_lean(st), away, home, k)),
         );
-    }
-    if b.team_stats.as_ref().is_none_or(|v| v.as_array().is_none_or(|a| a.is_empty())) {
-        c = c.child(wrapping("Added up from the players’ lines.").font(TEXT_XS).color(k.muted));
     }
     c
 }

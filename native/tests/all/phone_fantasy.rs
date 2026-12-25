@@ -263,7 +263,7 @@ fn fantasy_that_cant_be_shown_says_why() {
         let p = page(s);
         (p.standings, p.leaders) = (None, None);
     });
-    assert!(rect(&rt, "no-leaders").is_some());
+    assert!(rect(&rt, "no-leaders").is_none());
     show(&mut rt, LEAGUE, |l| l.tab = Tab::Standings);
     assert!(rect(&rt, "no-standings").is_some());
     show(&mut rt, LEAGUE, |l| l.tab = Tab::Activity);
