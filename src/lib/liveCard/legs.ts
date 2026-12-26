@@ -12,6 +12,8 @@ import { progressOf, statOf, targetOf } from '@/lib/kalshi/props'
 
 export const MAX_LEGS = 5
 export const MAX_STARTERS = 3
+/** "first touchdown scorer" */
+const STAT = 22
 
 // ─── Names ────────────────────────────────────────────────────────────────
 
@@ -88,6 +90,28 @@ export const settled = (result: string | null | undefined) =>
 export const percent = (chance: number) =>
   Math.min(100, Math.max(0, Math.round(chance * 100)))
 
+/**
+ * Did this Player play, as a Final's box score has it? One who never did may
+ * be refunded, so only Kalshi can say how that Leg ends. Being in it isn't
+ * enough where it says how long they played, nor is being in another table
+ * where each kind of Player has their own.
+ */
+function played(
+  league: League,
+  box: GameBox,
+  playerId: string,
+  table: string | undefined,
+): boolean {
+  const football = league === 'nfl' || league === 'cfb'
+  return box.tables.some((t) => {
+    if (!football && !t.title.endsWith(` ${table}`)) return false
+    const row = t.rows.find((r) => r.player.id === playerId)
+    if (!row) return false
+    const time = t.columns.findIndex((c) => c === 'MIN' || c === 'TOI')
+    return time < 0 || /[1-9]/.test(String(row.values.at(time) ?? ''))
+  })
+}
+
 /** One Leg, but for its name, which depends on the others'. */
 function legOf(leg: LegIn): { who: string; player: boolean; row: CardLeg } {
   const { game, market } = leg
@@ -120,21 +144,21 @@ function legOf(leg: LegIn): { who: string; player: boolean; row: CardLeg } {
     if (wins) return { stat: no ? 'not to win' : 'win', target: null }
     if (!stat || target === null)
       return {
-        stat: cut(`${no ? 'no ' : ''}${(after || '').toLowerCase()}`, 14),
+        stat: cut(`${no ? 'no ' : ''}${(after || '').toLowerCase()}`, STAT),
         target: null,
       }
     if (spread)
       return no
         ? { stat: `not by ${target}+`, target: null }
         : { stat: 'spread', target }
-    if (!no) return { stat: cut(stat.label, 14), target }
+    if (!no) return { stat: cut(stat.label, STAT), target }
     const under = `under ${target} ${stat.label}`
     return {
       stat: cut(
-        under.length > 14
+        under.length > STAT
           ? `under ${target} ${stat.label.split(' ').at(-1)}`
           : under,
-        14,
+        STAT,
       ),
       target: null,
     }
@@ -147,6 +171,18 @@ function legOf(leg: LegIn): { who: string; player: boolean; row: CardLeg } {
     // one taken back opens the Leg again. A lead can always turn.
     if (stat && !spread && target !== null && now !== null && now >= target)
       return no ? 'missed' : 'hit'
+    // Over, and short of it. Only to show: Kalshi's result, above, is what
+    // settles a Leg, and may yet say otherwise.
+    if (
+      game?.status === 'final' &&
+      game.box &&
+      leg.playerId &&
+      stat?.table &&
+      !stat.team &&
+      now !== null &&
+      played(game.league, game.box, leg.playerId, stat.table)
+    )
+      return no ? 'hit' : 'missed'
     return market?.status && market.status !== 'active' ? 'paused' : 'open'
   })()
 

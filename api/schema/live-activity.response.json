@@ -315,7 +315,7 @@
                     },
                     "stat": {
                       "type": "string",
-                      "maxLength": 14
+                      "maxLength": 22
                     },
                     "now": {
                       "type": [

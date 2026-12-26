@@ -582,6 +582,21 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
       const third = await read()
       expect(third.legs[0]).toMatchObject({ now: 47, state: 'hit' })
       expect(third.prediction.value).toBe('30%')
+      // Over, short, and Kalshi hasn't said: shown, and nothing recorded.
+      sqlite.run("UPDATE games SET status = 'final' WHERE id = 'gm_1'")
+      market('Tm', 'closed')
+      market('Td', 'inactive')
+      const recorded = () =>
+        JSON.stringify([
+          sqlite.query('SELECT * FROM predictions').all(),
+          sqlite.query('SELECT * FROM prediction_legs').all(),
+          sqlite.query('SELECT * FROM kalshi_markets').all(),
+        ])
+      const before = recorded()
+      const over = await read()
+      expect(over.legs.map((l) => l.state)).toEqual(['hit', 'missed', 'paused'])
+      expect(over.prediction.value).toBeNull()
+      expect(recorded()).toBe(before)
     })
   })
 

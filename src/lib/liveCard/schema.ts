@@ -43,7 +43,7 @@ const cardLegSchema = z.object({
   /** A Player's last name, a Team's nickname, or "Total". */
   name: text(20),
   /** "pts", "under 10 pts", "spread", "win", "first basket". */
-  stat: text(14),
+  stat: text(22),
   now: whole(),
   target: whole(),
   /** For their side, 0–100; null unless open. */
