@@ -1,0 +1,1 @@
+CREATE INDEX `games_live_idx` ON `games` (`league`) WHERE "status" in ('live', 'delayed');

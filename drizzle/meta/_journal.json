@@ -316,6 +316,13 @@
       "when": 1798228587360,
       "tag": "0044_lineup_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1798262066292,
+      "tag": "0045_live_games_index",
+      "breakpoints": true
     }
   ]
 }
