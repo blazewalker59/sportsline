@@ -124,6 +124,83 @@ describe.skipIf(!isBun)('Prediction Alerts for many Viewers', () => {
     expect(state.payloads[0]).not.toContain('pays')
   })
 
+  describe('a Combo that has lost', () => {
+    const legs = (...results: Array<string>) => {
+      sqlite.run("DELETE FROM predictions WHERE id <> 'p1'")
+      sqlite.run(
+        "UPDATE predictions SET kind = 'combo', status = 'open', result = NULL, settled_at = NULL",
+      )
+      for (const [i, result] of results.entries()) {
+        sqlite.run(
+          `INSERT INTO kalshi_markets (ticker,event_ticker,title,status,result,updated_at) VALUES ('L${i}','E','L${i}','active','${result}','x')`,
+        )
+        sqlite.run(
+          `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title) VALUES ('p1',${i},'L${i}','E','yes','L${i}')`,
+        )
+      }
+    }
+    const settle = (i: number, result: string) =>
+      sqlite.run(
+        `UPDATE kalshi_markets SET result = '${result}' WHERE ticker = 'L${i}'`,
+      )
+    const passes = async (n = 3) => {
+      const { sendPredictionAlerts } =
+        await import('@/lib/push/predictionAlerts')
+      for (let i = 0; i < n; i++) await sendPredictionAlerts(env)
+      return state.payloads.map(
+        (p) => /Leg (?:hit|missed) . L\d|Lost|Won|Settled/.exec(p)?.[0] ?? p,
+      )
+    }
+    beforeEach(() => {
+      state.result = 'sent'
+    })
+
+    it('tells its first miss and nothing after, its result included', async () => {
+      legs('yes', '', '', '')
+      expect(await passes()).toEqual(['Leg hit ✓ L0'])
+      settle(1, 'no')
+      await passes()
+      settle(2, 'yes')
+      settle(3, 'no')
+      await passes()
+      sqlite.run(
+        `UPDATE predictions SET status = 'settled', result = 'lost', payout = 0, pnl = -5, settled_at = '${new Date().toISOString()}'`,
+      )
+      expect(await passes()).toEqual(['Leg hit ✓ L0', 'Leg missed ✕ L1'])
+    })
+
+    it('tells only the miss when a hit comes with it', async () => {
+      legs('yes', 'no', 'no')
+      expect(await passes()).toEqual(['Leg missed ✕ L1'])
+    })
+
+    it('tells the miss again if no device took it', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      legs('yes', 'no', 'no')
+      state.result = 'failed'
+      await passes(1)
+      state.payloads = []
+      state.result = 'sent'
+      expect(await passes()).toEqual(['Leg missed ✕ L1'])
+    })
+
+    it('tells its result alone when that comes first', async () => {
+      legs('', '')
+      sqlite.run(
+        `UPDATE predictions SET status = 'settled', result = 'lost', payout = 0, pnl = -5, settled_at = '${new Date().toISOString()}'`,
+      )
+      await passes()
+      settle(0, 'yes')
+      settle(1, 'no')
+      expect(await passes()).toEqual(['Lost'])
+    })
+
+    it('isn’t one with a Leg settled in between: hits go on', async () => {
+      legs('scalar', 'yes')
+      expect(await passes()).toEqual(['Leg hit ✓ L1'])
+    })
+  })
+
   it('keeps a result no device took, and tells it again next pass', async () => {
     const { sendPredictionAlerts } = await import('@/lib/push/predictionAlerts')
     vi.spyOn(console, 'error').mockImplementation(() => {})

@@ -201,11 +201,27 @@ export async function sendPredictionAlerts(
         (l) => markets.get(l.marketTicker)?.result === 'scalar',
       )
       const pays = between ? '' : ` · pays $${p.contracts.toFixed(2)}`
+      // Lost with its first miss, which is told once. After that its other
+      // Legs aren't news, nor its odds. (Settled in between isn't a miss.)
+      const missed = pLegs.some((l) => status(l) === 'lost')
+      const lost =
+        missed ||
+        resolved === 'lost' ||
+        (own?.result === 'no' && p.side === 'yes') ||
+        (own?.result === 'yes' && p.side === 'no')
+      let told = marked.has(settledKey)
       let sentLeg = false
       for (const l of pLegs) {
         const s = status(l)
         const key = `leg:${p.id}:${l.position}`
         if (!s || marked.has(key)) continue
+        if (lost && !firstSight) {
+          if (s === 'won' || told) {
+            silent.push(key)
+            continue
+          }
+          told = true
+        }
         if (firstSight || sentLeg) {
           // One Leg Alert a pass; the rest wait (or are history).
           if (firstSight) silent.push(key)
@@ -236,7 +252,7 @@ export async function sendPredictionAlerts(
           gameIds: l.gameId ? [l.gameId] : [],
         })
       }
-      if (sentLeg) continue
+      if (sentLeg || (lost && !firstSight)) continue
     }
 
     // The odds on the Viewer's side swinging since they last heard.
