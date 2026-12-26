@@ -75,7 +75,7 @@ if [ -d "$card" ]; then
   if nm -u "$card/Card" | grep -Eq 'NSUserDefaults|URLSession|_(stat|fstat|mach_absolute_time)$'; then no "live card: calls something its privacy manifest doesn't declare"; else ok "live card: nothing to declare"; fi
   [ -f "$card/PrivacyInfo.xcprivacy" ] && ok "live card: privacy manifest" || no "live card: no privacy manifest"
   xcrun assetutil --info "$card/Assets.car" > "$tmp/art" 2>/dev/null || true
-  logos="$(sed -n 's/.*"Name" : "\(n[fbh][al]\|mlb\)\/\([a-z]*\)".*/\1\/\2/p' "$tmp/art" | sort -u | wc -l | tr -d ' ')"
+  logos="$(tr -d '\\' < "$tmp/art" | sed -n 's/.*"Name" : "\(n[fbh][al]\|mlb\)\/\([a-z]*\)".*/\1\/\2/p' | sort -u | wc -l | tr -d ' ')"
   [ "$logos" = "$(($(wc -l < "$here/logos.sha256") / 2))" ] && ok "live card: $logos logos" || no "live card: $logos logos, want $(($(wc -l < "$here/logos.sha256") / 2))"
 else no "the live card's extension is missing"; fi
 strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"
