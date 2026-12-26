@@ -203,11 +203,15 @@ fn fantasy_opens_from_its_cards_and_the_leagues() {
     assert!(rect(&rt, "own-matchup").is_some());
     assert!(said(&rt).to_uppercase().contains("WADDLE WADDLE"), "{}", said(&rt));
     // The way back is there however far down it is.
+    rt.update(|s, _| {
+        let Some((_, Load::Ready(m))) = &mut s.fx.leagues.get_mut(LEAGUE).unwrap().other else { panic!("another") };
+        whole(m);
+    });
     rt.update(|_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, 300.0));
     slide(&mut rt);
-    finger(&rt, "own-matchup");
-    tap(&mut rt, "own-matchup");
-    assert!(rect(&rt, "own-matchup").is_none() && said(&rt).contains("Tua Legit"));
+    finger(&rt, "own-matchup-pinned");
+    tap(&mut rt, "own-matchup-pinned");
+    assert!(rect(&rt, "own-matchup-pinned").is_none() && rect(&rt, "own-matchup").is_none() && said(&rt).contains("Tua Legit"));
     // Left on another, it opens on the Viewer's own.
     rt.update(|s, _| s.open_other(LEAGUE, 5));
     home(&mut rt);
@@ -693,4 +697,249 @@ fn a_category_lineups_faces_open_their_players() {
             assert_eq!(*rt.state.phone.nav.top(), Page::Player("pl_tatum".into()), "{along} along");
         }
     }
+}
+
+// ---------------------------------------------------------------- From one Matchup to the next
+
+/// A finger down at `at`, moved in steps to `by` from there, and still down.
+fn hold(rt: &mut Runtime<State>, at: (f32, f32), by: (f32, f32)) {
+    rt.touch(1, rune::TouchPhase::Started, at.0, at.1, 1.0);
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        rt.touch(1, rune::TouchPhase::Moved, at.0 + by.0 * t, at.1 + by.1 * t, 1.0 + 0.03 * i as f64);
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn let_go(rt: &mut Runtime<State>, at: (f32, f32), by: (f32, f32)) {
+    // Held still a moment: how far it went decides, not how fast.
+    rt.touch(1, rune::TouchPhase::Moved, at.0 + by.0, at.1 + by.1, 1.6);
+    rt.touch(1, rune::TouchPhase::Ended, at.0 + by.0, at.1 + by.1, 1.65);
+    slide(rt);
+    slide(rt);
+}
+
+/// The demo's other Lineups are four deep: as long as a real one.
+fn whole(m: &mut sportsline::api::accounts::Matchup) {
+    for side in std::iter::once(&mut m.mine).chain(m.opponent.as_mut()) {
+        side.lineup = side.lineup.iter().cycle().take(14).cloned().collect();
+    }
+}
+
+fn team(rt: &Runtime<State>) -> Option<i64> {
+    rt.state.fx.leagues[LEAGUE].other_team()
+}
+
+#[test]
+fn a_swipe_goes_to_the_leagues_next_matchup() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    let all = rt.state.matchups_of(LEAGUE);
+    assert!(all.len() >= 3 && all[0].is_none(), "{all:?}");
+    let e = &rt.state.fx.leagues[LEAGUE];
+    assert!(e.beside.contains_key(&all[1].unwrap()), "the next is read before it's asked for");
+    let tabs = rect(&rt, "league-tabs").unwrap();
+    let score = rect(&rt, "matchup-score").unwrap();
+    let at = (PHONE.0.0 - 60.0, score[1] + 60.0);
+
+    // It follows the finger, with the next right behind it; the tabs stay.
+    hold(&mut rt, at, (-150.0, 6.0));
+    let next = format!("matchup-{}", all[1].unwrap());
+    let (own, beside) = (rect(&rt, "matchup-own").unwrap(), rect(&rt, &next).expect("the next is there"));
+    assert!((own[0] - (16.0 - 150.0)).abs() < 12.0, "{own:?}");
+    assert!((beside[0] - own[0] - PHONE.0.0).abs() < 1.0, "{beside:?} after {own:?}");
+    assert_eq!(rect(&rt, "league-tabs").unwrap(), tabs);
+    // Not far enough: back.
+    let_go(&mut rt, at, (-90.0, 6.0));
+    assert_eq!(team(&rt), None);
+    assert!((rect(&rt, "matchup-own").unwrap()[0] - 16.0).abs() < 0.5 && rect(&rt, &next).is_none(), "and nothing's left beside it");
+
+    // Far enough: there, read, and the one after it is read ahead.
+    for want in &all[1..] {
+        hold(&mut rt, at, (-240.0, 6.0));
+        let_go(&mut rt, at, (-240.0, 6.0));
+        assert_eq!(team(&rt), *want);
+        let key = format!("matchup-{}", want.unwrap());
+        assert!((rect(&rt, &key).unwrap()[0] - 16.0).abs() < 0.5, "{:?}", rect(&rt, &key));
+        assert!(rect(&rt, "matchup-score").is_some() && rect(&rt, "waiting").is_none(), "it has its score");
+    }
+    // Past the last there's nothing.
+    hold(&mut rt, at, (-240.0, 6.0));
+    let_go(&mut rt, at, (-240.0, 6.0));
+    assert_eq!(team(&rt), *all.last().unwrap());
+    // And back, then all the way back at once.
+    hold(&mut rt, (60.0, at.1), (240.0, 6.0));
+    let_go(&mut rt, (60.0, at.1), (240.0, 6.0));
+    assert_eq!(team(&rt), all[all.len() - 2]);
+    tap(&mut rt, "own-matchup");
+    slide(&mut rt);
+    assert_eq!(team(&rt), None);
+    assert!((rect(&rt, "matchup-own").unwrap()[0] - 16.0).abs() < 0.5);
+}
+
+/// Down the page is the page's; from the screen's edge is Back; and a finger that lands on a card moves the Matchup, not the card.
+#[test]
+fn a_swipe_between_matchups_leaves_the_others_alone() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    rt.update(|s, _| {
+        for (load, _) in s.fx.leagues.get_mut(LEAGUE).unwrap().beside.values_mut() {
+            let Load::Ready(m) = load else { panic!("read") };
+            whole(m);
+        }
+    });
+    let at = (PHONE.0.0 / 2.0, PHONE.0.1 * 0.7);
+    for _ in 0..2 {
+        drag(&mut rt, at, (at.0 + 12.0, at.1 - 200.0));
+        slide(&mut rt);
+    }
+    let y = rt.scroll_offset_f64("league-matchup-scroll").unwrap().1;
+    assert!(y > 100.0 && team(&rt).is_none(), "{y}");
+    // Sideways on a Lineup's row, down the page: the next one, as far down.
+    hold(&mut rt, (330.0, at.1), (-250.0, 8.0));
+    let_go(&mut rt, (330.0, at.1), (-250.0, 8.0));
+    assert!(team(&rt).is_some());
+    assert!((rt.scroll_offset_f64("league-matchup-scroll").unwrap().1 - y).abs() < 1.0, "as far down as it was");
+    assert_eq!(*rt.state.phone.nav.top(), Page::League(LEAGUE.into()), "nothing under the finger was pressed");
+    assert!(rect(&rt, "own-matchup-pinned").is_some(), "the score and the way back are pinned");
+    // From the edge.
+    hold(&mut rt, (4.0, at.1), (300.0, 4.0));
+    let_go(&mut rt, (4.0, at.1), (300.0, 4.0));
+    assert_eq!(*rt.state.phone.nav.top(), Page::Home);
+}
+
+/// A category Matchup's figures are scrolled by a finger on them; one anywhere else changes the Matchup.
+#[test]
+fn a_finger_on_the_figures_scrolls_them() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    rt.update(|s, _| {
+        let others = leagues(s).leagues.iter().find(|l| l.id == LEAGUE).unwrap().matchup.as_ref().unwrap().others.clone();
+        leagues(s).leagues.iter_mut().find(|l| l.id == demo::NBA).unwrap().matchup.as_mut().unwrap().others = others;
+    });
+    open(&mut rt, Page::League(demo::NBA.into()));
+    rt.update(|_, tx| tx.scroll_into_view("box-row-3945"));
+    slide(&mut rt);
+    // Clear of the dock and of the light over it.
+    let down = rt.scroll_offset_f64("league-matchup-scroll").unwrap().1 as f32 + 300.0;
+    rt.update(move |_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, down));
+    slide(&mut rt);
+    let (row, view) = (rect(&rt, "box-row-3945").unwrap(), rect(&rt, "box-stats-view").unwrap());
+    let y = row[1] + row[3] / 2.0;
+    let other = |rt: &Runtime<State>| rt.state.fx.leagues[demo::NBA].other_team();
+    let path = rt.elements().iter().rfind(|e| !e.exiting && e.key.as_deref() == Some("box-stats-view")).unwrap().path.clone();
+    let along = |rt: &Runtime<State>| rt.scroll_offset_f64(&path).unwrap().0;
+    // On a figure, and on a name, which is as much the table; and at its end it's still the table's.
+    for x in [view[0] + view[2] - 20.0, row[0] + row[2] - 10.0, view[0] + view[2] - 20.0, view[0] + view[2] - 20.0] {
+        let was = along(&rt);
+        hold(&mut rt, (x, y), (-120.0, 4.0));
+        let_go(&mut rt, (x, y), (-120.0, 4.0));
+        let max = rt.scroll_max_f64(&path).unwrap().0;
+        let dock = rect(&rt, "dock").unwrap();
+        assert!(along(&rt) > was || max - was < 1.0, "{was} to {} of {max}, from {x}, {y}; row {row:?}, dock {dock:?}", along(&rt));
+        assert_eq!(other(&rt), None, "at {x}");
+    }
+    // Over the categories, the Matchup.
+    rt.update(|_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, 0.0));
+    slide(&mut rt);
+    hold(&mut rt, (330.0, 420.0), (-250.0, 4.0));
+    let_go(&mut rt, (330.0, 420.0), (-250.0, 4.0));
+    assert!(other(&rt).is_some());
+}
+
+/// The names close up by as much as the figures move, to a photo and a last name, and open out again.
+#[test]
+fn names_close_up_as_the_figures_scroll() {
+    every(|rt, (w, _), what| {
+        rt.update(|s, _| wide_names(s));
+        open(rt, Page::League(demo::NBA.into()));
+        let path = rt.elements().iter().rfind(|e| !e.exiting && e.key.as_deref() == Some("box-stats-view")).unwrap().path.clone();
+        let names = |rt: &Runtime<State>| rect(rt, "box-names").unwrap();
+        let first = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("box-col-19")).map(|e| e.rect[0]);
+        let (wide, col) = (names(rt), first(rt));
+        for x in [15.0, 300.0] {
+            let to = path.clone();
+            rt.update(move |_, tx| tx.scroll_to_instant(to, x, 0.0));
+            settle(rt);
+            let now = names(rt);
+            let gone = rt.scroll_offset_f64(&path).unwrap().0 as f32;
+            assert!((now[0] - wide[0]).abs() < 0.6, "{what}: they stay at the left: {now:?}");
+            if x < 20.0 {
+                assert!((wide[2] - now[2] - gone).abs() < 1.0, "{what}: {} for {gone}", wide[2] - now[2]);
+                if let (Some(a), Some(b)) = (col, first(rt)) {
+                    assert!((a - b - gone).abs() < 1.0, "{what}: the figures are under the finger");
+                }
+            } else {
+                assert!(wide[2] - now[2] >= 20.0 && now[2] >= 90.0, "{what}: {} of {}", now[2], wide[2]);
+            }
+        }
+        let to = path.clone();
+        rt.update(move |_, tx| tx.scroll_to_instant(to, 0.0, 0.0));
+        settle(rt);
+        assert_eq!(names(rt), wide, "{what}, {w}");
+        home(rt);
+    });
+}
+
+/// Ten Players on the screen before it's scrolled, on an ordinary phone at the ordinary text size; and
+/// further down only the search, the filters and the headings stay.
+#[test]
+fn available_players_are_close_together() {
+    every(|rt, (w, _), what| {
+        who_is_available(rt, 1);
+        let dock = rect(rt, "dock").unwrap()[1];
+        let rows = |rt: &Runtime<State>| -> Vec<[f32; 4]> {
+            let all = rt
+                .elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("available-") && !k.contains("table")));
+            all.map(|e| e.rect).collect()
+        };
+        let whole = rows(rt).iter().filter(|r| r[1] + r[3] <= dock).count();
+        assert!(!(what.starts_with("402") && what.ends_with("text 1")) || whole >= 10, "{what}: {whole}");
+        assert!(rows(rt).iter().all(|r| r[3] >= 44.0), "{what}: a name is as tall as a finger");
+        let bar = rect(rt, "players-bar").unwrap();
+        assert!(bar[0] <= 0.5 && bar[2] >= w / 1.31 - 1.0, "{what}: {bar:?}");
+        rt.update(|_, tx| tx.scroll_to_instant("league-players-scroll", 0.0, 400.0));
+        settle(rt);
+        let (top, bar, head) =
+            (rect(rt, "league-players-scroll").unwrap()[1], rect(rt, "players-bar").unwrap(), rect(rt, "sort-40").unwrap());
+        assert!((bar[1] - top).abs() < 0.6, "{what}: the filters are at {bar:?}, under {top}");
+        assert!((head[1] - bar[1] - bar[3]).abs() < 0.6, "{what}: the headings are at {head:?}, under {bar:?}");
+        assert!(rect(rt, "league-tabs").unwrap()[1] < top, "{what}: the tabs have gone up");
+        home(rt);
+    });
+}
+
+/// The search is a key until it's wanted, and then says what was looked for.
+#[test]
+fn the_player_search_opens_and_closes() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    who_is_available(&mut rt, 1);
+    assert!(rect(&rt, "players-search").is_none());
+    tap(&mut rt, "players-search-open");
+    assert!(rect(&rt, "players-search").is_some() && rect(&rt, "positions").is_none());
+    tap(&mut rt, "players-search-close");
+    assert!(rect(&rt, "players-search").is_none() && rect(&rt, "positions").is_some());
+    tap_state(&mut rt, |s| s.players.as_mut().unwrap().query.q = "mccollum".into());
+    assert!(said(&rt).contains("mccollum"));
+    tap(&mut rt, "players-search-clear");
+    assert!(rt.state.players.as_ref().unwrap().query.q.is_empty() && rect(&rt, "players-searched").is_none());
+}
+
+/// The race is a line until it's opened, and stays as it was left.
+#[test]
+fn the_race_is_a_line_until_its_opened() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    let starters = rect(&rt, "lineup-starters").unwrap()[1];
+    let line = rect(&rt, "race").unwrap();
+    assert!(line[3] <= 46.0 && starters < PHONE.0.1 / 2.0, "{line:?}, {starters}");
+    finger(&rt, "race-toggle");
+    tap(&mut rt, "race-toggle");
+    assert!(rect(&rt, "race").unwrap()[3] > 200.0);
+    home(&mut rt);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    assert!(rect(&rt, "race").unwrap()[3] > 200.0, "still open");
+    tap(&mut rt, "race-toggle");
+    assert_eq!(rect(&rt, "race").unwrap()[3], line[3]);
 }

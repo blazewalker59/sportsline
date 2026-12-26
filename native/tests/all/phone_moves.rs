@@ -500,6 +500,7 @@ fn your_moves_say_when_until_that_day_is_over() {
                 ..record("m9", "add", "done", None)
             };
             s.moves.insert(ID.into(), Load::Ready(MoveOptions { moves: vec![made], ..options() }));
+            s.phone.moves.all = true;
         });
         let all = said(&rt);
         assert_eq!(all.contains("Takes effect"), said_.is_some(), "{date:?}: {all}");
@@ -522,8 +523,36 @@ fn a_day_without_a_date_isnt_still_to_come_the_day_after() {
                 ..record("m9", "add", "done", None)
             };
             s.moves.insert(ID.into(), Load::Ready(MoveOptions { moves: vec![made], ..options() }));
+            s.phone.moves.all = true;
         });
         assert_eq!(said(&rt).contains("Takes effect tomorrow"), said_, "{ago}: {}", said(&rt));
         assert!(!said(&rt).contains("Week 68"), "{}", said(&rt));
+    }
+}
+
+/// What waits is over the list; what's over is one line under it, until it's asked for.
+#[test]
+fn only_moves_that_wait_stand_over_the_players() {
+    let mut rt = phone();
+    players(&mut rt);
+    let (waits, done) = (record("m1", "claim", "pending", None), record("m2", "add", "done", None));
+    tap_state(&mut rt, |s| {
+        s.moves.insert(ID.into(), Load::Ready(MoveOptions { moves: vec![done.clone(), waits.clone()], ..options() }));
+    });
+    let y = |rt: &Runtime<State>, key: &str| rect(rt, key).unwrap_or_else(|| panic!("no {key}"))[1];
+    assert!(y(&rt, "your-moves") < y(&rt, "players-bar") && y(&rt, "available-table-0") < y(&rt, "finished-moves"));
+    assert!(said(&rt).contains("Waiting for waivers") && !said(&rt).contains("Done ·"));
+    tap_state(&mut rt, |s| s.phone.moves.all = true);
+    assert!(said(&rt).contains("Done ·"));
+    tap_state(&mut rt, |s| {
+        s.moves.insert(ID.into(), Load::Ready(MoveOptions { moves: vec![], ..options() }));
+    });
+    assert!(rect(&rt, "your-moves").is_none() && rect(&rt, "finished-moves").is_none());
+    // An icon each, a finger wide, said in words.
+    let keys: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("move-"))).collect();
+    assert!(!keys.is_empty());
+    for e in keys {
+        assert!(e.rect[2] >= 43.9 && e.rect[3] >= 43.9, "{:?}", e.rect);
+        assert!(e.label.as_deref().is_some_and(|l| l.starts_with("Add ") || l.starts_with("Claim ")), "{:?}", e.label);
     }
 }

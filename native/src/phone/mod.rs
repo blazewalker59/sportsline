@@ -708,7 +708,9 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 
 fn setup(s: &mut State, _: rune::Waker) {
     s.phone.refresh.came_back();
-    s.phone.predictions.dismissed = crate::prefs::load().sharp_dismissed;
+    let prefs = crate::prefs::load();
+    s.phone.predictions.dismissed = prefs.sharp_dismissed;
+    s.phone.fantasy.race_open = prefs.race_open;
     if let Some(dir) = crate::prefs::dir() {
         moves::load(s, moves::record::Book::Dir(dir));
     }

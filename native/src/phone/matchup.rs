@@ -3,11 +3,12 @@
 //! or another of the league's in its place. Drawn from the Mac's parts.
 
 use rune::tok::TextStyle;
-use rune::{Color, El, Tx, col, row, text};
+use rune::{Color, Drag, El, Live, Phase, Spring, Tx, col, el, icon, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, fantasy};
+use super::{Frame, TOUCH, fantasy, icons};
 use crate::api::accounts::{FantasyLeague, LineupPlayer, Matchup};
+use crate::app::fantasy_extras::LeagueExtras;
 use crate::app::{Load, State};
 use crate::ui::fantasy_extras as fx;
 use crate::ui::matchup::{
@@ -35,22 +36,31 @@ pub fn crown(s: &State, id: &str, own_m: &Matchup, f: Frame) -> Option<El> {
     nav::crown(Some(a), Some(b), f)
 }
 
-/// What stays under the tabs: the way back to the Viewer's own from another, and the score once its
-/// card has scrolled away.
+/// What stays under the tabs once the score's card has scrolled away: the score, and from another's
+/// the way back to the Viewer's own.
 pub fn pinned(s: &State, id: &str, own_m: &Matchup, gone: bool, f: Frame) -> Option<El> {
     let k = f.k;
     let (m, own) = in_view(s, id, own_m);
+    let m = m.filter(|_| gone)?;
     if own {
-        return m.filter(|_| gone).map(|m| score_line(s, id, m, f));
+        return Some(score_line(s, id, m, f));
     }
-    let owned = id.to_string();
-    let back = nav::small_key("own-matchup", "‹ Your Matchup", k)
-        .on_press(move |s: &mut State, tx: &mut Tx| super::league::show_own(s, &owned, tx));
-    let mut line = row().w_full().h(TOUCH).px(16.0).gap(12.0).center_y().justify_between().child(back);
-    if let Some(m) = m.filter(|_| gone) {
-        line = line.child(figures(m, k).key("score-line"));
-    }
-    Some(line)
+    Some(
+        row()
+            .w_full()
+            .h(TOUCH)
+            .px(16.0)
+            .gap(12.0)
+            .center_y()
+            .justify_between()
+            .child(back_to_own("own-matchup-pinned", id, k))
+            .child(figures(m, k).key("score-line")),
+    )
+}
+
+fn back_to_own(key: &'static str, id: &str, k: Sig) -> El {
+    let id = id.to_string();
+    nav::small_key(key, "‹ Your Matchup", k).on_press(move |s: &mut State, tx: &mut Tx| super::league::show_own(s, &id, tx))
 }
 
 /// "101.3 – 105.3", who's ahead in bold.
@@ -100,28 +110,217 @@ fn score_line(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| super::league::select(s, &id, super::league::Tab::Matchup, tx))
 }
 
+// ---------------------------------------------------------------- From one to the next
+
+/// Between two Matchups, the width of the screen's margins.
+const GAP: f32 = 32.0;
+/// As quick as a screen being pushed, and never past where it's going.
+const TURN: Spring = Spring::new(0.34, 0.0);
+/// Long enough for the last of it to have come to rest.
+const SETTLED: f64 = 0.55;
+
+thread_local! {
+    /// How far the row of Matchups has been moved along, to the one in view and with the finger.
+    static ALONG: Live<[f32; 2]> = Live::new([0.0, 0.0]);
+}
+
+fn along(x: f32) -> [f32; 2] {
+    [x, 0.0]
+}
+
+/// The Matchups either side are drawn only while they can be seen: under a finger, or coming to rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Turning {
+    #[default]
+    No,
+    Finger,
+    Until(f64),
+}
+
+fn place(s: &State, id: &str) -> (Vec<Option<i64>>, usize) {
+    let all = s.matchups_of(id);
+    let now = s.fx.leagues.get(id).and_then(|e| e.other_team());
+    let at = all.iter().position(|t| *t == now).unwrap_or(0);
+    (all, at)
+}
+
+fn turning<'a>(s: &'a mut State, id: &str) -> &'a mut Turning {
+    &mut s.phone.fantasy.leagues.entry(id.to_string()).or_default().turning
+}
+
+/// Come to rest: the ones beside it are put away. Whether that changed what's drawn.
+pub fn poll(s: &mut State, id: &str, tx: &mut Tx) -> bool {
+    let Turning::Until(due) = *turning(s, id) else { return false };
+    if tx.clock() < due {
+        tx.wake_at(due);
+        return false;
+    }
+    *turning(s, id) = Turning::No;
+    // What was scrolled meanwhile: a score that's moving sideways can't tell.
+    let down = super::league::down(id, super::league::Tab::Matchup);
+    let look = s.phone.fantasy.leagues.entry(id.to_string()).or_default();
+    if !(40.0..220.0).contains(&down) {
+        look.score_gone = down >= 220.0;
+    }
+    true
+}
+
+/// The next or the one before, without a finger (VoiceOver's actions).
+fn turn(s: &mut State, id: &str, by: isize, tx: &mut Tx) {
+    let (all, at) = place(s, id);
+    let Some(to) = at.checked_add_signed(by).and_then(|i| all.get(i)) else { return };
+    s.turn_to(id, *to);
+    if let Some(m) = fx::matchup_in_view(s, id) {
+        let said = format!("{} against {}", m.mine.name, m.opponent.as_ref().map_or("nobody", |o| o.name.as_str()));
+        tx.announce(said, rune::LiveRegion::Polite);
+    }
+}
+
+fn dragged(s: &mut State, id: &str, step: f32, still: bool, d: &mut Drag, tx: &mut Tx) {
+    let (all, at) = place(s, id);
+    let home = -(at as f32) * step;
+    // Past the first and the last it gives a little.
+    let end = (d.dx > 0.0 && at == 0) || (d.dx < 0.0 && at + 1 == all.len());
+    match d.phase {
+        Phase::Down => {
+            *turning(s, id) = Turning::Finger;
+            s.read_beside(id);
+            ALONG.with(|a| a.snap(along(home)));
+        }
+        Phase::Move => {
+            let dx = if end { d.dx * 0.25 } else { d.dx };
+            ALONG.with(|a| a.snap(along(home + dx)));
+            tx.live_only();
+        }
+        Phase::Up => {
+            let speed = d.velocity()[0];
+            // Far enough, or thrown; and not thrown back.
+            let gone = d.dx.abs() > step * 0.4 || (speed.abs() > 350.0 && speed * d.dx > 0.0 && d.dx.abs() > 12.0);
+            let back = speed.abs() > 350.0 && speed * d.dx < 0.0;
+            let to = if d.dx < 0.0 { at + 1 } else { at.saturating_sub(1) };
+            let to = if d.cancelled() || end || !gone || back || d.dx == 0.0 { at } else { to };
+            if to != at {
+                s.turn_to(id, all[to]);
+                tx.haptic(rune::Haptic::Selection);
+            }
+            let rest = along(-(to as f32) * step);
+            if still {
+                ALONG.with(|a| a.snap(rest));
+                *turning(s, id) = Turning::No;
+            } else {
+                ALONG.with(|a| a.set_with_velocity(rest, along(if end { 0.0 } else { speed })));
+                let due = tx.clock() + SETTLED;
+                *turning(s, id) = Turning::Until(due);
+                tx.wake_at(due);
+            }
+        }
+    }
+}
+
+/// Which of the league's Matchups this is.
+fn marks(id: &str, at: usize, of: usize, k: Sig) -> Option<El> {
+    // More than fit beside the league's name are a figure.
+    const MOST: usize = 10;
+    if of < 2 {
+        return None;
+    }
+    let mut r = row().key("matchup-place").role("img").label(format!("Matchup {} of {of}", at + 1)).center_y().gap(5.0).shrink_by(0.0);
+    if of > MOST {
+        r = r.child(label(format!("{} / {of}", at + 1), k));
+    } else {
+        r = r.children((0..of).map(|i| el().size(5.0, 5.0).radius(2.5).fill(if i == at { k.fg } else { k.muted.alpha(0.4) })));
+    }
+    if at + 1 < of {
+        let id = id.to_string();
+        r = r.a11y_action("next-matchup", "Next Matchup", move |s: &mut State, tx: &mut Tx| turn(s, &id, 1, tx));
+    }
+    if at > 0 {
+        let id = id.to_string();
+        r = r.a11y_action("previous-matchup", "Previous Matchup", move |s: &mut State, tx: &mut Tx| turn(s, &id, -1, tx));
+    }
+    Some(r)
+}
+
+/// The Matchup in view, and while it's being moved the ones either side.
 pub fn view(s: &State, l: &FantasyLeague, own_m: &Matchup, body: El, f: Frame) -> El {
+    let id = l.id.as_str();
+    let (all, at) = place(s, id);
+    let width = f.width - 32.0;
+    let step = width + GAP;
+    let turning = s.phone.fantasy.leagues.get(id).map(|l| l.turning).unwrap_or_default();
+    // At rest the one in view stands where any screen does; moving, each has its place in the row.
+    let rest = turning == Turning::No;
+    if rest {
+        ALONG.with(|a| a.snap(along(0.0)));
+    }
+    let key = |i: usize| match all[i] {
+        None => "matchup-own".to_string(),
+        Some(t) => format!("matchup-{t}"),
+    };
+    let one = |i: usize| page(s, l, own_m, all[i], (i, all.len()), i == at, f).key(key(i)).w(width).min_w(0.0);
+    let mut strip = col().key("matchups").w_full().child(one(at).ml(if rest { 0.0 } else { at as f32 * step }));
+    if !rest {
+        for i in [at.checked_sub(1), Some(at + 1).filter(|i| *i < all.len())].into_iter().flatten() {
+            strip = strip.child(one(i).absolute(i as f32 * step, 0.0).inert().a11y_hidden());
+        }
+    }
+    let strip = strip.live_offset(ALONG.with(|a| a.smooth(TURN)));
+    let mut under = col().key("matchup-under").w_full().min_w(0.0).min_h((f.height - 320.0).max(0.0)).child(strip);
+    if all.len() > 1 {
+        // A finger on nothing that's pressed would otherwise be the pager's before a table under it
+        // could scroll: this takes the press, and what scrolls sideways is asked first.
+        under = under.on_press(|_: &mut State, tx: &mut Tx| tx.live_only()).focusable(false).role("group");
+    }
+    let mut pager = col().key("matchup-pager").w_full().min_w(0.0).child(under);
+    if all.len() > 1 {
+        let (id, still) = (id.to_string(), f.still);
+        pager = pager.claims_drag_axis(true).on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
+            dragged(s, &id, step, still, d, tx);
+        });
+    }
+    body.child(pager)
+}
+
+/// One of the league's Matchups, whole. `team`: another's left team. `now`: it's the one in view, as
+/// the Viewer has it; beside it, one opens as it will be landed on.
+fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, of): (usize, usize), now: bool, f: Frame) -> El {
     let k = f.k;
     let id = l.id.as_str();
     let again: fn(&mut State) = |s| {
         nav::retry_failed(s);
     };
-    let e = s.fx.leagues.get(id);
-    let (m, own) = in_view(s, id, own_m);
+    let body = col().gap(20.0);
+    let own = team.is_none();
+    let known = s.fx.leagues.get(id);
+    let blank = LeagueExtras::default();
+    let e = if now { known } else { Some(&blank) };
+    let load = match team {
+        None => None,
+        Some(_) if now => known.and_then(|e| e.other.as_ref()).map(|o| &o.1),
+        Some(t) => known.and_then(|e| e.beside.get(&t)).map(|b| &b.0),
+    };
+    let m = if own { Some(own_m) } else { load.and_then(Load::ready) };
+    let back = (!own).then(|| back_to_own("own-matchup", id, k));
+    let marks = marks(id, at, of, k);
     let Some(m) = m else {
-        return body.child(match e.and_then(|e| e.other.as_ref()) {
-            Some((_, Load::Failed(why))) => nav::trouble("other-error", "Couldn’t load this Matchup.", why, again, k),
+        let head = row().w_full().gap(8.0).center_y().justify_between().children(back).children(marks);
+        return body.child(head).child(match load {
+            Some(Load::Failed(why)) if now => nav::trouble("other-error", "Couldn’t load this Matchup.", why, again, k),
             _ => nav::waiting("the Matchup", &[80.0, 420.0], k),
         });
     };
     let colors = colors(m, own, k);
-    let of = id.to_string();
-    let score = pinned_header(s, l, m, own, colors, k).on_visible(move |s: &mut State, on, _: &mut Tx| {
-        // Under another screen, or another tab, nothing is visible.
-        if *s.phone.nav.top() == Page::League(of.clone()) && super::league::tab(s, &of) == super::league::Tab::Matchup {
-            s.phone.fantasy.leagues.entry(of.clone()).or_default().score_gone = !on;
-        }
-    });
+    let mut score = pinned_header(s, l, m, own, colors, (back, marks), k);
+    if now {
+        let of = id.to_string();
+        score = score.on_visible(move |s: &mut State, on, _: &mut Tx| {
+            // Under another screen, or another tab, nothing is visible.
+            let still = *turning(s, &of) == Turning::No;
+            if still && *s.phone.nav.top() == Page::League(of.clone()) && super::league::tab(s, &of) == super::league::Tab::Matchup {
+                s.phone.fantasy.leagues.entry(of.clone()).or_default().score_gone = !on;
+            }
+        });
+    }
     let mut body = body.child(score);
     let (summary, day) = e.map(|e| (e.summary, e.day)).unwrap_or_default();
     let today = sports_today(s);
@@ -132,7 +331,7 @@ pub fn view(s: &State, l: &FantasyLeague, own_m: &Matchup, body: El, f: Frame) -
     body = match category_bars(s, id, m, e, colors, true, k) {
         Some(bars) => body.child(bars),
         // Nothing to draw until the score has moved.
-        None if own && e.is_some_and(|e| raced(&e.race, m)) => body.children(fx::race_card(s, id, m, colors, f.width < 350.0, k)),
+        None if own && known.is_some_and(|e| raced(&e.race, m)) => body.children(race(s, id, m, colors, f)),
         None => body,
     };
     let rows = Rows {
@@ -181,6 +380,38 @@ pub fn view(s: &State, l: &FantasyLeague, own_m: &Matchup, body: El, f: Frame) -
         }
     };
     body
+}
+
+/// The race: a line with its shape, which opens to the whole of it and stays as it was left.
+fn race(s: &State, id: &str, m: &Matchup, colors: (Color, Color), f: Frame) -> Option<El> {
+    let k = f.k;
+    let open = s.phone.fantasy.race_open;
+    let (spark, said) = fx::race_spark(s, id, m, colors)?;
+    let mut line = row()
+        .key("race-toggle")
+        .role("button")
+        .label(format!("The race: {said}"))
+        .expanded(open)
+        .focusable(true)
+        .w_full()
+        .h(TOUCH)
+        .px(14.0)
+        .gap(14.0)
+        .center_y()
+        .child(text("THE RACE").font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)));
+    // Open, the whole of it is under this.
+    line = line.child(if open { el().w(0.0).grow(1.0) } else { spark.w(0.0).grow(1.0).h(22.0) });
+    let line =
+        line.child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 14.0).color(k.muted)).on_press(|s: &mut State| {
+            let open = !s.phone.fantasy.race_open;
+            s.phone.fantasy.race_open = open;
+            crate::prefs::update(|p| p.race_open = open);
+        });
+    let c = col().key("race").w_full().min_w(0.0);
+    if !open {
+        return Some(c.child(panel(k).clip_rounded(14.0).radius(14.0).child(line)));
+    }
+    Some(c.child(line).children(fx::race_panel(s, id, m, colors, f.width < 350.0, k)))
 }
 
 /// Whether the race has two scores to draw a line between (`race_card` adds the one shown now).

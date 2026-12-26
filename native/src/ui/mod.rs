@@ -23,6 +23,7 @@ pub mod signal;
 pub mod theme;
 pub(crate) mod timeline;
 mod updates;
+pub(crate) mod wide;
 // The entity pane (Play, Player, Team, Game visuals).
 pub(crate) mod boxscore;
 pub(crate) mod charts;

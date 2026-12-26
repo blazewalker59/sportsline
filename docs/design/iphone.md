@@ -70,13 +70,20 @@ its navigation stack; the Mac app doesn't build it.
   the account, lists the leagues and connections. Both open the same screen: **a league is one screen with six tabs**,
   pinned under its name (Matchup, League, Standings, Players, Activity, History). It opens on the Viewer's Matchup, or on
   League when there's none, and then has no Matchup tab. Where six don't fit, the strip scrolls and cuts a name in half
-  at its edge; Players shows without scrolling at 375 points. There's no swipe between tabs: the tables, the chips and
-  the way back already use it. Each tab keeps its place, search and filters until the screen is closed; tapping the tab
+  at its edge; Players shows without scrolling at 375 points. There's no swipe between tabs: the tables, the chips,
+  the way back and the Matchups already use it. Each tab keeps its place, search and filters until the screen is closed; tapping the tab
   shown goes to its top. Activity and Players are read
   as soon as the league is, so they open filled; History, seldom opened, is read on its first tap.
+  - A swipe on Matchup goes to the league's next one or the one before, the Viewer's own first and then as League lists
+    them. The page follows the finger; those either side are read ahead. Dots over the score say which it is. A finger on a
+    stat table scrolls the table, and one from the screen's left edge goes back.
+  - The race is one line with its shape until it's tapped, and stays as it was left on this iPhone.
   - Matchup: the score, the race or the categories and days, and both Lineups. Its score stays in one line under the tabs
     once its card has scrolled away. A name opens the Player, a figure its breakdown.
-  - League: the other Matchups open in the Matchup tab, with "Your Matchup" pinned as the way back.
+  - League: the other Matchups open in the Matchup tab, with "Your Matchup" over the score, and pinned with it, as the way back.
+  - Players: the tabs go up with the list; the search (a key until it's wanted), the filters and the column heads stay.
+  - A wide stat table's names close up to a photo and a last name as the figures scroll, by just as much as they move, and
+    open out again on the way back.
   - Who Has? comes up over the Timeline as on the web. Connecting leagues stays on the web. A
     Lineup reads the Games of its other days itself, so a Player's Game shows whatever Sports Day the
     Timeline is on.
@@ -360,9 +367,9 @@ Approved for TestFlight from testflight-4. Whether a phone may make them is the 
 off for every sign-in until its owner turns it on, on the Agents page. A development build sends moves only to a server
 on this Mac.
 
-- **Where:** a key beside each Player in a league's PLAYERS (ADD or CLAIM), DROP A PLAYER over
-  the table, and ADD, CLAIM or DROP beside each ESPN league on a Player's own page. Your latest move stands
-  over the table, the rest a tap away.
+- **Where:** a key beside each Player in a league's PLAYERS (a green plus to add, a clock for a claim, which waits), DROP
+  beside the filters, and ADD, CLAIM or DROP beside each ESPN league on a Player's own page. Moves still waiting stand
+  over the table; what's over is one line under it, a tap away.
 - **The words are add and drop.** A green + is beside who's added and a red − beside who's dropped: on the sheet, in the
   outcome, in Your moves and in Activity. A move that does both is an Add/Drop.
 - **The sheet** names the league, who's added, who's dropped, and the bid with what's left of the budget. One line by Confirm says when: "Takes effect today",

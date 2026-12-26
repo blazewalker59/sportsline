@@ -428,20 +428,39 @@ pub fn scoreboard(m: &Matchup, own: bool, in_play: Option<(usize, usize)>, compa
 
 /// The pinned header: a light while the Viewer has Starters in play, the provider, the period,
 /// then the scoreboard.
-pub(crate) fn pinned_header(s: &State, l: &FantasyLeague, m: &Matchup, own: bool, colors: (Color, Color), k: Sig) -> El {
+/// `marks`: what the phone puts at its sides: the way back to the Viewer's own, and which of the league's this is.
+pub(crate) fn pinned_header(
+    s: &State,
+    l: &FantasyLeague,
+    m: &Matchup,
+    own: bool,
+    colors: (Color, Color),
+    marks: (Option<El>, Option<El>),
+    k: Sig,
+) -> El {
     let in_play = own.then(|| starters_in_play(s, m));
     let source = if l.provider == "sleeper" { "Sleeper" } else { "ESPN Fantasy" };
     let mut lead = row().gap(8.0).center_y().min_w(0.0);
     if in_play.is_some_and(|(live, _)| live > 0) {
         lead = lead.child(led_lit(8.0).key("in-play-led").role("img").label("Starters in play"));
     }
-    lead = lead.child(label(source, k).truncate());
-    col()
-        .key("matchup-score")
-        .w_full()
-        .gap(8.0)
-        .child(row().w_full().justify_between().center_y().child(lead).child(label(period_label(m), k)))
-        .child(scoreboard(m, own, in_play, true, Some(colors), k))
+    lead = match marks.0 {
+        Some(back) => lead.child(back),
+        None => lead.child(label(source, k).truncate()),
+    };
+    let period = label(period_label(m), k);
+    let head = match marks.1 {
+        // The mark in the middle, whatever's at its sides.
+        Some(mark) => row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(lead.w(0.0).grow(1.0))
+            .child(mark)
+            .child(row().w(0.0).grow(1.0).min_w(0.0).justify_end().child(period.truncate())),
+        None => row().w_full().justify_between().center_y().child(lead).child(period),
+    };
+    col().key("matchup-score").w_full().gap(8.0).child(head).child(scoreboard(m, own, in_play, true, Some(colors), k))
 }
 
 // ---------------------------------------------------------------- Categories
@@ -1413,52 +1432,75 @@ pub(crate) fn box_score(
     // Closed up, the ring hugs its figure.
     let cell_px = if lay.col_w.iter().zip(&widths).any(|(w, c)| *w < c.0) { 1.0 } else { BOX_CELL_PX };
     let side_name = if showing_opponent { m.opponent.as_ref().map(|o| o.name.clone()).unwrap_or_default() } else { m.mine.name.clone() };
-    let mut names = col().key("box-names").w(lay.name_w).shrink_by(0.0).border_sides([0.0, 1.0, 0.0, 0.0], k.border).child(
+    // On the phone the names close up as the figures scroll.
+    let held = r.phone.then(|| {
+        let last = shown.iter().map(|p| super::wide::last_w(&short_name(p), 12.0)).fold(0.0, f32::max);
+        let narrow = face + 18.0 + last.clamp(62.0, 74.0);
+        super::wide::Names::new(format!("{}/{:?}/{showing_opponent}", r.id, m.mine.team_id), lay.name_w, narrow)
+    });
+    // And their heads stay in sight.
+    let stay = |e: El| if r.phone { e.fill(k.surface).sticky_top(0.0) } else { e };
+    let mut names = col().key("box-names").w(lay.name_w).shrink_by(0.0).border_sides([0.0, 1.0, 0.0, 0.0], k.border).child(stay(
         row()
             .h(HEAD_H)
             .px(8.0)
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
             .child(label(side_name, k).truncate().shrink().min_w(0.0)),
-    );
+    ));
     let mut stats = col().key("box-stats");
     let mut header = row().h(HEAD_H).center_y().border_sides([0.0, 0.0, 1.0, 0.0], k.border);
     for (ci, c) in cols.iter().enumerate() {
         header = header.child(row().key(format!("box-col-{}", c.stat)).w(lay.col_w[ci]).center().child(label(c.label.clone(), k)));
     }
-    stats = stats.child(header);
+    stats = stats.child(stay(header));
     let player_row = |p: &LineupPlayer, idx: Option<usize>| -> (El, El) {
         let state = game_state(r.s, r.sport, p, r.day);
         let idle = !p.starter || (r.knows_games && state.is_none() && !played(p.day_stats.as_ref()));
         let in_play = !summary && p.starter && state.as_ref().is_some_and(|g| g.live);
-        let mut name_line =
-            row().gap(4.0).center_y().min_w(0.0).child(text(short_name(p)).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0));
+        let name = match &held {
+            Some(h) => h.name(&short_name(p), f32::MAX, TEXT_XS_SEMI, k.fg),
+            None => vec![text(short_name(p)).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0)],
+        };
+        // What closes up brings its own space with it.
+        let after = |e: El| if r.phone { row().shrink_by(0.0).pl(4.0).child(e) } else { e };
+        let mut name_line = row().gap(if r.phone { 0.0 } else { 4.0 }).center_y().min_w(0.0).children(name);
         if in_play {
-            name_line = name_line.child(led_lit(8.0).role("img").label("In play"));
+            name_line = name_line.child(after(led_lit(8.0).role("img").label("In play")));
         }
         if !summary && !p.starter {
-            name_line = name_line.child(
-                text(if p.slot == "Bench" { "BN".to_string() } else { p.slot.clone() })
-                    .font(LABEL_3XS_BOLD)
-                    .color(k.muted)
-                    .px(4.0)
-                    .radius(6.0)
-                    .fill(k.well),
-            );
+            let slot = text(if p.slot == "Bench" { "BN".to_string() } else { p.slot.clone() })
+                .font(LABEL_3XS_BOLD)
+                .color(k.muted)
+                .px(4.0)
+                .radius(6.0)
+                .fill(k.well);
+            name_line = name_line.child(match &held {
+                Some(h) => h.goes(after(slot)),
+                None => slot,
+            });
         }
         if let Some(i) = &p.injury {
-            name_line = name_line.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).help(injury_label(i)));
+            name_line = name_line.child(after(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).help(injury_label(i))));
         }
+        name_line = name_line.children(held.as_ref().map(|h| h.press()));
         let mut meta = vec![];
         if let Some(pos) = position(r.sport, p.position_id)
             && !(narrow && state.is_some())
         {
             meta.push(pos.to_string());
         }
-        if let Some(t) = &p.team_abbrev {
-            meta.push(t.clone());
+        let mut meta_line = row().gap(0.0).center_y().min_w(0.0);
+        match (&p.team_abbrev, &held) {
+            (Some(t), Some(h)) => {
+                let before = meta.pop().map(|pos| h.goes(text(format!("{pos} · ")).font(META).color(k.muted)));
+                meta_line = meta_line.children(before).child(text(t.clone()).font(META).color(k.muted));
+            }
+            (t, _) => {
+                meta.extend(t.clone());
+                meta_line = meta_line.child(text(meta.join(" · ")).font(META).color(k.muted));
+            }
         }
-        let mut meta_line = row().gap(0.0).center_y().min_w(0.0).child(text(meta.join(" · ")).font(META).color(k.muted));
         let mut under = None;
         if let Some(g) = &state {
             let them = if g.home { &g.game.away_team } else { &g.game.home_team };
@@ -1469,6 +1511,11 @@ pub(crate) fn box_score(
             let mut game = if r.phone {
                 meta_line =
                     meta_line.child(text(format!(" {at} {}", them.abbreviation)).key("box-against").font(META).color(k.fg.alpha(0.8)));
+                // The score is what stays.
+                let status = match &held {
+                    Some(h) if !g.upcoming => h.goes(status.pr(4.0)),
+                    _ => status,
+                };
                 row().key("box-standing").gap(0.0).center_y().min_w(0.0).child(status)
             } else {
                 std::mem::replace(&mut meta_line, el())
@@ -1476,13 +1523,18 @@ pub(crate) fn box_score(
                     .child(status)
             };
             if !g.upcoming {
-                game = game.child(text(format!(" {}-{}", num(ours), num(theirs))).font(META_BOLD).color(k.fg));
+                game = game
+                    .child(text(format!("{}{}-{}", if r.phone { "" } else { " " }, num(ours), num(theirs))).font(META_BOLD).color(k.fg));
             }
             if r.phone {
                 under = Some(game);
             } else {
                 meta_line = game;
             }
+        }
+        if let Some(h) = &held {
+            meta_line = meta_line.child(h.press());
+            under = under.map(|u: El| u.child(h.press()));
         }
         let label_text = format!(
             "{}{}: {}",
@@ -1552,12 +1604,13 @@ pub(crate) fn box_score(
         names = names.child(l);
         stats = stats.child(c);
     }
-    col().key("box-score").w_full().gap(8.0).child(head).child(panel(k).clip_rounded(18.0).child(
-        row().w_full().items_start().child(names).child({
+    col().key("box-score").w_full().gap(8.0).child(head).child(panel(k).clip_rounded(18.0).child(match held {
+        Some(h) => row().w_full().min_w(0.0).child(h.table("box-stats-view", names, stats, k)),
+        None => row().w_full().items_start().child(names).child({
             let view = col().key("box-stats-view").w(0.0).grow(1.0).min_w(0.0).child(stats).scroll_x();
             if lay.fits { view } else { view.scroll_edge_fade(24.0) }
         }),
-    ))
+    }))
 }
 
 // ---------------------------------------------------------------- League matchups
@@ -1780,7 +1833,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         }
         return Some(frame(ui, &title, action, None, body, colors, k));
     }
-    let pinned = pinned_header(s, l, m, own, colors, k);
+    let pinned = pinned_header(s, l, m, own, colors, (None, None), k);
     // Adding a Player: the Available players browser takes the pane's body.
     if own && let Some(panel) = s.players.as_ref().filter(|p| &p.league_id == id).and_then(|_| super::actions::players_panel(s, k)) {
         return Some(frame(ui, &title, action, Some(pinned), panel, colors, k));

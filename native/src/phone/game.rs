@@ -17,6 +17,7 @@ use crate::ui::charts::{build_flow, flow_dots, flow_nearest, flow_plot};
 use crate::ui::format::*;
 use crate::ui::signal::*;
 use crate::ui::theme::*;
+use crate::ui::wide::{Names, last_w};
 use crate::ui::{field, images};
 
 /// Plays drawn at first, and how many more as the end comes near.
@@ -589,33 +590,30 @@ fn stat_table(t: &BoxTable, name: &str, f: Frame, k: Sig) -> El {
         })
         .collect();
     cut_columns(&mut widths, room - names_w - 8.0);
-    let mut people = col().w(names_w).child(el().w_full().h(HEAD).border_sides(rule(false), k.border));
+    let font = TextStyle::new(13.0, 500.0);
+    let last = t.rows.iter().map(|r| last_w(&r.player.name, 13.0)).fold(0.0, f32::max);
+    let held = Names::new(format!("box-{name}"), names_w, last.clamp(70.0, 92.0) + 30.0);
+    let stay = |e: El| e.fill(k.surface).sticky_top(0.0);
+    let mut people = col().child(stay(el().w_full().h(HEAD).border_sides(rule(false), k.border)));
     let mut head = row().h(HEAD).pr(8.0).border_sides(rule(false), k.border);
     for (title, w) in t.columns.iter().zip(&widths) {
         head = head.child(text(title.to_uppercase()).font(LABEL_3XS).color(k.muted).w(*w).align(Align::End).pr(6.0).self_center());
     }
-    let mut figures = col().child(head);
+    let mut figures = col().child(stay(head));
     for (i, r) in t.rows.iter().enumerate() {
         let last = i + 1 == t.rows.len();
         let mut who = row()
             .w_full()
             .min_w(0.0)
             .h(ROW)
-            .gap(5.0)
             .center_y()
             .pl(if r.sub { 24.0 } else { 12.0 })
             .border_sides(rule(last), k.border.alpha(0.5))
-            .child(
-                text(r.player.name.clone())
-                    .font(TextStyle::new(13.0, 500.0))
-                    .color(if r.sub { k.fg.alpha(0.8) } else { k.fg })
-                    .truncate()
-                    .shrink()
-                    .min_w(0.0),
-            );
+            .children(held.name(&r.player.name, names_w - 40.0, font, if r.sub { k.fg.alpha(0.8) } else { k.fg }));
         if let Some(n) = &r.note {
-            who = who.child(text(n.clone()).font(TextStyle::new(13.0, 400.0)).color(k.muted));
+            who = who.child(held.goes(text(n.clone()).font(TextStyle::new(13.0, 400.0)).color(k.muted).pl(5.0)));
         }
+        who = who.child(held.press());
         if let Some(id) = r.player.id.clone() {
             who = who
                 .key(format!("box-player-{i}"))
@@ -647,8 +645,7 @@ fn stat_table(t: &BoxTable, name: &str, f: Frame, k: Sig) -> El {
         .label(name.to_string())
         .w_full()
         .min_w(0.0)
-        .child(people)
-        .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
+        .child(held.table("figures", people, figures, k))
 }
 
 /// The Teams' totals side by side, each leaning toward whoever's ahead in it, in their color.

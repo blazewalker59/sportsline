@@ -648,6 +648,8 @@ fn a_player_or_team_that_cant_be_read_says_so() {
 #[test]
 fn a_revision_is_a_mark_and_not_a_word() {
     every(|rt, _, what| {
+        // Every Play, whoever another test has the demo following (with nobody, it opens on the highlights).
+        tap_state(rt, |s| s.view.highlights = false);
         let width = rect(rt, "root").expect("the app")[2];
         let last = |rt: &Runtime<State>| rect(rt, "plays").map(|r| r[3]);
         let before = last(rt);

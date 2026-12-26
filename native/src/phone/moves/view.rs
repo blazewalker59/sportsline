@@ -23,8 +23,6 @@ use crate::ui::signal::*;
 use crate::ui::theme::*;
 
 const GONE: &str = "That's no longer there.";
-/// Moves shown before the Viewer asks for the rest: the table under them is what the tab is for.
-const LATEST: usize = 1;
 
 // ---------------------------------------------------------------- Keys
 
@@ -35,25 +33,33 @@ fn act_key(s: &State, key: String, league_id: &str, kind: Kind, who: Face, k: Si
         Kind::Claim => ("CLAIM", "Claim"),
         Kind::Drop => ("DROP", "Drop"),
     };
-    let locked = s.phone.moves.lock(league_id).is_some();
     let cap = key_cap(row().w(52.0).h(34.0).center().radius(10.0), false, k);
+    pressed(s, key, league_id, kind, verb, who).h(TOUCH).child(cap.child(text(name).font(LABEL_3XS_BOLD.tracking(0.2)).color(k.fg)))
+}
+
+fn pressed(s: &State, key: String, league_id: &str, kind: Kind, verb: &str, who: Face) -> El {
+    let locked = s.phone.moves.lock(league_id).is_some();
     let id = league_id.to_string();
     row()
         .key(key)
         .role("button")
         .label(format!("{verb} {}", who.who.name))
         .focusable(true)
-        .h(TOUCH)
-        .center_y()
+        .center()
         .opacity(if locked { 0.4 } else { 1.0 })
-        .child(cap.child(text(name).font(LABEL_3XS_BOLD.tracking(0.2)).color(k.fg)))
         .on_press(move |s: &mut State| start(s, &id, kind, Some(who.clone())))
 }
 
-/// Beside an available Player in the table, where moves can be made.
+/// Beside an available Player in the table, where moves can be made: a green plus for one who's
+/// free, a clock for one a claim has to wait for.
 pub fn table_key(s: &State, league_id: &str, p: &AvailablePlayer, k: Sig) -> El {
-    let kind = if p.waivers { Kind::Claim } else { Kind::Add };
-    act_key(s, format!("move-{}", p.espn_id), league_id, kind, p.into(), k)
+    let (kind, verb) = if p.waivers { (Kind::Claim, "Claim") } else { (Kind::Add, "Add") };
+    let cap = row().size(30.0, 30.0).radius(15.0).center();
+    let cap = match kind {
+        Kind::Claim => cap.border(1.5, k.border).child(icon(&icons::CLOCK, 17.0).color(k.fg)),
+        _ => cap.fill(plus(k).alpha(0.16)).child(icon(&icons::PLUS, 17.0).color(plus(k))),
+    };
+    pressed(s, format!("move-{}", p.espn_id), league_id, kind, verb, p.into()).size(TOUCH, TOUCH).child(cap)
 }
 
 /// Drop, beside the Viewer's team on a Player's own page.
@@ -124,23 +130,31 @@ pub fn switched_off(s: &State, league_id: &str, k: Sig) -> Option<El> {
     }
 }
 
-/// The Viewer's latest moves in the league and how each came out, with Drop; or that moves are off.
-pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
+/// Drop, beside the filters.
+pub fn drop_any(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
+    options(s, &l.id).filter(|m| !m.roster.is_empty())?;
+    let id = l.id.clone();
+    Some(
+        small_key("drop-a-player", "Drop", k)
+            .label("Drop a player")
+            .opacity(if s.phone.moves.lock(&l.id).is_some() { 0.4 } else { 1.0 })
+            .on_press(move |s: &mut State| start(s, &id, Kind::Drop, None)),
+    )
+}
+
+/// The Viewer's moves that aren't over: one without an answer, and claims waiting for waivers; or
+/// that moves are off, or couldn't be read.
+pub fn waiting(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
     if let Some(e) = switched_off(s, &l.id, k) {
         return Some(e);
     }
-    let m = match s.moves.get(&l.id)? {
-        Load::Ready(m) => m,
-        Load::Failed(why) if why != GONE => return Some(trouble("moves-error", "Couldn’t load your roster.", why, again, k)),
-        _ => return None,
-    };
+    if let Some(Load::Failed(why)) = s.moves.get(&l.id)
+        && why != GONE
+    {
+        return Some(trouble("moves-error", "Couldn’t load your roster.", why, again, k));
+    }
+    let m = options(s, &l.id)?;
     let lock = s.phone.moves.lock(&l.id);
-    let id = l.id.clone();
-    let drop = (!m.roster.is_empty()).then(|| {
-        small_key("drop-a-player", "Drop a player", k)
-            .opacity(if lock.is_some() { 0.4 } else { 1.0 })
-            .on_press(move |s: &mut State| start(s, &id, Kind::Drop, None))
-    });
     let mut rows = vec![];
     if let Some(h) = lock {
         let id = h.mv.id.clone();
@@ -156,42 +170,60 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
                 .on_press(move |s: &mut State| s.phone.moves.open = Some(id.clone())),
         );
     }
-    let today = Some(sports_today(s));
-    let by = s.counts(&l.id);
-    let others: Vec<_> = m.moves.iter().filter(|r| lock.is_none_or(|h| h.mv.id != r.id)).collect();
-    let shown = if s.phone.moves.all { others.len() } else { LATEST - rows.len() };
-    for r in others.iter().take(shown) {
-        let bid = r.bid.map(|b| b as i64).filter(|_| kind(r) == Kind::Claim);
-        let (said, ink) = status(r, k);
-        let under: Vec<String> = r.reason.clone().into_iter().chain(effect(r, today, by)).collect();
-        let what = moved(s, &l.id, &r.add, &r.drop, bid, TEXT_SM_SEMI, k);
-        rows.push(line(what, &under, &format!("{said} · {}", ago(&r.created_at)), ink, k).role("listitem"));
+    let open = m.moves.iter().filter(|r| !over(r) && lock.is_none_or(|h| h.mv.id != r.id));
+    rows.extend(open.map(|r| listed(s, l, r, k)));
+    (!rows.is_empty()).then(|| list("your-moves", rows, k))
+}
+
+/// The ones that are over, behind a line that says how many.
+pub fn finished(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
+    let lock = s.phone.moves.lock(&l.id);
+    let done: Vec<_> = options(s, &l.id)?.moves.iter().filter(|r| over(r) && lock.is_none_or(|h| h.mv.id != r.id)).collect();
+    if done.is_empty() {
+        return None;
     }
-    if others.len() > shown {
-        rows.push(
-            row()
-                .key("all-moves")
-                .role("button")
-                .label("Show every move")
-                .focusable(true)
-                .w_full()
-                .min_h(TOUCH)
-                .px(14.0)
-                .center_y()
-                .justify_between()
-                .press_fill(k.well)
-                .child(label(format!("{} more", others.len() - shown), k))
-                .child(icon(&icons::CHEVRON_DOWN, 14.0).color(k.muted))
-                .on_press(|s: &mut State| s.phone.moves.all = true),
-        );
+    let open = s.phone.moves.all;
+    let mut rows = vec![
+        row()
+            .key("all-moves")
+            .role("button")
+            .label(format!("Your moves, {}", done.len()))
+            .expanded(open)
+            .focusable(true)
+            .w_full()
+            .h(TOUCH)
+            .px(14.0)
+            .gap(8.0)
+            .center_y()
+            .press_fill(k.well)
+            .child(text("YOUR MOVES").font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)))
+            .child(label(done.len().to_string(), k).w(0.0).grow(1.0))
+            .child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 14.0).color(k.muted))
+            .on_press(|s: &mut State| s.phone.moves.all = !s.phone.moves.all),
+    ];
+    if open {
+        rows.extend(done.into_iter().map(|r| listed(s, l, r, k)));
     }
+    Some(list("finished-moves", rows, k))
+}
+
+/// Nothing more will come of it.
+fn over(r: &FantasyMove) -> bool {
+    matches!(r.status.as_str(), "done" | "lost" | "refused")
+}
+
+fn listed(s: &State, l: &FantasyLeague, r: &FantasyMove, k: Sig) -> El {
+    let bid = r.bid.map(|b| b as i64).filter(|_| kind(r) == Kind::Claim);
+    let (said, ink) = status(r, k);
+    let under: Vec<String> = r.reason.clone().into_iter().chain(effect(r, Some(sports_today(s)), s.counts(&l.id))).collect();
+    let what = moved(s, &l.id, &r.add, &r.drop, bid, TEXT_SM_SEMI, k);
+    line(what, &under, &format!("{said} · {}", ago(&r.created_at)), ink, k).role("listitem")
+}
+
+fn list(key: &'static str, rows: Vec<El>, k: Sig) -> El {
     let n = rows.len();
-    let mut c = col().key("your-moves").w_full().min_w(0.0).child(section_label("Your moves", None, drop, k));
-    if n > 0 {
-        let rows = rows.into_iter().enumerate().map(|(i, e)| ruled(e, i + 1 == n, k));
-        c = c.child(panel(k).role("list").label("Your moves").clip_rounded(18.0).children(rows).mt(6.0));
-    }
-    Some(c)
+    let rows = rows.into_iter().enumerate().map(|(i, e)| ruled(e, i + 1 == n, k));
+    panel(k).key(key).role("list").label("Your moves").w_full().min_w(0.0).clip_rounded(18.0).children(rows)
 }
 
 /// When a listed move takes effect, until that day is over.

@@ -98,6 +98,9 @@ pub struct LeagueExtras {
     pub days: HashMap<(Option<i64>, i64), Load<Option<MatchupDay>>>,
     /// Another Matchup open in the pane: its left team, and its read.
     pub other: Option<(i64, Load<MatchupView>)>,
+    /// The league's other Matchups as last read, by left team, and when: the phone's, which swipes between them.
+    #[cfg(feature = "phone")]
+    pub beside: HashMap<i64, (Load<MatchupView>, std::time::Instant)>,
     pub what_if_sort: Option<Sort>,
     pub managers_sort: Option<Sort>,
 }
@@ -118,6 +121,8 @@ impl Default for LeagueExtras {
             open_cell: None,
             days: HashMap::new(),
             other: None,
+            #[cfg(feature = "phone")]
+            beside: HashMap::new(),
             what_if_sort: None,
             managers_sort: None,
         }
@@ -227,6 +232,18 @@ impl State {
             }
             ExtraResponse::Other { league_id, team_id, result } => {
                 let e = self.league_extras(&league_id);
+                #[cfg(feature = "phone")]
+                match &result {
+                    Ok(m) => {
+                        e.beside.insert(team_id, (Load::Ready(m.clone()), std::time::Instant::now()));
+                    }
+                    // One that was read stays.
+                    Err(_) => {
+                        if let Some((load @ Load::Loading, _)) = e.beside.get_mut(&team_id) {
+                            *load = Load::Failed(String::new());
+                        }
+                    }
+                }
                 match &mut e.other {
                     Some((t, load)) if *t == team_id => {
                         if result.is_ok() || !matches!(load, Load::Ready(_)) {
@@ -350,6 +367,67 @@ impl State {
     pub fn show_matchup(&mut self, id: &str) {
         self.matchup_sel = Some(id.to_string());
         self.matchup_opened(id);
+    }
+
+    /// The league's Matchups in the order they're swiped through: the Viewer's own (None), then the
+    /// others by their left team, as the league lists them.
+    #[cfg(feature = "phone")]
+    pub fn matchups_of(&self, id: &str) -> Vec<Option<i64>> {
+        let own = crate::ui::fantasy_extras::find_league(self, id).and_then(|l| l.matchup.as_ref());
+        let others = own.and_then(|m| m.others.as_deref()).unwrap_or_default();
+        std::iter::once(None).chain(others.iter().filter_map(|o| o.left.team_id).map(Some)).collect()
+    }
+
+    /// Read the Matchups either side of the one in view, unless they were a moment ago.
+    #[cfg(feature = "phone")]
+    pub fn read_beside(&mut self, id: &str) {
+        const FRESH: std::time::Duration = std::time::Duration::from_secs(120);
+        let all = self.matchups_of(id);
+        let e = self.league_extras(id);
+        let now = e.other_team();
+        let Some(at) = all.iter().position(|t| *t == now) else { return };
+        let near = [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|i| *all.get(i)?);
+        for team_id in near.collect::<Vec<_>>() {
+            let e = self.league_extras(id);
+            let due = match e.beside.get(&team_id) {
+                None | Some((Load::Failed(_), _)) => true,
+                Some((_, read)) => read.elapsed() >= FRESH,
+            };
+            if !due {
+                continue;
+            }
+            // What was read stays while it's read again.
+            let (load, read) = e.beside.entry(team_id).or_insert_with(|| (Load::Loading, std::time::Instant::now()));
+            *read = std::time::Instant::now();
+            if matches!(load, Load::Failed(_)) {
+                *load = Load::Loading;
+            }
+            self.extra(ExtraRequest::Other { league_id: id.into(), team_id });
+        }
+    }
+
+    /// Put another of the league's Matchups in view (None: the Viewer's own), as it was last read.
+    #[cfg(feature = "phone")]
+    pub fn turn_to(&mut self, id: &str, to: Option<i64>) {
+        let e = self.league_extras(id);
+        match to {
+            None => {
+                e.other = None;
+                e.reset_view();
+            }
+            Some(team) => match e.beside.get(&team) {
+                Some((Load::Ready(m), read)) => {
+                    let old = read.elapsed() >= std::time::Duration::from_secs(30);
+                    e.other = Some((team, Load::Ready(m.clone())));
+                    e.reset_view();
+                    if old {
+                        self.extra(ExtraRequest::Other { league_id: id.into(), team_id: team });
+                    }
+                }
+                _ => self.open_other(id, team),
+            },
+        }
+        self.read_beside(id);
     }
 
     /// Read what a Matchup shows again, under what's shown: its race or the other Matchup, and a

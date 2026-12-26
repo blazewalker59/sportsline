@@ -48,6 +48,8 @@ pub struct Look {
     pub leagues: HashMap<String, league::Look>,
     /// What was read of the leagues that aren't on screen, shown at once when one is again.
     pub kept: HashMap<String, league::Kept>,
+    /// The race is open under the score, wherever it's a line until then.
+    pub race_open: bool,
     /// Waivers whose every claim is shown.
     pub claims: HashSet<String>,
     /// The list of leagues is being put in order, and the one under the finger.
@@ -71,7 +73,7 @@ impl Look {
     /// Nothing of one Viewer's is left for the next.
     pub fn signed_out(&mut self) {
         if self.asked.is_some() || self.who_has_at.is_some() || !self.leagues.is_empty() {
-            *self = Look::default();
+            *self = Look { race_open: self.race_open, ..Look::default() };
         }
     }
 
@@ -101,6 +103,7 @@ pub fn open_matchup(s: &mut State, id: &str) {
     if find(s, id).is_some() {
         s.phone.fantasy.matchup_asked = Some(Instant::now());
         s.show_matchup(id);
+        s.read_beside(id);
     }
 }
 
@@ -148,7 +151,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
     if let Page::League(id) = &top {
-        changed |= league::read_ahead(s, id);
+        changed |= league::read_ahead(s, id) | super::matchup::poll(s, id, tx);
     }
     if let Page::League(id) = &top
         && s.matchup_sel.as_ref() != Some(id)

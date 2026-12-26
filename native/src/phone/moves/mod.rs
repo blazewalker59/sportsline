@@ -23,9 +23,9 @@ use crate::backend::{Act, Request};
 use crate::live::Conn;
 use crate::log;
 use crate::ui::matchup::sport_league;
+pub use view::{drop_any, finished, found, player_key, sheet, table_key, waiting};
 #[cfg(feature = "lineup")]
 pub use view::{drop_key, switched_off};
-pub use view::{found, player_key, section, sheet, table_key};
 
 /// Where a move stands.
 #[derive(Clone, Debug, PartialEq)]

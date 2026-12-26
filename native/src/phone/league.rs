@@ -30,6 +30,7 @@ use crate::ui::images;
 use crate::ui::matchup::{injury_abbrev, injury_color, position, pts, score_text};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
+use crate::ui::wide::{Names, last_w};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
@@ -75,6 +76,10 @@ pub struct Look {
     pub tab: Tab,
     /// The Matchup's score has scrolled away: it's pinned in one line.
     pub score_gone: bool,
+    /// It's being swapped for the one beside it.
+    pub turning: super::matchup::Turning,
+    /// The search is open over the filters.
+    pub searching: bool,
     /// The Standings as they'd be with every team's best Lineup.
     pub what_if: bool,
     /// The leaders among teams rather than Players, and over the Matchup rather than today.
@@ -98,6 +103,11 @@ pub struct Kept {
 thread_local! {
     /// How far down each tab of the league on screen is.
     static DOWN: RefCell<HashMap<(String, Tab), f32>> = RefCell::default();
+}
+
+/// How far down a tab was last seen.
+pub(super) fn down(id: &str, tab: Tab) -> f32 {
+    DOWN.with_borrow(|d| d.get(&(id.to_string(), tab)).copied()).unwrap_or(0.0)
 }
 
 fn scroller(tab: Tab) -> String {
@@ -137,7 +147,7 @@ pub fn select(s: &mut State, id: &str, to: Tab, tx: &mut Tx) {
     if to == Tab::Roster {
         super::lineup::again(s, id);
     }
-    let y = DOWN.with_borrow(|d| d.get(&(id.to_string(), to)).copied()).unwrap_or(0.0);
+    let y = down(id, to);
     tx.scroll_to_instant(scroller(to), 0.0, y);
     tx.scroll_into_view_in("league-tabs", format!("league-tab-{to:?}").to_lowercase());
 }
@@ -359,7 +369,14 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     }
     let own = l.matchup.as_ref();
     let under = own.filter(|_| now == Tab::Matchup).and_then(|m| super::matchup::pinned(s, id, m, look.score_gone, f));
-    let pinned = Some(col().w_full().child(tabs(id, now, own.is_some(), f)).children(under));
+    // On Players they go up with the list, whose own heads stay.
+    let away = now == Tab::Players;
+    let strip = tabs(id, now, own.is_some(), f);
+    let (pinned, body) = if away {
+        (None, body.gap(0.0).child(strip.w(f.width).ml(-16.0).mt(-12.0)))
+    } else {
+        (Some(col().w_full().child(strip).children(under)), body)
+    };
     let crown = own.filter(|_| now == Tab::Matchup).and_then(|m| super::matchup::crown(s, id, m, f));
     // These need the league's own page.
     let page = |body: El, show: &dyn Fn(&FantasyLeaguePage, El) -> El| match load {
@@ -374,7 +391,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         #[cfg(feature = "lineup")]
         (Tab::Roster, _) => super::lineup::view(s, l, body, f),
         (Tab::Standings, _) => page(body, &|p, body| body.child(standings(s, p, &look, f))),
-        (Tab::Players, _) => body.child(players(s, l, f)),
+        (Tab::Players, _) => body.child(players(s, l, &look, f)),
         (Tab::Activity, _) => body.child(activity(s, l, k)),
         (Tab::History, _) => body.child(history(s, l, f)),
     };
@@ -924,50 +941,36 @@ fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
 
 // ---------------------------------------------------------------- Who's available
 
-/// Who's available, as the web lists them; picking one up stays there for now (docs/design/iphone.md),
-/// which it says before the list, with the way to it.
-fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
+/// Who's available: the Player's own moves that wait for something, then the search and the filters,
+/// which stay as the list goes up under them, and the list.
+fn players(s: &State, l: &FantasyLeague, look: &Look, f: Frame) -> El {
     let k = f.k;
-    let c = col().key("available").w_full().min_w(0.0).gap(10.0);
-    let c = c.children((l.provider == "espn").then(|| super::moves::section(s, l, k)).flatten());
+    let espn = l.provider == "espn";
+    let c = col().key("available").w_full().min_w(0.0);
+    let c = c.children(espn.then(|| super::moves::waiting(s, l, k)).flatten().map(|e| e.mb(10.0)));
     let Some(p) = s.players.as_ref().filter(|p| p.league_id == l.id) else {
         return c.child(nav::waiting("available Players", &[420.0], k));
     };
-    let search = rune::text_input(&s.players_search, TextStyle::new(16.0, 400.0))
-        .key("players-search")
-        .label("Search available Players")
-        .single_line()
-        .placeholder("Search Players or Teams", k.muted)
-        .color(k.fg)
-        .w_full()
-        .h(TOUCH)
-        .px(14.0)
-        .py(11.0)
-        .radius(12.0)
-        .fill(k.well)
-        .border(1.0, k.border)
-        .on_edit(|s: &mut State| &mut s.players_search)
-        .on_submit(|s: &mut State, tx: &mut Tx| {
-            let q = s.players_search.text.clone();
-            query(s, move |p| p.q = q);
-            tx.blur();
-        });
-    let c = c.child(search);
+    let d = p.load.ready();
+    let bar = col().key("players-bar").w(f.width).ml(-16.0).fill(k.bg).pb(BAR_GAP).sticky_top(0.0).child(bar(s, l, d, &p.query, look, k));
+    let c = c.child(bar);
     let d = match &p.load {
         Load::Ready(d) => d,
         Load::Failed(why) => return c.child(nav::trouble("players-error", "Couldn’t load available Players.", why, again, k)),
         _ => return c.child(nav::waiting("available Players", &[420.0], k)),
     };
-    let c = c.child(filters(d, &p.query, k));
+    let done = espn.then(|| super::moves::finished(s, l, k)).flatten().map(|e| e.mt(20.0));
     if d.found == 0.0 {
-        return c.child(super::game::quiet("no-players", "No available Player matches that.", k));
+        return c.child(super::game::quiet("no-players", "No available Player matches that.", k)).children(done);
     }
-    let mut c = c.child(label(format!("{} {}", num(d.found), plural(d.found, "Player", "Players")), k));
+    let mut c = c;
     // What's asked for isn't here yet: the rows stay, dimmed, so the columns keep their place.
     let old = d.position != p.query.position || d.offset as u32 != p.query.offset || (d.span == "recent") != p.query.recent;
+    let found = format!("{} {}", num(d.found), plural(d.found, "Player", "Players"));
     for (i, t) in d.tables.iter().filter(|t| !t.players.is_empty()).enumerate() {
         let moves = super::moves::options(s, &l.id).is_some().then_some(|p: &AvailablePlayer| super::moves::table_key(s, &l.id, p, k));
-        c = c.child(table(l, i, t, p.query.flipped, moves, f).opacity(if old { 0.5 } else { 1.0 }));
+        let t = table(l, i, t, &found, p.query.flipped, moves, f).opacity(if old { 0.5 } else { 1.0 });
+        c = c.child(if i > 0 { t.mt(12.0) } else { t });
     }
     if d.offset > 0.0 || d.more {
         let page = |key: &'static str, name: &str, on: bool, by: i64| {
@@ -981,40 +984,150 @@ fn players(s: &State, l: &FantasyLeague, f: Frame) -> El {
             })
         };
         let by = i64::from(PlayersQuery::PAGE);
-        c = c.child(row().w_full().gap(8.0).child(page("players-back", "Previous", d.offset > 0.0, -by)).child(page(
+        c = c.child(row().w_full().mt(12.0).gap(8.0).child(page("players-back", "Previous", d.offset > 0.0, -by)).child(page(
             "players-on",
             "Next",
             d.more,
             by,
         )));
     }
-    c
+    c.children(done)
 }
 
-/// A stat table of them, as the web's (AvailableTable.tsx): the Player stays put while every stat
-/// the league counts scrolls sideways under its heading, which sorts by it.
-/// `end` is what stands at the end of each row, past what scrolls.
-fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, end: Option<impl Fn(&AvailablePlayer) -> El>, f: Frame) -> El {
-    const END: f32 = 68.0;
-    /// Narrower than this (large text on a small phone), it stands under the name instead.
-    const BESIDE: f32 = 300.0;
-    let below = end.as_ref().filter(|_| f.width < BESIDE);
-    let row_h: f32 = if below.is_some() { 108.0 } else { 60.0 };
+/// Under the search and the filters.
+const BAR_GAP: f32 = 6.0;
+
+/// The search and the filters in one line; the search has all of it while it's being typed in.
+fn bar(s: &State, l: &FantasyLeague, d: Option<&FantasyPlayers>, q: &PlayersQuery, look: &Look, k: Sig) -> El {
+    let line = row().w_full().min_w(0.0).h(TOUCH).center_y();
+    if look.searching {
+        let field = rune::text_input(&s.players_search, TextStyle::new(16.0, 400.0))
+            .key("players-search")
+            .label("Search available Players")
+            .single_line()
+            .placeholder("Search Players or Teams", k.muted)
+            .color(k.fg)
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .h(TOUCH)
+            .px(14.0)
+            .py(11.0)
+            .radius(12.0)
+            .fill(k.well)
+            .border(1.0, k.border)
+            .on_edit(|s: &mut State| &mut s.players_search)
+            .on_submit(|s: &mut State, tx: &mut Tx| {
+                let q = s.players_search.text.trim().to_string();
+                search_shown(s, false);
+                query(s, move |p| p.q = q);
+                tx.blur();
+            });
+        return line.pl(16.0).pr(4.0).child(field).child(shut("players-search-close", "Close search", k));
+    }
+    let open = |e: El| {
+        e.on_press(|s: &mut State, tx: &mut Tx| {
+            search_shown(s, true);
+            tx.focus_when_shown("players-search", false);
+        })
+    };
+    let mut r = row().key("positions").pr(10.0).gap(6.0).center_y().role("group").label("Which Players");
+    // What's searched for stands first, with the way out of it.
+    if !q.q.is_empty() {
+        let cap = row().h(34.0).pl(11.0).gap(6.0).center_y().radius(10.0).fill(k.fg).max_w(150.0);
+        let word = text(q.q.clone()).font(TEXT_XS_SEMI).color(k.bg).truncate().shrink().min_w(0.0);
+        let name = format!("Searching for {}", q.q);
+        r = r.child(
+            row()
+                .h(TOUCH)
+                .center_y()
+                .child(open(cap.pr(11.0).child(word).key("players-searched").role("button").label(name).focusable(true)))
+                .child(shut("players-search-clear", "Clear search", k)),
+        );
+    }
+    let r = match d {
+        Some(d) => filters(r, d, q, k),
+        None => r,
+    };
+    let key = el()
+        .key("players-search-open")
+        .role("button")
+        .label("Search available Players")
+        .focusable(true)
+        .size(TOUCH, TOUCH)
+        .ml(6.0)
+        .shrink_by(0.0)
+        .center()
+        .child(icon(&icons::SEARCH, 20.0).color(k.fg));
+    line.child(open(key))
+        .child(r.scroll_x().scroll_edge_fade(FADE).w(0.0).grow(1.0).min_w(0.0))
+        .children((l.provider == "espn").then(|| super::moves::drop_any(s, l, k)).flatten().map(|e| e.pl(8.0).pr(16.0).shrink_by(0.0)))
+}
+
+/// ✕: nothing is searched for any more.
+fn shut(key: &'static str, name: &str, k: Sig) -> El {
+    el().key(key)
+        .role("button")
+        .label(name.to_string())
+        .focusable(true)
+        .size(TOUCH, TOUCH)
+        .shrink_by(0.0)
+        .center()
+        .child(text("✕").font(TEXT_SM).color(k.muted))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            search_shown(s, false);
+            s.players_search = rune::TextEdit::new("");
+            if s.players.as_ref().is_some_and(|p| !p.query.q.is_empty()) {
+                query(s, |q| q.q.clear());
+            }
+            tx.blur();
+        })
+}
+
+fn search_shown(s: &mut State, on: bool) {
+    if let Some(l) = look(s) {
+        l.searching = on;
+    }
+}
+
+/// A stat table of them, as the web's (AvailableTable.tsx): the Player stays put, closing up to a
+/// photo and a last name, while every stat the league counts scrolls sideways under its heading,
+/// which sorts by it. `end` is what stands at the end of each row, past what scrolls.
+fn table(
+    l: &FantasyLeague,
+    i: usize,
+    t: &PlayerTable,
+    found: &str,
+    flipped: bool,
+    end: Option<impl Fn(&AvailablePlayer) -> El>,
+    f: Frame,
+) -> El {
+    const END: f32 = 50.0;
+    const ROW: f32 = 46.0;
+    const FACE: f32 = 28.0;
+    /// Around a name: the row's sides, its photo and what's between.
+    const ROUND: f32 = 10.0 + FACE + 7.0 + 5.0;
     let k = f.k;
-    let room = f.width - 32.0 - 2.0 - if end.is_some() && below.is_none() { END } else { 0.0 };
-    let names_w = (room * if end.is_some() { 0.54 } else { 0.48 }).clamp(118.0, 184.0).floor();
+    let room = f.width - 32.0 - 2.0 - if end.is_some() { END } else { 0.0 };
+    let wide = (room * 0.48).clamp(118.0, 170.0).floor();
+    let last = t.players.iter().map(|x| last_w(&x.name, 13.0)).fold(0.0, f32::max);
+    let narrow = (ROUND + last.clamp(58.0, 76.0)).floor();
+    let held = Names::new(format!("available/{}/{i}", l.id), wide, narrow);
+    // The heads stop under the search and the filters.
+    let stay = |e: El| super::player::ruled(e, false, k).h(TOUCH).fill(k.surface).sticky_top(TOUCH + BAR_GAP);
     let shown = |x: &AvailablePlayer, key: &str| x.cells.get(key).cloned().unwrap_or_else(|| "–".into());
     let mut widths: Vec<f32> = t
         .columns
         .iter()
         .map(|c| {
             let longest = t.players.iter().map(|x| shown(x, &c.key).chars().count()).max().unwrap_or(0) as f32 * 7.6;
-            // Its heading, with the arrow it gets when it's sorted by.
-            longest.max((c.label.chars().count() + 2) as f32 * 7.0).max(30.0) + 12.0
+            // Its heading, with an arrow while it's sorted by.
+            let arrow = if t.sort.as_deref() == Some(&c.key) { 2 } else { 0 };
+            longest.max((c.label.chars().count() + arrow) as f32 * 7.0).max(24.0) + 10.0
         })
         .collect();
-    cut_columns(&mut widths, room - names_w - 8.0);
-    let mut heads = super::player::ruled(row(), false, k).h(TOUCH).pr(8.0);
+    cut_columns(&mut widths, room - wide - 8.0);
+    let mut heads = stay(row()).pr(8.0);
     for (x, w) in t.columns.iter().zip(&widths) {
         let on = t.sort.as_deref() == Some(&x.key);
         let way = match (on, flipped) {
@@ -1047,14 +1160,8 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, end: Optio
                 }),
         );
     }
-    let mut people = col().w(names_w).shrink_by(0.0).border_sides([0.0, 1.0, 0.0, 0.0], k.border).child(
-        super::player::ruled(row(), false, k)
-            .w_full()
-            .h(TOUCH)
-            .pl(12.0)
-            .center_y()
-            .child(label(t.title.clone().unwrap_or_else(|| "Player".into()), k).truncate().min_w(0.0)),
-    );
+    let title = t.title.clone().unwrap_or_else(|| found.to_string());
+    let mut people = col().child(stay(row()).w_full().pl(12.0).center_y().child(label(title, k).truncate().min_w(0.0)));
     let mut figures = col().child(heads);
     for (n, x) in t.players.iter().enumerate() {
         let last = n + 1 == t.players.len();
@@ -1064,29 +1171,33 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, end: Optio
             under = under.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)));
         }
         if x.waivers {
-            under = under.child(label("Waivers", k).truncate().shrink().min_w(0.0));
+            under = under.child(held.goes(label("Waivers", k)));
         }
         let name = col()
             .w(0.0)
             .grow(1.0)
             .min_w(0.0)
-            .gap(1.0)
-            .child(wrapping(x.name.clone()).font(TextStyle::new(13.0, 600.0).lh(17.0)).color(k.fg).max_lines(2))
-            .child(under)
-            .children(below.map(|end| end(x)));
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .children(held.name(&x.name, wide - ROUND, TextStyle::new(13.0, 600.0).lh(17.0), k.fg))
+                    .child(held.press()),
+            )
+            .child(under);
         let who = super::player::ruled(row(), last, k)
             .w_full()
             .min_w(0.0)
-            .h(row_h)
+            .h(ROW)
             .pl(10.0)
             .pr(4.0)
             .gap(7.0)
             .center_y()
-            .child(images::player_avatar(&x.name, url.as_deref(), None, 28.0, k))
+            .child(images::player_avatar(&x.name, url.as_deref(), None, FACE, k))
             .child(name);
         let who = player_key(who, format!("available-{}", x.espn_id), &x.name, x.player_id.as_ref());
         people = people.child(if x.player_id.is_some() { who.press_fill(k.well) } else { who });
-        let mut line = super::player::ruled(row(), last, k).h(row_h).pr(8.0).center_y();
+        let mut line = super::player::ruled(row(), last, k).h(ROW).pr(8.0).center_y();
         for (c, w) in t.columns.iter().zip(&widths) {
             let v = shown(x, &c.key);
             let on = t.sort.as_deref() == Some(&c.key);
@@ -1095,25 +1206,22 @@ fn table(l: &FantasyLeague, i: usize, t: &PlayerTable, flipped: bool, end: Optio
         }
         figures = figures.child(line);
     }
-    let ends = end.as_ref().filter(|_| below.is_none()).map(|end| {
+    let ends = end.as_ref().map(|end| {
         let mut c = col().w(END).shrink_by(0.0).border_sides([0.0, 0.0, 0.0, 1.0], k.border);
-        c = c.child(super::player::ruled(row(), false, k).w_full().h(TOUCH));
+        c = c.child(stay(row()).w_full());
         c.children(
             t.players
                 .iter()
                 .enumerate()
-                .map(|(n, x)| super::player::ruled(row(), n + 1 == t.players.len(), k).w_full().h(row_h).center().child(end(x))),
+                .map(|(n, x)| super::player::ruled(row(), n + 1 == t.players.len(), k).w_full().h(ROW).center().child(end(x))),
         )
     });
-    panel(k).key(format!("available-table-{i}")).role("table").label("Available Players").clip_rounded(18.0).child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .items_start()
-            .child(people)
-            .child(row().key("figures").w(0.0).grow(1.0).min_w(0.0).child(figures).scroll_x().scroll_edge_fade(FADE))
-            .children(ends),
-    )
+    panel(k)
+        .key(format!("available-table-{i}"))
+        .role("table")
+        .label("Available Players")
+        .clip_rounded(18.0)
+        .child(row().w_full().min_w(0.0).items_start().child(held.table("figures", people, figures, k)).children(ends))
 }
 
 /// Ask for another list, from its start.
@@ -1143,8 +1251,7 @@ fn ask(s: &mut State, to: impl FnOnce(&mut PlayersQuery)) {
     }
 }
 
-fn filters(d: &FantasyPlayers, q: &PlayersQuery, k: Sig) -> El {
-    let mut chips = row().key("positions").px(16.0).gap(6.0).role("group").label("Which Players");
+fn filters(mut chips: El, d: &FantasyPlayers, q: &PlayersQuery, k: Sig) -> El {
     if let Some(recent) = &d.recent_label {
         let on = q.recent;
         chips = chips.child(
@@ -1160,7 +1267,7 @@ fn filters(d: &FantasyPlayers, q: &PlayersQuery, k: Sig) -> El {
                 query(s, move |q| q.position = name);
             }));
     }
-    row().mx(-16.0).child(chips.scroll_x().w(0.0).grow(1.0))
+    chips
 }
 
 // ---------------------------------------------------------------- Activity

@@ -43,6 +43,9 @@ pub struct Prefs {
     /// Who finished or skipped the first-run Follow picker (the phone's): their Viewer id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picker_done: Option<String>,
+    /// The race is open on a Matchup (the phone's, where it's one line until it's asked for).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub race_open: bool,
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 

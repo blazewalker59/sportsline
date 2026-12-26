@@ -39,6 +39,12 @@ pub static PERSON: Icon = line!(
 pub static LOCK: Icon = line!("phone-lock", r#"<path stroke-width="2.2" d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>"#);
 #[cfg(feature = "lineup")]
 pub static SWAP: Icon = line!("phone-swap", r#"<path stroke-width="2.4" d="M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4"/>"#);
+pub static SEARCH: Icon =
+    line!("phone-search", r#"<circle cx="11" cy="11" r="6.5" stroke-width="2.2"/><path stroke-width="2.2" d="M16 16l4.5 4.5"/>"#);
+pub static PLUS: Icon = line!("phone-plus", r#"<path stroke-width="3" d="M12 5v14M5 12h14"/>"#);
+/// A claim: it waits for waivers.
+pub static CLOCK: Icon =
+    line!("phone-clock", r#"<circle cx="12" cy="12" r="9" stroke-width="2.2"/><path stroke-width="2.2" d="M12 7v5.5l3.5 2"/>"#);
 pub static CHEVRON_LEFT: Icon = line!("phone-chevron-left", r#"<path stroke-width="2.5" d="M15 6l-6 6 6 6"/>"#);
 pub static CHEVRON_RIGHT: Icon = line!("phone-chevron-right", r#"<path stroke-width="2.5" d="M9 6l6 6-6 6"/>"#);
 pub static SPARK: Icon = Icon {
