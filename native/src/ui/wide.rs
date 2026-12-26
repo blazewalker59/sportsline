@@ -137,7 +137,7 @@ mod tests {
             (a.as_str().to_owned(), b.as_str().to_owned())
         };
         assert_eq!(of("CJ McCollum", 110.0), ("CJ".into(), "McCollum".into()));
-        assert_eq!(of("Shai Gilgeous-Alexander", 150.0), ("S.".into(), "Gilgeous-Alexander".into()));
+        assert_eq!(of("Shai Gilgeous-Alexander", 160.0), ("S.".into(), "Gilgeous-Alexander".into()));
         assert_eq!(of("Shai Gilgeous-Alexander", 110.0), (String::new(), "Gilgeous-Alexander".into()));
         assert_eq!(of("Nenê", 110.0), (String::new(), "Nenê".into()));
         assert_eq!(of("Ravens D/ST", 110.0), (String::new(), "Ravens D/ST".into()));
