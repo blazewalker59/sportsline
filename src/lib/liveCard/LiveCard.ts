@@ -18,6 +18,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { eq, inArray } from 'drizzle-orm'
 import { ATTRIBUTES_TYPE, pushCard } from './apple'
 import { registeredPhones } from './phones'
+import { forRevision } from './legs'
 import { readStakes } from './stakes'
 import { cardsOn } from './switch'
 import {
@@ -141,6 +142,8 @@ interface Phone extends RegisteredPhone {
   next: Card | null
   /** Games no new card is started for, and until when. */
   held: Record<string, number>
+  /** The contract revision its app draws, once it has said. */
+  revision?: number
   /** Games whose card an app update took, and until when: once each. */
   lost?: Record<string, number>
   starts: Array<number>
@@ -319,11 +322,19 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
   }
 
   /** A phone registered, signed out or changed: read them again. */
-  phonesChanged(viewerId: string, tokenId?: string): Promise<void> {
+  phonesChanged(
+    viewerId: string,
+    tokenId?: string,
+    revision?: number,
+  ): Promise<void> {
     return this.exclusive(async () => {
       const s = await this.load(viewerId)
       await this.readPhones(s, viewerId)
-      if (tokenId && tokenId in s.phones) s.phones[tokenId].unanswered = 0
+      if (tokenId && tokenId in s.phones) {
+        const p = s.phones[tokenId]
+        p.unanswered = 0
+        if (revision !== undefined) p.revision = revision
+      }
       await this.flush(s, viewerId)
     })
   }
@@ -605,7 +616,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
         this.gamesFor(s, p, now),
         p.large,
         p.moment,
-        s.stakes?.lines ?? [],
+        forRevision(s.stakes?.lines ?? [], p.revision),
         now,
       )
       const lit =
@@ -847,7 +858,8 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
       })
       s.stakes = { gameId: large.game.id, at: now, lines }
     }
-    return buildView(kept, p.large, p.moment, s.stakes.lines, now)
+    const stakes = forRevision(s.stakes.lines, p.revision)
+    return buildView(kept, p.large, p.moment, stakes, now)
   }
 
   /** When a start may go: now, later, or null for not today. */

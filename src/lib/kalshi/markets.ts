@@ -11,6 +11,10 @@ import { kalshiMarkets } from '@/lib/db/schema'
 /** Kalshi's fixed-point dollar strings as numbers. */
 export const dollars = (v: string | undefined): number => Number(v ?? 0) || 0
 
+/** What one YES contract settled at, once it's determined. */
+export const settlementOf = (m: KalshiMarket): number | null =>
+  m.settlement_value_dollars ? dollars(m.settlement_value_dollars) : null
+
 export const sqlExcluded = (column: string) => sql.raw(`excluded.${column}`)
 
 /** Store a market's latest prices and title. */
@@ -19,8 +23,9 @@ export async function rememberMarkets(
   list: ReadonlyArray<KalshiMarket>,
 ): Promise<void> {
   const now = new Date().toISOString()
-  for (let i = 0; i < list.length; i += 10) {
-    const part = list.slice(i, i + 10)
+  // Eleven columns a row: nine rows stay under D1's 100 bound parameters.
+  for (let i = 0; i < list.length; i += 9) {
+    const part = list.slice(i, i + 9)
     await db
       .insert(kalshiMarkets)
       .values(
@@ -37,6 +42,7 @@ export async function rememberMarkets(
             typeof m.floor_strike === 'number' ? m.floor_strike : null,
           status: m.status ?? null,
           result: m.result ?? null,
+          settlementValue: settlementOf(m),
           updatedAt: now,
         })),
       )
@@ -50,6 +56,7 @@ export async function rememberMarkets(
           floorStrike: sqlExcluded('floor_strike'),
           status: sqlExcluded('status'),
           result: sqlExcluded('result'),
+          settlementValue: sqlExcluded('settlement_value'),
           updatedAt: sqlExcluded('updated_at'),
         },
       })

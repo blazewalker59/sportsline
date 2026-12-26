@@ -1,0 +1,1 @@
+ALTER TABLE `kalshi_markets` ADD `settlement_value` real;

@@ -173,8 +173,10 @@ async function predictionOn(
   const value = (): string | null => {
     if (p.result === 'won') return 'Won'
     if (p.result === 'lost') return 'Lost'
+    if (p.result === 'void') return 'Settled'
     if (p.status !== 'open') return null
     // A paused market's last price isn't a chance, nor is a Combo's on it.
+    // One that settled in between has its value, which counts.
     if (shown.all.some((l) => l.state === 'paused')) return null
     const yes = predictionYesChance(
       p.kind,

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryCtx } from '../../helpers/durable'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
+import type { CardState } from '@/lib/liveCard/schema'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { TimelineItem } from '@/lib/model/timeline'
 import type { GameSnapshot, SourceItem } from '@/lib/model/types'
@@ -388,6 +389,34 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
       expect(starts()).toBe(2)
     })
 
+    it('sends a void Leg only to an app that says it can draw one', async () => {
+      const { w } = await up()
+      sqlite.run(
+        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('pr_v','u1','V','combo','yes','C',10,5,'open','x','x')",
+      )
+      sqlite.run(
+        "INSERT INTO kalshi_markets (ticker,event_ticker,title,status,result,settlement_value,updated_at) VALUES ('TV','E','t','finalized','scalar',0.71,'x')",
+      )
+      sqlite.run(
+        "INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id) VALUES ('pr_v',0,'TV','KXNFLRECYDS-1','yes','Al Dawes: 50+ receiving yards','gm_1')",
+      )
+      const shown = async () => {
+        await w.tell(tracked, snap())
+        await pass(3 * 60_000)
+        const drawn = sent.at(-1)!.aps!['content-state'] as CardState
+        return drawn.stakes.find((s) => s.kind === 'prediction')
+      }
+      expect(await shown()).toMatchObject({
+        value: '71%',
+        legs: [{ state: 'paused' }],
+      })
+      expect((await register({ revision: 4 })).status).toBe(200)
+      expect(await shown()).toMatchObject({ legs: [{ state: 'void' }] })
+      // An older app again: it says nothing.
+      await register()
+      expect(await shown()).toMatchObject({ legs: [{ state: 'paused' }] })
+    })
+
     it('ends the card at sign-out', async () => {
       await up()
       expect((await call('/sign-out', {})).status).toBe(204)
@@ -619,6 +648,15 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
       expect(over.legs.map((l) => l.state)).toEqual(['hit', 'missed', 'paused'])
       expect(over.prediction.value).toBeNull()
       expect(recorded()).toBe(before)
+      // Settled in between: its value counts in the Combo's, not its last price.
+      sqlite.run("UPDATE games SET status = 'live' WHERE id = 'gm_1'")
+      market('Tm', 'active')
+      sqlite.run(
+        "UPDATE kalshi_markets SET status = 'finalized', result = 'scalar', yes_bid = 0, yes_ask = 1, last_price = 0.2, settlement_value = 0.71 WHERE ticker = 'Td'",
+      )
+      const between = await read()
+      expect(between.legs.map((l) => l.state)).toEqual(['hit', 'open', 'void'])
+      expect(between.prediction.value).toBe('39%')
     })
   })
 
