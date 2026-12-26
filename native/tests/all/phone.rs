@@ -1,6 +1,8 @@
 //! The iPhone's screens, headless on demo data: every supported width and text size, with nothing
 //! past the edge or cut short, and the feed's end clear of the dock.
 
+#[path = "phone_card.rs"]
+mod card;
 #[path = "phone_alerts.rs"]
 mod alerts;
 #[path = "phone_ask.rs"]

@@ -4,7 +4,9 @@
 // IOS_APP_IDS in wrangler.jsonc needs the same value.
 SPORTSLINE_TEAM_ID = V9VDN6JF7R
 
-PRODUCT_BUNDLE_IDENTIFIER = dev.sportsline.phone
+// The live card's extension is this with .card after it.
+SPORTSLINE_BUNDLE_ID = dev.sportsline.phone
+PRODUCT_BUNDLE_IDENTIFIER = $(SPORTSLINE_BUNDLE_ID)
 // What people see. Raise it when a build is worth a new number; TestFlight groups builds by it.
 MARKETING_VERSION = 1.0
 // ios/testflight.sh sets the build number: the UTC time, so it only ever grows.

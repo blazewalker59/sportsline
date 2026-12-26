@@ -4,6 +4,7 @@
 //! a Mac it runs headless (`--snap`), which is how most of its screens are drawn and tested.
 
 pub mod alerts;
+pub mod card;
 pub mod ask;
 #[cfg(target_os = "ios")]
 mod auth_sheet;
@@ -106,6 +107,7 @@ pub struct Phone {
     pub settings: settings::Look,
     /// Alerts on this phone, and one just tapped.
     pub alerts: alerts::Look,
+    pub card: card::Look,
     /// What it asks for itself.
     pub ask: ask::Asks,
     /// The refresh that's going, if one is.
@@ -527,6 +529,7 @@ fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     crate::live::in_front(visible);
     moves::on_visibility(s, visible);
     alerts::on_visibility(s, visible);
+    card::on_visibility(s, visible);
     #[cfg(feature = "lineup")]
     lineup::on_visibility(s, visible);
     #[cfg(feature = "cash-out")]
@@ -695,6 +698,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     }
     changed |= refresh::poll(s, tx);
     changed |= alerts::poll(s, tx);
+    card::poll(s);
     #[cfg(feature = "cash-out")]
     {
         changed |= cash_out::poll(s, tx);
@@ -714,6 +718,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 
 fn setup(s: &mut State, _: rune::Waker) {
     alerts::install();
+    card::setup(s);
     s.phone.refresh.came_back();
     let prefs = crate::prefs::load();
     s.phone.predictions.dismissed = prefs.sharp_dismissed;
@@ -742,7 +747,7 @@ pub fn build() -> App<State> {
     let spec = AppSpec { poll: Some(poll), setup: Some(setup), ..AppSpec::new("Sportsline", (390.0, 844.0), app::init, view) };
     #[cfg(feature = "lineup")]
     let spec = AppSpec { scenes: lineup::SCENES, ..spec };
-    App::new(spec).on_visibility(on_visibility).on_remote_notification_token(alerts::on_token)
+    App::new(spec).on_visibility(on_visibility).on_remote_notification_token(alerts::on_token).on_open_url(card::on_open_url)
 }
 
 /// Development builds in the simulator: a tapped Alert opens the app with none of `ios/run.sh`'s
@@ -762,6 +767,7 @@ pub fn run() {
     dev_env();
     crate::prefs::enable();
     alerts::prepare();
+    card::prepare(&Config::from_env().base);
     let app = build();
     crate::backend::install(app.handle());
     crate::media::start(&Config::from_env().base);

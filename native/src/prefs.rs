@@ -49,6 +49,9 @@ pub struct Prefs {
     /// Who turned Alerts on, on this phone: their Viewer id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alerts_on: Option<String>,
+    /// The live card is switched off, on this phone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub card_off: bool,
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 

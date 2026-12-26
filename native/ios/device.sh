@@ -12,5 +12,5 @@ ID="${ID:-dev.sportsline.phone.personal}"
 # `loopback`: sign-in the way the Mac app does it, which the server already offers.
 xcodebuild -quiet -project ios/Sportsline.xcodeproj -scheme Sportsline -configuration Release \
   -destination "id=$PHONE" -derivedDataPath target/xcode-device -allowProvisioningUpdates -allowProvisioningDeviceRegistration build \
-  PRODUCT_BUNDLE_IDENTIFIER="$ID" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_ENTITLEMENTS=Personal.entitlements SPORTSLINE_FEATURES=loopback
+  SPORTSLINE_BUNDLE_ID="$ID" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_ENTITLEMENTS=Personal.entitlements SPORTSLINE_FEATURES=loopback
 xcrun devicectl device install app --device "$PHONE" target/xcode-device/Build/Products/Release-iphoneos/Sportsline.app

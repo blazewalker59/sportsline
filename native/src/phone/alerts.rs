@@ -73,6 +73,11 @@ impl Look {
         }
     }
 
+    /// Whether they're wanted, and what iOS says, once it's known who's asking.
+    pub fn chosen(&self) -> Option<(bool, Option<Permission>)> {
+        self.viewer.as_ref().map(|_| (self.wanted, self.system))
+    }
+
     /// Nothing is shown of Alerts a server can't send; offline, what this phone last knew.
     fn shown(&self) -> bool {
         self.server.map_or(self.wanted, |s| s.available)
@@ -459,7 +464,7 @@ pub fn settings(s: &State, f: Frame) -> Option<El> {
     if !a.shown() {
         return None;
     }
-    let mut c = col().key("alerts").w_full().min_w(0.0).gap(12.0).child(device(s, k));
+    let mut c = col().key("alerts").w_full().min_w(0.0).gap(12.0).child(device(s, k)).children(super::card::setting(s, k));
     c = match &s.more.alerts {
         Load::Ready(l) => c.child(levels(s, *l, k).opacity(if a.on() { 1.0 } else { 0.6 })),
         Load::Failed(why) => c.child(nav::trouble("alerts-error", "Couldn’t load your Alert levels.", why, State::load_alerts, k)),
@@ -470,41 +475,45 @@ pub fn settings(s: &State, f: Frame) -> Option<El> {
 
 fn device(s: &State, k: Sig) -> El {
     let a = &s.phone.alerts;
-    let line = panel(k).w_full().min_w(0.0).child(row().w_full().min_w(0.0).min_h(60.0).pl(16.0).pr(12.0).gap(12.0).center_y().children(
-        if a.system == Some(Permission::Denied) {
-            [
-                wrapping("Notifications are off for Sportsline").font(TEXT_SM_SEMI).color(k.fg).w(0.0).grow(1.0),
-                nav::small_key("alerts-open-settings", "Open Settings", k).on_press(|s: &mut State| {
-                    // Allowed there, they're on when the app is back.
-                    want(s, true);
-                    if let Err(e) = rune_notify::open_settings() {
-                        log::warn("alerts", format!("couldn't open Settings: {e:?}"));
-                    }
-                }),
-            ]
-        } else {
-            [wrapping("Alerts on this iPhone").font(TEXT_SM_SEMI).color(k.fg).w(0.0).grow(1.0), switch(a, k)]
-        },
-    ));
-    line.key("alerts-device")
+    if a.system == Some(Permission::Denied) {
+        // Allowed there, they're on when the app is back.
+        let open = open_settings("alerts-open-settings", k, |s| want(s, true));
+        return line("alerts-device", "Notifications are off for Sportsline", open, k);
+    }
+    let name = "Alerts on this iPhone";
+    line("alerts-device", name, toggle("alerts-switch", name, a.on(), a.turning.is_some(), k).on_press(turn), k)
 }
 
-fn switch(a: &Look, k: Sig) -> El {
-    let on = a.on();
+/// A setting of this iPhone's: its name and one control.
+pub fn line(key: &'static str, name: &str, control: El, k: Sig) -> El {
+    let name = wrapping(name).font(TEXT_SM_SEMI).color(k.fg).w(0.0).grow(1.0);
+    let body = row().w_full().min_w(0.0).min_h(60.0).pl(16.0).pr(12.0).gap(12.0).center_y().child(name).child(control);
+    panel(k).key(key).w_full().min_w(0.0).child(body)
+}
+
+pub fn open_settings(key: &'static str, k: Sig, first: fn(&mut State)) -> El {
+    nav::small_key(key, "Open Settings", k).on_press(move |s: &mut State| {
+        first(s);
+        if let Err(e) = rune_notify::open_settings() {
+            log::warn("alerts", format!("couldn't open Settings: {e:?}"));
+        }
+    })
+}
+
+pub fn toggle(key: &'static str, name: &'static str, on: bool, busy: bool, k: Sig) -> El {
     let track = if on { k.fg } else { k.well };
     let knob = el().size(27.0, 27.0).radius(14.0).fill(if on { k.bg } else { k.surface }).shadow(1.0, 3.0, rune::Color::BLACK.alpha(0.25));
     let body = row().w(52.0).h(32.0).px(2.5).center_y().radius(16.0).border(1.0, k.border).fill(track);
     let body = if on { body.child(el().grow(1.0)).child(knob) } else { body.child(knob) };
-    el().key("alerts-switch")
+    el().key(key)
         .role("switch")
-        .label("Alerts on this iPhone")
+        .label(name)
         .checked(on)
         .focusable(true)
         .size(60.0, TOUCH)
         .center()
-        .opacity(if a.turning.is_some() { 0.6 } else { 1.0 })
+        .opacity(if busy { 0.6 } else { 1.0 })
         .child(body)
-        .on_press(turn)
 }
 
 fn levels(s: &State, l: AlertLevels, k: Sig) -> El {

@@ -18,6 +18,15 @@ features=phone,lineup,cash-out profile=dev dir=debug
 # The simulator reads an app's identity, which its Keychain needs, from a section Xcode's own linker adds.
 set --
 [ "$PLATFORM_NAME" = iphonesimulator ] && set -- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$SRCROOT/Simulator.entitlements"
+# The live card's part of the app (ios/Bridge): ActivityKit speaks only Swift, so it's a small library cargo links in.
+sdk="$(xcrun --sdk "$PLATFORM_NAME" --show-sdk-path)" lib="target/$target/$dir/bridge"
+triple="arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET" mode=-O
+[ "$PLATFORM_NAME" = iphonesimulator ] && triple="$triple-simulator"
+[ "$CONFIGURATION" = Debug ] && mode="-Onone -DDEBUG"
+mkdir -p "$lib"
+xcrun swiftc -swift-version 5 $mode -g -wmo -parse-as-library -module-name Sportsline -target "$triple" -sdk "$sdk" \
+  -emit-library -static -o "$lib/libbridge.a" ios/Bridge/Bridge.swift ios/Card/CardState.swift
+set -- "$@" -L "native=$lib" -C "link-arg=-Wl,-force_load,$lib/libbridge.a" -C "link-arg=-L$sdk/usr/lib/swift" -C "link-arg=-L$(dirname "$(dirname "$(xcrun --find swiftc)")")/lib/swift/$PLATFORM_NAME"
 env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   DEVELOPER_DIR="$DEVELOPER_DIR" IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" \
   SPORTSLINE_BUILD="$CURRENT_PROJECT_VERSION" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none \

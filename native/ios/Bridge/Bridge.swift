@@ -1,0 +1,298 @@
+// The app's side of the live card (docs/design/iphone.md, "The live card"). The server starts, updates and ends the
+// card; the app hands over the tokens that let it, says when one is gone, and ends those that aren't the server's.
+//
+// iOS wakes the app for this with no window and the phone locked, so it needs nothing of the app's own state: Rust says
+// at launch what the Viewer wants, and the rest is here. Tokens are never logged.
+
+import ActivityKit
+import Foundation
+import Security
+import UIKit
+
+/// What the Viewer wants of it.
+private enum Want: Int32 {
+  /// Alerts are off, or nobody is signed in.
+  case nothing = 0
+  /// Alerts are on and the card is switched off: only whether there could be one, for the switch.
+  case off = 1
+  case on = 2
+}
+
+private struct Answer {
+  let status: Int
+  let body: Data
+}
+
+private struct Current: Decodable {
+  var available = false
+  var cardId: String?
+  var timestamp: Double?
+  var state: CardState?
+}
+
+@MainActor
+private final class Bridge {
+  static let shared = Bridge()
+
+  private var base = ""
+  private var service = ""
+  private var want = Want.nothing
+  /// Tells Rust whether the server has cards (0, 1, or -1: not known), and whether iOS allows them.
+  private var say: (@convention(c) (Int32, Int32) -> Void)?
+  private var available: Bool?
+  private var startToken: String?
+  /// What the server last took for this phone, since launch.
+  private var sentPhone: String?
+  private var sendingPhone = false
+  private var again = false
+  /// The update token the server last took, by card.
+  private var sentCards: [String: String] = [:]
+  private var watched: Set<String> = []
+  private var started = false
+  private let system = ActivityAuthorizationInfo()
+
+  // ---------------------------------------------------------------- From Rust
+
+  func start(base: String, service: String, want: Want, say: @escaping @convention(c) (Int32, Int32) -> Void) {
+    (self.base, self.service, self.want, self.say) = (base, service, want, say)
+    guard !started else { return }
+    started = true
+    for a in Activity<SportslineCard>.activities { watch(a) }
+    Task { for await a in Activity<SportslineCard>.activityUpdates { watch(a) } }
+    Task { for await t in Activity<SportslineCard>.pushToStartTokenUpdates { startToken = hex(t); await phone() } }
+    Task { for await _ in system.activityEnablementUpdates { tell(); await phone() } }
+    Task { for await _ in system.frequentPushEnablementUpdates { await phone() } }
+    Task { await look() }
+  }
+
+  func set(_ now: Want) {
+    guard now != want else { return }
+    want = now
+    if now != .on { endAll() }
+    Task { await look() }
+  }
+
+  func signedOut() {
+    // The server forgets this phone's part with its sign-in.
+    (want, sentPhone, sentCards, available) = (.nothing, nil, [:], nil)
+    registered = false
+    endAll()
+  }
+
+  // ---------------------------------------------------------------- This phone
+
+  /// Asks the server what's up, and settles what's here with it.
+  func look() async {
+    tell()
+    guard want != .nothing else { return await phone() }
+    guard let r = await send("GET", "live-activity?environment=\(environment)") else { return }
+    // 404: a server from before the card.
+    let now = r.status == 200 ? try? JSONDecoder().decode(Current.self, from: r.body) : nil
+    guard now != nil || r.status == 404 else { return }
+    available = now?.available ?? false
+    tell()
+    await phone()
+    guard want == .on, let now, now.available else { return }
+    let here = Activity<SportslineCard>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+    if let id = now.cardId, !here.contains(where: { $0.attributes.cardId == id }) {
+      // Swiped away while the app wasn't running.
+      await gone(id, "dismissed")
+    }
+    for a in here {
+      let id = a.attributes.cardId
+      if id == now.cardId {
+        if let s = now.state, let t = now.timestamp, t > (a.content.state.at ?? 0) {
+          let at = Date(timeIntervalSince1970: t)
+          await a.update(.init(state: s, staleDate: at.addingTimeInterval(360)), alertConfiguration: nil, timestamp: at)
+        }
+      } else if let t = a.pushToken {
+        // Another than the server's: a new one it hasn't heard of yet, or an old one, which it says to end.
+        sentCards[id] = nil
+        await card(a, t)
+      }
+    }
+  }
+
+  /// This phone's own record on the server: made, brought up to date, or taken away.
+  private func phone() async {
+    if sendingPhone { again = true; return }
+    sendingPhone = true
+    defer { sendingPhone = false }
+    repeat {
+      again = false
+      if want == .on && system.areActivitiesEnabled {
+        guard available == true, let token = startToken ?? Activity<SportslineCard>.pushToStartToken.map(hex) else { continue }
+        let frequent = system.frequentPushesEnabled
+        guard sentPhone != "\(token) \(frequent)" else { continue }
+        let body: [String: Any] = [
+          "environment": environment, "startToken": token, "frequentUpdates": frequent,
+          "ios": ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+        ]
+        registered = true
+        if let r = await send("POST", "live-activity/phone", body), r.status == 200 { sentPhone = "\(token) \(frequent)" }
+      } else if registered {
+        sentPhone = nil
+        if let r = await send("POST", "live-activity/phone/remove", [:]), r.status < 300 || r.status == 404 { registered = false }
+      }
+    } while again
+  }
+
+  /// The server may hold a start token of this phone's. Kept across launches, so that taking it back is tried until it's done.
+  private var registered: Bool {
+    get { mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    set {
+      guard let mark, newValue != registered else { return }
+      if newValue {
+        try? FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: mark.path, contents: Data(), attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+      } else {
+        try? FileManager.default.removeItem(at: mark)
+      }
+    }
+  }
+  private let mark = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+    .appendingPathComponent("Sportsline/live-card-registered")
+
+  private func tell() { say?(available.map { $0 ? 1 : 0 } ?? -1, system.areActivitiesEnabled ? 1 : 0) }
+
+  // ---------------------------------------------------------------- The cards
+
+  private func watch(_ a: Activity<SportslineCard>) {
+    guard watched.insert(a.id).inserted else { return }
+    if started, want != .on {
+      // One started just as it was turned off.
+      Task { await a.end(nil, dismissalPolicy: .immediate) }
+    }
+    Task { for await t in a.pushTokenUpdates { await card(a, t) } }
+    Task {
+      for await now in a.activityStateUpdates {
+        if now == .dismissed || now == .ended {
+          if want == .on { await gone(a.attributes.cardId, now == .dismissed ? "dismissed" : "ended") }
+          if now == .dismissed { break }
+        }
+      }
+    }
+  }
+
+  private func card(_ a: Activity<SportslineCard>, _ token: Data) async {
+    let id = a.attributes.cardId, token = hex(token)
+    guard want == .on, sentCards[id] != token else { return }
+    sentCards[id] = token
+    let r = await send("POST", "live-activity/cards/\(id)", ["updateToken": token])
+    if r?.status == 410 {
+      await a.end(nil, dismissalPolicy: .immediate)
+    } else if (r?.status ?? 500) >= 300, sentCards[id] == token {
+      sentCards[id] = nil // tried again when the app is next opened
+    }
+  }
+
+  private func gone(_ id: String, _ reason: String) async {
+    guard sentCards[id] != reason else { return }
+    sentCards[id] = reason
+    let r = await send("POST", "live-activity/cards/\(id)/remove", ["reason": reason])
+    if (r?.status ?? 500) >= 500 { sentCards[id] = nil }
+  }
+
+  private func endAll() {
+    for a in Activity<SportslineCard>.activities { Task { await a.end(nil, dismissalPolicy: .immediate) } }
+  }
+
+  // ---------------------------------------------------------------- The server
+
+  /// Tried again after a while when there's no answer, for as long as iOS lets the app run. The same key each time: it's done once.
+  private func send(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> Answer? {
+    guard path.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 32 }), let url = URL(string: "\(base)/api/v1/\(path)") else { return nil }
+    guard let signIn = signIn() else { return nil }
+    let app = UIApplication.shared
+    var hold = UIBackgroundTaskIdentifier.invalid
+    hold = app.beginBackgroundTask { app.endBackgroundTask(hold); hold = .invalid }
+    defer { if hold != .invalid { app.endBackgroundTask(hold) } }
+    var q = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+    q.httpMethod = method
+    q.setValue("Bearer \(signIn)", forHTTPHeaderField: "Authorization")
+    if let body {
+      q.httpBody = try? JSONSerialization.data(withJSONObject: body)
+      q.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      q.setValue(UUID().uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
+    }
+    for wait in [1.0, 4, 10, 0] {
+      if let (data, r) = try? await net.data(for: q), let status = (r as? HTTPURLResponse)?.statusCode {
+        if status < 500 && status != 429 {
+          if status >= 300 { NSLog("card: %@ %@ answered %d", method, path.split(separator: "/").prefix(2).joined(separator: "/"), status) }
+          return Answer(status: status, body: data)
+        }
+      }
+      if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+    }
+    return nil
+  }
+
+  /// No cookies, no cache: nothing of it is kept.
+  private let net = URLSession(configuration: .ephemeral)
+
+  /// The app's own sign-in. Rust keeps it readable only while the phone is unlocked; tokens come with it locked, so it's
+  /// made readable from the first unlock after a restart. It stays on this phone alone.
+  private func signIn() -> String? {
+    #if DEBUG
+    if let t = ProcessInfo.processInfo.environment["SPORTSLINE_TOKEN"], !t.isEmpty { return t }
+    #endif
+    let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service]
+    let wanted = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    var found: CFTypeRef?
+    let ask = item.merging([kSecReturnData: true, kSecReturnAttributes: true]) { a, _ in a }
+    guard SecItemCopyMatching(ask as CFDictionary, &found) == errSecSuccess, let it = found as? [CFString: Any],
+      let data = it[kSecValueData] as? Data, let token = String(data: data, encoding: .utf8), token.hasPrefix("sl_")
+    else { return nil }
+    if it[kSecAttrAccessible] as? String != wanted as String {
+      let s = SecItemUpdate(item as CFDictionary, [kSecAttrAccessible: wanted] as CFDictionary)
+      if s != errSecSuccess { NSLog("card: the sign-in stays unreadable while locked (%d)", s) }
+    }
+    return token
+  }
+}
+
+#if DEBUG
+private let environment = "sandbox"
+#else
+private let environment = "production"
+#endif
+
+private func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+
+// ---------------------------------------------------------------- What Rust calls (src/phone/card.rs)
+
+@_cdecl("sportsline_card_start")
+public func cardStart(_ base: UnsafePointer<CChar>, _ service: UnsafePointer<CChar>, _ want: Int32, _ say: @escaping @convention(c) (Int32, Int32) -> Void) {
+  let (base, service) = (String(cString: base), String(cString: service))
+  Task { @MainActor in
+    #if DEBUG
+    if await sample() { return }
+    #endif
+    Bridge.shared.start(base: base, service: service, want: Want(rawValue: want) ?? .nothing, say: say)
+  }
+}
+
+@_cdecl("sportsline_card_set")
+public func cardSet(_ want: Int32) { Task { @MainActor in Bridge.shared.set(Want(rawValue: want) ?? .nothing) } }
+
+@_cdecl("sportsline_card_look")
+public func cardLook() { Task { @MainActor in await Bridge.shared.look() } }
+
+@_cdecl("sportsline_card_signed_out")
+public func cardSignedOut() { Task { @MainActor in Bridge.shared.signedOut() } }
+
+#if DEBUG
+/// Development only: `SPORTSLINE_CARD` is a file with a card's state (a sample from the contract), shown at launch in
+/// place of the last. `SPORTSLINE_CARD_OLD` puts it out of date as soon as iOS allows, in two minutes.
+private func sample() async -> Bool {
+  let env = ProcessInfo.processInfo.environment
+  guard let path = env["SPORTSLINE_CARD"] else { return false }
+  for a in Activity<SportslineCard>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+  do {
+    let state = try JSONDecoder().decode(CardState.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+    let stale = Date(timeIntervalSinceNow: env["SPORTSLINE_CARD_OLD"] == nil ? 3600 : 8)
+    _ = try Activity.request(attributes: SportslineCard(cardId: env["SPORTSLINE_CARD_ID"] ?? "c_sample"), content: .init(state: state, staleDate: stale))
+  } catch { NSLog("card: %@", "\(error)") }
+  return env["SPORTSLINE_CARD_ID"] == nil
+}
+#endif
