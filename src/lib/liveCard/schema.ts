@@ -48,7 +48,7 @@ const cardLegSchema = z.object({
   target: whole(),
   /** For their side, 0–100; null unless open. */
   chance: int().min(0).max(100).nullish(),
-  state: z.enum(['open', 'hit', 'missed', 'paused']),
+  state: z.enum(['open', 'hit', 'missed', 'paused', 'void']),
 })
 
 const cardStarterSchema = z.object({
@@ -142,6 +142,8 @@ export const cardStartTokenInput = z.object({
   frequentUpdates: z.boolean(),
   /** iOS's major version. */
   ios: z.number().int().min(17).max(99),
+  /** The newest state the app can draw: 4 knows a `void` Leg. None is 3. */
+  revision: z.number().int().min(1).max(1_000).optional(),
 })
 export const cardIdInput = z.string().min(1).max(64)
 export const cardUpdateTokenInput = z.object({ updateToken: activityToken })

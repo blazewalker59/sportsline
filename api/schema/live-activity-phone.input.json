@@ -23,6 +23,11 @@
       "type": "integer",
       "minimum": 17,
       "maximum": 99
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
     }
   },
   "required": [

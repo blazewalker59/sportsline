@@ -198,7 +198,7 @@ export async function saveCardPhone(
         set: { environment, startToken, frequentUpdates, ios, updatedAt },
       }),
   ])
-  await tellCard(ctx.env, ctx.viewer.id, tokenId)
+  await tellCard(ctx.env, ctx.viewer.id, tokenId, input.revision ?? 3)
   return readCardPhone(ctx, tokenId, environment)
 }
 
@@ -218,9 +218,10 @@ export async function tellCard(
   env: CloudflareEnv,
   viewerId: string,
   tokenId?: string,
+  revision?: number,
 ): Promise<void> {
   try {
-    await cardOf(env, viewerId)?.phonesChanged(viewerId, tokenId)
+    await cardOf(env, viewerId)?.phonesChanged(viewerId, tokenId, revision)
   } catch (error) {
     console.warn('[live-card] not told of a phone', String(error))
   }

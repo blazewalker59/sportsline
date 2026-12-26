@@ -585,7 +585,10 @@ export const kalshiMarkets = sqliteTable('kalshi_markets', {
   /** The line a "greater than" market is over (299.5 for 300+). */
   floorStrike: real('floor_strike'),
   status: text('status'),
+  /** 'yes', 'no', or 'scalar': settled in between, at settlementValue. */
   result: text('result'),
+  /** What one YES contract pays (0–1), once it's determined. */
+  settlementValue: real('settlement_value'),
   updatedAt: text('updated_at').notNull(),
 })
 

@@ -337,6 +337,13 @@
       "when": 1798301707491,
       "tag": "0047_live_activity_phones",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1798313315753,
+      "tag": "0048_settlement_value",
+      "breakpoints": true
     }
   ]
 }

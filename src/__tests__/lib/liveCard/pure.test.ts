@@ -14,6 +14,7 @@ import { buildView, chooseLarge, fitState } from '@/lib/liveCard/view'
 import { cardWords } from '@/lib/liveCard/words'
 import {
   cardLegs,
+  forRevision,
   lastName,
   shortNames,
   statLine,
@@ -72,7 +73,7 @@ const kept = (
 
 describe('the shared samples', () => {
   const files = readdirSync(samples)
-  it('are all here', () => expect(files).toHaveLength(24))
+  it('are all here', () => expect(files).toHaveLength(25))
   it.each(files.filter((f) => f !== 'odd.json'))('%s is a state', (f) => {
     const sample: unknown = JSON.parse(readFileSync(join(samples, f), 'utf8'))
     // Exactly: nothing in it the schema doesn't know.
@@ -620,6 +621,37 @@ describe('Legs', () => {
         }),
       ).now,
     ).toBeNull()
+  })
+
+  it('is void once settled in between, for apps that know it', () => {
+    const l = one(
+      leg(
+        {},
+        {
+          market: { status: 'finalized', result: 'scalar' },
+          game: { status: 'final', box: box('6') },
+        },
+      ),
+    )
+    expect(l).toMatchObject({ state: 'void', chance: null })
+    const stake = {
+      kind: 'prediction',
+      name: '',
+      versus: null,
+      mine: null,
+      theirs: null,
+      value: '29%',
+      url: '',
+      legs: [l],
+      moreLegs: 0,
+    } as CardState['stakes'][number]
+    const seen = (revision?: number) => forRevision([stake], revision)[0]
+    expect(seen(4).legs![0].state).toBe('void')
+    for (const old of [3, undefined])
+      expect(seen(old)).toMatchObject({
+        value: '29%',
+        legs: [{ state: 'paused' }],
+      })
   })
 
   it('is paused when its market stops with no result', () => {

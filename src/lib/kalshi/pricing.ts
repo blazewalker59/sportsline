@@ -12,13 +12,19 @@ export interface Book {
   yesBid: number | null
   yesAsk: number | null
   lastPrice: number | null
+  /** What a YES contract settled at (0–1), once it has. */
+  settlementValue?: number | null
 }
 
 /** No resting orders on either side: Kalshi's $0 bid / $1 ask. */
 const isEmptyBook = (b: Book) => (b.yesBid ?? 0) <= 0 && (b.yesAsk ?? 1) >= 1
 
-/** A market's YES chance (0–1) from its book, else its last trade. */
+/**
+ * A market's YES chance (0–1): what it settled at once it has, which can be
+ * in between (a Player who never played), else its book, else its last trade.
+ */
 export function bookChance(b: Book): number | null {
+  if (b.settlementValue != null) return b.settlementValue
   if (!isEmptyBook(b) && b.yesBid !== null && b.yesAsk !== null && b.yesAsk > 0)
     return (b.yesBid + b.yesAsk) / 2
   return b.lastPrice

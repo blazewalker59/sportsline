@@ -7,7 +7,7 @@
 import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { loadAccount } from './account'
 import { markets as fetchMarkets } from './client'
-import { dollars, rememberMarkets } from './markets'
+import { dollars, rememberMarkets, settlementOf } from './markets'
 import { bookChance, predictionYesChance } from './pricing'
 import type { KalshiMarket } from './client'
 import type { CloudflareEnv } from '@/lib/db'
@@ -144,6 +144,7 @@ export function chanceOf(m: KalshiMarket): number | null {
     yesBid: m.yes_bid_dollars ? dollars(m.yes_bid_dollars) : null,
     yesAsk: m.yes_ask_dollars ? dollars(m.yes_ask_dollars) : null,
     lastPrice: m.last_price_dollars ? dollars(m.last_price_dollars) : null,
+    settlementValue: settlementOf(m),
   })
 }
 
