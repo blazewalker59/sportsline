@@ -22,6 +22,7 @@ import {
   timelinePlayerSchema,
 } from './schemas'
 import { CONFERENCES } from '@/lib/model/leagues'
+import { cardPhoneSchema, currentCardSchema } from '@/lib/liveCard/schema'
 
 const int = () => z.number().int()
 
@@ -313,4 +314,6 @@ export const ENTITY_SCHEMAS = {
   'followables.response': followablesSchema,
   'alerts.response': alertLevelsSchema,
   'phone-alerts.response': phoneAlertsSchema,
+  'live-activity.response': currentCardSchema,
+  'live-activity-phone.response': cardPhoneSchema,
 } as const

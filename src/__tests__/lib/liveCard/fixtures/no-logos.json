@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_6",
+      "league": "CBB",
+      "state": "live",
+      "period": "H2",
+      "clock": "11:09",
+      "away": {
+        "abbr": "UNCG",
+        "logo": null,
+        "color": null,
+        "score": 101
+      },
+      "home": {
+        "abbr": "SEMO",
+        "logo": null,
+        "color": "#C8102E",
+        "score": 99
+      },
+      "url": "/?game=gm_6&day=2026-12-26"
+    }
+  ],
+  "more": 0,
+  "line": null,
+  "stakes": []
+}

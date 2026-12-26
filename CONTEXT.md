@@ -274,6 +274,10 @@ _Avoid_: notification, push, ping
 How much one Alert source sends a Viewer. Following: scores and finals, finals only, or off. Predictions: key moments, key moments plus every score in its Games, or off. Fantasy: key events for both sides' Starters, for the Viewer's own only, or off.
 _Avoid_: notification settings, preferences
 
+**Live Activity**:
+The one card Sportsline keeps on a Viewer's iPhone Lock Screen while Games that matter to them are on: those with an open Prediction of theirs, a Starter of their own, or a Team they follow. It comes and goes by itself. An Alert about a Game on it lights the card instead of arriving as a notification, never both; without a card, Alerts arrive as they always have.
+_Avoid_: widget, banner, live notification
+
 **Viewer**:
 A person signed in to Sportsline, who owns a set of Follows. Sportsline is only for Viewers: a signed-out visitor sees the landing page and nothing else.
 _Avoid_: user, account, member

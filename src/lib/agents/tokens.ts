@@ -9,6 +9,7 @@ import type { tokenScopeSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
 import { apiTokens } from '@/lib/db/schema'
 import { forgetPhone } from '@/lib/push/phones'
+import { forgetCardPhone } from '@/lib/liveCard/phones'
 
 /** Marks a Sportsline token, so a leaked one is easy to spot and scan for. */
 const TOKEN_PREFIX = 'sl_'
@@ -176,6 +177,7 @@ export async function revokeDevice(
         ),
       ),
     forgetPhone(db, tokenId),
+    forgetCardPhone(db, tokenId),
   ])
 }
 

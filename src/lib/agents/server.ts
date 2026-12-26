@@ -27,11 +27,13 @@ import { getCloudflareEnv } from '@/lib/db'
 import {
   apiTokens,
   kalshiTradeKeys,
+  liveActivityPhones,
   pushSubscriptions,
   tradeProposals,
 } from '@/lib/db/schema'
 import { viewerTrendRecord } from '@/lib/sharp/trendRecord'
 import { UserError } from '@/lib/userError'
+import { tellCard } from '@/lib/liveCard/phones'
 
 /** Enough for a few Agents; more is likely tokens nobody revoked. */
 const MAX_ACTIVE_TOKENS = 10
@@ -136,7 +138,16 @@ export const revokeApiToken = createServerFn({ method: 'POST' })
             eq(pushSubscriptions.viewerId, viewerId),
           ),
         ),
+      db
+        .delete(liveActivityPhones)
+        .where(
+          and(
+            eq(liveActivityPhones.tokenId, data.id),
+            eq(liveActivityPhones.viewerId, viewerId),
+          ),
+        ),
     ])
+    await tellCard(getCloudflareEnv(), viewerId)
   })
 
 /**

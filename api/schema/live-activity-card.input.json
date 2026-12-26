@@ -1,0 +1,16 @@
+{
+  "title": "live-activity-card.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "updateToken": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 400,
+      "pattern": "^(?:[0-9A-Fa-f]{2})+$"
+    }
+  },
+  "required": [
+    "updateToken"
+  ]
+}

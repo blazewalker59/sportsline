@@ -1,0 +1,34 @@
+{
+  "title": "live-activity-phone.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "environment": {
+      "type": "string",
+      "enum": [
+        "production",
+        "sandbox"
+      ]
+    },
+    "startToken": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 400,
+      "pattern": "^(?:[0-9A-Fa-f]{2})+$"
+    },
+    "frequentUpdates": {
+      "type": "boolean"
+    },
+    "ios": {
+      "type": "integer",
+      "minimum": 17,
+      "maximum": 99
+    }
+  },
+  "required": [
+    "environment",
+    "startToken",
+    "frequentUpdates",
+    "ios"
+  ]
+}

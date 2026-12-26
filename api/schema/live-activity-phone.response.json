@@ -1,0 +1,22 @@
+{
+  "title": "live-activity-phone.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LiveCardPhone",
+  "$defs": {
+    "LiveCardPhone": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "available",
+        "on"
+      ]
+    }
+  }
+}

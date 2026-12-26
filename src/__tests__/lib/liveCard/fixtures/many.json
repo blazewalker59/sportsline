@@ -1,0 +1,112 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_1",
+      "league": "NFL",
+      "state": "live",
+      "period": "Q4",
+      "clock": "1:42",
+      "away": {
+        "abbr": "BUF",
+        "logo": "nfl/buf",
+        "color": "#00338D",
+        "score": 27
+      },
+      "home": {
+        "abbr": "KC",
+        "logo": "nfl/kc",
+        "color": "#E31837",
+        "score": 24
+      },
+      "url": "/?game=gm_1&day=2026-12-26"
+    },
+    {
+      "id": "gm_2",
+      "league": "NFL",
+      "state": "live",
+      "period": "Q3",
+      "clock": "8:05",
+      "away": {
+        "abbr": "CLE",
+        "logo": "nfl/cle",
+        "color": "#311D00",
+        "score": 17
+      },
+      "home": {
+        "abbr": "PIT",
+        "logo": "nfl/pit",
+        "color": "#FFB612",
+        "score": 20
+      },
+      "url": "/?game=gm_2&day=2026-12-26"
+    },
+    {
+      "id": "gm_3",
+      "league": "NBA",
+      "state": "live",
+      "period": "Half",
+      "clock": null,
+      "away": {
+        "abbr": "BOS",
+        "logo": "nba/bos",
+        "color": "#007A33",
+        "score": 58
+      },
+      "home": {
+        "abbr": "NYK",
+        "logo": "nba/ny",
+        "color": "#006BB6",
+        "score": 61
+      },
+      "url": "/?game=gm_3&day=2026-12-26"
+    },
+    {
+      "id": "gm_4",
+      "league": "NFL",
+      "state": "final",
+      "period": null,
+      "clock": null,
+      "away": {
+        "abbr": "DAL",
+        "logo": "nfl/dal",
+        "color": "#003594",
+        "score": 10
+      },
+      "home": {
+        "abbr": "PHI",
+        "logo": "nfl/phi",
+        "color": "#004C54",
+        "score": 34
+      },
+      "url": "/?game=gm_4&day=2026-12-26"
+    }
+  ],
+  "more": 3,
+  "line": {
+    "text": "Your Allen · Touchdown",
+    "moment": true,
+    "scored": "away"
+  },
+  "stakes": [
+    {
+      "kind": "fantasy",
+      "name": "Team Alpha",
+      "versus": "Rivals",
+      "mine": "98.4",
+      "theirs": "87.1",
+      "value": null,
+      "url": "/?scope=fantasy&matchup=lg_1"
+    },
+    {
+      "kind": "prediction",
+      "name": "Bills win",
+      "versus": null,
+      "mine": null,
+      "theirs": null,
+      "value": "81%",
+      "url": "/?scope=predictions&prediction=pr_1"
+    }
+  ]
+}

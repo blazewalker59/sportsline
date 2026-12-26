@@ -301,6 +301,11 @@ export async function deliverAlerts(
         sendAlert(r, alertMessage(item, r.reason), senders, {
           topic: item.gameId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
           onFailed: failures?.note,
+          moment: {
+            viewerId: r.viewerId,
+            id: item.id,
+            gameIds: [item.gameId],
+          },
         }),
       ),
     )

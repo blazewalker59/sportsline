@@ -175,7 +175,7 @@ export async function sendApns(
   return 'failed'
 }
 
-function reasonOf(answer: string): string {
+export function reasonOf(answer: string): string {
   try {
     const { reason } = JSON.parse(answer) as { reason?: unknown }
     if (typeof reason === 'string' && /^\w{1,60}$/.test(reason)) return reason

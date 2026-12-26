@@ -1,0 +1,112 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_000000000000000000000000000000",
+      "league": "NBA",
+      "state": "live",
+      "period": "4OT",
+      "clock": "12:00",
+      "away": {
+        "abbr": "WWWWW",
+        "logo": "nba/phx",
+        "color": "#FFFFFF",
+        "score": 188
+      },
+      "home": {
+        "abbr": "WWWWW",
+        "logo": "nba/utah",
+        "color": "#000000",
+        "score": 188
+      },
+      "url": "/?game=gm_000000000000000000000000000000&day=2026-12-26"
+    },
+    {
+      "id": "gm_000000000000000000000000000001",
+      "league": "NBA",
+      "state": "live",
+      "period": "4OT",
+      "clock": "12:00",
+      "away": {
+        "abbr": "WWWWW",
+        "logo": "nba/phx",
+        "color": "#FFFFFF",
+        "score": 188
+      },
+      "home": {
+        "abbr": "WWWWW",
+        "logo": "nba/utah",
+        "color": "#000000",
+        "score": 188
+      },
+      "url": "/?game=gm_000000000000000000000000000001&day=2026-12-26"
+    },
+    {
+      "id": "gm_000000000000000000000000000002",
+      "league": "NBA",
+      "state": "live",
+      "period": "4OT",
+      "clock": "12:00",
+      "away": {
+        "abbr": "WWWWW",
+        "logo": "nba/phx",
+        "color": "#FFFFFF",
+        "score": 188
+      },
+      "home": {
+        "abbr": "WWWWW",
+        "logo": "nba/utah",
+        "color": "#000000",
+        "score": 188
+      },
+      "url": "/?game=gm_000000000000000000000000000002&day=2026-12-26"
+    },
+    {
+      "id": "gm_000000000000000000000000000003",
+      "league": "NBA",
+      "state": "live",
+      "period": "4OT",
+      "clock": "12:00",
+      "away": {
+        "abbr": "WWWWW",
+        "logo": "nba/phx",
+        "color": "#FFFFFF",
+        "score": 188
+      },
+      "home": {
+        "abbr": "WWWWW",
+        "logo": "nba/utah",
+        "color": "#000000",
+        "score": 188
+      },
+      "url": "/?game=gm_000000000000000000000000000003&day=2026-12-26"
+    }
+  ],
+  "more": 12,
+  "line": {
+    "text": "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+    "moment": true,
+    "scored": "home"
+  },
+  "stakes": [
+    {
+      "kind": "fantasy",
+      "name": "WWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+      "versus": "WWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+      "mine": "1,234.56",
+      "theirs": "1,234.56",
+      "value": null,
+      "url": "/?scope=fantasy&matchup=lg_1"
+    },
+    {
+      "kind": "prediction",
+      "name": "WWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+      "versus": null,
+      "mine": null,
+      "theirs": null,
+      "value": "100%",
+      "url": "/?scope=predictions&prediction=pr_1"
+    }
+  ]
+}

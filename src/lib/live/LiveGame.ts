@@ -54,6 +54,8 @@ import { isAlertCandidate } from '@/lib/push/alerts'
 import { deliverAlerts } from '@/lib/push/deliver'
 import { alertSenders } from '@/lib/push/send'
 import { PushFailures } from '@/lib/push/failures'
+import { cardSender } from '@/lib/liveCard/send'
+import { CardWatch } from '@/lib/liveCard/watch'
 import { reportError } from '@/lib/ops/errors'
 import { canonicalStart } from '@/lib/time/instant'
 
@@ -125,6 +127,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
   private knownPlayers = new Map<string, string>()
   /** The poll in progress, so the next waits its turn (see exclusive). */
   private polling: Promise<unknown> = Promise.resolve()
+  private cards = new CardWatch(this.ctx.storage, this.env)
 
   /**
    * Start (or keep) tracking this Game. Idempotent; the schedule sync calls
@@ -698,6 +701,11 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
       )
     }
 
+    // The iPhones' Live Activities (docs/adr/0017). The poll doesn't wait;
+    // an Alert that may light one does, so the card has the new score.
+    const cardsTold = this.cards.tell(game, snapshot)
+    this.ctx.waitUntil(cardsTold)
+
     // Alerts (CONTEXT.md): only news, never backfilled history; a failure
     // here must never stop the Game being tracked.
     if (!backfilling) {
@@ -709,7 +717,7 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
           : [],
       )
       if (fresh.length > 0) {
-        await this.sendAlerts(db, fresh).catch((error: unknown) =>
+        await this.sendAlerts(db, fresh, cardsTold).catch((error: unknown) =>
           reportError(this.env, 'alerts', error, { gameId: game.gameId }),
         )
       }
@@ -729,9 +737,14 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
   private async sendAlerts(
     db: Database,
     items: Array<TimelineItem>,
+    cardsTold: Promise<void>,
   ): Promise<void> {
-    const senders = alertSenders(this.env)
-    if (!senders) return
+    const configured = alertSenders(this.env)
+    if (!configured) return
+    const senders = {
+      ...configured,
+      cards: cardSender(this.env, db, cardsTold),
+    }
     const log =
       (await this.ctx.storage.get<Record<string, Array<number>>>(
         ALERT_LOG_KEY,

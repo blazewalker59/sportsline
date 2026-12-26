@@ -37,6 +37,7 @@ import { dbFromD1 } from '@/lib/db'
 import { apiTokens, user, verification } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
 import { forgetPhone } from '@/lib/push/phones'
+import { forgetCardPhone, tellCard } from '@/lib/liveCard/phones'
 
 export const CONNECT_PATH = '/native/connect'
 export const COMPLETE_PATH = '/native/connect/complete'
@@ -522,7 +523,9 @@ async function retireOldDevices(
         .set({ revokedAt: at })
         .where(and(eq(apiTokens.id, id), eq(apiTokens.viewerId, viewerId))),
       forgetPhone(db, id),
+      forgetCardPhone(db, id),
     ])
+    await tellCard(env, viewerId, id)
   }
 }
 
