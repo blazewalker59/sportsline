@@ -256,6 +256,46 @@
                         }
                       ]
                     },
+                    "upcoming": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "startsAt": {
+                                "type": "integer"
+                              },
+                              "opponent": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "home": {
+                                "type": "boolean"
+                              },
+                              "tbd": {
+                                "type": "boolean"
+                              },
+                              "period": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "startsAt",
+                              "opponent",
+                              "home",
+                              "tbd",
+                              "period"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "cells": {
                       "type": "object",
                       "propertyNames": {
