@@ -52,6 +52,7 @@ import { scoringLeaders } from './leaders'
 import { AVAILABLE_LIMIT, readEspnAvailable } from './freeAgents'
 import { movePeriods, rosteredBy, settleMove } from './moves'
 import { injuryEvents, rostersDue, rostersOf, whoHasOptions } from './whoHas'
+import type { BatchItem } from 'drizzle-orm/batch'
 import type { NextGame } from './proSchedule'
 import type { ActivityPlayer, LeagueActivity } from './activity'
 import type { EspnSession, PlayerCard } from './client'
@@ -69,6 +70,7 @@ import type {
 } from './matchup'
 import type { FantasySport } from './sports'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import { chunk } from '@/lib/live/identity'
 import { dbFromD1 } from '@/lib/db'
 import {
   espnAccounts,
@@ -481,28 +483,7 @@ export async function storeMatchup(
 ): Promise<void> {
   if (view) {
     await attachMatchup(db, row, view)
-    await db
-      .delete(fantasyPlayers)
-      .where(eq(fantasyPlayers.leagueRowId, row.id))
-    const rows = [
-      ...view.mine.lineup.map((p) => ({ p, side: 'mine' as const })),
-      ...(view.opponent?.lineup ?? []).map((p) => ({
-        p,
-        side: 'opponent' as const,
-      })),
-    ].map(({ p, side }) => ({
-      leagueRowId: row.id,
-      espnId: p.espnId,
-      side,
-      playerId: p.playerId ?? null,
-      starter: p.starter,
-    }))
-    for (let i = 0; i < rows.length; i += 15) {
-      await db
-        .insert(fantasyPlayers)
-        .values(rows.slice(i, i + 15))
-        .onConflictDoNothing()
-    }
+    await storePlayers(db, row.id, view)
     await recordRacePoint(db, row.id, view)
   }
   await db
@@ -520,6 +501,86 @@ export async function storeMatchup(
       updatedAt: new Date().toISOString(),
     })
     .where(eq(fantasyLeagues.id, row.id))
+}
+
+/**
+ * Who's in a Matchup, for the feed and Alerts. A sync runs every 30 seconds
+ * while a Game is live and rarely finds anyone moved, so only the difference
+ * is written. All of it in one batch, which D1 runs as a transaction: a Play
+ * landing meanwhile finds the old Lineup or the new one, never half of it.
+ */
+async function storePlayers(
+  db: Database,
+  rowId: string,
+  view: MatchupView,
+): Promise<void> {
+  const keyOf = (r: { side: string; espnId: number }) => `${r.side}:${r.espnId}`
+  const wanted = new Map<string, typeof fantasyPlayers.$inferInsert>()
+  const add = (side: 'mine' | 'opponent', lineup: Array<LineupPlayer>) => {
+    for (const p of lineup) {
+      const r = {
+        leagueRowId: rowId,
+        espnId: p.espnId,
+        side,
+        playerId: p.playerId ?? null,
+        starter: p.starter,
+      }
+      // Listed twice: the first one counts.
+      if (!wanted.has(keyOf(r))) wanted.set(keyOf(r), r)
+    }
+  }
+  add('mine', view.mine.lineup)
+  add('opponent', view.opponent?.lineup ?? [])
+  const stored = new Map(
+    (
+      await db
+        .select()
+        .from(fantasyPlayers)
+        .where(eq(fantasyPlayers.leagueRowId, rowId))
+    ).map((r) => [keyOf(r), r]),
+  )
+  const gone = [...stored].flatMap(([key, r]) => (wanted.has(key) ? [] : [r]))
+  const changed = [...wanted].flatMap(([key, r]) => {
+    const was = stored.get(key)
+    return was && was.playerId === r.playerId && was.starter === r.starter
+      ? []
+      : [r]
+  })
+  const writes: Array<BatchItem<'sqlite'>> = []
+  for (const side of ['mine', 'opponent'] as const) {
+    const ids = gone.filter((r) => r.side === side).map((r) => r.espnId)
+    for (const part of chunk(ids, 90))
+      writes.push(
+        db
+          .delete(fantasyPlayers)
+          .where(
+            and(
+              eq(fantasyPlayers.leagueRowId, rowId),
+              eq(fantasyPlayers.side, side),
+              inArray(fantasyPlayers.espnId, part),
+            ),
+          ),
+      )
+  }
+  for (const part of chunk(changed, 15))
+    writes.push(
+      db
+        .insert(fantasyPlayers)
+        .values(part)
+        .onConflictDoUpdate({
+          target: [
+            fantasyPlayers.leagueRowId,
+            fantasyPlayers.espnId,
+            fantasyPlayers.side,
+          ],
+          set: {
+            playerId: sql`excluded.player_id`,
+            starter: sql`excluded.starter`,
+          },
+        }),
+    )
+  const [first, ...rest] = writes
+  if (first) await db.batch([first, ...rest])
 }
 
 /** Race points older than this go, whatever their period. */

@@ -5,6 +5,7 @@
 
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { atomicBatch } from '../../helpers/atomicBatch'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import basketball from '../../fixtures/fantasy/basketball-category-matchup.json'
 import type * as Db from '@/lib/db'
@@ -316,6 +317,126 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
         )
         .all(),
     ).toHaveLength(1)
+  })
+
+  describe('who is in a Matchup', () => {
+    type Row = { espn_id: number; side: string; starter: number }
+    const query = (sql: string) =>
+      (
+        sqlite as unknown as {
+          query: (q: string) => { all: () => Array<Record<string, unknown>> }
+        }
+      )
+        .query(sql)
+        .all()
+    const stored = () =>
+      query(
+        'SELECT espn_id, side, starter FROM fantasy_players ORDER BY side, espn_id',
+      ) as unknown as Array<Row>
+    /** Every row written to the table, in order. */
+    const written = () =>
+      query('SELECT what, espn_id FROM written ORDER BY rowid').map(
+        (r) => `${r.what} ${r.espn_id}`,
+      )
+    const store = async (view: MatchupView) => {
+      const { fantasyLeagues } = await import('@/lib/db/schema')
+      const [row] = await db.select().from(fantasyLeagues)
+      await sync.storeMatchup(db, row!, view, {
+        season: 2026,
+        teamId: 1,
+        lastError: null,
+        standings: null,
+        leaders: null,
+      })
+    }
+    /** A Matchup of these ESPN ids, a negative one benched. */
+    const matchup = (mine: Array<number>, theirs: Array<number>) => {
+      const base = baseballView()
+      const lineup = (ids: Array<number>) =>
+        ids.map((id) => ({
+          ...base.mine.lineup[0]!,
+          espnId: Math.abs(id),
+          name: `Player ${Math.abs(id)}`,
+          starter: id > 0,
+        }))
+      return {
+        ...base,
+        mine: { ...base.mine, lineup: lineup(mine) },
+        opponent: { ...base.mine, lineup: lineup(theirs) },
+      }
+    }
+
+    beforeEach(() => {
+      sqlite.run(
+        "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,name,updated_at) VALUES ('u1~baseball~1','u1','baseball','sleeper','1',2026,'Dynasty','x')",
+      )
+      sqlite.run('CREATE TABLE written (what TEXT, espn_id INTEGER)')
+      for (const [what, row] of [
+        ['insert', 'new'],
+        ['update', 'new'],
+        ['delete', 'old'],
+      ])
+        sqlite.run(
+          `CREATE TRIGGER on_${what} AFTER ${what} ON fantasy_players BEGIN INSERT INTO written VALUES ('${what}', ${row}.espn_id); END`,
+        )
+    })
+
+    it('writes nothing when nobody moved', async () => {
+      await store(matchup([1, 2, -3], [4, 5]))
+      expect(written()).toHaveLength(5)
+      sqlite.run('DELETE FROM written')
+      await store(matchup([1, 2, -3], [4, 5]))
+      expect(written()).toEqual([])
+    })
+
+    it('writes only who came, went or changed place', async () => {
+      await store(matchup([1, 2, -3], [4, 5]))
+      sqlite.run('DELETE FROM written')
+      // 2 to the bench, 3 starts, 5 is dropped and 6 added; 4 moves teams.
+      await store(matchup([1, -2, 3, 4], [6]))
+      expect(written().sort()).toEqual([
+        'delete 4',
+        'delete 5',
+        'insert 4',
+        'insert 6',
+        'update 2',
+        'update 3',
+      ])
+      expect(stored()).toEqual([
+        { espn_id: 1, side: 'mine', starter: 1 },
+        { espn_id: 2, side: 'mine', starter: 0 },
+        { espn_id: 3, side: 'mine', starter: 1 },
+        { espn_id: 4, side: 'mine', starter: 1 },
+        { espn_id: 6, side: 'opponent', starter: 1 },
+      ])
+    })
+
+    it('keeps the first of a Player listed twice', async () => {
+      await store(matchup([1, -1], []))
+      expect(stored()).toEqual([{ espn_id: 1, side: 'mine', starter: 1 }])
+      sqlite.run('DELETE FROM written')
+      await store(matchup([1, -1], []))
+      expect(written()).toEqual([])
+    })
+
+    it('changes a whole Lineup at once, or not at all', async () => {
+      atomicBatch(
+        sqlite as unknown as Parameters<typeof atomicBatch>[0],
+        db as unknown as Parameters<typeof atomicBatch>[1],
+      )
+      await store(matchup([1, 2, 3], [4, 5]))
+      const before = stored()
+      // The last write of a new opponent fails: nobody has gone missing.
+      sqlite.run(
+        "CREATE TRIGGER refuse BEFORE INSERT ON fantasy_players WHEN new.espn_id = 49 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      )
+      const next = Array.from({ length: 40 }, (_, i) => i + 10)
+      await expect(store(matchup([1, 2, 3], next))).rejects.toThrow()
+      expect(stored()).toEqual(before)
+      sqlite.run('DROP TRIGGER refuse')
+      await store(matchup([1, 2, 3], next))
+      expect(stored()).toHaveLength(43)
+    })
   })
 
   it('keeps a league error on that league, and signs the account out on 401', async () => {
