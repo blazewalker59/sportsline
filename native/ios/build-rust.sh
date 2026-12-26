@@ -25,7 +25,7 @@ triple="arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET" mode=-O
 [ "$CONFIGURATION" = Debug ] && mode="-Onone -DDEBUG"
 mkdir -p "$lib"
 xcrun swiftc -swift-version 5 $mode -g -wmo -parse-as-library -module-name Sportsline -target "$triple" -sdk "$sdk" \
-  -emit-library -static -o "$lib/libbridge.a" ios/Bridge/*.swift ios/Card/CardState.swift
+  -emit-library -static -o "$lib/libbridge.a" -emit-module-path "$lib/Sportsline.swiftmodule" ios/Bridge/*.swift ios/Card/CardState.swift
 # cargo links again only when it's told something else, so the library is named for what it's made of.
 named="$lib/bridge-$(cat ios/Bridge/*.swift ios/Card/CardState.swift | shasum -a 256 | cut -c1-16).a"
 mv "$lib/libbridge.a" "$named"
