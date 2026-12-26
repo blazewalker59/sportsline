@@ -15,9 +15,6 @@ sent="${2:-}"
 case "$sent" in ""|/*) ;; *) sent="$OLDPWD/$sent" ;; esac
 case "$mode" in --check|--package|--upload) ;; --send) [ -f "$sent" ] || { echo "no such ipa: $sent" >&2; exit 2; } ;; *) sed -n '2,12p' "$0"; exit 2 ;; esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-# Setting a Lineup isn't approved for a phone (docs/design/iphone.md, "ROSTER").
-case ",${SPORTSLINE_FEATURES:-},${FEATURES:-}," in *lineup*) echo "testflight.sh: not with lineup" >&2; exit 2 ;; esac
-if grep -Eq '^default *=.*lineup' Cargo.toml || grep -q 'lineup' ios/App.xcconfig ios/Sportsline.xcodeproj/project.pbxproj; then echo "testflight.sh: lineup is switched on in the project" >&2; exit 2; fi
 fail() { echo "testflight.sh: $*" >&2; exit 1; }
 team="$(sed -n 's/^SPORTSLINE_TEAM_ID *= *//p' ios/App.xcconfig)"
 if [ "$mode" != --check ]; then

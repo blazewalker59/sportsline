@@ -360,6 +360,10 @@ impl State {
                 {
                     self.phone.moves.viewer = Some(b.me.viewer.id.clone());
                 }
+                #[cfg(feature = "cash-out")]
+                {
+                    self.phone.sales.signed_in(&b.me.viewer.id);
+                }
                 self.more.price_display = b.me.price_display;
                 self.account.follows = b.me.follows.clone();
                 self.account.read_at = b.me.read_at.clone();
@@ -496,6 +500,8 @@ impl State {
             Response::Roster(a) => return crate::phone::moves::apply(self, *a),
             #[cfg(feature = "lineup")]
             Response::Lineup(a) => return crate::phone::lineup::apply(self, *a),
+            #[cfg(feature = "cash-out")]
+            Response::Sale(a) => return crate::phone::cash_out::apply(self, *a),
             other => return self.apply_action(other),
         }
         true

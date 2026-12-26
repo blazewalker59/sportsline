@@ -24,6 +24,8 @@ impl Moving {
     }
 }
 
+pub type Flip = Box<dyn Fn(&mut State)>;
+
 pub struct Item {
     pub id: String,
     pub name: String,
@@ -31,7 +33,7 @@ pub struct Item {
     /// Shown; else faded, with Show for its key.
     pub on: bool,
     /// None: it can't be hidden.
-    pub flip: Option<Box<dyn Fn(&mut State)>>,
+    pub flip: Option<Flip>,
 }
 
 /// `at` is where the one being carried is kept; `put` moves one from here to there.

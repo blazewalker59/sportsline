@@ -334,6 +334,10 @@ pub fn view(s: &State, f: Frame) -> El {
                 .child(row().pt(6.0).child(link_key("kalshi-fix", "Check the key", "Check the Kalshi key on the web", site, k))),
         );
     }
+    #[cfg(feature = "cash-out")]
+    {
+        body = body.children(super::cash_out::rows(s, None, k));
+    }
     if !open.is_empty() {
         body = body.child(summary(s, &open, f));
     }

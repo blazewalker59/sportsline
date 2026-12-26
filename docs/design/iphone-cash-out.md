@@ -1,8 +1,7 @@
 # Cash out on the iPhone
 
-**Status: approved to build, against the stand-in Kalshi only. No build that can be installed contains it until the
-owner approves the finished screens and test results. Decided: a Prediction stays locked while its sale can't be confirmed
-(with the way out below), and no Face ID at first, with room left for it before the hold.**
+**Status: approved for TestFlight. Off for each phone until its Viewer turns it on. Decided: a Prediction stays locked while
+its sale can't be confirmed (with the way out below), and no Face ID at first, with room left for it before the hold.**
 
 It sells through the same `/api/v1` calls and server checks as the Mac app (docs/adr/0012, docs/api-v1.md). What's
 new is on the phone's side: iOS can stop the app in the middle of a sale, so the sale has to outlive the app.
@@ -12,7 +11,8 @@ new is on the phone's side: iOS can stop the app in the middle of a sale, so the
 1. **Cash out**, beside Open in Kalshi, on an open Prediction. It opens a sheet and asks for a price.
 2. The sheet shows how many contracts (all, half, or a number), the price, Kalshi's fee, what they'd get, and for a
    single the worst price it could sell at. A Combo waits for a market maker's price.
-3. **Hold to confirm**, 0.9 seconds, with a ring that fills. Letting go early does nothing. VoiceOver asks once more instead.
+3. **Hold to confirm**, 0.9 seconds, with a ring that fills. Letting go early does nothing, and
+   if the app stalls for half a second the hold starts over. VoiceOver asks once more instead.
 4. The outcome: sold, partly sold, not sold, couldn't sell, or still checking.
 
 ## The web's safeguards, all kept
@@ -39,8 +39,8 @@ Coming back to the app with a price on screen always asks again, even if the pri
 ## When the answer is lost
 
 No answer is never shown as a failure, and never leads to a second sale. The sheet says "Checking with Kalshi" and reads
-the cash out's record after 1, 2, 4 and 8 seconds, then every 15, for 5 minutes, as the web does. After that: "We
-couldn't confirm this sale with Kalshi, so it may have gone through. Check Kalshi before you try again."
+the cash out's record after 1, 2, 4 and 8 seconds, then every 15, for 5 minutes, as the web does. After that: "Couldn't
+confirm. It may have sold. Cash out is locked until this settles."
 
 The server looks up a lost sale on Kalshi itself after about 3 minutes, whether or not the app is open.
 
@@ -60,7 +60,8 @@ The Mac app keeps the sale's ids only in memory. The phone needs more:
   start on this phone until the record settles, or the Viewer unlocks it (below).
 - **Leaving a Combo's sheet** closes its request. If iOS stops the app first, the request ends by itself in 5 minutes,
   and nothing can sell without a hold.
-- **Signing out** with a sale unsettled says so first, then deletes the file. The server still settles it.
+- **Signing out** keeps an unsettled sale in the file under its Viewer, so signing in again doesn't unlock it. No one
+  else signed in here sees it.
 
 | Stopped… | On return |
 |---|---|
@@ -86,8 +87,8 @@ seconds. It also leaves the server several tries at settling it, which start aft
 **Check and unlock** does this, in order:
 
 1. Reads the record once more. If it has settled, it shows the outcome and unlocks by itself. Nothing else is asked.
-2. Has the server read the position from Kalshi now, and shows it beside what was held before: "You held 120 and tried to
-   sell 60. Kalshi shows 60 now, so it probably sold." If Kalshi can't be read, it stays locked and says so; nothing could
+2. Has the server read the position from Kalshi now, and shows it beside what was held before and what it
+   tried to sell: "It probably sold." If Kalshi can't be read, it stays locked and says so; nothing could
    be sold then anyway.
 3. Asks the Viewer to look on Kalshi, with Open in Kalshi, and then to hold **I've checked Kalshi**. Nothing else unlocks
    it: not time, a restart, or signing in again. The position shown must be under a minute old, or it's read again.
@@ -116,7 +117,7 @@ The way out is the same, and Cash out then says what needs turning on.
 ## The switch
 
 Each phone is its own device on the web's **Agents** page, with **Can cash out** off to begin with. The phone can't turn
-it on. While it's off, Cash out opens to "Turn on 'Can cash out' for this iPhone on the web's Agents page", with a link.
+it on. While it's off, Cash out opens to "Cash out is off for this iPhone", with **Turn on**.
 The server checks the switch on every call, so turning it off stops the phone at once. A Kalshi trade key is still
 needed, connected on the same page.
 
@@ -136,14 +137,14 @@ This depends on PR 116, which lists iPhones beside Macs on that page and tells t
   and a Combo.
 - **Unit tests** for the phone's saved sale and its timings, beside the Mac's existing ones.
 
-## Keeping it out of builds
+## In builds
 
-- It's behind a `cash-out` build feature, off by default. While it waits for approval, the code also refuses to sell
-  unless the server is on this machine.
-- `ios/device.sh` and `ios/testflight.sh` refuse to build with it on.
-- `ios/check-app.sh` fails if the calls that sell are in the app. It checks this from build 3's read-only part on.
+- It's behind the `cash-out` feature, which `ios/build-rust.sh` turns on for every iPhone build.
+- A released iPhone build sells only on sportsline.dev. The simulator, a Mac and a development build sell only on a server
+  on this machine (`cash_out/net.rs`, `may_sell`), so no test can reach a real account.
+- `ios/check-app.sh` fails if it's missing, and if anything that approves an Agent's trade is there.
 
-After approval, the first real sale should be yours: one contract, on a phone you've switched on.
+The first real sale is its owner's: one contract, on a phone they've switched on.
 
 ## To decide
 

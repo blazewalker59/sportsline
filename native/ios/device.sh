@@ -4,9 +4,6 @@
 # It lasts 7 days, then run it again. No universal link and no push: a free account can't sign those.
 set -e
 cd "$(dirname "$0")/.."
-# Setting a Lineup isn't approved for a phone (docs/design/iphone.md, "ROSTER").
-case ",${SPORTSLINE_FEATURES:-},${FEATURES:-}," in *lineup*) echo "device.sh: not with lineup" >&2; exit 2 ;; esac
-if grep -Eq '^default *=.*lineup' Cargo.toml || grep -q 'lineup' ios/App.xcconfig ios/Sportsline.xcodeproj/project.pbxproj; then echo "device.sh: lineup is switched on in the project" >&2; exit 2; fi
 : "${TEAM:?}" "${PHONE:?}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 # Its own id: an id a free team has used can't be registered by the paid one later.

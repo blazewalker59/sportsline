@@ -246,9 +246,8 @@ impl Rows<'_> {
         let middle = match man {
             Some(m) => self.who(m, p),
             None => {
-                let name = if p.kind == Kind::Bench { "Bench" } else { "Empty" };
                 let ink = if fixable { k.negative } else { k.muted };
-                col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(text(name).font(TextStyle::new(15.0, 600.0)).color(ink))
+                col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(text("Empty").font(TextStyle::new(15.0, 600.0)).color(ink))
             }
         };
         let end = match man {

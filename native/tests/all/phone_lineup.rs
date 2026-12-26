@@ -340,6 +340,21 @@ fn a_league_that_cant_be_set_is_only_shown() {
 }
 
 #[test]
+fn an_empty_bench_place_says_empty_and_isnt_something_to_fix() {
+    let mut rt = phone();
+    let mut fix = 0;
+    tap_state(&mut rt, |s| {
+        let Some(Load::Ready(b)) = s.phone.lineups.leagues.get_mut(NBA).unwrap().boards.get_mut(&66) else { panic!("no Lineup") };
+        fix = b.problems();
+        b.rows.iter_mut().filter(|r| r.slot_id == 12).for_each(|r| r.player = None);
+        assert_eq!(b.problems(), fix);
+    });
+    let empty =
+        rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("bench-empty") && e.text.as_deref() == Some("Empty")).count();
+    assert_eq!(empty, 2, "{}", said(&rt));
+}
+
+#[test]
 fn a_schedule_that_couldnt_be_read_says_nothing() {
     let mut rt = phone();
     assert!(said(&rt).contains("No game") && said(&rt).to_uppercase().contains("7 OF 10"), "{}", said(&rt));

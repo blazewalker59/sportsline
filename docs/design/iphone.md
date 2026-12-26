@@ -380,9 +380,8 @@ on this Mac.
 
 ## ROSTER
 
-A league's tab for setting your own Lineup, behind the `lineup` feature: `device.sh`, `testflight.sh` and
-`check-app.sh` refuse a build with it until its owner approves the screens and the server is live. The demo leagues,
-or a development build talking to a server on this Mac, show it.
+A league's tab for setting your own Lineup, behind the `lineup` feature, which `ios/build-rust.sh` turns on for every iPhone
+build. A development build changes a Lineup only on a server on this Mac.
 
 - **What's there:** starters in the server's slot order with the empty places among them, then Bench and IR. A starter
   who is out, suspended or without a Game, and an empty place, are counted under TO FIX. Games that couldn't be read
@@ -411,8 +410,8 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 |---|---|
 | 1 | Sign-in, the live Timeline, and Game and Play detail opened from a tap. Solid enough to use daily |
 | 2 | Player and Team, with Follow, and names that open them |
-| 3 | Predictions, read-only. Then cash out, once its design (docs/design/iphone-cash-out.md) is approved |
-| 4 | Fantasy, then ESPN roster moves |
+| 3 | Predictions, read-only. Cash out came with testflight-6 (docs/design/iphone-cash-out.md) |
+| 4 | Fantasy, then ESPN roster moves; ROSTER came with testflight-6 |
 | 5 | Follows, Alerts, Settings |
 
 - **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**
