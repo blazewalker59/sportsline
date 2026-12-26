@@ -1,6 +1,6 @@
 //! Alerts on this iPhone: sent by the server through Apple, so they come with the app closed
 //! (docs/design/iphone.md, "Alerts"). Nothing is asked of the system until the Viewer turns them on. Once they are, the
-//! phone registers at every launch, as Apple advises: that's also how one the server dropped comes back.
+//! phone registers at every launch, as Apple advises, and the server's record is kept to what iOS allows (`agree`).
 
 use std::time::{Duration, Instant};
 
@@ -53,10 +53,14 @@ pub struct Look {
     pub server: Option<PhoneAlerts>,
     /// Being turned on (true) or off, and since when.
     turning: Option<(bool, Instant)>,
-    /// Asked iOS for this launch's token.
+    /// Asked iOS for a token, since launch or since it was last no use.
     registered: bool,
     /// The token, or its removal, is on its way.
     sending: bool,
+    /// How many of those there have been, and how many when `server` was last asked for: an answer from
+    /// before one says nothing of after it.
+    sends: u32,
+    asked_at: u32,
     /// A tapped Alert's address, until there's something to open it on.
     tapped: Option<String>,
 }
@@ -126,7 +130,7 @@ pub fn on_token(s: &mut State, r: Result<Vec<u8>, String>, _: &mut Tx) {
     match r {
         Ok(t) => {
             let token = Token(t.iter().map(|b| format!("{b:02x}")).collect());
-            s.phone.alerts.sending = true;
+            sending(s);
             ask(s, PhoneAsk::AlertsOn { key: new_key(), token });
         }
         Err(e) => {
@@ -192,8 +196,34 @@ fn turn_off(s: &mut State) {
     }
 }
 
-fn remove(s: &mut State) {
+fn sending(s: &mut State) {
     s.phone.alerts.sending = true;
+    s.phone.alerts.sends += 1;
+}
+
+fn ask_server(s: &mut State) {
+    s.phone.alerts.asked_at = s.phone.alerts.sends;
+    ask(s, PhoneAsk::Alerts);
+}
+
+/// The server's record of this phone follows what iOS allows and the Viewer wants, whichever changed: one that
+/// can't show Alerts mustn't stand in for a browser that can.
+fn agree(s: &mut State, tx: &mut Tx) {
+    let a = &s.phone.alerts;
+    if a.sending {
+        return;
+    }
+    let (Some(system), Some(server)) = (a.system, a.server) else { return };
+    let refused = matches!(system, Permission::Denied | Permission::NotDetermined);
+    if server.on && (!a.wanted || refused) {
+        remove(s);
+    } else if a.wanted && !a.registered && system.is_allowed() && server.available {
+        register(s, tx);
+    }
+}
+
+fn remove(s: &mut State) {
+    sending(s);
     ask(s, PhoneAsk::AlertsOff { key: new_key() });
 }
 
@@ -205,19 +235,26 @@ fn gave_up(s: &mut State) {
 }
 
 pub fn read(s: &mut State, r: Result<PhoneAlerts, Error>) -> bool {
-    let was = s.phone.alerts.server;
+    let a = &s.phone.alerts;
+    if a.sending {
+        return false; // its own answer says
+    }
+    if a.sends != a.asked_at {
+        ask_server(s);
+        return false;
+    }
+    let was = a.server;
     match r {
         Ok(p) => s.phone.alerts.server = Some(p),
         // A server from before them.
         Err(Error::Api { status: 404, .. }) => s.phone.alerts.server = Some(PhoneAlerts::default()),
         Err(e) => log::info("alerts", format!("couldn't read: {e}")),
     }
-    // Turned off when the server couldn't be told: it's told now.
-    let a = &s.phone.alerts;
-    if !a.wanted && !a.sending && a.server.is_some_and(|p| p.on) {
-        remove(s);
+    let a = &mut s.phone.alerts;
+    if a.server.is_some_and(|p| !p.on) {
+        a.registered = false; // it dropped this phone, or never heard: `agree` registers again
     }
-    was != s.phone.alerts.server
+    was != a.server
 }
 
 pub fn turned_on(s: &mut State, r: Result<PhoneAlerts, ActionError>) {
@@ -248,6 +285,7 @@ pub fn turned_on(s: &mut State, r: Result<PhoneAlerts, ActionError>) {
 pub fn turned_off(s: &mut State, r: Result<(), ActionError>) {
     let a = &mut s.phone.alerts;
     (a.sending, a.turning) = (false, None);
+    a.registered = false;
     match r {
         Ok(()) => {
             if let Some(p) = &mut a.server {
@@ -255,7 +293,7 @@ pub fn turned_off(s: &mut State, r: Result<(), ActionError>) {
             }
         }
         Err(e) => {
-            // The server may still send: iOS drops them, and it's told at the next launch (`read`).
+            // The server may still send: iOS drops them, and it's told when the app is next opened (`agree`).
             log::info("alerts", format!("not off: {e:?}"));
             unregister();
             if let Some(p) = &mut a.server {
@@ -278,9 +316,10 @@ pub fn signed_out(s: &mut State) {
 }
 
 pub fn on_visibility(s: &mut State, visible: bool) {
-    // It may have been changed in Settings.
+    // It may have been changed in Settings, and the server may not have heard the last of it.
     if visible && s.phone.alerts.viewer.is_some() {
         read_permission(s);
+        ask_server(s);
     }
 }
 
@@ -295,13 +334,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let wanted = viewer.is_some() && crate::prefs::load().alerts_on == viewer;
         s.phone.alerts = Look { viewer, wanted, tapped, ..Look::default() };
         read_permission(s);
-        ask(s, PhoneAsk::Alerts);
+        ask_server(s);
         changed = true;
     }
-    let a = &s.phone.alerts;
-    if a.wanted && !a.registered && a.system.is_some_and(Permission::is_allowed) && a.server.is_some_and(|p| p.available) {
-        register(s, tx);
-    }
+    agree(s, tx);
     if let Some((true, since)) = s.phone.alerts.turning
         && s.phone.alerts.registered
         && !s.phone.alerts.sending
@@ -438,7 +474,9 @@ fn device(s: &State, k: Sig) -> El {
         if a.system == Some(Permission::Denied) {
             [
                 wrapping("Notifications are off for Sportsline").font(TEXT_SM_SEMI).color(k.fg).w(0.0).grow(1.0),
-                nav::small_key("alerts-open-settings", "Open Settings", k).on_press(|_: &mut State| {
+                nav::small_key("alerts-open-settings", "Open Settings", k).on_press(|s: &mut State| {
+                    // Allowed there, they're on when the app is back.
+                    want(s, true);
                     if let Err(e) = rune_notify::open_settings() {
                         log::warn("alerts", format!("couldn't open Settings: {e:?}"));
                     }

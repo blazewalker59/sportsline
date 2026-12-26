@@ -215,16 +215,57 @@ fn a_tap_that_opened_the_app_waits_for_it() {
     assert_eq!(rt.state.phone.nav.top(), &Page::Prediction("pr_1".into()));
 }
 
+fn is(rt: &mut Runtime<State>, wanted: bool, system: Permission, server: PhoneAlerts) {
+    rt.update(|s, _| (s.phone.alerts.wanted, s.phone.alerts.system, s.phone.alerts.server) = (wanted, Some(system), Some(server)));
+    ticks(rt);
+}
+
 /// Turned off with no connection: the server hears of it at the next launch.
 #[test]
 fn an_off_the_server_missed_is_sent_again() {
     let mut rt = phone();
+    is(&mut rt, false, Permission::Allowed, ON);
+    assert_eq!(rt.state.phone.alerts.server, Some(CAN));
+    // And one it couldn't be turned back on with says so, and is off.
     rt.update(|s, _| {
-        alerts::read(s, Ok(ON));
-        assert_eq!(s.phone.alerts.server, Some(CAN));
-        // And one it couldn't be turned back on with says so, and is off.
-        (s.phone.alerts.wanted, s.phone.alerts.system, s.phone.alerts.server) = (true, Some(Permission::Allowed), Some(ON));
+        (s.phone.alerts.wanted, s.phone.alerts.server) = (true, Some(ON));
         alerts::turned_on(s, Err(refused(500)));
         assert!(!s.phone.alerts.on());
     });
+}
+
+/// Notifications turned off in iOS's Settings, then on again: the server forgets this phone, then has it back.
+#[test]
+fn the_server_follows_ios_settings() {
+    let mut rt = phone();
+    settings(&mut rt);
+    is(&mut rt, true, Permission::Allowed, ON);
+    assert!(rt.state.phone.alerts.on());
+    for _ in 0..2 {
+        rt.update(|s, _| s.phone.alerts.system = Some(Permission::Denied));
+        ticks(&mut rt);
+        let a = &rt.state.phone.alerts;
+        assert!(a.wanted && !a.on() && a.server == Some(CAN), "forgotten there, still wanted here");
+        rt.update(|s, _| s.phone.alerts.system = Some(Permission::Allowed));
+        ticks(&mut rt);
+        assert!(rt.state.phone.alerts.on() && rt.state.phone.alerts.server == Some(ON) && rt.state.notice.is_none());
+    }
+    // Never turned on here: allowing them in Settings turns nothing on.
+    is(&mut rt, false, Permission::Allowed, CAN);
+    assert_eq!(rt.state.phone.alerts.server, Some(CAN));
+}
+
+/// "Don't Allow", then allowed from Open Settings: no second trip to the switch.
+#[test]
+fn allowed_from_open_settings_is_on() {
+    let mut rt = phone();
+    settings(&mut rt);
+    rt.update(|s, tx| alerts::answered(s, Permission::Denied, tx));
+    settle(&mut rt);
+    tap(&mut rt, "alerts-open-settings");
+    ticks(&mut rt);
+    assert!(!rt.state.phone.alerts.on());
+    rt.update(|s, _| s.phone.alerts.system = Some(Permission::Allowed));
+    ticks(&mut rt);
+    assert!(rt.state.phone.alerts.on());
 }

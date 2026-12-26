@@ -53,8 +53,10 @@ its navigation stack; the Mac app doesn't build it.
 - **Catch-up** opens a sheet: the Finals since the Viewer looked, then the key Plays. Opening one closes it.
 - **Alerts** (`phone/alerts.rs`) come from the server through Apple, so they come with the app closed; the phone never makes
   its own (`notify::ALERTS` stays off). iOS is asked only when the Viewer turns the switch in Settings on. The phone then
-  registers at every launch, which also brings back one the server dropped. An off the server didn't hear is sent again at
-  the next launch, and iOS drops what comes meanwhile. A server that can't send (404, or no key) shows nothing of Alerts.
+  registers at every launch. At launch and on every return to the front it makes the server agree with iOS (`agree`): gone
+  there if notifications were turned off in iOS's Settings, back when they're allowed again or the server dropped it. An off
+  the server didn't hear is sent again then. Until the app is next opened the server can't know, as Apple doesn't say.
+  A server that can't send (404, or no key) shows nothing of Alerts.
   A tap opens what the Alert's `url` names, once the first load is in; an Agent's trade opens on the web.
 - **Every tap does something.** `no_tap_leads_nowhere` (`tests/all/phone.rs`) taps each kind of thing on every screen.
 - **Navigation** is one stack over the Timeline (Rune's `NavigationStack`, `phone/nav.rs`). A Game, Play, Player
