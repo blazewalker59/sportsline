@@ -33,6 +33,8 @@ struct CardGame: Codable, Hashable {
   var away = CardTeam()
   var home = CardTeam()
   var url: String?
+  /// The home team's, in percent.
+  var winChance: Int?
 
   var live: Bool { state == "live" }
   var final: Bool { state == "final" }
@@ -59,6 +61,28 @@ struct CardStake: Codable, Hashable {
   var theirs: String?
   var value: String?
   var url: String?
+  /// A Prediction's Legs, in its own order, and how many more it has.
+  var legs: [CardLeg] = []
+  var moreLegs = 0
+  /// The Viewer's own Starters in the large game.
+  var starters: [CardStarter] = []
+}
+
+struct CardLeg: Codable, Hashable {
+  var name = ""
+  /// What's counted ("pts"), or the whole of it when there's no `target` ("win").
+  var stat: String?
+  var now: Int?
+  var target: Int?
+  var chance: Int?
+  /// "open", "hit", "missed" or "paused".
+  var state = ""
+}
+
+struct CardStarter: Codable, Hashable {
+  var name = ""
+  var line = ""
+  var points: String?
 }
 
 // ---------------------------------------------------------------- Reading
@@ -82,6 +106,7 @@ extension KeyedDecodingContainer where K == Field {
   fileprivate func text(_ key: String) -> String? { (get(key) as String?).flatMap { $0.isEmpty ? nil : $0 } }
   fileprivate func list<T: Decodable>(_ key: String) -> [T] { (get(key) as [Maybe<T>]?)?.compactMap(\.value) ?? [] }
   /// A score far out of range isn't one.
+  fileprivate func percent(_ key: String) -> Int? { whole(key).flatMap { (0...100).contains($0) ? $0 : nil } }
   fileprivate func whole(_ key: String) -> Int? { (get(key) as Double?).flatMap { abs($0) < 100_000 ? Int($0) : nil } }
 }
 
@@ -107,6 +132,7 @@ extension CardGame {
     period = c.text("period")
     clock = c.text("clock")
     url = c.text("url")
+    winChance = c.percent("winChance")
   }
 }
 
@@ -139,5 +165,29 @@ extension CardStake {
     theirs = c.text("theirs")
     value = c.text("value")
     url = c.text("url")
+    legs = c.list("legs")
+    moreLegs = max(0, c.whole("moreLegs") ?? 0)
+    starters = c.list("starters")
+  }
+}
+
+extension CardLeg {
+  init(from d: Decoder) throws {
+    let c = try d.container(keyedBy: Field.self)
+    name = try c.decode(String.self, forKey: Field("name"))
+    stat = c.text("stat")
+    now = c.whole("now")
+    target = c.whole("target")
+    chance = c.percent("chance")
+    state = c.text("state") ?? ""
+  }
+}
+
+extension CardStarter {
+  init(from d: Decoder) throws {
+    let c = try d.container(keyedBy: Field.self)
+    name = try c.decode(String.self, forKey: Field("name"))
+    line = try c.decode(String.self, forKey: Field("line"))
+    points = c.text("points")
   }
 }

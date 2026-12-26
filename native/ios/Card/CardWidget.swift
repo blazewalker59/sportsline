@@ -13,7 +13,7 @@ struct CardBundle: WidgetBundle {
 struct CardWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: SportslineCard.self) { context in
-      LockCard(s: context.state, old: context.isStale)
+      LockCard(s: context.state, old: context.isStale, wash: washes(context.attributes))
         .activityBackgroundTint(Ink.card)
         .activitySystemActionForegroundColor(Ink.fg)
         .widgetURL(cardLink(context.state.games.first?.url))
@@ -27,7 +27,7 @@ struct CardWidget: Widget {
           if let g { Side(t: g.home, trailing: true, hot: s.hot("home", old), size: 28).opacity(old ? 0.62 : 1).padding(.trailing, 6).padding(.top, 10).accessibilityHidden(true) }
         }
         DynamicIslandExpandedRegion(.center) {
-          if let g { Clock(g: g, at: s.at, old: old, across: true).padding(.top, 2).accessibilityHidden(true) }
+          if let g { Clock(g: g, at: s.at, old: old).padding(.top, 2).accessibilityHidden(true) }
         }
         DynamicIslandExpandedRegion(.bottom) {
           Under(s: s, old: old, room: CardLayout.Size.island, hero: 0).opacity(old ? 0.62 : 1).padding(.horizontal, 6)
@@ -61,6 +61,17 @@ enum Ink {
   static let fg = Color("Ink")
   static let muted = Color("Muted")
   static let live = Color("Live")
+  static let hit = Color("Hit")
+  static let missed = Color("Missed")
+}
+
+/// Whether the team colors are behind it. A development build shows either (ios/Bridge).
+private func washes(_ a: SportslineCard) -> Bool {
+  #if DEBUG
+  return a.cardId == "c_wash"
+  #else
+  return false
+  #endif
 }
 
 // ---------------------------------------------------------------- Lock Screen
@@ -68,30 +79,49 @@ enum Ink {
 struct LockCard: View {
   let s: CardState
   let old: Bool
+  let wash: Bool
   @Environment(\.isLuminanceReduced) private var dim
 
   var body: some View {
     VStack(spacing: 0) {
       if let g = s.games.first {
-        HStack(spacing: 0) {
-          Side(t: g.away, trailing: false, hot: s.hot("away", old), size: 40)
-          Spacer(minLength: 4)
-          Clock(g: g, at: s.at, old: old)
-          Spacer(minLength: 4)
-          Side(t: g.home, trailing: true, hot: s.hot("home", old), size: 40)
+        ViewThatFits(in: .horizontal) {
+          hero(g, names: true)
+          hero(g, names: false)
         }
-        .frame(minHeight: CardLayout.Size.hero)
+        .frame(height: CardLayout.Size.hero)
         .says(spoken(g, old: old))
       }
       Under(s: s, old: old, room: CardLayout.Size.lock, hero: CardLayout.Size.hero)
     }
     .padding(.horizontal, 17)
-    .padding(.vertical, 13)
+    .padding(.vertical, 11)
     .foregroundStyle(Ink.fg)
     .opacity(old || dim ? 0.62 : 1)
+    .background {
+      if wash, !old, !dim, let g = s.games.first, let a = washed(g.away.color), let h = washed(g.home.color) {
+        LinearGradient(
+          stops: [
+            .init(color: Color(.sRGB, red: a.r, green: a.g, blue: a.b), location: 0), .init(color: .clear, location: 0.45), .init(color: .clear, location: 0.55),
+            .init(color: Color(.sRGB, red: h.r, green: h.g, blue: h.b), location: 1),
+          ], startPoint: .topLeading, endPoint: .topTrailing
+        )
+        .mask(LinearGradient(colors: [.black.opacity(0.85), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.75)))
+      }
+    }
     // iOS takes the tint for black in the dark, so the card fills itself.
     .background(Ink.card)
     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+  }
+
+  private func hero(_ g: CardGame, names: Bool) -> some View {
+    HStack(spacing: 0) {
+      Side(t: g.away, trailing: false, hot: s.hot("away", old), size: 28, named: names)
+      Spacer(minLength: 6)
+      Clock(g: g, at: s.at, old: old)
+      Spacer(minLength: 6)
+      Side(t: g.home, trailing: true, hot: s.hot("home", old), size: 28, named: names)
+    }
   }
 }
 
@@ -101,17 +131,25 @@ struct Side: View {
   let trailing: Bool
   let hot: Bool
   let size: CGFloat
+  /// With its letters: only where the logo alone would leave room.
+  var named = false
 
   var body: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 7) {
       if !trailing { Badge(t: t, size: size) }
+      if !trailing { letters }
       Text(t.score.map(String.init) ?? "–")
-        .font(.system(size: size, weight: .bold)).monospacedDigit().tracking(-1)
+        .font(.system(size: size, weight: .bold)).monospacedDigit().tracking(-0.8)
         .foregroundStyle(hot ? Ink.live : Ink.fg)
         .contentTransition(.numericText())
         .lineLimit(1).fixedSize()
+      if trailing { letters }
       if trailing { Badge(t: t, size: size) }
     }
+  }
+
+  @ViewBuilder private var letters: some View {
+    if named, !t.abbr.isEmpty { Text(t.abbr).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).fixedSize() }
   }
 }
 
@@ -139,20 +177,15 @@ struct Clock: View {
   let g: CardGame
   let at: Double?
   let old: Bool
-  /// On one line: the opened island has less height.
-  var across = false
 
   var body: some View {
-    let way = across ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6)) : AnyLayout(VStackLayout(spacing: 1))
-    way {
-      HStack(spacing: 5) {
-        if g.live, !old { Circle().fill(Ink.live).frame(width: 7, height: 7) }
-        Text(first).font(.system(.callout, weight: .semibold))
-      }
+    HStack(spacing: 5) {
+      if g.live, !old { Circle().fill(Ink.live).frame(width: 6, height: 6) }
+      Text(first).font(.system(.footnote, weight: .semibold))
       if old, !g.final, let at {
         Text(Date(timeIntervalSince1970: at), style: .time).font(.system(.footnote, weight: .medium)).foregroundStyle(Ink.muted)
       } else if !old, let c = g.clock {
-        Text(c).font(.system(.footnote, design: .monospaced, weight: .medium)).foregroundStyle(Ink.muted)
+        Text(c).font(.system(.footnote, weight: .medium)).monospacedDigit().foregroundStyle(Ink.muted)
       }
     }
     .foregroundStyle(Ink.fg)
@@ -186,35 +219,180 @@ struct Under: View {
   }
 
   var body: some View {
-    let fit = CardLayout.fit(s, room: room, hero: hero, scale: scale)
+    let fit = CardLayout.fit(s, room: room, hero: hero, scale: scale), row = CardLayout.Size.row * scale
+    let own = s.riding.first { $0.kind == "fantasy" }, bet = s.riding.first { $0.kind != "fantasy" }
     VStack(spacing: 0) {
-      if fit.line, let l = s.line {
+      if fit.chance, let c = s.games.first?.winChance {
+        Chance(home: c).frame(height: CardLayout.Size.chance * scale)
+      } else if fit.rows > 0 {
+        Rectangle().fill(Ink.muted.opacity(0.3)).frame(height: 1).padding(.top, 5).padding(.bottom, 3)
+      }
+      if fit.line > 0, let l = s.line {
         Text(l.text)
-          .font(.system(.subheadline, weight: l.moment && !old ? .semibold : .regular))
-          .lineLimit(1).minimumScaleFactor(0.85)
+          .fontWeight(l.moment && !old ? .semibold : .regular)
+          .lineLimit(fit.line).minimumScaleFactor(0.8)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.top, 7)
+          .frame(height: row * Double(fit.line))
       }
-      if fit.rows + fit.stakes > 0 {
-        Rectangle().fill(Ink.muted.opacity(0.3)).frame(height: 1).padding(.top, 11).padding(.bottom, 5)
+      if fit.legs > 0, let bet {
+        Link(destination: cardLink(bet.url)) { Legs(k: bet, rows: fit.legs, row: row) }
       }
-      if fit.rows > 0 {
+      if fit.prediction, let bet {
+        Link(destination: cardLink(bet.url)) { Stake(k: bet) }.frame(height: row)
+      }
+      if fit.games > 0 {
         HStack(spacing: 14) {
           ForEach(0..<fit.others, id: \.self) { i in
             let g = s.games[i + 1]
             Link(destination: cardLink(g.url)) { Small(g: g, old: old) }.frame(maxWidth: .infinity)
           }
-          if fit.more > 0 {
-            Text("+\(fit.more) more").font(.system(.footnote, weight: .medium)).foregroundStyle(Ink.muted).fixedSize()
+          if fit.more > 0 { Text("+\(fit.more) more").fontWeight(.medium).foregroundStyle(Ink.muted).fixedSize() }
+        }
+        .frame(height: row)
+      }
+      if fit.starters > 0, let own {
+        if fit.together {
+          ViewThatFits(in: .horizontal) {
+            ForEach((1...own.starters.count).reversed(), id: \.self) { Starters(all: Array(own.starters.prefix($0))) }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading).frame(height: row)
+        } else {
+          ForEach(Array(own.starters.prefix(fit.starters).enumerated()), id: \.offset) { _, p in
+            HStack(spacing: 6) {
+              Text(p.name).fontWeight(.medium)
+              Text(p.line).foregroundStyle(Ink.muted)
+              Spacer(minLength: 4)
+              if let n = p.points { Text(n).fontWeight(.medium).fixedSize() }
+            }
+            .minimumScaleFactor(0.8).frame(height: row).accessibilityElement(children: .combine)
           }
         }
-        .padding(.top, 5)
       }
-      ForEach(Array(s.riding.prefix(fit.stakes).enumerated()), id: \.offset) { _, k in
-        Link(destination: cardLink(k.url)) { Stake(k: k) }.padding(.top, 5)
+      if fit.matchup, let own {
+        Link(destination: cardLink(own.url)) { Stake(k: own) }.frame(height: row)
       }
     }
+    .font(.system(.footnote)).monospacedDigit().lineLimit(1)
     .foregroundStyle(Ink.fg)
+  }
+}
+
+/// The rule under the score, split where each side's chance to win is.
+struct Chance: View {
+  let home: Int
+
+  var body: some View {
+    HStack(spacing: 7) {
+      Text("\(100 - home)%")
+      GeometryReader { r in
+        HStack(spacing: 2) {
+          Capsule().fill(Ink.muted.opacity(home > 50 ? 0.4 : 0.95)).frame(width: max(2, (r.size.width - 2) * Double(100 - home) / 100))
+          Capsule().fill(Ink.muted.opacity(home >= 50 ? 0.95 : 0.4))
+        }
+      }
+      .frame(height: 2)
+      Text("\(home)%")
+    }
+    .font(.system(.caption2, weight: .medium)).foregroundStyle(Ink.muted)
+    .says("Chance to win: away \(100 - home)%, home \(home)%")
+  }
+}
+
+/// A Prediction's Legs, two across, then the whole of it.
+struct Legs: View {
+  let k: CardStake
+  let rows: Int
+  let row: Double
+
+  var body: some View {
+    let (legs, more) = k.shown(rows: rows)
+    VStack(spacing: 0) {
+      if k.legs.count + k.moreLegs == 1, let l = legs.first {
+        Leg(l: l).frame(height: row)
+      } else {
+        ForEach(0..<rows, id: \.self) { r in
+          HStack(spacing: 16) {
+            if r * 2 < legs.count { Leg(l: legs[r * 2]) }
+            if r * 2 + 1 < legs.count { Leg(l: legs[r * 2 + 1]) } else { whole(more) }
+          }
+          .frame(height: row)
+        }
+      }
+    }
+  }
+
+  private func whole(_ more: Int) -> some View {
+    HStack(spacing: 4) {
+      if more > 0 { Text("+\(more) more").foregroundStyle(Ink.muted) }
+      Spacer(minLength: 2)
+      if let v = k.overall {
+        if more == 0 { Text("All").foregroundStyle(Ink.muted) }
+        Text(v).fontWeight(.bold)
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct Leg: View {
+  let l: CardLeg
+
+  var body: some View {
+    HStack(spacing: 6) {
+      // The unit goes before a name is cut off.
+      ViewThatFits(in: .horizontal) {
+        said(unit: true)
+        if l.counted { said(unit: false) }
+        said(unit: !l.counted).minimumScaleFactor(0.7)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      end.fixedSize()
+    }
+    .opacity(l.state == "paused" ? 0.6 : 1)
+    .frame(maxWidth: .infinity)
+    .says(l.spoken)
+  }
+
+  private func said(unit: Bool) -> some View {
+    let w = l.words
+    return HStack(spacing: 4) {
+      Text(l.name).fontWeight(.medium)
+      if l.counted {
+        Text(w.now!).fontWeight(.bold) + Text(unit ? w.need : "/\(l.target!)").foregroundColor(Ink.muted)
+      } else {
+        Text(w.need).foregroundStyle(Ink.muted)
+        if let n = w.now { Text(n).fontWeight(.bold) }
+      }
+    }
+  }
+
+  /// How it stands, where its chance was.
+  @ViewBuilder private var end: some View {
+    switch l.state {
+    case "hit": Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.hit)
+    case "missed": Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.missed)
+    case "paused": Image(systemName: "pause.circle").foregroundStyle(Ink.muted)
+    default: if let c = l.chance { Text("\(c)%").fontWeight(.semibold) }
+    }
+  }
+}
+
+/// The Viewer's Starters in one row, as many as fit whole.
+struct Starters: View {
+  let all: [CardStarter]
+
+  var body: some View {
+    HStack(spacing: 12) {
+      ForEach(Array(all.enumerated()), id: \.offset) { _, p in
+        HStack(spacing: 4) {
+          Text(p.name).fontWeight(.medium)
+          Text(p.line).foregroundStyle(Ink.muted)
+        }
+      }
+    }
+    .fixedSize()
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -230,8 +408,8 @@ struct Small: View {
       Spacer(minLength: 2)
       Text(g.final ? "Final" : g.state == "delayed" ? "Delayed" : g.period ?? "").foregroundStyle(Ink.muted)
     }
-    .font(.system(.footnote, weight: .medium)).monospacedDigit()
-    .lineLimit(1).minimumScaleFactor(0.7)
+    .fontWeight(.medium)
+    .minimumScaleFactor(0.7)
     .says(spoken(g, old: old))
   }
 
@@ -249,9 +427,15 @@ struct Stake: View {
 
   var body: some View {
     HStack(spacing: 8) {
-      HStack(spacing: 4) {
-        Text(k.name).fontWeight(.semibold).layoutPriority(1)
-        if let v = k.versus { Text("vs \(v)").foregroundStyle(Ink.muted) }
+      // The other side's name goes before either is cut off.
+      ViewThatFits(in: .horizontal) {
+        if let v = k.versus {
+          HStack(spacing: 4) {
+            Text(k.name).fontWeight(.semibold)
+            Text("vs \(v)").foregroundStyle(Ink.muted)
+          }
+        }
+        Text(k.name).fontWeight(.semibold)
       }
       Spacer(minLength: 4)
       if let v = k.value {
@@ -264,8 +448,6 @@ struct Stake: View {
         .fixedSize()
       }
     }
-    .font(.system(.subheadline)).monospacedDigit()
-    .lineLimit(1)
     .accessibilityElement(children: .combine)
   }
 }

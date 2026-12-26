@@ -18,7 +18,7 @@ struct Tests {
       check(try JSONDecoder().decode(CardState.self, from: JSONEncoder().encode(s)) == s, "\(name) comes back as it was")
       if name != "odd" { whole(name, s, data) }
     }
-    check(all.count == 13, "every sample was read: \(all.count)")
+    check(all.count == 23, "every sample was read: \(all.count)")
     odd(all["odd"]!)
     nothing()
     layout(all)
@@ -33,6 +33,10 @@ struct Tests {
     check(s.games.count == (raw["games"] as! [Any]).count, "\(name): games")
     check(s.stakes.count == (raw["stakes"] as! [Any]).count, "\(name): stakes")
     check(s.more == raw["more"] as! Int && s.at == raw["at"] as? Double, "\(name): more, at")
+    for (k, r) in zip(s.stakes, raw["stakes"] as! [[String: Any]]) {
+      check(k.legs.count == (r["legs"] as? [Any])?.count ?? 0 && k.starters.count == (r["starters"] as? [Any])?.count ?? 0 && k.moreLegs == r["moreLegs"] as? Int ?? 0, "\(name): legs, starters")
+      for (l, w) in zip(k.legs, r["legs"] as? [[String: Any]] ?? []) { check(l.now == w["now"] as? Int && l.target == w["target"] as? Int && l.chance == w["chance"] as? Int && l.state == w["state"] as? String, "\(name): \(l.name)") }
+    }
     check((s.line == nil) == (raw["line"] is NSNull), "\(name): line")
     for (g, r) in zip(s.games, raw["games"] as! [[String: Any]]) {
       let home = r["home"] as! [String: Any]
@@ -62,28 +66,45 @@ struct Tests {
     func island(_ s: CardState, _ k: Double = 1) -> CardLayout { CardLayout.fit(s, room: CardLayout.Size.island, hero: 0, scale: k) }
     for (name, s) in all {
       let rest = max(0, s.games.count - 1) + s.more
+      let own = s.riding.contains { $0.kind == "fantasy" }, bet = s.riding.first { $0.kind != "fantasy" }
       for k in [1, 1.1, 1.2, 1.32] {
         let l = lock(s, k), i = island(s, k)
         check(l.height(k, hero: CardLayout.Size.hero) <= CardLayout.Size.lock, "\(name) at \(k) fits the Lock Screen: \(l)")
         check(i.height(k, hero: 0) <= CardLayout.Size.island, "\(name) at \(k) fits the island: \(i)")
         for f in [l, i] {
-          check(!(s.line?.moment ?? false) || f.line, "\(name) at \(k): the moment is always there")
-          check(f.rows == 0 || f.others + f.more == rest, "\(name) at \(k): every other game is shown or counted")
+          check(!(s.line?.moment ?? false) || f.line > 0, "\(name) at \(k): the moment is always there")
+          check(!own || f.matchup, "\(name) at \(k): the Matchup is always there")
+          check(f.games == 0 || f.others + f.more == rest, "\(name) at \(k): every other game is shown or counted")
+          if let bet, f.legs > 0 {
+            let (legs, more) = bet.shown(rows: f.legs)
+            check(legs.count + more == bet.legs.count + bet.moreLegs, "\(name) at \(k): every Leg is shown or counted")
+          }
         }
+        check(bet == nil || l.legs > 0 || l.prediction, "\(name) at \(k): the Prediction is on the Lock Screen: \(l)")
       }
-      check(s.riding.isEmpty || (lock(s).stakes > 0 && island(s).stakes > 0), "\(name): what's theirs is always there")
-      check(lock(s).others + lock(s).more == rest, "\(name): the Lock Screen has a row for the others")
+      check(rest == 0 || lock(s).games == 1, "\(name): the Lock Screen has a row for the others")
     }
-    check(lock(all["one"]!) == CardLayout(line: true, stakes: 2), "one: the play, the Matchup and the Prediction")
-    check(lock(all["two"]!) == CardLayout(line: true, stakes: 1, others: 1), "two: the other game, then the Matchup")
-    check(lock(all["four"]!) == CardLayout(line: true, stakes: 1, others: 2, more: 1), "four: \(lock(all["four"]!))")
-    check(lock(all["many"]!) == CardLayout(line: true, stakes: 1, others: 2, more: 4), "many: \(lock(all["many"]!))")
-    check(island(all["four"]!) == CardLayout(stakes: 1, others: 2, more: 1), "the island, four: \(island(all["four"]!))")
-    check(island(all["many"]!) == CardLayout(line: true, stakes: 1), "the island, a moment: it and the Matchup")
-    check(all["swing"]!.riding.isEmpty, "swing: the chance is said once")
-    var none = all["four"]!
-    none.stakes = []
-    check(lock(none).others == 2 && lock(none).more == 1, "nothing riding: the others still have one row")
+    check(lock(all["legs-five"]!) == CardLayout(chance: true, legs: 3, starters: 1, together: true, matchup: true), "five Legs and a Matchup, all of it: \(lock(all["legs-five"]!))")
+    check(lock(all["legs-games"]!).legs == 3 && lock(all["legs-games"]!).games == 1, "with other games on, all five Legs stay: \(lock(all["legs-games"]!))")
+    check(lock(all["legs-moment"]!).legs == 3 && lock(all["legs-moment"]!).line == 1, "with a moment too: \(lock(all["legs-moment"]!))")
+    check(lock(all["starters"]!) == CardLayout(chance: true, starters: 3, matchup: true), "Starters, a row each: \(lock(all["starters"]!))")
+    check(lock(all["leg-one"]!) == CardLayout(chance: true, line: 1, legs: 1), "one Leg, and a score: \(lock(all["leg-one"]!))")
+    check(lock(all["one"]!).line == 0, "an ordinary play takes no row")
+    legs(all)
+  }
+
+  static func legs(_ all: [String: CardState]) {
+    let five = all["legs-five"]!.stakes[1], open = all["legs-open"]!.stakes[1], mixed = all["legs-mixed"]!.stakes[1]
+    check(five.overall == nil && open.overall == "17%", "no chance for the whole of it while a Leg is paused")
+    check(five.shown(rows: 3).legs == five.legs && five.shown(rows: 3).more == 0, "all five, in order")
+    check(five.shown(rows: 2).legs.map(\.name) == ["Adler", "Marlow", "Dunmore"] && five.shown(rows: 2).more == 2, "short of room, the open ones stay")
+    check(mixed.shown(rows: 1).legs.map(\.state) == ["missed"] && mixed.shown(rows: 1).more == 6, "a missed one before any other")
+    func says(_ l: CardLeg) -> String { [l.words.now, l.words.need].compactMap { $0 }.joined(separator: "|") }
+    check(five.legs.map(says) == ["2|/20 pts", "8|/15 pts", "20+ pts", "7|/15 pts", "0|/10 pts"], "words: \(five.legs.map(says))")
+    check(mixed.legs.map(says) == ["win", "+4|by 3+", "118|/220 pts", "first basket", "6|under 10 pts"], "words: \(mixed.legs.map(says))")
+    check(five.legs[0].spoken == "Adler, 2 of 20 pts, 58%" && five.legs[2].spoken == "Dawes, 20+ pts, paused", "spoken: \(five.legs[2].spoken)")
+    let bad = try! JSONDecoder().decode(CardStake.self, from: Data(#"{"name":"x","legs":[{"name":"A","now":"2","chance":140},{"stat":"pts"},7],"moreLegs":-2,"starters":{}}"#.utf8))
+    check(bad.legs.count == 1 && bad.legs[0].now == nil && bad.legs[0].chance == nil && bad.moreLegs == 0, "broken Legs cost only themselves")
   }
 
   static func small() {
