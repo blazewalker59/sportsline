@@ -27,6 +27,19 @@ import {
 
 type CardPhone = z.output<typeof cardPhoneSchema>
 
+/**
+ * The iPhone app's build from its User-Agent: iOS's own for the part that
+ * looks after the card ("Sportsline/202612261842 CFNetwork/…"), or the rest
+ * of the app's ("sportsline-ios/0.1.0 (build 202612261842)").
+ */
+export function appBuild(userAgent: string | null): string | null {
+  const m =
+    /^(?:Sportsline\/|sportsline-ios\/\S+ \(build )(\d{1,20})(?=[ )]|$)/.exec(
+      userAgent ?? '',
+    )
+  return m && m[1]
+}
+
 /** A registered phone, with the endpoint its ordinary Alerts go to. */
 export interface RegisteredPhone {
   tokenId: string

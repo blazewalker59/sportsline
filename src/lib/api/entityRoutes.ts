@@ -76,6 +76,8 @@ interface EntityCall {
   body: unknown
   /** The native app asking (null for a session or an Agent). */
   device: Device | null
+  /** The iPhone app's build, when that's what's asking. */
+  build: string | null
 }
 
 /** A route as ./v1 serves it. */
@@ -248,7 +250,7 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
     method: 'POST',
     pattern: /^\/live-activity\/cards\/([^/]+)$/,
     scope: 'account',
-    handle: async ({ ctx, params: [cardId], body, device }) => {
+    handle: async ({ ctx, params: [cardId], body, device, build }) => {
       const id = cardIdInput.parse(cardId)
       const { updateToken } = cardUpdateTokenInput.parse(body)
       const wanted = await cardOf(ctx.env, ctx.viewer.id)?.confirm(
@@ -256,6 +258,7 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
         device!.tokenId,
         id,
         updateToken,
+        build,
       )
       if (!wanted) throw new UserError('That card is over: end it', 410)
     },
@@ -264,7 +267,7 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
     method: 'POST',
     pattern: /^\/live-activity\/cards\/([^/]+)\/remove$/,
     scope: 'account',
-    handle: async ({ ctx, params: [cardId], body, device }) => {
+    handle: async ({ ctx, params: [cardId], body, device, build }) => {
       const id = cardIdInput.parse(cardId)
       const { reason } = cardRemovedInput.parse(body)
       await cardOf(ctx.env, ctx.viewer.id)?.removed(
@@ -272,6 +275,7 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
         device!.tokenId,
         id,
         reason,
+        build,
       )
     },
   },

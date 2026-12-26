@@ -105,7 +105,12 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
   let rpc: { fails: number; calls: Array<string> }
   let phone: { id: string; token: string }
 
-  const call = async (path: string, body?: unknown, token = phone.token) => {
+  const call = async (
+    path: string,
+    body?: unknown,
+    token = phone.token,
+    build = '100',
+  ) => {
     const { serveApiV1 } = await import('@/lib/api/v1')
     return serveApiV1(
       new Request(`https://sportsline.dev/api/v1${path}`, {
@@ -113,6 +118,7 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
         headers: {
           authorization: `Bearer ${token}`,
           'idempotency-key': crypto.randomUUID(),
+          'user-agent': `Sportsline/${build} CFNetwork/3896 Darwin/27.4.0`,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       }),
@@ -364,6 +370,22 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
         (await call(`/live-activity/cards/${id}/remove`, { reason: 'ended' }))
           .status,
       ).toBe(204)
+    })
+
+    it('gives a Game one more card when an app update took its first', async () => {
+      const { id, w } = await up()
+      const starts = () => pushed().filter((e) => e === 'start').length
+      await call(
+        `/live-activity/cards/${id}/remove`,
+        { reason: 'dismissed' },
+        phone.token,
+        '200',
+      )
+      for (let i = 0; i < 8; i++) {
+        await w.tell(tracked, snap())
+        await pass(5 * 60_000)
+      }
+      expect(starts()).toBe(2)
     })
 
     it('ends the card at sign-out', async () => {

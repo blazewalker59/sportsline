@@ -117,6 +117,8 @@ interface Card {
   /** The proof it's up. */
   updateToken: string | null
   confirmedAt: number | null
+  /** The app's build that sent its token last. Not on an older card. */
+  build?: string | null
   /** Nobody answered its start in time (a late answer still counts). */
   gaveUp: boolean
   /** Its last push: when, and what it said. */
@@ -139,6 +141,8 @@ interface Phone extends RegisteredPhone {
   next: Card | null
   /** Games no new card is started for, and until when. */
   held: Record<string, number>
+  /** Games whose card an app update took, and until when: once each. */
+  lost?: Record<string, number>
   starts: Array<number>
   unanswered: number
   /** A refused start's one more try. */
@@ -243,6 +247,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     tokenId: string,
     cardId: string,
     updateToken: string,
+    build: string | null = null,
   ): Promise<boolean> {
     return this.exclusive(async () => {
       const s = await this.load(viewerId)
@@ -254,6 +259,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
       if (card?.id !== cardId) return false
       const first = card.confirmedAt === null
       card.updateToken = updateToken
+      card.build = build
       if (first) {
         card.confirmedAt = now
         card.gaveUp = false
@@ -276,12 +282,18 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     })
   }
 
-  /** The app says a card is gone: swiped away, or ended. */
+  /**
+   * The app says a card is gone: swiped away, or ended. Installing an update
+   * takes the card down too, and then the new build says the same. A card
+   * that's still up has its token sent by the new build first, so one gone
+   * without that was lost, not swiped: its Games may have one more.
+   */
   removed(
     viewerId: string,
     tokenId: string,
     cardId: string,
     reason: 'dismissed' | 'ended',
+    build: string | null = null,
   ): Promise<void> {
     return this.exclusive(async () => {
       const s = await this.load(viewerId)
@@ -290,15 +302,17 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
       p.unanswered = 0
       const card =
         p.card?.id === cardId ? p.card : p.next?.id === cardId ? p.next : null
+      const lost = Boolean(card?.build && build && card.build !== build)
       // Said even of a card already gone: it dates the swipe for the log.
       log('app-says-gone', {
         card: cardId.slice(0, 8),
         reason,
         known: Boolean(card),
+        updated: lost,
         secondsAfterLastTaken:
           card?.takenAt == null ? null : since(card.takenAt, Date.now()),
       })
-      if (card) this.gone(p, card, Date.now())
+      if (card) this.gone(p, card, Date.now(), lost)
       await this.save(s)
       await this.wakeBy(Date.now())
     })
@@ -869,9 +883,19 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     for (const id of gameIds) p.held[id] = now + FORGET_MS
   }
 
-  /** A card is off the phone: swiped, expired or dead to Apple. */
-  private gone(p: Phone, card: Card, now: number): void {
-    this.hold(p, card.held, now)
+  /** A card is off the phone: swiped, expired, dead to Apple or lost. */
+  private gone(p: Phone, card: Card, now: number, lost = false): void {
+    const again = p.lost ?? {}
+    this.hold(
+      p,
+      card.held.filter((id) => !lost || id in again),
+      now,
+    )
+    if (lost)
+      p.lost = {
+        ...Object.fromEntries(card.held.map((id) => [id, now + FORGET_MS])),
+        ...again,
+      }
     if (p.next?.id === card.id) p.next = null
     if (p.card?.id === card.id) p.card = null
     p.moment = null
@@ -962,6 +986,8 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     for (const p of Object.values(s.phones)) {
       for (const [id, until] of Object.entries(p.held))
         if (until < now) delete p.held[id]
+      for (const [id, until] of Object.entries(p.lost ?? {}))
+        if (until < now) delete p.lost![id]
       p.starts = p.starts.filter((t) => now - t < 24 * HOUR)
     }
     if (Object.keys(s.phones).length === 0) s.games = {}

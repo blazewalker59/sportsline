@@ -14,7 +14,7 @@ ADR 0015 removed a Live Activity driven through someone else's webhook for one p
 
 **One owner.** A `LiveCard` Durable Object per Viewer is the only thing that starts, updates or ends cards, so several LiveGames feed one card without racing, and `timestamp`, by which Apple orders updates, only goes up. LiveGames tell it when a shown fact changes, at most about once a minute for a clock alone, without holding up a poll. It works from its alarm and holds no timers.
 
-**A start is never retried in a loop.** At most 4 a day a phone, 30 minutes apart. One that isn't answered in 3 minutes is given up on, and its Games stay with Alerts; two in a row stop starts until the app is heard from. Only a clear refusal is tried once more. A card swiped away isn't started again for the Games it held.
+**A start is never retried in a loop.** At most 4 a day a phone, 30 minutes apart. One that isn't answered in 3 minutes is given up on, and its Games stay with Alerts; two in a row stop starts until the app is heard from. Only a clear refusal is tried once more. A card swiped away isn't started again for the Games it held. Installing an app update takes the card down as well, and the new build then reports it as if swiped. So a card reported gone by a build that never sent its token counts as lost, and its Games may have one more start, once, within the same limits.
 
 **Renewal.** iOS ends a card at 8 hours. From 7 h 15 min the next moment is sent as a new card's start, since every start must alert; at 7 h 45 min it's renewed anyway. The old card stays until the new one's token arrives, and a moment whose new card hasn't answered in a minute goes to the old card too.
 
