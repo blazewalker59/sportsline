@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a9d39705-bb0b-4e45-942d-bcb256ede827",
+  "id": "88470ae4-96ff-4d9c-b564-dc6ff2388d98",
   "prevId": "c1262bd7-c9e8-48be-866f-16ab55020e36",
   "tables": {
     "account": {
@@ -1688,6 +1688,12 @@
           "name": "games_sports_day_idx",
           "columns": ["sports_day"],
           "isUnique": false
+        },
+        "games_live_idx": {
+          "name": "games_live_idx",
+          "columns": ["league"],
+          "isUnique": false,
+          "where": "\"status\" in ('live', 'delayed')"
         }
       },
       "foreignKeys": {
@@ -2835,13 +2841,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "token_id": {
-          "name": "token_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -2849,11 +2848,6 @@
           "name": "push_subscriptions_viewer_idx",
           "columns": ["viewer_id"],
           "isUnique": false
-        },
-        "push_subscriptions_token_idx": {
-          "name": "push_subscriptions_token_idx",
-          "columns": ["token_id"],
-          "isUnique": true
         }
       },
       "foreignKeys": {
@@ -2862,15 +2856,6 @@
           "tableFrom": "push_subscriptions",
           "tableTo": "user",
           "columnsFrom": ["viewer_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "push_subscriptions_token_id_api_tokens_id_fk": {
-          "name": "push_subscriptions_token_id_api_tokens_id_fk",
-          "tableFrom": "push_subscriptions",
-          "tableTo": "api_tokens",
-          "columnsFrom": ["token_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"

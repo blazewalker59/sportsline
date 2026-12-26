@@ -179,6 +179,8 @@ export const sourceIds = sqliteTable(
 
 // ─── Games & Timeline ───────────────────────────────────────────────────────
 
+const GAME_IS_LIVE = `"status" in ('live', 'delayed')`
+
 export const games = sqliteTable(
   'games',
   {
@@ -205,8 +207,17 @@ export const games = sqliteTable(
     box: text('box', { mode: 'json' }).$type<GameBox | null>(),
     updatedAt: text('updated_at').notNull(),
   },
-  (table) => [index('games_sports_day_idx').on(table.sportsDay)],
+  (table) => [
+    index('games_sports_day_idx').on(table.sportsDay),
+    // Only the Games on now, so asking whether one is doesn't read them all.
+    // A query must say it with `gameIsLive`: SQLite uses a partial index
+    // only for the very condition it was made with.
+    index('games_live_idx').on(table.league).where(sql.raw(GAME_IS_LIVE)),
+  ],
 )
+
+/** On now, delayed included (`games_live_idx`). */
+export const gameIsLive = sql.raw(`"games".${GAME_IS_LIVE}`)
 
 export const timelineItems = sqliteTable(
   'timeline_items',
