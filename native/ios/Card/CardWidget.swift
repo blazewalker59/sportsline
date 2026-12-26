@@ -13,7 +13,7 @@ struct CardBundle: WidgetBundle {
 struct CardWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: SportslineCard.self) { context in
-      LockCard(s: context.state, old: context.isStale, wash: washes(context.attributes))
+      LockCard(s: context.state, old: context.isStale, look: Look(context.attributes))
         .activityBackgroundTint(Ink.card)
         .activitySystemActionForegroundColor(Ink.fg)
         .widgetURL(cardLink(context.state.games.first?.url))
@@ -21,7 +21,7 @@ struct CardWidget: Widget {
       let s = context.state, old = context.isStale, g = s.games.first
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          if let g { Side(t: g.away, trailing: false, hot: s.hot("away", old), size: 28).opacity(old ? 0.62 : 1).padding(.leading, 6).padding(.top, 10).says(spoken(g, old: old)) }
+          if let g { Side(t: g.away, trailing: false, hot: s.hot("away", old), size: 28).opacity(old ? 0.62 : 1).padding(.leading, 6).padding(.top, 10).says(spoken(g, old: old, at: s.at)) }
         }
         DynamicIslandExpandedRegion(.trailing) {
           if let g { Side(t: g.home, trailing: true, hot: s.hot("home", old), size: 28).opacity(old ? 0.62 : 1).padding(.trailing, 6).padding(.top, 10).accessibilityHidden(true) }
@@ -33,11 +33,11 @@ struct CardWidget: Widget {
           Under(s: s, old: old, room: CardLayout.Size.island, hero: 0).opacity(old ? 0.62 : 1).padding(.horizontal, 6)
         }
       } compactLeading: {
-        if let g { Compact(t: g.away, trailing: false, hot: s.hot("away", old), old: old).says(spoken(g, old: old)) }
+        if let g { Compact(t: g.away, trailing: false, hot: s.hot("away", old), old: old).says(spoken(g, old: old, at: s.at)) }
       } compactTrailing: {
         if let g { Compact(t: g.home, trailing: true, hot: s.hot("home", old), old: old).accessibilityHidden(true) }
       } minimal: {
-        if let g { Minimal(g: g, old: old).says(spoken(g, old: old)) }
+        if let g { Minimal(g: g, away: s.hot("away", old), home: s.hot("home", old), old: old).says(spoken(g, old: old, at: s.at)) }
       }
       .keylineTint(Ink.muted)
       .widgetURL(cardLink(g?.url))
@@ -65,22 +65,38 @@ enum Ink {
   static let missed = Color("Missed")
 }
 
-/// Whether the team colors are behind it. A development build shows either (ios/Bridge).
-private func washes(_ a: SportslineCard) -> Bool {
-  #if DEBUG
-  return a.cardId == "c_wash"
-  #else
-  return false
-  #endif
+/// The teams' colors behind the Lock Screen's card, or plain dark.
+private let teamColors = false
+
+/// How to draw it. A development build can ask for any of them by the card's id (ios/Bridge).
+private struct Look {
+  var wash = teamColors
+  var dim = false
+  var full = false
+
+  init(_ a: SportslineCard) {
+    #if DEBUG
+    let asked = a.cardId.split(separator: "_")
+    if asked.contains("wash") { wash = true }
+    dim = asked.contains("dim")
+    full = asked.contains("full")
+    #endif
+  }
 }
 
 // ---------------------------------------------------------------- Lock Screen
 
-struct LockCard: View {
+private struct LockCard: View {
   let s: CardState
   let old: Bool
-  let wash: Bool
-  @Environment(\.isLuminanceReduced) private var dim
+  let look: Look
+  @Environment(\.isLuminanceReduced) private var reduced
+  @Environment(\.isActivityFullscreen) private var fullscreen
+  @Environment(\.colorScheme) private var scheme
+  /// Always-on. iOS lowers the screen itself: the words stay as they are, and only what's filled goes.
+  private var dim: Bool { reduced || look.dim }
+  /// StandBy, which has a background of its own.
+  private var full: Bool { fullscreen || look.full }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -90,16 +106,16 @@ struct LockCard: View {
           hero(g, names: false)
         }
         .frame(height: CardLayout.Size.hero)
-        .says(spoken(g, old: old))
+        .says(spoken(g, old: old, at: s.at))
       }
       Under(s: s, old: old, room: CardLayout.Size.lock, hero: CardLayout.Size.hero)
     }
     .padding(.horizontal, 17)
     .padding(.vertical, 11)
     .foregroundStyle(Ink.fg)
-    .opacity(old || dim ? 0.62 : 1)
+    .opacity(old ? 0.62 : 1)
     .background {
-      if wash, !old, !dim, let g = s.games.first, let a = washed(g.away.color), let h = washed(g.home.color) {
+      if look.wash, !old, !dim, !full, let g = s.games.first, let a = washed(g.away.color), let h = washed(g.home.color) {
         LinearGradient(
           stops: [
             .init(color: Color(.sRGB, red: a.r, green: a.g, blue: a.b), location: 0), .init(color: .clear, location: 0.45), .init(color: .clear, location: 0.55),
@@ -110,7 +126,8 @@ struct LockCard: View {
       }
     }
     // iOS takes the tint for black in the dark, so the card fills itself.
-    .background(Ink.card)
+    .background(dim || full ? Color.black : Ink.card)
+    .environment(\.colorScheme, dim || full ? .dark : scheme)
     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
   }
 
@@ -223,7 +240,7 @@ struct Under: View {
     let own = s.riding.first { $0.kind == "fantasy" }, bet = s.riding.first { $0.kind != "fantasy" }
     VStack(spacing: 0) {
       if fit.chance, let c = s.games.first?.winChance {
-        Chance(home: c).frame(height: CardLayout.Size.chance * scale)
+        Chance(home: c, teams: s.games[0]).frame(height: CardLayout.Size.chance * scale)
       } else if fit.rows > 0 {
         Rectangle().fill(Ink.muted.opacity(0.3)).frame(height: 1).padding(.top, 5).padding(.bottom, 3)
       }
@@ -241,19 +258,20 @@ struct Under: View {
         Link(destination: cardLink(bet.url)) { Stake(k: bet) }.frame(height: row)
       }
       if fit.games > 0 {
-        HStack(spacing: 14) {
-          ForEach(0..<fit.others, id: \.self) { i in
-            let g = s.games[i + 1]
-            Link(destination: cardLink(g.url)) { Small(g: g, old: old) }.frame(maxWidth: .infinity)
-          }
-          if fit.more > 0 { Text("+\(fit.more) more").fontWeight(.medium).foregroundStyle(Ink.muted).fixedSize() }
+        // One fewer, and counted, before a team's letters are cut off.
+        ViewThatFits(in: .horizontal) {
+          ForEach((0...fit.others).reversed(), id: \.self) { n in others(n, more: fit.more + fit.others - n) }
         }
-        .frame(height: row)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: row)
       }
       if fit.starters > 0, let own {
         if fit.together {
           ViewThatFits(in: .horizontal) {
-            ForEach((1...own.starters.count).reversed(), id: \.self) { Starters(all: Array(own.starters.prefix($0))) }
+            // All of them, with fewer counts each if need be, before one is left out.
+            // (One flat list: SwiftUI stops the extension for a ForEach within a ForEach here.)
+            ForEach((2..<own.starters.count * 2 + 2).reversed(), id: \.self) { i in
+              Starters(all: Array(own.starters.prefix(i / 2)), counts: 2 + i % 2)
+            }
           }
           .frame(maxWidth: .infinity, alignment: .leading).frame(height: row)
         } else {
@@ -275,11 +293,23 @@ struct Under: View {
     .font(.system(.footnote)).monospacedDigit().lineLimit(1)
     .foregroundStyle(Ink.fg)
   }
+
+  private func others(_ n: Int, more: Int) -> some View {
+    HStack(spacing: 0) {
+      ForEach(0..<n, id: \.self) { i in
+        let g = s.games[i + 1]
+        Link(destination: cardLink(g.url)) { Small(g: g, old: old) }
+        if i < n - 1 || more > 0 { Spacer(minLength: 10) }
+      }
+      if more > 0 { Text("+\(more) more").fontWeight(.medium).foregroundStyle(Ink.muted).fixedSize() }
+    }
+  }
 }
 
 /// The rule under the score, split where each side's chance to win is.
 struct Chance: View {
   let home: Int
+  let teams: CardGame
 
   var body: some View {
     HStack(spacing: 7) {
@@ -294,7 +324,7 @@ struct Chance: View {
       Text("\(home)%")
     }
     .font(.system(.caption2, weight: .medium)).foregroundStyle(Ink.muted)
-    .says("Chance to win: away \(100 - home)%, home \(home)%")
+    .says("Chance to win: \(teams.away.abbr) \(100 - home)%, \(teams.home.abbr) \(home)%")
   }
 }
 
@@ -331,7 +361,8 @@ struct Legs: View {
       }
     }
     .frame(maxWidth: .infinity)
-    .accessibilityElement(children: .combine)
+    .says([more > 0 ? "\(more) more" : nil, k.overall.map { "All, \($0)" }].compactMap { $0 }.joined(separator: ", "))
+    .accessibilityHidden(more == 0 && k.overall == nil)
   }
 }
 
@@ -381,13 +412,14 @@ struct Leg: View {
 /// The Viewer's Starters in one row, as many as fit whole.
 struct Starters: View {
   let all: [CardStarter]
+  let counts: Int
 
   var body: some View {
     HStack(spacing: 12) {
       ForEach(Array(all.enumerated()), id: \.offset) { _, p in
         HStack(spacing: 4) {
           Text(p.name).fontWeight(.medium)
-          Text(p.line).foregroundStyle(Ink.muted)
+          Text(p.short(counts)).foregroundStyle(Ink.muted)
         }
       }
     }
@@ -405,18 +437,17 @@ struct Small: View {
     HStack(spacing: 5) {
       side(g.away)
       side(g.home)
-      Spacer(minLength: 2)
       Text(g.final ? "Final" : g.state == "delayed" ? "Delayed" : g.period ?? "").foregroundStyle(Ink.muted)
     }
     .fontWeight(.medium)
-    .minimumScaleFactor(0.7)
+    .fixedSize()
     .says(spoken(g, old: old))
   }
 
   private func side(_ t: CardTeam) -> some View {
     HStack(spacing: 4) {
       Text(t.abbr).foregroundStyle(Ink.muted)
-      Text(t.score.map(String.init) ?? "–").fontWeight(.semibold).fixedSize() // the letters give way first
+      Text(t.score.map(String.init) ?? "–").fontWeight(.semibold)
     }
   }
 }
@@ -448,7 +479,7 @@ struct Stake: View {
         .fixedSize()
       }
     }
-    .accessibilityElement(children: .combine)
+    .says(k.spoken)
   }
 }
 
@@ -476,15 +507,17 @@ struct Compact: View {
 /// Beside another app's: the score alone.
 struct Minimal: View {
   let g: CardGame
+  /// Whose score is the news.
+  let away: Bool
+  let home: Bool
   let old: Bool
 
   var body: some View {
     VStack(spacing: -2) {
-      Text(g.away.score.map(String.init) ?? "–")
-      Text(g.home.score.map(String.init) ?? "–")
+      Text(g.away.score.map(String.init) ?? "–").foregroundStyle(away ? Ink.live : Ink.fg)
+      Text(g.home.score.map(String.init) ?? "–").foregroundStyle(home ? Ink.live : Ink.fg)
     }
     .font(.system(size: 11, weight: .bold)).monospacedDigit().minimumScaleFactor(0.7)
-    .foregroundStyle(Ink.fg)
     .opacity(old ? 0.55 : 1)
     .environment(\.colorScheme, .dark)
   }

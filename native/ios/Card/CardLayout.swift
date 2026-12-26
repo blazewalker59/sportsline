@@ -76,6 +76,12 @@ struct CardLayout: Equatable {
 }
 
 extension CardStake {
+  /// "Team Alpha 98.4, Rivals 87.1".
+  var spoken: String {
+    if let value { return "\(name), \(value)" }
+    return [[name, mine], [versus, theirs]].map { $0.compactMap { $0 }.joined(separator: " ") }.filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+
   /// The whole Prediction's chance. Not while a Leg isn't trading: it would count an old price.
   var overall: String? { legs.contains { $0.state == "paused" } ? nil : value }
   /// With one Leg, its row has the chance already.
@@ -89,6 +95,15 @@ extension CardStake {
     let rank = ["missed": 0, "open": 1, "paused": 2, "hit": 3]
     let first = legs.indices.sorted { (rank[legs[$0].state] ?? 1, $0) < (rank[legs[$1].state] ?? 1, $1) }.prefix(max(0, rows * 2 - 1))
     return (first.sorted().map { legs[$0] }, moreLegs + legs.count - first.count)
+  }
+}
+
+extension CardStarter {
+  /// Its first counts: "12 PTS 6 REB" of "12 PTS 6 REB 1 AST". One that doesn't come in pairs ("2-4 1 RBI") stays whole.
+  func short(_ counts: Int) -> String {
+    let w = line.split(separator: " ")
+    guard w.count > counts * 2, w.count.isMultiple(of: 2) else { return line }
+    return w.prefix(counts * 2).joined(separator: " ")
   }
 }
 
@@ -120,18 +135,23 @@ extension CardState {
   }
 }
 
-/// A team's color behind lettering: dark enough that what's on it still reads.
+/// A team's color behind lettering: dark enough that the quietest of it still reads (4.5:1).
 func washed(_ hex: String?) -> (r: Double, g: Double, b: Double)? {
-  guard let c = rgb(hex) else { return nil }
-  let top = max(c.r, c.g, c.b, 0.01), k = min(1, 0.42 / top)
-  return (c.r * k, c.g * k, c.b * k)
+  guard var c = rgb(hex) else { return nil }
+  while luminance(c) > 0.0205 { c = (c.r * 0.96, c.g * 0.96, c.b * 0.96) }
+  return c
+}
+
+/// As WCAG measures it.
+func luminance(_ c: (r: Double, g: Double, b: Double)) -> Double {
+  let l = [c.r, c.g, c.b].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+  return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
 }
 
 /// White or black lettering, whichever reads better on a team's color (sRGB, as WCAG measures it).
 func readsWhite(on hex: String?) -> Bool {
   guard let c = rgb(hex) else { return true }
-  let l = [c.r, c.g, c.b].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-  let y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+  let y = luminance(c)
   return 1.05 / (y + 0.05) >= (y + 0.05) / 0.05
 }
 
@@ -148,12 +168,13 @@ func cardLink(_ path: String?) -> URL {
 }
 
 /// What VoiceOver says of a game.
-func spoken(_ g: CardGame, old: Bool) -> String {
+func spoken(_ g: CardGame, old: Bool, at: Double? = nil) -> String {
   func side(_ t: CardTeam) -> String { [t.abbr, t.score.map(String.init)].compactMap { $0 }.joined(separator: " ") }
   var parts = [side(g.away), side(g.home)]
   if g.final { parts.append("final") } else if g.state == "delayed" { parts.append("delayed") }
   if let p = g.period { parts.append(p) }
   if !old, let c = g.clock { parts.append(c) }
   if g.live, !old { parts.append("live") }
+  if old, !g.final, let at { parts.append("as of " + Date(timeIntervalSince1970: at).formatted(date: .omitted, time: .shortened)) }
   return parts.joined(separator: ", ")
 }

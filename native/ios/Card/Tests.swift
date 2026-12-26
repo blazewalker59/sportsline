@@ -18,7 +18,7 @@ struct Tests {
       check(try JSONDecoder().decode(CardState.self, from: JSONEncoder().encode(s)) == s, "\(name) comes back as it was")
       if name != "odd" { whole(name, s, data) }
     }
-    check(all.count == 23, "every sample was read: \(all.count)")
+    check(all.count == 24, "every sample was read: \(all.count)")
     odd(all["odd"]!)
     nothing()
     layout(all)
@@ -103,18 +103,25 @@ struct Tests {
     check(five.legs.map(says) == ["2|/20 pts", "8|/15 pts", "20+ pts", "7|/15 pts", "0|/10 pts"], "words: \(five.legs.map(says))")
     check(mixed.legs.map(says) == ["win", "+4|by 3+", "118|/220 pts", "first basket", "6|under 10 pts"], "words: \(mixed.legs.map(says))")
     check(five.legs[0].spoken == "Adler, 2 of 20 pts, 58%" && five.legs[2].spoken == "Dawes, 20+ pts, paused", "spoken: \(five.legs[2].spoken)")
+    func short(_ t: String) -> String { CardStarter(name: "A", line: t).short(2) }
+    check(short("12 PTS 6 REB 1 AST") == "12 PTS 6 REB" && short("12 PTS 6 REB") == "12 PTS 6 REB" && short("2-4 1 RBI 2 R") == "2-4 1 RBI 2 R", "a Starter's first counts")
     let bad = try! JSONDecoder().decode(CardStake.self, from: Data(#"{"name":"x","legs":[{"name":"A","now":"2","chance":140},{"stat":"pts"},7],"moreLegs":-2,"starters":{}}"#.utf8))
     check(bad.legs.count == 1 && bad.legs[0].now == nil && bad.legs[0].chance == nil && bad.moreLegs == 0, "broken Legs cost only themselves")
   }
 
   static func small() {
     check(readsWhite(on: "#00338D") && !readsWhite(on: "#FFB612") && !readsWhite(on: "#FFFFFF") && readsWhite(on: nil), "lettering reads on a team's color")
+    let quiet = luminance((0.5608, 0.5569, 0.5333)) // Muted, in the dark
+    for t in ["#E03A3E", "#002B5C", "#FFB612", "#FFFFFF", "#552583", "#007A33", "#000000"] { check((quiet + 0.05) / (luminance(washed(t)!) + 0.05) >= 4.5, "quiet lettering reads on \(t)") }
     check(rgb("#12345") == nil && rgb("red") == nil && rgb("#GG0000") == nil, "a color that isn't one")
     check(cardLink("/?game=gm_1&day=2026-12-26").absoluteString == "sportsline://card/?game=gm_1&day=2026-12-26", "a link")
     for bad in [nil, "", "https://example.com", "//example.com", "game"] { check(cardLink(bad).absoluteString == "sportsline://card/", "\(bad ?? "nil") opens the app") }
     var g = CardGame(state: "live", period: "Q4", clock: "1:42", away: CardTeam(abbr: "BUF", score: 27), home: CardTeam(abbr: "KC", score: 24))
     check(spoken(g, old: false) == "BUF 27, KC 24, Q4, 1:42, live", "spoken: \(spoken(g, old: false))")
     check(spoken(g, old: true) == "BUF 27, KC 24, Q4", "spoken when old: \(spoken(g, old: true))")
+    check(spoken(g, old: true, at: 1_798_326_000).hasPrefix("BUF 27, KC 24, Q4, as of "), "spoken when old says since when")
+    let m = CardStake(name: "Team Alpha", versus: "Rivals", mine: "98.4", theirs: "87.1")
+    check(m.spoken == "Team Alpha 98.4, Rivals 87.1" && CardStake(name: "Bills win", value: "81%").spoken == "Bills win, 81%", "spoken stakes: \(m.spoken)")
     g.state = "final"; g.period = nil; g.clock = nil
     check(spoken(g, old: false) == "BUF 27, KC 24, final", "spoken when final")
   }

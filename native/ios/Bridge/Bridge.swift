@@ -309,7 +309,7 @@ private func sample() async -> Bool {
   do {
     let state = try JSONDecoder().decode(CardState.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
     let stale = Date(timeIntervalSinceNow: env["SPORTSLINE_CARD_OLD"] == nil ? 3600 : 8)
-    _ = try Activity.request(attributes: SportslineCard(cardId: env["SPORTSLINE_CARD_ID"] ?? (env["SPORTSLINE_CARD_WASH"] == nil ? "c_sample" : "c_wash")), content: .init(state: state, staleDate: stale), pushType: env["SPORTSLINE_CARD_ID"] == nil ? nil : .token)
+    _ = try Activity.request(attributes: SportslineCard(cardId: env["SPORTSLINE_CARD_ID"] ?? "c_\(env["SPORTSLINE_CARD_LOOK"] ?? "sample")"), content: .init(state: state, staleDate: stale), pushType: env["SPORTSLINE_CARD_ID"] == nil ? nil : .token)
   } catch { NSLog("card: %@", "\(error)") }
   return env["SPORTSLINE_CARD_ID"] == nil
 }
