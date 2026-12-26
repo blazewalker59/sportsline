@@ -263,4 +263,6 @@ export async function sendPush(
 export interface PushFailure {
   status: number
   service: string
+  /** APNs' own word for it. */
+  reason?: string
 }

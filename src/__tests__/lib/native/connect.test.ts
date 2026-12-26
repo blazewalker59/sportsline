@@ -365,7 +365,8 @@ describe.skipIf(!isBun)('/native/connect', () => {
     })
 
     it('at the cap, signs out the least recently used app, never the new one', async () => {
-      const { apiTokens } = await import('@/lib/db/schema')
+      const { apiTokens, pushSubscriptions } =
+        await import('@/lib/db/schema')
       const { and, eq, isNull } = await import('drizzle-orm')
       const db = auth.db as AppDb
       const live = () =>
@@ -393,6 +394,15 @@ describe.skipIf(!isBun)('/native/connect', () => {
             ).toISOString(),
           })
           .where(eq(apiTokens.id, row.id))
+        // Each an iPhone with Alerts on.
+        await db.insert(pushSubscriptions).values({
+          endpoint: `apns:production:${i}`,
+          viewerId: 'u1',
+          p256dh: '',
+          auth: '',
+          createdAt: '',
+          tokenId: row.id,
+        })
       }
 
       const res = await (await signIn()).complete()
@@ -403,6 +413,10 @@ describe.skipIf(!isBun)('/native/connect', () => {
       const after = await live()
       expect(after).toHaveLength(connect.MAX_DEVICES)
       expect(after.map((r) => r.id)).not.toContain(stalest)
+      // Its Alerts go with it, and only its.
+      const phones = await db.select().from(pushSubscriptions)
+      expect(phones).toHaveLength(existing.length - 1)
+      expect(phones.map((p) => p.tokenId)).not.toContain(stalest)
       // The new one (last_used_at NULL) is still signed in.
       const fresh = after.find((r) => r.lastUsedAt === null)
       expect(fresh).toBeDefined()

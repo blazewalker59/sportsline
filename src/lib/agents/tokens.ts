@@ -8,6 +8,7 @@ import type { z } from 'zod'
 import type { tokenScopeSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
 import { apiTokens } from '@/lib/db/schema'
+import { forgetPhone } from '@/lib/push/phones'
 
 /** Marks a Sportsline token, so a leaked one is easy to spot and scan for. */
 const TOKEN_PREFIX = 'sl_'
@@ -162,17 +163,20 @@ export async function revokeDevice(
   { tokenId, viewerId }: Pick<Caller, 'tokenId' | 'viewerId'>,
   now = new Date(),
 ): Promise<void> {
-  await db
-    .update(apiTokens)
-    .set({ revokedAt: now.toISOString() })
-    .where(
-      and(
-        eq(apiTokens.id, tokenId),
-        eq(apiTokens.viewerId, viewerId),
-        eq(apiTokens.kind, 'device'),
-        isNull(apiTokens.revokedAt),
+  await db.batch([
+    db
+      .update(apiTokens)
+      .set({ revokedAt: now.toISOString() })
+      .where(
+        and(
+          eq(apiTokens.id, tokenId),
+          eq(apiTokens.viewerId, viewerId),
+          eq(apiTokens.kind, 'device'),
+          isNull(apiTokens.revokedAt),
+        ),
       ),
-    )
+    forgetPhone(db, tokenId),
+  ])
 }
 
 /**

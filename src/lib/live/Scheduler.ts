@@ -18,7 +18,11 @@ import { pruneTimelineChanges, trimRoutinePlays } from './retention'
 import { syncRoster } from './roster'
 import { finishStuckGames, syncSchedules } from './schedule'
 import { startViewerSync } from './startViewerSync'
+import type { ApnsEnvironment } from '@/lib/push/apns'
+import type { ProviderToken } from '@/lib/push/apnsToken'
 import type { CloudflareEnv } from '@/lib/db'
+import { apnsConfig } from '@/lib/push/apns'
+import { currentProviderToken } from '@/lib/push/apnsToken'
 import { dbFromD1 } from '@/lib/db'
 import {
   espnAccounts,
@@ -67,6 +71,32 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
     if ((await this.ctx.storage.getAlarm()) === null) {
       await this.ctx.storage.setAlarm(Date.now())
     }
+  }
+
+  private signing: Promise<unknown> = Promise.resolve()
+
+  /**
+   * The token iPhone Alerts are sent with (src/lib/push/apnsToken.ts), or
+   * null without a key. One at a time, so two askers never sign two.
+   */
+  apnsToken(environment: ApnsEnvironment): Promise<ProviderToken | null> {
+    const config = apnsConfig(this.env)
+    if (!config) return Promise.resolve(null)
+    const storage = this.ctx.storage
+    const next = this.signing
+      .catch(() => undefined)
+      .then(() =>
+        currentProviderToken(
+          {
+            get: (key) => storage.get<ProviderToken>(key),
+            put: (key, value) => storage.put(key, value),
+          },
+          config,
+          environment,
+        ),
+      )
+    this.signing = next
+    return next
   }
 
   async alarm(): Promise<void> {

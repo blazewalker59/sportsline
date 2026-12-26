@@ -1,0 +1,2 @@
+ALTER TABLE `push_subscriptions` ADD `token_id` text REFERENCES api_tokens(id) ON DELETE cascade;--> statement-breakpoint
+CREATE UNIQUE INDEX `push_subscriptions_token_idx` ON `push_subscriptions` (`token_id`);

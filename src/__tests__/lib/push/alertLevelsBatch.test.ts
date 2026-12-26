@@ -24,7 +24,10 @@ vi.mock('@/lib/push/webpush', () => ({
   },
 }))
 
-const KEYS = { publicKey: 'pub', privateJwk: '{}', subject: 'x' }
+const KEYS = {
+  web: { publicKey: 'pub', privateJwk: '{}', subject: 'x' },
+  phone: null,
+}
 
 function touchdown(id: string): TimelineItem {
   return {
@@ -194,14 +197,13 @@ describe.skipIf(!isBun)('Alert levels, a stage at a time', () => {
         a.endpoint.localeCompare(b.endpoint)
       expect([...got].sort(byEndpoint)).toEqual([...expected].sort(byEndpoint))
       // The most personal source first: Starters, then Predictions, then
-      // Follows, each device asked about once, in the order it's sent.
+      // Follows, each Viewer asked about once, however many devices.
       const rank = { fantasy: 0, prediction: 1, following: 2 } as const
       const ranks = got.map((g) => rank[g.reason as keyof typeof rank])
       expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
-      expect(allowed).toHaveLength(got.length)
-      expect(allowed).toEqual(
-        got.map((g) => `u${/push\/(\d+)/.exec(g.endpoint)![1]}`),
-      )
+      expect(allowed).toEqual([
+        ...new Set(got.map((g) => `u${/push\/(\d+)/.exec(g.endpoint)![1]}`)),
+      ])
       const gone = got.filter((g) => g.endpoint.endsWith('7')).length
       expect(result).toEqual({ sent: got.length - gone, pruned: gone })
       expect(reads).toBe(statements)

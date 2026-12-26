@@ -9,7 +9,7 @@
 
 import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
-import type { TokenScope } from '@/lib/agents/tokens'
+import type { Device, TokenScope } from '@/lib/agents/tokens'
 import type { ViewerContext } from '@/lib/viewer/context'
 import type {
   openedGameSchema,
@@ -38,6 +38,13 @@ import {
   readAlertLevels,
   saveAlertLevels,
 } from '@/lib/push/levels'
+import {
+  forgetPhone,
+  phoneAlertsInput,
+  phoneTokenInput,
+  readPhoneAlerts,
+  savePhone,
+} from '@/lib/push/phones'
 import { readKalshiConnection, readPredictions } from '@/lib/kalshi/read'
 import { readFantasyLeagues } from '@/lib/fantasy/read'
 import { fantasyEntries, predictionsOn } from '@/lib/model/entityStakes'
@@ -53,6 +60,8 @@ interface EntityCall {
   params: Array<string>
   /** A POST's JSON body ({} when empty). */
   body: unknown
+  /** The native app asking (null for a session or an Agent). */
+  device: Device | null
 }
 
 /** A route as ./v1 serves it. */
@@ -165,6 +174,31 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
     scope: 'account',
     handle: ({ ctx, body }) =>
       saveAlertLevels(ctx, alertLevelsInput.parse(body)),
+  },
+
+  // The iPhone's own Alerts (APNs): this phone's, by the token it signed in
+  // with. Only a native app's token reaches the POSTs.
+  get(/^\/alerts\/phone$/, ({ ctx, url, device }) =>
+    readPhoneAlerts(
+      ctx,
+      device?.tokenId ?? null,
+      phoneAlertsInput.parse({ environment: param(url, 'environment') }),
+    ),
+  ),
+  {
+    method: 'POST',
+    pattern: /^\/alerts\/phone$/,
+    scope: 'account',
+    handle: ({ ctx, body, device }) =>
+      savePhone(ctx, device!.tokenId, phoneTokenInput.parse(body)),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/alerts\/phone\/remove$/,
+    scope: 'account',
+    handle: async ({ ctx, device }) => {
+      await forgetPhone(ctx.db, device!.tokenId)
+    },
   },
 ]
 

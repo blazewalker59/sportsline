@@ -1,0 +1,22 @@
+{
+  "title": "phone-alerts.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/PhoneAlerts",
+  "$defs": {
+    "PhoneAlerts": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "available",
+        "on"
+      ]
+    }
+  }
+}

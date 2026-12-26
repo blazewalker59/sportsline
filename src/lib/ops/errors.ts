@@ -7,11 +7,11 @@
  * work it reports on. Server only.
  */
 
-import { eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { CloudflareEnv } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import { errorEvents, pushSubscriptions, user } from '@/lib/db/schema'
-import { vapidKeys } from '@/lib/push/deliver'
+import { vapidKeys } from '@/lib/push/send'
 import { sendPush } from '@/lib/push/webpush'
 
 /** Push the admins about one kind of error at most this often. */
@@ -138,7 +138,13 @@ async function notifyAdmins(
     })
     .from(pushSubscriptions)
     .innerJoin(user, eq(user.id, pushSubscriptions.viewerId))
-    .where(inArray(sql`lower(${user.email})`, emails))
+    .where(
+      and(
+        inArray(sql`lower(${user.email})`, emails),
+        // Their browsers: the health page is only on the web.
+        isNull(pushSubscriptions.tokenId),
+      ),
+    )
   await Promise.allSettled(
     devices.map((d) =>
       sendPush(

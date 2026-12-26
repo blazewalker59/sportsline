@@ -29,6 +29,7 @@ import { firstFacts, keyFacts, revisedFacts } from './revisedFacts'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { SeenItem } from './diff'
 import type { ItemRow, TrackedGame } from './rows'
+import type { Delivery } from '@/lib/push/deliver'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { TimelineEvent, TimelineItem } from '@/lib/model/timeline'
 import type {
@@ -50,7 +51,8 @@ import {
 import { teamColors } from '@/lib/brand/teamColors'
 import { dbFromD1 } from '@/lib/db'
 import { isAlertCandidate } from '@/lib/push/alerts'
-import { deliverAlerts, vapidKeys } from '@/lib/push/deliver'
+import { deliverAlerts } from '@/lib/push/deliver'
+import { alertSenders } from '@/lib/push/send'
 import { PushFailures } from '@/lib/push/failures'
 import { reportError } from '@/lib/ops/errors'
 import { canonicalStart } from '@/lib/time/instant'
@@ -728,8 +730,8 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
     db: Database,
     items: Array<TimelineItem>,
   ): Promise<void> {
-    const keys = vapidKeys(this.env)
-    if (!keys) return
+    const senders = alertSenders(this.env)
+    if (!senders) return
     const log =
       (await this.ctx.storage.get<Record<string, Array<number>>>(
         ALERT_LOG_KEY,
@@ -745,10 +747,32 @@ export class LiveGame extends DurableObject<CloudflareEnv> {
       return Promise.resolve(true)
     }
     const failures = new PushFailures()
-    const result = await deliverAlerts(db, keys, items, allow, failures)
+    const context = { gameId: items[0]?.gameId }
+    // The poll doesn't wait on Apple for the iPhones'.
+    let phones: Promise<Delivery> | undefined
+    const result = await deliverAlerts(
+      db,
+      senders,
+      items,
+      allow,
+      failures,
+      (work) => {
+        phones = work
+      },
+    )
     await this.ctx.storage.put(ALERT_LOG_KEY, log)
     if (result.sent > 0 || result.pruned > 0) console.log('Alerts sent', result)
-    await failures.report(this.env, 'alerts', { gameId: items[0]?.gameId })
+    if (!phones) return failures.report(this.env, 'alerts', context)
+    this.ctx.waitUntil(
+      phones
+        .then((sent) => {
+          console.log('iPhone Alerts sent', sent)
+          return failures.report(this.env, 'alerts', context)
+        })
+        .catch((error: unknown) =>
+          reportError(this.env, 'alerts', error, context),
+        ),
+    )
   }
 }
 

@@ -1,0 +1,24 @@
+{
+  "title": "phone-alerts-on.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "environment": {
+      "type": "string",
+      "enum": [
+        "production",
+        "sandbox"
+      ]
+    },
+    "token": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 200,
+      "pattern": "^(?:[0-9A-Fa-f]{2})+$"
+    }
+  },
+  "required": [
+    "environment",
+    "token"
+  ]
+}

@@ -24,7 +24,12 @@ import { importSigningKey } from '@/lib/kalshi/keys'
 import { isTradeOnly } from '@/lib/kalshi/scopes'
 import { seal } from '@/lib/kalshi/vault'
 import { getCloudflareEnv } from '@/lib/db'
-import { apiTokens, kalshiTradeKeys, tradeProposals } from '@/lib/db/schema'
+import {
+  apiTokens,
+  kalshiTradeKeys,
+  pushSubscriptions,
+  tradeProposals,
+} from '@/lib/db/schema'
 import { viewerTrendRecord } from '@/lib/sharp/trendRecord'
 import { UserError } from '@/lib/userError'
 
@@ -120,6 +125,15 @@ export const revokeApiToken = createServerFn({ method: 'POST' })
             eq(tradeProposals.tokenId, data.id),
             eq(tradeProposals.viewerId, viewerId),
             eq(tradeProposals.status, 'pending'),
+          ),
+        ),
+      // Another Viewer's token isn't revoked above, nor its phone here.
+      db
+        .delete(pushSubscriptions)
+        .where(
+          and(
+            eq(pushSubscriptions.tokenId, data.id),
+            eq(pushSubscriptions.viewerId, viewerId),
           ),
         ),
     ])

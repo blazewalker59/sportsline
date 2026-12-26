@@ -4,9 +4,9 @@
  */
 
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, notInArray } from 'drizzle-orm'
+import { and, desc, eq, isNull, notInArray } from 'drizzle-orm'
 import { z } from 'zod'
-import { vapidKeys } from './deliver'
+import { vapidKeys } from './send'
 import { isPushEndpoint, sendPush } from './webpush'
 import { alertLevelsInput, readAlertLevels, saveAlertLevels } from './levels'
 import type { AlertLevels } from './alerts'
@@ -66,25 +66,30 @@ export const savePushSubscription = createServerFn({ method: 'POST' })
         })
         .returning({ endpoint: pushSubscriptions.endpoint })
       if (saved.length === 0) return { confirmed: false, taken: true }
-      await db
-        .delete(pushSubscriptions)
-        .where(
-          and(
-            eq(pushSubscriptions.viewerId, id),
-            notInArray(
-              pushSubscriptions.endpoint,
-              db
-                .select({ endpoint: pushSubscriptions.endpoint })
-                .from(pushSubscriptions)
-                .where(eq(pushSubscriptions.viewerId, id))
-                .orderBy(
-                  desc(pushSubscriptions.createdAt),
-                  desc(pushSubscriptions.endpoint),
-                )
-                .limit(DEVICES_PER_VIEWER),
-            ),
+      await db.delete(pushSubscriptions).where(
+        and(
+          eq(pushSubscriptions.viewerId, id),
+          // Browsers only: iPhones are capped with their sign-ins.
+          isNull(pushSubscriptions.tokenId),
+          notInArray(
+            pushSubscriptions.endpoint,
+            db
+              .select({ endpoint: pushSubscriptions.endpoint })
+              .from(pushSubscriptions)
+              .where(
+                and(
+                  eq(pushSubscriptions.viewerId, id),
+                  isNull(pushSubscriptions.tokenId),
+                ),
+              )
+              .orderBy(
+                desc(pushSubscriptions.createdAt),
+                desc(pushSubscriptions.endpoint),
+              )
+              .limit(DEVICES_PER_VIEWER),
           ),
-        )
+        ),
+      )
       // A confirmation on the device just enabled: proves the whole path
       // (browser → push service → Worker) works, right when it matters.
       const keys = vapidKeys(getCloudflareEnv())

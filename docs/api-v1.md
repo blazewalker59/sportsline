@@ -572,6 +572,18 @@ The first-run picker's list: every Team in these Leagues (comma-separated, `leag
 
 The Viewer's Alert level for each source, defaults until changed: `{ following: "scores"|"finals"|"off", predictions: "key"|"scores"|"off", fantasy: "key"|"mine"|"off" }`. POST takes all three, saves them and answers them. It is an action like the other `account` ones: a device token holding `account`, an `Idempotency-Key`, the same answers to retries. The levels apply to every device the Viewer gets Alerts on. Schemas: `alerts.input.json`, `alerts.response.json`.
 
+### Alerts on the iPhone: `/api/v1/alerts/phone`
+
+The same Alerts, sent to the iPhone app through Apple (APNs, docs/adr/0016) by the levels above. They're this phone's: the one the device token signed in on.
+
+- `GET /api/v1/alerts/phone?environment=production` (`read`): `{ available, on }`. `available` is false until the server has an APNs key for that environment: don't ask for permission, and show Alerts as unavailable. `on`: this phone's push token is kept. `environment` is `production` for TestFlight and the App Store, `sandbox` for a build run from Xcode, as its `aps-environment` says.
+- `POST /api/v1/alerts/phone` (`account`): `{ token, environment }`, the APNs device token in hex (64–200 characters). Answers the same. Send it each time iOS hands the app one, at every launch. One a phone: a new one replaces the last, and one another sign-in held moves to this one. Nothing is kept while `available` is false.
+- `POST /api/v1/alerts/phone/remove` (`account`), no body: 204, whether or not there was one.
+
+The token also goes when the app signs out, is revoked on the Agents page or is retired as the oldest device, and when Apple says it's no longer valid. Schemas: `phone-alerts.input.json`, `phone-alerts-on.input.json`, `phone-alerts.response.json`.
+
+A notification has the web's title and body, the default sound, no badge, and `url`: the path a tap opens, read by name and ignoring the rest. `/?game=…&play=…&day=…` (a Play over its Game; no `play` for a Final), `/?scope=fantasy&matchup=…&play=…`, `/?scope=predictions&prediction=…[&play=…]`, `/predictions` (Sharp picks), `/agents` (a trade to approve, for 10 minutes). Its `thread-id` and collapse ID are the Game or Prediction, so a newer Alert about one replaces the older. It's dropped if the phone can't be reached within 10 minutes.
+
 ```sh
 curl -H "$AUTH" localhost:3000/api/v1/plays/it_…
 curl -H "$AUTH" localhost:3000/api/v1/players/pl_…

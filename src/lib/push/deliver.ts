@@ -15,13 +15,13 @@ import {
   isPredictionPlayAlertable,
 } from './alerts'
 import { pushService } from './failures'
-import { sendPush } from './webpush'
+import { phoneOf } from './apns'
+import { forgetDevices, sendAlert } from './send'
 import type { AlertLevels, AlertReason } from './alerts'
-import type { CloudflareEnv, Database } from '@/lib/db'
+import type { Database } from '@/lib/db'
 import type { TimelineItem } from '@/lib/model/timeline'
-import type { VapidKeys } from './webpush'
+import type { AlertSenders } from './send'
 import type { PushFailures } from './failures'
-import { chunk } from '@/lib/live/identity'
 import {
   alertSettings,
   fantasyLeagues,
@@ -34,15 +34,6 @@ import {
   pushSubscriptions,
   timelineItems,
 } from '@/lib/db/schema'
-
-export function vapidKeys(env: CloudflareEnv): VapidKeys | null {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_JWK) return null
-  return {
-    publicKey: env.VAPID_PUBLIC_KEY,
-    privateJwk: env.VAPID_PRIVATE_JWK,
-    subject: env.VAPID_SUBJECT ?? 'https://sportsline.dev',
-  }
-}
 
 interface Recipient {
   endpoint: string
@@ -274,23 +265,62 @@ function alertLevelCache(db: Database): AlertLevelCache {
   }
 }
 
+export interface Delivery {
+  sent: number
+  pruned: number
+}
+
 /**
  * Push each item to its recipients. `allow` lets the caller cap how often
- * a Viewer hears about one Game (Finals should always be allowed).
+ * a Viewer hears about one Game (Finals should always be allowed); it's
+ * asked once an item a Viewer, however many devices they have.
  */
 export async function deliverAlerts(
   db: Database,
-  keys: VapidKeys,
+  senders: AlertSenders,
   items: ReadonlyArray<TimelineItem>,
   allow: (viewerId: string, final: boolean) => Promise<boolean>,
   /** Gathers pushes a push service refused, for the caller to report. */
   failures?: PushFailures,
-): Promise<{ sent: number; pruned: number }> {
-  let sent = 0
-  const gone = new Set<string>()
+  /**
+   * Takes the iPhones' sends, still running, so the caller doesn't wait on
+   * Apple; otherwise they're waited for and counted here.
+   */
+  phonesLater?: (work: Promise<Delivery>) => void,
+): Promise<Delivery> {
   const now = Date.now()
   const levelCache = alertLevelCache(db)
   const { levels, prime } = levelCache
+  const push = async (
+    item: TimelineItem,
+    to: ReadonlyArray<Recipient & { reason: AlertReason }>,
+    gone: Set<string>,
+  ): Promise<number> => {
+    const results = await Promise.allSettled(
+      to.map((r) =>
+        sendAlert(r, alertMessage(item, r.reason), senders, {
+          topic: item.gameId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
+          onFailed: failures?.note,
+        }),
+      ),
+    )
+    let sent = 0
+    results.forEach((res, i) => {
+      if (res.status === 'fulfilled' && res.value === 'sent') sent++
+      if (res.status === 'fulfilled' && res.value === 'gone')
+        gone.add(to[i].endpoint)
+      if (res.status === 'rejected') {
+        console.error('Alert push failed', String(res.reason))
+        failures?.noteThrown(pushService(to[i].endpoint))
+      }
+    })
+    return sent
+  }
+  let sent = 0
+  const gone = new Set<string>()
+  const phones: Array<
+    [TimelineItem, Array<Recipient & { reason: AlertReason }>]
+  > = []
   for (const item of items) {
     // One Alert a device, the most personal source first: a Starter, then
     // a Prediction, then a Follow.
@@ -318,34 +348,39 @@ export async function deliverAlerts(
     for (const r of following)
       if (isFollowingAlertable(item, (await levels(r.viewerId)).following, now))
         add({ ...r, reason: { source: 'following' } })
+    const heard = new Map<string, boolean>()
     const allowed: Array<Recipient & { reason: AlertReason }> = []
-    for (const r of targets.values())
-      if (await allow(r.viewerId, item.kind === 'milestone')) allowed.push(r)
-    const results = await Promise.allSettled(
-      allowed.map((r) =>
-        sendPush(r, JSON.stringify(alertMessage(item, r.reason)), keys, {
-          topic: item.gameId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
-          onFailed: failures?.note,
-        }),
-      ),
+    for (const r of targets.values()) {
+      if (!heard.has(r.viewerId))
+        heard.set(
+          r.viewerId,
+          await allow(r.viewerId, item.kind === 'milestone'),
+        )
+      if (heard.get(r.viewerId)) allowed.push(r)
+    }
+    const toPhones = allowed.filter((r) => phoneOf(r.endpoint))
+    if (toPhones.length > 0) phones.push([item, toPhones])
+    sent += await push(
+      item,
+      allowed.filter((r) => !phoneOf(r.endpoint)),
+      gone,
     )
-    results.forEach((res, i) => {
-      if (res.status === 'fulfilled' && res.value === 'sent') sent++
-      if (res.status === 'fulfilled' && res.value === 'gone')
-        gone.add(allowed[i].endpoint)
-      if (res.status === 'rejected') {
-        console.error('Alert push failed', String(res.reason))
-        failures?.noteThrown(pushService(allowed[i].endpoint))
-      }
-    })
   }
-  // Dead subscriptions, and any saved before endpoints were checked that
-  // isn't on a push service (sendPush refuses those as gone, unsent).
-  // A hundred at a time: D1 binds at most 100 parameters.
-  for (const part of chunk([...gone], 100)) {
-    await db
-      .delete(pushSubscriptions)
-      .where(inArray(pushSubscriptions.endpoint, part))
+  await forgetDevices(db, gone)
+  const web = { sent, pruned: gone.size }
+  if (phones.length === 0) return web
+  // In order, so the newest Alert about a Game is the one left showing.
+  const work = (async (): Promise<Delivery> => {
+    const dead = new Set<string>()
+    let reached = 0
+    for (const [item, to] of phones) reached += await push(item, to, dead)
+    await forgetDevices(db, dead)
+    return { sent: reached, pruned: dead.size }
+  })()
+  if (phonesLater) {
+    phonesLater(work)
+    return web
   }
-  return { sent, pruned: gone.size }
+  const done = await work
+  return { sent: web.sent + done.sent, pruned: web.pruned + done.pruned }
 }

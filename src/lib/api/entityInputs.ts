@@ -14,6 +14,7 @@ import {
   leagueFollowablesInput,
 } from '@/lib/viewer/followables'
 import { alertLevelsInput } from '@/lib/push/levels'
+import { phoneAlertsInput, phoneTokenInput } from '@/lib/push/phones'
 
 export { ENTITY_SCHEMAS } from './entitySchemas'
 
@@ -26,4 +27,6 @@ export const ENTITY_INPUTS = {
   'follows-search.input': followablesSearchInput,
   'follows-teams.input': leagueFollowablesInput,
   'alerts.input': alertLevelsInput,
+  'phone-alerts.input': phoneAlertsInput,
+  'phone-alerts-on.input': phoneTokenInput,
 } as const
