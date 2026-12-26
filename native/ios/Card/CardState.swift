@@ -75,7 +75,7 @@ struct CardLeg: Codable, Hashable {
   var now: Int?
   var target: Int?
   var chance: Int?
-  /// "open", "hit", "missed" or "paused".
+  /// "open", "hit", "missed", "paused" or "void" (closed with neither). Any other is drawn as a plain row.
   var state = ""
 }
 

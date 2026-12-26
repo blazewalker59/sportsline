@@ -57,6 +57,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     }
     title = title.child(label(format!("{} · {}", g.league.label(), game_status(g)), k).truncate().shrink().min_w(0.0));
     let mut body = col().gap(14.0).children(s.phone.refreshing.then(|| timeline::reading_again(k)));
+    body = body.children(super::card::show(s, Some(g), k));
     if let Some(now) = situation(g, read, k) {
         body = body.child(now);
     }

@@ -66,7 +66,7 @@ enum Ink {
 }
 
 /// The teams' colors behind the Lock Screen's card, or plain dark.
-private let teamColors = false
+private let teamColors = true
 
 /// How to draw it. A development build can ask for any of them by the card's id (ios/Bridge).
 private struct Look {
@@ -107,6 +107,8 @@ private struct LockCard: View {
         }
         .frame(height: CardLayout.Size.hero)
         .says(spoken(g, old: old, at: s.at))
+      } else {
+        Text("Sportsline").font(.system(.footnote, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading).frame(height: CardLayout.Size.hero)
       }
       Under(s: s, old: old, room: CardLayout.Size.lock, hero: CardLayout.Size.hero)
     }
@@ -380,7 +382,8 @@ struct Leg: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       end.fixedSize()
     }
-    .opacity(l.state == "paused" ? 0.6 : 1)
+    .strikethrough(l.state == "void")
+    .opacity(l.state == "paused" || l.state == "void" ? 0.6 : 1)
     .frame(maxWidth: .infinity)
     .says(l.spoken)
   }
@@ -404,6 +407,7 @@ struct Leg: View {
     case "hit": Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.hit)
     case "missed": Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.missed)
     case "paused": Image(systemName: "pause.circle").foregroundStyle(Ink.muted)
+    case "void": Image(systemName: "minus").foregroundStyle(Ink.muted)
     default: if let c = l.chance { Text("\(c)%").fontWeight(.semibold) }
     }
   }

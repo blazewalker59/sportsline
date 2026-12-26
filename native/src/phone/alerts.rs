@@ -465,7 +465,14 @@ pub fn settings(s: &State, f: Frame) -> Option<El> {
     if !a.shown() {
         return None;
     }
-    let mut c = col().key("alerts").w_full().min_w(0.0).gap(12.0).child(device(s, k)).children(super::card::setting(s, k));
+    let mut c = col()
+        .key("alerts")
+        .w_full()
+        .min_w(0.0)
+        .gap(12.0)
+        .child(device(s, k))
+        .children(super::card::setting(s, k))
+        .children(super::card::show(s, None, k));
     c = match &s.more.alerts {
         Load::Ready(l) => c.child(levels(s, *l, k).opacity(if a.on() { 1.0 } else { 0.6 })),
         Load::Failed(why) => c.child(nav::trouble("alerts-error", "Couldn’t load your Alert levels.", why, State::load_alerts, k)),

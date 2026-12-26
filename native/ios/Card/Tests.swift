@@ -18,7 +18,7 @@ struct Tests {
       check(try JSONDecoder().decode(CardState.self, from: JSONEncoder().encode(s)) == s, "\(name) comes back as it was")
       if name != "odd" { whole(name, s, data) }
     }
-    check(all.count == 24, "every sample was read: \(all.count)")
+    check(all.count == 25, "every sample was read: \(all.count)")
     odd(all["odd"]!)
     nothing()
     layout(all)
@@ -103,6 +103,9 @@ struct Tests {
     check(five.legs.map(says) == ["2|/20 pts", "8|/15 pts", "20+ pts", "7|/15 pts", "0|/10 pts"], "words: \(five.legs.map(says))")
     check(mixed.legs.map(says) == ["win", "+4|by 3+", "118|/220 pts", "first basket", "6|under 10 pts"], "words: \(mixed.legs.map(says))")
     check(five.legs[0].spoken == "Adler, 2 of 20 pts, 58%" && five.legs[2].spoken == "Dawes, 20+ pts, paused", "spoken: \(five.legs[2].spoken)")
+    let odd = CardStake(value: "38%", legs: ["void", "later", "open", "hit"].map { CardLeg(name: $0, stat: "pts", target: 20, chance: $0 == "later" ? 40 : nil, state: $0) })
+    check(odd.overall == "38%" && odd.legs[0].spoken == "void, 20+ pts, void" && odd.legs[1].spoken == "later, 20+ pts, 40%", "a void Leg doesn't hide the whole's chance; an unknown state is a plain row")
+    check(odd.shown(rows: 2).legs.map(\.state) == ["later", "open", "hit"] && odd.shown(rows: 2).more == 1, "a void Leg goes first when there's no room")
     func short(_ t: String) -> String { CardStarter(name: "A", line: t).short(2) }
     check(short("12 PTS 6 REB 1 AST") == "12 PTS 6 REB" && short("12 PTS 6 REB") == "12 PTS 6 REB" && short("2-4 1 RBI 2 R") == "2-4 1 RBI 2 R", "a Starter's first counts")
     let bad = try! JSONDecoder().decode(CardStake.self, from: Data(#"{"name":"x","legs":[{"name":"A","now":"2","chance":140},{"stat":"pts"},7],"moreLegs":-2,"starters":{}}"#.utf8))

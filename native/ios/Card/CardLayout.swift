@@ -82,17 +82,17 @@ extension CardStake {
     return [[name, mine], [versus, theirs]].map { $0.compactMap { $0 }.joined(separator: " ") }.filter { !$0.isEmpty }.joined(separator: ", ")
   }
 
-  /// The whole Prediction's chance. Not while a Leg isn't trading: it would count an old price.
+  /// The whole Prediction's chance. Not while a Leg isn't trading: it would count an old price. A void one is finished, and doesn't.
   var overall: String? { legs.contains { $0.state == "paused" } ? nil : value }
   /// With one Leg, its row has the chance already.
   private var tail: Int { legs.count + moreLegs > 1 && (overall != nil || moreLegs > 0) ? 1 : 0 }
   var legRows: Int { (legs.count + tail + 1) / 2 }
 
   /// The Legs for that many rows, in the Prediction's own order, and how many are left out. Short of room, those that
-  /// need watching stay: missed, then open, then paused, then hit.
+  /// need watching stay: missed, then open (and any state not known here), then paused, then hit, then void.
   func shown(rows: Int) -> (legs: [CardLeg], more: Int) {
     guard rows < legRows else { return (legs, moreLegs) }
-    let rank = ["missed": 0, "open": 1, "paused": 2, "hit": 3]
+    let rank = ["missed": 0, "open": 1, "paused": 2, "hit": 3, "void": 4]
     let first = legs.indices.sorted { (rank[legs[$0].state] ?? 1, $0) < (rank[legs[$1].state] ?? 1, $1) }.prefix(max(0, rows * 2 - 1))
     return (first.sorted().map { legs[$0] }, moreLegs + legs.count - first.count)
   }
@@ -122,7 +122,7 @@ extension CardLeg {
   var spoken: String {
     let w = words
     var parts = [name, counted ? "\(now!) of \(target!) \(stat ?? "")" : [w.need, w.now].compactMap { $0 }.joined(separator: ", ")]
-    if ["hit", "missed", "paused"].contains(state) { parts.append(state) } else if let c = chance { parts.append("\(c)%") }
+    if ["hit", "missed", "paused", "void"].contains(state) { parts.append(state) } else if let c = chance { parts.append("\(c)%") }
     return parts.joined(separator: ", ")
   }
 }

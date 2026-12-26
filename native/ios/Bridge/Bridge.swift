@@ -30,7 +30,15 @@ private struct Current: Decodable {
   var cardId: String?
   var timestamp: Double?
   var state: CardState?
+  /// The Viewer's live games that `show` would put on a card now. A server from before it says nothing.
+  var canShow: [String]?
+  /// `show` takes any live game.
+  var anyGame: Bool?
 }
+
+/// Tells Rust whether the server has cards (0, 1, or -1: not known), whether iOS allows them, whether one is up, and
+/// what `show` would take: ids with commas between, "*" for any live game, or nil when not known.
+private typealias Say = @convention(c) (Int32, Int32, Int32, UnsafePointer<CChar>?) -> Void
 
 @MainActor
 private final class Bridge {
@@ -39,8 +47,9 @@ private final class Bridge {
   private var base = ""
   private var service = ""
   private var want = Want.nothing
-  /// Tells Rust whether the server has cards (0, 1, or -1: not known), and whether iOS allows them.
-  private var say: (@convention(c) (Int32, Int32) -> Void)?
+  private var say: Say?
+  private var canShow: String?
+  private var showing = false
   private var available: Bool?
   private var startToken: String?
   /// What the server last took for this phone, since launch.
@@ -55,7 +64,7 @@ private final class Bridge {
 
   // ---------------------------------------------------------------- From Rust
 
-  func start(base: String, service: String, want: Want, say: @escaping @convention(c) (Int32, Int32) -> Void) {
+  func start(base: String, service: String, want: Want, say: @escaping Say) {
     (self.base, self.service, self.want, self.say) = (base, service, want, say)
     guard !started else { return }
     started = true
@@ -78,7 +87,7 @@ private final class Bridge {
   func signedOut() {
     guard started else { return }
     // The server forgets this phone's part with its sign-in.
-    (want, sentPhone, sentCards, available) = (.nothing, nil, [:], nil)
+    (want, sentPhone, sentCards, available, canShow) = (.nothing, nil, [:], nil, nil)
     (registered, confirmed) = (false, nil)
     endAll()
   }
@@ -95,10 +104,10 @@ private final class Bridge {
     let now = r.status == 200 ? try? JSONDecoder().decode(Current.self, from: r.body) : nil
     guard now != nil || r.status == 404 else { return }
     available = now?.available ?? false
-    tell()
+    heard(now)
     await phone()
     guard want == .on, let now, now.available == true else { return }
-    let here = Activity<SportslineCard>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+    let here = up
     if let id = now.cardId, id == confirmed, !here.contains(where: { $0.attributes.cardId == id }) {
       // Swiped away while the app wasn't running. (One the server never had a token for may still be on its way.)
       await gone(id, "dismissed")
@@ -132,6 +141,8 @@ private final class Bridge {
         let body: [String: Any] = [
           "environment": environment, "startToken": token, "frequentUpdates": frequent,
           "ios": ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+          // What this build's card can draw (the contract's section 9): 4 knows a "void" Leg.
+          "revision": 4,
         ]
         registered = true
         if let r = await send("POST", "live-activity/phone", body), r.status == 200, (try? JSONDecoder().decode(Current.self, from: r.body))?.on == true { sentPhone = "\(token) \(frequent)" }
@@ -166,12 +177,59 @@ private final class Bridge {
     try? Data(text.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
 
-  private func tell() { say?(available.map { $0 ? 1 : 0 } ?? -1, system.areActivitiesEnabled ? 1 : 0) }
+  private func tell() {
+    let told = (Int32(available.map { $0 ? 1 : 0 } ?? -1), Int32(system.areActivitiesEnabled ? 1 : 0), Int32(up.isEmpty ? 0 : 1))
+    if let canShow { canShow.withCString { say?(told.0, told.1, told.2, $0) } } else { say?(told.0, told.1, told.2, nil) }
+  }
+
+  private func heard(_ now: Current?) {
+    canShow = now?.canShow.map { ($0 + (now?.anyGame == true ? ["*"] : [])).joined(separator: ",") }
+    tell()
+  }
+
+  private var up: [Activity<SportslineCard>] { Activity<SportslineCard>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
+
+  // ---------------------------------------------------------------- The Viewer asks for it
+
+  /// How a `show` went, for Rust.
+  enum Shown: Int32 { case up = 0, nothing = 1, failed = 2, tooMany = 3 }
+
+  /// Puts the card up from here, for one swiped away or that never came. The server makes it, and only ever one: nothing
+  /// is tried again by itself.
+  func show(_ game: String?) async -> Shown {
+    guard started, want == .on, !showing else { return .failed }
+    guard up.isEmpty else { tell(); return .up }
+    showing = true
+    defer { showing = false }
+    var body: [String: Any] = ["environment": environment]
+    if let game { body["gameId"] = game }
+    await phone()
+    guard let r = await send("POST", "live-activity/show", body, once: true) else { return .failed }
+    if r.status == 429 { return .tooMany }
+    guard r.status == 200, let now = try? JSONDecoder().decode(Current.self, from: r.body) else { return .failed }
+    heard(now)
+    guard now.on == true else {
+      sentPhone = nil // the server lost this phone: said again at the next look
+      return .failed
+    }
+    guard let id = now.cardId, let state = now.state else { return .nothing }
+    guard want == .on else { return .failed }
+    if !up.contains(where: { $0.attributes.cardId == id }) {
+      let from = Date(timeIntervalSince1970: state.at ?? Date().timeIntervalSince1970)
+      do { _ = try Activity.request(attributes: SportslineCard(cardId: id), content: .init(state: state, staleDate: from.addingTimeInterval(360)), pushType: .token) } catch {
+        NSLog("card: not shown: %@", "\(error)")
+        return .failed
+      }
+    }
+    tell()
+    return .up
+  }
 
   // ---------------------------------------------------------------- The cards
 
   private func watch(_ a: Activity<SportslineCard>) {
     guard watched.insert(a.id).inserted else { return }
+    tell()
     if started, want != .on {
       // One started just as it was turned off.
       Task { await a.end(nil, dismissalPolicy: .immediate) }
@@ -179,6 +237,7 @@ private final class Bridge {
     Task { for await t in a.pushTokenUpdates { await card(a, t) } }
     Task {
       for await now in a.activityStateUpdates {
+        tell()
         if now == .dismissed || now == .ended {
           if want == .on { await gone(a.attributes.cardId, now == .dismissed ? "dismissed" : "ended") }
           if now == .dismissed { break }
@@ -217,7 +276,7 @@ private final class Bridge {
   // ---------------------------------------------------------------- The server
 
   /// Tried again after a while when there's no answer, for as long as iOS lets the app run. The same key each time: it's done once.
-  private func send(_ method: String, _ path: String, _ body: [String: Any]? = nil) async -> Answer? {
+  private func send(_ method: String, _ path: String, _ body: [String: Any]? = nil, once: Bool = false) async -> Answer? {
     guard path.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 32 }), let url = URL(string: "\(base)/api/v1/\(path)") else { return nil }
     guard let signIn = signIn() else { return nil }
     let app = UIApplication.shared
@@ -232,9 +291,9 @@ private final class Bridge {
       q.setValue("application/json", forHTTPHeaderField: "Content-Type")
       q.setValue(UUID().uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
     }
-    for wait in [1.0, 4, 10, 0] {
+    for wait in once ? [0] : [1.0, 4, 10, 0] {
       if let (data, r) = try? await net.data(for: q), let status = (r as? HTTPURLResponse)?.statusCode {
-        if status < 500 && status != 429 {
+        if once || (status < 500 && status != 429) {
           if status >= 300 { NSLog("card: %@ %@ answered %d", method, path.split(separator: "/").prefix(2).joined(separator: "/"), status) }
           return Answer(status: status, body: data)
         }
@@ -279,7 +338,7 @@ func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 // ---------------------------------------------------------------- What Rust calls (src/phone/card.rs)
 
 @_cdecl("sportsline_card_start")
-public func cardStart(_ base: UnsafePointer<CChar>, _ service: UnsafePointer<CChar>, _ want: Int32, _ say: @escaping @convention(c) (Int32, Int32) -> Void) {
+public func cardStart(_ base: UnsafePointer<CChar>, _ service: UnsafePointer<CChar>, _ want: Int32, _ say: @escaping @convention(c) (Int32, Int32, Int32, UnsafePointer<CChar>?) -> Void) {
   let (base, service) = (String(cString: base), String(cString: service))
   Task { @MainActor in
     #if DEBUG
@@ -295,6 +354,13 @@ public func cardSet(_ want: Int32) { Task { @MainActor in Bridge.shared.set(Want
 
 @_cdecl("sportsline_card_look")
 public func cardLook() { Task { @MainActor in await Bridge.shared.look() } }
+
+/// `game` may be nil: whatever of theirs is on. `done` has a `Shown`.
+@_cdecl("sportsline_card_show")
+public func cardShow(_ game: UnsafePointer<CChar>?, _ done: @escaping @convention(c) (Int32) -> Void) {
+  let game = game.map { String(cString: $0) }
+  Task { @MainActor in done(await Bridge.shared.show(game).rawValue) }
+}
 
 @_cdecl("sportsline_card_signed_out")
 public func cardSignedOut() { Task { @MainActor in Bridge.shared.signedOut() } }
