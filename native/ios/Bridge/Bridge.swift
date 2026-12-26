@@ -24,7 +24,9 @@ private struct Answer {
 }
 
 private struct Current: Decodable {
-  var available = false
+  var available: Bool?
+  /// The server has this phone, which it does only with Alerts on.
+  var on: Bool?
   var cardId: String?
   var timestamp: Double?
   var state: CardState?
@@ -66,7 +68,7 @@ private final class Bridge {
   }
 
   func set(_ now: Want) {
-    guard now != want else { return }
+    // The same again: the server has this phone for Alerts since, and may take it now.
     want = now
     if now != .on { endAll() }
     Task { await look() }
@@ -92,7 +94,7 @@ private final class Bridge {
     available = now?.available ?? false
     tell()
     await phone()
-    guard want == .on, let now, now.available else { return }
+    guard want == .on, let now, now.available == true else { return }
     let here = Activity<SportslineCard>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
     if let id = now.cardId, !here.contains(where: { $0.attributes.cardId == id }) {
       // Swiped away while the app wasn't running.
@@ -103,7 +105,7 @@ private final class Bridge {
       if id == now.cardId {
         if let s = now.state, let t = now.timestamp, t > (a.content.state.at ?? 0) {
           let at = Date(timeIntervalSince1970: t)
-          await a.update(.init(state: s, staleDate: at.addingTimeInterval(360)), alertConfiguration: nil, timestamp: at)
+          await a.update(.init(state: s, staleDate: at.addingTimeInterval(s.games.allSatisfy(\.final) ? 1800 : 360)), alertConfiguration: nil, timestamp: at)
         }
       } else if let t = a.pushToken {
         // Another than the server's: a new one it hasn't heard of yet, or an old one, which it says to end.
@@ -129,7 +131,7 @@ private final class Bridge {
           "ios": ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
         ]
         registered = true
-        if let r = await send("POST", "live-activity/phone", body), r.status == 200 { sentPhone = "\(token) \(frequent)" }
+        if let r = await send("POST", "live-activity/phone", body), r.status == 200, (try? JSONDecoder().decode(Current.self, from: r.body))?.on == true { sentPhone = "\(token) \(frequent)" }
       } else if registered {
         sentPhone = nil
         if let r = await send("POST", "live-activity/phone/remove", [:]), r.status < 300 || r.status == 404 { registered = false }
@@ -283,7 +285,7 @@ public func cardSignedOut() { Task { @MainActor in Bridge.shared.signedOut() } }
 
 #if DEBUG
 /// Development only: `SPORTSLINE_CARD` is a file with a card's state (a sample from the contract), shown at launch in
-/// place of the last. `SPORTSLINE_CARD_OLD` puts it out of date as soon as iOS allows, in two minutes.
+/// place of the last; with `SPORTSLINE_CARD_ID`, as the server's card of that id. `SPORTSLINE_CARD_OLD` puts it out of date as soon as iOS allows, in two minutes.
 private func sample() async -> Bool {
   let env = ProcessInfo.processInfo.environment
   guard let path = env["SPORTSLINE_CARD"] else { return false }
@@ -291,7 +293,7 @@ private func sample() async -> Bool {
   do {
     let state = try JSONDecoder().decode(CardState.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
     let stale = Date(timeIntervalSinceNow: env["SPORTSLINE_CARD_OLD"] == nil ? 3600 : 8)
-    _ = try Activity.request(attributes: SportslineCard(cardId: env["SPORTSLINE_CARD_ID"] ?? "c_sample"), content: .init(state: state, staleDate: stale))
+    _ = try Activity.request(attributes: SportslineCard(cardId: env["SPORTSLINE_CARD_ID"] ?? "c_sample"), content: .init(state: state, staleDate: stale), pushType: env["SPORTSLINE_CARD_ID"] == nil ? nil : .token)
   } catch { NSLog("card: %@", "\(error)") }
   return env["SPORTSLINE_CARD_ID"] == nil
 }

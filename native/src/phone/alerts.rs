@@ -74,8 +74,9 @@ impl Look {
     }
 
     /// Whether they're wanted, and what iOS says, once it's known who's asking.
-    pub fn chosen(&self) -> Option<(bool, Option<Permission>)> {
-        self.viewer.as_ref().map(|_| (self.wanted, self.system))
+    /// Last, whether the server has this phone for them.
+    pub fn chosen(&self) -> Option<(bool, Option<Permission>, bool)> {
+        self.viewer.as_ref().map(|_| (self.wanted, self.system, self.server.is_some_and(|s| s.on)))
     }
 
     /// Nothing is shown of Alerts a server can't send; offline, what this phone last knew.

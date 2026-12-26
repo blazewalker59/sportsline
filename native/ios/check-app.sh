@@ -51,10 +51,33 @@ if grep -q '/v1/trades/' "$tmp/strings"; then no "it can approve a trade"; else 
 grep -q '/cash-out' "$tmp/strings" && grep -q 't save the sale, so it wasn' "$tmp/strings" && ok "cashes out" || no "cash out is missing"
 grep -q 'lineup-changes\.json' "$tmp/strings" && ok "sets a Lineup" || no "ROSTER is missing"
 # Only a development build stops itself mid-sale, or keeps moves to a server on this Mac.
-if grep -Eq 'SPORTSLINE_STOP_AT|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
+if grep -Eq 'SPORTSLINE_STOP_AT|SPORTSLINE_CARD|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
 grep -q 'No answer from ESPN' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
 # Alerts come from the server through Apple (src/phone/alerts.rs), so they need the entitlement for its production service.
 grep -q '/api/v1/alerts/phone' "$tmp/strings" && grep -q 'requestAuthorizationWithOptions' "$tmp/strings" && ok "can turn on Alerts" || no "Alerts are missing"
+
+# The live card (docs/design/iphone.md): the extension that draws it and the bridge that hands over its tokens. The server
+# starts it by the name of a Swift type, so both must have it.
+want NSSupportsLiveActivities true
+want NSSupportsLiveActivitiesFrequentUpdates true
+grep -q 'live-activity/phone/remove' "$tmp/strings" && grep -q 'SportslineCard' "$tmp/strings" && ok "hands over the live card's tokens" || no "the live card's bridge is missing"
+card="$app/PlugIns/Card.appex"
+if [ -d "$card" ]; then
+  of() { plutil -extract "$1" raw -o - "$card/Info.plist" 2>/dev/null || true; }
+  same() { [ -n "$(of "$1")" ] && [ "$(of "$1")" = "$2" ] && ok "live card: $1 = $2" || no "live card: $1 is '$(of "$1")', want $2"; }
+  same CFBundleIdentifier "$(key CFBundleIdentifier).card"
+  same CFBundleShortVersionString "$(key CFBundleShortVersionString)"
+  same CFBundleVersion "$(key CFBundleVersion)"
+  same MinimumOSVersion 17.4
+  same NSExtension.NSExtensionPointIdentifier com.apple.widgetkit-extension
+  [ "$(lipo -archs "$card/Card")" = arm64 ] && strings -a "$card/Card" | grep -q 'SportslineCard' && ok "live card: arm64, and the type the server names" || no "live card: wrong architecture or type"
+  if otool -L "$card/Card" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/Frameworks/)' > "$tmp/libs"; then no "live card links to $(cat "$tmp/libs")"; else ok "live card links only public system libraries"; fi
+  if nm -u "$card/Card" | grep -Eq 'NSUserDefaults|URLSession|_(stat|fstat|mach_absolute_time)$'; then no "live card: calls something its privacy manifest doesn't declare"; else ok "live card: nothing to declare"; fi
+  [ -f "$card/PrivacyInfo.xcprivacy" ] && ok "live card: privacy manifest" || no "live card: no privacy manifest"
+  xcrun assetutil --info "$card/Assets.car" > "$tmp/art" 2>/dev/null || true
+  logos="$(sed -n 's/.*"Name" : "\(n[fbh][al]\|mlb\)\/\([a-z]*\)".*/\1\/\2/p' "$tmp/art" | sort -u | wc -l | tr -d ' ')"
+  [ "$logos" = "$(($(wc -l < "$here/logos.sha256") / 2))" ] && ok "live card: $logos logos" || no "live card: $logos logos, want $(($(wc -l < "$here/logos.sha256") / 2))"
+else no "the live card's extension is missing"; fi
 strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"
 codesign -d --entitlements - --xml "$app" 2>/dev/null > "$tmp/ent"
 ent() { plutil -extract "$1" raw -o - "$tmp/ent" 2>/dev/null || true; }
@@ -86,5 +109,8 @@ if [ "$signed" = 1 ]; then
   [ "$(ent application-identifier)" = "$team.dev.sportsline.phone" ] && ok "application-identifier" || no "application-identifier is '$(ent application-identifier)'"
   [ "$(ent get-task-allow)" != true ] && ok "not debuggable" || no "get-task-allow is on"
   [ -f "$app/embedded.mobileprovision" ] && ok "provisioning profile" || no "no provisioning profile"
+  codesign -d --entitlements - --xml "$card" 2>/dev/null > "$tmp/ent"
+  codesign --verify --strict "$card" && [ -f "$card/embedded.mobileprovision" ] && [ "$(ent application-identifier)" = "$team.dev.sportsline.phone.card" ] \
+    && [ "$(ent get-task-allow)" != true ] && ok "live card: signed as itself" || no "live card: signature, profile or application-identifier '$(ent application-identifier)'"
 fi
 [ "$bad" = 0 ] || { echo "Not ready for App Store Connect." >&2; exit 1; }

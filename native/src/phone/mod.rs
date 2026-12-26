@@ -4,10 +4,10 @@
 //! a Mac it runs headless (`--snap`), which is how most of its screens are drawn and tested.
 
 pub mod alerts;
-pub mod card;
 pub mod ask;
 #[cfg(target_os = "ios")]
 mod auth_sheet;
+pub mod card;
 #[cfg(feature = "cash-out")]
 pub mod cash_out;
 // Only a phone's sheet answers; a Mac just draws and tests this.

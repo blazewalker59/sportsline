@@ -24,8 +24,8 @@ pub struct Look {
     pub allowed: bool,
     /// Switched off here. On is what everyone with Alerts starts with.
     pub off: bool,
-    /// What the bridge was last told.
-    told: Option<Want>,
+    /// What the bridge was last told, and whether the server had this phone for Alerts then: it takes no card without.
+    told: Option<(Want, bool)>,
 }
 
 /// Alerts come first: without them there's no card.
@@ -107,17 +107,18 @@ pub fn poll(s: &mut State) {
     }
     // By the Viewer or by the server: either way the card goes at once.
     if matches!(s.auth, Auth::SignedOut(_)) {
-        if s.phone.card.told != Some(Want::Nothing) {
+        if s.phone.card.told.is_none_or(|(w, _)| w != Want::Nothing) {
             bridge::signed_out();
-            s.phone.card = Look { off: s.phone.card.off, allowed: s.phone.card.allowed, told: Some(Want::Nothing), available: None };
+            s.phone.card =
+                Look { off: s.phone.card.off, allowed: s.phone.card.allowed, told: Some((Want::Nothing, false)), available: None };
         }
         return;
     }
-    let Some((wanted, system)) = s.phone.alerts.chosen() else { return };
-    let now = want(wanted, system, s.phone.card.off);
+    let Some((wanted, system, on)) = s.phone.alerts.chosen() else { return };
+    let now = (want(wanted, system, s.phone.card.off), on);
     if s.phone.card.told != Some(now) {
         s.phone.card.told = Some(now);
-        bridge::set(now);
+        bridge::set(now.0);
     }
 }
 

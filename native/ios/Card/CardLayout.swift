@@ -30,7 +30,7 @@ struct CardLayout: Equatable {
 
   /// First a big moment, then the other games (at least how many), then what's riding on the large one, then an ordinary play.
   static func fit(_ s: CardState, room: Double, hero: Double, scale: Double) -> CardLayout {
-    let others = max(0, s.games.count - 1)
+    let others = max(0, s.games.count - 1), stakes = s.riding.count
     var out = CardLayout()
     func keep(_ change: (inout CardLayout) -> Void) {
       var next = out
@@ -46,10 +46,18 @@ struct CardLayout: Equatable {
         $0.more = others - (n + 1) + s.more
       }
     }
-    if s.stakes.count > 0 { keep { $0.stakes = 1 } }
+    if stakes > 0 { keep { $0.stakes = 1 } }
     line(false)
-    if s.stakes.count > 1, out.stakes == 1 { keep { $0.stakes = 2 } }
+    if stakes > 1, out.stakes == 1 { keep { $0.stakes = 2 } }
     return out
+  }
+}
+
+extension CardState {
+  /// What's riding on the large game, less what the moment itself just said ("Bills win 81% ▲22").
+  var riding: [CardStake] {
+    guard let l = line, l.moment else { return stakes }
+    return stakes.filter { $0.name.isEmpty || !l.text.hasPrefix($0.name) }
   }
 }
 

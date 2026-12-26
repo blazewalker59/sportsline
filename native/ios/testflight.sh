@@ -45,6 +45,8 @@ commit="$(git rev-parse --short HEAD)"
 out="target/testflight/$build"
 mkdir -p "$out"
 echo "Sportsline build $build ($commit)"
+ios/logos.sh
+ios/test-card.sh
 
 # Xcode won't sign with entitlements without a provisioning profile, which --check must not need, and a
 # development profile would need a registered iPhone. So: archive unsigned, then sign ad hoc by hand, only so
@@ -52,6 +54,7 @@ echo "Sportsline build $build ($commit)"
 xcodebuild -quiet -project ios/Sportsline.xcodeproj -scheme Sportsline -configuration Release \
   -destination generic/platform=iOS -derivedDataPath target/xcode -archivePath "$out/Sportsline.xcarchive" archive \
   CURRENT_PROJECT_VERSION="$build" CODE_SIGNING_ALLOWED=NO
+codesign --force --sign - "$out/Sportsline.xcarchive/Products/Applications/Sportsline.app/PlugIns/Card.appex"
 codesign --force --sign - --generate-entitlement-der --entitlements ios/Sportsline.entitlements \
   "$out/Sportsline.xcarchive/Products/Applications/Sportsline.app"
 ios/check-app.sh "$out/Sportsline.xcarchive/Products/Applications/Sportsline.app"

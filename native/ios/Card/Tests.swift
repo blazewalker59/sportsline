@@ -75,6 +75,7 @@ struct Tests {
     check(lock(all["one"]!, 1) == CardLayout(line: true, stakes: 2), "one: the play and both stakes")
     check(lock(all["many"]!, 1) == CardLayout(line: true, stakes: 0, others: 3, more: 3), "many: the moment, three games and the rest")
     check(lock(all["four"]!, 1) == CardLayout(line: false, stakes: 1, others: 3), "four: every game, and what rides on the first")
+    check(all["swing"]!.riding.isEmpty && lock(all["swing"]!, 1).stakes == 0, "swing: the chance is said once")
     check(island(all["one-moment"]!, 1) == CardLayout(line: true, stakes: 1), "the island: the moment and the Matchup")
   }
 

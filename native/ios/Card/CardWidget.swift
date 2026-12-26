@@ -21,16 +21,16 @@ struct CardWidget: Widget {
       let s = context.state, old = context.isStale, g = s.games.first
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          if let g { Side(t: g.away, trailing: false, hot: s.hot("away", old), size: 28).padding(.leading, 6).padding(.top, 10).says(spoken(g, old: old)) }
+          if let g { Side(t: g.away, trailing: false, hot: s.hot("away", old), size: 28).opacity(old ? 0.62 : 1).padding(.leading, 6).padding(.top, 10).says(spoken(g, old: old)) }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          if let g { Side(t: g.home, trailing: true, hot: s.hot("home", old), size: 28).padding(.trailing, 6).padding(.top, 10).accessibilityHidden(true) }
+          if let g { Side(t: g.home, trailing: true, hot: s.hot("home", old), size: 28).opacity(old ? 0.62 : 1).padding(.trailing, 6).padding(.top, 10).accessibilityHidden(true) }
         }
         DynamicIslandExpandedRegion(.center) {
           if let g { Clock(g: g, at: s.at, old: old, across: true).padding(.top, 2).accessibilityHidden(true) }
         }
         DynamicIslandExpandedRegion(.bottom) {
-          Under(s: s, old: old, room: CardLayout.Size.island, hero: 0).padding(.horizontal, 6)
+          Under(s: s, old: old, room: CardLayout.Size.island, hero: 0).opacity(old ? 0.62 : 1).padding(.horizontal, 6)
         }
       } compactLeading: {
         if let g { Compact(t: g.away, trailing: false, hot: s.hot("away", old), old: old).says(spoken(g, old: old)) }
@@ -201,11 +201,12 @@ struct Under: View {
       ForEach(0..<fit.rows, id: \.self) { r in
         HStack(spacing: 14) {
           cell(r * 2, fit)
-          cell(r * 2 + 1, fit)
+          // One alone has the whole width.
+          if fit.others + min(fit.more, 1) > 1 { cell(r * 2 + 1, fit) }
         }
         .padding(.top, 5)
       }
-      ForEach(Array(s.stakes.prefix(fit.stakes).enumerated()), id: \.offset) { _, k in
+      ForEach(Array(s.riding.prefix(fit.stakes).enumerated()), id: \.offset) { _, k in
         Link(destination: cardLink(k.url)) { Stake(k: k) }.padding(.top, 5)
       }
     }
@@ -247,7 +248,7 @@ struct Small: View {
   private func side(_ t: CardTeam) -> some View {
     HStack(spacing: 4) {
       Text(t.abbr).foregroundStyle(Ink.muted)
-      Text(t.score.map(String.init) ?? "–").fontWeight(.semibold)
+      Text(t.score.map(String.init) ?? "–").fontWeight(.semibold).fixedSize() // the letters give way first
     }
   }
 }
