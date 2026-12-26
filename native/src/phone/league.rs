@@ -973,7 +973,7 @@ fn players(s: &State, l: &FantasyLeague, look: &Look, f: Frame) -> El {
     let days = Days::new(s, &l.id, &l.sport);
     for (i, t) in d.tables.iter().filter(|t| !t.players.is_empty()).enumerate() {
         let moves = super::moves::options(s, &l.id).is_some().then_some(|p: &AvailablePlayer| super::moves::table_key(s, &l.id, p, k));
-        let t = table(l, i, t, &found, p.query.flipped, moves, &days, f).opacity(if old { 0.5 } else { 1.0 });
+        let t = table(l, (i, t), &found, p.query.flipped, moves, &days, f).opacity(if old { 0.5 } else { 1.0 });
         c = c.child(if i > 0 { t.mt(12.0) } else { t });
     }
     if d.offset > 0.0 || d.more {
@@ -1118,8 +1118,7 @@ fn search_shown(s: &mut State, on: bool) {
 /// which sorts by it. `end` is what stands at the end of each row, past what scrolls.
 fn table(
     l: &FantasyLeague,
-    i: usize,
-    t: &PlayerTable,
+    (i, t): (usize, &PlayerTable),
     found: &str,
     flipped: bool,
     end: Option<impl Fn(&AvailablePlayer) -> El>,
