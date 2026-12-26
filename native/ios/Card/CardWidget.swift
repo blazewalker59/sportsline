@@ -198,11 +198,15 @@ struct Under: View {
       if fit.rows + fit.stakes > 0 {
         Rectangle().fill(Ink.muted.opacity(0.3)).frame(height: 1).padding(.top, 11).padding(.bottom, 5)
       }
-      ForEach(0..<fit.rows, id: \.self) { r in
+      if fit.rows > 0 {
         HStack(spacing: 14) {
-          cell(r * 2, fit)
-          // One alone has the whole width.
-          if fit.others + min(fit.more, 1) > 1 { cell(r * 2 + 1, fit) }
+          ForEach(0..<fit.others, id: \.self) { i in
+            let g = s.games[i + 1]
+            Link(destination: cardLink(g.url)) { Small(g: g, old: old) }.frame(maxWidth: .infinity)
+          }
+          if fit.more > 0 {
+            Text("+\(fit.more) more").font(.system(.footnote, weight: .medium)).foregroundStyle(Ink.muted).fixedSize()
+          }
         }
         .padding(.top, 5)
       }
@@ -212,23 +216,9 @@ struct Under: View {
     }
     .foregroundStyle(Ink.fg)
   }
-
-  @ViewBuilder private func cell(_ i: Int, _ fit: CardLayout) -> some View {
-    Group {
-      if i < fit.others {
-        let g = s.games[i + 1]
-        Link(destination: cardLink(g.url)) { Small(g: g, old: old) }
-      } else if i == fit.others, fit.more > 0 {
-        Text("+\(fit.more) more").font(.system(.footnote, weight: .medium)).foregroundStyle(Ink.muted)
-      } else {
-        Color.clear.frame(height: 1).accessibilityHidden(true)
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
 }
 
-/// Another game, in half the width.
+/// Another game, in a row of them.
 struct Small: View {
   let g: CardGame
   let old: Bool

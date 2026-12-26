@@ -5,12 +5,12 @@ import Foundation
 struct CardLayout: Equatable {
   var line = false
   var stakes = 0
-  /// The other games, in rows of two.
+  /// The other games, in one row: up to two of them, then how many more.
   var others = 0
   /// "+3 more": theirs that aren't shown.
   var more = 0
 
-  var rows: Int { (others + (more > 0 ? 1 : 0) + 1) / 2 }
+  var rows: Int { others + more > 0 ? 1 : 0 }
 
   /// Heights at the ordinary text size, with the space above each.
   enum Size {
@@ -28,27 +28,28 @@ struct CardLayout: Equatable {
     return h * scale + hero * scale
   }
 
-  /// First a big moment, then the other games (at least how many), then what's riding on the large one, then an ordinary play.
+  /// First a big moment. Then what's the Viewer's own, their Matchup or else a Prediction: whatever else is on, it keeps
+  /// the last row. Then the other games, an ordinary play, and anything more that's riding on the large one.
   static func fit(_ s: CardState, room: Double, hero: Double, scale: Double) -> CardLayout {
-    let others = max(0, s.games.count - 1), stakes = s.riding.count
+    let games = max(0, s.games.count - 1), all = games + s.more, stakes = s.riding.count
     var out = CardLayout()
     func keep(_ change: (inout CardLayout) -> Void) {
       var next = out
       change(&next)
       if next.height(scale, hero: hero) <= room { out = next }
     }
-    func line(_ now: Bool) { if s.line.map({ $0.moment == now }) ?? false { keep { $0.line = true } } }
+    func line(_ moment: Bool) { if let l = s.line, l.moment == moment { keep { $0.line = true } } }
     line(true)
-    keep { $0.more = others + s.more }
-    for n in 0..<others {
+    if stakes > 0 { keep { $0.stakes = 1 } }
+    if all > 0 {
       keep {
-        $0.others = n + 1
-        $0.more = others - (n + 1) + s.more
+        // Two and a count are too wide for one row in larger text.
+        $0.others = min(games, all > 2 && scale > 1.1 ? 1 : 2)
+        $0.more = all - $0.others
       }
     }
-    if stakes > 0 { keep { $0.stakes = 1 } }
     line(false)
-    if stakes > 1, out.stakes == 1 { keep { $0.stakes = 2 } }
+    if stakes > 1, all == 0, out.stakes == 1 { keep { $0.stakes = 2 } }
     return out
   }
 }

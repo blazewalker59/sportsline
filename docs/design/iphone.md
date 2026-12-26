@@ -380,7 +380,7 @@ One Live Activity on the Lock Screen and in the Dynamic Island, whatever number 
 
 - **iOS may run the app with no window and the phone locked**, only to hand over a token. So the bridge starts before the window does and needs nothing of the app's state. The sign-in moves to `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` once there's a card to register: readable from the first unlock after a restart, on this phone alone.
 - **An update iOS can't decode is dropped without a word.** `CardState.swift` reads each field by itself, so an unknown or broken one costs only itself. `SportslineCard` is the name the server starts it by: never rename it.
-- **160 points is all the height there is.** `CardLayout.swift` decides what fits: a big moment, then every other game (or how many), then what's riding on the large one, then an ordinary play. `ios/test-card.sh` checks it with the samples the server tests too (`tests/fixtures/live-activity`).
+- **160 points is all the height there is.** `CardLayout.swift` decides what fits: a big moment, then the Viewer's own Matchup (or Prediction), which always keeps the last row, then one row of other games and how many more, then an ordinary play. `ios/test-card.sh` checks it with the samples the server tests too (`tests/fixtures/live-activity`).
 - **Orange is for the live dot and the score that just changed.** Out of date, there's neither, nor a clock: the card dims and shows when it was last right. iOS makes no card out of date sooner than two minutes.
 - **No amounts of money:** anyone can read a Lock Screen.
 - **Logos** are fetched when building (`ios/logos.sh`), not kept in this repo. A Team without one gets its letters on its color.

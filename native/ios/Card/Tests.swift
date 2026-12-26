@@ -58,25 +58,32 @@ struct Tests {
   }
 
   static func layout(_ all: [String: CardState]) {
-    let lock = { (s: CardState, k: Double) in CardLayout.fit(s, room: CardLayout.Size.lock, hero: CardLayout.Size.hero, scale: k) }
-    let island = { (s: CardState, k: Double) in CardLayout.fit(s, room: CardLayout.Size.island, hero: 0, scale: k) }
+    func lock(_ s: CardState, _ k: Double = 1) -> CardLayout { CardLayout.fit(s, room: CardLayout.Size.lock, hero: CardLayout.Size.hero, scale: k) }
+    func island(_ s: CardState, _ k: Double = 1) -> CardLayout { CardLayout.fit(s, room: CardLayout.Size.island, hero: 0, scale: k) }
     for (name, s) in all {
+      let rest = max(0, s.games.count - 1) + s.more
       for k in [1, 1.1, 1.2, 1.32] {
         let l = lock(s, k), i = island(s, k)
         check(l.height(k, hero: CardLayout.Size.hero) <= CardLayout.Size.lock, "\(name) at \(k) fits the Lock Screen: \(l)")
         check(i.height(k, hero: 0) <= CardLayout.Size.island, "\(name) at \(k) fits the island: \(i)")
         for f in [l, i] {
-          let rest = max(0, s.games.count - 1) + s.more
-          check(f.others + f.more == rest || (f.others + f.more == 0 && f.line && k > 1), "\(name) at \(k): every other game is shown or counted")
           check(!(s.line?.moment ?? false) || f.line, "\(name) at \(k): the moment is always there")
+          check(f.rows == 0 || f.others + f.more == rest, "\(name) at \(k): every other game is shown or counted")
         }
       }
+      check(s.riding.isEmpty || (lock(s).stakes > 0 && island(s).stakes > 0), "\(name): what's theirs is always there")
+      check(lock(s).others + lock(s).more == rest, "\(name): the Lock Screen has a row for the others")
     }
-    check(lock(all["one"]!, 1) == CardLayout(line: true, stakes: 2), "one: the play and both stakes")
-    check(lock(all["many"]!, 1) == CardLayout(line: true, stakes: 0, others: 3, more: 3), "many: the moment, three games and the rest")
-    check(lock(all["four"]!, 1) == CardLayout(line: false, stakes: 1, others: 3), "four: every game, and what rides on the first")
-    check(all["swing"]!.riding.isEmpty && lock(all["swing"]!, 1).stakes == 0, "swing: the chance is said once")
-    check(island(all["one-moment"]!, 1) == CardLayout(line: true, stakes: 1), "the island: the moment and the Matchup")
+    check(lock(all["one"]!) == CardLayout(line: true, stakes: 2), "one: the play, the Matchup and the Prediction")
+    check(lock(all["two"]!) == CardLayout(line: true, stakes: 1, others: 1), "two: the other game, then the Matchup")
+    check(lock(all["four"]!) == CardLayout(line: true, stakes: 1, others: 2, more: 1), "four: \(lock(all["four"]!))")
+    check(lock(all["many"]!) == CardLayout(line: true, stakes: 1, others: 2, more: 4), "many: \(lock(all["many"]!))")
+    check(island(all["four"]!) == CardLayout(stakes: 1, others: 2, more: 1), "the island, four: \(island(all["four"]!))")
+    check(island(all["many"]!) == CardLayout(line: true, stakes: 1), "the island, a moment: it and the Matchup")
+    check(all["swing"]!.riding.isEmpty, "swing: the chance is said once")
+    var none = all["four"]!
+    none.stakes = []
+    check(lock(none).others == 2 && lock(none).more == 1, "nothing riding: the others still have one row")
   }
 
   static func small() {

@@ -68,6 +68,7 @@ private final class Bridge {
   }
 
   func set(_ now: Want) {
+    guard started else { return }
     // The same again: the server has this phone for Alerts since, and may take it now.
     want = now
     if now != .on { endAll() }
@@ -75,9 +76,10 @@ private final class Bridge {
   }
 
   func signedOut() {
+    guard started else { return }
     // The server forgets this phone's part with its sign-in.
     (want, sentPhone, sentCards, available) = (.nothing, nil, [:], nil)
-    registered = false
+    (registered, confirmed) = (false, nil)
     endAll()
   }
 
@@ -85,6 +87,7 @@ private final class Bridge {
 
   /// Asks the server what's up, and settles what's here with it.
   func look() async {
+    guard started else { return }
     tell()
     guard want != .nothing else { return await phone() }
     guard let r = await send("GET", "live-activity?environment=\(environment)") else { return }
@@ -96,16 +99,16 @@ private final class Bridge {
     await phone()
     guard want == .on, let now, now.available == true else { return }
     let here = Activity<SportslineCard>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
-    if let id = now.cardId, !here.contains(where: { $0.attributes.cardId == id }) {
-      // Swiped away while the app wasn't running.
+    if let id = now.cardId, id == confirmed, !here.contains(where: { $0.attributes.cardId == id }) {
+      // Swiped away while the app wasn't running. (One the server never had a token for may still be on its way.)
       await gone(id, "dismissed")
     }
     for a in here {
       let id = a.attributes.cardId
       if id == now.cardId {
-        if let s = now.state, let t = now.timestamp, t > (a.content.state.at ?? 0) {
-          let at = Date(timeIntervalSince1970: t)
-          await a.update(.init(state: s, staleDate: at.addingTimeInterval(s.games.allSatisfy(\.final) ? 1800 : 360)), alertConfiguration: nil, timestamp: at)
+        if let s = now.state, let t = now.timestamp, let read = s.at, read > (a.content.state.at ?? 0) {
+          let sent = Date(timeIntervalSince1970: t), at = Date(timeIntervalSince1970: read)
+          await a.update(.init(state: s, staleDate: at.addingTimeInterval(s.games.allSatisfy(\.final) ? 1800 : 360)), alertConfiguration: nil, timestamp: sent)
         }
       } else if let t = a.pushToken {
         // Another than the server's: a new one it hasn't heard of yet, or an old one, which it says to end.
@@ -139,21 +142,29 @@ private final class Bridge {
     } while again
   }
 
-  /// The server may hold a start token of this phone's. Kept across launches, so that taking it back is tried until it's done.
+  /// Kept across launches: the server may hold a start token of this phone's, so taking it back is tried until it's done…
   private var registered: Bool {
-    get { mark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
-    set {
-      guard let mark, newValue != registered else { return }
-      if newValue {
-        try? FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: mark.path, contents: Data(), attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-      } else {
-        try? FileManager.default.removeItem(at: mark)
-      }
-    }
+    get { kept("live-card-registered") != nil }
+    set { if newValue != registered { keep("live-card-registered", newValue ? "1" : nil) } }
   }
-  private let mark = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-    .appendingPathComponent("Sportsline/live-card-registered")
+  /// …and the last card whose token it took: gone without a word, that one was swiped away.
+  private var confirmed: String? {
+    get { kept("live-card-confirmed") }
+    set { keep("live-card-confirmed", newValue) }
+  }
+
+  private let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("Sportsline")
+  private func kept(_ name: String) -> String? { folder.flatMap { try? String(contentsOf: $0.appendingPathComponent(name), encoding: .utf8) } }
+  private func keep(_ name: String, _ text: String?) {
+    guard let folder else { return }
+    let file = folder.appendingPathComponent(name)
+    guard let text else {
+      try? FileManager.default.removeItem(at: file)
+      return
+    }
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try? Data(text.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
 
   private func tell() { say?(available.map { $0 ? 1 : 0 } ?? -1, system.areActivitiesEnabled ? 1 : 0) }
 
@@ -183,6 +194,10 @@ private final class Bridge {
     let r = await send("POST", "live-activity/cards/\(id)", ["updateToken": token])
     if r?.status == 410 {
       await a.end(nil, dismissalPolicy: .immediate)
+    } else if let r, r.status < 300 {
+      // The server's own now. At a renewal the last one is still up, and would light for the same moment.
+      confirmed = id
+      for old in Activity<SportslineCard>.activities where old.id != a.id { await old.end(nil, dismissalPolicy: .immediate) }
     } else if (r?.status ?? 500) >= 300, sentCards[id] == token {
       sentCards[id] = nil // tried again when the app is next opened
     }
@@ -259,7 +274,7 @@ private let environment = "sandbox"
 private let environment = "production"
 #endif
 
-private func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 
 // ---------------------------------------------------------------- What Rust calls (src/phone/card.rs)
 
@@ -269,6 +284,7 @@ public func cardStart(_ base: UnsafePointer<CChar>, _ service: UnsafePointer<CCh
   Task { @MainActor in
     #if DEBUG
     if await sample() { return }
+    standIn()
     #endif
     Bridge.shared.start(base: base, service: service, want: Want(rawValue: want) ?? .nothing, say: say)
   }

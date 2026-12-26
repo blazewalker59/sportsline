@@ -51,7 +51,7 @@ if grep -q '/v1/trades/' "$tmp/strings"; then no "it can approve a trade"; else 
 grep -q '/cash-out' "$tmp/strings" && grep -q 't save the sale, so it wasn' "$tmp/strings" && ok "cashes out" || no "cash out is missing"
 grep -q 'lineup-changes\.json' "$tmp/strings" && ok "sets a Lineup" || no "ROSTER is missing"
 # Only a development build stops itself mid-sale, or keeps moves to a server on this Mac.
-if grep -Eq 'SPORTSLINE_STOP_AT|SPORTSLINE_CARD|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
+if grep -Eq 'SPORTSLINE_STOP_AT|SPORTSLINE_CARD|card stand-in|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
 grep -q 'No answer from ESPN' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
 # Alerts come from the server through Apple (src/phone/alerts.rs), so they need the entitlement for its production service.
 grep -q '/api/v1/alerts/phone' "$tmp/strings" && grep -q 'requestAuthorizationWithOptions' "$tmp/strings" && ok "can turn on Alerts" || no "Alerts are missing"

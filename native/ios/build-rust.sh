@@ -25,8 +25,12 @@ triple="arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET" mode=-O
 [ "$CONFIGURATION" = Debug ] && mode="-Onone -DDEBUG"
 mkdir -p "$lib"
 xcrun swiftc -swift-version 5 $mode -g -wmo -parse-as-library -module-name Sportsline -target "$triple" -sdk "$sdk" \
-  -emit-library -static -o "$lib/libbridge.a" ios/Bridge/Bridge.swift ios/Card/CardState.swift
-set -- "$@" -L "native=$lib" -C "link-arg=-Wl,-force_load,$lib/libbridge.a" -C "link-arg=-L$sdk/usr/lib/swift" -C "link-arg=-L$(dirname "$(dirname "$(xcrun --find swiftc)")")/lib/swift/$PLATFORM_NAME"
+  -emit-library -static -o "$lib/libbridge.a" ios/Bridge/*.swift ios/Card/CardState.swift
+# cargo links again only when it's told something else, so the library is named for what it's made of.
+named="$lib/bridge-$(cat ios/Bridge/*.swift ios/Card/CardState.swift | shasum -a 256 | cut -c1-16).a"
+mv "$lib/libbridge.a" "$named"
+find "$lib" -name 'bridge-*.a' ! -path "$named" -delete
+set -- "$@" -C "link-arg=-Wl,-force_load,$named" -C "link-arg=-L$sdk/usr/lib/swift" -C "link-arg=-L$(dirname "$(dirname "$(xcrun --find swiftc)")")/lib/swift/$PLATFORM_NAME"
 env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   DEVELOPER_DIR="$DEVELOPER_DIR" IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" \
   SPORTSLINE_BUILD="$CURRENT_PROJECT_VERSION" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none \
