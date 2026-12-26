@@ -235,7 +235,9 @@ export function PredictionDetail({
                   ? 'Won'
                   : p.result === 'lost'
                     ? 'Lost'
-                    : 'Voided'}
+                    : p.payout
+                      ? 'Settled'
+                      : 'Voided'}
               {p.pnl !== null && (
                 <span className={toneOf(p.pnl)}>
                   {` · ${p.pnl >= 0 ? '+' : ''}${money(p.pnl)}`}

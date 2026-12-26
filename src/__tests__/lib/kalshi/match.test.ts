@@ -124,6 +124,59 @@ describe('payoutOf', () => {
   })
 })
 
+describe('a settlement in between', () => {
+  const held = { revenue: 0, yes_count_fp: '10.00', no_count_fp: '0.00' }
+  it('pays its value when Kalshi reports no revenue, as on Combos', async () => {
+    const { payoutOf } = await import('@/lib/kalshi/settlement')
+    const market = { settlement_value_dollars: '0.7100' }
+    expect(payoutOf(held, 'yes', 'void', market)).toBe(7.1)
+    expect(payoutOf({ ...held, value: 71 }, 'yes', 'void')).toBe(7.1)
+    expect(
+      payoutOf({ ...held, value: 0, value_dollars: '0.0081' }, 'yes', 'void'),
+    ).toBe(0.081)
+    expect(
+      payoutOf(
+        { revenue: 0, yes_count_fp: '0', no_count_fp: '10' },
+        'no',
+        'void',
+        market,
+      ),
+    ).toBe(2.9)
+    // Kalshi's own total wins, the exact one first.
+    expect(payoutOf({ ...held, revenue: 709 }, 'yes', 'void', market)).toBe(
+      7.09,
+    )
+    expect(
+      payoutOf(
+        { ...held, revenue: 709, revenue_dollars: '7.0999' },
+        'yes',
+        'void',
+        market,
+      ),
+    ).toBe(7.0999)
+    // Worth nothing is an answer; no answer isn't.
+    expect(
+      payoutOf(held, 'yes', 'void', { settlement_value_dollars: '0.0000' }),
+    ).toBe(0)
+    expect(payoutOf(held, 'yes', 'void')).toBeNull()
+  })
+
+  it('is won or lost when either the settlement or its market says so', async () => {
+    const { resultOf } = await import('@/lib/kalshi/settlement')
+    expect(resultOf({ market_result: 'yes' }, {}, 'yes')).toBe('won')
+    expect(resultOf({ market_result: '' }, { result: 'no' }, 'yes')).toBe(
+      'lost',
+    )
+    expect(resultOf({ market_result: 'scalar' }, { result: 'no' }, 'no')).toBe(
+      'won',
+    )
+    expect(
+      resultOf({ market_result: 'scalar' }, { result: 'scalar' }, 'yes'),
+    ).toBe('void')
+    expect(resultOf({}, {}, 'yes')).toBe('void')
+  })
+})
+
 describe('telling apart Players who share a name', () => {
   // The NFL has two Justin Jeffersons: the Vikings' WR and the Browns' LB.
   const wr = { id: 'pl_wr', name: 'Justin Jefferson', teamId: 'tm_min' }

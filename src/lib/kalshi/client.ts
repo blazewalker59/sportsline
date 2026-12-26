@@ -167,10 +167,14 @@ export interface KalshiSettlement {
   yes_total_cost_dollars?: string
   no_count_fp?: string
   no_total_cost_dollars?: string
-  /** Integer cents. */
+  /** Integer cents, rounded down. */
   revenue?: number
+  /** The same in full; Kalshi has sent it since December 2026. */
+  revenue_dollars?: string
   /** Payout of one YES contract, in cents (null for most binary markets). */
   value?: number | null
+  /** The same in full. */
+  value_dollars?: string | null
   fee_cost?: string
   settled_time?: string
 }
@@ -194,6 +198,8 @@ export interface KalshiMarket {
   no_bid_dollars?: string
   no_ask_dollars?: string
   last_price_dollars?: string
+  /** What one YES contract pays, once it's determined. */
+  settlement_value_dollars?: string | null
   custom_strike?: Record<string, string>
   floor_strike?: number
   strike_type?: string

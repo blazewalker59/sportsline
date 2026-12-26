@@ -11,6 +11,7 @@ import type { CloudflareEnv } from '@/lib/db'
 const state = vi.hoisted(() => ({
   db: null as unknown,
   sent: [] as Array<string>,
+  payloads: [] as Array<string>,
   /** What every push answers. */
   result: 'gone' as 'sent' | 'gone' | 'failed',
 }))
@@ -23,11 +24,12 @@ vi.mock('@/lib/push/webpush', () => ({
   // subscribed.
   sendPush: (
     device: { endpoint: string },
-    _payload: string,
+    payload: string,
     _keys: unknown,
     options?: { onFailed?: (f: { status: number; service: string }) => void },
   ) => {
     state.sent.push(device.endpoint)
+    state.payloads.push(payload)
     if (state.result === 'failed')
       options?.onFailed?.({ status: 503, service: 'push' })
     return Promise.resolve(state.result)
@@ -52,6 +54,7 @@ describe.skipIf(!isBun)('Prediction Alerts for many Viewers', () => {
     sqlite = fresh.sqlite
     state.db = fresh.db
     state.sent = []
+    state.payloads = []
     state.result = 'gone'
     const settledAt = new Date(Date.now() - 60_000).toISOString()
     for (let i = 0; i < VIEWERS; i++) {
@@ -84,6 +87,42 @@ describe.skipIf(!isBun)('Prediction Alerts for many Viewers', () => {
         )
         .get() as { n: number }
     ).n
+
+  it('tells of one that settled in between, neither won nor lost', async () => {
+    const { sendPredictionAlerts } = await import('@/lib/push/predictionAlerts')
+    state.result = 'sent'
+    sqlite.run("DELETE FROM predictions WHERE id <> 'p1'")
+    sqlite.run(
+      "UPDATE predictions SET result = 'void', payout = 7.1, pnl = 2.1",
+    )
+    await sendPredictionAlerts(env)
+    expect(state.payloads).toHaveLength(1)
+    expect(state.payloads[0]).toContain('PREDICTION · Settled +$2.10')
+    await sendPredictionAlerts(env)
+    expect(state.payloads).toHaveLength(1)
+  })
+
+  it('promises no full payout once a Leg settled in between', async () => {
+    const { sendPredictionAlerts } = await import('@/lib/push/predictionAlerts')
+    state.result = 'sent'
+    sqlite.run("DELETE FROM predictions WHERE id <> 'p1'")
+    sqlite.run(
+      "UPDATE predictions SET kind = 'combo', status = 'open', result = NULL, settled_at = NULL",
+    )
+    for (const [i, result] of ['yes', 'scalar'].entries()) {
+      sqlite.run(
+        `INSERT INTO kalshi_markets (ticker,event_ticker,title,status,result,updated_at) VALUES ('L${i}','E','L${i}','finalized','${result}','x')`,
+      )
+      sqlite.run(
+        `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title) VALUES ('p1',${i},'L${i}','E','yes','L${i}')`,
+      )
+    }
+    await sendPredictionAlerts(env)
+    expect(state.payloads).toHaveLength(1)
+    expect(state.payloads[0]).toContain('Leg hit ✓ L0')
+    expect(state.payloads[0]).toContain('1 of 2 legs in')
+    expect(state.payloads[0]).not.toContain('pays')
+  })
 
   it('keeps a result no device took, and tells it again next pass', async () => {
     const { sendPredictionAlerts } = await import('@/lib/push/predictionAlerts')

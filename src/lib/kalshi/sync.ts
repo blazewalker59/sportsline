@@ -21,7 +21,7 @@ import {
 } from './client'
 import { dollars } from './markets'
 import { predictionId, savePrediction } from './save'
-import { payoutOf } from './settlement'
+import { payoutOf, resultOf } from './settlement'
 import type { CloudflareEnv } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import { kalshiAccounts, predictions } from '@/lib/db/schema'
@@ -137,13 +137,11 @@ export async function syncAccount(
         const side: 'yes' | 'no' = yes >= no ? 'yes' : 'no'
         const cost =
           dollars(s.yes_total_cost_dollars) + dollars(s.no_total_cost_dollars)
-        const result =
-          s.market_result === side
-            ? 'won'
-            : s.market_result === 'yes' || s.market_result === 'no'
-              ? 'lost'
-              : 'void'
-        const payout = payoutOf(s, side, result)
+        const result = resultOf(s, m, side)
+        const payout = payoutOf(s, side, result, m)
+        // Not known yet: it stays as it was until the next sync, since a
+        // settled one isn't read again.
+        if (payout === null) return
         const settledAt = s.settled_time ?? new Date().toISOString()
         await savePrediction(env, account, db, viewerId, m, {
           side,

@@ -44,8 +44,8 @@ export function cardWords(
   const body = withoutMoney(message.body)
   // "FANTASY · Your Allen · Touchdown": the card shows why by itself.
   const said = title.replace(/^(?:FOLLOWING|PREDICTION|FANTASY) · /, '')
-  // "Won" and "Final" alone don't say what.
-  const line = /^(?:Won|Lost)$/.test(said)
+  // "Won", "Settled" and "Final" alone don't say what.
+  const line = /^(?:Won|Lost|Settled)$/.test(said)
     ? `${body} · ${said}`
     : said === 'Final'
       ? body

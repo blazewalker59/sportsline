@@ -162,18 +162,16 @@ export async function sendPredictionAlerts(
             ? 'won'
             : 'lost'
           : null
-    if (
-      (resolved === 'won' || resolved === 'lost') &&
-      !marked.has(settledKey)
-    ) {
+    if (resolved !== null && !marked.has(settledKey)) {
       if (firstSight) silent.push(settledKey)
       else {
         const pnl =
-          p.pnl ?? (resolved === 'won' ? p.contracts - p.cost : -p.cost)
+          p.pnl ??
+          (resolved === 'won' ? p.contracts - p.cost : (p.payout ?? 0) - p.cost)
         pending.push({
           viewerId: p.viewerId,
           message: {
-            title: `PREDICTION · ${resolved === 'won' ? 'Won' : 'Lost'} ${money(pnl)}`,
+            title: `PREDICTION · ${{ won: 'Won', lost: 'Lost', void: 'Settled' }[resolved]} ${money(pnl)}`,
             body: p.title,
             url,
             tag,
@@ -198,6 +196,11 @@ export async function sendPredictionAlerts(
           : null
       }
       const hit = pLegs.filter((l) => status(l) === 'won').length
+      // A Leg that settled in between takes the full amount off the table.
+      const between = pLegs.some(
+        (l) => markets.get(l.marketTicker)?.result === 'scalar',
+      )
+      const pays = between ? '' : ` · pays $${p.contracts.toFixed(2)}`
       let sentLeg = false
       for (const l of pLegs) {
         const s = status(l)
@@ -215,7 +218,7 @@ export async function sendPredictionAlerts(
             s === 'won'
               ? {
                   title: `PREDICTION · Leg hit ✓ ${l.title}`,
-                  body: `${hit} of ${pLegs.length} legs in · ${p.title} · pays $${p.contracts.toFixed(2)}`,
+                  body: `${hit} of ${pLegs.length} legs in · ${p.title}${pays}`,
                   url,
                   tag,
                   final: true,
