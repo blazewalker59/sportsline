@@ -158,6 +158,8 @@ export interface GameSnapshot {
   home: SourceTeam
   score: Score
   situation: Situation | null
+  /** The home side's chance to win now (0–1), from a Source that gives it. */
+  homeWinChance?: number
   /** Every completed Play and Game Milestone so far, in any order. */
   items: Array<SourceItem>
   box: SourceBox | null

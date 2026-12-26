@@ -13,6 +13,7 @@ import {
   competitorTeam,
   espnHeadshot,
   espnPause,
+  homeWinChance,
   mapStatus,
   parseScoreboard as parseEspnScoreboard,
   periodEndMilestone,
@@ -329,6 +330,7 @@ export function parseGame(
     items,
     box: box(summary, awayC, homeC),
     pause: espnPause(competition.status),
+    ...homeWinChance(summary.winprobability, status === 'live'),
   }
 }
 

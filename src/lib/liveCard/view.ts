@@ -5,6 +5,7 @@
  */
 
 import { isCloseAndLate, segmentOf } from './facts'
+import { fewerLegs } from './legs'
 import { cut } from './words'
 import type { CardGame, CardStakeIn } from './facts'
 import type { CardStake, CardState, CardStateGame } from './schema'
@@ -120,6 +121,7 @@ function gameRow({ game: g }: KeptGame): CardStateGame {
     clock: g.status === 'live' ? seg.clock : null,
     away: team(g.away),
     home: team(g.home),
+    winChance: g.status === 'live' ? (g.winChance ?? null) : null,
     url: `/?game=${encodeURIComponent(g.id)}&day=${g.sportsDay}`,
   }
 }
@@ -142,12 +144,14 @@ function lineFor(
 
 export interface View {
   state: CardState
-  /** Scores, states, periods and which Games: sent soon. */
+  /** Scores, states, periods, which Games and where Legs stand: sent soon. */
   prompt: string
   /** Everything else but `at`: sent once a minute. */
   minor: string
   /** Each shown Game's state and score, by id. */
   scores: Record<string, string>
+  /** Where each shown Leg stands. */
+  legs: string
   /** A Game on it is still being played. */
   on: boolean
 }
@@ -176,14 +180,19 @@ export function buildView(
   const scores = Object.fromEntries(
     games.map((g) => [g.id, `${g.state} ${g.away.score}-${g.home.score}`]),
   )
+  const legs = JSON.stringify(
+    state.stakes.flatMap((s) => (s.legs ?? []).map((l) => l.state)),
+  )
   return {
     state,
+    legs,
     prompt: JSON.stringify([
       games.map((g) => [g.id, scores[g.id], g.period]),
       state.more,
+      legs,
     ]),
     minor: JSON.stringify([
-      games.map((g) => g.clock),
+      games.map((g) => [g.clock, g.winChance]),
       state.line,
       state.stakes,
     ]),
@@ -199,12 +208,41 @@ const bytes = (value: unknown) =>
 export const MAX_PUSH_BYTES = 3_000
 
 /**
- * The state, made to fit beside `rest` bytes of push: the second stake
- * goes first, then the line's end, then the other stake.
+ * The state, made to fit beside `rest` bytes of push. First to go are the
+ * extras: Starters from the end, the other Games' win chances, Legs past
+ * three. Then the second stake, the line's end and the other stake.
  */
 export function fitState(state: CardState, rest: number): CardState {
   const room = MAX_PUSH_BYTES - rest
+  const stakes = (
+    s: CardState,
+    change: (stake: CardStake) => CardStake,
+  ): CardState => ({ ...s, stakes: s.stakes.map(change) })
   const steps: Array<(s: CardState) => CardState> = [
+    ...[2, 1, 0].map(
+      (max) => (s: CardState) =>
+        stakes(s, (stake) =>
+          stake.starters
+            ? { ...stake, starters: stake.starters.slice(0, max) }
+            : stake,
+        ),
+    ),
+    (s) => ({
+      ...s,
+      // Left out, not null: that's no shorter.
+      games: s.games.map((g, i) =>
+        i === 0 ? g : { ...g, winChance: undefined },
+      ),
+    }),
+    ...[4, 3].map(
+      (max) => (s: CardState) =>
+        stakes(s, (stake) => {
+          if (!stake.legs || stake.legs.length <= max) return stake
+          const legs = fewerLegs(stake.legs, max)
+          const dropped = stake.legs.length - legs.length
+          return { ...stake, legs, moreLegs: (stake.moreLegs ?? 0) + dropped }
+        }),
+    ),
     (s) => ({ ...s, stakes: s.stakes.slice(0, 1) }),
     (s) => ({
       ...s,

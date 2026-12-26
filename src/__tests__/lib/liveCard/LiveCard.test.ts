@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryCtx } from '../../helpers/durable'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
+import type * as Stakes from '@/lib/liveCard/stakes'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type {
   CardMoment,
@@ -17,6 +18,7 @@ import { cardStateSchema } from '@/lib/liveCard/schema'
 import { forgetSwitch } from '@/lib/liveCard/switch'
 
 const state = vi.hoisted(() => ({
+  stakes: null as null | Array<unknown>,
   db: null as unknown,
   reports: [] as Array<string>,
 }))
@@ -38,6 +40,13 @@ vi.mock('@/lib/ops/errors', () => ({
     return Promise.resolve()
   },
 }))
+vi.mock('@/lib/liveCard/stakes', async (original) => {
+  const mod = await original<typeof Stakes>()
+  return {
+    readStakes: (...args: Parameters<typeof mod.readStakes>) =>
+      state.stakes ? Promise.resolve(state.stakes) : mod.readStakes(...args),
+  }
+})
 vi.mock('@/lib/push/apnsToken', () => ({
   providerTokens: () => () => Promise.resolve('jwt'),
 }))
@@ -174,6 +183,7 @@ describe.skipIf(!isBun)('LiveCard', () => {
     sqlite = opened.sqlite
     state.db = opened.db as unknown as Database
     state.reports = []
+    state.stakes = null
     sent = []
     logs = []
     rev = 0
@@ -510,6 +520,104 @@ describe.skipIf(!isBun)('LiveCard', () => {
       await pass(10 * MIN)
       expect(sent.length - n).toBeLessThan(8)
       expect(state.reports).toHaveLength(1)
+    })
+  })
+
+  describe('Legs', () => {
+    const legs = (
+      now: number,
+      legState: string,
+      chance: number | null = 58,
+    ) => {
+      state.stakes = [
+        {
+          kind: 'prediction',
+          name: 'Combo',
+          versus: null,
+          mine: null,
+          theirs: null,
+          value: null,
+          url: '/',
+          legs: [
+            {
+              name: 'Adler',
+              stat: 'pts',
+              now,
+              target: 20,
+              chance,
+              state: legState,
+            },
+          ],
+          moreLegs: 0,
+        },
+      ]
+    }
+    const nba = (text: string) => game('gm_1', { league: 'nba', text })
+    beforeEach(async () => {
+      legs(2, 'open')
+      await nba('Tip-off')
+      await pass(5 * SEC)
+      await confirm()
+      await pass(2 * MIN)
+      sent = []
+    })
+
+    it('go out soon when one changes state, once a minute when a count does', async () => {
+      legs(12, 'open')
+      await nba('a')
+      await pass(2 * SEC)
+      const n = sent.length
+      for (let i = 0; i < 10; i++) {
+        legs(13 + (i % 3), 'open', 60 + i)
+        await nba(`b${i}`)
+        await pass(5 * SEC)
+      }
+      expect(sent.length - n).toBeLessThanOrEqual(1)
+      expect(sent.every((s) => s.priority === '5')).toBe(true)
+      await pass(10 * SEC)
+      const m = sent.length
+      legs(20, 'hit', null)
+      await nba('c')
+      await pass(12 * SEC)
+      expect(sent).toHaveLength(m + 1)
+      expect(last().priority).toBe('10')
+      expect(last().aps.alert).toBeUndefined()
+      // Taken back by a correction: that goes out too.
+      legs(19, 'open')
+      await nba('d')
+      await pass(12 * SEC)
+      expect(sent).toHaveLength(m + 2)
+      expect(last().aps['content-state']).toMatchObject({
+        stakes: [{ legs: [{ now: 19, state: 'open' }] }],
+      })
+    })
+
+    it('and its moment make one alert and no second push', async () => {
+      legs(20, 'hit', null)
+      await nba('e')
+      await moment('leg:pr_1:0')
+      expect(sent).toHaveLength(1)
+      expect(last().aps.alert).toBeDefined()
+      expect(last().aps['content-state']).toMatchObject({
+        stakes: [{ legs: [{ state: 'hit' }] }],
+      })
+      await pass(30 * SEC)
+      expect(sent).toHaveLength(1)
+      expect(ordinary()).toHaveLength(0)
+    })
+
+    it('are new to a card from before them', async () => {
+      const saved = ctx.data.get('state') as {
+        phones: Record<string, { card: { sent: { legs?: string } } }>
+      }
+      delete saved.phones.dev1.card.sent.legs
+      await reborn()
+      await nba('f')
+      await pass(12 * SEC)
+      expect(sent).toHaveLength(1)
+      await nba('f')
+      await pass(30 * SEC)
+      expect(sent).toHaveLength(1)
     })
   })
 

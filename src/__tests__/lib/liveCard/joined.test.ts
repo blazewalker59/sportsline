@@ -429,11 +429,15 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
         "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('pr_1','u1','T1','single','yes','Bills win',10,6.5,'open','x','x')",
       )
       sqlite.run(
-        "INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id) VALUES ('pr_1',0,'T1','E1','yes','Bills win','gm_1')",
+        "INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id,team_id) VALUES ('pr_1',0,'T1','KXNFLGAME-26DEC27BUFKC','yes','Buffalo wins','gm_1','tm_a')",
       )
       expect((await who()).get('u1')?.prediction).toBe(true)
       expect(
-        await readStakes(db, 'u1', { id: 'gm_1', teamIds: ['tm_a', 'tm_h'] }),
+        await readStakes(db, 'u1', {
+          id: 'gm_1',
+          teamIds: ['tm_a', 'tm_h'],
+          league: 'nfl',
+        }),
       ).toEqual([
         {
           kind: 'prediction',
@@ -443,11 +447,141 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
           theirs: null,
           value: '81%',
           url: '/?scope=predictions&prediction=pr_1',
+          legs: [
+            {
+              name: 'Bills',
+              stat: 'win',
+              now: null,
+              target: null,
+              chance: 81,
+              state: 'open',
+            },
+          ],
+          moreLegs: 0,
         },
       ])
       expect(
-        await readStakes(db, 'u2', { id: 'gm_1', teamIds: ['tm_a'] }),
+        await readStakes(db, 'u2', {
+          id: 'gm_1',
+          teamIds: ['tm_a'],
+          league: 'nfl',
+        }),
       ).toEqual([])
+    })
+
+    it('reads a Combo Leg by Leg, and a Matchup’s Starters', async () => {
+      const row = (id: string, name: string, values: Array<string>) => ({
+        player: { id, name },
+        note: null,
+        sub: false,
+        values,
+      })
+      const box = (yards: string) =>
+        JSON.stringify({
+          linescore: {},
+          tables: [
+            {
+              side: 'away',
+              title: 'BUF Receiving',
+              columns: ['REC', 'YDS', 'TD'],
+              rows: [
+                row('pl_a', 'Dan Adler', ['5', yards, '1']),
+                row('pl_m', 'Joe Marlow', ['1', '9', '0']),
+              ],
+            },
+          ],
+        })
+      const setBox = (yards: string) =>
+        sqlite.run(`UPDATE games SET box = '${box(yards)}' WHERE id = 'gm_1'`)
+      setBox('50')
+      const market = (id: string, status: string, result = '') =>
+        sqlite.run(
+          `INSERT OR REPLACE INTO kalshi_markets (ticker,event_ticker,title,status,result,yes_bid,yes_ask,floor_strike,updated_at) VALUES ('${id}','E','t','${status}','${result}',0.5,0.6,49.5,'x')`,
+        )
+      sqlite.run(
+        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('pr_c','u1','C','combo','yes','Combo',10,6.5,'open','x','x')",
+      )
+      for (const [i, id, name] of [
+        [0, 'a', 'Dan Adler'],
+        [1, 'm', 'Joe Marlow'],
+        [2, 'd', 'Al Dawes'],
+      ] as const) {
+        sqlite.run(
+          `INSERT INTO players (id,league,name,team_id) VALUES ('pl_${id}','nfl','${name}','tm_a')`,
+        )
+        market(`T${id}`, id === 'd' ? 'inactive' : 'active')
+        sqlite.run(
+          `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id,team_id,player_id) VALUES ('pr_c',${i},'T${id}','KXNFLRECYDS-1','yes','${name}: 50+ receiving yards','gm_1','tm_a','pl_${id}')`,
+        )
+      }
+      const starter = (id: string, name: string) => ({
+        playerId: id,
+        name,
+        teamId: 'tm_a',
+        starter: true,
+        points: 11.04,
+      })
+      const matchup = JSON.stringify({
+        mine: {
+          name: 'Team Alpha',
+          score: 11,
+          lineup: [starter('pl_a', 'Dan Adler'), starter('pl_d', 'Al Dawes')],
+        },
+        opponent: null,
+      })
+      sqlite.run(
+        `INSERT INTO fantasy_leagues (id,viewer_id,provider,sport,league_id,season,name,enabled,matchup,updated_at) VALUES ('fl_1','u1','espn','football','1',2026,'L',1,'${matchup}','x')`,
+      )
+      const read = async () => {
+        const [fantasy, prediction] = await readStakes(db, 'u1', {
+          id: 'gm_1',
+          teamIds: ['tm_a', 'tm_h'],
+          league: 'nfl',
+        })
+        return { fantasy, prediction, legs: prediction.legs! }
+      }
+      const first = await read()
+      expect(first.fantasy.starters).toEqual([
+        { name: 'Adler', line: '5 REC 50 YDS 1 TD', points: '11.0' },
+      ])
+      expect(first.legs).toEqual([
+        {
+          name: 'Adler',
+          stat: 'rec yds',
+          now: 50,
+          target: 50,
+          chance: null,
+          state: 'hit',
+        },
+        {
+          name: 'Marlow',
+          stat: 'rec yds',
+          now: 9,
+          target: 50,
+          chance: 55,
+          state: 'open',
+        },
+        {
+          name: 'Dawes',
+          stat: 'rec yds',
+          now: null,
+          target: 50,
+          chance: null,
+          state: 'paused',
+        },
+      ])
+      expect(first.prediction.value).toBeNull()
+      // A loss of yards takes the Leg back, and Dawes's market is on again.
+      setBox('47')
+      market('Td', 'active')
+      const second = await read()
+      expect(second.legs.map((l) => l.state)).toEqual(['open', 'open', 'open'])
+      expect(second.prediction.value).toBe('17%')
+      // Settled is settled, whatever the count says.
+      market('Ta', 'finalized', 'yes')
+      const third = await read()
+      expect(third.legs[0]).toMatchObject({ now: 47, state: 'hit' })
+      expect(third.prediction.value).toBe('30%')
     })
   })
 

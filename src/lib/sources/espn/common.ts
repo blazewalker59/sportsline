@@ -56,6 +56,20 @@ export interface EspnSummaryHeader {
   }>
 }
 
+/** ESPN's own chances, a point a play; the last is now's. */
+export type EspnWinProbability = Array<{ homeWinPercentage?: number }>
+
+/** The home side's chance to win now, while a Game is on. */
+export function homeWinChance(
+  points: EspnWinProbability | undefined,
+  live: boolean,
+): { homeWinChance?: number } {
+  const chance = live ? points?.at(-1)?.homeWinPercentage : undefined
+  return typeof chance === 'number' && chance >= 0 && chance <= 1
+    ? { homeWinChance: chance }
+    : {}
+}
+
 /** ESPN's site-API scoreboard, the same shape for NFL, college football and NBA. */
 export interface EspnScoreboard {
   events?: Array<{

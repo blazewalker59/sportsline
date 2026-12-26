@@ -5,7 +5,7 @@
  * Loose on purpose; every field is treated as possibly absent.
  */
 
-import type { EspnSummaryHeader } from '../espn/common'
+import type { EspnSummaryHeader, EspnWinProbability } from '../espn/common'
 
 interface Ref {
   $ref?: string
@@ -38,6 +38,7 @@ interface EspnBoxStatistics {
 
 export interface NflSummary {
   header: EspnSummaryHeader
+  winprobability?: EspnWinProbability
   drives?: { previous?: Array<EspnDrive>; current?: EspnDrive }
   boxscore?: {
     players?: Array<{

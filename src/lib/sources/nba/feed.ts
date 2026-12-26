@@ -4,7 +4,7 @@
  * play-by-play, and box score. Loose on purpose.
  */
 
-import type { EspnSummaryHeader } from '../espn/common'
+import type { EspnSummaryHeader, EspnWinProbability } from '../espn/common'
 
 interface NbaPlay {
   id: string
@@ -39,6 +39,7 @@ interface NbaBoxAthlete {
 
 export interface NbaSummary {
   header: EspnSummaryHeader
+  winprobability?: EspnWinProbability
   plays?: Array<NbaPlay>
   boxscore?: {
     players?: Array<{
