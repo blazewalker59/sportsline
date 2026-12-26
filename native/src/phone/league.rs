@@ -1136,9 +1136,9 @@ fn table(
     let next: Vec<Option<Next>> = t.players.iter().map(|x| days.next(x)).collect();
     // A Game is never cut: the names have at least its room, opened out or closed up.
     let game_room = ROUND + next.iter().flatten().map(game_w).fold(0.0, f32::max);
-    let wide = (room * 0.48).clamp(118.0, 170.0).max(game_room).floor();
-    // Its Team stands before it where every row has the room.
-    let with_team = wide >= game_room + 30.0;
+    // Its Team stands before it on a phone that has the room.
+    let with_team = game_room + 30.0 <= room * 0.56;
+    let wide = (room * 0.48).clamp(118.0, 170.0).max(game_room + if with_team { 30.0 } else { 0.0 }).floor();
     let last = t.players.iter().map(|x| last_w(&x.name, 13.0)).fold(0.0, f32::max);
     let narrow = (ROUND + last.clamp(58.0, 76.0)).max(game_room).floor();
     let held = Names::new(format!("available/{}/{i}", l.id), wide, narrow);
