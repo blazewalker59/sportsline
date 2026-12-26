@@ -700,6 +700,89 @@ describe.skipIf(!isBun)('LiveCard', () => {
       })
     })
 
+    describe('gone with an app update', () => {
+      const build = (id: string, b: string | null) =>
+        card.confirm('u1', 'dev1', id, UPDATE, b)
+      const says = (b: string | null, id = cardId()) =>
+        card.removed('u1', 'dev1', id, 'dismissed', b)
+      /** An hour of the Game, so nothing waits on the half hour. */
+      const later = async () => {
+        for (let i = 0; i < 12; i++) {
+          await game('gm_1', { text: `Play ${Date.now()}` })
+          await pass(5 * MIN)
+        }
+      }
+      const begun = async (b: string | null) => {
+        await game()
+        await pass(5 * SEC)
+        await build(cardId(), b)
+        await pass(15 * SEC)
+      }
+
+      it('is lost, not swiped: the Game has one more, in its time', async () => {
+        await begun('100')
+        await pass(MIN)
+        await says('200')
+        await game('gm_1', { text: 'more' })
+        await pass(10 * MIN)
+        // Half an hour between starts, as ever; Alerts until then.
+        expect(only('start')).toHaveLength(1)
+        await moment()
+        expect(ordinary()).toHaveLength(1)
+        await later()
+        expect(only('start')).toHaveLength(2)
+        // And only one more, however it goes.
+        await build(cardId(), '200')
+        await pass(MIN)
+        await says('300')
+        await later()
+        expect(only('start')).toHaveLength(2)
+      })
+
+      it('is a swipe when the build is the same, or unknown', async () => {
+        for (const [had, now] of [
+          ['100', '100'],
+          [null, '200'],
+          ['100', null],
+        ]) {
+          await ctx.storage.delete('state')
+          await reborn()
+          sent = []
+          await begun(had)
+          await says(now)
+          await later()
+          expect(only('start')).toHaveLength(1)
+        }
+      })
+
+      it('is a swipe once the new build has had the card', async () => {
+        await begun('100')
+        // Still up after the update: the new build sends its token again.
+        await build(cardId(), '200')
+        await says('200')
+        await later()
+        expect(only('start')).toHaveLength(1)
+      })
+    })
+
+    it('starts afresh once cards are switched off and on in the app', async () => {
+      await up()
+      await card.removed('u1', 'dev1', cardId(), 'dismissed')
+      await game('gm_1', { text: 'a' })
+      await pass(HOUR)
+      expect(only('start')).toHaveLength(1)
+      sqlite.run('DELETE FROM live_activity_phones')
+      await card.phonesChanged('u1')
+      sqlite.run(
+        `INSERT INTO live_activity_phones VALUES ('dev1','u1','production','${START_TOKEN}',1,18,'x')`,
+      )
+      await card.phonesChanged('u1', 'dev1')
+      await game('gm_1', { text: 'b' })
+      await pass(5 * SEC)
+      expect(only('start')).toHaveLength(2)
+      expect(await confirm()).toBe(true)
+    })
+
     it('says no to the token of a card it doesn’t want', async () => {
       await up()
       expect(await confirm('someone-else')).toBe(false)

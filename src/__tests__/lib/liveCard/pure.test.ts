@@ -7,6 +7,7 @@ import type { CardGame, CardStakeIn } from '@/lib/liveCard/facts'
 import type { KeptGame } from '@/lib/liveCard/view'
 import type { LegIn } from '@/lib/liveCard/legs'
 import type { CardState } from '@/lib/liveCard/schema'
+import { appBuild } from '@/lib/liveCard/phones'
 import { cardLogo, isCloseAndLate, segmentOf } from '@/lib/liveCard/facts'
 import { cardStateSchema } from '@/lib/liveCard/schema'
 import { buildView, chooseLarge, fitState } from '@/lib/liveCard/view'
@@ -272,6 +273,23 @@ describe('the layout', () => {
     expect(fitted.games).toHaveLength(4)
     expect(cardStateSchema.parse(fitted)).toEqual(fitted)
   })
+})
+
+it('reads the app’s build from either of its User-Agents', () => {
+  expect(
+    appBuild('Sportsline/202612261842 CFNetwork/3896.400.1 Darwin/27.4.0'),
+  ).toBe('202612261842')
+  expect(appBuild('sportsline-ios/0.1.0 (build 202612261842)')).toBe(
+    '202612261842',
+  )
+  for (const other of [
+    null,
+    '',
+    'sportsline-mac/0.1.0 (build 5)',
+    'Mozilla/5.0 Sportsline/12 ',
+    'Sportsline/1.0 CFNetwork/1',
+  ])
+    expect(appBuild(other)).toBeNull()
 })
 
 describe('short names', () => {

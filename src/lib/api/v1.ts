@@ -37,7 +37,7 @@ import type {
 import type { z } from 'zod'
 import type { CloudflareEnv } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
-import { tellCard } from '@/lib/liveCard/phones'
+import { appBuild, tellCard } from '@/lib/liveCard/phones'
 import {
   DEVICE_ACTIONS_PER_MINUTE,
   DEVICE_REQUESTS_PER_MINUTE,
@@ -146,6 +146,8 @@ export interface Call {
   body: unknown
   /** The native app acting, for the record (null for a session's reads). */
   device: Device | null
+  /** The iPhone app's build, when that's what's asking. */
+  build: string | null
   /** What this caller may do. */
   allowed: ReadonlyArray<TokenScope>
   /** The client sent `Prefer: return=representation` (RFC 7240). */
@@ -610,6 +612,7 @@ export async function serveApiV1(
     auth.via === 'token' && auth.caller.kind === 'device'
       ? { tokenId: auth.caller.tokenId, name: auth.caller.agentName }
       : null
+  const build = appBuild(request.headers.get('user-agent'))
   const allowed = auth.via === 'token' ? apiScopes(auth.caller) : READ_ONLY
 
   if (route.method === 'GET') {
@@ -621,6 +624,7 @@ export async function serveApiV1(
           params,
           body: {},
           device,
+          build,
           allowed,
           representation: false,
         }),
@@ -668,6 +672,7 @@ export async function serveApiV1(
     params,
     body,
     device,
+    build,
     allowed,
     representation,
   }
