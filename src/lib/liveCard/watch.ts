@@ -7,6 +7,7 @@
 
 import { cardTeam, segmentOf } from './facts'
 import { interestedIn } from './interest'
+import { percent } from './legs'
 import { cardOf } from './phones'
 import type { CardGame, CardStakeIn } from './facts'
 import type { TrackRequest } from '@/lib/live/LiveGame'
@@ -20,6 +21,8 @@ const KEY = 'cards'
 export const INTEREST_EVERY_MS = 5 * 60_000
 /** A clock or a Play alone is told this often… */
 const MINOR_EVERY_MS = 55_000
+/** …sooner to someone with a Prediction on it: a Leg may just have hit. */
+const LEGS_EVERY_MS = 15_000
 /** …and nothing new, this often: a card not told goes out of date. */
 const HEARTBEAT_MS = 150_000
 
@@ -60,6 +63,10 @@ export function cardGame(
     label: snapshot.situation?.segmentLabel ?? null,
     away: cardTeam(game.league, game.awayTeam, score.away),
     home: cardTeam(game.league, game.homeTeam, score.home),
+    winChance:
+      snapshot.homeWinChance === undefined
+        ? null
+        : percent(snapshot.homeWinChance),
     text: latest?.description.slice(0, 200) ?? null,
   }
 }
@@ -122,7 +129,9 @@ export class CardWatch {
       ([, v]) =>
         v.prompt !== prompt ||
         (on &&
-          ((v.minor !== minor && now - v.at >= MINOR_EVERY_MS) ||
+          ((v.minor !== minor &&
+            now - v.at >=
+              (v.stake?.prediction ? LEGS_EVERY_MS : MINOR_EVERY_MS)) ||
             now - v.at >= HEARTBEAT_MS)),
     )
     if (due.length > 0) {

@@ -166,6 +166,18 @@
                   "score"
                 ]
               },
+              "winChance": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "url": {
                 "type": "string",
                 "maxLength": 300
@@ -290,6 +302,98 @@
               "url": {
                 "type": "string",
                 "maxLength": 300
+              },
+              "legs": {
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "maxLength": 20
+                    },
+                    "stat": {
+                      "type": "string",
+                      "maxLength": 14
+                    },
+                    "now": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "target": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "chance": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "hit",
+                        "missed",
+                        "paused"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "stat",
+                    "state"
+                  ]
+                }
+              },
+              "moreLegs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "starters": {
+                "maxItems": 3,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "maxLength": 20
+                    },
+                    "line": {
+                      "type": "string",
+                      "maxLength": 22
+                    },
+                    "points": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 6
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "line"
+                  ]
+                }
               }
             },
             "required": [

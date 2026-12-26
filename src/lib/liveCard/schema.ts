@@ -31,8 +31,32 @@ const cardGameSchema = z.object({
   clock: text(5).nullable(),
   away: cardTeamSchema,
   home: cardTeamSchema,
+  /** The home Team's chance to win, 0–100, where the Source gives one. */
+  winChance: int().min(0).max(100).nullish(),
   /** What a tap opens, as in an Alert. */
   url: text(300),
+})
+
+const whole = () => int().nullish()
+
+const cardLegSchema = z.object({
+  /** A Player's last name, a Team's nickname, or "Total". */
+  name: text(20),
+  /** "pts", "under 10 pts", "spread", "win", "first basket". */
+  stat: text(14),
+  now: whole(),
+  target: whole(),
+  /** For their side, 0–100; null unless open. */
+  chance: int().min(0).max(100).nullish(),
+  state: z.enum(['open', 'hit', 'missed', 'paused']),
+})
+
+const cardStarterSchema = z.object({
+  name: text(20),
+  /** "2 PTS 4 REB" */
+  line: text(22),
+  /** Fantasy points; null in a category league. */
+  points: text(6).nullish(),
 })
 
 const cardStakeSchema = z.object({
@@ -43,6 +67,12 @@ const cardStakeSchema = z.object({
   theirs: text(12).nullable(),
   value: text(12).nullable(),
   url: text(300),
+  /** A Prediction's Legs, in its own order. */
+  legs: z.array(cardLegSchema).max(5).optional(),
+  /** Legs that didn't fit. */
+  moreLegs: int().min(0).optional(),
+  /** A Matchup's: the Viewer's own Starters in the first Game. */
+  starters: z.array(cardStarterSchema).max(3).optional(),
 })
 
 export const cardStateSchema = z
@@ -72,6 +102,8 @@ export const cardStateSchema = z
 export type CardState = z.output<typeof cardStateSchema>
 export type CardStateGame = CardState['games'][number]
 export type CardStake = CardState['stakes'][number]
+export type CardLeg = z.output<typeof cardLegSchema>
+export type CardStarter = z.output<typeof cardStarterSchema>
 
 export const cardPhoneSchema = z
   .object({

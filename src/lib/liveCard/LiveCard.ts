@@ -121,7 +121,9 @@ interface Card {
   gaveUp: boolean
   /** Its last push: when, and what it said. */
   sentAt: number
-  sent: Pick<View, 'state' | 'prompt' | 'minor' | 'scores'>
+  sent: Pick<View, 'state' | 'prompt' | 'minor' | 'scores'> &
+    // Not on a card from before Legs.
+    Partial<Pick<View, 'legs'>>
   /** When Apple last took an update for it: how long a swipe went unseen. */
   takenAt: number | null
   /** Every Game it has held. */
@@ -470,10 +472,15 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     const league = (id: string) =>
       view.state.games.find((g) => g.id === id)!.league
     const fast = changed.some((id) => !isBasketball(league(id)))
+    // A Leg hit or missed is news like a score; one is never basketball's
+    // every possession.
+    const leg = view.legs !== (card.sent.legs ?? '[]')
     let due: number | null = null
     if (view.prompt !== card.sent.prompt) {
       const slow =
-        changed.length > 0 && changed.every((id) => isBasketball(league(id)))
+        !leg &&
+        changed.length > 0 &&
+        changed.every((id) => isBasketball(league(id)))
       due = card.sentAt + (slow ? BASKETBALL_GAP_MS : PROMPT_GAP_MS)
     } else if (view.minor !== card.sent.minor) due = card.sentAt + MINOR_GAP_MS
     else if (view.on) {
@@ -488,7 +495,8 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     if (due === null) return wakes
     if (due > now) return [...wakes, due]
 
-    const high = fast && this.highLately(p, now) < this.highLimit(p) / 2
+    const high =
+      (fast || leg) && this.highLately(p, now) < this.highLimit(p) / 2
     const answer = await this.update(p, card, view, high ? 10 : 5, null)
     if (answer.outcome === 'taken') return [...wakes, now + REFRESH_MS]
     return answer.outcome === 'dead' ? [now] : [...wakes, p.waitUntil]
@@ -808,11 +816,13 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     if (!large) return null
     if (
       s.stakes?.gameId !== large.game.id ||
+      large.heardAt > s.stakes.at ||
       now - s.stakes.at >= MINOR_GAP_MS
     ) {
       const lines = await readStakes(dbFromD1(this.env.DB), viewerId, {
         id: large.game.id,
         teamIds: [large.game.away.id, large.game.home.id],
+        league: large.game.league,
       }).catch((error: unknown) => {
         console.warn('[live-card] stakes unread', String(error))
         // The same Game's last ones, or none.
@@ -1010,8 +1020,9 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
 const staleDate = (view: View, now: number) =>
   Math.floor(now / SECOND) + (view.on ? STALE_S : FINAL_STALE_S)
 
-const said = ({ state, prompt, minor, scores }: View): Card['sent'] => ({
+const said = ({ state, prompt, minor, scores, legs }: View): Card['sent'] => ({
   state,
+  legs,
   prompt,
   minor,
   scores,

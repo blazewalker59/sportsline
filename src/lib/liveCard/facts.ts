@@ -28,6 +28,8 @@ export interface CardGame {
   label: string | null
   away: CardTeam
   home: CardTeam
+  /** The home Team's chance to win, 0–100. */
+  winChance?: number | null
   /** The latest Play, in words. */
   text: string | null
 }

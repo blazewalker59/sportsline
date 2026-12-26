@@ -1,0 +1,75 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_1",
+      "league": "NBA",
+      "state": "final",
+      "period": null,
+      "clock": null,
+      "away": {
+        "abbr": "POR",
+        "logo": "nba/por",
+        "color": "#E03A3E",
+        "score": 112
+      },
+      "home": {
+        "abbr": "WAS",
+        "logo": "nba/wsh",
+        "color": "#002B5C",
+        "score": 104
+      },
+      "url": "/?game=gm_1&day=2026-12-26",
+      "winChance": null
+    }
+  ],
+  "more": 0,
+  "line": null,
+  "stakes": [
+    {
+      "kind": "fantasy",
+      "name": "Team Alpha",
+      "versus": "Rivals",
+      "mine": "121.6",
+      "theirs": "118.9",
+      "value": null,
+      "url": "/?scope=fantasy&matchup=lg_1",
+      "starters": [
+        {
+          "name": "Adler",
+          "line": "18 PTS 9 REB",
+          "points": "38.5"
+        }
+      ]
+    },
+    {
+      "kind": "prediction",
+      "name": "Dan Adler: 20+ points · Jo…",
+      "versus": null,
+      "mine": null,
+      "theirs": null,
+      "value": "Lost",
+      "url": "/?scope=predictions&prediction=pr_1",
+      "legs": [
+        {
+          "name": "Adler",
+          "stat": "pts",
+          "now": 18,
+          "target": 20,
+          "chance": null,
+          "state": "missed"
+        },
+        {
+          "name": "Marlow",
+          "stat": "pts",
+          "now": 22,
+          "target": 15,
+          "chance": null,
+          "state": "hit"
+        }
+      ],
+      "moreLegs": 0
+    }
+  ]
+}
