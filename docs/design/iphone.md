@@ -45,14 +45,17 @@ its navigation stack; the Mac app doesn't build it.
   the Timeline in that Scope with its own hero, and keeps its place. Tapping the current tab goes back to its
   root, then to the top. The tab bar is Signal's dock: a solid aluminium tray, the current key raised.
 - **Header:** the mark, the connection light, and the account button. Its menu holds what the web's does:
-  Follows, Predictions, Fantasy, Alerts, Settings, Sign Out. So far: Following, Predictions, Fantasy, Settings and Sign Out.
+  Follows, Predictions, Fantasy, Alerts, Settings, Sign Out. So far: Following, Predictions, Fantasy, Settings (with Alerts) and Sign Out.
 - **Refresh** (`phone/refresh.rs`): one pull, on any screen, has the server read Kalshi and the Fantasy leagues, then
   reads what it stored, then the Stakes on the Plays and Games shown. The app does the same quietly when it opens or comes
   back, if Kalshi was last read over 30 seconds ago (Fantasy: 60). Nothing runs by itself in between. The server takes 4 a
   minute for each from all of a Viewer's devices; over that, what's stored is read and the phone asks again after the wait.
 - **Catch-up** opens a sheet: the Finals since the Viewer looked, then the key Plays. Opening one closes it.
-- **No notifications** until the phone has Alerts: `notify::ALERTS` is off, so nothing asks for permission or sends one,
-  even where it was allowed before, and `ios/check-app.sh` fails a build that could ask.
+- **Alerts** (`phone/alerts.rs`) come from the server through Apple, so they come with the app closed; the phone never makes
+  its own (`notify::ALERTS` stays off). iOS is asked only when the Viewer turns the switch in Settings on. The phone then
+  registers at every launch, which also brings back one the server dropped. An off the server didn't hear is sent again at
+  the next launch, and iOS drops what comes meanwhile. A server that can't send (404, or no key) shows nothing of Alerts.
+  A tap opens what the Alert's `url` names, once the first load is in; an Agent's trade opens on the web.
 - **Every tap does something.** `no_tap_leads_nowhere` (`tests/all/phone.rs`) taps each kind of thing on every screen.
 - **Navigation** is one stack over the Timeline (Rune's `NavigationStack`, `phone/nav.rs`). A Game, Play, Player
   or Team pushes; the edge swipe follows the finger and goes back; a tap on the dock goes all the way back. Going to the screen just
@@ -426,7 +429,7 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 | 2 | Player and Team, with Follow, and names that open them |
 | 3 | Predictions, read-only. Cash out came with testflight-6 (docs/design/iphone-cash-out.md) |
 | 4 | Fantasy, then ESPN roster moves; ROSTER came with testflight-6 |
-| 5 | Following and Settings (done), Alerts |
+| 5 | Following and Settings, then Alerts |
 
 - **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**
 - **What isn't finished isn't shown.** No tab, menu row or tap leads to a stub. In build 1 the dock has Following and

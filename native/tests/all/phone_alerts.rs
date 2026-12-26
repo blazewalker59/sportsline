@@ -214,3 +214,17 @@ fn a_tap_that_opened_the_app_waits_for_it() {
     slide(&mut rt);
     assert_eq!(rt.state.phone.nav.top(), &Page::Prediction("pr_1".into()));
 }
+
+/// Turned off with no connection: the server hears of it at the next launch.
+#[test]
+fn an_off_the_server_missed_is_sent_again() {
+    let mut rt = phone();
+    rt.update(|s, _| {
+        alerts::read(s, Ok(ON));
+        assert_eq!(s.phone.alerts.server, Some(CAN));
+        // And one it couldn't be turned back on with says so, and is off.
+        (s.phone.alerts.wanted, s.phone.alerts.system, s.phone.alerts.server) = (true, Some(Permission::Allowed), Some(ON));
+        alerts::turned_on(s, Err(refused(500)));
+        assert!(!s.phone.alerts.on());
+    });
+}

@@ -675,8 +675,7 @@ pub fn parse_target(key: &str) -> Option<OpenTarget> {
     })
 }
 
-/// The iPhone has no Alerts yet: it neither asks to send notifications nor sends any, even where
-/// they were allowed. `ios/check-app.sh` fails a build that could ask.
+/// The Mac makes its own Alerts; the iPhone's come from the server (`phone/alerts.rs`).
 pub const ALERTS: bool = cfg!(not(feature = "phone"));
 
 /// Show Alerts in Notification Center, unless the app is in front (the Timeline shows them).

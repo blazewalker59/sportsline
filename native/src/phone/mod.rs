@@ -745,7 +745,21 @@ pub fn build() -> App<State> {
     App::new(spec).on_visibility(on_visibility).on_remote_notification_token(alerts::on_token)
 }
 
+/// Development builds in the simulator: a tapped Alert opens the app with none of `ios/run.sh`'s
+/// environment, so it's kept in a file there (`dev.env`, a `NAME=value` a line).
+#[cfg(all(debug_assertions, target_os = "ios", target_abi = "sim"))]
+fn dev_env() {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let all = std::fs::read_to_string(std::path::Path::new(&home).join("Documents/dev.env")).unwrap_or_default();
+    for (k, v) in all.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| std::env::var_os(k).is_none()) {
+        // SAFETY: first thing in `main`; nothing else runs yet.
+        unsafe { std::env::set_var(k, v) };
+    }
+}
+
 pub fn run() {
+    #[cfg(all(debug_assertions, target_os = "ios", target_abi = "sim"))]
+    dev_env();
     crate::prefs::enable();
     alerts::prepare();
     let app = build();

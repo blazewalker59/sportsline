@@ -1,5 +1,5 @@
 //! Alerts on this iPhone: sent by the server through Apple, so they come with the app closed
-//! (~ docs/adr/0016). Nothing is asked of the system until the Viewer turns them on. Once they are, the
+//! (docs/design/iphone.md, "Alerts"). Nothing is asked of the system until the Viewer turns them on. Once they are, the
 //! phone registers at every launch, as Apple advises: that's also how one the server dropped comes back.
 
 use std::time::{Duration, Instant};
@@ -212,6 +212,11 @@ pub fn read(s: &mut State, r: Result<PhoneAlerts, Error>) -> bool {
         Err(Error::Api { status: 404, .. }) => s.phone.alerts.server = Some(PhoneAlerts::default()),
         Err(e) => log::info("alerts", format!("couldn't read: {e}")),
     }
+    // Turned off when the server couldn't be told: it's told now.
+    let a = &s.phone.alerts;
+    if !a.wanted && !a.sending && a.server.is_some_and(|p| p.on) {
+        remove(s);
+    }
     was != s.phone.alerts.server
 }
 
@@ -232,6 +237,9 @@ pub fn turned_on(s: &mut State, r: Result<PhoneAlerts, ActionError>) {
         }
         Err(e) => {
             log::info("alerts", format!("not on: {e:?}"));
+            if let Some(p) = &mut s.phone.alerts.server {
+                p.on = false;
+            }
             gave_up(s);
         }
     }
@@ -239,8 +247,7 @@ pub fn turned_on(s: &mut State, r: Result<PhoneAlerts, ActionError>) {
 
 pub fn turned_off(s: &mut State, r: Result<(), ActionError>) {
     let a = &mut s.phone.alerts;
-    a.sending = false;
-    let asked = a.turning.take().is_some();
+    (a.sending, a.turning) = (false, None);
     match r {
         Ok(()) => {
             if let Some(p) = &mut a.server {
@@ -248,7 +255,7 @@ pub fn turned_off(s: &mut State, r: Result<(), ActionError>) {
             }
         }
         Err(e) => {
-            // The server may still send: iOS drops them, and it's said that they're on until it's told.
+            // The server may still send: iOS drops them, and it's told at the next launch (`read`).
             log::info("alerts", format!("not off: {e:?}"));
             unregister();
             if let Some(p) = &mut a.server {
@@ -256,8 +263,6 @@ pub fn turned_off(s: &mut State, r: Result<(), ActionError>) {
             }
             if e == ActionError::Unauthorized {
                 s.fail(&e);
-            } else if asked {
-                log::info("alerts", "off on this phone only");
             }
         }
     }
