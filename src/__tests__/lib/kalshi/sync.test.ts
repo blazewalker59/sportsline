@@ -266,6 +266,60 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     expect(account().last_error).toBeNull()
   })
 
+  it('records a Combo whose Leg settled in between at what it paid', async () => {
+    sqlite.run(
+      "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~C','u1','C','combo','yes','C',10,2.4,'open','x','x')",
+    )
+    const settlement = (ticker: string, over = {}) => ({
+      ticker,
+      market_result: 'scalar',
+      yes_count_fp: '10.00',
+      no_count_fp: '0',
+      yes_total_cost_dollars: '2.40',
+      no_total_cost_dollars: '0',
+      revenue: 0,
+      fee_cost: '0.10',
+      settled_time: new Date().toISOString(),
+      ...over,
+    })
+    const row = (ticker: string) =>
+      predictionRows().find((r) => r.market_ticker === ticker)
+    state.settlements = [
+      settlement('C'),
+      settlement('L', { market_result: '' }),
+    ]
+    state.markets.C = { ...market('C'), result: 'scalar' }
+    state.markets.L = {
+      ...market('L'),
+      result: 'no',
+      settlement_value_dollars: '0.0000',
+    }
+    // Kalshi hasn't said what it paid: still open, not closed or at zero.
+    await sync.syncAccount(env, 'u1')
+    expect(row('C')).toMatchObject({ status: 'open', result: null })
+    expect(row('L')).toMatchObject({
+      status: 'settled',
+      result: 'lost',
+      payout: 0,
+    })
+    state.markets.C.settlement_value_dollars = '0.7100'
+    await sync.syncAccount(env, 'u1')
+    expect(row('C')).toMatchObject({
+      status: 'settled',
+      result: 'void',
+      payout: 7.1,
+    })
+    const pnl = (
+      sqlite as unknown as {
+        query: (sql: string) => { get: () => { pnl: number } }
+      }
+    )
+      .query("SELECT pnl FROM predictions WHERE market_ticker = 'C'")
+      .get().pnl
+    expect(pnl).toBeCloseTo(4.6)
+    expect(state.reports).toEqual([])
+  })
+
   it('stops the run on a rate limit, reports any other prediction error, and records a failed sync', async () => {
     state.positions = [
       { ticker: 'A', position_fp: '1', market_exposure_dollars: '0.5' },

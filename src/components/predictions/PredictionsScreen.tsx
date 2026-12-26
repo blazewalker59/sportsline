@@ -403,7 +403,9 @@ function SettledPredictions({
                       ? 'Won'
                       : p.result === 'lost'
                         ? 'Lost'
-                        : 'Void'}
+                        : p.payout
+                          ? 'Settled'
+                          : 'Void'}
                 </span>
                 {p.pnl !== null && (
                   <span
