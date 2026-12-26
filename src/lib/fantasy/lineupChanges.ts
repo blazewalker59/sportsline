@@ -23,6 +23,7 @@ import {
   lineupRevision,
   lineupView,
   lockedIn,
+  mixesIr,
   ownTeam,
   planLineup,
   settleLineup,
@@ -370,6 +371,10 @@ export async function changeLineup(
     throw new LineupConflict(`${lockedThen} is locked.`, 'player_locked')
   const plan = planLineup(sport, landed.league, landed.team, request.moves)
   if ('refused' in plan) throw new UserError(plan.refused)
+  // ESPN's records show no such change once IR moves land later: the day the
+  // rest would land isn't known.
+  if (lands > current && mixesIr(sport, plan.moves))
+    throw new UserError('Make the IR move on its own.')
 
   const dates = () => ({
     period: {
@@ -410,6 +415,7 @@ export async function changeLineup(
     row.season,
     row.leagueId,
     lineupBody({
+      sport,
       teamId: landed.team.id,
       memberId: bracedSwid(session.swid),
       current,
