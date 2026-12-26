@@ -45,6 +45,20 @@ import {
   readPhoneAlerts,
   savePhone,
 } from '@/lib/push/phones'
+import {
+  cardOf,
+  forgetCardPhone,
+  readCurrentCard,
+  saveCardPhone,
+  tellCard,
+} from '@/lib/liveCard/phones'
+import {
+  cardIdInput,
+  cardPhoneInput,
+  cardRemovedInput,
+  cardStartTokenInput,
+  cardUpdateTokenInput,
+} from '@/lib/liveCard/schema'
 import { readKalshiConnection, readPredictions } from '@/lib/kalshi/read'
 import { readFantasyLeagues } from '@/lib/fantasy/read'
 import { fantasyEntries, predictionsOn } from '@/lib/model/entityStakes'
@@ -197,7 +211,68 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
     pattern: /^\/alerts\/phone\/remove$/,
     scope: 'account',
     handle: async ({ ctx, device }) => {
-      await forgetPhone(ctx.db, device!.tokenId)
+      // Its Live Activity goes with its Alerts: they're the fallback.
+      await ctx.db.batch([
+        forgetPhone(ctx.db, device!.tokenId),
+        forgetCardPhone(ctx.db, device!.tokenId),
+      ])
+      await tellCard(ctx.env, ctx.viewer.id)
+    },
+  },
+
+  // The iPhone's Live Activity (docs/adr/0017), this phone's only.
+  get(/^\/live-activity$/, ({ ctx, url, device }) =>
+    readCurrentCard(
+      ctx,
+      device?.tokenId ?? null,
+      cardPhoneInput.parse({ environment: param(url, 'environment') }),
+    ),
+  ),
+  {
+    method: 'POST',
+    pattern: /^\/live-activity\/phone$/,
+    scope: 'account',
+    handle: ({ ctx, body, device }) =>
+      saveCardPhone(ctx, device!.tokenId, cardStartTokenInput.parse(body)),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/live-activity\/phone\/remove$/,
+    scope: 'account',
+    handle: async ({ ctx, device }) => {
+      await forgetCardPhone(ctx.db, device!.tokenId)
+      await tellCard(ctx.env, ctx.viewer.id)
+    },
+  },
+  {
+    method: 'POST',
+    pattern: /^\/live-activity\/cards\/([^/]+)$/,
+    scope: 'account',
+    handle: async ({ ctx, params: [cardId], body, device }) => {
+      const id = cardIdInput.parse(cardId)
+      const { updateToken } = cardUpdateTokenInput.parse(body)
+      const wanted = await cardOf(ctx.env, ctx.viewer.id)?.confirm(
+        ctx.viewer.id,
+        device!.tokenId,
+        id,
+        updateToken,
+      )
+      if (!wanted) throw new UserError('That card is over: end it', 410)
+    },
+  },
+  {
+    method: 'POST',
+    pattern: /^\/live-activity\/cards\/([^/]+)\/remove$/,
+    scope: 'account',
+    handle: async ({ ctx, params: [cardId], body, device }) => {
+      const id = cardIdInput.parse(cardId)
+      const { reason } = cardRemovedInput.parse(body)
+      await cardOf(ctx.env, ctx.viewer.id)?.removed(
+        ctx.viewer.id,
+        device!.tokenId,
+        id,
+        reason,
+      )
     },
   },
 ]

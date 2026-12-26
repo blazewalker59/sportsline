@@ -1,6 +1,6 @@
 # Retire Live Activities
 
-_Supersedes ADR 0014._
+_Supersedes ADR 0014. Superseded for the iPhone app by ADR 0017; Hark stays gone._
 
 The owner decided to stop driving an iPhone Live Activity through Hark. It served one person, needed a third-party webhook as a Worker secret, and carried the most delicate pacing and retry logic in the app (ADR 0014's "Hark's answers" and "Delivery, not just acceptance"). Alerts (Web Push) stay as the way Sportsline reaches a phone.
 

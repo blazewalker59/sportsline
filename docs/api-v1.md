@@ -87,6 +87,7 @@ Errors are always:
 | 403 | `missing_scope`: the token lacks `error.scope` (`account`, `trade` or `roster`); the message says what to switch on |
 | 403 | `forbidden`: an action from an Agent's token or the session cookie (actions take a device token) |
 | 404 | `not_found`: no such endpoint, Game, Fantasy league, cash out or quote |
+| 410 | `not_found`: a Live Activity card that's over |
 | 405 | `method_not_allowed`: see `Allow` |
 | 409 | `price_moved`: the market moved under a cash out; nothing was sent. Quote again |
 | 409 | `landing_changed`: a roster move would land on another day than the one sent; `error.landsOn` is the new one. Nothing was sent |
@@ -581,6 +582,18 @@ The same Alerts, sent to the iPhone app through Apple (APNs, docs/adr/0016) by t
 - `POST /api/v1/alerts/phone/remove` (`account`), no body: 204, whether or not there was one.
 
 The token also goes when the app signs out, is revoked on the Agents page or is retired as the oldest device, and when Apple says it's no longer valid. Schemas: `phone-alerts.input.json`, `phone-alerts-on.input.json`, `phone-alerts.response.json`.
+
+### The iPhone's Live Activity: `/api/v1/live-activity`
+
+One card on the Lock Screen that the server starts, updates and ends (docs/adr/0017), for this phone only. It needs this phone's Alerts on: send `/alerts/phone` first. Every token is hex, 64–400 characters.
+
+- `GET /api/v1/live-activity?environment=production` (`read`): `{ available, on, cardId, timestamp, state }`. `available` false: show no switch and register nothing. `cardId` is the one card that should be up, or null: end any other. `timestamp` is its last push's.
+- `POST /api/v1/live-activity/phone` (`account`): `{ environment, startToken, frequentUpdates, ios }`, the push-to-start token, whether iOS allows frequent updates, and iOS's major version. Answers `{ available, on }`; `on: false` with `available: true` means Alerts are off here, and nothing was kept.
+- `POST /api/v1/live-activity/phone/remove` (`account`), no body: 204. The card ends.
+- `POST /api/v1/live-activity/cards/{cardId}` (`account`): `{ updateToken }`, a card's update token. 204, or 410 when that card isn't wanted: end it. **Until this arrives the server takes the card not to be there and sends ordinary Alerts.**
+- `POST /api/v1/live-activity/cards/{cardId}/remove` (`account`): `{ reason: "dismissed" | "ended" }`. 204, also when it's already gone.
+
+While a card is up and shows a Game, that Game's Alerts light the card instead of arriving as notifications. A push's `content-state` is `LiveCardState` in `live-activity.response.json`: `games` in the order to draw, the first the large one, and never an amount of money. The registration goes with the sign-in, as the push token does. Schemas: `live-activity.input.json`, `live-activity-phone.input.json`, `live-activity-card.input.json`, `live-activity-card-remove.input.json`, `live-activity.response.json`, `live-activity-phone.response.json`.
 
 A notification has the web's title and body, the default sound, no badge, and `url`: the path a tap opens, read by name and ignoring the rest. `/?game=…&play=…&day=…` (a Play over its Game; no `play` for a Final), `/?scope=fantasy&matchup=…&play=…`, `/?scope=predictions&prediction=…[&play=…]`, `/predictions` (Sharp picks), `/agents` (a trade to approve, for 10 minutes). Its `thread-id` and collapse ID are the Game or Prediction, so a newer Alert about one replaces the older. It's dropped if the phone can't be reached within 10 minutes.
 

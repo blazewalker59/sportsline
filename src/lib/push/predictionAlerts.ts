@@ -19,6 +19,7 @@ import type { OpsEnv } from '@/lib/ops/errors'
 import { bookChance, predictionYesChance } from '@/lib/kalshi/pricing'
 import { dbFromD1 } from '@/lib/db'
 import { chunk } from '@/lib/live/identity'
+import { cardSender } from '@/lib/liveCard/send'
 import {
   alertMarks,
   kalshiMarkets,
@@ -55,6 +56,9 @@ interface Pending {
   viewerId: string
   message: AlertMessage
   mark?: Array<string>
+  /** The same until it's sent, for a Live Activity (docs/adr/0017). */
+  id: string
+  gameIds: Array<string>
 }
 
 export async function sendPredictionAlerts(
@@ -62,9 +66,13 @@ export async function sendPredictionAlerts(
   /** Only this Viewer's (their ViewerSync); every Viewer's when unset. */
   viewerId?: string,
 ): Promise<number> {
-  const senders = alertSenders(env as CloudflareEnv)
-  if (!senders) return 0
+  const configured = alertSenders(env as CloudflareEnv)
+  if (!configured) return 0
   const db = dbFromD1(env.DB)
+  const senders = {
+    ...configured,
+    cards: cardSender(env as CloudflareEnv, db),
+  }
   const devices = await db
     .select()
     .from(pushSubscriptions)
@@ -142,6 +150,7 @@ export async function sendPredictionAlerts(
       .filter((l) => l.predictionId === p.id)
       .sort((a, b) => a.position - b.position)
     const settledKey = `settled:${p.id}`
+    const gameIds = pLegs.flatMap((l) => (l.gameId ? [l.gameId] : []))
 
     // The result: a settled Prediction, or a single whose market resolved.
     const own = markets.get(p.marketTicker)
@@ -171,6 +180,8 @@ export async function sendPredictionAlerts(
             final: true,
           },
           mark: [settledKey],
+          id: settledKey,
+          gameIds,
         })
       }
       continue
@@ -218,6 +229,8 @@ export async function sendPredictionAlerts(
                 },
           // A missed Leg is the Combo's result too.
           mark: s === 'lost' ? [key, settledKey] : [key],
+          id: key,
+          gameIds: l.gameId ? [l.gameId] : [],
         })
       }
       if (sentLeg) continue
@@ -249,10 +262,7 @@ export async function sendPredictionAlerts(
     if (lastSwing && Date.now() - lastSwing < SWING_COOLDOWN_MS) continue
     baselines.push({ id: p.id, chance })
     swung.push(`swing:${p.id}`)
-    const play = await recentScore(
-      db,
-      pLegs.flatMap((l) => (l.gameId ? [l.gameId] : [])),
-    )
+    const play = await recentScore(db, gameIds)
     pending.push({
       viewerId: p.viewerId,
       message: {
@@ -262,6 +272,8 @@ export async function sendPredictionAlerts(
         tag,
         final: false,
       },
+      id: `swing:${p.id}:${Date.now()}`,
+      gameIds,
     })
   }
 
@@ -293,6 +305,7 @@ export async function sendPredictionAlerts(
       const result = await sendAlert(d, x.message, senders, {
         topic: x.message.tag.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
         onFailed: failures.note,
+        moment: { viewerId: x.viewerId, id: x.id, gameIds: x.gameIds },
       }).catch(() => {
         failures.noteThrown(pushService(d.endpoint))
         return 'failed' as const

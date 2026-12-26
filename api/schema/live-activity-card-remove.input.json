@@ -1,0 +1,17 @@
+{
+  "title": "live-activity-card-remove.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "dismissed",
+        "ended"
+      ]
+    }
+  },
+  "required": [
+    "reason"
+  ]
+}

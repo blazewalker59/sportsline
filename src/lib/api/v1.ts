@@ -37,6 +37,7 @@ import type {
 import type { z } from 'zod'
 import type { CloudflareEnv } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
+import { tellCard } from '@/lib/liveCard/phones'
 import {
   DEVICE_ACTIONS_PER_MINUTE,
   DEVICE_REQUESTS_PER_MINUTE,
@@ -329,11 +330,12 @@ const ROUTES: Array<Route> = [
   // never too many requests: the token can do it once.
   {
     ...post(/^\/sign-out$/, 'read', async ({ ctx, device }) => {
-      if (device)
-        await revokeDevice(ctx.db, {
-          tokenId: device.tokenId,
-          viewerId: ctx.viewer.id,
-        })
+      if (!device) return
+      await revokeDevice(ctx.db, {
+        tokenId: device.tokenId,
+        viewerId: ctx.viewer.id,
+      })
+      await tellCard(ctx.env, ctx.viewer.id)
     }),
     unlimited: true,
   },
@@ -873,12 +875,12 @@ async function errorResponse(
   }
   if (error instanceof UserError) {
     return apiError(
-      [401, 403, 404].includes(error.status) ? error.status : 400,
+      [401, 403, 404, 410].includes(error.status) ? error.status : 400,
       error.status === 401
         ? 'unauthorized'
         : error.status === 403
           ? 'forbidden'
-          : error.status === 404
+          : error.status === 404 || error.status === 410
             ? 'not_found'
             : 'bad_request',
       error.message,

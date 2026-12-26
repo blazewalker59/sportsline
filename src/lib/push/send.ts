@@ -15,6 +15,7 @@ import type {
   VapidKeys,
 } from './webpush'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import type { CardSender } from '@/lib/liveCard/send'
 import { pushSubscriptions } from '@/lib/db/schema'
 import { chunk } from '@/lib/live/identity'
 
@@ -22,6 +23,8 @@ import { chunk } from '@/lib/live/identity'
 export interface AlertSenders {
   web: VapidKeys | null
   phone: ApnsSender | null
+  /** Offers an iPhone's Alert to its Live Activity first (docs/adr/0017). */
+  cards?: CardSender
 }
 
 export function vapidKeys(env: CloudflareEnv): VapidKeys | null {
@@ -48,7 +51,7 @@ export function alertSenders(env: CloudflareEnv): AlertSenders | null {
  * `failed`, unreported, for a device whose sender isn't configured. One
  * that's `gone` is the caller's to forget (forgetDevices).
  */
-export function sendAlert(
+export async function sendAlert(
   device: PushSubscriptionRecord,
   message: PushMessage,
   senders: AlertSenders,
@@ -57,16 +60,30 @@ export function sendAlert(
     /** Web Push's Topic: replaces an undelivered Alert (APNs uses the tag). */
     topic?: string
     onFailed?: (failure: PushFailure) => void
+    /** What a Live Activity may show instead; without it, never one. */
+    moment?: { viewerId: string; id: string; gameIds: Array<string> }
   } = {},
 ): Promise<PushResult> {
   const phone = phoneOf(device.endpoint)
-  if (phone)
+  if (phone) {
+    if (senders.cards && options.moment) {
+      const { viewerId, id, gameIds } = options.moment
+      const { endpoint } = device
+      const result = await senders.cards(viewerId, {
+        id,
+        gameIds,
+        endpoint,
+        message,
+      })
+      if (result) return result
+    }
     return senders.phone
       ? sendApns(phone, message, senders.phone, options)
-      : Promise.resolve('failed')
+      : 'failed'
+  }
   return senders.web
     ? sendPush(device, JSON.stringify(message), senders.web, options)
-    : Promise.resolve('failed')
+    : 'failed'
 }
 
 /**

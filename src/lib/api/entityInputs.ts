@@ -14,6 +14,12 @@ import {
   leagueFollowablesInput,
 } from '@/lib/viewer/followables'
 import { alertLevelsInput } from '@/lib/push/levels'
+import {
+  cardPhoneInput,
+  cardRemovedInput,
+  cardStartTokenInput,
+  cardUpdateTokenInput,
+} from '@/lib/liveCard/schema'
 import { phoneAlertsInput, phoneTokenInput } from '@/lib/push/phones'
 
 export { ENTITY_SCHEMAS } from './entitySchemas'
@@ -29,4 +35,8 @@ export const ENTITY_INPUTS = {
   'alerts.input': alertLevelsInput,
   'phone-alerts.input': phoneAlertsInput,
   'phone-alerts-on.input': phoneTokenInput,
+  'live-activity.input': cardPhoneInput,
+  'live-activity-phone.input': cardStartTokenInput,
+  'live-activity-card.input': cardUpdateTokenInput,
+  'live-activity-card-remove.input': cardRemovedInput,
 } as const
