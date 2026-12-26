@@ -66,9 +66,14 @@ describe.skipIf(!isBun)('Following Alerts for many devices', () => {
       players: [],
       detail: null,
     }
-    const keys = { publicKey: 'pub', privateJwk: '{}', subject: 'x' }
+    const senders = {
+      web: { publicKey: 'pub', privateJwk: '{}', subject: 'x' },
+      phone: null,
+    }
     expect(
-      await deliverAlerts(db, keys, [touchdown], () => Promise.resolve(true)),
+      await deliverAlerts(db, senders, [touchdown], () =>
+        Promise.resolve(true),
+      ),
     ).toEqual({ sent: 0, pruned: DEVICES })
     expect(
       sqlite.query('SELECT count(*) AS n FROM push_subscriptions').get(),

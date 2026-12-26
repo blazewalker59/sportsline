@@ -36,6 +36,7 @@ import { getAuth } from '@/lib/auth/server'
 import { dbFromD1 } from '@/lib/db'
 import { apiTokens, user, verification } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { forgetPhone } from '@/lib/push/phones'
 
 export const CONNECT_PATH = '/native/connect'
 export const COMPLETE_PATH = '/native/connect/complete'
@@ -515,10 +516,13 @@ async function retireOldDevices(
   const extra = active.slice(0, Math.max(0, active.length + 1 - MAX_DEVICES))
   const at = new Date().toISOString()
   for (const { id } of extra) {
-    await db
-      .update(apiTokens)
-      .set({ revokedAt: at })
-      .where(and(eq(apiTokens.id, id), eq(apiTokens.viewerId, viewerId)))
+    await db.batch([
+      db
+        .update(apiTokens)
+        .set({ revokedAt: at })
+        .where(and(eq(apiTokens.id, id), eq(apiTokens.viewerId, viewerId))),
+      forgetPhone(db, id),
+    ])
   }
 }
 

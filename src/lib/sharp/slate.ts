@@ -39,8 +39,7 @@ import { markets } from '@/lib/kalshi/client'
 import { dollars } from '@/lib/kalshi/markets'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
-import { vapidKeys } from '@/lib/push/deliver'
-import { sendPush } from '@/lib/push/webpush'
+import { alertSenders, sendAlertToAll } from '@/lib/push/send'
 import { zonedParts } from '@/lib/time/format'
 import { pluralize } from '@/lib/plural'
 
@@ -210,8 +209,8 @@ export async function publishSlate(
 
 /** The morning push: the slate is out, led by its best pick. */
 async function announce(env: CloudflareEnv, rows: ReadonlyArray<PickRow>) {
-  const keys = vapidKeys(env)
-  if (!keys) return
+  const senders = alertSenders(env)
+  if (!senders) return
   const db = dbFromD1(env.DB)
   // Viewers following Predictions (Kalshi connected, Alerts not off).
   const devices = await db
@@ -240,22 +239,19 @@ async function announce(env: CloudflareEnv, rows: ReadonlyArray<PickRow>) {
     (r) => r.kind === 'single' && r.grade === 'strong',
   ).length
   // Each Viewer sees the price as they choose (cents or multiplier).
-  const message = (display: PriceDisplay) =>
-    JSON.stringify({
-      title: `SHARP PICKS · ${pluralize(rows.filter((r) => r.kind === 'single').length, 'pick')}${rows.some((r) => r.kind === 'combo') ? ' + combo' : ''}`,
-      body: `#1 ${top.title} (${top.gameLabel}) · ${(top.edge * 100).toFixed(1)} pts edge at ${formatPrice(top.price, display)}${strong > 0 ? ` · ${strong} strong` : ''}`,
-      url: '/predictions',
-      tag: 'sharp-picks',
-      final: false,
-    })
-  await Promise.allSettled(
-    devices
-      .filter((d) => d.level !== 'off')
-      .map((d) =>
-        sendPush(d, message(d.priceDisplay ?? 'cents'), keys, {
-          topic: 'sharp',
-        }),
-      ),
+  const message = (display: PriceDisplay) => ({
+    title: `SHARP PICKS · ${pluralize(rows.filter((r) => r.kind === 'single').length, 'pick')}${rows.some((r) => r.kind === 'combo') ? ' + combo' : ''}`,
+    body: `#1 ${top.title} (${top.gameLabel}) · ${(top.edge * 100).toFixed(1)} pts edge at ${formatPrice(top.price, display)}${strong > 0 ? ` · ${strong} strong` : ''}`,
+    url: '/predictions',
+    tag: 'sharp-picks',
+    final: false,
+  })
+  await sendAlertToAll(
+    db,
+    devices.filter((d) => d.level !== 'off'),
+    (d) => message(d.priceDisplay ?? 'cents'),
+    senders,
+    { topic: 'sharp' },
   )
 }
 

@@ -292,6 +292,16 @@ export const alertLevelsSchema = z
   })
   .meta({ id: 'AlertLevels' })
 
+/** The iPhone app's Alerts, for the phone asking. */
+export const phoneAlertsSchema = z
+  .object({
+    /** The server can send to this environment (it has an APNs key). */
+    available: z.boolean(),
+    /** This phone's device token is kept, so Alerts reach it. */
+    on: z.boolean(),
+  })
+  .meta({ id: 'PhoneAlerts' })
+
 /** api/schema/ files for these endpoints, by file name. */
 export const ENTITY_SCHEMAS = {
   'play.response': playDetailViewSchema,
@@ -302,4 +312,5 @@ export const ENTITY_SCHEMAS = {
   'team-game.response': openedGameSchema,
   'followables.response': followablesSchema,
   'alerts.response': alertLevelsSchema,
+  'phone-alerts.response': phoneAlertsSchema,
 } as const

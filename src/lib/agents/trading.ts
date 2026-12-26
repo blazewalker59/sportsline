@@ -43,8 +43,7 @@ import {
 } from '@/lib/db/schema'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
-import { vapidKeys } from '@/lib/push/deliver'
-import { sendPush } from '@/lib/push/webpush'
+import { alertSenders, sendAlertToAll } from '@/lib/push/send'
 import { priceDisplayOf } from '@/lib/viewer/prefs'
 import { UserError } from '@/lib/userError'
 
@@ -206,22 +205,20 @@ async function notifyProposal(
   db: Database,
   p: TradeProposal,
 ): Promise<void> {
-  const keys = vapidKeys(env)
-  if (!keys) return
+  const senders = alertSenders(env)
+  if (!senders) return
   const subs = await db
     .select()
     .from(pushSubscriptions)
     .where(eq(pushSubscriptions.viewerId, p.viewerId))
   const display = await priceDisplayOf(db, p.viewerId)
-  const message = JSON.stringify({
+  const message = {
     title: `${p.agentName} wants to trade`,
     body: `${describeOrder(p, display)}: ${p.marketTitle}. Up to $${p.maxCostDollars.toFixed(2)}. Approve within 10 minutes.`,
     url: '/agents',
     tag: `trade-${p.id}`,
-  })
-  await Promise.allSettled(
-    subs.map((s) => sendPush(s, message, keys, { ttlSeconds: 600 })),
-  )
+  }
+  await sendAlertToAll(db, subs, () => message, senders, { ttlSeconds: 600 })
 }
 
 /**

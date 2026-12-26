@@ -74,9 +74,10 @@ vi.mock('@/lib/kalshi/client', async (original) => {
 })
 
 vi.mock('@/lib/push/webpush', () => ({
+  // Every device here turns out to be dead.
   sendPush: (_sub: unknown, message: string) => {
     state.pushes.push(message)
-    return Promise.resolve('sent')
+    return Promise.resolve('gone')
   },
 }))
 
@@ -232,6 +233,16 @@ describe.skipIf(!isBun)('sharp slate', () => {
     expect(rows[0]).toMatchObject({ rank: 1, grade: 'strong' })
     expect(rows[2]).toMatchObject({ id: '2026-10-08:6', rank: 6 })
     expect(state.pushes).toHaveLength(1)
+    // The one sent to is forgotten; those with Alerts off weren't asked.
+    expect(
+      (
+        sqlite as unknown as {
+          query: (sql: string) => { all: () => Array<{ endpoint: string }> }
+        }
+      )
+        .query('SELECT endpoint FROM push_subscriptions')
+        .all(),
+    ).toHaveLength(2)
     const message = JSON.parse(state.pushes[0] ?? '{}') as {
       title: string
       body: string
