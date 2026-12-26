@@ -54,6 +54,7 @@ const PLAYERS: Record<
   3: { name: 'Uma Util', pro: 1, slots: [0, 11, 12, 13] },
   4: { name: 'Ben Bench', pro: 2, slots: [0, 4, 11, 12, 13] },
   5: { name: 'Ira Hurt', pro: 1, slots: [4, 11, 12, 13], injured: true },
+  6: { name: 'Hal Hurt', pro: 2, slots: [4, 11, 12, 13], injured: true },
 }
 const leagueOn = (day: number): WireLeague =>
   structuredClone({
@@ -135,9 +136,27 @@ vi.mock('@/lib/fantasy/client', async (original) => ({
   postMove: (...args: Array<unknown>) => {
     const change = args[4] as WireLineupChange
     state.posts.push(change)
+    const ir = change.items.some(
+      (i) => i.fromLineupSlotId === 13 || i.toLineupSlotId === 13,
+    )
+    // ESPN's own answer to our first real one (December 25, 2026).
+    if (ir && change.type === 'FUTURE_ROSTER')
+      return Promise.resolve({
+        status: 409,
+        body: {
+          details: [
+            { message: 'BE moves not allowed for future lineup transactions.' },
+          ],
+        },
+      })
+    // It lands an IR move itself, by transactionScoringPeriod.
+    const day = ir
+      ? ((state.status as { transactionScoringPeriod?: number })
+          .transactionScoringPeriod ?? change.scoringPeriodId)
+      : change.scoringPeriodId
     if (state.makes)
       for (const i of change.items)
-        state.rosters[change.scoringPeriodId][i.playerId] = i.toLineupSlotId
+        state.rosters[day][i.playerId] = i.toLineupSlotId
     return Promise.resolve(state.reply)
   },
 }))
@@ -435,7 +454,8 @@ describe.skipIf(!isBun)('setting a lineup', () => {
     })
 
     it('refuses with the new day when a Game starts before an IR move', async () => {
-      const r = await change({ 5: 12, 4: 11 })
+      delete state.rosters[41][4]
+      const r = await change({ 5: 12 })
       state.status = { transactionScoringPeriod: 41 }
       await expect(send(r)).rejects.toMatchObject({
         name: 'LandingChanged',
@@ -446,9 +466,77 @@ describe.skipIf(!isBun)('setting a lineup', () => {
       // Confirmed for tomorrow: checked against, and sent for, tomorrow.
       expect((await send({ ...r, landsOn: 41 })).status).toBe('done')
       expect(state.posts).toMatchObject([
-        { type: 'FUTURE_ROSTER', scoringPeriodId: 41 },
+        { type: 'ROSTER', scoringPeriodId: 40 },
       ])
       expect(state.rosters[40][5]).toBe(13)
+      expect(state.rosters[41][5]).toBe(12)
+    })
+
+    describe('an IR move after the day’s first Game', () => {
+      beforeEach(() => {
+        state.status = { transactionScoringPeriod: 41 }
+      })
+      const sent = async (moves: Record<number, number>, period: number) => {
+        const made = await send(await change(moves, { period, landsOn: 41 }))
+        expect(made).toMatchObject({
+          status: 'done',
+          landsOn: { period: 41, isNow: false },
+        })
+        // Never a future one, whichever day is on screen.
+        expect(state.posts).toMatchObject([
+          { type: 'ROSTER', scoringPeriodId: 40, executionType: 'EXECUTE' },
+        ])
+        return state.rosters[41]
+      }
+
+      it.each([40, 41])('goes to the bench, from day %i', async (period) => {
+        // A drop after the first Game: there's room from tomorrow.
+        delete state.rosters[41][4]
+        expect((await sent({ 5: 12 }, period))[5]).toBe(12)
+        expect(state.rosters[40][5]).toBe(13)
+      })
+
+      it('goes straight to an empty starting place', async () => {
+        for (const d of [40, 41]) delete state.rosters[d][2]
+        expect((await sent({ 5: 4 }, 41))[5]).toBe(4)
+      })
+
+      it.each([
+        ['bench', 12],
+        ['starting', 11],
+      ])('swaps with a hurt %s Player', async (_, slot) => {
+        for (const d of [40, 41]) {
+          delete state.rosters[d][slot === 12 ? 4 : 3]
+          Object.assign(state.rosters[d], { 5: slot, 6: 13 })
+        }
+        const after = await sent({ 5: 13, 6: slot }, 41)
+        expect([after[5], after[6]]).toEqual([13, slot])
+      })
+
+      it('puts a hurt Player on IR', async () => {
+        for (const d of [40, 41]) state.rosters[d][5] = 11
+        expect((await sent({ 5: 13 }, 41))[5]).toBe(13)
+      })
+
+      it('isn’t sent with other moves, or for a later day', async () => {
+        for (const d of [41, 42]) delete state.rosters[d][3]
+        await expect(
+          send(await change({ 5: 12, 4: 11 }, { period: 41, landsOn: 41 })),
+        ).rejects.toThrow('Make the IR move on its own.')
+        await expect(
+          send(await change({ 5: 12 }, { period: 42, landsOn: 42 })),
+        ).rejects.toThrow('Make IR moves from today’s lineup.')
+        expect(state.posts).toEqual([])
+      })
+
+      it('is offered a full starting place only to swap with someone hurt', async () => {
+        const to = async () =>
+          player(await read(41), 5).moves.map((m) => m.slotId)
+        expect(await to()).not.toContain(4)
+        for (const d of [40, 41]) delete state.rosters[d][2]
+        expect(await to()).toContain(4)
+        expect(player(await read(42), 5).moves).toEqual([])
+      })
     })
 
     it('refuses with the new day when the day turned over', async () => {

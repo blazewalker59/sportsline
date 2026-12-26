@@ -281,6 +281,12 @@ export async function lineupView(input: {
               const ir = throughIr(sport, p.slotId, slotId)
               // IR moves only land on one day: not offered after it.
               if (ir && period > lands) return []
+              if (
+                ir &&
+                lands > current &&
+                !roomFor(sport, league, team, slotId)
+              )
+                return []
               return [
                 {
                   slotId,
@@ -348,6 +354,39 @@ export function landingPeriod(
     ? Math.max(period, movePeriods(league).lands)
     : period
 }
+
+/**
+ * Whether someone can come off IR into a starting place once IR moves land
+ * later than today: only an empty one, or in a swap with someone who can go
+ * on IR. Benching whoever's there would be a move of another kind
+ * (mixesIr). The bench and IR are always worth asking for: a drop may make
+ * room by the day it lands.
+ */
+function roomFor(
+  sport: FantasySport,
+  league: WireLeague,
+  team: WireTeam,
+  slotId: number,
+): boolean {
+  if (slotId === BENCH[sport] || slotKind(sport, slotId) === 'ir') return true
+  const there = (team.roster?.entries ?? []).filter(
+    (e) => e.lineupSlotId === slotId,
+  )
+  return (
+    there.length <
+      (league.settings?.rosterSettings?.lineupSlotCounts?.[slotId] ?? 0) ||
+    there.some((e) =>
+      openTo(sport, league, e).some((to) => slotKind(sport, to) === 'ir'),
+    )
+  )
+}
+
+/** Whether a change has both moves to or from IR and moves that aren't. */
+export const mixesIr = (
+  sport: FantasySport,
+  moves: ReadonlyArray<LineupChangeMove>,
+) =>
+  new Set(moves.map((m) => throughIr(sport, m.fromSlotId, m.toSlotId))).size > 1
 
 /** Who in a change ESPN has locked, by name. */
 export function lockedIn(
@@ -420,7 +459,13 @@ export function planLineup(
   return { moves: plan }
 }
 
-/** What ESPN takes for a lineup change, as its own site sends it. */
+/**
+ * What ESPN takes for a lineup change, as its own site sends it: `ROSTER`
+ * for the current scoring period, `FUTURE_ROSTER` for a later one. A move to
+ * or from IR is always `ROSTER` for the current one, like a drop: ESPN lands
+ * it itself (`transactionScoringPeriod`), and refuses it as a future one
+ * ("BE moves not allowed for future lineup transactions.").
+ */
 export interface WireLineupChange {
   isLeagueManager: false
   teamId: number
@@ -437,6 +482,7 @@ export interface WireLineupChange {
 }
 
 export function lineupBody(input: {
+  sport: FantasySport
   teamId: number
   /** The Viewer's SWID, braced (their ESPN member id). */
   memberId: string
@@ -445,12 +491,15 @@ export function lineupBody(input: {
   period: number
   moves: ReadonlyArray<LineupChangeMove>
 }): WireLineupChange {
+  const later =
+    input.period > input.current &&
+    !input.moves.some((m) => throughIr(input.sport, m.fromSlotId, m.toSlotId))
   return {
     isLeagueManager: false,
     teamId: input.teamId,
-    type: input.period > input.current ? 'FUTURE_ROSTER' : 'ROSTER',
+    type: later ? 'FUTURE_ROSTER' : 'ROSTER',
     memberId: input.memberId,
-    scoringPeriodId: input.period,
+    scoringPeriodId: later ? input.period : input.current,
     executionType: 'EXECUTE',
     items: input.moves.map((m) => ({
       playerId: m.espnId,
