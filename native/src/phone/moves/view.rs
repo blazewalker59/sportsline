@@ -146,7 +146,7 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
         let id = h.mv.id.clone();
         let said = if h.stage == Stage::Sending { "Sending" } else { "No answer yet" };
         rows.push(
-            line(moved(&h.mv.add, &h.mv.drop, h.mv.bid, TEXT_SM_SEMI, k), &[], said, k.fg, k)
+            line(moved(s, &l.id, &h.mv.add, &h.mv.drop, h.mv.bid, TEXT_SM_SEMI, k), &[], said, k.fg, k)
                 .key("move-locked")
                 .role("button")
                 .label(format!("{said}. {}", h.mv.words()))
@@ -164,7 +164,7 @@ pub fn section(s: &State, l: &FantasyLeague, k: Sig) -> Option<El> {
         let bid = r.bid.map(|b| b as i64).filter(|_| kind(r) == Kind::Claim);
         let (said, ink) = status(r, k);
         let under: Vec<String> = r.reason.clone().into_iter().chain(effect(r, today, by)).collect();
-        let what = moved(&r.add, &r.drop, bid, TEXT_SM_SEMI, k);
+        let what = moved(s, &l.id, &r.add, &r.drop, bid, TEXT_SM_SEMI, k);
         rows.push(line(what, &under, &format!("{said} · {}", ago(&r.created_at)), ink, k).role("listitem"));
     }
     if others.len() > shown {
@@ -219,16 +219,20 @@ fn status(r: &FantasyMove, k: Sig) -> (&'static str, rune::Color) {
     }
 }
 
-/// Who's added and who's dropped, a line each.
-fn moved(add: &Option<MovePlayer>, drop: &Option<MovePlayer>, bid: Option<i64>, font: TextStyle, k: Sig) -> El {
-    let side = |plus: bool, name: String| {
+/// Who's added and who's dropped, a line each. `league`: for its sport.
+fn moved(s: &State, league: &str, add: &Option<MovePlayer>, drop: &Option<MovePlayer>, bid: Option<i64>, font: TextStyle, k: Sig) -> El {
+    let sport = super::super::fantasy::find(s, league).map_or("", |l| l.sport.as_str());
+    let face = if font.size > 15.0 { 32.0 } else { 24.0 };
+    let side = |plus: bool, p: &MovePlayer, name: String| {
+        let url = fantasy_headshot(sport, Some(p.espn_id), None, None, None);
         let name = wrapping(name).font(font).color(k.fg).w(0.0).grow(1.0);
-        row().w_full().min_w(0.0).gap(6.0).items_start().child(move_sign(plus, font, k)).child(name)
+        let photo = images::player_avatar(&p.name, url.as_deref(), None, face, k);
+        row().w_full().min_w(0.0).gap(8.0).center_y().child(move_sign(plus, font, k)).child(photo).child(name)
     };
     let bid = bid.map(|b| format!(" (${b})")).unwrap_or_default();
-    let add = add.as_ref().map(|p| side(true, format!("{}{bid}", p.name)));
-    let drop = drop.as_ref().map(|p| side(false, p.name.clone()));
-    col().w_full().min_w(0.0).gap(1.0).children(add).children(drop)
+    let add = add.as_ref().map(|p| side(true, p, format!("{}{bid}", p.name)));
+    let drop = drop.as_ref().map(|p| side(false, p, p.name.clone()));
+    col().w_full().min_w(0.0).gap(4.0).children(add).children(drop)
 }
 
 fn line(what: El, under: &[String], said: &str, ink: rune::Color, k: Sig) -> El {
@@ -534,7 +538,7 @@ fn sent_sheet(s: &State, h: &super::Held, f: Frame) -> (El, Vec<El>) {
         c = c.child(wrapping(line).font(TEXT_SM).color(k.fg));
     }
     let bid = h.mv.bid.filter(|_| h.mv.kind == Kind::Claim);
-    let what = moved(&h.mv.add, &h.mv.drop, bid, TextStyle::new(16.0, 600.0).lh(20.0), k).key("move-words");
+    let what = moved(s, &h.mv.league_id, &h.mv.add, &h.mv.drop, bid, TextStyle::new(16.0, 600.0).lh(20.0), k).key("move-words");
     let mut body = col().w_full().min_w(0.0).gap(12.0).child(what).child(c);
     if matches!(h.stage, Stage::Over(Over::NoSwitch)) {
         body = body.child(row().child(link_key(

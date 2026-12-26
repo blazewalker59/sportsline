@@ -615,3 +615,82 @@ fn a_swipe_from_the_edge_over_a_table_goes_back() {
     slide(&mut rt);
     assert_ne!(*rt.state.phone.nav.top(), Page::League(demo::NBA.into()));
 }
+
+/// The NBA category Matchup, everyone in it one of ours, New York and Boston under the widest abbreviations.
+fn wide_names(s: &mut State) {
+    let wide = |t: &str| match t {
+        "NYK" => "MEM".to_string(),
+        "BOS" => "WSH".to_string(),
+        t => t.to_string(),
+    };
+    for g in s.tl.games.values_mut() {
+        g.home_team.abbreviation = wide(&g.home_team.abbreviation);
+        g.away_team.abbreviation = wide(&g.away_team.abbreviation);
+    }
+    let l = leagues(s).leagues.iter_mut().find(|l| l.id == demo::NBA).unwrap();
+    let m = l.matchup.as_mut().unwrap();
+    for p in m.mine.lineup.iter_mut().chain(m.opponent.as_mut().unwrap().lineup.iter_mut()) {
+        p.team_abbrev = p.team_abbrev.as_deref().map(wide);
+        p.player_id = Some("pl_tatum".into());
+    }
+}
+
+/// A category Matchup's names have the Roster's photos, in rows no taller, and the widest Teams still fit beside them.
+#[test]
+fn a_category_lineup_has_faces() {
+    every(|rt, _, what| {
+        rt.update(|s, _| wide_names(s));
+        open(rt, Page::League(demo::NBA.into()));
+        let mut playing = 0;
+        for opponent in [false, true] {
+            rt.update(|s, _| s.set_box_side(demo::NBA, opponent));
+            slide(rt);
+            let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+            let rows: Vec<_> = all.iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("box-row-"))).collect();
+            assert!(rows.len() >= 9, "{what}: {} rows", rows.len());
+            for r in rows {
+                let [x, _, w, h] = r.rect;
+                assert!((h - 58.0).abs() < 0.6, "{what}: a row is {h} tall");
+                let under = format!("{}/", r.path);
+                let inside: Vec<_> = all.iter().filter(|e| e.path.starts_with(&under)).collect();
+                let face = inside.iter().find(|e| matches!(e.test_id.as_deref(), Some("image" | "image-fallback")));
+                assert!(face.is_some_and(|f| f.rect[2] >= 23.9), "{what}: {:?}'s photo is {:?}", r.key, face.map(|f| f.rect));
+                for e in inside.iter().filter(|e| matches!(e.key.as_deref(), Some("box-against" | "box-standing"))) {
+                    playing += 1;
+                    assert!(e.rect[0] + e.rect[2] <= x + w - 1.0, "{what}: {:?} {:?} is cut at {}", e.key, e.rect, x + w);
+                }
+            }
+        }
+        assert!(playing >= 6, "{what}: {playing}");
+        home(rt);
+    });
+}
+
+/// A tap on a photo, or a name, opens the Player; a finger that moves doesn't.
+#[test]
+fn a_category_lineups_faces_open_their_players() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    let league = Page::League(demo::NBA.into());
+    for (along, moves) in [(20.0, false), (90.0, false), (20.0, true)] {
+        home(&mut rt);
+        rt.update(|s, _| wide_names(s));
+        open(&mut rt, league.clone());
+        rt.update(|_, tx| tx.scroll_into_view("box-row-3945"));
+        slide(&mut rt);
+        let r = rect(&rt, "box-row-3945").expect("Durant");
+        let at = (r[0] + along, r[1] + r[3] / 2.0);
+        if moves {
+            drag(&mut rt, at, (at.0 + 120.0, at.1 + 3.0));
+            slide(&mut rt);
+            assert_eq!(*rt.state.phone.nav.top(), league, "sideways");
+            drag(&mut rt, at, (at.0 + 3.0, at.1 - 120.0));
+            slide(&mut rt);
+            assert_eq!(*rt.state.phone.nav.top(), league, "down the page");
+        } else {
+            rt.touch(1, rune::TouchPhase::Started, at.0, at.1, 1.0);
+            rt.touch(1, rune::TouchPhase::Ended, at.0, at.1, 1.05);
+            slide(&mut rt);
+            assert_eq!(*rt.state.phone.nav.top(), Page::Player("pl_tatum".into()), "{along} along");
+        }
+    }
+}

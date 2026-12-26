@@ -1376,6 +1376,14 @@ pub(crate) fn box_score(
     }
     // The phone's rows give the Game a line of its own.
     let row_h: f32 = if r.phone { 58.0 } else { 44.0 };
+    // The smallest phones, and large text.
+    let narrow = r.phone && r.width < 336.0;
+    // The Roster's, smaller where there's less room.
+    let face = match r.phone {
+        true if r.width >= 350.0 => 32.0,
+        true if !narrow => 28.0,
+        _ => 24.0,
+    };
     const HEAD_H: f32 = 30.0;
     // Each column as wide as its widest figure (the header, every row, the totals), then fitted
     // to the panel inside its hairline.
@@ -1395,10 +1403,10 @@ pub(crate) fn box_score(
         .collect();
     let lay = if r.phone {
         // The web's: columns with room to read, scrolling sideways past the names.
-        let name_w = (r.width * 0.42).clamp(104.0, 160.0);
+        let name_w = (r.width * 0.42).clamp(if narrow { 134.0 } else { 145.0 }, 160.0);
         let mut col_w: Vec<f32> = widths.iter().map(|w| w.0.max(40.0)).collect();
         super::boxscore::cut_columns(&mut col_w, r.width - name_w);
-        BoxLayout { name_w, col_w, avatar: false, fits: false }
+        BoxLayout { name_w, col_w, avatar: true, fits: false }
     } else {
         box_layout(r.width, &widths)
     };
@@ -1442,7 +1450,9 @@ pub(crate) fn box_score(
             name_line = name_line.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).help(injury_label(i)));
         }
         let mut meta = vec![];
-        if let Some(pos) = position(r.sport, p.position_id) {
+        if let Some(pos) = position(r.sport, p.position_id)
+            && !(narrow && state.is_some())
+        {
             meta.push(pos.to_string());
         }
         if let Some(t) = &p.team_abbrev {
@@ -1453,11 +1463,18 @@ pub(crate) fn box_score(
         if let Some(g) = &state {
             let them = if g.home { &g.game.away_team } else { &g.game.home_team };
             let (ours, theirs) = if g.home { (g.game.score.home, g.game.score.away) } else { (g.game.score.away, g.game.score.home) };
-            let game = if r.phone { row().gap(0.0).center_y().min_w(0.0) } else { std::mem::replace(&mut meta_line, el()) };
-            let lead = if r.phone { "" } else { " · " };
-            let mut game = game
-                .child(text(format!("{lead}{}{} ", if g.home { "vs" } else { "@" }, them.abbreviation)).font(META).color(k.fg.alpha(0.8)))
-                .child(text(g.status()).font(META).color(if g.live { k.live } else { k.muted }));
+            let at = if g.home { "vs" } else { "@" };
+            let status = text(g.status()).font(META).color(if g.live { k.live } else { k.muted });
+            // Beside a photo there's room for who they play, then how it stands under that.
+            let mut game = if r.phone {
+                meta_line =
+                    meta_line.child(text(format!(" {at} {}", them.abbreviation)).key("box-against").font(META).color(k.fg.alpha(0.8)));
+                row().key("box-standing").gap(0.0).center_y().min_w(0.0).child(status)
+            } else {
+                std::mem::replace(&mut meta_line, el())
+                    .child(text(format!(" · {at}{} ", them.abbreviation)).font(META).color(k.fg.alpha(0.8)))
+                    .child(status)
+            };
             if !g.upcoming {
                 game = game.child(text(format!(" {}-{}", num(ours), num(theirs))).font(META_BOLD).color(k.fg));
             }
@@ -1475,17 +1492,18 @@ pub(crate) fn box_score(
         );
         let left = row()
             .key(format!("box-row-{}", p.espn_id.unwrap_or(0)))
-            .role("listitem")
+            .role(if r.phone && p.player_id.is_some() { "button" } else { "listitem" })
             .label(label_text)
             .focusable(true)
             .focus_fill(k.well)
             .h(row_h)
-            .px(8.0)
+            .pl(8.0)
+            .pr(if r.phone { 4.0 } else { 8.0 })
             .gap(6.0)
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
             .opacity(if idle { 0.5 } else { 1.0 })
-            .child(if lay.avatar { lineup_avatar(r.sport, p, 24.0, k) } else { el() })
+            .child(if lay.avatar { lineup_avatar(r.sport, p, face, k) } else { el() })
             .child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name_line).child(meta_line.clip_rounded(0.0)).children(under));
         let left = if r.phone { opens_player(left, p.player_id.as_deref()) } else { left };
         let mut cells = row().h(row_h).border_sides([0.0, 0.0, 1.0, 0.0], k.border).opacity(if idle { 0.5 } else { 1.0 });
