@@ -1086,7 +1086,14 @@ fn no_tap_leads_nowhere() {
         ("the first day", with(|s| s.phone.predictions.picking = Some((true, chrono::Utc::now().date_naive())))),
         ("a single", page(Page::Prediction("pr_1".into()))),
         ("a Combo", page(Page::Prediction("pr_3".into()))),
-        ("Who you follow", page(Page::Following)),
+        (
+            "Who you follow",
+            Box::new(|rt: &mut Runtime<State>| {
+                open(rt, Page::Following);
+                // The demo's Follows are the whole run's: here, none yet.
+                rt.update(|s, _| s.account.follows.clear());
+            }),
+        ),
         ("Settings", page(Page::Settings)),
         ("the first-run picker", with(sportsline::phone::following::open_picker)),
         ("Fantasy", page(Page::Fantasy)),
