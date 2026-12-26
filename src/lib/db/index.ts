@@ -16,12 +16,14 @@ import type { LiveGame } from '@/lib/live/LiveGame'
 import type { LiveHub } from '@/lib/live/LiveHub'
 import type { Scheduler } from '@/lib/live/Scheduler'
 import type { ViewerSync } from '@/lib/live/ViewerSync'
+import type { LiveCard } from '@/lib/liveCard/LiveCard'
 
 /**
  * Bindings, public vars, and secrets on the Worker.
  *
  * Bindings (wrangler.jsonc; repeated under env.production, because Wrangler
- * does not inherit them): DB, LIVE_GAME, LIVE_HUB, SCHEDULER, VIEWER_SYNC.
+ * does not inherit them): DB, LIVE_GAME, LIVE_HUB, SCHEDULER, VIEWER_SYNC,
+ * LIVE_CARD.
  *
  * Public vars (wrangler.jsonc env.production.vars, not secrets):
  * CANONICAL_HOST, VAPID_PUBLIC_KEY, VAPID_SUBJECT, ADMIN_EMAILS.
@@ -38,6 +40,7 @@ export interface CloudflareEnv {
   LIVE_HUB: DurableObjectNamespace<LiveHub>
   SCHEDULER: DurableObjectNamespace<Scheduler>
   VIEWER_SYNC: DurableObjectNamespace<ViewerSync>
+  LIVE_CARD: DurableObjectNamespace<LiveCard>
   BETTER_AUTH_SECRET?: string
   BETTER_AUTH_URL?: string
   GOOGLE_CLIENT_ID?: string

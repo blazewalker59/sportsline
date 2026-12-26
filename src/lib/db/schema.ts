@@ -446,6 +446,45 @@ export const liveActivitySettings = sqliteTable('live_activity_settings', {
   updatedAt: text('updated_at').notNull(),
 })
 
+/**
+ * The iPhones that can show a Live Activity (docs/adr/0017), one a signed-in
+ * app: its ActivityKit push-to-start token, which goes with its sign-in. A
+ * card's own update token is only in its LiveCard.
+ */
+export const liveActivityPhones = sqliteTable(
+  'live_activity_phones',
+  {
+    tokenId: text('token_id')
+      .primaryKey()
+      .references(() => apiTokens.id, { onDelete: 'cascade' }),
+    viewerId: text('viewer_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    environment: text('environment', {
+      enum: ['production', 'sandbox'],
+    }).notNull(),
+    startToken: text('start_token').notNull(),
+    /** The person lets the app's Live Activities update often (iOS Settings). */
+    frequentUpdates: integer('frequent_updates', { mode: 'boolean' }).notNull(),
+    /** iOS's major version. */
+    ios: integer('ios').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('live_activity_phones_viewer_idx').on(table.viewerId),
+    uniqueIndex('live_activity_phones_start_idx').on(table.startToken),
+  ],
+)
+
+/**
+ * Who has Live Activities switched on: a Viewer's id, or '*' for everyone.
+ * No row means off, and the table is the only switch, so it needs no deploy.
+ */
+export const liveActivitySwitch = sqliteTable('live_activity_switch', {
+  viewerId: text('viewer_id').primaryKey(),
+  turnedOnAt: text('turned_on_at').notNull(),
+})
+
 /** Alerts already sent for one-time events (a Leg hitting), by key. */
 export const alertMarks = sqliteTable('alert_marks', {
   key: text('key').primaryKey(),

@@ -35,6 +35,7 @@ import {
   withSecurityHeaders,
 } from '@/lib/securityHeaders'
 
+export { LiveCard } from '@/lib/liveCard/LiveCard'
 export { LiveGame } from '@/lib/live/LiveGame'
 export { LiveHub } from '@/lib/live/LiveHub'
 export { Scheduler } from '@/lib/live/Scheduler'
