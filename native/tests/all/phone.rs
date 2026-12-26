@@ -8,6 +8,8 @@ mod ask;
 mod cash_out;
 #[path = "phone_fantasy.rs"]
 mod fantasy;
+#[path = "phone_following.rs"]
+mod follows;
 #[cfg(feature = "lineup")]
 #[path = "phone_lineup.rs"]
 mod lineup;
@@ -173,6 +175,9 @@ fn fits(rt: &Runtime<State>, what: &str) {
                 "league",
                 "matchup",
                 "who-has-sheet",
+                "following",
+                "settings",
+                "picker",
             ]
             .contains(&p)
         });
@@ -1081,6 +1086,9 @@ fn no_tap_leads_nowhere() {
         ("the first day", with(|s| s.phone.predictions.picking = Some((true, chrono::Utc::now().date_naive())))),
         ("a single", page(Page::Prediction("pr_1".into()))),
         ("a Combo", page(Page::Prediction("pr_3".into()))),
+        ("Who you follow", page(Page::Following)),
+        ("Settings", page(Page::Settings)),
+        ("the first-run picker", with(sportsline::phone::following::open_picker)),
         ("Fantasy", page(Page::Fantasy)),
         ("a league's Matchup", league(Tab::Matchup)),
         ("a league", league(Tab::League)),
@@ -1104,7 +1112,14 @@ fn no_tap_leads_nowhere() {
                 };
                 let rt = fresh();
                 let can = |e: &rune::ElementInfo| {
-                    !e.exiting && !e.disabled && !e.inert && e.rect[2] > 0.0 && matches!(e.role, "button" | "link" | "tab" | "radio")
+                    !e.exiting
+                        && !e.disabled
+                        && !e.inert
+                        && e.rect[2] > 0.0
+                        && e.rect[0] < PHONE.0.0
+                        // A grip is for dragging.
+                        && !e.key.as_deref().is_some_and(|k| k.starts_with("grip-"))
+                        && matches!(e.role, "button" | "link" | "tab" | "radio")
                 };
                 // Three of each kind: rows of a list all do the same, and one may be the one already chosen.
                 let mut kinds: std::collections::BTreeMap<String, Vec<(String, String)>> = Default::default();
@@ -1227,6 +1242,8 @@ fn light_or_dark_can_be_chosen() {
     let paper = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("root")).expect("the app").fill;
     let light = paper(&rt);
     tap_state(&mut rt, |s| s.phone.account = true);
+    tap(&mut rt, "menu-settings");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Settings);
     tap(&mut rt, "appearance-2");
     assert!(rt.state.dark == Some(true) && paper(&rt) != light);
     tap(&mut rt, "appearance-1");

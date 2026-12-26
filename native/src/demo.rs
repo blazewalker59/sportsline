@@ -75,6 +75,10 @@ fn follows_list() -> Vec<MeFollow> {
                 "team" => json!({ "kind": "team", "teamId": target }),
                 _ => json!({ "kind": "player", "playerId": target }),
             };
+            #[cfg(feature = "phone")]
+            if let Some(f) = crate::phone::following::demo_named(&target) {
+                return Some(f);
+            }
             decode(json!({ "follow": follow, "label": target, "detail": null, "league": "nfl", "logoUrl": null })).ok()
         })
         .collect()

@@ -56,6 +56,10 @@ pub struct Account {
     follow_busy: bool,
     /// One failed: the list is read again once the rest are in.
     follow_reread: bool,
+    /// Changes made to any of this, and how many there were when it was last read: an answer from
+    /// before the latest one would put it back.
+    edits: u32,
+    edits_read: u32,
     /// The Leagues as arranged on the phone, on their way; and whether they've changed since.
     pub(crate) arranging: Option<bool>,
     /// A League settings draft, while the settings view is open.
@@ -125,6 +129,17 @@ impl State {
 
     // ------------------------------------------------------------ Account
 
+    /// Read who's followed, the Leagues and the price display as the server has them.
+    pub fn reread_viewer(&mut self) {
+        self.account.edits_read = self.account.edits;
+        self.act(Act::Viewer);
+    }
+
+    /// The Viewer changed one of those.
+    pub(crate) fn edited(&mut self) {
+        self.account.edits = self.account.edits.wrapping_add(1);
+    }
+
     pub fn is_following(&self, kind: &str, target: &str) -> bool {
         self.account.follows.iter().any(|f| {
             let (k, t) = follow_target(&f.follow);
@@ -156,6 +171,7 @@ impl State {
     }
 
     fn set_follow(&mut self, kind: &'static str, target: String, entry: Option<MeFollow>) {
+        self.edited();
         let following = entry.is_some();
         match entry {
             Some(f) => self.account.follows.push(f),
@@ -190,6 +206,7 @@ impl State {
         if self.account.leagues.as_ref().is_some_and(|l| l.order == to.order && l.hidden == to.hidden) {
             return;
         }
+        self.edited();
         self.account.leagues = Some(to.clone());
         if self.account.arranging.is_some() {
             self.account.arranging = Some(true);
@@ -225,7 +242,7 @@ impl State {
             }
             Err(e) => {
                 self.fail(&e);
-                self.act(Act::Viewer);
+                self.reread_viewer();
             }
         }
     }
@@ -479,7 +496,7 @@ impl State {
                 if !self.account.follow_queue.is_empty() {
                     self.send_follow();
                 } else if std::mem::take(&mut self.account.follow_reread) {
-                    self.act(Act::Viewer);
+                    self.reread_viewer();
                 } else if let Some(list) = list {
                     self.account.follows = list;
                     // What Following covers has changed under it.
@@ -489,6 +506,7 @@ impl State {
                     }
                 }
             }
+            Response::Viewer(Ok(_)) if self.account.edits != self.account.edits_read => self.reread_viewer(),
             Response::Viewer(Ok(me)) => {
                 self.more.price_display = me.price_display;
                 // Not over what's still being saved.

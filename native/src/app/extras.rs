@@ -444,6 +444,7 @@ impl State {
     }
 
     pub fn set_price_display(&mut self, d: PriceDisplay) {
+        self.edited();
         if self.more.price_display == d {
             return;
         }

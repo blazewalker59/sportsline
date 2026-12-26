@@ -15,7 +15,6 @@ use super::{Frame, TOUCH, icons, pick_tab, wide_key};
 use crate::api::{Error, League, MeFollow, ViewerFollow};
 use crate::app::act::follow_target;
 use crate::app::{Auth, Load, State};
-use crate::backend::{Act, Request};
 use crate::ui::images;
 use crate::ui::signal::*;
 use crate::ui::theme::*;
@@ -64,7 +63,7 @@ pub fn opened(s: &mut State) {
 }
 
 pub fn reread(s: &mut State) {
-    s.request(Request::Act(Act::Viewer));
+    s.reread_viewer();
 }
 
 fn searched(l: &Look) -> Option<String> {
@@ -571,6 +570,12 @@ fn tile(key: String, name: &str, mark: El, on: bool, f: Frame) -> El {
 }
 
 // ---------------------------------------------------------------- The demo's
+
+/// The one of them with this id.
+pub fn demo_named(target: &str) -> Option<MeFollow> {
+    let whole = League::ALL.into_iter().map(whole);
+    demo(&League::ALL, " ").into_iter().chain(whole).find(|f| follow_target(&f.follow).1 == target)
+}
 
 /// The demo's Teams and a few Players in these Leagues, whose names have `q` in them.
 pub fn demo(leagues: &[League], q: &str) -> Vec<MeFollow> {
