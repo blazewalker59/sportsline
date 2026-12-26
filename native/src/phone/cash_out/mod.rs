@@ -337,6 +337,7 @@ fn sell(s: &mut State, tx: &mut Tx) {
         min_proceeds,
         sent_at: now(),
         unlocked_at: None,
+        told: false,
     };
     s.phone.sales.list.push(Held::new(sale.clone(), Stage::Sending));
     if let Err(e) = s.phone.sales.save() {
@@ -450,12 +451,17 @@ fn finish(s: &mut State, id: &str, over: Over) {
     let unlocked = h.sale.unlocked_at.is_some();
     let sold = matches!(&over, Over::Record(c) if matches!(c.status.as_str(), "filled" | "partial"));
     let (head, line) = words(&over);
-    if !up {
+    let say = !up && !h.sale.told;
+    if say {
+        h.sale.told = true;
         let which = if unlocked { "The sale you unlocked: " } else { "" };
         s.notice = Some(Notice { text: format!("{which}{head}. {}. {line}", h.sale.title.trim_end_matches(['?', '.'])), scope: None });
     }
     h.stage = Stage::Over(over);
     h.unlock = Unlock::No;
+    if say && let Err(e) = s.phone.sales.save() {
+        log::warn("cash-out", format!("{id} will be said again: {e}"));
+    }
     if sold {
         s.phone.sales.resync = Some((now(), 0));
     }

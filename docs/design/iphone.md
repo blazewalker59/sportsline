@@ -45,7 +45,7 @@ its navigation stack; the Mac app doesn't build it.
   the Timeline in that Scope with its own hero, and keeps its place. Tapping the current tab goes back to its
   root, then to the top. The tab bar is Signal's dock: a solid aluminium tray, the current key raised.
 - **Header:** the mark, the connection light, and the account button. Its menu holds what the web's does:
-  Follows, Predictions, Fantasy, Alerts, Settings, Sign Out. So far: Predictions, Fantasy, light or dark, and Sign Out.
+  Follows, Predictions, Fantasy, Alerts, Settings, Sign Out. So far: Following, Predictions, Fantasy, Settings and Sign Out.
 - **Refresh** (`phone/refresh.rs`): one pull, on any screen, has the server read Kalshi and the Fantasy leagues, then
   reads what it stored, then the Stakes on the Plays and Games shown. The app does the same quietly when it opens or comes
   back, if Kalshi was last read over 30 seconds ago (Fantasy: 60). Nothing runs by itself in between. The server takes 4 a
@@ -412,7 +412,7 @@ TestFlight first, in small builds. The App Store comes later (docs/ios-release.m
 | 2 | Player and Team, with Follow, and names that open them |
 | 3 | Predictions, read-only. Cash out came with testflight-6 (docs/design/iphone-cash-out.md) |
 | 4 | Fantasy, then ESPN roster moves; ROSTER came with testflight-6 |
-| 5 | Follows, Alerts, Settings |
+| 5 | Following and Settings (done), Alerts |
 
 - **Screenshots of sign-in and the Timeline go to the owner before any other screen is built.**
 - **What isn't finished isn't shown.** No tab, menu row or tap leads to a stub. In build 1 the dock has Following and

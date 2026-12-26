@@ -362,6 +362,14 @@ fn an_outcome_is_said_wherever_the_viewer_is_and_kept_until_its_read() {
     slide(&mut rt);
     assert!(rt.state.notice.as_ref().expect("said").text.starts_with("Partly sold."));
     assert!(!rt.state.phone.sales.list[0].locks());
+    // The app opened again before it was read: its row says it, and nothing comes over the screen.
+    rt.update(|s, _| {
+        s.notice = None;
+        let kept = s.phone.sales.list[0].sale.clone();
+        s.phone.sales.list = vec![Held::new(kept, Stage::Checking)];
+        cash_out::apply(s, Answer::Read { id: "co".into(), found: Found::Record(record("partial", None)) });
+        assert!(s.notice.is_none());
+    });
     open(&mut rt, Page::Predictions);
     go(&mut rt, "sale-co");
     assert!(rect(&rt, "sale-outcome").is_some());

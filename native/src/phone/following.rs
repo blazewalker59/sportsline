@@ -233,8 +233,8 @@ fn search_field(of: &TextEdit, key: &'static str, name: &'static str, at: fn(&mu
 fn results(s: &State, q: &str, r: &Load<Vec<MeFollow>>, asking: bool, k: Sig) -> El {
     match r {
         Load::Ready(all) if all.is_empty() => quiet("no-matches", &format!("Nothing matches “{q}”."), k),
-        Load::Ready(all) => entries(s, "found", "Results", all.iter(), k).opacity(if asking { 0.5 } else { 1.0 }),
-        Load::Failed(why) => nav::trouble("search-error", "Couldn’t search.", why, retry, k),
+        Load::Ready(all) => col().child(entries(s, "found", "Results", all.iter(), k).w_full().opacity(if asking { 0.5 } else { 1.0 })),
+        Load::Failed(why) => col().child(nav::trouble("search-error", "Couldn’t search.", why, retry, k)),
         _ => nav::waiting("results", &[240.0], k),
     }
 }
@@ -543,7 +543,7 @@ fn grid(tiles: Vec<El>, f: Frame) -> El {
     while tiles.peek().is_some() {
         let mut r = row().w_full().min_w(0.0).gap(8.0);
         for _ in 0..across {
-            r = r.child(tiles.next().unwrap_or_else(|| el().w(0.0).grow(1.0)));
+            r = r.child(tiles.next().unwrap_or_else(|| el().w(0.0).grow(1.0).px(6.0)));
         }
         c = c.child(r);
     }

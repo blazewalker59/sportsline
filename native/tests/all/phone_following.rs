@@ -196,6 +196,9 @@ fn prices_change_everywhere() {
 fn the_picker_goes_from_leagues_to_teams_to_following() {
     let mut rt = phone();
     tap_state(&mut rt, following::open_picker);
+    // Alone on the second row, and as wide as those above.
+    let wide = |rt: &Runtime<State>, key| rect(rt, key).expect(key)[2];
+    assert!((wide(&rt, "pick-nhl") - wide(&rt, "pick-nba")).abs() < 0.5);
     tap(&mut rt, "picker-next");
     assert!(rt.state.phone.following.picker.as_ref().unwrap().teams.is_none(), "nothing picked yet");
     tap(&mut rt, "pick-nba");

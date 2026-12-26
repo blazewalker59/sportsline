@@ -60,6 +60,9 @@ pub struct Sale {
     /// When the Viewer said they'd checked Kalshi.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unlocked_at: Option<i64>,
+    /// How it came out has been said over another screen. It's said once; its row stays until it's opened.
+    #[serde(default)]
+    pub told: bool,
 }
 
 impl Sale {
@@ -256,6 +259,7 @@ mod tests {
             min_proceeds: 28.8,
             sent_at: 1_000_000,
             unlocked_at: None,
+            told: false,
         }
     }
 
