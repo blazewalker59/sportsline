@@ -6,7 +6,7 @@ The iPhone app needs Alerts with the app closed. iOS delivers those only through
 
 **A phone is another device in `push_subscriptions`.** Its endpoint is `apns:<environment>:<device token>`, and the new nullable `token_id` names the API token it signed in with. Every query that finds whom to Alert already reads that table, so phones follow the same rules and levels with no more queries. `sendAlert` (src/lib/push/send.ts) picks Web Push or APNs from the endpoint. Admins' error pushes go only to browsers.
 
-**A phone's token lives as long as its sign-in.** Signing out, revoking on the Agents page and retiring the oldest device delete it in the same batch, and registering inserts from the API token's own unrevoked row, so a late registration can't bring one back. A device token another sign-in held moves to the new one. APNs answering 410, `BadDeviceToken` or `DeviceTokenNotForTopic` deletes it; the app registers again at each launch.
+**A phone's token lives as long as its sign-in.** Signing out, revoking on the Agents page and retiring the oldest device delete it in the same batch, and registering inserts from the API token's own unrevoked row, so a late registration can't bring one back. A device token another sign-in held moves to the new one. APNs answering 410, `BadDeviceToken` or `DeviceTokenNotForTopic` deletes it, whichever Alert was being sent; the app registers again at each launch.
 
 **The Worker talks to APNs itself.** APNs accepts only HTTP/2. A Worker's `fetch` gets there from Cloudflare's network (checked 2026-12-25: APNs' own answers from both hosts, 6 of 6), though Cloudflare documents no promise, and local `workerd` can't. Tests use a stand-in.
 

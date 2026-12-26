@@ -7,17 +7,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
+import type * as Apns from '@/lib/push/apns'
 import type { CloudflareEnv } from '@/lib/db'
 import type { serveMcp as ServeMcp } from '@/lib/agents/endpoint'
 import type * as KalshiClient from '@/lib/kalshi/client'
 import type * as Orders from '@/lib/kalshi/orders'
 import type * as Trading from '@/lib/agents/trading'
+import { pushSubscriptions } from '@/lib/db/schema'
 
 const state = vi.hoisted(() => ({
   db: null as unknown,
   market: { status: 'active' } as Record<string, unknown> | null,
   placed: [] as Array<unknown>,
   pushes: [] as Array<string>,
+  /** Endpoints whose push service says they're dead. */
+  gone: [] as Array<string>,
+  /** An APNs key is set. */
+  phones: false,
   /** What placing an order throws instead of answering. */
   placeError: null as Error | null,
   /** Kalshi's record of orders and fills, for reconciling. */
@@ -83,10 +89,18 @@ vi.mock('@/lib/kalshi/orders', async (original) => ({
   },
 }))
 vi.mock('@/lib/push/webpush', () => ({
-  sendPush: (_s: unknown, message: string) => {
+  sendPush: (s: { endpoint: string }, message: string) => {
     state.pushes.push(message)
-    return Promise.resolve('sent')
+    return Promise.resolve(state.gone.includes(s.endpoint) ? 'gone' : 'sent')
   },
+}))
+vi.mock('@/lib/push/apns', async (original) => ({
+  ...(await original<typeof Apns>()),
+  apnsConfig: () => (state.phones ? {} : null),
+  sendApns: (phone: { token: string }) =>
+    phone.token === 'fade01'
+      ? Promise.reject(new Error('no answer'))
+      : Promise.resolve(phone.token.startsWith('dead') ? 'gone' : 'sent'),
 }))
 
 const URL_ = 'https://sportsline.dev/mcp'
@@ -145,6 +159,8 @@ describe.skipIf(!isBun)('Agent trading', () => {
     state.market = { status: 'active' }
     state.placed = []
     state.pushes = []
+    state.gone = []
+    state.phones = false
     state.placeError = null
     state.orders = []
     state.fills = []
@@ -186,6 +202,34 @@ describe.skipIf(!isBun)('Agent trading', () => {
     ])
     const refused = await propose(ORDER, readToken)
     expect(refused).toMatchObject({ error: { code: -32602 } })
+  })
+
+  it('forgets the devices that are gone, and only those', async () => {
+    const device = (endpoint: string) =>
+      sqlite.run(
+        `INSERT INTO push_subscriptions (endpoint,viewer_id,p256dh,auth,created_at) VALUES ('${endpoint}','u1','','','2026-10-07T00:00:00Z')`,
+      )
+    const left = async () =>
+      (await db.select().from(pushSubscriptions)).map((d) => d.endpoint).sort()
+    for (const token of ['dead01', 'beef01', 'fade01'])
+      device(`apns:production:${token}`)
+    device('https://push.example/2')
+    state.gone = ['https://push.example/2']
+    // No APNs key: the phones aren't asked, so none is known to be dead.
+    expect((await propose()).result?.isError).toBeUndefined()
+    expect(await left()).toEqual([
+      'apns:production:beef01',
+      'apns:production:dead01',
+      'apns:production:fade01',
+      'https://push.example/1',
+    ])
+    state.phones = true
+    expect((await propose()).result?.isError).toBeUndefined()
+    expect(await left()).toEqual([
+      'apns:production:beef01',
+      'apns:production:fade01',
+      'https://push.example/1',
+    ])
   })
 
   it('proposes, pushes the Viewer, and trades nothing until they approve', async () => {

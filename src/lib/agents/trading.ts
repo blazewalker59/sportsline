@@ -43,7 +43,7 @@ import {
 } from '@/lib/db/schema'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
-import { alertSenders, sendAlert } from '@/lib/push/send'
+import { alertSenders, sendAlertToAll } from '@/lib/push/send'
 import { priceDisplayOf } from '@/lib/viewer/prefs'
 import { UserError } from '@/lib/userError'
 
@@ -218,9 +218,7 @@ async function notifyProposal(
     url: '/agents',
     tag: `trade-${p.id}`,
   }
-  await Promise.allSettled(
-    subs.map((s) => sendAlert(s, message, senders, { ttlSeconds: 600 })),
-  )
+  await sendAlertToAll(db, subs, () => message, senders, { ttlSeconds: 600 })
 }
 
 /**

@@ -12,7 +12,7 @@
 import { and, desc, eq, gte, inArray, or } from 'drizzle-orm'
 import { alertLevels } from './deliver'
 import { PushFailures, pushService } from './failures'
-import { alertSenders, sendAlert } from './send'
+import { alertSenders, forgetDevices, sendAlert } from './send'
 import type { AlertMessage } from './alerts'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { OpsEnv } from '@/lib/ops/errors'
@@ -308,10 +308,7 @@ export async function sendPredictionAlerts(
   }
   await markAll(db, delivered, new Date().toISOString())
   await failures.report(env, 'prediction-alerts', { viewerId })
-  for (const part of chunk([...gone], CHUNK))
-    await db
-      .delete(pushSubscriptions)
-      .where(inArray(pushSubscriptions.endpoint, part))
+  await forgetDevices(db, gone)
   return sent
 }
 

@@ -16,13 +16,12 @@ import {
 } from './alerts'
 import { pushService } from './failures'
 import { phoneOf } from './apns'
-import { sendAlert } from './send'
+import { forgetDevices, sendAlert } from './send'
 import type { AlertLevels, AlertReason } from './alerts'
 import type { Database } from '@/lib/db'
 import type { TimelineItem } from '@/lib/model/timeline'
 import type { AlertSenders } from './send'
 import type { PushFailures } from './failures'
-import { chunk } from '@/lib/live/identity'
 import {
   alertSettings,
   fantasyLeagues,
@@ -367,7 +366,7 @@ export async function deliverAlerts(
       gone,
     )
   }
-  await forget(db, gone)
+  await forgetDevices(db, gone)
   const web = { sent, pruned: gone.size }
   if (phones.length === 0) return web
   // In order, so the newest Alert about a Game is the one left showing.
@@ -375,7 +374,7 @@ export async function deliverAlerts(
     const dead = new Set<string>()
     let reached = 0
     for (const [item, to] of phones) reached += await push(item, to, dead)
-    await forget(db, dead)
+    await forgetDevices(db, dead)
     return { sent: reached, pruned: dead.size }
   })()
   if (phonesLater) {
@@ -384,16 +383,4 @@ export async function deliverAlerts(
   }
   const done = await work
   return { sent: web.sent + done.sent, pruned: web.pruned + done.pruned }
-}
-
-/**
- * Dead devices, and any saved before endpoints were checked that isn't on a
- * push service (sendPush refuses those as gone, unsent). A hundred at a
- * time: D1 binds at most 100 parameters.
- */
-async function forget(db: Database, gone: ReadonlySet<string>): Promise<void> {
-  for (const part of chunk([...gone], 100))
-    await db
-      .delete(pushSubscriptions)
-      .where(inArray(pushSubscriptions.endpoint, part))
 }

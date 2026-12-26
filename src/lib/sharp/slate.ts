@@ -39,7 +39,7 @@ import { markets } from '@/lib/kalshi/client'
 import { dollars } from '@/lib/kalshi/markets'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
-import { alertSenders, sendAlert } from '@/lib/push/send'
+import { alertSenders, sendAlertToAll } from '@/lib/push/send'
 import { zonedParts } from '@/lib/time/format'
 import { pluralize } from '@/lib/plural'
 
@@ -246,14 +246,12 @@ async function announce(env: CloudflareEnv, rows: ReadonlyArray<PickRow>) {
     tag: 'sharp-picks',
     final: false,
   })
-  await Promise.allSettled(
-    devices
-      .filter((d) => d.level !== 'off')
-      .map((d) =>
-        sendAlert(d, message(d.priceDisplay ?? 'cents'), senders, {
-          topic: 'sharp',
-        }),
-      ),
+  await sendAlertToAll(
+    db,
+    devices.filter((d) => d.level !== 'off'),
+    (d) => message(d.priceDisplay ?? 'cents'),
+    senders,
+    { topic: 'sharp' },
   )
 }
 
