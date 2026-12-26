@@ -330,6 +330,13 @@
       "when": 1798292495917,
       "tag": "0046_phone_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1798301707491,
+      "tag": "0047_live_activity_phones",
+      "breakpoints": true
     }
   ]
 }

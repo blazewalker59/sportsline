@@ -57,13 +57,15 @@
   // One LiveGame per live Game polls its Source and diffs Plays; one LiveHub
   // relays them to connected Viewers; one Scheduler runs global jobs every
   // minute on its own alarm, not on a Cron Trigger (docs/adr/0001); one
-  // ViewerSync per Viewer runs their Kalshi and fantasy syncing (0005).
+  // ViewerSync per Viewer runs their Kalshi and fantasy syncing (0005); one
+  // LiveCard per Viewer owns their iPhone Live Activity (0017).
   "durable_objects": {
     "bindings": [
       { "name": "LIVE_GAME", "class_name": "LiveGame" },
       { "name": "LIVE_HUB", "class_name": "LiveHub" },
       { "name": "SCHEDULER", "class_name": "Scheduler" },
       { "name": "VIEWER_SYNC", "class_name": "ViewerSync" },
+      { "name": "LIVE_CARD", "class_name": "LiveCard" },
     ],
   },
   // The Scheduler Durable Object runs the schedule sync on its own alarm
@@ -93,6 +95,9 @@
     // storage. Cloudflare applies deleted_classes only on a full deploy
     // (`wrangler deploy`), never a gradual one (`wrangler versions`).
     { "tag": "v5", "deleted_classes": ["LiveActivity"] },
+    // The iPhone app's Live Activity (0017), one LiveCard per Viewer. A
+    // Worker can't be rolled back past this, so it shipped empty, by itself.
+    { "tag": "v6", "new_sqlite_classes": ["LiveCard"] },
   ],
   "env": {
     "production": {
@@ -150,6 +155,7 @@
           { "name": "LIVE_HUB", "class_name": "LiveHub" },
           { "name": "SCHEDULER", "class_name": "Scheduler" },
           { "name": "VIEWER_SYNC", "class_name": "ViewerSync" },
+          { "name": "LIVE_CARD", "class_name": "LiveCard" },
         ],
       },
     },
