@@ -5,7 +5,7 @@ use rune::{El, col, text};
 
 use super::kalshi::choice;
 use super::order::{self, Item, Moving};
-use super::{Frame, nav};
+use super::{Frame, alerts, nav};
 use crate::api::League;
 use crate::api::actions::LeagueSettings;
 use crate::api::sharp::PriceDisplay;
@@ -40,6 +40,7 @@ pub fn view(s: &State, f: Frame) -> El {
         .w_full()
         .min_w(0.0)
         .gap(24.0)
+        .children(alerts::settings(s, f).map(|a| part("Alerts", a)))
         .child(part("Leagues", leagues))
         .child(part("Kalshi prices", prices))
         .child(part("Appearance", look));

@@ -3,6 +3,7 @@
 //! `phone` feature, so none of it is in the Mac app. The binary is `bin/sportsline-phone.rs`; on
 //! a Mac it runs headless (`--snap`), which is how most of its screens are drawn and tested.
 
+pub mod alerts;
 pub mod ask;
 #[cfg(target_os = "ios")]
 mod auth_sheet;
@@ -103,6 +104,8 @@ pub struct Phone {
     /// Who's followed, the search, and the first-run picker.
     pub following: following::Look,
     pub settings: settings::Look,
+    /// Alerts on this phone, and one just tapped.
+    pub alerts: alerts::Look,
     /// What it asks for itself.
     pub ask: ask::Asks,
     /// The refresh that's going, if one is.
@@ -523,6 +526,7 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
     crate::live::in_front(visible);
     moves::on_visibility(s, visible);
+    alerts::on_visibility(s, visible);
     #[cfg(feature = "lineup")]
     lineup::on_visibility(s, visible);
     #[cfg(feature = "cash-out")]
@@ -690,6 +694,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         changed |= lineup::poll(s, tx);
     }
     changed |= refresh::poll(s, tx);
+    changed |= alerts::poll(s, tx);
     #[cfg(feature = "cash-out")]
     {
         changed |= cash_out::poll(s, tx);
@@ -708,6 +713,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 }
 
 fn setup(s: &mut State, _: rune::Waker) {
+    alerts::install();
     s.phone.refresh.came_back();
     let prefs = crate::prefs::load();
     s.phone.predictions.dismissed = prefs.sharp_dismissed;
@@ -736,11 +742,12 @@ pub fn build() -> App<State> {
     let spec = AppSpec { poll: Some(poll), setup: Some(setup), ..AppSpec::new("Sportsline", (390.0, 844.0), app::init, view) };
     #[cfg(feature = "lineup")]
     let spec = AppSpec { scenes: lineup::SCENES, ..spec };
-    App::new(spec).on_visibility(on_visibility)
+    App::new(spec).on_visibility(on_visibility).on_remote_notification_token(alerts::on_token)
 }
 
 pub fn run() {
     crate::prefs::enable();
+    alerts::prepare();
     let app = build();
     crate::backend::install(app.handle());
     crate::media::start(&Config::from_env().base);

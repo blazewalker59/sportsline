@@ -53,11 +53,12 @@ grep -q 'lineup-changes\.json' "$tmp/strings" && ok "sets a Lineup" || no "ROSTE
 # Only a development build stops itself mid-sale, or keeps moves to a server on this Mac.
 if grep -Eq 'SPORTSLINE_STOP_AT|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
 grep -q 'No answer from ESPN' "$tmp/strings" && ok "makes roster moves" || no "roster moves are missing"
-# It has no Alerts yet, so it can't bring up the system's question or send any (src/notify.rs).
-if strings -a "$exe" | grep -q 'requestAuthorizationWithOptions'; then no "it can ask to send notifications"; else ok "can't ask to send notifications"; fi
+# Alerts come from the server through Apple (src/phone/alerts.rs), so they need the entitlement for its production service.
+grep -q '/api/v1/alerts/phone' "$tmp/strings" && grep -q 'requestAuthorizationWithOptions' "$tmp/strings" && ok "can turn on Alerts" || no "Alerts are missing"
 strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sportsline.dev" || no "no universal link for sign-in"
 codesign -d --entitlements - --xml "$app" 2>/dev/null > "$tmp/ent"
 ent() { plutil -extract "$1" raw -o - "$tmp/ent" 2>/dev/null || true; }
+[ "$(ent aps-environment)" = production ] && ok "Alerts through Apple's production service" || no "aps-environment is '$(ent aps-environment)', want production"
 [ "$(ent 'com\.apple\.developer\.associated-domains.0')" = webcredentials:sportsline.dev ] && ok "associated domain" || no "associated domain missing: sign-in would use the fallback"
 
 # Every "required reason" API the binary calls must be declared.

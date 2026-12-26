@@ -1,6 +1,8 @@
 //! The iPhone's screens, headless on demo data: every supported width and text size, with nothing
 //! past the edge or cut short, and the feed's end clear of the dock.
 
+#[path = "phone_alerts.rs"]
+mod alerts;
 #[path = "phone_ask.rs"]
 mod ask;
 #[cfg(feature = "cash-out")]
@@ -1253,10 +1255,10 @@ fn light_or_dark_can_be_chosen() {
     tap_state(&mut rt, |s| s.phone.account = true);
     tap(&mut rt, "menu-settings");
     assert_eq!(*rt.state.phone.nav.top(), Page::Settings);
-    tap(&mut rt, "appearance-2");
+    go(&mut rt, "appearance-2");
     assert!(rt.state.dark == Some(true) && paper(&rt) != light);
-    tap(&mut rt, "appearance-1");
+    go(&mut rt, "appearance-1");
     assert!(rt.state.dark == Some(false) && paper(&rt) == light);
-    tap(&mut rt, "appearance-0");
+    go(&mut rt, "appearance-0");
     assert_eq!(rt.state.dark, None);
 }

@@ -186,9 +186,9 @@ fn prices_change_everywhere() {
     use sportsline::api::sharp::PriceDisplay;
     let mut rt = phone();
     open(&mut rt, Page::Settings);
-    tap(&mut rt, "price-display-1");
+    go(&mut rt, "price-display-1");
     assert_eq!(rt.state.more.price_display, PriceDisplay::Multiplier);
-    tap(&mut rt, "price-display-0");
+    go(&mut rt, "price-display-0");
     assert_eq!(rt.state.more.price_display, PriceDisplay::Cents);
 }
 

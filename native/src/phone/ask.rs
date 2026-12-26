@@ -11,6 +11,7 @@ use rune::Tx;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::alerts::{self, PhoneAlerts};
 use super::nav::Page;
 use super::{fantasy, predictions};
 use crate::api::accounts::{Fantasy, FantasyLeague};
@@ -166,6 +167,15 @@ pub enum PhoneAsk {
     Search(String),
     /// Every Team in these Leagues.
     Teams(Vec<League>),
+    /// Whether the server can send this phone Alerts, and does.
+    Alerts,
+    AlertsOn {
+        key: String,
+        token: alerts::Token,
+    },
+    AlertsOff {
+        key: String,
+    },
     /// A day still filling in, read again.
     Again {
         query: TimelineQuery,
@@ -191,6 +201,9 @@ pub enum PhoneAnswer {
     Ensured { day: String, result: Done<Ensured> },
     Search(String, Result<Vec<MeFollow>, Error>),
     Teams(Vec<League>, Result<Vec<MeFollow>, Error>),
+    Alerts(Result<PhoneAlerts, Error>),
+    AlertsOn(Done<PhoneAlerts>),
+    AlertsOff(Done<()>),
     Again { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>), Error> },
     Shown { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>, Vec<TimelineStakes>), Error> },
 }
@@ -225,7 +238,19 @@ fn send<T: Transport + ?Sized>(t: &T, a: PhoneAsk) -> Option<PhoneAnswer> {
             });
             PhoneAnswer::Ensured { day, result }
         }
-        PhoneAsk::Links(_) | PhoneAsk::Search(_) | PhoneAsk::Teams(_) | PhoneAsk::Again { .. } | PhoneAsk::Shown { .. } => return None,
+        PhoneAsk::AlertsOn { key, token } => {
+            let body = json!({ "token": token.0, "environment": alerts::ENVIRONMENT });
+            PhoneAnswer::AlertsOn(post(t, "/api/v1/alerts/phone", &key, &body).and_then(|v| {
+                serde_json::from_value(v.unwrap_or_default()).map_err(|e| ActionError::Uncertain(format!("unreadable answer: {e}")))
+            }))
+        }
+        PhoneAsk::AlertsOff { key } => PhoneAnswer::AlertsOff(post(t, "/api/v1/alerts/phone/remove", &key, &json!({})).map(|_| ())),
+        PhoneAsk::Alerts
+        | PhoneAsk::Links(_)
+        | PhoneAsk::Search(_)
+        | PhoneAsk::Teams(_)
+        | PhoneAsk::Again { .. }
+        | PhoneAsk::Shown { .. } => return None,
     })
 }
 
@@ -236,6 +261,7 @@ impl PhoneAsk {
                 let r = c.get(&format!("/api/v1/predictions/{id}/links"), &[]);
                 PhoneAnswer::Links(id, r)
             }
+            PhoneAsk::Alerts => PhoneAnswer::Alerts(c.get("/api/v1/alerts/phone", &[("environment", alerts::ENVIRONMENT)])),
             PhoneAsk::Search(q) => {
                 let r = c.search_followables(&q);
                 PhoneAnswer::Search(q, r)
@@ -270,6 +296,9 @@ impl PhoneAsk {
             PhoneAsk::SaveLeagues { .. } => PhoneAnswer::LeaguesSaved(Ok(())),
             PhoneAsk::Links(id) => PhoneAnswer::Links(id, Ok(Links { portfolio: PORTFOLIO.into(), ..Links::default() })),
             PhoneAsk::Ensure { day, .. } => PhoneAnswer::Ensured { day, result: Ok(Ensured { games: 0, loading: false }) },
+            PhoneAsk::Alerts => PhoneAnswer::Alerts(Ok(PhoneAlerts { available: true, on: false })),
+            PhoneAsk::AlertsOn { .. } => PhoneAnswer::AlertsOn(Ok(PhoneAlerts { available: true, on: true })),
+            PhoneAsk::AlertsOff { .. } => PhoneAnswer::AlertsOff(Ok(())),
             PhoneAsk::Search(q) => {
                 let found = super::following::demo(&League::ALL, &q);
                 PhoneAnswer::Search(q, Ok(found))
@@ -643,6 +672,9 @@ impl State {
                     fantasy::reread(self, false);
                 }
             }
+            PhoneAnswer::Alerts(r) => return alerts::read(self, r),
+            PhoneAnswer::AlertsOn(r) => alerts::turned_on(self, r),
+            PhoneAnswer::AlertsOff(r) => alerts::turned_off(self, r),
             PhoneAnswer::Search(q, r) => return super::following::found(self, &q, r),
             PhoneAnswer::Teams(leagues, r) => return super::following::teams(self, &leagues, r),
             PhoneAnswer::Links(id, r) => {

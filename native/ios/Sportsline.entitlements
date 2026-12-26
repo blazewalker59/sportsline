@@ -4,5 +4,7 @@
 <dict>
   <!-- Sign-in's way back into the app (docs/design/iphone.md). -->
   <key>com.apple.developer.associated-domains</key><array><string>webcredentials:sportsline.dev</string></array>
+  <!-- Alerts (docs/design/iphone.md): TestFlight and the App Store both use Apple's production service. -->
+  <key>aps-environment</key><string>production</string>
 </dict>
 </plist>

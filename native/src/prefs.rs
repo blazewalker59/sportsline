@@ -46,6 +46,9 @@ pub struct Prefs {
     /// The race is open on a Matchup (the phone's, where it's one line until it's asked for).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub race_open: bool,
+    /// Who turned Alerts on, on this phone: their Viewer id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alerts_on: Option<String>,
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 

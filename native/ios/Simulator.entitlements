@@ -4,5 +4,6 @@
 <dict>
   <!-- Simulator builds only (build-rust.sh): a made-up team, so the Keychain works there. -->
   <key>application-identifier</key><string>SIMULATOR0.dev.sportsline.phone.dev</string>
+  <key>aps-environment</key><string>development</string>
 </dict>
 </plist>
