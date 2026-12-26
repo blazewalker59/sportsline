@@ -293,7 +293,12 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
       expect(res.status).toBe(200)
       return currentCardSchema.parse(await res.json())
     }
-    const nothing = { cardId: null, timestamp: null, state: null }
+    const nothing = {
+      cardId: null,
+      timestamp: null,
+      state: null,
+      canShow: [],
+    }
 
     it('keeps a phone only while its Alerts are on', async () => {
       const refused = await register()
@@ -415,6 +420,94 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
       // An older app again: it says nothing.
       await register()
       expect(await shown()).toMatchObject({ legs: [{ state: 'paused' }] })
+    })
+
+    describe('show', () => {
+      const show = (over: object = {}, token = phone.token) =>
+        call(
+          '/live-activity/show',
+          { environment: 'production', ...over },
+          token,
+        )
+      const shown = async (over?: object) => {
+        const res = await show(over)
+        expect(res.status).toBe(200)
+        return currentCardSchema.parse(await res.json())
+      }
+
+      it('brings back a swiped card, and lights it once it’s proven', async () => {
+        const { id } = await up()
+        await call(`/live-activity/cards/${id}/remove`, { reason: 'dismissed' })
+        expect(await status()).toMatchObject({
+          cardId: null,
+          canShow: ['gm_1'],
+        })
+        const before = sent.length
+        const got = await shown({ gameId: 'gm_1' })
+        expect(got).toMatchObject({
+          on: true,
+          state: { games: [{ id: 'gm_1' }] },
+        })
+        expect(got.cardId).not.toBe(id)
+        expect(await status()).toEqual(got)
+        expect(sent.length).toBe(before)
+        await call(`/live-activity/cards/${got.cardId}`, {
+          updateToken: UPDATE,
+        })
+        await deliver()
+        expect(pushed().slice(before)).toEqual(['update'])
+      })
+
+      it('has nothing for a phone that isn’t registered, or no Game', async () => {
+        expect(await shown()).toEqual({
+          available: true,
+          on: false,
+          ...nothing,
+        })
+        await alertsOn()
+        await register()
+        expect(await shown()).toEqual({ available: true, on: true, ...nothing })
+        expect((await show({ environment: 'development' })).status).toBe(400)
+        expect((await show({ gameId: '' })).status).toBe(400)
+      })
+
+      it('is this phone’s own, and an Agent can’t', async () => {
+        await up()
+        const { createToken } = await import('@/lib/agents/tokens')
+        const other = await createToken(
+          db,
+          'u2',
+          'P',
+          ['read'],
+          new Date(),
+          'device',
+        )
+        const before = sent.length
+        expect(
+          await (await show({ gameId: 'gm_1' }, other.token)).json(),
+        ).toEqual({ available: false, on: false, ...nothing })
+        const agent = await createToken(
+          db,
+          'u1',
+          'Bot',
+          ['read'],
+          new Date(),
+          'agent',
+        )
+        expect((await show({}, agent.token)).status).toBe(403)
+        expect(sent.length).toBe(before)
+      })
+
+      it('answers 429 past ten an hour', async () => {
+        await up()
+        for (let i = 0; i < 10; i++) {
+          await shown()
+          await pass(31_000)
+        }
+        const res = await show()
+        expect(res.status).toBe(429)
+        expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(3_000)
+      })
     })
 
     it('ends the card at sign-out', async () => {

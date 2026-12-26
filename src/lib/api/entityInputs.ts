@@ -17,6 +17,7 @@ import { alertLevelsInput } from '@/lib/push/levels'
 import {
   cardPhoneInput,
   cardRemovedInput,
+  cardShowInput,
   cardStartTokenInput,
   cardUpdateTokenInput,
 } from '@/lib/liveCard/schema'
@@ -37,6 +38,7 @@ export const ENTITY_INPUTS = {
   'phone-alerts-on.input': phoneTokenInput,
   'live-activity.input': cardPhoneInput,
   'live-activity-phone.input': cardStartTokenInput,
+  'live-activity-show.input': cardShowInput,
   'live-activity-card.input': cardUpdateTokenInput,
   'live-activity-card-remove.input': cardRemovedInput,
 } as const

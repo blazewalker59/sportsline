@@ -121,6 +121,8 @@ export const currentCardSchema = cardPhoneSchema
     /** The last push's `timestamp`, epoch seconds. */
     timestamp: int().nullable(),
     state: cardStateSchema.nullable(),
+    /** Their live Games `POST /live-activity/show` would put on a card now. */
+    canShow: z.array(z.string()),
   })
   .meta({ id: 'LiveCardCurrent' })
 
@@ -135,6 +137,11 @@ const activityToken = z
   .transform((t) => t.toLowerCase())
 
 export const cardPhoneInput = z.object({ environment })
+export const cardShowInput = z.object({
+  environment,
+  /** The Game to make large; left out when none was chosen. */
+  gameId: z.string().min(1).max(200).optional(),
+})
 export const cardStartTokenInput = z.object({
   environment,
   startToken: activityToken,

@@ -16,6 +16,8 @@ ADR 0015 removed a Live Activity driven through someone else's webhook for one p
 
 **A start is never retried in a loop.** At most 4 a day a phone, 30 minutes apart. One that isn't answered in 3 minutes is given up on, and its Games stay with Alerts; two in a row stop starts until the app is heard from. Only a clear refusal is tried once more. A card swiped away isn't started again for the Games it held. Installing an app update takes the card down as well, and the new build then reports it as if swiped. So a card reported gone by a build that never sent its token counts as lost, and its Games may have one more start, once, within the same limits.
 
+**Asked for, the app puts it up.** A tap in the open app brings the card back (`show`), past any swipe or limit. The server makes the card and its id, and sends no start, so nothing can arrive twice: it replaces whatever card was on record, and an earlier start still on its way has its token refused. The same proof holds: Alerts until the token comes. Ten an hour, so a stuck app can't loop.
+
 **Renewal.** iOS ends a card at 8 hours. From 7 h 15 min the next moment is sent as a new card's start, since every start must alert; at 7 h 45 min it's renewed anyway. The old card stays until the new one's token arrives, and a moment whose new card hasn't answered in a minute goes to the old card too.
 
 **Priority 10 is for scores and moments.** Apple limits it without saying how far. We stop at 40 an hour, 15 where the person has turned frequent updates off, and scores fall to priority 5 at half that. Basketball scores and clocks are always 5.

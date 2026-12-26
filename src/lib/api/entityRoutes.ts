@@ -50,12 +50,14 @@ import {
   forgetCardPhone,
   readCurrentCard,
   saveCardPhone,
+  showCard,
   tellCard,
 } from '@/lib/liveCard/phones'
 import {
   cardIdInput,
   cardPhoneInput,
   cardRemovedInput,
+  cardShowInput,
   cardStartTokenInput,
   cardUpdateTokenInput,
 } from '@/lib/liveCard/schema'
@@ -236,6 +238,13 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
     scope: 'account',
     handle: ({ ctx, body, device }) =>
       saveCardPhone(ctx, device!.tokenId, cardStartTokenInput.parse(body)),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/live-activity\/show$/,
+    scope: 'account',
+    handle: ({ ctx, body, device }) =>
+      showCard(ctx, device!.tokenId, cardShowInput.parse(body)),
   },
   {
     method: 'POST',
