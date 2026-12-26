@@ -75,13 +75,20 @@ its navigation stack; the Mac app doesn't build it.
   shown goes to its top. Activity and Players are read
   as soon as the league is, so they open filled; History, seldom opened, is read on its first tap.
   - A swipe on Matchup goes to the league's next one or the one before, the Viewer's own first and then as League lists
-    them. The page follows the finger; those either side are read ahead. Dots over the score say which it is. A finger on a
+    them. They go round: after the last is the first. The page follows the finger, and one still on its way is taken hold
+    of where it is; those either side are read ahead. A league with one Matchup has nothing to swipe. Dots over the score say which it is. A finger on a
     stat table scrolls the table, and one from the screen's left edge goes back.
   - The race is one line with its shape until it's tapped, and stays as it was left on this iPhone.
   - Matchup: the score, the race or the categories and days, and both Lineups. Its score stays in one line under the tabs
     once its card has scrolled away. A name opens the Player, a figure its breakdown.
   - League: the other Matchups open in the Matchup tab, with "Your Matchup" over the score, and pinned with it, as the way back.
   - Players: the tabs go up with the list; the search (a key until it's wanted), the filters and the column heads stay.
+  - Under each available Player's name is their next Game an add would be in time for: bold on a plate on the day an add
+    made now takes effect, by the day the add sheet itself shows (`landsOn`), and quiet when it's later. One already
+    on, over or put off isn't next. Time is the phone's, and after noon unless it says AM. The Game is never cut; the Team
+    before it goes first. The sheet says it too. It reads the server's `nextGame`, and `upcoming` (the next few, each
+    with ESPN's `period`) where there is one: without it, a Team playing tonight can't show tomorrow's Game once today
+    is locked.
   - A wide stat table's names close up to a photo and a last name as the figures scroll, by just as much as they move, and
     open out again on the way back.
   - Who Has? comes up over the Timeline as on the web. Connecting leagues stays on the web. A

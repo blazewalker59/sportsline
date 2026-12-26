@@ -67,6 +67,8 @@ pub struct Face {
     pub injury: Option<String>,
     /// Their place in the Viewer's Lineup.
     pub slot: Option<String>,
+    /// Someone to add, as the list had them: what their next Game is read from.
+    pub listed: Option<Box<AvailablePlayer>>,
 }
 
 impl From<&AvailablePlayer> for Face {
@@ -79,6 +81,7 @@ impl From<&AvailablePlayer> for Face {
             shot: p.headshot.clone(),
             injury: p.injury.clone(),
             slot: None,
+            listed: Some(Box::new(p.clone())),
         }
     }
 }
@@ -93,6 +96,7 @@ impl From<&RosterPlayer> for Face {
             shot: p.headshot.clone(),
             injury: p.injury.clone(),
             slot: Some(p.slot.clone()),
+            listed: None,
         }
     }
 }

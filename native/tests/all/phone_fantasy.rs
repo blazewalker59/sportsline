@@ -763,10 +763,6 @@ fn a_swipe_goes_to_the_leagues_next_matchup() {
         assert!((rect(&rt, &key).unwrap()[0] - 16.0).abs() < 0.5, "{:?}", rect(&rt, &key));
         assert!(rect(&rt, "matchup-score").is_some() && rect(&rt, "waiting").is_none(), "it has its score");
     }
-    // Past the last there's nothing.
-    hold(&mut rt, at, (-240.0, 6.0));
-    let_go(&mut rt, at, (-240.0, 6.0));
-    assert_eq!(team(&rt), *all.last().unwrap());
     // And back, then all the way back at once.
     hold(&mut rt, (60.0, at.1), (240.0, 6.0));
     let_go(&mut rt, (60.0, at.1), (240.0, 6.0));
@@ -942,4 +938,196 @@ fn the_race_is_a_line_until_its_opened() {
     assert!(rect(&rt, "race").unwrap()[3] > 200.0, "still open");
     tap(&mut rt, "race-toggle");
     assert_eq!(rect(&rt, "race").unwrap()[3], line[3]);
+}
+
+/// How far the row of Matchups stands from where the one in view belongs, a frame at a time.
+fn trace(rt: &mut Runtime<State>, path: &[(f32, f32)], t0: f64, after: usize) -> Vec<f32> {
+    let mut out = vec![];
+    let seen = |rt: &Runtime<State>| {
+        let all: Vec<f32> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key.as_deref().is_some_and(|k| {
+                        k.starts_with("matchup-own")
+                            || k.strip_prefix("matchup-").is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
+                    })
+            })
+            .map(|e| e.rect[0])
+            .collect();
+        all.into_iter().min_by(|a, b| (a - 16.0).abs().total_cmp(&(b - 16.0).abs())).unwrap() - 16.0
+    };
+    rt.touch(1, rune::TouchPhase::Started, path[0].0, path[0].1, t0);
+    rt.frame(1.0 / 60.0);
+    out.push(seen(rt));
+    for (i, p) in path.iter().enumerate().skip(1) {
+        rt.touch(1, rune::TouchPhase::Moved, p.0, p.1, t0 + i as f64 / 60.0);
+        rt.frame(1.0 / 60.0);
+        out.push(seen(rt));
+    }
+    let l = path[path.len() - 1];
+    rt.touch(1, rune::TouchPhase::Ended, l.0, l.1, t0 + path.len() as f64 / 60.0);
+    for _ in 0..after {
+        rt.frame(1.0 / 60.0);
+        out.push(seen(rt));
+    }
+    out
+}
+
+fn flick(sign: f32) -> Vec<(f32, f32)> {
+    (0..8).map(|i| (200.0 + sign * 22.0 * i as f32, 300.0)).collect()
+}
+
+/// Every frame of it: with the finger while it's down, on from there when it's let go, and to rest
+/// without ever turning back.
+fn smooth(frames: &[f32], sign: f32, what: &str) {
+    let w = PHONE.0.0;
+    // One page's place is the same as the next one's, a screen on.
+    let way = |a: f32, b: f32| (b - a + w * 1.5).rem_euclid(w) - w * 0.5;
+    for (i, f) in frames.windows(2).enumerate() {
+        let d = way(f[0], f[1]) * sign;
+        assert!((-0.6..70.0).contains(&d), "{what}: {d} at frame {i} of {frames:.0?}");
+    }
+    assert!(frames.last().unwrap().abs() < 0.6, "{what}: at rest {frames:.0?}");
+}
+
+#[test]
+fn the_matchups_go_round() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    let all = rt.state.matchups_of(LEAGUE);
+    let mut t = 1.0;
+    for sign in [1.0, -1.0] {
+        // More than once round, resting on each.
+        for n in 1..=all.len() + 1 {
+            smooth(&trace(&mut rt, &flick(sign), t, 45), sign, &format!("{n} on, {sign}"));
+            let n = n as i64 * -(sign as i64) + if sign < 0.0 { -(all.len() as i64 + 1) } else { 0 };
+            assert_eq!(team(&rt), all[n.rem_euclid(all.len() as i64) as usize]);
+            assert!(rect(&rt, "waiting").is_none() && rect(&rt, "matchup-score").is_some());
+            t += 2.0;
+        }
+        assert_eq!(team(&rt), if sign > 0.0 { all[all.len() - 1] } else { None });
+    }
+    // One after another before the last has come to rest: each is taken from where it is.
+    for sign in [-1.0, 1.0] {
+        let mut frames = vec![];
+        for _ in 0..all.len() * 10 - 1 {
+            frames.extend(trace(&mut rt, &flick(sign), t, 5));
+            t += 0.3;
+        }
+        frames.extend(trace(&mut rt, &flick(sign), t, 45));
+        smooth(&frames, sign, "fast");
+        t += 2.0;
+    }
+    assert_eq!(team(&rt), None);
+    // Let go too soon, at the first: back the way it came, and still the first.
+    let frames = trace(&mut rt, &(0..12).map(|i| (100.0 + 60.0 * (i as f32 / 4.0).min(1.0), 300.0)).collect::<Vec<_>>(), t, 45);
+    assert!(
+        team(&rt).is_none() && frames.last().unwrap().abs() < 0.6 && frames.windows(2).all(|f| (f[1] - f[0]).abs() < 30.0),
+        "{frames:.0?}"
+    );
+    // Touched on its way, and let go: it goes on to where it was going.
+    trace(&mut rt, &flick(-1.0), t + 2.0, 4);
+    trace(&mut rt, &[(200.0, 300.0), (200.0, 300.0)], t + 2.3, 45);
+    assert_eq!(team(&rt), all[1]);
+}
+
+/// Of two, the other comes in from the side it's swiped from; of one, nothing moves.
+#[test]
+fn a_league_of_two_matchups_or_one() {
+    for others in [1, 0] {
+        let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+        rt.update(|s, _| {
+            let l = leagues(s).leagues.iter_mut().find(|l| l.id == LEAGUE).unwrap();
+            l.matchup.as_mut().unwrap().others.as_mut().unwrap().truncate(others);
+        });
+        open(&mut rt, Page::League(LEAGUE.into()));
+        let all = rt.state.matchups_of(LEAGUE);
+        assert_eq!(all.len(), others + 1);
+        let mut t = 1.0;
+        for (n, sign) in [1.0, 1.0, -1.0, -1.0, -1.0].into_iter().enumerate() {
+            let frames = trace(&mut rt, &flick(sign), t, 45);
+            t += 2.0;
+            if others == 0 {
+                assert!(frames.iter().all(|x| x.abs() < 0.1), "{frames:?}");
+                assert!(rect(&rt, "matchup-place").is_none());
+            } else {
+                smooth(&frames, sign, "of two");
+                assert_eq!(team(&rt), all[(n + 1) % 2]);
+            }
+        }
+    }
+}
+
+/// Reduce Motion: it's under the finger while it's held, and then there at once. VoiceOver's own way goes round too.
+#[test]
+fn the_matchups_go_round_without_motion() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    rt.set_system_reduced_motion(true);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    let all = rt.state.matchups_of(LEAGUE);
+    let frames = trace(&mut rt, &flick(1.0), 1.0, 5);
+    assert_eq!(team(&rt), all[all.len() - 1]);
+    assert!(frames[7].abs() > 100.0 && frames[8..].iter().all(|x| x.abs() < 0.6), "{frames:.0?}");
+    for (by, want) in [(1, all[0]), (1, all[1]), (-1, all[0]), (-1, all[all.len() - 1])] {
+        rt.update(|s, tx| sportsline::phone::matchup::turn(s, LEAGUE, by, tx));
+        settle(&mut rt);
+        assert_eq!(team(&rt), want);
+        assert!((rect(&rt, "matchup-score").unwrap()[0]) >= 0.0 && rect(&rt, "waiting").is_none());
+    }
+}
+
+/// When each plays next is whole beside their photo on every phone and text size, with the names opened
+/// out and closed up, and doesn't cost a row.
+#[test]
+fn a_players_next_game_is_never_cut() {
+    every(|rt, _, what| {
+        who_is_available(rt, 1);
+        let day = sportsline::ui::matchup::sports_today(&rt.state);
+        let at = |days: i64, minutes: i64| {
+            let day = (day + chrono::Duration::days(days)).and_hms_opt(5, 0, 0).unwrap().and_utc();
+            (day + chrono::Duration::minutes(minutes)).timestamp_millis()
+        };
+        tap_state(rt, |s| {
+            let lands = json!({ "enabled": true, "roster": [], "budget": null, "landsOn": { "period": 40, "date": null, "isNow": true }, "moves": [] });
+            s.moves.insert(demo::NBA.into(), Load::Ready(serde_json::from_value(lands).unwrap()));
+            let Load::Ready(p) = &mut s.players.as_mut().unwrap().load else { panic!("Players") };
+            for (i, p) in p.tables[0].players.iter_mut().enumerate() {
+                let (days, minutes, home) = [(0, 22 * 60 + 30, true), (1, 19 * 60, false), (9, 19 * 60, false), (0, 0, true)][i % 4];
+                p.waivers = false;
+                p.next_game = (i % 4 < 3).then(|| {
+                    let g = json!({ "startsAt": at(days, minutes), "opponent": "WSH", "home": home, "tbd": false });
+                    serde_json::from_value(g).unwrap()
+                });
+            }
+        });
+        let fits = |rt: &Runtime<State>, when: &str| {
+            let all = rt.elements();
+            let games: Vec<_> = all.iter().filter(|e| !e.exiting && e.key.as_deref() == Some("next-game")).collect();
+            assert!(games.len() > 6, "{what}: {}", games.len());
+            for g in games {
+                let who = all
+                    .iter()
+                    .rfind(|e| {
+                        g.path.starts_with(&format!("{}/", e.path))
+                            && e.key.as_deref().is_some_and(|k| k.starts_with("available-") && !k.contains("table"))
+                    })
+                    .unwrap();
+                assert!(g.rect[0] + g.rect[2] <= who.rect[0] + who.rect[2] + 0.6, "{what}, {when}: {:?} in {:?}", g.rect, who.rect);
+            }
+        };
+        fits(rt, "open");
+        let path = rt
+            .elements()
+            .iter()
+            .rfind(|e| !e.exiting && e.key.as_deref() == Some("figures") && e.path.contains("available"))
+            .unwrap()
+            .path
+            .clone();
+        rt.update(move |_, tx| tx.scroll_to_instant(path, 300.0, 0.0));
+        settle(rt);
+        fits(rt, "closed up");
+        home(rt);
+    });
 }

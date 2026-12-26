@@ -137,11 +137,45 @@ pub enum Turning {
     Until(f64),
 }
 
+/// Laps with a name of their own: enough that no two of the same Matchup, side by side, share one.
+const LAPS: i64 = 4;
+
+/// The league's Matchups go round: after the last is the first. Each has its place in an endless
+/// row, so going past the last is going on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ring {
+    /// How many times it's been round.
+    lap: i64,
+    /// The one in view when a finger first came down, which the others are placed around until it's all at
+    /// rest: nothing is laid out afresh as it's let go, and no place is far enough along to be inexact.
+    from: i64,
+    /// Where a finger found the one in view, still on its way.
+    grab: f32,
+    /// Let go: from where, how fast and when.
+    thrown: (f32, f32, f64),
+}
+
+impl Ring {
+    fn along(&self, slot: i64) -> f32 {
+        (slot - self.from) as f32
+    }
+}
+
 fn place(s: &State, id: &str) -> (Vec<Option<i64>>, usize) {
     let all = s.matchups_of(id);
     let now = s.fx.leagues.get(id).and_then(|e| e.other_team());
     let at = all.iter().position(|t| *t == now).unwrap_or(0);
     (all, at)
+}
+
+/// The one in the `slot`th place of the row, of `n`: which it is, and the lap it's in.
+fn round(slot: i64, n: usize) -> (usize, i64) {
+    let n = n.max(1) as i64;
+    (slot.rem_euclid(n) as usize, slot.div_euclid(n))
+}
+
+fn ring<'a>(s: &'a mut State, id: &str) -> &'a mut Ring {
+    &mut s.phone.fantasy.leagues.entry(id.to_string()).or_default().ring
 }
 
 fn turning<'a>(s: &'a mut State, id: &str) -> &'a mut Turning {
@@ -165,11 +199,19 @@ pub fn poll(s: &mut State, id: &str, tx: &mut Tx) -> bool {
     true
 }
 
+/// Another takes its place at once, whatever was moving.
+pub fn still(s: &mut State, id: &str) {
+    *turning(s, id) = Turning::No;
+}
+
 /// The next or the one before, without a finger (VoiceOver's actions).
-fn turn(s: &mut State, id: &str, by: isize, tx: &mut Tx) {
+pub fn turn(s: &mut State, id: &str, by: i64, tx: &mut Tx) {
     let (all, at) = place(s, id);
-    let Some(to) = at.checked_add_signed(by).and_then(|i| all.get(i)) else { return };
-    s.turn_to(id, *to);
+    if all.len() < 2 {
+        return;
+    }
+    still(s, id);
+    s.turn_to(id, all[round(at as i64 + by, all.len()).0]);
     if let Some(m) = fx::matchup_in_view(s, id) {
         let said = format!("{} against {}", m.mine.name, m.opponent.as_ref().map_or("nobody", |o| o.name.as_str()));
         tx.announce(said, rune::LiveRegion::Polite);
@@ -178,40 +220,59 @@ fn turn(s: &mut State, id: &str, by: isize, tx: &mut Tx) {
 
 fn dragged(s: &mut State, id: &str, step: f32, still: bool, d: &mut Drag, tx: &mut Tx) {
     let (all, at) = place(s, id);
-    let home = -(at as f32) * step;
-    // Past the first and the last it gives a little.
-    let end = (d.dx > 0.0 && at == 0) || (d.dx < 0.0 && at + 1 == all.len());
+    let mut ring_ = *ring(s, id);
+    let slot = ring_.lap * all.len() as i64 + at as i64;
+    if d.phase == Phase::Down && *turning(s, id) == Turning::No {
+        ring_.from = slot;
+        ring(s, id).from = slot;
+    }
+    let home = -ring_.along(slot) * step;
     match d.phase {
         Phase::Down => {
+            // One still on its way is taken hold of where it is.
+            let grab = match *turning(s, id) {
+                Turning::Until(_) => {
+                    let (x, v, t) = ring_.thrown;
+                    TURN.sample(x, v, 0.0, (tx.clock() - t).max(0.0) as f32).0
+                }
+                _ => 0.0,
+            };
+            ring(s, id).grab = grab;
             *turning(s, id) = Turning::Finger;
             s.read_beside(id);
-            ALONG.with(|a| a.snap(along(home)));
+            ALONG.with(|a| a.snap(along(home + grab)));
         }
         Phase::Move => {
-            let dx = if end { d.dx * 0.25 } else { d.dx };
-            ALONG.with(|a| a.snap(along(home + dx)));
+            ALONG.with(|a| a.snap(along(home + ring_.grab + d.dx)));
             tx.live_only();
         }
         Phase::Up => {
             let speed = d.velocity()[0];
-            // Far enough, or thrown; and not thrown back.
-            let gone = d.dx.abs() > step * 0.4 || (speed.abs() > 350.0 && speed * d.dx > 0.0 && d.dx.abs() > 12.0);
-            let back = speed.abs() > 350.0 && speed * d.dx < 0.0;
-            let to = if d.dx < 0.0 { at + 1 } else { at.saturating_sub(1) };
-            let to = if d.cancelled() || end || !gone || back || d.dx == 0.0 { at } else { to };
-            if to != at {
+            let far = ring_.grab + d.dx;
+            // Thrown, or far enough; a touch that hardly moved is neither.
+            let moved = d.dx.abs() > 12.0 && !d.cancelled();
+            let thrown = speed.abs() > 350.0;
+            let by = match (moved, thrown) {
+                (true, true) if speed * d.dx > 0.0 => -d.dx.signum() as i64,
+                (true, false) if far * d.dx > 0.0 && far.abs() > step * 0.4 => -d.dx.signum() as i64,
+                _ => 0,
+            };
+            if by != 0 {
+                let (to, lap) = round(slot + by, all.len());
                 s.turn_to(id, all[to]);
+                ring(s, id).lap = lap;
                 tx.haptic(rune::Haptic::Selection);
             }
-            let rest = along(-(to as f32) * step);
+            let rest = along(-ring_.along(slot + by) * step);
             if still {
                 ALONG.with(|a| a.snap(rest));
                 *turning(s, id) = Turning::No;
             } else {
-                ALONG.with(|a| a.set_with_velocity(rest, along(if end { 0.0 } else { speed })));
-                let due = tx.clock() + SETTLED;
-                *turning(s, id) = Turning::Until(due);
-                tx.wake_at(due);
+                ALONG.with(|a| a.set_with_velocity(rest, along(speed)));
+                let now = tx.clock();
+                ring(s, id).thrown = (far + by as f32 * step, speed, now);
+                *turning(s, id) = Turning::Until(now + SETTLED);
+                tx.wake_at(now + SETTLED);
             }
         }
     }
@@ -230,15 +291,12 @@ fn marks(id: &str, at: usize, of: usize, k: Sig) -> Option<El> {
     } else {
         r = r.children((0..of).map(|i| el().size(5.0, 5.0).radius(2.5).fill(if i == at { k.fg } else { k.muted.alpha(0.4) })));
     }
-    if at + 1 < of {
-        let id = id.to_string();
-        r = r.a11y_action("next-matchup", "Next Matchup", move |s: &mut State, tx: &mut Tx| turn(s, &id, 1, tx));
-    }
-    if at > 0 {
-        let id = id.to_string();
-        r = r.a11y_action("previous-matchup", "Previous Matchup", move |s: &mut State, tx: &mut Tx| turn(s, &id, -1, tx));
-    }
-    Some(r)
+    let (next, before) = (id.to_string(), id.to_string());
+    Some(r.a11y_action("next-matchup", "Next Matchup", move |s: &mut State, tx: &mut Tx| turn(s, &next, 1, tx)).a11y_action(
+        "previous-matchup",
+        "Previous Matchup",
+        move |s: &mut State, tx: &mut Tx| turn(s, &before, -1, tx),
+    ))
 }
 
 /// The Matchup in view, and while it's being moved the ones either side.
@@ -247,21 +305,36 @@ pub fn view(s: &State, l: &FantasyLeague, own_m: &Matchup, body: El, f: Frame) -
     let (all, at) = place(s, id);
     let width = f.width - 32.0;
     let step = width + GAP;
-    let turning = s.phone.fantasy.leagues.get(id).map(|l| l.turning).unwrap_or_default();
+    let (turning, ring) = s.phone.fantasy.leagues.get(id).map(|l| (l.turning, l.ring)).unwrap_or_default();
+    let slot = ring.lap * all.len() as i64 + at as i64;
     // At rest the one in view stands where any screen does; moving, each has its place in the row.
     let rest = turning == Turning::No;
     if rest {
         ALONG.with(|a| a.snap(along(0.0)));
     }
-    let key = |i: usize| match all[i] {
-        None => "matchup-own".to_string(),
-        Some(t) => format!("matchup-{t}"),
+    // Of two, the one before is also the one after: the lap tells them apart.
+    let key = |i: usize, lap: i64| {
+        let which = all[i].map_or("own".to_string(), |t| t.to_string());
+        match lap.rem_euclid(LAPS) {
+            0 => format!("matchup-{which}"),
+            lap => format!("matchup-{which}~{lap}"),
+        }
     };
-    let one = |i: usize| page(s, l, own_m, all[i], (i, all.len()), i == at, f).key(key(i)).w(width).min_w(0.0);
-    let mut strip = col().key("matchups").w_full().child(one(at).ml(if rest { 0.0 } else { at as f32 * step }));
-    if !rest {
-        for i in [at.checked_sub(1), Some(at + 1).filter(|i| *i < all.len())].into_iter().flatten() {
-            strip = strip.child(one(i).absolute(i as f32 * step, 0.0).inert().a11y_hidden());
+    let one = |slot_: i64| {
+        let (i, lap) = round(slot_, all.len());
+        page(s, l, own_m, all[i], (i, all.len()), slot_ == slot, f).key(key(i, lap)).w(width).min_w(0.0)
+    };
+    let mut strip = col().key("matchups").w_full();
+    if rest || all.len() < 2 {
+        strip = strip.child(one(slot));
+    } else {
+        // Taken hold of on its way in, the one it follows can still be seen past its neighbour.
+        let past = |on: bool| if on { 2 } else { 1 };
+        let held = turning == Turning::Finger;
+        let seen = slot - past(held && ring.grab > 1.0)..=slot + past(held && ring.grab < -1.0);
+        for i in std::iter::once(ring.from).chain(seen.filter(|i| *i != ring.from)) {
+            let e = if i == ring.from { one(i) } else { one(i).absolute(ring.along(i) * step, 0.0) };
+            strip = strip.child(if i == slot { e } else { e.inert().a11y_hidden() });
         }
     }
     let strip = strip.live_offset(ALONG.with(|a| a.smooth(TURN)));

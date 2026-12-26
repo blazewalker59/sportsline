@@ -217,6 +217,17 @@ pub struct Counts {
 }
 
 impl LandsOn {
+    /// The day `effect` names, as a Sports Day: in football, one of the week's.
+    pub fn day(&self, by: Counts, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+        let ahead = by.now.map(|now| self.period - now).filter(|n| *n >= 0);
+        match (self.is_now, self.date) {
+            (true, _) => Some(today),
+            (_, Some(d)) => Some(d),
+            _ if by.weeks => Some(today + chrono::Duration::weeks(ahead?)),
+            _ => ahead.filter(|n| *n == 1).map(|n| today + chrono::Duration::days(n)),
+        }
+    }
+
     /// "Takes effect today", "Takes effect Saturday, December 26", or football's "Takes effect Week 17".
     /// A day has no date while ESPN's schedule is down: then "tomorrow" if it's the next one, else "later".
     pub fn effect(&self, by: Counts) -> String {
@@ -354,8 +365,36 @@ pub struct AvailablePlayer {
     pub headshot: Option<String>,
     #[serde(default)]
     pub team_logo: Option<String>,
+    /// Their Team's next Game, which can be on already.
+    #[serde(default)]
+    pub next_game: Option<ProGame>,
+    /// Their Team's next few, where the server says: what's after the one today.
+    #[serde(default)]
+    pub upcoming: Option<Vec<ProGame>>,
     #[serde(default)]
     pub cells: std::collections::BTreeMap<String, String>,
+}
+
+/// A Game on ESPN's schedule for one of its Teams.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProGame {
+    /// Epoch milliseconds.
+    pub starts_at: i64,
+    pub opponent: Option<String>,
+    pub home: bool,
+    /// The day is known, the time isn't.
+    #[serde(default)]
+    pub tbd: bool,
+    /// ESPN's scoring period, as `LandsOn` counts them.
+    #[serde(default)]
+    pub period: Option<i64>,
+}
+
+impl ProGame {
+    pub fn at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::from_timestamp_millis(self.starts_at)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

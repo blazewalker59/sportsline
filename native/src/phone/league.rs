@@ -14,6 +14,7 @@ use super::fantasy::{find, hero, league_mark, source};
 use super::kalshi::switch;
 use super::kalshi::{choice, figure};
 use super::nav::{self, Page};
+use super::next_game::{Days, Next};
 use super::{FADE, Frame, TOUCH, icons, timeline};
 use crate::api::accounts::{FantasyLeague, FantasyLeaguePage, LeaderPlayer, Matchup, OtherSide, ScoringLeaders, Standings, TeamPlace};
 use crate::api::actions::{AvailablePlayer, FantasyPlayers, PlayerTable, PlayersQuery};
@@ -27,7 +28,7 @@ use crate::ui::boxscore::cut_columns;
 use crate::ui::fantasy_extras as fx;
 use crate::ui::format::*;
 use crate::ui::images;
-use crate::ui::matchup::{injury_abbrev, injury_color, position, pts, score_text};
+use crate::ui::matchup::{injury_abbrev, injury_color, injury_label, position, pts, score_text};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 use crate::ui::wide::{Names, last_w};
@@ -78,6 +79,7 @@ pub struct Look {
     pub score_gone: bool,
     /// It's being swapped for the one beside it.
     pub turning: super::matchup::Turning,
+    pub ring: super::matchup::Ring,
     /// The search is open over the filters.
     pub searching: bool,
     /// The Standings as they'd be with every team's best Lineup.
@@ -154,6 +156,7 @@ pub fn select(s: &mut State, id: &str, to: Tab, tx: &mut Tx) {
 
 /// The Viewer's own Matchup, from wherever its league is shown.
 pub fn show_own(s: &mut State, id: &str, tx: &mut Tx) {
+    super::matchup::still(s, id);
     if *s.phone.nav.top() != Page::League(id.to_string()) {
         return nav::open(s, Page::League(id.to_string()), tx);
     }
@@ -967,9 +970,10 @@ fn players(s: &State, l: &FantasyLeague, look: &Look, f: Frame) -> El {
     // What's asked for isn't here yet: the rows stay, dimmed, so the columns keep their place.
     let old = d.position != p.query.position || d.offset as u32 != p.query.offset || (d.span == "recent") != p.query.recent;
     let found = format!("{} {}", num(d.found), plural(d.found, "Player", "Players"));
+    let days = Days::new(s, &l.id, &l.sport);
     for (i, t) in d.tables.iter().filter(|t| !t.players.is_empty()).enumerate() {
         let moves = super::moves::options(s, &l.id).is_some().then_some(|p: &AvailablePlayer| super::moves::table_key(s, &l.id, p, k));
-        let t = table(l, i, t, &found, p.query.flipped, moves, f).opacity(if old { 0.5 } else { 1.0 });
+        let t = table(l, i, t, &found, p.query.flipped, moves, &days, f).opacity(if old { 0.5 } else { 1.0 });
         c = c.child(if i > 0 { t.mt(12.0) } else { t });
     }
     if d.offset > 0.0 || d.more {
@@ -1084,6 +1088,25 @@ fn shut(key: &'static str, name: &str, k: Sig) -> El {
         })
 }
 
+/// When someone plays next: bold on a plate on the day an add takes effect, quiet when it's later.
+fn game(n: &Next, k: Sig) -> El {
+    let (font, ink) = if n.counts { (META_BOLD, k.fg) } else { (META, k.muted) };
+    let r = row().key("next-game").h(15.0).center_y().shrink_by(0.0).child(text(words(n)).font(font.features("\"tnum\"")).color(ink));
+    if n.counts { r.px(PLATE).radius(4.0).fill(k.fg.alpha(0.14)) } else { r }
+}
+
+/// A plate's margin beside the words on it.
+const PLATE: f32 = 4.0;
+
+fn words(n: &Next) -> String {
+    format!("{} {}", n.when, n.against).trim_end().into()
+}
+
+/// About how wide `game` sets.
+fn game_w(n: &Next) -> f32 {
+    words(n).chars().map(|c| if matches!(c, ' ' | ':') { 3.2 } else { 6.9 }).sum::<f32>() + if n.counts { 2.0 * PLATE } else { 0.0 }
+}
+
 fn search_shown(s: &mut State, on: bool) {
     if let Some(l) = look(s) {
         l.searching = on;
@@ -1100,6 +1123,7 @@ fn table(
     found: &str,
     flipped: bool,
     end: Option<impl Fn(&AvailablePlayer) -> El>,
+    days: &Days,
     f: Frame,
 ) -> El {
     const END: f32 = 50.0;
@@ -1109,9 +1133,14 @@ fn table(
     const ROUND: f32 = 10.0 + FACE + 7.0 + 5.0;
     let k = f.k;
     let room = f.width - 32.0 - 2.0 - if end.is_some() { END } else { 0.0 };
-    let wide = (room * 0.48).clamp(118.0, 170.0).floor();
+    let next: Vec<Option<Next>> = t.players.iter().map(|x| days.next(x)).collect();
+    // A Game is never cut: the names have at least its room, opened out or closed up.
+    let game_room = ROUND + next.iter().flatten().map(game_w).fold(0.0, f32::max);
+    let wide = (room * 0.48).clamp(118.0, 170.0).max(game_room).floor();
+    // Its Team stands before it where every row has the room.
+    let with_team = wide >= game_room + 30.0;
     let last = t.players.iter().map(|x| last_w(&x.name, 13.0)).fold(0.0, f32::max);
-    let narrow = (ROUND + last.clamp(58.0, 76.0)).floor();
+    let narrow = (ROUND + last.clamp(58.0, 76.0)).max(game_room).floor();
     let held = Names::new(format!("available/{}/{i}", l.id), wide, narrow);
     // The heads stop under the search and the filters.
     let stay = |e: El| super::player::ruled(e, false, k).h(TOUCH).fill(k.surface).sticky_top(TOUCH + BAR_GAP);
@@ -1163,16 +1192,26 @@ fn table(
     let title = t.title.clone().unwrap_or_else(|| found.to_string());
     let mut people = col().child(stay(row()).w_full().pl(12.0).center_y().child(label(title, k).truncate().min_w(0.0)));
     let mut figures = col().child(heads);
-    for (n, x) in t.players.iter().enumerate() {
+    for (n, (x, next)) in t.players.iter().zip(&next).enumerate() {
         let last = n + 1 == t.players.len();
         let url = fantasy_headshot(&l.sport, Some(x.espn_id), x.source_player_id.as_deref(), x.headshot.as_deref(), x.team_logo.as_deref());
-        let mut under = row().gap(4.0).center_y().min_w(0.0).child(label(x.team_abbrev.clone().unwrap_or_else(|| "—".into()), k));
-        if let Some(i) = &x.injury {
-            under = under.child(text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)));
-        }
-        if x.waivers {
-            under = under.child(held.goes(label("Waivers", k)));
-        }
+        let team = x.team_abbrev.clone().unwrap_or_else(|| "—".into());
+        let mut said = vec![x.name.clone()];
+        said.extend(x.team_abbrev.clone());
+        said.extend(x.injury.as_deref().map(|i| injury_label(i).to_string()));
+        said.extend(x.waivers.then(|| "on waivers".to_string()));
+        said.extend(next.as_ref().map(|n| n.said.clone()));
+        // The Team goes as the names close up; the Game never does.
+        let under = row().w_full().min_w(0.0).h(15.0).center_y();
+        let under = match next {
+            None => under.child(label(team, k)),
+            Some(n) => under.children(with_team.then(|| held.goes(label(team, k).pr(5.0)))).child(game(n, k)).child(held.press()),
+        };
+        // Where there's a key beside them, its clock says so.
+        let waits = (x.waivers && end.is_none()).then(|| held.goes(label("Waivers", k).pl(5.0)));
+        let under = under.children(waits);
+        // What closes up brings its own space with it.
+        let hurt = x.injury.as_deref().map(|i| text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).pl(4.0).shrink_by(0.0));
         let name = col()
             .w(0.0)
             .grow(1.0)
@@ -1181,7 +1220,13 @@ fn table(
                 row()
                     .w_full()
                     .min_w(0.0)
-                    .children(held.name(&x.name, wide - ROUND, TextStyle::new(13.0, 600.0).lh(17.0), k.fg))
+                    .children(held.name(
+                        &x.name,
+                        wide - ROUND - if hurt.is_some() { 24.0 } else { 0.0 },
+                        TextStyle::new(13.0, 600.0).lh(17.0),
+                        k.fg,
+                    ))
+                    .children(hurt)
                     .child(held.press()),
             )
             .child(under);
@@ -1195,7 +1240,7 @@ fn table(
             .center_y()
             .child(images::player_avatar(&x.name, url.as_deref(), None, FACE, k))
             .child(name);
-        let who = player_key(who, format!("available-{}", x.espn_id), &x.name, x.player_id.as_ref());
+        let who = player_key(who, format!("available-{}", x.espn_id), &said.join(", "), x.player_id.as_ref());
         people = people.child(if x.player_id.is_some() { who.press_fill(k.well) } else { who });
         let mut line = super::player::ruled(row(), last, k).h(ROW).pr(8.0).center_y();
         for (c, w) in t.columns.iter().zip(&widths) {

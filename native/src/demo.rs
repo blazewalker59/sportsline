@@ -204,7 +204,10 @@ fn act(a: Act) -> Response {
             let result = if roster.is_empty() {
                 Err(not_found("Fantasy league"))
             } else {
-                Ok(MoveOptions { enabled: true, roster, budget: None, lands_on: None, moves: vec![] })
+                {
+                    let lands_on = Some(crate::api::actions::LandsOn { period: 13, date: None, is_now: true });
+                    Ok(MoveOptions { enabled: true, roster, budget: None, lands_on, moves: vec![] })
+                }
             };
             Response::Moves { league_id, result }
         }
@@ -1204,6 +1207,7 @@ pub fn players(
         return Err(not_found("Fantasy league"));
     }
     let all = [
+        // When their Team plays next, days and Eastern hours on from the demo's Saturday.
         ("Jaxon Smith-Njigba", "SEA", "WR", 61.2, false, "12.4", "7.1"),
         ("Rico Dowdle", "DAL", "RB", 48.0, false, "10.9", "4.2"),
         ("Tucker Kraft", "GB", "TE", 39.5, true, "9.8", "5.0"),
@@ -1211,6 +1215,20 @@ pub fn players(
         ("Jalen McMillan", "TB", "WR", 22.7, true, "8.1", "3.3"),
         ("Tyjae Spears", "TEN", "RB", 18.4, false, "7.6", "1.8"),
     ];
+    // Tonight, tomorrow, and a bye.
+    let next = |i: usize| {
+        let (days, hour, home, against) = [
+            (1, 16, true, "ARI"),
+            (0, 20, false, "CHI"),
+            (1, 13, true, "MIN"),
+            (8, 16, false, "KC"),
+            (2, 20, true, "ATL"),
+            (1, 13, false, "HOU"),
+        ][i];
+        let day = chrono::NaiveDate::parse_from_str(SPORTS_DAY, "%Y-%m-%d").unwrap_or_default() + chrono::Duration::days(days);
+        let at = day.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc() + chrono::Duration::hours(hour + 5);
+        json!({ "startsAt": at.timestamp_millis(), "opponent": against, "home": home, "tbd": false })
+    };
     let words: Vec<String> = query.q.split_whitespace().map(|w| w.to_lowercase()).collect();
     let rows: Vec<Value> = all
         .iter()
@@ -1223,7 +1241,7 @@ pub fn players(
         .map(|(i, p)| {
             json!({ "espnId": 5000 + i, "name": p.0, "positionId": null, "proTeamId": null, "teamAbbrev": p.1, "injury": null,
                     "owned": p.3, "ownedChange": 0.4, "waivers": p.4, "projected": null, "stats": { "season": null, "recent": null },
-                    "nextGame": null, "cells": { "pos": p.2, "own": format!("{}%", p.3), "avg": p.5, "proj": p.6 } })
+                    "nextGame": next(i), "cells": { "pos": p.2, "own": format!("{}%", p.3), "avg": p.5, "proj": p.6 } })
         })
         .collect();
     decode(json!({

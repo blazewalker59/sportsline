@@ -7,6 +7,7 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::super::kalshi::link_key;
 use super::super::nav::{small_key, trouble};
+use super::super::next_game::{Days, Next};
 use super::super::player::ruled;
 use super::super::{Frame, TOUCH, icons, wide_key};
 use super::record::{Kind, Move, Over};
@@ -366,7 +367,7 @@ fn face(sport: &str, p: &Face, size: f32, k: Sig) -> El {
 }
 
 /// A Player's name, whole, with their Team and what else is known under it.
-fn who(sport: &str, p: &Face, size: f32, k: Sig) -> [El; 2] {
+fn who(sport: &str, p: &Face, next: Option<Next>, size: f32, k: Sig) -> [El; 2] {
     let mut under = [p.slot.clone(), p.team.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let mut spans = vec![];
     if let Some(i) = &p.injury {
@@ -374,6 +375,15 @@ fn who(sport: &str, p: &Face, size: f32, k: Sig) -> [El; 2] {
         under.push_str(&format!("{}{}", if under.is_empty() { "" } else { " · " }, injury_label(i)));
         spans.push(rune::Span { color: Some(injury_color(i, k)), ..rune::Span::new(at, under.len()).weight(600.0) });
     }
+    if let Some(n) = next {
+        let dot = if under.is_empty() { "" } else { " · " };
+        let at = under.len() + dot.len();
+        under.push_str(&format!("{dot}{} {}", n.day, n.against));
+        if n.counts {
+            spans.push(rune::Span { color: Some(k.fg), ..rune::Span::new(at, under.trim_end().len()).weight(700.0) });
+        }
+    }
+    let under = under.trim_end().to_string();
     let mut words = col().w(0.0).grow(1.0).min_w(0.0).gap(1.0);
     words = words.child(wrapping(p.who.name.clone()).font(TextStyle::new(16.0, 600.0).lh(20.0)).color(k.fg));
     if !under.is_empty() {
@@ -394,12 +404,13 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
     let face = if claim { 32.0 } else { 40.0 };
     let mut card = panel(k).key("move-card").clip_rounded(18.0);
     if let Some(p) = &x.add {
-        let r = row().key("move-in").w_full().min_w(0.0).gap(12.0).center_y().children(who(&x.sport, p, face, k));
+        let next = p.listed.as_deref().and_then(|a| Days::landing(s, &x.league_id, &x.sport, x.lands.as_ref()).next(a));
+        let r = row().key("move-in").w_full().min_w(0.0).gap(12.0).center_y().children(who(&x.sport, p, next, face, k));
         card = card.child(ruled(side(true, r, k), false, k));
     }
     let mut r = row().w_full().min_w(0.0).min_h(face).gap(12.0).center_y();
     r = match &x.drop {
-        Some(p) => r.children(who(&x.sport, p, face, k)),
+        Some(p) => r.children(who(&x.sport, p, None, face, k)),
         None => r.child(wrapping("Drop a player").font(TextStyle::new(16.0, 600.0).lh(20.0)).color(k.muted).w(0.0).grow(1.0)),
     };
     let said = x.drop.as_ref().map_or("Drop a player".to_string(), |p| format!("Drop {}. Change", p.who.name));
@@ -514,7 +525,7 @@ fn picker(s: &State, x: &super::Sheet, k: Sig) -> El {
     for p in roster {
         let p = Face::from(p);
         let on = x.drop.as_ref().is_some_and(|d| d.who.espn_id == p.who.espn_id);
-        let e = choice(format!("drop-{}", p.who.espn_id), &p.who.name, on).children(who(&x.sport, &p, 34.0, k));
+        let e = choice(format!("drop-{}", p.who.espn_id), &p.who.name, on).children(who(&x.sport, &p, None, 34.0, k));
         rows.push(e.on_press(move |s: &mut State, tx: &mut Tx| pick(s, Some(p.clone()), tx)));
     }
     let n = rows.len();

@@ -19,9 +19,10 @@ pub mod kalshi;
 pub mod league;
 #[cfg(feature = "lineup")]
 pub mod lineup;
-mod matchup;
+pub mod matchup;
 pub mod moves;
 pub mod nav;
+pub mod next_game;
 mod odds;
 mod order;
 mod play;

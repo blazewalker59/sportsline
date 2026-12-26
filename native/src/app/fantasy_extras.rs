@@ -386,8 +386,11 @@ impl State {
         let e = self.league_extras(id);
         let now = e.other_team();
         let Some(at) = all.iter().position(|t| *t == now) else { return };
-        let near = [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|i| *all.get(i)?);
-        for team_id in near.collect::<Vec<_>>() {
+        // They go round: before the first is the last.
+        let mut near: Vec<i64> = [at + all.len() - 1, at + 1].into_iter().filter_map(|i| all[i % all.len()]).collect();
+        near.retain(|t| Some(*t) != now);
+        near.dedup();
+        for team_id in near {
             let e = self.league_extras(id);
             let due = match e.beside.get(&team_id) {
                 None | Some((Load::Failed(_), _)) => true,
@@ -410,9 +413,13 @@ impl State {
     #[cfg(feature = "phone")]
     pub fn turn_to(&mut self, id: &str, to: Option<i64>) {
         let e = self.league_extras(id);
+        // The one left is still in view as it goes.
+        if let Some((team, load @ Load::Ready(_))) = e.other.take() {
+            let read = e.beside.get(&team).map_or_else(std::time::Instant::now, |b| b.1);
+            e.beside.insert(team, (load, read));
+        }
         match to {
             None => {
-                e.other = None;
                 e.reset_view();
             }
             Some(team) => match e.beside.get(&team) {

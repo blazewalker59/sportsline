@@ -556,3 +556,20 @@ fn only_moves_that_wait_stand_over_the_players() {
         assert!(e.label.as_deref().is_some_and(|l| l.starts_with("Add ") || l.starts_with("Claim ")), "{:?}", e.label);
     }
 }
+
+/// The sheet says when the one coming in plays next, and it's read from the day the sheet itself shows.
+#[test]
+fn the_sheet_says_their_next_game() {
+    let mut rt = phone();
+    players(&mut rt);
+    let day = sportsline::ui::matchup::sports_today(&rt.state) + chrono::Duration::days(1);
+    let at = day.and_hms_opt(23, 0, 0).unwrap().and_utc().timestamp_millis();
+    let p: AvailablePlayer = serde_json::from_value(serde_json::json!({
+        "espnId": 902, "name": "A B", "teamAbbrev": "LAR", "injury": null, "owned": 40, "waivers": false,
+        "nextGame": { "startsAt": at, "opponent": "SEA", "home": false, "tbd": false }
+    }))
+    .unwrap();
+    start(&mut rt, Kind::Add, Some((&p).into()));
+    let said = said(&rt);
+    assert!(said.contains(&day.format("%A").to_string()) && said.contains("@ SEA"), "{said}");
+}
