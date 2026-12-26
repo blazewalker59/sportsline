@@ -606,6 +606,26 @@ describe.skipIf(!isBun)('LiveCard', () => {
       expect(ordinary()).toHaveLength(0)
     })
 
+    it('still turn on a Final, as Kalshi settles them', async () => {
+      legs(18, 'missed', null)
+      await game('gm_1', { league: 'nba', status: 'final' })
+      await pass(15 * SEC)
+      const n = sent.length
+      await pass(2 * MIN)
+      expect(sent).toHaveLength(n)
+      // Nothing more is heard from the Game.
+      legs(18, 'hit', null)
+      await pass(75 * SEC)
+      expect(sent).toHaveLength(n + 1)
+      expect(last().aps.alert).toBeUndefined()
+      expect(last().aps['content-state']).toMatchObject({
+        stakes: [{ legs: [{ state: 'hit' }] }],
+      })
+      await pass(10 * MIN)
+      expect(only('end')).toHaveLength(1)
+      expect(await ctx.storage.getAlarm()).toBeNull()
+    })
+
     it('are new to a card from before them', async () => {
       const saved = ctx.data.get('state') as {
         phones: Record<string, { card: { sent: { legs?: string } } }>

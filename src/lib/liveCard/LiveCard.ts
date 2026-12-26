@@ -461,7 +461,10 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
       card.startedAt + LIFE_MS,
       ...(view.on && age < RENEW_BY_MS ? [card.startedAt + RENEW_BY_MS] : []),
       ...kept.flatMap((k) =>
-        k.finalAt === null ? [] : [k.finalAt + FINAL_STAYS_MS],
+        k.finalAt === null
+          ? []
+          : // Nothing more is heard of a Final, but Kalshi settles its Legs.
+            [k.finalAt + FINAL_STAYS_MS, now + MINOR_GAP_MS],
       ),
     )
     if (now < p.waitUntil) return [...wakes, p.waitUntil]

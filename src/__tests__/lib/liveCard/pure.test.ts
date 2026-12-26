@@ -71,7 +71,7 @@ const kept = (
 
 describe('the shared samples', () => {
   const files = readdirSync(samples)
-  it('are all here', () => expect(files).toHaveLength(23))
+  it('are all here', () => expect(files).toHaveLength(24))
   it.each(files.filter((f) => f !== 'odd.json'))('%s is a state', (f) => {
     const sample: unknown = JSON.parse(readFileSync(join(samples, f), 'utf8'))
     // Exactly: nothing in it the schema doesn't know.
@@ -399,6 +399,133 @@ describe('Legs', () => {
     expect(at('10', { side: 'no' })).toMatchObject({ state: 'missed' })
     // There before its market stopped: still there.
     expect(at('12', {}, { status: 'closed' })).toMatchObject({ state: 'hit' })
+  })
+
+  describe('once its Game is final', () => {
+    const cells = (
+      title: string,
+      columns: Array<string>,
+      values: Array<string>,
+    ) => ({
+      linescore: {},
+      tables: [
+        {
+          side: 'away',
+          title,
+          columns,
+          rows: [{ player: { id: 'pl_1', name: 'A' }, values }],
+        },
+      ],
+    })
+    const over = (o: Partial<LegIn> = {}, market = {}, game = {}) =>
+      one(
+        leg(o, {
+          market: { status: 'closed', ...market },
+          game: { status: 'final', box: box('6'), ...game },
+        }),
+      )
+
+    it('fell short, whether or not its market has stopped', () => {
+      expect(over()).toMatchObject({ now: 6, state: 'missed', chance: null })
+      expect(over({}, { status: 'active' })).toMatchObject({
+        state: 'missed',
+        chance: null,
+      })
+      expect(over({ side: 'no' })).toMatchObject({ state: 'hit' })
+      expect(over({}, {}, { box: box('10') })).toMatchObject({ state: 'hit' })
+      expect(over({ side: 'no' }, {}, { box: box('10') })).toMatchObject({
+        state: 'missed',
+      })
+      // Not before: a Game that's live or held up can go on.
+      for (const status of ['live', 'delayed', 'postponed'])
+        expect(over({}, {}, { status }).state).toBe('paused')
+    })
+
+    it('is as Kalshi says when it does', () => {
+      expect(over({}, { result: 'yes' }).state).toBe('hit')
+      expect(over({}, { result: 'no' }).state).toBe('missed')
+      expect(over({ side: 'no' }, { result: 'yes' }).state).toBe('missed')
+      expect(over({}, { result: 'no' }, { box: box('10') }).state).toBe(
+        'missed',
+      )
+    })
+
+    it('waits for Kalshi on someone who never played', () => {
+      expect(over({ playerId: 'pl_9' })).toMatchObject({
+        now: null,
+        state: 'paused',
+      })
+      expect(over({ playerId: null }).state).toBe('paused')
+      expect(over({}, {}, { box: null }).state).toBe('paused')
+      for (const min of ['0', '', '--'])
+        expect(
+          over(
+            {},
+            {},
+            { box: cells('POR Players', ['MIN', 'PTS'], [min, '0']) },
+          ).state,
+        ).toBe('paused')
+      const skater = { eventTicker: 'KXNHLGOAL-X' }
+      const nhl = (toi: string) => ({
+        league: 'nhl',
+        box: cells('X Skaters', ['G', 'TOI'], ['0', toi]),
+      })
+      expect(over(skater, {}, nhl('00:00')).state).toBe('paused')
+      expect(over(skater, {}, nhl('0:09')).state).toBe('missed')
+      // In the Game, but not as a pitcher.
+      const batting = {
+        league: 'mlb',
+        box: cells('X Batting', ['AB', 'H'], ['3', '1']),
+      }
+      expect(over({ eventTicker: 'KXMLBKS-X' }, {}, batting).state).toBe(
+        'paused',
+      )
+      expect(over({ eventTicker: 'KXMLBHIT-X' }, {}, batting).state).toBe(
+        'missed',
+      )
+      // Ran, but caught nothing.
+      const rushing = {
+        league: 'nfl',
+        box: cells('X Rushing', ['CAR', 'YDS'], ['3', '9']),
+      }
+      expect(over({ eventTicker: 'KXNFLREC-X' }, {}, rushing)).toMatchObject({
+        now: 0,
+        state: 'missed',
+      })
+    })
+
+    it('waits for Kalshi on a spread, a total, a winner or part of a Game', () => {
+      for (const eventTicker of [
+        'KXNBASPREAD-X',
+        'KXNBATOTAL-X',
+        'KXNBATEAMTOTAL-X',
+        'KXNBAGAME-X',
+        'KXNBA1HPTS-X',
+        'KXNBAFIRSTBASKET-X',
+      ])
+        for (const side of ['yes', 'no'] as const)
+          expect(over({ eventTicker, side }, { floorStrike: 400 }).state).toBe(
+            'paused',
+          )
+    })
+  })
+
+  it('names a stat in full', () => {
+    const td = {
+      title: 'Dan Adler: First Touchdown',
+      eventTicker: 'KXNFLFIRSTTD-X',
+    }
+    const nfl = { market: { floorStrike: null }, game: { league: 'nfl' } }
+    expect(one(leg(td, nfl)).stat).toBe('first touchdown')
+    expect(one(leg({ ...td, side: 'no' }, nfl)).stat).toBe('no first touchdown')
+    expect(
+      one(
+        leg(
+          { eventTicker: 'KXNFLRECYDS-X', side: 'no' },
+          { market: { floorStrike: 299.5 }, game: { league: 'nfl' } },
+        ),
+      ).stat,
+    ).toBe('under 300 rec yds')
   })
 
   it('never settles a spread on the score', () => {
