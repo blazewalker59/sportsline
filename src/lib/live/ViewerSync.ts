@@ -21,6 +21,7 @@ import {
   cashOuts,
   espnAccounts,
   fantasyLeagues,
+  gameIsLive,
   games,
   jobRuns,
   kalshiAccounts,
@@ -287,12 +288,7 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
       (await db
         .select({ id: games.id })
         .from(games)
-        .where(
-          and(
-            inArray(games.league, leagues),
-            inArray(games.status, ['live', 'delayed']),
-          ),
-        )
+        .where(and(inArray(games.league, leagues), gameIsLive))
         .limit(1)
         .get())
     return {

@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryCtx } from '../../helpers/durable'
+import { plansOf } from '../../helpers/queryPlans'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { MemoryCtx } from '../../helpers/durable'
@@ -186,6 +187,7 @@ describe.skipIf(!isBun)('ViewerSync', () => {
     sqlite.run(
       "INSERT INTO games (id,league,sports_day,starts_at,status,away_team_id,home_team_id,updated_at) VALUES ('gm_mlb','mlb','2026-10-08','2026-10-08T17:00:00Z','live','tm_nyy','tm_bos',''),('gm_nfl','nfl','2026-10-08','2026-10-08T17:00:00Z','scheduled','tm_sf','tm_wsh','')",
     )
+    const plans = plansOf(sqlite, 'from "games"')
     const loop = sync()
     await loop.start('u1')
     await loop.alarm()
@@ -197,6 +199,11 @@ describe.skipIf(!isBun)('ViewerSync', () => {
     vi.setSystemTime(NOW + 2 * MINUTE)
     await loop.alarm()
     expect(await dueAt()).toBe(NOW + 2 * MINUTE + 30_000)
+
+    // Asked at every wake, so it reads only the Games on now.
+    expect(plans()).toEqual([
+      expect.stringContaining('USING INDEX games_live_idx (league=?)'),
+    ])
 
     // A disabled league doesn't count either.
     sqlite.run('UPDATE fantasy_leagues SET enabled = 0')
