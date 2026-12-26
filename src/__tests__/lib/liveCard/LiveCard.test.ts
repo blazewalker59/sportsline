@@ -890,6 +890,135 @@ describe.skipIf(!isBun)('LiveCard', () => {
     })
   })
 
+  describe('asked for by the app', () => {
+    const show = async (gameId?: string) => {
+      const got = await card.show('u1', 'dev1', gameId)
+      if ('wait' in got) throw new Error('asked too often')
+      return got
+    }
+
+    it('is one card for two taps at once, or a try again', async () => {
+      await up()
+      await card.removed('u1', 'dev1', cardId(), 'dismissed')
+      const before = sent.length
+      const [a, b] = await Promise.all([show('gm_1'), show()])
+      expect(a.cardId).not.toBeNull()
+      expect(b).toEqual(a)
+      // Its token has come, but an answer was lost: still that card.
+      expect(await confirm(a.cardId!)).toBe(true)
+      await reborn()
+      await pass(20 * SEC)
+      expect((await show()).cardId).toBe(a.cardId)
+      expect(sent.length).toBe(before)
+    })
+
+    it('is past a swipe and the limits, and isn’t counted in them', async () => {
+      await up()
+      const swipe = async (id: string) => {
+        await card.removed('u1', 'dev1', id, 'dismissed')
+        await pass(31 * SEC)
+      }
+      await swipe(cardId())
+      for (let i = 0; i < 5; i++) {
+        const { cardId: id } = await show('gm_1')
+        expect(await confirm(id!)).toBe(true)
+        await swipe(id!)
+      }
+      // Swiped again is a swipe again; another Game still gets its start.
+      await game('gm_1', { score: [3, 0] })
+      await pass(35 * MIN)
+      expect(only('start')).toHaveLength(1)
+      await game('gm_2')
+      await pass(MIN)
+      expect(only('start')).toHaveLength(2)
+    })
+
+    it('replaces a start still on its way, whose token is then refused', async () => {
+      await game()
+      await pass(5 * SEC)
+      const started = cardId()
+      const { cardId: id } = await show('gm_1')
+      expect(id).not.toBe(started)
+      expect(await confirm(started)).toBe(false)
+      expect(await confirm(id!)).toBe(true)
+      await game('gm_1', { score: [7, 0] })
+      await pass(15 * SEC)
+      expect(events()).toEqual(['start', 'update'])
+    })
+
+    it('takes down the old card at Apple, and orders what follows', async () => {
+      await up()
+      const old = 'a1'.repeat(40)
+      await confirm(cardId(), old)
+      const got = await show()
+      expect(last()).toMatchObject({
+        token: old,
+        aps: { event: 'end', 'dismissal-date': 1 },
+      })
+      await confirm(got.cardId!)
+      await game('gm_1', { score: [7, 0] })
+      await pass(15 * SEC)
+      expect(last().aps.event).toBe('update')
+      expect(last().token).toBe(UPDATE)
+      expect(last().aps.timestamp).toBeGreaterThan(got.timestamp!)
+    })
+
+    it('leaves moments to Alerts until its token comes, each sent once', async () => {
+      await up()
+      const got = await show('gm_1')
+      expect(await moment('it_1')).toBe('sent')
+      expect(ordinary()).toHaveLength(1)
+      await confirm(got.cardId!)
+      await pass(MIN)
+      expect(await moment('it_1')).toBe('sent')
+      expect(await moment('it_2')).toBe('sent')
+      expect(ordinary()).toHaveLength(1)
+      expect(only('update').filter((s) => s.aps.alert)).toHaveLength(1)
+    })
+
+    it('sends the moment an unproven renewal carried', async () => {
+      await up()
+      await pass(7.3 * HOUR)
+      await game('gm_1', { score: [7, 0] })
+      expect(await moment()).toBe('sent')
+      expect(last().aps.event).toBe('start')
+      await show()
+      expect(ordinary()).toHaveLength(1)
+      await pass(5 * MIN)
+      expect(ordinary()).toHaveLength(1)
+    })
+
+    it('is given up on by itself, and counts against nothing', async () => {
+      await up()
+      await card.removed('u1', 'dev1', cardId(), 'dismissed')
+      const before = sent.length
+      await show()
+      await pass(4 * MIN)
+      expect(logs.join()).toContain('"asked":true')
+      expect(state.reports).toEqual([])
+      expect(await moment()).toBe('sent')
+      expect(ordinary()).toHaveLength(1)
+      await pass(9 * HOUR)
+      expect((await card.current('u1', 'dev1')).cardId).toBeNull()
+      expect(sent.length).toBe(before + 1)
+    })
+
+    it('has every live Game, the chosen one large for a while', async () => {
+      const mine = { prediction: true, starters: 0, followed: false }
+      await game('gm_1', {}, mine)
+      await game('gm_2')
+      await game('gm_3', { status: 'final' })
+      const first = (g: Awaited<ReturnType<typeof show>>) =>
+        g.state!.games.map((x) => x.id)
+      const got = await show('gm_2')
+      expect(got.canShow).toEqual(['gm_1', 'gm_2'])
+      expect(first(got)).toEqual(['gm_2', 'gm_1'])
+      await pass(31 * SEC)
+      // One that isn't theirs is their own card all the same.
+      expect(first(await show('gm_9')).sort()).toEqual(['gm_1', 'gm_2'])
+    })
+  })
+
   it('ends the card when the phone signs out or its Alerts go', async () => {
     await up()
     sqlite.run('DELETE FROM push_subscriptions')
@@ -899,6 +1028,7 @@ describe.skipIf(!isBun)('LiveCard', () => {
       cardId: null,
       timestamp: null,
       state: null,
+      canShow: [],
     })
   })
 })

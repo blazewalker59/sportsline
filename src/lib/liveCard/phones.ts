@@ -11,12 +11,14 @@ import type { z } from 'zod'
 import type {
   cardPhoneInput,
   cardPhoneSchema,
+  cardShowInput,
   cardStartTokenInput,
   currentCardSchema,
 } from './schema'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
 import type { ApnsEnvironment } from '@/lib/push/apns'
+import { TooSoon } from '@/lib/userError'
 import { apnsConfig } from '@/lib/push/apns'
 import { chunk } from '@/lib/live/identity'
 import {
@@ -135,8 +137,28 @@ export async function readCurrentCard(
       : undefined
   return {
     ...phone,
-    ...(card ?? { cardId: null, timestamp: null, state: null }),
+    ...(card ?? NO_CARD),
   }
+}
+
+const NO_CARD = { cardId: null, timestamp: null, state: null, canShow: [] }
+
+/** A card for the app to put up now, because the Viewer asked for it. */
+export async function showCard(
+  ctx: ViewerContext,
+  tokenId: string,
+  { environment, gameId }: z.output<typeof cardShowInput>,
+): Promise<z.output<typeof currentCardSchema>> {
+  const phone = await readCardPhone(ctx, tokenId, environment)
+  const card = phone.on
+    ? await cardOf(ctx.env, ctx.viewer.id)?.show(ctx.viewer.id, tokenId, gameId)
+    : undefined
+  if (card && 'wait' in card)
+    throw new TooSoon(
+      card.wait,
+      'The card has been brought back a lot lately. Try again later.',
+    )
+  return { ...phone, ...(card ?? NO_CARD) }
 }
 
 /**

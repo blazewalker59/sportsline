@@ -72,6 +72,12 @@ const SILENT_MS = 5 * MINUTE
 const ANSWER_MS = 3 * MINUTE
 const START_GAP_MS = 30 * MINUTE
 const STARTS_A_DAY = 4
+/** A card asked for this lately is the answer to another tap. */
+const SAME_TAP_MS = 30 * SECOND
+/** Cards the app may ask for in an hour, so one that's stuck can't loop. */
+const SHOWS_AN_HOUR = 10
+/** Bytes ActivityKit adds beside a card's state when the app puts it up. */
+const SHOWN_BESIDE = 200
 /** After this many unanswered in a row, none until the app is heard from. */
 const UNANSWERED_MAX = 2
 /** Apple clearly refusing a start: once more, this much later. */
@@ -133,6 +139,8 @@ interface Card {
   held: Array<string>
   /** A renewal's: the moment its start carried, until it's proven. */
   carried: CardMoment | null
+  /** The app asked for it and puts it up itself: no start was sent. */
+  asked?: boolean
 }
 
 interface Phone extends RegisteredPhone {
@@ -147,6 +155,8 @@ interface Phone extends RegisteredPhone {
   /** Games whose card an app update took, and until when: once each. */
   lost?: Record<string, number>
   starts: Array<number>
+  /** When the app asked for a card itself, in the last hour. */
+  shows?: Array<number>
   unanswered: number
   /** A refused start's one more try. */
   retryAt: number | null
@@ -162,6 +172,15 @@ interface Phone extends RegisteredPhone {
   refusals: number
 }
 
+/** What the app hears about the card it should have up. */
+export interface CurrentCard {
+  cardId: string | null
+  timestamp: number | null
+  state: CardState | null
+  /** Their Games a `show` would put on a card now. */
+  canShow: Array<string>
+}
+
 interface Saved {
   games: Record<string, KeptGame>
   phones: Record<string, Phone>
@@ -173,6 +192,34 @@ interface Saved {
 
 const STATE_KEY = 'state'
 const VIEWER_KEY = 'viewerId'
+
+/** A card nobody has answered for yet. */
+const newCard = (id: string, view: View, now: number): Card => ({
+  id,
+  startedAt: now,
+  updateToken: null,
+  confirmedAt: null,
+  gaveUp: false,
+  sentAt: now,
+  sent: said(view),
+  takenAt: null,
+  held: Object.keys(view.scores),
+  carried: null,
+})
+
+function currentOf(s: Saved, p: Phone | undefined): CurrentCard {
+  const card = p?.card
+  return {
+    cardId: card?.id ?? null,
+    timestamp: card ? p.stamp : null,
+    state: card?.sent.state ?? null,
+    canShow: p?.registered
+      ? Object.values(s.games)
+          .filter(isOn)
+          .map((k) => k.game.id)
+      : [],
+  }
+}
 
 const isBasketball = (league: string) => /^(?:nba|cbb)$/i.test(league)
 
@@ -340,19 +387,82 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
   }
 
   /** The card a phone should have up, for the app to put itself right. */
-  async current(
+  async current(viewerId: string, tokenId: string): Promise<CurrentCard> {
+    const s = await this.load(viewerId)
+    return currentOf(s, s.phones[tokenId] as Phone | undefined)
+  }
+
+  /**
+   * The Viewer tapped to have the card back: a new one for the app to put up
+   * itself, whatever was swiped and however many were started. No push is
+   * sent for it, and until its token comes it isn't up: moments stay Alerts.
+   * `wait`: asked too often, and for how many seconds.
+   */
+  show(
     viewerId: string,
     tokenId: string,
-  ): Promise<{
-    cardId: string | null
-    timestamp: number | null
-    state: CardState | null
-  }> {
-    const s = await this.load(viewerId)
-    const p = s.phones[tokenId] as Phone | undefined
-    return p?.card
-      ? { cardId: p.card.id, timestamp: p.stamp, state: p.card.sent.state }
-      : { cardId: null, timestamp: null, state: null }
+    gameId?: string,
+  ): Promise<CurrentCard | { wait: number }> {
+    return this.exclusive(async () => {
+      const s = await this.load(viewerId)
+      await this.readPhones(s, viewerId)
+      const p = s.phones[tokenId] as Phone | undefined
+      const now = Date.now()
+      if (!p?.registered) return currentOf(s, undefined)
+      // Two taps, or one asked again: one card, even if it's up by now.
+      if (p.card?.asked && now - p.card.startedAt < SAME_TAP_MS)
+        return currentOf(s, p)
+      const live = Object.values(s.games).filter(isOn)
+      if (live.length === 0)
+        return { cardId: null, timestamp: null, state: null, canShow: [] }
+      const shows = (p.shows ?? []).filter((t) => now - t < HOUR)
+      if (shows.length >= SHOWS_AN_HOUR)
+        return { wait: Math.ceil((shows[0] + HOUR - now) / SECOND) }
+      p.shows = [...shows, now]
+
+      // What was up is gone from the phone, or a start still on its way: its
+      // token will be refused, and the app ends it.
+      const old = [p.next, p.card].filter((c) => c !== null)
+      p.card = null
+      p.next = null
+      for (const { game } of live) {
+        delete p.held[game.id]
+        delete p.lost?.[game.id]
+      }
+      p.unanswered = 0
+      p.retried = false
+      p.retryAt = null
+      p.refusals = 0
+      p.waitUntil = 0
+      if (live.some((k) => k.game.id === gameId))
+        p.large = { id: gameId!, since: now, holdUntil: now + MOMENT_HOLDS_MS }
+      const view = (await this.view(s, viewerId, p, live, now))!
+      const state = fitState(view.state, SHOWN_BESIDE)
+      const card: Card = {
+        ...newCard(crypto.randomUUID(), view, now),
+        asked: true,
+      }
+      card.sent.state = state
+      p.card = card
+      p.stamp = Math.max(Math.floor(now / SECOND), p.stamp + 1)
+      const answer = currentOf(s, p)
+      // Kept before Apple is asked anything: dying there leaves one card.
+      await this.save(s)
+      for (const c of old) {
+        // A moment its start carried may never have been seen.
+        if (c.carried) await this.ordinary(c.carried)
+        await this.end(p, c, 'replaced', Date.now())
+      }
+      await this.save(s)
+      await this.wakeBy(now + ANSWER_MS)
+      log('shown', {
+        card: short(card),
+        games: view.state.games.length,
+        chosen: view.state.games[0].id === gameId,
+        replaced: old.length,
+      })
+      return answer
+    })
   }
 
   async alarm(): Promise<void> {
@@ -700,18 +810,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     if (answer.outcome === 'refused') return { started: null, answer }
     return {
       answer,
-      started: {
-        id,
-        startedAt: now,
-        updateToken: null,
-        confirmedAt: null,
-        gaveUp: false,
-        sentAt: now,
-        sent: said(view),
-        takenAt: null,
-        held: Object.keys(view.scores),
-        carried: null,
-      },
+      started: newCard(id, view, now),
     }
   }
 
@@ -764,7 +863,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
   private async end(
     p: Phone,
     card: Card,
-    why: 'over' | 'off' | 'phone' | 'renewed',
+    why: 'over' | 'off' | 'phone' | 'renewed' | 'replaced',
     now: number,
   ): Promise<void> {
     if (why === 'over') this.hold(p, card.held, now)
@@ -915,8 +1014,13 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
 
   private async giveUp(p: Phone, card: Card, now: number): Promise<void> {
     card.gaveUp = true
-    p.unanswered++
     if (p.card === card) this.hold(p, card.held, now)
+    if (card.asked) {
+      // The app is there, so this says nothing about starts.
+      log('unanswered', { card: short(card), asked: true })
+      return
+    }
+    p.unanswered++
     log('unanswered', { card: short(card), inARow: p.unanswered })
     if (p.unanswered === UNANSWERED_MAX)
       await reportError(
