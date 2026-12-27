@@ -165,14 +165,13 @@ describe('Prediction cards', () => {
     expect(card.querySelector('[data-card-move]')!.textContent).toBe(
       '▼ 8from 52%',
     )
-    expect(text).toContain('Worth $22.00')
+    expect(text).toContain('$22.00 of $50.00')
     expect(text).toContain('−$4.00')
-    expect(text).toContain('Pays $50.00')
     expect(card.querySelector('[data-card-progress]')!.textContent).toContain(
       '1 / 2 pass td',
     )
     expect(card.getAttribute('aria-label')).toMatch(
-      /44% chance, from 52% at entry\. Worth \$22\.00 now, pays \$50\.00\. 1\/2 pass td\. CIN @ CLE/,
+      /44% chance, from 52% at entry\. Worth \$22\.00 now, of a possible \$50\.00\. 1\/2 pass td\. CIN @ CLE/,
     )
   })
 

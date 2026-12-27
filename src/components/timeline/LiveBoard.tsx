@@ -718,7 +718,7 @@ export function heroHeadline({
       figure: money(totals.profit ? totals.cashout : totals.staked),
       aside: totals.profit ? profitText(totals.profit, display) : 'staked',
       asideTone: totals.profit ? toneOf(totals.profit.dollars) : undefined,
-      line: `${predictions.length} open · staked ${money(totals.staked)}`,
+      line: `${predictions.length} open · max ${money(totals.payout)} · staked ${money(totals.staked)}`,
     }
   }
   if (tab === 'fantasy') {

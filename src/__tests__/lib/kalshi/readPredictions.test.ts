@@ -110,6 +110,20 @@ describe.skipIf(!isBun)('readPredictions', () => {
     }
   })
 
+  it('says the most each open one can still pay', async () => {
+    for (const p of await read()) {
+      const lost = p.legs.some((l) => l.status === 'lost')
+      const allWon = p.legs.every((l) => l.status === 'won')
+      expect(p.maxPayout, p.id).toBe(
+        p.status !== 'open'
+          ? undefined
+          : p.kind === 'combo' && (p.side === 'yes' ? lost : allWon)
+            ? 0
+            : 10,
+      )
+    }
+  })
+
   it('gives each open Prediction its own market’s day of history, for its side', async () => {
     const all = await read()
     for (const p of all) {

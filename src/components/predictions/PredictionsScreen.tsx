@@ -12,6 +12,7 @@ import {
   isLivePrediction,
   leadGame,
   money,
+  mostOf,
   pct,
   profitOf,
   profitText,
@@ -349,7 +350,7 @@ function OpenPanel({
         <span className="flex items-center gap-2">
           <LegDots legs={p.legs} />
           <span className="ml-auto shrink-0 text-3xs text-muted uppercase tabular-nums">
-            {money(p.cost)} to win {money(p.contracts)}
+            {money(p.cost)} to win {money(mostOf(p))}
           </span>
         </span>
       )}

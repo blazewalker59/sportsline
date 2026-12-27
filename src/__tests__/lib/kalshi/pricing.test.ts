@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bookChance,
   comboChance,
+  maxPayout,
   positionValue,
   predictionYesChance,
 } from '@/lib/kalshi/pricing'
@@ -69,5 +70,32 @@ describe('pricing a Prediction', () => {
     const yes = predictionYesChance('single', book, [])
     expect(positionValue('single', 'yes', 10, book, yes)).toBeCloseTo(6)
     expect(positionValue('single', 'no', 10, book, yes)).toBeCloseTo(3.8)
+  })
+
+  it('knows the most a position can still pay', () => {
+    const leg = (over = {}) => ({
+      side: 'yes' as const,
+      yesChance: 0.5,
+      ...over,
+    })
+    const open = [leg(), leg({ result: 'yes', settlementValue: 1 })]
+    const between = [...open, leg({ result: 'scalar', settlementValue: 0.4 })]
+    const lost = [...open, leg({ result: 'no', settlementValue: 0 })]
+    expect(maxPayout('yes', 100, undefined, open)).toBe(100)
+    expect(maxPayout('yes', 100, undefined, between)).toBeCloseTo(40)
+    expect(maxPayout('yes', 100, undefined, lost)).toBe(0)
+    // Against a Combo: whole while a Leg could still miss.
+    expect(maxPayout('no', 100, undefined, between)).toBe(100)
+    expect(maxPayout('no', 100, undefined, lost)).toBe(100)
+    expect(
+      maxPayout('no', 100, undefined, [
+        leg({ result: 'scalar', settlementValue: 0.4 }),
+      ]),
+    ).toBeCloseTo(60)
+    // A single pays $1 a contract until its market settles in between.
+    expect(maxPayout('no', 100, undefined, [])).toBe(100)
+    expect(
+      maxPayout('no', 100, { ...empty, settlementValue: 0.4 }, []),
+    ).toBeCloseTo(60)
   })
 })

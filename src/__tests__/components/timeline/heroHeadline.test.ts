@@ -45,7 +45,7 @@ describe('heroHeadline', () => {
     expect(h).toMatchObject({
       kicker: 'Predictions',
       figure: '$6.20',
-      line: '1 open · staked $4.50',
+      line: '1 open · max $10.00 · staked $4.50',
     })
     expect(h.aside).toMatch(/\+\$1\.70/)
   })

@@ -1450,6 +1450,9 @@
             "null"
           ]
         },
+        "maxPayout": {
+          "type": "number"
+        },
         "history": {
           "type": "array",
           "items": {

@@ -11,6 +11,7 @@ import {
   isLivePrediction,
   leadGame,
   money,
+  mostOf,
   movement,
   pct,
   profitOf,
@@ -126,7 +127,7 @@ export function PredictionCard({
           <PropProgress progress={progress} side={p.side} compact />
         ) : (
           <span className="flex items-center justify-between text-3xs text-muted uppercase tabular-nums">
-            <span>Pays {money(p.contracts)}</span>
+            <span>Pays {money(mostOf(p))}</span>
             {p.kind === 'combo' && (
               <span>
                 {won} of {p.legs.length} hit

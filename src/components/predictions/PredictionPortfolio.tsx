@@ -9,6 +9,7 @@ import {
   arrowOf,
   isLivePrediction,
   money,
+  mostOf,
   pct,
   profitOf,
   profitText,
@@ -154,8 +155,7 @@ export function portfolioTotals(open: ReadonlyArray<PredictionView>) {
   return {
     staked,
     cashout,
-    /** A winning contract pays $1. */
-    payout: open.reduce((n, p) => n + p.contracts, 0),
+    payout: open.reduce((n, p) => n + mostOf(p), 0),
     profit:
       priced.length > 0
         ? profitOf({
@@ -238,7 +238,7 @@ export function PortfolioSheet({
                     </span>
                   )}
                   <span>{money(p.cost)} in</span>
-                  <span>· pays {money(p.contracts)}</span>
+                  <span>· pays {money(mostOf(p))}</span>
                 </span>
                 {progress && (
                   <PropProgress progress={progress} side={p.side} compact />
