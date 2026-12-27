@@ -10,6 +10,7 @@ import {
   isLivePrediction,
   legGlyph,
   money,
+  mostOf,
   movement,
   pct,
   profitOf,
@@ -218,7 +219,7 @@ export function PredictionDetail({
           <span className="flex items-center gap-2 text-3xs text-muted uppercase">
             {live && <span className="led led-pulse" aria-hidden="true" />}
             {combo ? `${p.legs.length} legs · ` : ''}
-            {money(p.cost)} to win {money(p.contracts)}
+            {money(p.cost)} to win {money(mostOf(p))}
           </span>
           <h2 className="text-lg leading-snug font-bold">
             {p.side === 'no' && <span className="text-muted">Not: </span>}
@@ -265,22 +266,24 @@ export function PredictionDetail({
             </span>
           )}
         </header>
-        <KalshiActions prediction={p} />
-        <OddsChart predictionId={p.id} />
         <dl className="grid grid-cols-3 gap-2 rounded-card bg-surface p-4 text-3xs text-muted uppercase">
           <div>
-            <dt className="subject-ink">Contracts</dt>
+            <dt className="subject-ink">
+              {settled ? 'Contracts' : 'Max payout'}
+            </dt>
             <dd className={DD}>
-              {Number.isInteger(p.contracts)
-                ? p.contracts
-                : p.contracts.toFixed(2)}
+              {!settled
+                ? money(mostOf(p))
+                : Number.isInteger(p.contracts)
+                  ? p.contracts
+                  : p.contracts.toFixed(2)}
             </dd>
           </div>
           <div>
             <dt className="subject-ink">Cost</dt>
             <dd className={DD}>{money(p.cost)}</dd>
           </div>
-          <div>
+          <div className={cn(!settled && 'order-first')}>
             <dt className="subject-ink">
               {settled ? 'Payout' : 'Cash out now'}
             </dt>
@@ -311,6 +314,8 @@ export function PredictionDetail({
             </dd>
           </div>
         </dl>
+        <KalshiActions prediction={p} />
+        <OddsChart predictionId={p.id} />
         <section>
           <SectionLabel
             as="h3"

@@ -10,7 +10,12 @@
 
 import { aliasedTable, and, desc, eq, gte, inArray } from 'drizzle-orm'
 import { progressOf } from './props'
-import { bookChance, positionValue, predictionYesChance } from './pricing'
+import {
+  bookChance,
+  maxPayout,
+  positionValue,
+  predictionYesChance,
+} from './pricing'
 import { inChunks } from './inChunks'
 import type {
   kalshiConnectionSchema,
@@ -176,6 +181,23 @@ export async function readPredictions(
         p.status === 'open'
           ? positionValue(p.kind, p.side, p.contracts, m, yes)
           : null,
+      ...(p.status === 'open' && {
+        maxPayout: maxPayout(
+          p.side,
+          p.contracts,
+          m,
+          // A single's one Leg is its own market, whichever side is held.
+          p.kind === 'combo'
+            ? own.map(({ leg }) => ({
+                side: leg.side,
+                yesChance: null,
+                result: marketBy.get(leg.marketTicker)?.result,
+                settlementValue: marketBy.get(leg.marketTicker)
+                  ?.settlementValue,
+              }))
+            : [],
+        ),
+      }),
       history: (historyOf.get(p.marketTicker) ?? []).map((h) => ({
         at: h.at,
         chance: p.side === 'yes' ? h.chance : 1 - h.chance,

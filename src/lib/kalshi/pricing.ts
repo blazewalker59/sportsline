@@ -67,6 +67,38 @@ export function predictionYesChance(
 }
 
 /**
+ * The most a position can still pay (dollars). A winning contract pays $1,
+ * but a Combo pays only a share of that once a Leg settles in between, and
+ * nothing once one is lost.
+ */
+export function maxPayout(
+  side: 'yes' | 'no',
+  contracts: number,
+  own: Book | undefined,
+  legs: ReadonlyArray<PricedLeg & { settlementValue?: number | null }>,
+): number {
+  if (own?.settlementValue != null)
+    return (
+      contracts *
+      (side === 'yes' ? own.settlementValue : 1 - own.settlementValue)
+    )
+  // The highest and lowest a YES contract can still settle at.
+  let high = 1
+  let low = 1
+  for (const l of legs) {
+    if (l.result === 'yes' || l.result === 'no') {
+      if (l.result !== l.side) high = low = 0
+    } else if (l.settlementValue != null) {
+      const share = l.side === 'yes' ? l.settlementValue : 1 - l.settlementValue
+      high *= share
+      low *= share
+    } else low = 0
+  }
+  if (legs.length === 0) low = 0
+  return contracts * (side === 'yes' ? high : 1 - low)
+}
+
+/**
  * What the position would sell for now (dollars): a single at the bid on
  * its book, a Combo (or a single with no book) at its value from the
  * chance. A Combo's own bid is never its cash-out.

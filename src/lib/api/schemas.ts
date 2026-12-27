@@ -797,6 +797,8 @@ export const predictionViewSchema = z
     entryChance: z.number().nullable(),
     /** What the position would sell for now (dollars), if priced. */
     value: z.number().nullable(),
+    /** The most an open position can still pay (dollars). */
+    maxPayout: z.number().optional(),
     /** The Viewer's side's chance over the last day, oldest first. */
     history: z.array(z.object({ at: z.string(), chance: z.number() })),
     legs: z.array(legViewSchema),

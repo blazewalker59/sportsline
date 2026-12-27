@@ -23,6 +23,11 @@ export function movement(p: PredictionView): number | null {
   return Math.round((p.chance - p.entryChance) * 100)
 }
 
+/** The most it can still pay: a dollar a contract, unless a Leg lowered it. */
+export const mostOf = (
+  p: Pick<PredictionView, 'contracts' | 'maxPayout'>,
+): number => p.maxPayout ?? p.contracts
+
 /** What cashing out now would make or lose, in dollars and as a return. */
 export function profitOf(
   p: Pick<PredictionView, 'value' | 'cost'>,

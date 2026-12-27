@@ -35,6 +35,7 @@ import { scoreText } from '@/components/fantasy/format'
 import {
   legGlyph,
   money,
+  mostOf,
   movement,
   pct,
   profitOf,
@@ -365,7 +366,7 @@ export function predictionCardLabel(
     if (p.entryChance !== null) t += `, from ${pct(p.entryChance)} at entry`
   }
   if (p.value !== null)
-    t += `. Worth ${money(p.value)} now, pays ${money(p.contracts)}`
+    t += `. Worth ${money(p.value)} now, of a possible ${money(mostOf(p))}`
   const pr = p.legs.map(progressText).find(Boolean)
   if (pr) t += `. ${pr}`
   const games = predictionGamesText(p, timeZone)
@@ -485,7 +486,10 @@ export function PredictionCardBody({
         >
           {p.value !== null && (
             <span className="text-xs leading-tight font-bold">
-              Worth {money(p.value)}
+              {money(p.value)}{' '}
+              <span className="block font-normal text-muted">
+                of {money(mostOf(p))}
+              </span>
             </span>
           )}
           {profit && (
@@ -498,9 +502,9 @@ export function PredictionCardBody({
               {profitText(profit, display)}
             </span>
           )}
-          <span className={cn('max-md:hidden', LABEL)}>
-            Pays {money(p.contracts)}
-          </span>
+          {p.value === null && (
+            <span className={LABEL}>Pays {money(mostOf(p))}</span>
+          )}
         </span>
       </span>
       {p.chance !== null && (
