@@ -658,9 +658,13 @@ fn a_game_to_come_has_a_preview() {
         }
         assert!(rect(rt, "not-started").is_none(), "{what}");
         fits(rt, &format!("{what}, a preview"));
-        go(rt, "leader-home-0");
-        slide(rt);
-        assert!(matches!(rt.state.phone.nav.top(), Page::Player(id) if id == "pl_brunson"), "{what}");
+        // The one after it on the screen too, so the tab bar isn't over the one tapped.
+        rt.update(|_, tx| tx.scroll_into_view("leader-home-1".to_string()));
+        settle(rt);
+        let at = rect(rt, "leader-home-0");
+        tap(rt, "leader-home-0");
+        let top = rt.state.phone.nav.top();
+        assert!(matches!(top, Page::Player(id) if id == "pl_brunson"), "{what}: {top:?}, tapped {at:?}");
     });
 }
 
