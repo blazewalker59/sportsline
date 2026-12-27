@@ -61,13 +61,26 @@ export function quotePrice(
 }
 
 /**
- * The side to accept to sell what's held. Accepting a quote takes the
- * opposite side to the maker's bid: selling YES (into a maker's YES bid)
- * is accepting "no", buying NO, which nets against the YES held; selling
- * NO is accepting "yes".
+ * The side to accept to sell what's held: the same side. Accepting a side
+ * trades at the maker's bid for it ("fills ... at that quote's price on that
+ * side", Kalshi's RFQ guide), so "yes" sells YES into the `yes_bid`.
+ * Accepting "no" takes the `no_bid` instead, which BUYS more YES: it did, on
+ * a real cash out, on 27 December 2026 (UTC).
  */
 export function acceptSide(held: 'yes' | 'no'): 'yes' | 'no' {
-  return held === 'yes' ? 'no' : 'yes'
+  return held
+}
+
+/**
+ * Whether a quote's fills are the sale agreed to. A quote fills at exactly
+ * its price, so any other means the wrong side of it traded.
+ */
+export function soldAsQuoted(
+  quoted: number | null,
+  filledAt: number | null,
+): boolean {
+  if (quoted === null || filledAt === null) return true
+  return filledAt === quoted || Math.abs(filledAt - quoted) < 0.0005
 }
 
 export interface KalshiQuote {

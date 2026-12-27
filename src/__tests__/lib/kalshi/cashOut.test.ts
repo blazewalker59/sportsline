@@ -8,6 +8,7 @@ import {
   proceeds,
   quotePrice,
   sellCents,
+  soldAsQuoted,
   validCount,
 } from '@/lib/kalshi/cashOut'
 
@@ -79,9 +80,15 @@ describe('quotes', () => {
     expect(bestQuote('yes', [])).toBeNull()
   })
 
-  it('accepts the opposite side to sell: selling YES buys NO, which nets', () => {
-    expect(acceptSide('yes')).toBe('no')
-    expect(acceptSide('no')).toBe('yes')
+  it('accepts the side held to sell it: the other side buys more', () => {
+    expect(acceptSide('yes')).toBe('yes')
+    expect(acceptSide('no')).toBe('no')
+  })
+
+  it('knows a fill at another price isn’t the sale quoted', () => {
+    expect(soldAsQuoted(0.718, 0.718)).toBe(true)
+    // 27 December 2026: quoted 71.8¢ to sell, bought at 97.1¢.
+    expect(soldAsQuoted(0.718, 0.971)).toBe(false)
   })
 })
 

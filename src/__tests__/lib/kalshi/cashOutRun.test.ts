@@ -417,7 +417,7 @@ describe.skipIf(!isBun)('cash out', () => {
       })
     })
 
-    it('accepts the NO side to sell YES, and records the fills', async () => {
+    it('accepts the YES side to sell YES, and records the fills', async () => {
       await run.requestQuote(
         env,
         'u1',
@@ -452,7 +452,7 @@ describe.skipIf(!isBun)('cash out', () => {
       expect(state.puts).toEqual([
         {
           path: '/communications/rfqs/rfq-1/quotes/q2/accept',
-          body: { accepted_side: 'no' },
+          body: { accepted_side: 'yes' },
         },
       ])
       expect(v).toMatchObject({
@@ -461,6 +461,35 @@ describe.skipIf(!isBun)('cash out', () => {
         avgPriceDollars: 0.312,
         feesDollars: 0.31,
       })
+    })
+
+    it('never calls it sold when Kalshi traded at another price', async () => {
+      await run.requestQuote(
+        env,
+        'u1',
+        { predictionId: 'p2', id: id(1), count: 20 },
+        NOW,
+      )
+      state.quotes = [{ id: 'q2', yes_bid_dollars: '0.718', status: 'open' }]
+      state.after = [
+        { id: 'q2', status: 'executed', rfq_creator_order_id: 'ord-9' },
+      ]
+      state.fills = [
+        {
+          order_id: 'ord-9',
+          count_fp: '20.00',
+          yes_price_dollars: '0.9710',
+          fee_cost: '0.10',
+        },
+      ]
+      const v = await run.acceptQuote(
+        env,
+        'u1',
+        { id: id(1), quoteId: 'q2', price: 0.718 },
+        NOW,
+      )
+      expect(v.status).toBe('failed')
+      expect(v.error).toContain('Check your position on Kalshi')
     })
 
     it('accepts nothing if the position shrank, or the price dropped', async () => {

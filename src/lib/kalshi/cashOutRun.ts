@@ -27,6 +27,7 @@ import {
   limitFor,
   proceeds,
   sellCents,
+  soldAsQuoted,
   validCount,
 } from './cashOut'
 import {
@@ -755,17 +756,20 @@ async function settleQuote(
       : null
     // Executed, but its fills aren't listed yet: look again.
     if (!fills || fills.filled === 0) return undefined
+    const asQuoted = soldAsQuoted(row.quotePrice, fills.avgPrice)
     return update(
       db,
       row.id,
       {
-        status: fillStatus(fills.filled, row.count),
+        status: asQuoted ? fillStatus(fills.filled, row.count) : 'failed',
         quoteId: executed.id,
         orderId,
         filledCount: fills.filled,
         avgPriceDollars: fills.avgPrice,
         feesDollars: fills.fees,
-        error: null,
+        error: asQuoted
+          ? null
+          : 'Kalshi traded this at a different price than quoted. Check your position on Kalshi.',
       },
       now,
       ['accepted', 'unknown'],
