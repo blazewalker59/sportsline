@@ -647,6 +647,23 @@ fn a_player_or_team_that_cant_be_read_says_so() {
     assert!(rect(&rt, "schedule-error").is_none() && rect(&rt, "team-results").is_some());
 }
 
+/// A Game that hasn't started shows what's known of it, on every phone; from a server with no
+/// preview, when it starts.
+#[test]
+fn a_game_to_come_has_a_preview() {
+    every(|rt, _, what| {
+        open(rt, Page::Game("gm_next_bos_nyk".into()));
+        for part in ["preview-when", "preview-chance", "preview-form", "preview-leaders", "preview-injuries"] {
+            assert!(rect(rt, part).is_some(), "{what}: no {part}");
+        }
+        assert!(rect(rt, "not-started").is_none(), "{what}");
+        fits(rt, &format!("{what}, a preview"));
+        go(rt, "leader-home-0");
+        slide(rt);
+        assert!(matches!(rt.state.phone.nav.top(), Page::Player(id) if id == "pl_brunson"), "{what}");
+    });
+}
+
 /// Every Play revised: no words for it, a mark by the ones that count alone, on the page at every
 /// size, and nothing moves for it.
 #[test]

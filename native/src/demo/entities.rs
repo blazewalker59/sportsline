@@ -703,10 +703,38 @@ fn situation(g: &mut GameSummary) {
     sit.detail = serde_json::from_value(typed).ok().map(Box::new);
 }
 
+/// A demo Game that hasn't started, with its preview: `gm_next_bos_nyk` is `gm_bos_nyk`, to come.
+fn next_game(id: &str, source: &str) -> R<GameDetail> {
+    let mut g = games().into_iter().find(|g| g.id.strip_prefix("gm_") == Some(source)).ok_or_else(|| not_found("Game"))?;
+    (g.id, g.status, g.starts_at) = (id.into(), "scheduled".into(), "2026-12-29T00:30:00Z".into());
+    (g.score, g.situation, g.stakes) = (Score { away: 0.0, home: 0.0 }, None, None);
+    let form = |s: &str| s.chars().map(|c| json!({ "result": c.to_string(), "text": "" })).collect::<Vec<_>>();
+    let who =
+        |id: &str, name: &str, value: &str| json!({ "playerId": id, "name": name, "headshotUrl": super::headshot_url(id), "value": value });
+    let preview = decode(json!({
+        "venue": "Madison Square Garden, New York", "channels": ["ESPN", "NBA League Pass"], "line": "NYK −3.5", "overUnder": 224.5,
+        "homeChance": 0.62, "series": "BOS leads series 1–0",
+        "away": { "record": "21–9", "venueRecord": "9–6", "form": form("WWLWW"),
+                  "injuries": [{ "name": "Derrick White", "position": "G", "status": "Questionable" }] },
+        "home": { "record": "19–12", "venueRecord": "12–4", "form": form("LWLLW"),
+                  "injuries": [{ "name": "Josh Hart", "position": "G", "status": "Day to day" },
+                               { "name": "Karl-Anthony Towns", "position": "C", "status": "Out" }] },
+        "leaders": [
+            { "label": "Points", "away": who("pl_tatum", "Jayson Tatum", "27.4"), "home": who("pl_brunson", "Jalen Brunson", "28.1") },
+            { "label": "Assists", "away": who("pl_white", "Derrick White", "5.2"), "home": who("pl_brunson", "Jalen Brunson", "7.0") },
+            { "label": "Rebounds", "away": who("pl_tatum", "Jayson Tatum", "8.6"), "home": who("pl_towns", "Karl-Anthony Towns", "12.3") },
+        ],
+    }))?;
+    Ok(GameDetail { game: g, box_score: None, items: vec![], preview: Some(preview) })
+}
+
 /// A demo Game in full, as `/games/{id}` answers it (and Finals opened from a Team's schedule).
 pub fn game(id: &str) -> R<GameDetail> {
     if let Some(source) = id.strip_prefix("gm_final_") {
         return final_game(source);
+    }
+    if let Some(source) = id.strip_prefix("gm_next_") {
+        return next_game(id, source);
     }
     let mut g = games().into_iter().find(|g| g.id == id).ok_or_else(|| not_found("Game"))?;
     situation(&mut g);
@@ -715,7 +743,7 @@ pub fn game(id: &str) -> R<GameDetail> {
         Some(b) => Some(decode(b)?),
         None => None,
     };
-    Ok(GameDetail { game: g, box_score, items })
+    Ok(GameDetail { game: g, box_score, items, preview: None })
 }
 
 /// A past Final from a Team's schedule (`gm_final_<sourceGameId>`).
@@ -805,7 +833,7 @@ fn final_game(source: &str) -> R<GameDetail> {
         .collect();
     let b = json!({ "linescore": { "segments": ["1","2","3","4"], "away": quarters(sa), "home": quarters(sh),
                     "totalColumns": ["T"], "awayTotals": [sa], "homeTotals": [sh] }, "tables": [] });
-    Ok(GameDetail { game, box_score: Some(decode(b)?), items })
+    Ok(GameDetail { game, box_score: Some(decode(b)?), items, preview: None })
 }
 
 // ---------------------------------------------------------------- Play

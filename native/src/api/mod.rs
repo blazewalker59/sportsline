@@ -418,6 +418,65 @@ pub struct GameDetail {
     #[serde(rename = "box")]
     pub box_score: Option<GameBox>,
     pub items: Vec<TimelineItem>,
+    /// Before it starts, from a server that has one to show.
+    #[serde(default)]
+    pub preview: Option<GamePreview>,
+}
+
+/// What's known before a Game starts (CONTEXT.md, "Game Preview").
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GamePreview {
+    pub venue: Option<String>,
+    pub channels: Vec<String>,
+    pub line: Option<String>,
+    pub over_under: Option<f64>,
+    /// The home side's chance to win (0–1).
+    pub home_chance: Option<f64>,
+    pub series: Option<String>,
+    pub away: PreviewSide,
+    pub home: PreviewSide,
+    pub leaders: Vec<PreviewLeaders>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PreviewSide {
+    pub record: Option<String>,
+    /// At home, or on the road, as they'll play this one.
+    pub venue_record: Option<String>,
+    /// Their last five, oldest first.
+    pub form: Vec<PreviewResult>,
+    pub injuries: Vec<PreviewInjury>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PreviewResult {
+    /// W | L | T
+    pub result: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PreviewInjury {
+    pub name: String,
+    pub position: Option<String>,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PreviewLeaders {
+    pub label: String,
+    pub away: Option<PreviewLeader>,
+    pub home: Option<PreviewLeader>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLeader {
+    pub player_id: Option<String>,
+    pub name: String,
+    pub headshot_url: Option<String>,
+    pub value: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

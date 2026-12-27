@@ -79,7 +79,10 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
                     None => "Not started".into(),
                 },
             };
-            let body = body.child(quiet("not-started", &what, k));
+            let body = match &d.preview {
+                Some(p) if g.status == "scheduled" => body.child(super::preview::view(g, p, k)),
+                _ => body.child(quiet("not-started", &what, k)),
+            };
             // "Postponed", with why, comes as a Play does.
             if d.items.is_empty() { body } else { plays(s, d, g, Look::default(), f, body) }
         }

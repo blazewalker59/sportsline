@@ -256,7 +256,7 @@ fn track_record(rows: &[PickOutcome], f: Frame) -> Option<El> {
     if wide {
         heads.push(("Close", 64.0));
     }
-    heads.extend([("W–L", 50.0), ("Return", 52.0)]);
+    heads.extend([("W–L", 62.0), ("Return", 52.0)]);
     let lines = r.by_grade.iter().chain([&r.combos]).map(|l| {
         let mut v: Vec<(String, Color)> = vec![(l.picks.to_string(), k.muted)];
         if wide {

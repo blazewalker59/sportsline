@@ -32,6 +32,7 @@ mod play_text;
 mod player;
 mod prediction;
 pub mod predictions;
+mod preview;
 mod react;
 mod record;
 pub mod refresh;
