@@ -752,6 +752,7 @@ function Timeline({
             lead={homeTop}
             game={selectedGame}
             box={game.data?.box ?? null}
+            preview={game.data?.preview ?? null}
             entries={gameEntries}
             typing={gameTyping}
             wide={wide}

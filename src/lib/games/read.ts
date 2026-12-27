@@ -6,6 +6,7 @@
 
 import { aliasedTable, asc, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { readGamePreview } from './preview'
 import type { gameDetailSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
 import type { ItemRow } from '@/lib/live/rows'
@@ -61,12 +62,17 @@ export async function readGameDetail(
       .catch(() => false)
     if (refreshed) game = (await loadGame(db, data.gameId)) ?? game
   }
-  const rows = await db
-    .select()
-    .from(timelineItems)
-    .where(eq(timelineItems.gameId, data.gameId))
-    .orderBy(asc(timelineItems.sequence))
   const summary = game.summary
+  const [rows, preview] = await Promise.all([
+    db
+      .select()
+      .from(timelineItems)
+      .where(eq(timelineItems.gameId, data.gameId))
+      .orderBy(asc(timelineItems.sequence)),
+    summary.status === 'scheduled'
+      ? readGamePreview({ db, env }, summary)
+      : null,
+  ])
   return withItemsReactions(
     db,
     viewer.id,
@@ -74,6 +80,7 @@ export async function readGameDetail(
       game: summary,
       box: game.box,
       items: rows.map((r) => asItem(r, summary)),
+      ...(preview && { preview }),
     },
     data.gameId,
   )
