@@ -213,7 +213,7 @@ fn prediction_card(p: &Prediction, selected: bool, k: Sig) -> El {
             text(format!("{} {} FROM {}", if mv >= 0.0 { "▲" } else { "▼" }, mv.abs(), pct(e))).font(LABEL_LIGHT).color(k.muted).truncate(),
         );
     }
-    side = side.child(text(format!("PAYS {} · COST {}", money(p.contracts), money(p.cost))).font(LABEL_LIGHT).color(k.muted).truncate());
+    side = side.child(text(format!("PAYS {} · COST {}", money(p.most()), money(p.cost))).font(LABEL_LIGHT).color(k.muted).truncate());
     c = c.child(
         row()
             .w_full()
@@ -474,12 +474,8 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     let combo = p.kind == "combo";
     let settled = p.status != "open";
     let live = p.legs.iter().any(|l| l.game.as_ref().is_some_and(|g| g.status == "live"));
-    let stake = format!(
-        "{}{} TO WIN {}",
-        if combo { format!("{} LEGS · ", p.legs.len()) } else { String::new() },
-        money(p.cost),
-        money(p.contracts)
-    );
+    let stake =
+        format!("{}{} TO WIN {}", if combo { format!("{} LEGS · ", p.legs.len()) } else { String::new() }, money(p.cost), money(p.most()));
     let mut head = card(k)
         .key("prediction-head")
         .child(row().gap(8.0).center_y().child(led(live)).child(text(stake).font(LABEL).color(k.muted).truncate().shrink().min_w(0.0)))
@@ -546,9 +542,13 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         });
         kv("CASH OUT NOW", p.value.map(money).unwrap_or_else(|| "—".into()), profit, k)
     };
-    body = body.child(card(k).key("prediction-money").child(
-        row().w_full().gap(12.0).child(kv("CONTRACTS", num(p.contracts), None, k)).child(kv("COST", money(p.cost), None, k)).child(third),
-    ));
+    let held = if settled { kv("CONTRACTS", num(p.contracts), None, k) } else { kv("MAX PAYOUT", money(p.most()), None, k) };
+    let cost = kv("COST", money(p.cost), None, k);
+    body = body.child(card(k).key("prediction-money").child(row().w_full().gap(12.0).children(if settled {
+        [held, cost, third]
+    } else {
+        [third, held, cost]
+    })));
     let done = p.legs.iter().filter(|l| l.status != "pending").count();
     body =
         body.child(section(if combo { format!("{} LEGS · {done} OF {} SETTLED", p.legs.len(), p.legs.len()) } else { "MARKET".into() }, k));

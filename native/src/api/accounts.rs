@@ -82,8 +82,18 @@ pub struct Prediction {
     pub entry_chance: Option<f64>,
     /// What cashing out now would get, in dollars.
     pub value: Option<f64>,
+    /// The most an open one can still pay, in dollars. An older server doesn't say.
+    #[serde(default)]
+    pub max_payout: Option<f64>,
     pub history: Vec<Point>,
     pub legs: Vec<Leg>,
+}
+
+impl Prediction {
+    /// The most it can pay: a dollar a contract, unless the server knows of a Leg that lowered it.
+    pub fn most(&self) -> f64 {
+        self.max_payout.unwrap_or(self.contracts)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -503,6 +513,14 @@ mod tests {
         assert!(page.standings.is_some() && page.leaders.is_some());
     }
 
+    #[test]
+    fn the_most_it_can_pay_is_the_servers_else_a_dollar_a_contract() {
+        let mut p = crate::demo::predictions().expect("demo predictions decode").0.predictions.remove(0);
+        assert_eq!(p.most(), p.contracts);
+        p.max_payout = Some(12.5);
+        assert_eq!(p.most(), 12.5);
+    }
+
     /// The fields we read are ones the schema has, under the same names.
     #[test]
     fn typed_fields_exist_in_the_schema() {
@@ -534,6 +552,7 @@ mod tests {
                 "chance",
                 "entryChance",
                 "value",
+                "maxPayout",
                 "history",
                 "legs",
             ],

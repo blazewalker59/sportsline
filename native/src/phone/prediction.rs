@@ -51,9 +51,9 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     });
     body = body
         .child(head(p, f, k))
+        .child(money_card(p, f, k))
         .child(on_kalshi(s, p, f, k))
         .child(odds::chart(s, p, f, k))
-        .child(money_card(p, f, k))
         .child(legs(s, p, f, k));
     body = body.children(games(s, p, f, k));
     finish(crown, body)
@@ -67,7 +67,7 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
         stake = stake.child(led_lit(8.0));
     }
     let count = if combo && !p.legs.is_empty() { format!("{} legs · ", p.legs.len()) } else { String::new() };
-    let said = format!("{count}{} to win {}", money(p.cost), money(p.contracts)).to_uppercase();
+    let said = format!("{count}{} to win {}", money(p.cost), money(p.most())).to_uppercase();
     stake = stake.child(wrapping(said).font(LABEL_3XS.lh(15.0)).color(k.muted).w(0.0).grow(1.0));
     let c = panel(k)
         .key("prediction-head")
@@ -134,7 +134,12 @@ fn kalshi(id: &str, k: Sig) -> El {
 
 fn money_card(p: &Prediction, f: Frame, k: Sig) -> El {
     let value = |t: String| text(t).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg);
-    let held = if p.contracts.fract() == 0.0 { num(p.contracts) } else { format!("{:.2}", p.contracts) };
+    let first = if p.status == "open" {
+        ("Max payout", value(money(p.most())), None)
+    } else {
+        let held = if p.contracts.fract() == 0.0 { num(p.contracts) } else { format!("{:.2}", p.contracts) };
+        ("Contracts", value(held), None)
+    };
     let last = if p.status != "open" {
         ("Payout", value(p.payout.map_or("—".into(), money)), None)
     } else {
@@ -144,8 +149,9 @@ fn money_card(p: &Prediction, f: Frame, k: Sig) -> El {
         });
         ("Cash out now", value(p.value.map_or("—".into(), money)), up)
     };
+    let cost = ("Cost", value(money(p.cost)), None);
     panel(k).key("prediction-money").padding(16.0).child(facts(
-        vec![("Contracts", value(held), None), ("Cost", value(money(p.cost)), None), last],
+        if p.status == "open" { vec![last, first, cost] } else { vec![first, cost, last] },
         f,
         k,
     ))

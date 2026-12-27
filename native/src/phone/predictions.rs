@@ -366,8 +366,7 @@ fn totals(open: &[&Prediction]) -> Totals {
     Totals {
         staked: open.iter().map(|p| p.cost).sum(),
         worth,
-        // A winning contract pays $1.
-        pays: open.iter().map(|p| p.contracts).sum(),
+        pays: open.iter().map(|p| p.most()).sum(),
         profit: profit((!priced.is_empty()).then_some(worth), priced.iter().map(|p| p.1).sum()),
     }
 }
@@ -477,7 +476,7 @@ fn open_panel(s: &State, p: &Prediction, f: Frame) -> El {
                 .center_y()
                 .flex_wrap()
                 .child(leg_dots(&p.legs, k))
-                .child(label(format!("{} to win {}", money(p.cost), money(p.contracts)), k)),
+                .child(label(format!("{} to win {}", money(p.cost), money(p.most())), k)),
         );
     }
     c = c.children(odds_meter(p, f, k));
@@ -639,7 +638,7 @@ fn portfolio_row(s: &State, p: &Prediction, k: Sig) -> El {
         let lost = p.legs.iter().any(|l| l.status == "lost");
         said = format!("{}{hit}/{} legs · ", if lost { "Busted · " } else { "" }, p.legs.len());
     }
-    said += &format!("{} in · pays {}", money(p.cost), money(p.contracts));
+    said += &format!("{} in · pays {}", money(p.cost), money(p.most()));
     let mut words = col()
         .w(0.0)
         .grow(1.0)

@@ -196,9 +196,10 @@ fn headline(s: &State, games: &[&GameSummary], k: Sig) -> Headline {
         let Some((p, _)) = s.preds.ready() else { return plain("Predictions", "—".into()) };
         let open: Vec<_> = p.predictions.iter().filter(|p| p.status == "open").collect();
         let staked: f64 = open.iter().map(|p| p.cost).sum();
+        let most: f64 = open.iter().map(|p| p.most()).sum();
         let priced: Vec<_> = open.iter().filter_map(|p| p.value.map(|v| (v, p.cost))).collect();
         let mut h = plain("Predictions", money(staked));
-        h.line = Some(format!("{} open · staked {}", open.len(), money(staked)));
+        h.line = Some(format!("{} open · max {} · staked {}", open.len(), money(most), money(staked)));
         h.aside = Some(("staked".into(), k.muted));
         if !priced.is_empty() {
             let worth: f64 = priced.iter().map(|p| p.0).sum();

@@ -445,7 +445,7 @@ fn prediction_label(p: &Prediction) -> String {
         }
     }
     if let Some(v) = p.value {
-        t.push_str(&format!(". Worth {} now, pays {}", money(v), money(p.contracts)));
+        t.push_str(&format!(". Worth {} now, of a possible {}", money(v), money(p.most())));
     }
     if let Some(pr) = p.legs.iter().find_map(progress_text) {
         t.push_str(&format!(". {pr}"));
@@ -582,11 +582,11 @@ fn prediction_body(p: &Prediction, phone: bool, k: Sig) -> El {
     if let Some(v) = p.value {
         let d = v - p.cost;
         money_col = money_col
-            .child(text(format!("Worth {}", money(v))).key(format!("narrow-worth-{}", p.id)).font(TEXT_XS_BOLD).color(k.fg))
+            .child(text(money(v)).key(format!("narrow-worth-{}", p.id)).font(TEXT_XS_BOLD).color(k.fg))
+            .child(text(format!("of {}", money(p.most()))).key(format!("narrow-most-{}", p.id)).font(TEXT_XS).color(k.muted))
             .child(text(signed(d)).font(TEXT_XS_SEMI).color(tone(d, k)));
-    }
-    if !phone {
-        money_col = money_col.child(label(format!("Pays {}", money(p.contracts)), k));
+    } else {
+        money_col = money_col.child(label(format!("Pays {}", money(p.most())), k));
     }
     if phone {
         c = c.grow(1.0).child(el().h(0.0).grow(1.0));
