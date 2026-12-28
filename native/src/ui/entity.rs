@@ -136,6 +136,7 @@ pub fn view(s: &State, ui: Ui) -> Option<El> {
             Load::Ready(d) => super::game::view(s, d, ui),
             other => loading(s, "game-pane", "Game", other, ui),
         },
+        Entity::Standings(league, team) => super::standings::view(s, *league, team.as_deref(), ui),
     })
 }
 

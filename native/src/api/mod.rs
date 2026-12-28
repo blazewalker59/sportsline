@@ -12,6 +12,7 @@ pub mod players;
 pub mod plays;
 pub mod record;
 pub mod sharp;
+pub mod standings;
 pub mod teams;
 
 use serde::{Deserialize, Serialize};

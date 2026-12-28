@@ -1,5 +1,5 @@
 //! This Mac's small preferences, the ones the web keeps in the browser: the Timeline board's
-//! layout, the Catch-up dismissed for a Read Marker, the League the All tab returns to, the
+//! layout, the Catch-up dismissed for a Read Marker, the filter the Games tab returns to, the
 //! appearance, the Record's range, keycap hints. ONE JSON file,
 //! ~/Library/Application Support/Sportsline/prefs.json, for every screen: change it only with
 //! [`update`], which reads, changes and writes under one lock, so a screen saving its keys never
@@ -29,7 +29,7 @@ pub struct Prefs {
     pub board_row: bool,
     /// The Read Marker whose Catch-up was dismissed.
     pub catchup_dismissed: Option<String>,
-    /// The League Scope the All tab returns to (`league:nfl`), if one was last shown.
+    /// The filter the Games tab opens on and returns to (`all`, `following`, `league:nfl`).
     pub last_league: Option<String>,
 
     // Appearance, Predictions, Settings

@@ -121,7 +121,7 @@ fn left_closes_the_pane_and_right_opens_it() {
 fn brackets_and_ctrl_tab_step_through_the_scopes() {
     let mut rt = demo();
     let stops = read(&mut rt, |s| s.scope_stops());
-    assert_eq!(stops, ["following", "all", "predictions", "fantasy"]);
+    assert_eq!(stops, ["all", "predictions", "fantasy"], "Following is a filter, not a stop");
     assert_eq!(read(&mut rt, |s| s.scope.clone()), "all");
     tap(&mut rt, "]");
     assert_eq!(read(&mut rt, |s| s.scope.clone()), "predictions");
@@ -132,7 +132,7 @@ fn brackets_and_ctrl_tab_step_through_the_scopes() {
     press(&mut rt, Key::Tab, Mods { ctrl: true, shift: true, ..Mods::default() });
     tap(&mut rt, "[");
     assert_eq!(read(&mut rt, |s| s.scope.clone()), "all");
-    // A League chosen under All is where the All stop returns.
+    // A filter chosen under Games is where Games returns.
     rt.update(|s, _| s.select_scope("league:nhl"));
     settle(&mut rt);
     tap(&mut rt, "]");
@@ -143,11 +143,35 @@ fn brackets_and_ctrl_tab_step_through_the_scopes() {
 #[test]
 fn the_scope_tabs_are_one_tab_stop_with_arrows_inside() {
     let mut rt = demo();
-    rt.update(|_, tx| tx.focus("chip-all", true));
+    rt.update(|_, tx| tx.focus("chip-games", true));
     settle(&mut rt);
     press(&mut rt, Key::Right, Mods::default());
     assert_eq!(focused_key(&rt).as_deref(), Some("chip-predictions"));
     assert_eq!(read(&mut rt, |s| s.scope.clone()), "predictions", "a tab bar's arrows switch, as a segmented control's do");
+}
+
+#[test]
+fn following_is_a_filter_on_games() {
+    let mut rt = demo();
+    let shown = |rt: &Runtime<State>, k: &str| rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(k));
+    rt.update(|_, tx| tx.focus("chip-all", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Right, Mods::default());
+    assert_eq!(read(&mut rt, |s| s.scope.clone()), "following");
+    tap(&mut rt, "]");
+    assert!(!shown(&rt, "chip-following"), "only under Games");
+    tap(&mut rt, "[");
+    assert_eq!(read(&mut rt, |s| s.scope.clone()), "following", "Games returns to it");
+    // Nobody followed any more: Games is every Game again, and the chip leads to following.
+    tap(&mut rt, "]");
+    rt.update(|s, _| s.account.follows.clear());
+    settle(&mut rt);
+    tap(&mut rt, "[");
+    assert_eq!(read(&mut rt, |s| s.scope.clone()), "all");
+    rt.update(|_, tx| tx.focus("chip-following", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(read(&mut rt, |s| s.tab), sportsline::app::Tab::Settings);
 }
 
 #[test]
@@ -210,14 +234,14 @@ fn tab_visits_the_regions_in_order() {
         }
     }
     let at = |want: &dyn Fn(&str) -> bool| order.iter().position(|k| want(k));
-    let scope = at(&|k| k == "chip-all").expect("the Scope tabs");
-    let league = at(&|k| k.starts_with("chip-league-")).expect("the League row");
+    let scope = at(&|k| k == "chip-games").expect("the tabs");
+    let league = at(&|k| k == "chip-all").expect("the filters");
     let controls = at(&|k| k.starts_with("timeline-")).expect("the controls");
     let board = at(&|k| k.starts_with("tile-")).expect("the board");
     let plays = at(&|k| k.starts_with("item-")).expect("the Plays");
     assert!(scope < league && league < controls && controls < board && board < plays, "{order:?}");
     // Each row is one stop: Tab doesn't walk every chip, tile or Play.
-    assert_eq!(order.iter().filter(|k| k.starts_with("chip-league-")).count(), 1, "{order:?}");
+    assert_eq!(order.iter().filter(|k| k.starts_with("chip-")).count(), 2, "{order:?}");
     assert_eq!(order.iter().filter(|k| k.starts_with("tile-")).count(), 1, "{order:?}");
     assert_eq!(order.iter().filter(|k| k.starts_with("item-")).count(), 1, "{order:?}");
 }

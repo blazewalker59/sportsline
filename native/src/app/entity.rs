@@ -35,6 +35,8 @@ pub enum Open {
     Player(String),
     Team(String),
     Game(String),
+    /// A League's Standings, from one of its Teams or not.
+    Standings(League, Option<String>),
 }
 
 /// A Player open in the pane: their screen and their Source detail, read apart.
@@ -84,6 +86,8 @@ pub enum Entity {
         id: String,
         load: Load<Box<GameDetail>>,
     },
+    /// What it shows is kept apart (`State::standings`): Teams show their place in it too.
+    Standings(League, Option<String>),
 }
 
 impl Entity {
@@ -108,6 +112,7 @@ impl Entity {
                 opening_from: None,
             })),
             Open::Game(id) => Entity::Game { id, load: Load::Loading },
+            Open::Standings(league, team) => Entity::Standings(league, team),
         }
     }
 
@@ -118,6 +123,7 @@ impl Entity {
             Entity::Player(p) => Open::Player(p.id.clone()),
             Entity::Team(t) => Open::Team(t.id.clone()),
             Entity::Game { id, .. } => Open::Game(id.clone()),
+            Entity::Standings(league, team) => Open::Standings(*league, team.clone()),
         }
     }
 
@@ -128,6 +134,7 @@ impl Entity {
             Open::Player(id) => vec![EntityRead::Player(id.clone()), EntityRead::PlayerDetail(id)],
             Open::Team(id) => vec![EntityRead::Team(id)],
             Open::Game(id) => vec![EntityRead::Game(id)],
+            Open::Standings(..) => vec![], // `want_standings`: only when they aren't fresh
         }
     }
 }
@@ -237,6 +244,9 @@ impl State {
         for r in Entity::reads(&what) {
             self.request(Request::Entity(r));
         }
+        if let Open::Standings(league, _) = &what {
+            self.want_standings(*league);
+        }
         if let Some(tx) = tx {
             let ring = tx.by_keys() || tx.focus_visible();
             tx.focus_when_shown(BACK_KEY, ring);
@@ -296,7 +306,7 @@ impl State {
                 let team = if d.item.side == Some(Side::Home) { &d.game.home_team } else { &d.game.away_team };
                 Some(("team", team.id.clone(), team.abbreviation.clone(), d.item.league))
             }
-            Entity::Game { .. } => None,
+            Entity::Game { .. } | Entity::Standings(..) => None,
         }
     }
 
@@ -503,7 +513,12 @@ impl State {
                 }
                 hit
             }
+            EntityAnswer::Standings(league, r) => self.standings_read(league, r),
             EntityAnswer::Team(id, r) => {
+                // Its page says where it stands.
+                if let Ok(page) = &r {
+                    self.want_standings(page.team.league);
+                }
                 let mut hit = false;
                 for e in self.pane.all_mut() {
                     if let Entity::Team(t) = e

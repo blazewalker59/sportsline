@@ -1,4 +1,4 @@
-//! The Timeline: the hero (Scope tabs, League row, narrowing, the day and filters, and the
+//! The Timeline: the hero (the tabs, Games' filters, narrowing, the day and filters, and the
 //! board as a row), the feed (the board as a grid, Catch-up, the Plays with their Stakes, and
 //! older pages as it scrolls), and a Game or the Catch-up in the pane.
 //!
@@ -172,31 +172,56 @@ fn header(s: &State, k: Sig) -> El {
     c
 }
 
-/// The tabs as the server orders them, and under All (or a League) the League row. Each is a
-/// tab bar: one Tab stop, ← → move and switch.
+/// The tabs (Games, Predictions, Fantasy), and under Games its filters: All, Following, each
+/// League. Each is a tab bar: one Tab stop, ← → move and switch.
 fn scope_rows(s: &State, k: Sig) -> El {
-    let league = s.scope_league();
-    let mut chips = row().key("scope-row").gap(6.0).role("tablist").label("Timeline").focus_group();
-    let mut row_ = row().key("league-row").gap(6.0).role("tablist").label("Leagues").focus_group();
-    let has_tabs = s.scopes.as_ref().is_some_and(|sc| sc.tabs.len() > 1);
-    if let Some(scopes) = &s.scopes {
-        // One tab (an older server's All): it leads the League row instead of a row of its own.
-        let lone = scopes.tabs.len() == 1;
-        for t in &scopes.tabs {
-            let on = s.scope == t.scope || (t.scope == "all" && league.is_some() && !lone);
-            let c = chip(&t.scope, &t.label.to_uppercase(), None, if lone { s.scope == t.scope } else { on }, k);
-            if lone { row_ = row_.child(c) } else { chips = chips.child(c) }
+    let Some(scopes) = &s.scopes else { return col() };
+    let games = tl::is_games(&s.scope);
+    let mut c = col().gap(8.0).min_w(0.0);
+    // The server still lists Following as a tab, for apps from before it was a filter.
+    let tabs: Vec<_> = scopes.tabs.iter().filter(|t| t.scope != "following").collect();
+    if tabs.len() > 1 {
+        let mut chips = row().key("scope-row").gap(6.0).role("tablist").label("Timeline").focus_group();
+        for t in tabs {
+            chips = chips.child(if t.scope == "all" {
+                chip("games", "GAMES", None, games, k).on_press(|s: &mut State| {
+                    if !tl::is_games(&s.scope) {
+                        let to = s.games_filter();
+                        s.select_scope(&to);
+                    }
+                })
+            } else {
+                scope_chip(&t.scope, &t.label.to_uppercase(), None, s, k)
+            });
         }
-        if s.scope == "all" || league.is_some() {
-            for l in &scopes.leagues {
-                row_ = row_.child(chip(&l.scope, &l.label.to_uppercase(), Some(l.league), s.scope == l.scope, k));
-            }
-        }
+        c = c.child(chips.scroll_x());
     }
-    col().gap(8.0).min_w(0.0).child(if has_tabs { chips.scroll_x() } else { el() }).child(row_.scroll_x())
+    if games {
+        let mut filters = row().key("league-row").gap(6.0).role("tablist").label("Games shown").focus_group();
+        filters = filters.child(scope_chip("all", "ALL", None, s, k));
+        filters = filters.child(if s.account.follows.is_empty() && s.scope != "following" {
+            // Nobody followed yet: where to.
+            chip("following", "★ FOLLOW", None, false, k)
+                .role("button")
+                .on_press(|s: &mut State| s.open_settings_tab(crate::app::extras::SettingsTab::Leagues))
+        } else {
+            scope_chip("following", "★ FOLLOWING", None, s, k)
+        });
+        for l in &scopes.leagues {
+            filters = filters.child(scope_chip(&l.scope, &l.label.to_uppercase(), Some(l.league), s, k));
+        }
+        c = c.child(filters.scroll_x());
+    }
+    c
 }
 
-/// A Scope chip: a tab, or a League with its mark (its colour until the mark loads).
+/// A chip that shows `scope`.
+fn scope_chip(scope: &str, label: &str, league: Option<League>, s: &State, k: Sig) -> El {
+    let to = scope.to_string();
+    chip(scope, label, league, s.scope == scope, k).on_press(move |s: &mut State| s.select_scope(&to))
+}
+
+/// A tab or a filter, a League's with its mark (its colour until the mark loads).
 fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> El {
     let key = scope.replace(':', "-");
     let mut r = row()
@@ -217,12 +242,7 @@ fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> E
     if let Some(l) = league {
         r = r.child(super::images::league_logo(l, 16.0));
     }
-    let scope = scope.to_string();
-    ring(
-        r.child(text(label.to_string()).font(LABEL).color(if on { k.bg } else { k.fg }))
-            .on_press(move |s: &mut State| s.select_scope(&scope)),
-        10.0,
-    )
+    ring(r.child(text(label.to_string()).font(LABEL).color(if on { k.bg } else { k.fg })), 10.0)
 }
 
 /// The day, Highlights, "Affects me" and the board's layout: one toolbar.
@@ -240,6 +260,9 @@ fn controls(s: &State, k: Sig) -> El {
     r = r.child(command_pill("timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
     if s.has_stakes() {
         r = r.child(command_pill("timeline.affects-me", "AFFECTS ME".into(), s.view.mine, k));
+    }
+    if s.scope_league().is_some() {
+        r = r.child(command_pill("timeline.standings", "STANDINGS".into(), false, k));
     }
     r.child(el().grow(1.0)).child(command_pill(
         "timeline.board-layout",

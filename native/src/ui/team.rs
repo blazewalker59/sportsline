@@ -68,6 +68,9 @@ pub fn view(s: &State, t: &TeamPane, page: &TeamPage, ui: Ui) -> El {
     info = info.child(row().child(super::actions::follow_pill(s, "team", &team.id, &team.abbreviation, team.league, k)));
     body = body.child(row().key("team-head").w_full().min_w(0.0).gap(14.0).child(panel).child(info));
 
+    if let Some(l) = super::standings::line(s, &team.id, team.league, k) {
+        body = body.child(l);
+    }
     if let Some(chart) = team_results(&page.games, k) {
         body = body.child(chart);
     }

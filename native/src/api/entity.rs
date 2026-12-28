@@ -3,8 +3,9 @@
 
 use super::players::{PlayerDetail, PlayerPage, PlayerScreen};
 use super::plays::PlayView;
+use super::standings::Standings;
 use super::teams::TeamPage;
-use super::{Client, Error, GameDetail};
+use super::{Client, Error, GameDetail, League};
 
 /// What the entity pane asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +21,7 @@ pub enum EntityRead {
         before: String,
     },
     Team(String),
+    Standings(League),
     /// A Game opened inside the pane (from a Team's schedule or a Play): `/games/{id}`.
     Game(String),
     /// Store a Team's scheduled Game so it can be opened.
@@ -38,6 +40,7 @@ pub enum EntityAnswer {
     PlayerDetail(String, Result<PlayerDetail, Error>),
     PlayerPlays(String, Result<PlayerPage, Error>),
     Team(String, Result<TeamPage, Error>),
+    Standings(League, Result<Box<Standings>, Error>),
     Game(String, Result<GameDetail, Error>),
     /// The stored Game's id; `None` when the Source can't place it.
     OpenedTeamGame {
@@ -69,6 +72,7 @@ impl Client {
                 let r = self.team(&id);
                 EntityAnswer::Team(id, r)
             }
+            EntityRead::Standings(league) => EntityAnswer::Standings(league, self.standings(league).map(Box::new)),
             EntityRead::Game(id) => {
                 let r = self.game(&id);
                 EntityAnswer::Game(id, r)
