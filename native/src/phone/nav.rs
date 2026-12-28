@@ -11,7 +11,7 @@ use rune_kit_core::shell::{NavigationEffect, NavigationPage, NavigationStack, Na
 use super::{Frame, TOUCH, icons};
 use crate::api::entity::EntityRead;
 use crate::api::plays::PlayView;
-use crate::api::{Colors, GameDetail, GameSummary, TeamRef};
+use crate::api::{Colors, GameDetail, GameSummary, League, TeamRef};
 use crate::app::entity::{Entity, Open, PlayerPane, TeamPane};
 use crate::app::{Load, State};
 use crate::backend::Request;
@@ -39,15 +39,22 @@ pub enum Page {
     /// Who the Viewer follows (the web's `/follows`).
     Following,
     Settings,
+    /// A League's Standings, from one of its Teams or not.
+    Standings(League, Option<String>),
 }
 
 impl Page {
     /// What of the shared history it shows; Predictions and Fantasy are read from lists of their own.
     fn open(&self) -> Option<Open> {
         match self {
-            Page::Home | Page::Predictions | Page::Prediction(_) | Page::Fantasy | Page::League(_) | Page::Following | Page::Settings => {
-                None
-            }
+            Page::Home
+            | Page::Predictions
+            | Page::Prediction(_)
+            | Page::Fantasy
+            | Page::League(_)
+            | Page::Following
+            | Page::Settings
+            | Page::Standings(..) => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
             Page::Play(id) => Some(Open::Play(id.clone())),
             Page::Player(id) => Some(Open::Player(id.clone())),
@@ -118,6 +125,7 @@ pub fn open(s: &mut State, page: Page, tx: &mut Tx) {
     match page {
         Page::Following => super::following::opened(s),
         Page::Settings => super::following::reread(s),
+        Page::Standings(league, _) => super::standings::want(s, league),
         _ => {}
     }
     if let Some(what) = page.open() {
@@ -198,6 +206,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.phone.fantasy.signed_out();
         s.phone.following = Default::default();
         s.phone.settings = Default::default();
+        s.phone.standings = Default::default();
         s.phone.ask = Default::default();
         return changed;
     }
@@ -230,6 +239,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= super::fantasy::poll(s, tx);
     changed |= super::ask::poll(s, tx);
     changed |= super::following::poll(s, tx);
+    super::standings::poll(s);
     let Page::Game(id) = s.phone.nav.top().clone() else { return changed };
     if s.conn != Conn::Live || !game(s, &id).and_then(Load::ready).is_some_and(|d| is_live(&d.game)) {
         return changed;
@@ -256,6 +266,7 @@ fn failed(s: &State, page: &Page) -> bool {
         Page::Fantasy | Page::League(_) => super::fantasy::failed(s, page),
         Page::Following => super::following::failed(s),
         Page::Settings => false,
+        Page::Standings(league, _) => matches!(super::standings::of(s, *league), Some(Load::Failed(_))),
         Page::Predictions => {
             let record = s.more.record.as_ref().is_some_and(|(_, l)| matches!(l, Load::Failed(_)));
             matches!(s.preds, Load::Failed(_)) || matches!(s.more.slate, Load::Failed(_)) || record
@@ -308,6 +319,7 @@ pub fn retry_failed(s: &mut State) -> bool {
             Page::Fantasy | Page::League(_) => super::fantasy::retry(s, p),
             Page::Following => super::following::retry(s),
             Page::Settings => {}
+            Page::Standings(league, _) => super::standings::read(s, *league),
         }
     }
     !pages.is_empty()
@@ -383,6 +395,10 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Prediction(id) => (format!("page-{id}"), super::prediction::view(s, id, f)),
                 Page::Following => ("page-following".into(), super::following::view(s, f)),
                 Page::Settings => ("page-settings".into(), super::settings::view(s, f)),
+                Page::Standings(l, team) => {
+                    let key = format!("page-standings-{}-{}", l.slug(), team.as_deref().unwrap_or_default());
+                    (key, super::standings::view(s, *l, team.as_deref(), f))
+                }
                 Page::Fantasy => ("page-fantasy".into(), super::fantasy::view(s, f)),
                 Page::League(id) => (format!("page-league-{id}"), super::league::view(s, id, f)),
             };

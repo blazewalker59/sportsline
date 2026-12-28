@@ -19,6 +19,8 @@ mod follows;
 mod lineup;
 #[path = "phone_moves.rs"]
 mod moves;
+#[path = "phone_standings.rs"]
+mod standings;
 
 use rune::{Env, Runtime};
 use sportsline::api::GameStake;
@@ -161,7 +163,8 @@ fn slide(rt: &mut Runtime<State>) {
 /// Nothing on the top screen is past the edge (what scrolls sideways aside), and its Teams'
 /// names, scores and words have room.
 fn fits(rt: &Runtime<State>, what: &str) {
-    const SIDEWAYS: [&str; 8] = ["segments", "figures", "cards", "positions", "league-tabs", "box-stats-view", "day-pills", "roster-days"];
+    const SIDEWAYS: [&str; 9] =
+        ["segments", "figures", "cards", "positions", "league-tabs", "box-stats-view", "day-pills", "roster-days", "conference-row"];
     let width = rect(rt, "root").expect("the app")[2];
     let mut seen = 0;
     for e in rt.elements() {
@@ -182,6 +185,7 @@ fn fits(rt: &Runtime<State>, what: &str) {
                 "following",
                 "settings",
                 "picker",
+                "standings",
             ]
             .contains(&p)
         });
@@ -1120,6 +1124,8 @@ fn no_tap_leads_nowhere() {
             }),
         ),
         ("a Player", page(Page::Player("pl_kelce".into()))),
+        ("the Standings", page(Page::Standings(sportsline::api::League::Nba, Some("tm_den".into())))),
+        ("a college League's Standings", page(Page::Standings(sportsline::api::League::Cfb, None))),
         ("Predictions", page(Page::Predictions)),
         ("the portfolio", with(|s| s.phone.predictions.portfolio = true)),
         ("the first day", with(|s| s.phone.predictions.picking = Some((true, chrono::Utc::now().date_naive())))),

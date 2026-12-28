@@ -53,6 +53,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     }
     body = body
         .child(header(s, page, &team, f, k))
+        .children(super::standings::line(s, id, page.team.league, k))
         .children(charts::team_results(&page.games, f.width - 54.0, k))
         .children(predictions(&page.predictions, f, k))
         .child(tabs(t.tab, page.roster.len(), k));

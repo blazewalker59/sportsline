@@ -304,9 +304,15 @@ fn hero(s: &State, games: &[&GameSummary], f: Frame) -> El {
         .child({
             let r = row().w_full().gap(8.0).center_y().child(light).child(label(h.kicker, k));
             // Its own key is a finger tall; the row it's in isn't.
-            match s.scope == "following" && s.setup.is_none() {
-                true => r.child(el().w(0.0).grow(1.0)).child(super::following::way_in(s, k).my(-12.0).mr(-4.0)),
-                false => r,
+            let league = s.scopes.iter().flat_map(|sc| &sc.leagues).find(|l| l.scope == s.scope);
+            let key = match league {
+                Some(l) => Some(super::standings::way_in(l.league, k)),
+                None if s.scope == "following" && s.setup.is_none() => Some(super::following::way_in(s, k)),
+                None => None,
+            };
+            match key {
+                Some(key) => r.child(el().w(0.0).grow(1.0)).child(key.my(-12.0).mr(-4.0)),
+                None => r,
             }
         })
         .child(figure);

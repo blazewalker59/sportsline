@@ -41,6 +41,7 @@ pub mod settings;
 mod sharp;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
+pub mod standings;
 mod team;
 mod timeline;
 #[cfg(feature = "lineup")]
@@ -106,6 +107,8 @@ pub struct Phone {
     /// Who's followed, the search, and the first-run picker.
     pub following: following::Look,
     pub settings: settings::Look,
+    /// Each League's Standings, and how they're looked at.
+    pub standings: standings::Look,
     /// Alerts on this phone, and one just tapped.
     pub alerts: alerts::Look,
     pub card: card::Look,
@@ -642,7 +645,7 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
 /// `scope:NAME`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
-/// league's other tabs) `matchup:ID`,
+/// league's other tabs) `matchup:ID`, `table:LEAGUE`,
 /// or `who-has:` on the demo, for screenshots.
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
@@ -661,6 +664,13 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "following" => nav::open(s, nav::Page::Following, tx),
         "settings" => nav::open(s, nav::Page::Settings, tx),
         "picker" => following::open_picker(s),
+        // `table:nba`, or `table:nba/TEAM`.
+        "table" => {
+            let (league, team) = id.split_once('/').map_or((id.as_str(), None), |(l, t)| (l, Some(t.to_string())));
+            if let Some(l) = crate::api::League::ALL.into_iter().find(|l| l.slug() == league) {
+                nav::open(s, nav::Page::Standings(l, team), tx);
+            }
+        }
         "who-has" if s.is_demo() => s.offer_who_has(crate::api::fantasy_extras::demo::who_has()),
         "matchup" | "league" | "standings" | "what-if" | "players" | "activity" | "history" | "lineup" => {
             nav::open(s, nav::Page::League(id.clone()), tx);

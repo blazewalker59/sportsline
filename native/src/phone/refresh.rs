@@ -121,6 +121,7 @@ pub fn pull(s: &mut State) {
             s.phone.refreshing = true;
             read_page(s);
         }
+        Page::Standings(league, _) => super::standings::read(s, *league),
         _ => {}
     }
     let page = page_id(s, &top);

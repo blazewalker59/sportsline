@@ -13,7 +13,7 @@ use crate::api::*;
 use crate::backend::{Act, Boot, Request, Response};
 use crate::cashout::Effect;
 
-mod entities;
+pub(crate) mod entities;
 
 fn decode<T: DeserializeOwned>(v: Value) -> std::result::Result<T, Error> {
     serde_json::from_value(v).map_err(|e| Error::Transport(format!("demo data: {e}")))

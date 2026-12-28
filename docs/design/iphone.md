@@ -481,6 +481,15 @@ what changed in a badge ("Revised yards").
 What counts is the points, the result, the yards, or who made the Play: the API's `revisedFacts`, any of
 them, on a Play that still stands. The web and the Mac mark by the same rule.
 
+## Standings
+
+A League's Standings are two taps from Games: its chip, then Standings in the panel over the row. A Team's page says where
+it stands ("7th in West · 2nd in Northwest · 11th overall"), which opens them on its conference with it marked. By
+conference (with a line where the playoffs would cut off today), by division, or overall; the NHL's conference view is each
+division's top three and then the wild card. A college League shows one conference at a time, a followed Team's first, and
+the Top 25. A check is a clinched place; a Team that's out is muted; one that's followed is bold. Every Team opens.
+They're read again when they're over 5 minutes old, as the server keeps them.
+
 ## Names in a Team's color
 
 A Player's name keeps its Team's ink unless that is under 4.5:1 on what it's drawn on (the bubble's own

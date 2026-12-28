@@ -1048,6 +1048,27 @@ pub fn player_detail(id: &str) -> R<PlayerDetail> {
     }))
 }
 
+// ---------------------------------------------------------------- Standings
+
+/// As they stood on December 27, 2026; the demo's own Teams can be opened.
+#[cfg(feature = "phone")]
+pub fn standings(league: League) -> R<crate::api::standings::Standings> {
+    let json = match league {
+        League::Nba => include_str!("standings-nba.json"),
+        League::Nfl => include_str!("standings-nfl.json"),
+        League::Nhl => include_str!("standings-nhl.json"),
+        League::Mlb => include_str!("standings-mlb.json"),
+        League::Cfb => include_str!("standings-cfb.json"),
+        League::Cbb => return Err(not_found("League")),
+    };
+    let mut st: crate::api::standings::Standings = serde_json::from_str(json).expect("the demo's own");
+    for t in &mut st.teams {
+        let abbr = if league == League::Nba && t.abbreviation == "BOS" { "BOS-NBA" } else { &t.abbreviation };
+        t.team_id = team_of(abbr).filter(|x| x.2 == league).map(|x| x.0.id);
+    }
+    Ok(st)
+}
+
 // ---------------------------------------------------------------- Team
 
 pub fn team_page(id: &str) -> R<TeamPage> {
