@@ -16,7 +16,7 @@
  */
 
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useRouter } from '@tanstack/react-router'
+import { Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { entryTime } from './FeedRows'
 import { FeedFooter, TimelineFeed } from './TimelineFeed'
@@ -25,7 +25,7 @@ import { DetailPane, DetailPaneMissing } from './DetailPane'
 import { TimelineSheets } from './TimelineSheets'
 import { TimelineTop } from './TimelineTop'
 import { currentPageKey, pageKey, pageSearch, scopePages } from './scopePages'
-import { useGoToScope, useLastLeague } from './scopeNav'
+import { useGamesFilter, useGoToScope } from './scopeNav'
 import { ScopePrompt } from './ScopePrompt'
 import { followsGame, inScope } from './timelineScope'
 import { usePastDay } from './usePastDay'
@@ -74,6 +74,10 @@ import { viewerQuery } from '@/lib/viewer/queries'
 import { useFocusReturn } from '@/components/keys/Keyboard'
 import { Mark } from '@/components/signal/Logo'
 import { cn } from '@/lib/utils'
+
+/** The key at the end of the hero's label row. */
+const HERO_KEY =
+  'key -my-1.5 inline-flex h-8 items-center rounded-control px-3 text-3xs font-bold uppercase'
 
 export function TimelineScreen({
   day,
@@ -276,15 +280,15 @@ function Timeline({
   useEffect(() => setDayOpen(false), [sportsDay])
   // The spacer under the fixed top section follows its full height.
   const topRef = useRef<HTMLDivElement>(null)
-  // Swiping across the Timeline steps through the nav's four Scopes, in
+  // Swiping across the Timeline steps through the nav's three tabs, in
   // its order (not while one Game is open: that's a drill-in, not a view).
   const rootRef = useRef<HTMLDivElement>(null)
-  const lastLeague = useLastLeague(scope, s.rowItems)
+  const gamesFilter = useGamesFilter(scope, s.rowItems)
   const goToScope = useGoToScope()
   useSwipe(rootRef, (direction) => {
     if (gameId) return
     const next = neighborScope(
-      scopeStops(lastLeague),
+      scopeStops(gamesFilter),
       scope,
       direction === 'left' ? 1 : -1,
     )
@@ -508,19 +512,19 @@ function Timeline({
   const narrowedTo = pages.find(
     (p) => p.kind !== 'all' && pageKey(p) === currentPage,
   )
-  // The tab's hero: its headline in its own color (All's with the League
-  // row in it), the same shape on every tab.
+  // The tab's hero: its headline in its own color (Games' with its
+  // filters in it), the same shape on every tab.
   const heroTab = scopeTab(scope)
+  const heroScope = scope === 'following' ? scope : heroTab
+  const league =
+    heroScope === 'all' && scope !== 'all' ? (scope as RowItem) : null
   const headline = heroHeadline({
-    tab: heroTab,
+    tab: heroScope,
     games: boardGames,
     predictions: s.openPredictions,
     leagues: s.fantasyLeagues,
     display,
-    allKicker:
-      scope === 'all' || heroTab !== 'all'
-        ? 'All Leagues'
-        : rowItemName(scope as RowItem),
+    allKicker: league ? rowItemName(league) : 'All Leagues',
   })
   // A tile tapped narrows to it; tapped again, it opens in full (a
   // sheet). Beside the wide feed it narrows and opens in the pane at once,
@@ -564,7 +568,29 @@ function Timeline({
   const homeTop = home && (
     <div className="flex flex-col">
       {heroTab === 'all' ? (
-        <ScopeHero tab={heroTab} headline={headline}>
+        <ScopeHero
+          tab={heroScope}
+          headline={headline}
+          action={
+            league ? (
+              <Link
+                to="/standings/$league"
+                params={{ league }}
+                className={HERO_KEY}
+              >
+                Standings
+              </Link>
+            ) : scope === 'following' ? (
+              <Link
+                to="/follows"
+                aria-label="Edit who you follow"
+                className={HERO_KEY}
+              >
+                Edit
+              </Link>
+            ) : undefined
+          }
+        >
           <LeagueBar scope={scope} items={s.rowItems} />
         </ScopeHero>
       ) : (
@@ -614,7 +640,7 @@ function Timeline({
   useFocusReturn(paneOpen && wide)
   useTimelineKeys({
     scope,
-    lastLeague,
+    gamesFilter,
     goToScope,
     boardPages,
     currentPage,
@@ -640,10 +666,9 @@ function Timeline({
 
   // A college League with nothing opted in: it fills from the teams followed.
   const noCollegeTeams =
-    scope !== 'all' &&
-    heroTab === 'all' &&
-    isCollege(scope as RowItem) &&
-    !s.optIns.some((o) => o.league === scope)
+    league !== null &&
+    isCollege(league) &&
+    !s.optIns.some((o) => o.league === league)
   const feedFooter = (
     <FeedFooter
       error={Boolean(timeline.error)}
@@ -690,7 +715,7 @@ function Timeline({
         ticker={
           home && boardAway ? (
             <LiveTicker
-              lead={<HeroLead tab={heroTab} headline={headline} />}
+              lead={<HeroLead tab={heroScope} headline={headline} />}
               games={boardGames}
               current={currentPage}
               onPick={pickGame}

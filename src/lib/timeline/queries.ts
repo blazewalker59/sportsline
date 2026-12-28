@@ -12,7 +12,7 @@ import type { TimelinePage } from './server'
 import type { Scope, TimelineScope } from '@/lib/model/scope'
 import type { ViewerState } from '@/lib/viewer/server'
 import {
-  defaultScope,
+  chooseScope,
   optInsOf,
   scopeBasisKey,
   timelineScopeParam,
@@ -85,9 +85,11 @@ export function gamesQuery(sportsDay: string) {
 export function openingSource(
   state: ViewerState,
   requested: Scope | undefined,
+  /** The one last chosen on this device. */
+  stored?: Scope,
 ): TimelineSource | null {
   const viewerFollows = state.follows.map((f) => f.follow)
-  const scope = requested ?? defaultScope(viewerFollows)
+  const scope = chooseScope({ requested, stored, viewerFollows })
   if (scope === 'predictions' || scope === 'fantasy') return null
   return {
     scope,

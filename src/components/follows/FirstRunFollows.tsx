@@ -1,6 +1,6 @@
 /**
- * The first-run Follow picker, inline at the top of the Timeline for a
- * Viewer with no Follows: pick Leagues, then Teams from them, and land on
+ * A Viewer with no Follows is asked, in a card over every Game, to follow
+ * their teams; saying yes opens the picker in its place: pick Leagues, then Teams from them, and land on
  * the Following Scope for today's Sports Day. Skippable; once skipped,
  * finished or made moot by any Follow (viewer_settings.first_run_done_at)
  * it isn't offered again, on any device. /follows stays the place to
@@ -31,8 +31,8 @@ import { cn } from '@/lib/utils'
 const FILTER_FROM = 40
 
 /**
- * Shown to a signed-in Viewer who has no Follows and hasn't put the
- * picker behind them. Whether to show it is settled when it mounts, so
+ * Shown to a signed-in Viewer who has no Follows and hasn't put it
+ * behind them. Whether to show it is settled when it mounts, so
  * the first Follow (which marks it done) doesn't close it mid-pick.
  */
 export function FirstRunFollows() {
@@ -43,7 +43,44 @@ export function FirstRunFollows() {
       !data?.firstRunDone &&
       (data?.follows.length ?? 0) === 0,
   )
+  const [picking, setPicking] = useState(false)
+  const dismiss = useDismissFirstRun()
   if (!open) return null
+  if (!picking)
+    return (
+      <section
+        aria-labelledby="follow-prompt-title"
+        data-follow-prompt=""
+        className="mb-3 flex flex-wrap items-center gap-3 rounded-card border border-border bg-surface px-4 py-3"
+      >
+        <h2
+          id="follow-prompt-title"
+          // Whole: the keys go under it where there isn't room beside.
+          className="flex-[1_0_auto] text-base font-semibold"
+        >
+          Follow your teams
+        </h2>
+        <span className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setPicking(true)}
+            className="key key-ink inline-flex h-9 items-center rounded-control px-3 text-3xs font-bold uppercase"
+          >
+            Pick Teams
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              dismiss.mutate()
+              setOpen(false)
+            }}
+            className="key inline-flex h-9 items-center rounded-control px-3 text-3xs font-bold uppercase"
+          >
+            Not now
+          </button>
+        </span>
+      </section>
+    )
   return <FollowPicker onClose={() => setOpen(false)} />
 }
 

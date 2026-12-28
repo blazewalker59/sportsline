@@ -32,16 +32,17 @@ const scopeOf = (source: ReturnType<typeof openingSource>) =>
   source && 'scope' in source ? source.scope : null
 
 describe('openingSource', () => {
-  it('opens on Following for a Viewer who follows something', () => {
-    const source = openingSource(state([phillies]), undefined)
+  it('opens on the filter last chosen', () => {
+    const source = openingSource(state([phillies]), undefined, 'following')
     expect(scopeOf(source)).toBe('following')
     // Keyed by what Following's Follows depend on: the Viewer's Follows.
     expect(timelineSourceKey(source!)).toContain('phi')
   })
 
-  it('opens on All otherwise, keyed by the visible Leagues', () => {
+  it('opens on All at first, keyed by the visible Leagues', () => {
     const shown = openingSource(state([], ['nba']), undefined)
     expect(scopeOf(shown)).toBe('all')
+    expect(scopeOf(openingSource(state([phillies]), undefined))).toBe('all')
     const everything = openingSource(state([]), undefined)
     expect(timelineSourceKey(shown!)).not.toBe(timelineSourceKey(everything!))
   })

@@ -600,6 +600,7 @@ export function TabHero({
   figure,
   aside,
   live = false,
+  action,
   children,
 }: {
   icon: IconName
@@ -612,7 +613,9 @@ export function TabHero({
   aside?: React.ReactNode
   /** Something in it is live now: the label row's light pulses. */
   live?: boolean
-  /** Under it: a line, or a control (the League row). */
+  /** At the end of the label row: a key. */
+  action?: React.ReactNode
+  /** Under it: a line, or a control (the filters). */
   children?: React.ReactNode
 }) {
   return (
@@ -627,7 +630,8 @@ export function TabHero({
         ) : (
           <NavGlyph name={icon} className="size-3.5" />
         )}
-        <span className="truncate">{kicker}</span>
+        <span className="min-w-0 flex-1 truncate">{kicker}</span>
+        {action}
       </span>
       <span className="flex min-w-0 items-baseline gap-3">
         <HeroFigure figure={figure} />
@@ -676,7 +680,7 @@ function HeroFigure({ figure }: { figure: string }) {
 
 type HeroTab = 'following' | 'all' | 'predictions' | 'fantasy'
 
-/** Each tab's icon, as the main navigation draws it. */
+/** Each one's icon. */
 const HERO_LOOK: Record<HeroTab, { icon: IconName }> = {
   following: { icon: 'follows' },
   all: { icon: 'all' },
@@ -771,11 +775,14 @@ export function heroHeadline({
 export function ScopeHero({
   tab,
   headline: h,
+  action,
   children,
 }: {
   tab: HeroTab
   headline: ReturnType<typeof heroHeadline>
-  /** Under the headline instead of its line: a control (the League row). */
+  /** At the end of its label row: Standings, or Edit. */
+  action?: React.ReactNode
+  /** Under the headline instead of its line: a control (the filters). */
   children?: React.ReactNode
 }) {
   return (
@@ -784,6 +791,7 @@ export function ScopeHero({
       kicker={h.kicker}
       figure={h.figure}
       live={h.live}
+      action={action}
       aside={h.aside && <span className={h.asideTone}>{h.aside}</span>}
     >
       {children ??

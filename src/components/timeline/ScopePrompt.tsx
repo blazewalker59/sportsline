@@ -1,6 +1,6 @@
 /**
  * In place of the feed, for a Scope with nothing behind it yet: where to
- * set it up. The nav's four tabs are always there, so a tab is never a
+ * set it up. The nav's three tabs are always there, so a tab is never a
  * dead end.
  */
 

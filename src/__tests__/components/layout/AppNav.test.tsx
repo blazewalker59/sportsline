@@ -112,19 +112,18 @@ beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 describe('AppNav: the Timeline’s Scopes', () => {
-  it('offers the four Scopes in order', async () => {
+  it('offers the three tabs in order', async () => {
     await renderAt('/predictions', signedIn)
     expect(tabs().map((a) => a.textContent)).toEqual([
-      'Following',
-      'All',
+      'Games',
       'Predictions',
       'Fantasy',
     ])
-    expect(screen.getByRole('link', { name: 'All Leagues' })).toBe(tab('all'))
+    expect(screen.getByRole('link', { name: 'Games' })).toBe(tab('all'))
   })
 
   it.each([
-    ['/?scope=following', 'following'],
+    ['/?scope=following', 'all'],
     ['/?scope=all', 'all'],
     ['/?scope=predictions', 'predictions'],
     ['/?scope=fantasy', 'fantasy'],
@@ -137,8 +136,8 @@ describe('AppNav: the Timeline’s Scopes', () => {
     expect(lozenge.style.getPropertyValue('--i')).toBe(String(index))
   })
 
-  it.each(['nfl', 'cfb'])(
-    'marks All as current for the League-shaped Scope %s',
+  it.each(['nfl', 'cfb', 'following'])(
+    'marks Games as current for its filter %s',
     async (scope) => {
       await renderAt(`/?scope=${scope}`, signedIn)
       expect(current()).toEqual(['all'])
@@ -156,19 +155,19 @@ describe('AppNav: the Timeline’s Scopes', () => {
     expect(current()).toEqual(['all'])
   })
 
-  it('with no Scope asked for, marks the remembered one, else the default', async () => {
+  it('with no Scope asked for, marks the remembered one, else Games', async () => {
     await renderAt('/', signedIn)
     expect(current()).toEqual(['all'])
     cleanup()
     await renderAt('/', following)
-    expect(current()).toEqual(['following'])
+    expect(current()).toEqual(['all'])
     cleanup()
     localStorage.setItem('sportsline:scope', 'fantasy')
     await renderAt('/', following)
     await waitFor(() => expect(current()).toEqual(['fantasy']))
   })
 
-  it.each(['following', 'predictions', 'fantasy'] as const)(
+  it.each(['predictions', 'fantasy'] as const)(
     'tapping %s shows the Timeline in that Scope',
     async (scope) => {
       const { router } = await renderAt('/?scope=nba', signedIn)
@@ -197,7 +196,7 @@ describe('AppNav: the Timeline’s Scopes', () => {
     expect(search.play).toBeUndefined()
   })
 
-  it('All returns to the League choice last made under it', async () => {
+  it('Games returns to the filter last chosen under it', async () => {
     const { router } = await renderAt('/?scope=cfb', signedIn)
     fireEvent.click(tab('fantasy'))
     await waitFor(() => expect(current()).toEqual(['fantasy']))
@@ -210,8 +209,14 @@ describe('AppNav: the Timeline’s Scopes', () => {
     expect(current()).toEqual(['all'])
   })
 
-  it('All goes to All Leagues when no League was chosen', async () => {
-    const { router } = await renderAt('/?scope=following', following)
+  it('Games returns to Following, unless nobody’s followed any more', async () => {
+    await renderAt('/?scope=following', following)
+    fireEvent.click(tab('fantasy'))
+    await waitFor(() => expect(current()).toEqual(['fantasy']))
+    expect(tab('all').getAttribute('href')).toContain('scope=following')
+    cleanup()
+    // The tab is the way out of an empty Following.
+    const { router } = await renderAt('/?scope=following', signedIn)
     fireEvent.click(tab('all'))
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ scope: 'all' }),
@@ -274,7 +279,7 @@ describe('AppNav: the Timeline’s Scopes', () => {
   it('is not shown to a signed-out visitor (the Landing)', async () => {
     await renderAt('/', signedOut)
     expect(screen.queryByRole('navigation')).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Following' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Games' })).toBeNull()
     // No room kept for a bar that isn't there.
     const shell = screen.getByText('screen /').parentElement
     expect(shell?.className ?? '').not.toContain('pb-24')
@@ -285,11 +290,11 @@ describe('activeTab', () => {
   it.each([
     [null, -1],
     ['following', 0],
-    ['all', 1],
-    ['nhl', 1],
-    ['cfb', 1],
-    ['predictions', 2],
-    ['fantasy', 3],
+    ['all', 0],
+    ['nhl', 0],
+    ['cfb', 0],
+    ['predictions', 1],
+    ['fantasy', 2],
   ] as const)('finds %s at %i', (scope, index) => {
     expect(activeTab(scope)).toBe(index)
   })
@@ -308,6 +313,10 @@ describe('the dock stylesheet', () => {
     }
     return ''
   }
+
+  it('sizes the phone’s lozenge to one tab', () => {
+    expect(block('.glass-nav-lozenge {')).toContain(`/ ${TABS.length})`)
+  })
 
   it('is solid material: an opaque tray, no backdrop blur', () => {
     const rule = block('.glass-nav {')

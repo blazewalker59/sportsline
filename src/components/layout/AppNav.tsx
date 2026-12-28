@@ -1,9 +1,9 @@
 /**
- * The app's main navigation, for signed-in Viewers: the Timeline's four
- * Scopes (CONTEXT.md, "Scope"), Following, All, Predictions and Fantasy.
+ * The app's main navigation, for signed-in Viewers: three ways into
+ * the Timeline (CONTEXT.md, "Scope"): Games, Predictions and Fantasy.
  * Each tab shows the Timeline in its Scope, from any screen; on the
- * Timeline the tab of the Scope showing is current (All for any League,
- * Top 25 or Conference), and away from it none is. The screens for
+ * Timeline the tab of the Scope showing is current (Games for Following
+ * and any League), and away from it none is. The screens for
  * managing Follows, Predictions and Fantasy are in the account menu.
  *
  * One element in two shapes, both a floating sheet of glass (`.glass-nav`
@@ -27,8 +27,8 @@ import type { Scope, ScopeTab } from '@/lib/model/scope'
 import { Mark } from '@/components/signal/Logo'
 import {
   useCurrentScope,
+  useGamesFilter,
   useGoToScope,
-  useLastLeague,
   useRowItems,
 } from '@/components/timeline/scopeNav'
 import { SCOPE_TABS, SCOPE_TAB_LABELS, scopeTab } from '@/lib/model/scope'
@@ -56,15 +56,9 @@ interface Tab {
 }
 
 const TAB: Record<ScopeTab, Omit<Tab, 'scope'>> = {
-  following: {
-    label: SCOPE_TAB_LABELS.following,
-    name: 'Following',
-    icon: 'follows',
-    tone: 'var(--accent)',
-  },
   all: {
     label: SCOPE_TAB_LABELS.all,
-    name: 'All Leagues',
+    name: 'Games',
     icon: 'all',
     tone: 'var(--accent)',
   },
@@ -119,8 +113,8 @@ export function AppNav() {
 function ScopeNav() {
   const scope = useCurrentScope()
   const items = useRowItems()
-  // All goes back to the League choice last made under it.
-  const lastLeague = useLastLeague(scope, items)
+  // Games goes back to the filter last chosen under it.
+  const gamesFilter = useGamesFilter(scope, items)
   const goTo = useGoToScope()
   const router = useRouter()
   const active = activeTab(scope)
@@ -152,7 +146,7 @@ function ScopeNav() {
         />
         <ul className="relative flex h-full md:flex-col md:gap-1">
           {TABS.map((t, i) => {
-            const target: Scope = t.scope === 'all' ? lastLeague : t.scope
+            const target: Scope = t.scope === 'all' ? gamesFilter : t.scope
             const current = i === active
             return (
               <li key={t.scope} className="flex flex-1 md:flex-none">

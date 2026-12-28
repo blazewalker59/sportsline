@@ -84,7 +84,7 @@ describe('Landing', () => {
     prefersReducedMotion(true)
     render(<Landing />)
     for (const name of [
-      'Four ways to watch',
+      'Three ways to watch',
       'Sportsline for Mac',
       'Set up in a minute',
     ]) {

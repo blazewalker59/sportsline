@@ -20,8 +20,6 @@ import type { FantasyLeagueView } from '@/lib/fantasy/read'
 import type { ViewerReads } from './viewerReads'
 import { games, predictionLegs, predictions } from '@/lib/db/schema'
 import {
-  SCOPE_TABS,
-  SCOPE_TAB_LABELS,
   coverScope,
   defaultScope,
   matchupLeagues,
@@ -181,6 +179,17 @@ export async function resolveScope(
   return coverScope(scope, await readScopeBasis(reader, scope, reads))
 }
 
+/**
+ * The Scopes the native apps are offered as tabs. The Mac app and older
+ * iPhone builds show all four; the web's own navigation is SCOPE_TABS.
+ */
+const NATIVE_TABS = [
+  ['following', 'Following'],
+  ['all', 'All'],
+  ['predictions', 'Predictions'],
+  ['fantasy', 'Fantasy'],
+] as const
+
 export type ScopeTabs = z.output<typeof scopesSchema>
 
 /** The Viewer's tabs and League row, as the web's navigation shows them. */
@@ -202,10 +211,10 @@ export async function readScopeTabs(reader: Reader): Promise<ScopeTabs> {
   }
   return {
     default: defaultScope(followed.map((f) => f.follow)) as 'following' | 'all',
-    tabs: SCOPE_TABS.map((tab) => ({
+    tabs: NATIVE_TABS.map(([tab, label]) => ({
       tab,
       scope: tab,
-      label: SCOPE_TAB_LABELS[tab],
+      label,
       setup: scopeSetup(tab, basis),
     })),
     leagues: visibleRowItems(settings).map((league) => ({

@@ -3,7 +3,7 @@
  * this and nothing else. Signal's product page, in the visitor's own
  * theme: a compact headline and one key in (Continue with Google), below
  * the show itself, a tilted floor where key plays land with weight
- * (HeroStage). Then what's covered, the four tabs in the navigation's
+ * (HeroStage). Then what's covered, the three tabs in the navigation's
  * order, the Mac app, and three steps. Motion stops for reduced-motion
  * settings.
  *
@@ -43,21 +43,16 @@ const TICKER = [
   'LAL 111 · GS 113 · Final',
 ]
 
-/** The four tabs, in the navigation's order. */
+/** The three tabs, in the navigation's order. */
 const TABS: ReadonlyArray<{
   icon: IconName
   label: string
   text: string
 }> = [
   {
-    icon: 'follows',
-    label: 'Following',
-    text: 'Every play from your teams and players, as it happens.',
-  },
-  {
     icon: 'all',
-    label: 'All',
-    text: 'Every league you watch, live, with the scores on top.',
+    label: 'Games',
+    text: 'Every league, live. Narrow it to the teams and players you follow.',
   },
   {
     icon: 'predictions',
@@ -161,11 +156,11 @@ export function Landing() {
         >
           <SectionLabel
             index="B1"
-            title={<span id="landing-tabs">Four ways to watch</span>}
+            title={<span id="landing-tabs">Three ways to watch</span>}
           >
             Same order, every screen
           </SectionLabel>
-          <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <ul className="mt-3 grid gap-3 md:grid-cols-3">
             {TABS.map((t) => (
               <li
                 key={t.label}
