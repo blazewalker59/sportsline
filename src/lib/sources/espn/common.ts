@@ -18,6 +18,16 @@ import type {
 import type { Conference } from '@/lib/model/leagues'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 
+/** Every League on ESPN's site API, whatever its Source here. */
+export const ESPN_PATHS: Record<League, string> = {
+  nba: 'basketball/nba',
+  nfl: 'football/nfl',
+  nhl: 'hockey/nhl',
+  mlb: 'baseball/mlb',
+  cfb: 'football/college-football',
+  cbb: 'basketball/mens-college-basketball',
+}
+
 export type EspnLeague = Extract<League, 'nfl' | 'cfb' | 'nba' | 'cbb'>
 
 export interface EspnStatus {

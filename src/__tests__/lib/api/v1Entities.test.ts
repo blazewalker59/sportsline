@@ -26,6 +26,7 @@ import {
   playerDetailSchema,
   playerPageSchema,
   playerScreenSchema,
+  standingsSchema,
   teamScreenSchema,
 } from '@/lib/api/entitySchemas'
 import { apiErrorSchema } from '@/lib/api/schemas'
@@ -89,6 +90,7 @@ const state = vi.hoisted(() => ({
   env: null as unknown,
   schedule: [] as Array<unknown>,
   scheduleFails: false,
+  standingsFail: false,
   syncs: [] as Array<string>,
 }))
 
@@ -117,6 +119,30 @@ vi.mock('@/lib/auth/server', () => ({
 // The Source: a Team's season and a Player's overview, in process.
 vi.mock('@/lib/sources', async (original) => ({
   ...(await original<typeof Sources>()),
+  fetchStandings: () => {
+    if (state.standingsFail) return Promise.reject(new Error('offline'))
+    const team = (key: string, name: string) => ({
+      key,
+      name,
+      shortName: name,
+      abbreviation: key,
+      logoUrl: null,
+      record: '1–1',
+      conferenceRecord: null,
+      points: null,
+      streak: null,
+      clinched: null,
+      conference: null,
+      division: null,
+      overallRank: 1,
+      apRank: null,
+    })
+    return Promise.resolve({
+      season: '2026',
+      teams: [team('2', 'ESPN’s name'), team('99', 'Nobody')],
+      views: [],
+    })
+  },
   sourceFor: () => ({
     source: 'espn',
     teamSchedule: () =>
@@ -626,6 +652,36 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
     })
   })
 
+  describe('a League’s Standings', () => {
+    it('answers them with our Teams, and the last ones when ESPN fails', async () => {
+      const { clearStandings, readStandings } =
+        await import('@/lib/standings/read')
+      clearStandings()
+      state.standingsFail = true
+      await expectError(await serve(get('/standings/nfl')), 400, 'bad_request')
+      clearStandings()
+      state.standingsFail = false
+      const s = checked(
+        standingsSchema,
+        await json(await serve(get('/standings/nfl'))),
+      )
+      expect(s.teams.map((t) => [t.key, t.teamId, t.name])).toEqual([
+        ['2', 'tm_b', 'B'],
+        ['99', null, 'Nobody'],
+      ])
+      state.standingsFail = true
+      const later = Date.now() + 10 * 60_000
+      expect(
+        await readStandings(
+          { db: state.db, env: state.env } as never,
+          { league: 'nfl' },
+          later,
+        ),
+      ).toEqual(s)
+      expect((await serve(get('/standings/curling'))).status).toBe(400)
+    })
+  })
+
   describe('a Team', () => {
     it('answers the web’s Team page, with the Viewer’s Predictions on it', async () => {
       const native = checked(
@@ -889,6 +945,7 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
       '/players/pl_1/detail',
       '/teams/tm_b',
       '/teams/tm_b/games/401',
+      '/standings/nfl',
       '/follows/search',
       '/follows/teams',
     ]) {

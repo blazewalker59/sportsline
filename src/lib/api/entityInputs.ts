@@ -8,6 +8,7 @@
 import { teamGameInput } from './entityRoutes'
 import { playDetailInput } from '@/lib/games/playDetail'
 import { playerIdInput, playerPageInput } from '@/lib/players/read'
+import { standingsInput } from '@/lib/standings/read'
 import { teamIdInput } from '@/lib/teams/read'
 import {
   followablesSearchInput,
@@ -29,6 +30,7 @@ export const ENTITY_INPUTS = {
   'play.input': playDetailInput,
   'player.input': playerIdInput,
   'player-plays.input': playerPageInput,
+  'standings.input': standingsInput,
   'team.input': teamIdInput,
   'team-game.input': teamGameInput,
   'follows-search.input': followablesSearchInput,

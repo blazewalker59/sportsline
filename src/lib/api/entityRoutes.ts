@@ -27,6 +27,7 @@ import {
 } from '@/lib/players/read'
 import { readTeamPage, teamIdInput } from '@/lib/teams/read'
 import { OpenTeamGameInput, openGame } from '@/lib/teams/games'
+import { readStandings, standingsInput } from '@/lib/standings/read'
 import {
   followablesSearchInput,
   leagueFollowablesInput,
@@ -166,6 +167,11 @@ export const ENTITY_ROUTES: Array<EntityRoute> = [
       // Not found by its Source, or outside the days that can be opened.
       return found(opened, 'Game to open')
     },
+  ),
+
+  // A League's Standings.
+  get(/^\/standings\/([^/]+)$/, ({ ctx, params: [league] }) =>
+    readStandings(ctx, standingsInput.parse({ league })),
   ),
 
   // Follows to offer: a search, and the first-run picker's Teams.

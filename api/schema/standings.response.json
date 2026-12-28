@@ -1,0 +1,288 @@
+{
+  "title": "standings.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Standings",
+  "$defs": {
+    "Standings": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "$ref": "#/$defs/League"
+        },
+        "season": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StandingsTeam"
+          }
+        },
+        "views": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "enum": [
+                  "conference",
+                  "division",
+                  "overall",
+                  "ranking"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "tables": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "rank": {
+                            "type": "integer"
+                          },
+                          "gamesBack": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "rank",
+                          "gamesBack"
+                        ]
+                      }
+                    },
+                    "cuts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "after": {
+                            "type": "integer"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "after",
+                          "label"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "rows",
+                    "cuts"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "tables"
+            ]
+          }
+        }
+      },
+      "required": [
+        "league",
+        "season",
+        "teams",
+        "views"
+      ]
+    },
+    "League": {
+      "type": "string",
+      "enum": [
+        "mlb",
+        "nba",
+        "nfl",
+        "cfb",
+        "cbb",
+        "nhl"
+      ]
+    },
+    "StandingsTeam": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "shortName": {
+          "type": "string"
+        },
+        "abbreviation": {
+          "type": "string"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "primary": {
+                  "type": "string"
+                },
+                "secondary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "primary",
+                "secondary"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record": {
+          "type": "string"
+        },
+        "conferenceRecord": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "points": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "streak": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clinched": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "in",
+                "out"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conference": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "rank": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "rank"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "division": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "rank": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "rank"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "overallRank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "apRank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "teamId",
+        "name",
+        "shortName",
+        "abbreviation",
+        "logoUrl",
+        "colors",
+        "record",
+        "conferenceRecord",
+        "points",
+        "streak",
+        "clinched",
+        "conference",
+        "division",
+        "overallRank",
+        "apRank"
+      ]
+    }
+  }
+}
