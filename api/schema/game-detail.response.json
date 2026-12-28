@@ -24,6 +24,9 @@
           "items": {
             "$ref": "#/$defs/TimelineItem"
           }
+        },
+        "preview": {
+          "$ref": "#/$defs/GamePreview"
         }
       },
       "required": [
@@ -1724,6 +1727,288 @@
         "current",
         "target",
         "label"
+      ]
+    },
+    "GamePreview": {
+      "type": "object",
+      "properties": {
+        "venue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "line": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "overUnder": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "homeChance": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "away": {
+          "type": "object",
+          "properties": {
+            "record": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "venueRecord": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "form": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "string",
+                    "enum": [
+                      "W",
+                      "L",
+                      "T"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "result",
+                  "text"
+                ]
+              }
+            },
+            "injuries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "position": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "position",
+                  "status"
+                ]
+              }
+            }
+          },
+          "required": [
+            "record",
+            "venueRecord",
+            "form",
+            "injuries"
+          ]
+        },
+        "home": {
+          "type": "object",
+          "properties": {
+            "record": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "venueRecord": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "form": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "string",
+                    "enum": [
+                      "W",
+                      "L",
+                      "T"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "result",
+                  "text"
+                ]
+              }
+            },
+            "injuries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "position": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "position",
+                  "status"
+                ]
+              }
+            }
+          },
+          "required": [
+            "record",
+            "venueRecord",
+            "form",
+            "injuries"
+          ]
+        },
+        "leaders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "away": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "playerId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "headshotUrl": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "playerId",
+                      "name",
+                      "headshotUrl",
+                      "value"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "home": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "playerId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "headshotUrl": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "playerId",
+                      "name",
+                      "headshotUrl",
+                      "value"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "label",
+              "away",
+              "home"
+            ]
+          }
+        }
+      },
+      "required": [
+        "venue",
+        "channels",
+        "line",
+        "overUnder",
+        "homeChance",
+        "series",
+        "away",
+        "home",
+        "leaders"
       ]
     }
   }

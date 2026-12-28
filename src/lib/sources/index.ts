@@ -24,6 +24,9 @@ const ADAPTERS: Partial<Record<League, SourceAdapter>> = {
 /** Leagues with a Source wired up. */
 export const ACTIVE_LEAGUES = Object.keys(ADAPTERS) as Array<League>
 
+export { fetchPreview } from './espn/preview'
+export type { PreviewLeader, SourcePreview } from './espn/preview'
+
 export function sourceFor(league: League): SourceAdapter {
   const adapter = ADAPTERS[league]
   if (!adapter) throw new Error(`No Source for League ${league}`)

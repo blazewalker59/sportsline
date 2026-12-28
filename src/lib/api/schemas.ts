@@ -556,6 +556,51 @@ export const scopesSchema = z
 /** `GET /api/v1/games` */
 export const gamesSchema = z.array(gameSummarySchema).meta({ id: 'Games' })
 
+const previewSideSchema = z.object({
+  record: z.string().nullable(),
+  /** Their record at home, or on the road, as they'll play this one. */
+  venueRecord: z.string().nullable(),
+  /** Their last five, oldest first. */
+  form: z.array(
+    z.object({ result: z.enum(['W', 'L', 'T']), text: z.string() }),
+  ),
+  injuries: z.array(
+    z.object({
+      name: z.string(),
+      position: z.string().nullable(),
+      status: z.string(),
+    }),
+  ),
+})
+const previewLeaderSchema = z.object({
+  playerId: z.string().nullable(),
+  name: z.string(),
+  headshotUrl: z.string().nullable(),
+  value: z.string(),
+})
+
+/** What's known before a Game starts (CONTEXT.md, "Game Preview"). */
+export const gamePreviewSchema = z
+  .object({
+    venue: z.string().nullable(),
+    channels: z.array(z.string()),
+    line: z.string().nullable(),
+    overUnder: z.number().nullable(),
+    /** The home side's chance to win (0–1). */
+    homeChance: z.number().nullable(),
+    series: z.string().nullable(),
+    away: previewSideSchema,
+    home: previewSideSchema,
+    leaders: z.array(
+      z.object({
+        label: z.string(),
+        away: previewLeaderSchema.nullable(),
+        home: previewLeaderSchema.nullable(),
+      }),
+    ),
+  })
+  .meta({ id: 'GamePreview' })
+
 /** `GET /api/v1/games/:gameId` */
 export const gameDetailSchema = z
   .object({
@@ -563,6 +608,8 @@ export const gameDetailSchema = z
     box: gameBoxSchema.nullable(),
     /** Every Play and Game Milestone, in Game order. */
     items: z.array(timelineItemSchema),
+    /** Before it starts, when there's one to show. */
+    preview: gamePreviewSchema.optional(),
   })
   .meta({ id: 'GameDetail' })
 

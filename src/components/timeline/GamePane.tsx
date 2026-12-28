@@ -13,7 +13,9 @@ import { gameStatusLabel } from './gameStatus'
 import type { FeedEntry, Typing } from '@/lib/timeline/chat'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { GameBox } from '@/lib/model/types'
+import type { GamePreview as Preview } from '@/lib/games/preview'
 import { BoxBody } from '@/components/games/GameView'
+import { GamePreview } from '@/components/games/GamePreview'
 import { leagueLabel } from '@/components/brand/LeagueLogo'
 import { Num } from '@/components/signal/Num'
 import { TeamLogo } from '@/components/brand/TeamMark'
@@ -29,6 +31,7 @@ export function GamePane({
   gameId,
   game,
   box,
+  preview,
   entries,
   typing,
   wide,
@@ -46,6 +49,8 @@ export function GamePane({
   /** The Game's summary, once known (from its detail or the day's Games). */
   game: GameSummary | null
   box: GameBox | null
+  /** Before it starts, when there's one to show. */
+  preview: Preview | null
   entries: ReadonlyArray<FeedEntry>
   typing: Array<{ typing: Typing; game: GameSummary }>
   /** The two-pane Timeline is showing (useWideTimeline). */
@@ -62,6 +67,7 @@ export function GamePane({
   feedError: boolean
   onFeedRetry: () => void
 }) {
+  const upcoming = game?.status === 'scheduled' && preview !== null
   return (
     <section
       aria-label={
@@ -92,7 +98,7 @@ export function GamePane({
           <PaneHeader game={game} />
           <div className="mt-3 mb-4">
             {game ? (
-              <PaneBox game={game} box={box} />
+              !upcoming && <PaneBox game={game} box={box} />
             ) : detailError ? (
               <InlineError
                 what="this game"
@@ -105,6 +111,7 @@ export function GamePane({
           </div>
         </div>
       )}
+      {upcoming && <GamePreview game={game} preview={preview} />}
       {/*
         Beside the feed, the same Play can be on screen twice: only the
         feed names its messages (the pane is one layer of its own).
@@ -127,7 +134,7 @@ export function GamePane({
       <FeedFooter
         error={feedError}
         onRetry={onFeedRetry}
-        empty={entries.length === 0 && typing.length === 0}
+        empty={entries.length === 0 && typing.length === 0 && !upcoming}
         loading={loading}
         emptyText="No plays in this game yet."
         hasMore={false}
