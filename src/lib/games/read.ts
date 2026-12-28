@@ -6,6 +6,7 @@
 
 import { aliasedTable, asc, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { readGameKalshi } from './kalshi'
 import { readGamePreview } from './preview'
 import type { gameDetailSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
@@ -63,7 +64,7 @@ export async function readGameDetail(
     if (refreshed) game = (await loadGame(db, data.gameId)) ?? game
   }
   const summary = game.summary
-  const [rows, preview] = await Promise.all([
+  const [rows, preview, kalshi] = await Promise.all([
     db
       .select()
       .from(timelineItems)
@@ -71,6 +72,9 @@ export async function readGameDetail(
       .orderBy(asc(timelineItems.sequence)),
     summary.status === 'scheduled'
       ? readGamePreview({ db, env }, summary)
+      : null,
+    ['scheduled', 'live', 'delayed'].includes(summary.status)
+      ? readGameKalshi({ db, env }, summary)
       : null,
   ])
   return withItemsReactions(
@@ -81,6 +85,7 @@ export async function readGameDetail(
       box: game.box,
       items: rows.map((r) => asItem(r, summary)),
       ...(preview && { preview }),
+      ...(kalshi && { kalshi }),
     },
     data.gameId,
   )

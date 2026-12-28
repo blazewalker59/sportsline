@@ -601,6 +601,26 @@ export const gamePreviewSchema = z
   })
   .meta({ id: 'GamePreview' })
 
+const kalshiSideSchema = z.object({
+  /** The points this side gives (−) or gets (+). */
+  line: z.number(),
+  price: z.number(),
+})
+
+/** A Game on Kalshi: prices are what a contract costs to buy (0–1). */
+export const gameKalshiSchema = z
+  .object({
+    url: z.string(),
+    winner: z.object({ away: z.number(), home: z.number() }).nullable(),
+    spread: z
+      .object({ away: kalshiSideSchema, home: kalshiSideSchema })
+      .nullable(),
+    total: z
+      .object({ line: z.number(), over: z.number(), under: z.number() })
+      .nullable(),
+  })
+  .meta({ id: 'GameKalshi' })
+
 /** `GET /api/v1/games/:gameId` */
 export const gameDetailSchema = z
   .object({
@@ -610,6 +630,8 @@ export const gameDetailSchema = z
     items: z.array(timelineItemSchema),
     /** Before it starts, when there's one to show. */
     preview: gamePreviewSchema.optional(),
+    /** Until it's over, when Kalshi has it. */
+    kalshi: gameKalshiSchema.optional(),
   })
   .meta({ id: 'GameDetail' })
 
