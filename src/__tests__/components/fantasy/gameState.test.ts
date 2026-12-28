@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LineupPlayer } from '@/lib/fantasy/matchup'
 import type { GameSummary } from '@/lib/model/timeline'
-import { gameState } from '@/components/fantasy/gameState'
+import { gameState, withoutCourt } from '@/components/fantasy/gameState'
 import { storedSituation } from '@/lib/live/rows'
 
 const game = (status: string, onCourt?: Array<string>): GameSummary =>
@@ -35,6 +35,20 @@ describe('basketball on the court', () => {
     expect(gameState(player('pl_jokic'), [game('final')], null)?.onField).toBe(
       false,
     )
+  })
+
+  it('marks no one in a delay, nor from an old reading', () => {
+    const on = game('live', ['pl_jokic'])
+    const lit = (g: GameSummary) =>
+      gameState(player('pl_jokic'), [g], null)?.onField
+    expect(lit(on)).toBe(true)
+    expect(lit({ ...on, status: 'delayed' } as GameSummary)).toBe(false)
+    const [old] = withoutCourt([on])
+    expect(lit(old)).toBe(false)
+    // The rest of the Game stays as read.
+    expect(old.situation?.segmentLabel).toBe('Q3 5:12')
+    const over = game('final')
+    expect(withoutCourt([over])[0]).toBe(over)
   })
 
   it('stores who is on the court by our ids, dropping unknown ones', () => {

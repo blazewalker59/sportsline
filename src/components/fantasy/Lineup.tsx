@@ -28,7 +28,7 @@ import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { TeamLogo } from '@/components/brand/TeamMark'
 import { TeamPip } from '@/components/brand/TeamPip'
 import { teamNameStyle } from '@/lib/brand/subject'
-import { fieldFill } from '@/lib/timeline/chat'
+import { COURT_FILL, fieldFill } from '@/lib/timeline/chat'
 import { Num } from '@/components/signal/Num'
 import { PlayerButton } from '@/components/players/playerSheet'
 import { cn } from '@/lib/utils'
@@ -67,8 +67,9 @@ function PlayerCell({
     ? (INJURY_ABBREV[player.injury] ?? player.injury.slice(0, 4))
     : null
   const tone = injuryTone(player.injury)
-  // A Starter whose Game is on now: lit. Not played yet: muted.
-  const inPlay = player.starter && state?.live === true
+  // Football knows whose ball it is; basketball, who's on the court.
+  const onCourt = sport === 'basketball' && state?.onField === true
+  // Not played yet: muted.
   const unplayed =
     player.dayLine == null
       ? state?.upcoming === true || (!state && !player.points)
@@ -77,7 +78,11 @@ function PlayerCell({
   const team = state ? stateTeam(state) : null
   const ink = teamNameStyle(
     team?.colors,
-    state?.onField ? fieldFill(Boolean(state.redZone)) : undefined,
+    onCourt
+      ? COURT_FILL
+      : state?.onField
+        ? fieldFill(Boolean(state.redZone))
+        : undefined,
   )
   const short = sport === 'basketball' ? player.name : shortName(player)
   const name = (
@@ -100,16 +105,17 @@ function PlayerCell({
   )
   return (
     <div
-      data-in-play={inPlay ? '' : undefined}
       className={cn(
         'flex min-w-0 flex-col gap-1 rounded-control px-1 py-1.5',
-        state?.onField && 'field-state',
-        state?.onField && right && 'field-state--right',
+        onCourt && 'on-court',
+        onCourt && right && 'on-court--right',
+        state?.onField && !onCourt && 'field-state',
+        state?.onField && !onCourt && right && 'field-state--right',
         state?.redZone && 'field-state--red-zone',
       )}
       aria-label={
         state?.onField
-          ? `${player.name}: ${state.redZone ? 'in the red zone' : sport === 'basketball' ? 'on the court' : 'on the field'}`
+          ? `${player.name}: ${state.redZone ? 'in the red zone' : onCourt ? 'on the court' : 'on the field'}`
           : undefined
       }
     >
@@ -183,26 +189,11 @@ function PlayerCell({
             open ? 'bg-notice' : 'hover:bg-notice',
           )}
         >
-          <span
-            className={cn(
-              'flex items-center gap-1.5',
-              right && 'flex-row-reverse',
-            )}
+          <Num
+            className={cn('text-[18px]', unplayed && 'text-muted opacity-60')}
           >
-            {inPlay && (
-              <span
-                className="led"
-                role="img"
-                aria-label="In play"
-                data-led=""
-              />
-            )}
-            <Num
-              className={cn('text-[18px]', unplayed && 'text-muted opacity-60')}
-            >
-              {playerFigure(player)}
-            </Num>
-          </span>
+            {playerFigure(player)}
+          </Num>
           {player.dayLine == null && player.projected !== null && (
             <span className="text-3xs leading-tight text-muted">
               {pts(player.projected)}

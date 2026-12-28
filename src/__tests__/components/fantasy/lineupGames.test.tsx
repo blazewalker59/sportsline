@@ -215,7 +215,7 @@ describe('the Matchup sheet’s rows', () => {
     expect(screen.queryByText('Final')).toBeNull()
     expect(screen.queryByText('MIN')).toBeNull()
     // Not played this week: the figure reads muted, as every other one does.
-    const figure = container.querySelector('button[aria-expanded] span span')
+    const figure = container.querySelector('button[aria-expanded] span')
     expect(figure?.className).toContain('text-muted')
   })
 

@@ -407,6 +407,15 @@ export function fieldFill(redZone: boolean): Themed {
   )
 }
 
+/** styles.css .on-court: the lit orange, and how much of it. */
+const COURT = '#ff4f00'
+const COURT_WASH = { light: 0.08, dark: 0.12 } as const
+
+/** The row or cell of a Player on the court. */
+export const COURT_FILL: Themed = themed((t) =>
+  mix(COURT, CARD[t], COURT_WASH[t]),
+)
+
 /** What text needs against what it's on (WCAG AA). */
 const READABLE = 4.5
 

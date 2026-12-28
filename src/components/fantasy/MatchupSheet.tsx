@@ -18,7 +18,7 @@ import { CategoryLineup } from './CategoryLineup'
 import { LineupRows } from './Lineup'
 import { MatchupDays } from './MatchupDays'
 import { dayLabel, scoreText } from './format'
-import { lineupGames } from './gameState'
+import { lineupGames, withoutCourt } from './gameState'
 import { MatchupScoreboard, periodLabel, startersInPlay } from './MatchupHero'
 import type { MatchupPart } from './MatchupDays'
 import type { CategoryDay } from './CategoryBars'
@@ -97,6 +97,22 @@ interface MatchupDetailProps {
   onOther?: (other: LeagueMatchup | undefined) => void
 }
 
+const LIVE_MS = 30_000
+
+/** Read again while a Game is on that nothing else keeps current. */
+function whileLive(kept: ReadonlyArray<GameSummary>) {
+  const ids = new Set(kept.map((g) => g.id))
+  const on = (query: { state: { data?: ReadonlyArray<GameSummary> } }) =>
+    query.state.data?.some((g) => g.status === 'live' && !ids.has(g.id)) ===
+    true
+  return {
+    staleTime: (query: Parameters<typeof on>[0]) =>
+      on(query) ? LIVE_MS : 5 * 60_000,
+    refetchInterval: (query: Parameters<typeof on>[0]) =>
+      on(query) ? LIVE_MS : false,
+  } as const
+}
+
 /**
  * A Matchup in full: the score pinned, then the categories or the race,
  * and both Lineups, in whichever frame holds it.
@@ -136,11 +152,19 @@ export function MatchupDetail({
   const week = useQuery({
     ...matchupGamesQuery(league.id, sportLeague, teamIds, abbrevs),
     enabled: !reading,
+    // One on now that `games` doesn't have (a Timeline on another day):
+    // the score and who's on the court move by the minute.
+    ...whileLive(games),
   })
   const allGames = useMemo(
     () =>
-      [...games, ...(week.data ?? [])].filter((g) => g.league === sportLeague),
-    [games, week.data, sportLeague],
+      [
+        ...games,
+        ...(week.isError || week.isPaused
+          ? withoutCourt(week.data ?? [])
+          : (week.data ?? [])),
+      ].filter((g) => g.league === sportLeague),
+    [games, week.data, week.isError, week.isPaused, sportLeague],
   )
   const byeWeeks = m.sport === 'football' && week.isSuccess
   // Every day of the Matchup (a category league), first to last: today

@@ -136,9 +136,13 @@ fn a_category_matchup_reads_as_the_webs_sheet() {
     click(&mut rt, "category-view-day");
     assert!(label(&rt, "category-REB").starts_with("REB: 43 to 62"), "today's figures");
     // The box score: shooting as makes/attempts; the Starters' totals; the bench dimmed.
-    assert!(label(&rt, "box-row-3975").starts_with("Stephen Curry: 11/22 FG, 6/6 FT, 4 3PM"), "{}", label(&rt, "box-row-3975"));
+    assert!(
+        label(&rt, "box-row-3975").starts_with("Stephen Curry, on the court: 11/22 FG, 6/6 FT, 4 3PM"),
+        "{}",
+        label(&rt, "box-row-3975")
+    );
     assert!(el(&rt, "box-totals").is_some());
-    assert!(el(&rt, "box-row-4066261").is_some_and(|e| e.opacity < 0.6), "Adebayo is on the bench");
+    assert!(el(&rt, "box-who-4066261").is_some_and(|e| e.opacity < 0.6), "Adebayo is on the bench");
 }
 
 #[test]

@@ -237,9 +237,10 @@ fn the_notify_context_has_follows_predictions_and_both_sides_starters() {
     assert!(starters.contains(&("pl_hurts", Side::Mine, Some("Sunday Scaries 87.4–76"))), "{starters:?}");
     assert!(starters.contains(&("pl_mahomes", Side::Opponent, Some("Sunday Scaries 87.4–76"))), "{starters:?}");
     let f = s.fantasy.ready().unwrap();
-    let m = f.leagues[0].matchup.as_ref().unwrap();
     let named = |side: &crate::api::accounts::MatchupSide| side.lineup.iter().filter(|p| p.starter && p.player_id.is_some()).count();
-    assert_eq!(starters.len(), named(&m.mine) + m.opponent.as_ref().map_or(0, named));
+    let all =
+        f.leagues.iter().filter_map(|l| l.matchup.as_ref()).map(|m| named(&m.mine) + m.opponent.as_ref().map_or(0, named)).sum::<usize>();
+    assert_eq!(starters.len(), all);
     assert!(!ctx.starters.iter().any(|s| s.player_id == "pl_bench"), "bench Players don't alert");
 }
 

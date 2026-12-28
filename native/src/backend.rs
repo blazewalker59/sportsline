@@ -34,6 +34,8 @@ pub type Result<T> = std::result::Result<T, api::Error>;
 #[derive(Clone, Debug)]
 pub enum Request {
     Boot,
+    /// Today's Games as they stand, for the ones the Scope doesn't follow.
+    Boards,
     /// A Scope's first page (switching tabs; `/live` follows it).
     Timeline(TimelineQuery),
     /// The next older page (of `day`; None: today's).
@@ -159,6 +161,7 @@ pub enum Response {
     League(String, Result<FantasyLeaguePage>),
     Extra(ExtraResponse),
     Entity(Box<EntityAnswer>),
+    Boards(Result<Vec<GameSummary>>),
     Live(Vec<TimelineEvent>),
     /// Events from the open Game's own socket (`/live?game=`): for its pane, not the Timeline.
     GameLive(String, Vec<TimelineEvent>),
@@ -296,6 +299,7 @@ fn fetch(client: &Client, req: Request) -> Response {
             let r = client.game(&id);
             Response::Game(id, r)
         }
+        Request::Boards => Response::Boards(client.games()),
         Request::Predictions => Response::Predictions(client.predictions().and_then(|p| Ok((p, client.prediction_record()?)))),
         Request::Fantasy => Response::Fantasy(client.fantasy()),
         Request::League(id) => {

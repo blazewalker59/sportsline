@@ -2,6 +2,7 @@
 //! server goes through (`State::apply`).
 
 pub mod act;
+pub mod boards;
 pub mod commands;
 pub mod entity;
 pub mod extras;
@@ -124,6 +125,8 @@ pub struct State {
     /// The Follows the Scope resolved to (what `/live` follows).
     pub follows: String,
     pub tl: Timeline,
+    /// When the Games the Scope doesn't follow were read (app/boards.rs).
+    pub boards: boards::Boards,
     /// How the Viewer looks at the Timeline (app/timeline.rs).
     pub view: crate::timeline::View,
     pub selected: Option<String>,
@@ -195,6 +198,7 @@ impl State {
             page_loading: false,
             follows: String::new(),
             tl: Timeline::default(),
+            boards: boards::Boards::default(),
             view: timeline::fresh_view(),
             selected: None,
             detail: None,
@@ -430,6 +434,7 @@ impl State {
                 self.ask_stakes();
                 return changed;
             }
+            Response::Boards(r) => return self.boards_read(r),
             Response::Conn(c) => {
                 if self.conn == c {
                     return false;
@@ -616,6 +621,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.flush_read_marker(clock);
     changed |= s.tick_cash_out(clock, tx);
     changed |= s.tick_player_detail(clock, tx);
+    s.tick_boards(clock, tx);
     s.tick_reactions(clock, tx);
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));

@@ -33,6 +33,24 @@ export function lineupGames(
   return games.filter((g) => g.league === league && g.sportsDay === sportsDay)
 }
 
+/**
+ * Games whose reading may be old (the connection is down, a poll failed):
+ * who was on the court may have sat down since, so nobody is said to be.
+ */
+export function withoutCourt(
+  games: ReadonlyArray<GameSummary>,
+): Array<GameSummary> {
+  return games.map((g) => {
+    const detail = g.situation?.detail
+    return g.situation && detail && 'onCourt' in detail
+      ? {
+          ...g,
+          situation: { ...g.situation, detail: { ...detail, onCourt: [] } },
+        }
+      : g
+  })
+}
+
 export interface GameState {
   game: GameSummary
   home: boolean
@@ -89,11 +107,13 @@ export function gameState(
     downDistance?: string | null
     onCourt?: Array<string>
   }
-  if (live && g.league === 'nba') {
+  // Nobody plays in a delay.
+  const playing = g.status === 'live'
+  if (playing && g.league === 'nba') {
     const onCourt = Boolean(p.playerId && detail.onCourt?.includes(p.playerId))
     return { ...base, onField: onCourt, redZone: false }
   }
-  if (!live || g.league !== 'nfl' || !detail.possession)
+  if (!playing || g.league !== 'nfl' || !detail.possession)
     return { ...base, onField: false, redZone: false }
   const ours = home ? g.homeTeam.abbreviation : g.awayTeam.abbreviation
   const hasBall = detail.possession === (p.teamAbbrev ?? ours)
