@@ -81,6 +81,9 @@ The drill-in view of one Game: scoreboard, linescore, box score, and every Play 
 **Game Preview**:
 What Game Detail shows of a Game that hasn't started: when, where and on what channel, the line, each side's chance to win, records and last five, leaders, and who's in doubt. ESPN's, for every League.
 
+**Game on Kalshi**:
+Until a Game's over, Game Detail links to its page on Kalshi, with what each side of the winner, the main spread and the main total costs there now. The main one is the line priced nearest even.
+
 **Play Detail**:
 The drill-in view of one Play: its game-state context at that moment, League-specific specifics (Pitches, field position, shot location), and each Involved Player's in-game stats as of that Play.
 

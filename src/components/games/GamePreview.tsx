@@ -6,6 +6,8 @@
 
 import type { GameSummary } from '@/lib/model/timeline'
 import type { GamePreview as Preview } from '@/lib/games/preview'
+import type { GameKalshi } from '@/lib/kalshi/gameLines'
+import { KalshiLines } from '@/components/games/KalshiLines'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { TeamLogo } from '@/components/brand/TeamMark'
 import { PlayerButton } from '@/components/players/playerSheet'
@@ -22,15 +24,20 @@ const CARD = 'rounded-card border border-border bg-surface'
 export function GamePreview({
   game,
   preview: p,
+  kalshi = null,
 }: {
   game: GameSummary
   preview: Preview
+  /** Its prices say what the line would, so they take its place. */
+  kalshi?: GameKalshi | null
 }) {
   const timeZone = useTimeZone()
   const away = p.homeChance === null ? null : pct(1 - p.homeChance)
   const facts: Array<[string, string]> = []
-  if (p.line) facts.push(['Line', p.line])
-  if (p.overUnder !== null) facts.push(['Over/under', String(p.overUnder)])
+  const priced = kalshi && (kalshi.winner || kalshi.spread || kalshi.total)
+  if (p.line && !priced) facts.push(['Line', p.line])
+  if (p.overUnder !== null && !priced)
+    facts.push(['Over/under', String(p.overUnder)])
   const rows: Array<[string, React.ReactNode, React.ReactNode]> = []
   if (p.away.record || p.home.record)
     rows.push(['Record', p.away.record ?? '—', p.home.record ?? '—'])
@@ -82,6 +89,8 @@ export function GamePreview({
           </dl>
         )}
       </div>
+
+      {kalshi && <KalshiLines game={game} kalshi={kalshi} />}
 
       {away !== null && (
         <div className={cn(CARD, 'flex flex-col gap-2 p-4')}>

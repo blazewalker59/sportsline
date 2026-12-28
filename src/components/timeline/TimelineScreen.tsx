@@ -753,6 +753,7 @@ function Timeline({
             game={selectedGame}
             box={game.data?.box ?? null}
             preview={game.data?.preview ?? null}
+            kalshi={game.data?.kalshi ?? null}
             entries={gameEntries}
             typing={gameTyping}
             wide={wide}

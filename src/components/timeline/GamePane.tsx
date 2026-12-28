@@ -14,8 +14,10 @@ import type { FeedEntry, Typing } from '@/lib/timeline/chat'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { GameBox } from '@/lib/model/types'
 import type { GamePreview as Preview } from '@/lib/games/preview'
+import type { GameKalshi } from '@/lib/kalshi/gameLines'
 import { BoxBody } from '@/components/games/GameView'
 import { GamePreview } from '@/components/games/GamePreview'
+import { KalshiLines } from '@/components/games/KalshiLines'
 import { leagueLabel } from '@/components/brand/LeagueLogo'
 import { Num } from '@/components/signal/Num'
 import { TeamLogo } from '@/components/brand/TeamMark'
@@ -32,6 +34,7 @@ export function GamePane({
   game,
   box,
   preview,
+  kalshi,
   entries,
   typing,
   wide,
@@ -51,6 +54,8 @@ export function GamePane({
   box: GameBox | null
   /** Before it starts, when there's one to show. */
   preview: Preview | null
+  /** Until it's over, when Kalshi has it. */
+  kalshi: GameKalshi | null
   entries: ReadonlyArray<FeedEntry>
   typing: Array<{ typing: Typing; game: GameSummary }>
   /** The two-pane Timeline is showing (useWideTimeline). */
@@ -111,7 +116,14 @@ export function GamePane({
           </div>
         </div>
       )}
-      {upcoming && <GamePreview game={game} preview={preview} />}
+      {upcoming && (
+        <GamePreview game={game} preview={preview} kalshi={kalshi} />
+      )}
+      {game && kalshi && !upcoming && game.status !== 'final' && (
+        <div className="mb-4">
+          <KalshiLines game={game} kalshi={kalshi} />
+        </div>
+      )}
       {/*
         Beside the feed, the same Play can be on screen twice: only the
         feed names its messages (the pane is one layer of its own).

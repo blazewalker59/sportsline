@@ -27,6 +27,9 @@
         },
         "preview": {
           "$ref": "#/$defs/GamePreview"
+        },
+        "kalshi": {
+          "$ref": "#/$defs/GameKalshi"
         }
       },
       "required": [
@@ -2009,6 +2012,114 @@
         "away",
         "home",
         "leaders"
+      ]
+    },
+    "GameKalshi": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "winner": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "away": {
+                  "type": "number"
+                },
+                "home": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "away",
+                "home"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spread": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "away": {
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "type": "number"
+                    },
+                    "price": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "line",
+                    "price"
+                  ]
+                },
+                "home": {
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "type": "number"
+                    },
+                    "price": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "line",
+                    "price"
+                  ]
+                }
+              },
+              "required": [
+                "away",
+                "home"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "line": {
+                  "type": "number"
+                },
+                "over": {
+                  "type": "number"
+                },
+                "under": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "line",
+                "over",
+                "under"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "winner",
+        "spread",
+        "total"
       ]
     }
   }
