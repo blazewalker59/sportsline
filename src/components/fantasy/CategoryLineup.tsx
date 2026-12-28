@@ -112,23 +112,22 @@ export function CategoryLineup({
   const row = (p: LineupPlayer) => {
     const state = gameState(p, games, timeZone)
     const idle = !p.starter || (knowsGames && !state && !played(p.dayStats))
+    const onCourt = state?.onField === true
     return (
-      <tr key={p.espnId} className={cn(idle && 'opacity-50')}>
+      <tr
+        key={p.espnId}
+        className={cn(
+          onCourt && 'on-court',
+          // On the court, the row is lit in full: only what's in it dims.
+          idle && (onCourt ? '[&>*>*]:opacity-50' : 'opacity-50'),
+        )}
+      >
         <th
           scope="row"
-          className={cn(
-            'sticky left-0 z-10 border-r border-b border-border bg-surface px-2 py-1.5 text-left font-normal',
-            state?.onField && 'field-state',
-          )}
-          aria-label={state?.onField ? `${p.name}: on the court` : undefined}
+          className="sticky left-0 z-10 border-r border-b border-border bg-surface px-2 py-1.5 text-left font-normal"
+          aria-label={onCourt ? `${p.name}: on the court` : undefined}
         >
-          <PlayerLabel
-            sport={sport}
-            player={p}
-            state={state}
-            slot={!summary}
-            inPlay={!summary && p.starter && state?.live === true}
-          />
+          <PlayerLabel sport={sport} player={p} state={state} slot={!summary} />
         </th>
         {columns.map((c) => {
           const leads = p.starter && leaders.get(c.statId)?.has(p.espnId)
@@ -242,15 +241,12 @@ function PlayerLabel({
   player,
   state,
   slot,
-  inPlay = false,
 }: {
   sport: FantasySport
   player: LineupPlayer
   state: GameState | null
   /** Mark a Player who isn't starting with their slot (BN, IR). */
   slot: boolean
-  /** A Starter whose Game is on now: lit. */
-  inPlay?: boolean
 }) {
   const position = player.positionId
     ? POSITIONS[sport][player.positionId]
@@ -311,7 +307,6 @@ function PlayerLabel({
           ) : (
             name
           )}
-          {inPlay && <span className="led" role="img" aria-label="In play" />}
           {slot && !player.starter && (
             <span className="shrink-0 rounded-control bg-notice px-1 text-3xs leading-tight font-bold whitespace-nowrap text-muted uppercase">
               {player.slot === 'Bench' ? 'BN' : player.slot}

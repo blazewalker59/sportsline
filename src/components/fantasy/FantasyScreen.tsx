@@ -11,6 +11,7 @@ import { MatchupSheet } from './FantasyParts'
 import { MatchupHero } from './MatchupHero'
 import { SectionHead, SwitchWell } from './Picker'
 import { scoreText } from './format'
+import { withoutCourt } from './gameState'
 import type { FantasyLeagueView } from '@/lib/fantasy/server'
 import { gamesQuery } from '@/lib/timeline/queries'
 import { useToday } from '@/lib/timeline/useToday'
@@ -405,12 +406,17 @@ function Leagues() {
     enabled: Boolean(selected ?? hero),
     refetchInterval: selected ? 30_000 : 60_000,
   })
+  // A read that's failing is an old one.
+  const todays =
+    games.isError || games.isPaused
+      ? withoutCourt(games.data ?? [])
+      : (games.data ?? [])
   return (
     <div className="flex flex-col gap-6">
       {hero && (
         <MatchupHero
           league={hero}
-          games={games.data ?? []}
+          games={todays}
           onOpen={() => setOpen(hero.id)}
         />
       )}
@@ -479,7 +485,7 @@ function Leagues() {
       {selected && (
         <MatchupSheet
           league={selected}
-          games={games.data ?? []}
+          games={todays}
           onClose={() => setOpen(null)}
         />
       )}

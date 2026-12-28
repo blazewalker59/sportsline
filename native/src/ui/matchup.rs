@@ -192,6 +192,11 @@ pub struct GameState<'a> {
 }
 
 impl GameState<'_> {
+    /// The Player themselves is on the court (football knows only whose ball it is).
+    pub fn on_court(&self) -> bool {
+        self.on_field && matches!(self.game.league, League::Nba | League::Cbb)
+    }
+
     /// "Q2 0:03" while live, "Final", else when it starts ("Sun 4:25 PM").
     pub fn status(&self) -> String {
         let g = self.game;
@@ -244,7 +249,8 @@ pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer, day: Option<c
         p.team_id.as_deref().map(|t| g.home_team.id == t).unwrap_or_else(|| p.team_abbrev.as_deref() == Some(&g.home_team.abbreviation));
     let live = matches!(g.status.as_str(), "live" | "delayed");
     let (mut on_field, mut red_zone) = (false, false);
-    if live {
+    // Nobody plays in a delay, and who was on when `/live` dropped may have sat down since.
+    if g.status == "live" && s.board_is_current(g) {
         use crate::api::detail::SituationDetail as D;
         match g.situation.as_ref().and_then(|s| s.detail.as_deref()) {
             Some(D::Nba(c) | D::Cbb(c)) => on_field = p.player_id.as_ref().is_some_and(|id| c.on_court.contains(id)),
@@ -752,6 +758,28 @@ fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
         .child(status)
 }
 
+/// What VoiceOver adds for a Player on the court.
+const ON_COURT: &str = ", on the court";
+
+/// How much of the light is in the row of a Player on the court.
+fn floor_share(k: Sig) -> f32 {
+    if k.dark { 0.12 } else { 0.08 }
+}
+
+/// A Player on the court: their row lit, flat across so a table's two halves meet unseen.
+fn floor_tint(e: El, k: Sig) -> El {
+    e.fill(signal().alpha(floor_share(k)))
+}
+
+/// And its outer edge, solid.
+fn floor_bar(e: El, right: bool) -> El {
+    e.box_shadow(edge(signal(), right))
+}
+
+fn edge(color: Color, right: bool) -> rune::Shadow {
+    rune::Shadow { x: if right { -3.0 } else { 3.0 }, y: 0.0, blur: 0.0, spread: 0.0, color, inset: true }
+}
+
 /// A Starter's cell while their unit is on the field: its color, and how strong at the edge.
 fn field_wash(red_zone: bool, k: Sig) -> (Color, f32) {
     let c = match (red_zone, k.dark) {
@@ -769,7 +797,6 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     let mut cell = col().key(cell_key).w(0.0).grow(1.0).min_w(0.0).gap(4.0).px(4.0).py(6.0).radius(10.0);
     let Some(p) = p else { return cell.min_h(56.0) };
     let state = game_state(r.s, r.sport, p, r.day);
-    let in_play = p.starter && state.as_ref().is_some_and(|g| g.live);
     let unplayed = if p.day_line.is_none() {
         state.as_ref().is_some_and(|g| g.upcoming) || (state.is_none() && p.points.unwrap_or(0.0) == 0.0)
     } else {
@@ -789,7 +816,9 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     let ink = state.as_ref().and_then(|g| {
         let team = if g.home { &g.game.home_team } else { &g.game.away_team };
         // On the wash where it's strongest, when their unit is on the field.
-        let on = if g.on_field {
+        let on = if g.on_court() {
+            srgb_mix(k.surface, signal(), floor_share(k))
+        } else if g.on_field {
             let (c, a) = field_wash(g.red_zone, k);
             srgb_mix(k.surface, c, a)
         } else {
@@ -819,21 +848,8 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     if right {
         who = who.items_end();
     }
-    let mut figure_row = row().gap(6.0).center_y();
     let figure = text(player_figure(p)).font(NUM_CELL).color(if unplayed { k.muted.alpha(0.6) } else { k.fg });
-    figure_row = if right {
-        let mut r = row().gap(6.0).center_y().child(figure);
-        if in_play {
-            r = r.child(led_lit(8.0).key("in-play").role("img").label("In play"));
-        }
-        r
-    } else {
-        if in_play {
-            figure_row = figure_row.child(led_lit(8.0).key("in-play").role("img").label("In play"));
-        }
-        figure_row.child(figure)
-    };
-    let mut fig = col().gap(4.0).px(2.0).py(2.0).radius(10.0).fill(if open { k.well } else { Color::TRANSPARENT }).child(figure_row);
+    let mut fig = col().gap(4.0).px(2.0).py(2.0).radius(10.0).fill(if open { k.well } else { Color::TRANSPARENT }).child(figure);
     fig = if right { fig.items_start() } else { fig.items_end() };
     if p.day_line.is_none()
         && let Some(pr) = p.projected
@@ -858,28 +874,18 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     );
     let id = r.id.to_string();
     let toggle = open_key.clone();
-    if let Some(g) = state.as_ref().filter(|g| g.on_field) {
+    if state.as_ref().is_some_and(GameState::on_court) {
+        cell = floor_bar(floor_tint(cell, k), right);
+    } else if let Some(g) = state.as_ref().filter(|g| g.on_field) {
         // styles.css `.field-state`: the side's edge lit, a wash fading in from it.
         let (c, a) = field_wash(g.red_zone, k);
         let angle = if right { 3.0 * std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
-        cell = cell.linear_gradient(angle, [(0.0, c.alpha(a)), (0.85, c.alpha(0.0)), (1.0, c.alpha(0.0))]).box_shadow(rune::Shadow {
-            x: if right { -3.0 } else { 3.0 },
-            y: 0.0,
-            blur: 0.0,
-            spread: 0.0,
-            color: c,
-            inset: true,
-        });
+        cell = cell.linear_gradient(angle, [(0.0, c.alpha(a)), (0.85, c.alpha(0.0)), (1.0, c.alpha(0.0))]).box_shadow(edge(c, right));
     }
     let field = match &state {
         Some(g) if g.red_zone => ", in the red zone",
-        Some(g) if g.on_field => {
-            if r.sport == "basketball" {
-                ", on the court"
-            } else {
-                ", on the field"
-            }
-        }
+        Some(g) if g.on_court() => ON_COURT,
+        Some(g) if g.on_field => ", on the field",
         _ => "",
     };
     let mut cell = cell
@@ -1292,12 +1298,9 @@ fn box_score(
     let player_row = |p: &LineupPlayer, idx: Option<usize>| -> (El, El) {
         let state = game_state(r.s, r.sport, p, r.day);
         let idle = !p.starter || (state.is_none() && !played(p.day_stats.as_ref()));
-        let in_play = !summary && p.starter && state.as_ref().is_some_and(|g| g.live);
+        let on_floor = state.as_ref().is_some_and(GameState::on_court);
         let mut name_line =
             row().gap(4.0).center_y().min_w(0.0).child(text(short_name(p)).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0));
-        if in_play {
-            name_line = name_line.child(led_lit(8.0).role("img").label("In play"));
-        }
         if !summary && !p.starter {
             name_line = name_line.child(
                 text(if p.slot == "Bench" { "BN".to_string() } else { p.slot.clone() })
@@ -1330,9 +1333,10 @@ fn box_score(
             }
         }
         let label_text = format!(
-            "{}{}: {}",
+            "{}{}{}: {}",
             p.name,
             if p.starter { String::new() } else { format!(" ({})", if p.slot == "Bench" { "bench" } else { p.slot.as_str() }) },
+            if on_floor { ON_COURT } else { "" },
             cols.iter().map(|c| format!("{} {}", box_cell(c, p.day_stats.as_ref()), c.label)).collect::<Vec<_>>().join(", ")
         );
         let left = row()
@@ -1342,14 +1346,24 @@ fn box_score(
             .focusable(true)
             .focus_fill(k.well)
             .h(ROW_H)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], k.border)
-            .opacity(if idle { 0.5 } else { 1.0 })
-            .child(if lay.avatar { lineup_avatar(r.sport, p, 24.0, k) } else { el() })
-            .child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name_line).child(meta_line.clip_rounded(0.0)));
-        let mut cells = row().h(ROW_H).border_sides([0.0, 0.0, 1.0, 0.0], k.border).opacity(if idle { 0.5 } else { 1.0 });
+            // A bench Player on the court is lit as a Starter is; only what's written steps back.
+            .child(
+                row()
+                    .key(format!("box-who-{}", p.espn_id.unwrap_or(0)))
+                    .w(0.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .px(8.0)
+                    .gap(6.0)
+                    .center_y()
+                    .opacity(if idle { 0.5 } else { 1.0 })
+                    .child(if lay.avatar { lineup_avatar(r.sport, p, 24.0, k) } else { el() })
+                    .child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name_line).child(meta_line.clip_rounded(0.0))),
+            );
+        let left = if on_floor { floor_bar(floor_tint(left, k), false) } else { left };
+        let mut cells = row().h_full().opacity(if idle { 0.5 } else { 1.0 });
         for (ci, c) in cols.iter().enumerate() {
             let v = box_cell(c, p.day_stats.as_ref());
             let leads = p.starter && idx.is_some_and(|i| leaders[ci].contains(&i));
@@ -1367,7 +1381,8 @@ fn box_score(
                 .radius(8.0);
             cells = cells.child(row().w(lay.col_w[ci]).center().child(if leads { t.border(1.0, color) } else { t }));
         }
-        (left, cells)
+        let line = row().key(format!("box-line-{}", p.espn_id.unwrap_or(0))).w_full().h(ROW_H).border_sides([0.0, 0.0, 1.0, 0.0], k.border);
+        (left, if on_floor { floor_tint(line, k) } else { line }.child(cells))
     };
     for (i, p) in starters.iter().enumerate() {
         let (l, c) = player_row(p, Some(i));
@@ -1705,6 +1720,7 @@ fn note(t: &str, k: Sig) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live::Conn;
 
     fn player(name: &str) -> LineupPlayer {
         serde_json::from_value(serde_json::json!({ "name": name, "slot": "QB", "starter": true, "points": 1.0, "projected": null, "injury": null, "espnId": 7 })).unwrap()
@@ -1866,6 +1882,35 @@ mod tests {
         let s = holding(vec![game("y", "nba", "DEN", "LAL", "2026-12-16", "2026-12-17T03:00:00Z", "final")]);
         assert!(game_state(&s, "basketball", &jokic, Some(date("2026-12-17"))).is_none(), "yesterday's Final isn't today's");
         assert!(game_state(&s, "basketball", &jokic, None).is_none(), "the summary shows none");
+    }
+
+    /// Game state for each of these, in a Game that stands so with Jokic one of those on the court.
+    fn on_court(league: &str, status: &str, conn: Conn, who: &str) -> bool {
+        let mut g = game("t", league, "DEN", "PHX", "2026-12-17", "2026-12-18T02:00:00Z", status);
+        g.situation = serde_json::from_value(serde_json::json!({
+            "segmentLabel": "Q3 4:10",
+            "detail": { "league": league, "onCourt": ["pl_jokic", "pl_booker"], "possession": "DEN" },
+        }))
+        .unwrap();
+        let mut p = on(who, "DEN");
+        p.player_id = (who != "nobody").then(|| format!("pl_{who}"));
+        let mut s = holding(vec![g]);
+        s.conn = conn;
+        s.follows = "league:nba,league:nfl".into();
+        let sport = if league == "nba" { "basketball" } else { "football" };
+        game_state(&s, sport, &p, Some(date("2026-12-17"))).expect("tonight's").on_court()
+    }
+
+    #[test]
+    fn only_who_is_on_the_court_is_lit() {
+        assert!(on_court("nba", "live", Conn::Live, "jokic"));
+        assert!(!on_court("nba", "live", Conn::Live, "murray"), "live, but on the bench");
+        assert!(!on_court("nba", "live", Conn::Live, "nobody"), "one who isn't matched to ours");
+        for status in ["final", "scheduled", "delayed", "postponed"] {
+            assert!(!on_court("nba", status, Conn::Live, "jokic"), "{status}");
+        }
+        assert!(!on_court("nba", "live", Conn::Reconnecting(1), "jokic"), "what was known may be old");
+        assert!(!on_court("nfl", "live", Conn::Live, "jokic"), "football says whose ball it is, not who's on");
     }
 
     #[test]

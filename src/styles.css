@@ -944,6 +944,29 @@ body:has(.subject-page) {
 }
 
 /*
+  A Player on the court: lit flat across, and the outer edge solid. A table
+  row lights each cell (the first is stuck over the others, so it keeps its
+  own background under the tint). chat.ts COURT_FILL is the same.
+*/
+.on-court {
+  --on-court: color-mix(in srgb, var(--signal) 8%, transparent);
+}
+.dark .on-court {
+  --on-court: color-mix(in srgb, var(--signal) 12%, transparent);
+}
+.on-court:not(tr),
+tr.on-court > * {
+  background-image: linear-gradient(var(--on-court), var(--on-court));
+}
+.on-court:not(tr),
+tr.on-court > :first-child {
+  box-shadow: inset 3px 0 0 0 var(--signal);
+}
+.on-court.on-court--right {
+  box-shadow: inset -3px 0 0 0 var(--signal);
+}
+
+/*
   A team-color fill that would blend into the page in this theme gets an
   inner edge (chat.ts fillEdges sets the colors; unset means none).
 */

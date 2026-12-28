@@ -58,6 +58,7 @@ import { FirstRunFollows } from '@/components/follows/FirstRunFollows'
 import { neighborScope, scopeStops, scopeTab } from '@/lib/model/scope'
 import { rowItemName } from '@/components/brand/RowItemMark'
 import { useSwipe } from '@/components/layout/useSwipe'
+import { withoutCourt } from '@/components/fantasy/gameState'
 import { MatchupDetail } from '@/components/fantasy/FantasyParts'
 import { StakesProvider } from '@/components/chat/StakeTags'
 import { boardOrder } from '@/lib/timeline/stakes'
@@ -189,6 +190,11 @@ function Timeline({
   // Viewer sees every League (the default Follows), off for their own Follows.
   const [highlights, setHighlights] = useState(() => !followed?.length)
   const timeline = useLiveTimeline(feed, sportsDay, today)
+  // What the Lineups light: with the connection down, nobody's on the court.
+  const lineupsGames =
+    timeline.connection === 'live'
+      ? timeline.games
+      : withoutCourt(timeline.games)
   // ── Data from the server: a Scope with nothing behind it yet (the
   // Timeline offers to set it up), and the Viewer's Stakes, which it tags
   // each play and Game with (docs/adr/0013).
@@ -796,7 +802,7 @@ function Timeline({
             key={detail}
             detail={paneDetail}
             scope={s}
-            games={timeline.games}
+            games={lineupsGames}
             // The league's other Matchups, listed in it: one opens in its place.
             onOtherMatchup={(leagueId, other) =>
               showDetail({
@@ -838,7 +844,7 @@ function Timeline({
               }
             : undefined
         }
-        games={timeline.games}
+        games={lineupsGames}
         portfolio={portfolioOpen ? s.openPredictions : null}
         display={display}
         onPortfolioClose={() => setPortfolioOpen(false)}

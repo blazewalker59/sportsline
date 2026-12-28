@@ -23,6 +23,7 @@ import { WhoHasSwitch } from './WhoHasSwitch'
 import { HistoryView } from './HistoryView'
 import { MatchupHero } from './MatchupHero'
 import { scoreText } from './format'
+import { withoutCourt } from './gameState'
 import type { MoveIntent } from './MoveSheet'
 import type { FantasyLeagueView } from '@/lib/fantasy/server'
 import type { LeagueMatchup, LeagueMatchupSide } from '@/lib/fantasy/matchup'
@@ -84,6 +85,11 @@ export function LeagueScreen({ leagueId }: { leagueId: string }) {
     enabled: open !== null,
     refetchInterval: 30_000,
   })
+  // A read that's failing is an old one.
+  const todays =
+    games.isError || games.isPaused
+      ? withoutCourt(games.data ?? [])
+      : (games.data ?? [])
   return (
     <div className="mx-auto max-w-xl px-4 pb-16">
       <AppHeader />
@@ -181,7 +187,7 @@ export function LeagueScreen({ leagueId }: { leagueId: string }) {
               key={open === 'mine' ? 'mine' : open.left.teamId}
               league={league}
               {...(open === 'mine' ? {} : { other: open })}
-              games={games.data ?? []}
+              games={todays}
               leagueLink={false}
               onClose={() => setOpen(null)}
             />
