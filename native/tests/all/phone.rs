@@ -527,9 +527,11 @@ fn names_open_their_players_and_teams() {
     open(&mut rt, Page::Game("gm_nyy_bos".into()));
     let play = rt.state.pane.stack[0].entity.open();
     assert_eq!(play, Open::Game("gm_nyy_bos".into()));
-    rt.update(|_, tx| tx.scroll_into_view("play-mock-9"));
+    // In the Game's own feed, not the Timeline's under it, and clear of the tab bar.
+    rt.update(|_, tx| tx.scroll_into_view_in("game", "play-mock-3"));
     settle(&mut rt);
     let bubble = rect(&rt, "play-mock-9").expect("Judge's strikeout");
+    assert!(bubble[1] > 0.0 && bubble[1] + bubble[3] < PHONE.0.1 - 100.0, "on the screen: {bubble:?}");
     let named = rt.find("pl_judge").expect("his name in it");
     assert!(named.1 >= bubble[1] && named.1 <= bubble[1] + bubble[3], "{named:?} in {bubble:?}");
     tap(&mut rt, "pl_judge");
