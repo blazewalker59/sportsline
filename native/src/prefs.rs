@@ -31,6 +31,9 @@ pub struct Prefs {
     pub catchup_dismissed: Option<String>,
     /// The League Scope the All tab returns to (`league:nfl`), if one was last shown.
     pub last_league: Option<String>,
+    /// The filter the phone's Games tab returns to: `all`, `following` or a League's Scope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub games_filter: Option<String>,
 
     // Appearance, Predictions, Settings
     /// Light (false) or Graphite (true); absent: the Mac's appearance.

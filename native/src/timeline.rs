@@ -227,6 +227,8 @@ pub struct View {
     pub catchup_open: bool,
     /// The League Scope the All tab returns to.
     pub last_league: Option<String>,
+    /// The filter the phone's Games tab returns to.
+    pub games_filter: Option<String>,
     /// Loading an older page failed: the end of the feed offers to try again.
     pub older_failed: bool,
     /// A past day's page is on its way.
@@ -263,6 +265,16 @@ pub fn game_stakes(g: &GameSummary) -> &[GameStake] {
 }
 
 /// A Game on now (live, or held up mid-game).
+/// A filter of the phone's Games tab: every League, the Viewer's Follows, or one League.
+pub fn is_games(scope: &str) -> bool {
+    matches!(scope, "all" | "following") || scope.starts_with("league:")
+}
+
+/// The filter to go back to, if it still means something; else every Game.
+pub fn games_filter(kept: Option<&str>, leagues: &[crate::api::ScopeLeague], follows: bool) -> String {
+    kept.filter(|k| (*k == "following" && follows) || leagues.iter().any(|l| l.scope == *k)).unwrap_or("all").to_string()
+}
+
 pub fn is_live(g: &GameSummary) -> bool {
     g.status == "live" || g.status == "delayed"
 }

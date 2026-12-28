@@ -39,8 +39,10 @@ pub struct Look {
     /// Unfollowed on this visit, and where in the list: they stay, to be followed again.
     gone: Vec<(usize, MeFollow)>,
     pub picker: Option<Picker>,
-    /// Whether to offer the picker has been settled for this sign-in.
+    /// Whether to ask them to follow someone has been settled for this sign-in.
     settled: bool,
+    /// They're being asked, over the Games.
+    pub asked: bool,
 }
 
 /// The first-run picker: Leagues, then Teams from them.
@@ -330,7 +332,7 @@ pub fn way_in(s: &State, k: Sig) -> El {
 
 // ---------------------------------------------------------------- The first-run picker
 
-/// Offered once to someone who follows nothing. Following anyone, here or on the web, puts it behind them;
+/// Someone who follows nothing is asked to, over every Game, until they answer. Following anyone, here or on the web, puts it behind them;
 /// so does Skip, on this phone (the web keeps its own Skip to itself).
 fn offer(s: &mut State) {
     if s.phone.following.settled || s.query.is_none() || !matches!(s.auth, Auth::SignedIn { .. }) {
@@ -338,12 +340,28 @@ fn offer(s: &mut State) {
     }
     s.phone.following.settled = true;
     if s.account.follows.is_empty() && crate::prefs::load().picker_done != s.phone.moves.viewer {
-        s.phone.following.picker = Some(Picker::default());
+        s.phone.following.asked = true;
     }
+}
+
+/// The asking: over the Games, which are there to look at first.
+pub fn prompt(s: &State, k: Sig) -> Option<El> {
+    if !s.phone.following.asked || !s.account.follows.is_empty() || s.scope != "all" {
+        return None;
+    }
+    Some(
+        panel(k).key("follow-prompt").padding(16.0).gap(6.0).child(wrapping("Follow your teams").font(TITLE).color(k.fg)).child(
+            row()
+                .gap(10.0)
+                .child(nav::small_key("prompt-pick", "Pick Teams", k).on_press(open_picker))
+                .child(nav::small_key("prompt-skip", "Not now", k).on_press(done)),
+        ),
+    )
 }
 
 fn done(s: &mut State) {
     s.phone.following.picker = None;
+    s.phone.following.asked = false;
     let who = s.phone.moves.viewer.clone();
     crate::prefs::update(|p| p.picker_done = who);
 }

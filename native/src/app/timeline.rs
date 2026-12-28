@@ -16,7 +16,13 @@ use crate::timeline::{self, CatchUp, Narrow, Timeline, View};
 /// A fresh view, with this Mac's saved preferences.
 pub(super) fn fresh_view() -> View {
     let p = prefs::load();
-    View { board_row: p.board_row, catchup_dismissed: p.catchup_dismissed, last_league: p.last_league, ..View::default() }
+    View {
+        board_row: p.board_row,
+        catchup_dismissed: p.catchup_dismissed,
+        last_league: p.last_league,
+        games_filter: p.games_filter,
+        ..View::default()
+    }
 }
 
 /// The Mac woke (or the Viewer came back to their session): the socket is asked to answer now, and
@@ -38,10 +44,12 @@ impl State {
     /// The Timeline's own keys; every other screen's stay as they are (one prefs.json).
     fn save_prefs(&self) {
         let (board_row, dismissed, last_league) = (self.view.board_row, self.view.catchup_dismissed.clone(), self.view.last_league.clone());
+        let games_filter = self.view.games_filter.clone();
         prefs::update(move |p| {
             p.board_row = board_row;
             p.catchup_dismissed = dismissed;
             p.last_league = last_league;
+            p.games_filter = games_filter;
         });
     }
 
@@ -74,6 +82,11 @@ impl State {
         // The All tab returns to the League row's choice.
         if (self.scope == "all" || self.scope.starts_with("league:")) && self.view.last_league.as_deref() != Some(&self.scope) {
             self.view.last_league = Some(self.scope.clone());
+            self.save_prefs();
+        }
+        // And the phone's Games tab to its filter.
+        if timeline::is_games(&self.scope) && self.view.games_filter.as_deref() != Some(&self.scope) {
+            self.view.games_filter = Some(self.scope.clone());
             self.save_prefs();
         }
         match self.view.day.clone() {
@@ -346,6 +359,12 @@ impl State {
         self.view.catchup_dismissed = self.view.catchup_since.clone();
         self.view.catchup_open = false;
         self.save_prefs();
+    }
+
+    /// What the phone's Games tab goes back to.
+    pub fn games_filter(&self) -> String {
+        let leagues = self.scopes.as_ref().map_or(&[][..], |s| &s.leagues);
+        timeline::games_filter(self.view.games_filter.as_deref(), leagues, !self.account.follows.is_empty())
     }
 
     /// Where swiping and ⌘[ ⌘] stop: the tabs in the server's order, All standing for the

@@ -65,9 +65,8 @@ pub const FADE: f32 = 24.0;
 /// The smallest thing a finger is asked to hit.
 pub const TOUCH: f32 = 44.0;
 
-/// The server's tabs this build has finished (docs/design/iphone.md, "Builds"). The rest aren't
-/// shown at all, rather than leading to a stub.
-const TABS: [&str; 4] = ["following", "all", "predictions", "fantasy"];
+/// The dock's tabs, of the server's. Following isn't one here: it's a filter on Games (`all`).
+const TABS: [&str; 3] = ["all", "predictions", "fantasy"];
 /// The widest a key on the dock gets, so a few of them don't stretch across the screen.
 const KEY_MAX: f32 = 112.0;
 
@@ -229,7 +228,7 @@ fn notice(s: &State, f: Frame) -> Option<El> {
 
 // ---------------------------------------------------------------- The dock
 
-/// The tab a Scope belongs to: a League's (or any other) is All's.
+/// The tab a Scope belongs to: Following's and a League's (or any other) are Games'.
 fn tab_of<'a>(s: &'a State, tabs: &[&'a str]) -> usize {
     tabs.iter().position(|t| *t == s.scope).or_else(|| tabs.iter().position(|t| *t == "all")).unwrap_or(0)
 }
@@ -239,7 +238,12 @@ fn tab_of<'a>(s: &'a State, tabs: &[&'a str]) -> usize {
 fn dock(s: &State, f: Frame) -> El {
     let k = f.k;
     let all: Vec<(&str, &str)> = match &s.scopes {
-        Some(sc) => sc.tabs.iter().filter(|t| TABS.contains(&t.scope.as_str())).map(|t| (t.scope.as_str(), t.label.as_str())).collect(),
+        Some(sc) => sc
+            .tabs
+            .iter()
+            .filter(|t| TABS.contains(&t.scope.as_str()))
+            .map(|t| (t.scope.as_str(), if t.scope == "all" { "Games" } else { t.label.as_str() }))
+            .collect(),
         None => vec![],
     };
     if all.is_empty() {
@@ -277,7 +281,7 @@ fn dock(s: &State, f: Frame) -> El {
             col()
                 .key(format!("tab-{scope}"))
                 .role("tab")
-                .label(if scope == "all" { "All Leagues".to_string() } else { name.to_string() })
+                .label(name.to_string())
                 .checked(on)
                 .focusable(true)
                 .w(cell)
@@ -309,11 +313,11 @@ fn dock(s: &State, f: Frame) -> El {
         .child(keys)
 }
 
-/// A key on the dock: its Scope (All goes back to the League last chosen under it), from under any
+/// A key on the dock: its Scope (Games goes back to the filter last chosen under it), from under any
 /// Game or Play. The current one again goes back to the Timeline, then to its top.
 fn pick_tab(s: &mut State, scope: &str, tx: &mut rune::Tx) {
     let over = nav::home(s, tx);
-    let on_all = s.scope == "all" || s.scope.starts_with("league:");
+    let on_all = crate::timeline::is_games(&s.scope);
     if scope == s.scope || (scope == "all" && on_all) {
         if !over && !s.clear_narrowing() {
             tx.scroll_to_y(timeline::SCROLL, 0.0);
@@ -321,7 +325,7 @@ fn pick_tab(s: &mut State, scope: &str, tx: &mut rune::Tx) {
         return;
     }
     let target = match scope {
-        "all" => s.view.last_league.clone().unwrap_or_else(|| "all".into()),
+        "all" => s.games_filter(),
         other => other.to_string(),
     };
     tx.haptic(rune::Haptic::Selection);

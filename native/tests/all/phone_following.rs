@@ -107,6 +107,50 @@ fn both_open_from_the_account_and_following_from_its_own_tab() {
     assert_eq!(*rt.state.phone.nav.top(), Page::Following);
 }
 
+/// Following is a filter on Games, not a tab: Games goes back to it, and with nobody followed it's
+/// the way to follow someone.
+#[test]
+fn following_is_a_filter_on_games() {
+    let mut rt = phone();
+    assert!(rect(&rt, "tab-following").is_none() && rect(&rt, "tab-all").is_some());
+    tap_state(&mut rt, |s| {
+        s.account.follows = three();
+        s.select_scope("all");
+    });
+    tap(&mut rt, "league-following");
+    assert_eq!(rt.state.scope, "following");
+    assert!(rect(&rt, "league-row").is_some(), "the way back is where it was");
+    tap(&mut rt, "tab-predictions");
+    tap(&mut rt, "tab-all");
+    assert_eq!(rt.state.scope, "following", "as it was left");
+    tap(&mut rt, "league-all");
+    assert_eq!(rt.state.scope, "all");
+    tap_state(&mut rt, |s| {
+        s.account.follows.clear();
+        s.view.games_filter = Some("following".into());
+    });
+    assert_eq!(rt.state.games_filter(), "all", "nobody's left to show");
+    tap(&mut rt, "league-following");
+    assert!(rt.state.scope == "all" && rt.state.phone.following.picker.is_some());
+}
+
+/// Someone new sees the Games first, and is asked over them.
+#[test]
+fn someone_new_is_asked_over_the_games() {
+    let mut rt = phone();
+    tap_state(&mut rt, |s| {
+        s.account.follows.clear();
+        s.select_scope("all");
+        s.phone.following.asked = true;
+    });
+    assert!(rect(&rt, "follow-prompt").is_some() && rect(&rt, "hero").is_some() && rt.state.phone.following.picker.is_none());
+    tap(&mut rt, "prompt-pick");
+    assert!(rt.state.phone.following.picker.is_some());
+    tap_state(&mut rt, |s| s.phone.following.picker = None);
+    tap(&mut rt, "prompt-skip");
+    assert!(rect(&rt, "follow-prompt").is_none());
+}
+
 /// Someone let go stays where they were until the screen is left, so a slip can be put right.
 #[test]
 fn someone_unfollowed_can_be_followed_again() {

@@ -116,6 +116,7 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     if let Some(setup) = &s.setup {
         return page.child(predictions::setup(s, setup, k).unwrap_or_else(|| shared::setup_card(s, setup, k)));
     }
+    page = page.children(super::following::prompt(s, k));
     page = page.child(board(s, &games, f).on_visible(|s: &mut State, on, _: &mut rune::Tx| {
         // Under another screen nothing is visible; the header stays as it was.
         if !s.phone.nav.can_pop() {
@@ -309,8 +310,9 @@ fn hero(s: &State, games: &[&GameSummary], f: Frame) -> El {
             }
         })
         .child(figure);
-    let leagues = s.scope == "all" || s.scope.starts_with("league:");
-    if leagues && let Some(r) = league_row(s, f) {
+    if tl::is_games(&s.scope)
+        && let Some(r) = filter_row(s, f)
+    {
         p = p.child(r);
     } else if let Some(line) = h.line {
         p = p.child(label(line, k).truncate().w_full());
@@ -342,12 +344,23 @@ pub fn chip(key: String, name: String, on: bool, mark: Option<El>, k: Sig) -> El
         .child(r.child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(if on { k.bg } else { k.fg })))
 }
 
-/// Under All: every League, then the Viewer's in their order, scrolling to the panel's edges.
-fn league_row(s: &State, f: Frame) -> Option<El> {
+/// Under Games: every one, the Viewer's Follows, then their Leagues in their order, scrolling to
+/// the panel's edges.
+fn filter_row(s: &State, f: Frame) -> Option<El> {
     let k = f.k;
     let scopes = s.scopes.as_ref().filter(|sc| !sc.leagues.is_empty())?;
-    let mut r = row().key("league-row").px(16.0).gap(6.0).role("tablist").label("Leagues");
-    r = r.child(chip("league-all".into(), "All leagues".into(), s.scope == "all", None, k).on_press(|s: &mut State| s.select_scope("all")));
+    let mut r = row().key("league-row").px(16.0).gap(6.0).role("tablist").label("Games shown");
+    r = r.child(chip("league-all".into(), "All".into(), s.scope == "all", None, k).on_press(|s: &mut State| s.select_scope("all")));
+    let on = s.scope == "following";
+    let star = icon(&icons::FOLLOWS, 15.0).color(if on { k.bg } else { k.fg });
+    // With nobody followed there's nothing to show: it's the way to follow someone.
+    let follows = !s.account.follows.is_empty();
+    r = r.child(chip("league-following".into(), if follows || on { "Following" } else { "Follow" }.into(), on, Some(star), k).on_press(
+        move |s: &mut State| match follows {
+            true => s.select_scope("following"),
+            false => super::following::open_picker(s),
+        },
+    ));
     for l in &scopes.leagues {
         let scope = l.scope.clone();
         let mark = images::league_logo(l.league, 16.0);

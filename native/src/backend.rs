@@ -335,11 +335,15 @@ fn act(client: &Client, a: Act) -> Response {
     }
 }
 
-/// `/viewer` (with the tabs) → the default Scope's first page → `/games`.
+/// `/viewer` (with the tabs) → the first Scope's first page → `/games`.
 pub fn boot(client: &Client) -> Result<Boot> {
     let me = client.viewer()?;
     let scopes = me.scopes.clone();
+    #[cfg(not(feature = "phone"))]
     let scope = scopes.default.clone();
+    // The phone opens on Games, by the filter last chosen there: every Game, at first.
+    #[cfg(feature = "phone")]
+    let scope = crate::timeline::games_filter(crate::prefs::load().games_filter.as_deref(), &scopes.leagues, !me.follows.is_empty());
     let query = TimelineQuery::Scope(scope.clone());
     let page = client.timeline(&query, None)?;
     let games = client.games()?;

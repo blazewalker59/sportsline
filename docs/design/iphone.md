@@ -41,7 +41,9 @@ its navigation stack; the Mac app doesn't build it.
 
 ## Shell
 
-- **Tabs** are the web's four Scopes, in the server's order: Following, All, Predictions, Fantasy. Each shows
+- **Tabs** are Games, Predictions and Fantasy. Following is a filter on Games, first in its row before the Leagues, not a
+  tab: it's the same screen with fewer Games. Games returns to the filter last chosen, and the app opens on it (every Game,
+  at first). Someone who follows nobody sees every Game, and is asked to follow Teams in a card over them. Each tab shows
   the Timeline in that Scope with its own hero, and keeps its place. Tapping the current tab goes back to its
   root, then to the top. The tab bar is Signal's dock: a solid aluminium tray, the current key raised.
 - **Header:** the mark, the connection light, and the account button. Its menu holds what the web's does:
