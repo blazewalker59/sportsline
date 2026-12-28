@@ -1,52 +1,57 @@
 /**
  * Moving between the Timeline's Scopes (CONTEXT.md, "Scope"), shared by
- * the main navigation (whose four tabs are the Scopes), the League row at
+ * the main navigation (whose three tabs lead to them), the filters at
  * the top of the Timeline and the swipe across it: which Scope is showing,
- * the League choice the All tab returns to, and the move itself.
+ * the filter the Games tab returns to, and the move itself.
  */
 
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { readStoredScope } from './timelineScope'
-import type { Scope } from '@/lib/model/scope'
+import type { GamesFilter, Scope } from '@/lib/model/scope'
 import type { RowItem } from '@/lib/model/leagues'
 import { chooseScope, parseScope, scopeTab } from '@/lib/model/scope'
 import { DEFAULT_LEAGUE_SETTINGS, visibleRowItems } from '@/lib/model/leagues'
 import { notifyDeviceValue, useDeviceValue } from '@/lib/useDeviceValue'
 import { useViewer } from '@/lib/viewer/useViewer'
 
-const LAST_LEAGUE_KEY = 'sportsline:leagueScope'
+const GAMES_FILTER_KEY = 'sportsline:leagueScope'
 
-function readLastLeague(): string | null {
+function readGamesFilter(): string | null {
   try {
-    return localStorage.getItem(LAST_LEAGUE_KEY)
+    return localStorage.getItem(GAMES_FILTER_KEY)
   } catch {
     return null
   }
 }
 
 /**
- * The League choice the All tab returns to from another Scope: the one
- * showing, else the last one shown on this device (if the Viewer still
- * shows it), else All. Showing a League-shaped Scope remembers it.
+ * The filter the Games tab returns to from another Scope: the one showing,
+ * else the last one shown on this device (if there's still something in
+ * it), else All. Showing one remembers it.
  */
-export function useLastLeague(
+export function useGamesFilter(
   scope: Scope | null,
   items: ReadonlyArray<RowItem>,
-): 'all' | RowItem {
-  const leagueScope = scope !== null && scopeTab(scope) === 'all'
+): GamesFilter {
+  const { data } = useViewer()
+  const follows = (data?.follows.length ?? 0) > 0
+  const onGames = scope !== null && scopeTab(scope) === 'all'
   useEffect(() => {
-    if (!leagueScope || scope === readLastLeague()) return
+    if (!onGames || scope === readGamesFilter()) return
     try {
-      localStorage.setItem(LAST_LEAGUE_KEY, scope)
+      localStorage.setItem(GAMES_FILTER_KEY, scope)
       notifyDeviceValue()
     } catch {
       // Storage is a convenience.
     }
-  }, [scope, leagueScope])
-  const saved = useDeviceValue(readLastLeague, null)
-  if (leagueScope) return scope as 'all' | RowItem
-  return saved && items.includes(saved as RowItem) ? (saved as RowItem) : 'all'
+  }, [scope, onGames])
+  const saved = useDeviceValue(readGamesFilter, null)
+  const filter = onGames ? scope : saved
+  // With nobody followed, the tab is the way out of an empty Following.
+  if (filter === 'following') return follows ? filter : 'all'
+  if (onGames) return scope as GamesFilter
+  return items.includes(saved as RowItem) ? (saved as RowItem) : 'all'
 }
 
 /**

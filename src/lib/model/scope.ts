@@ -1,6 +1,6 @@
 /**
  * A Timeline's Scope (CONTEXT.md): All, Following, Predictions, Fantasy or
- * one League, and the main navigation's four tabs over them.
+ * one League, and the main navigation's three tabs over them.
  */
 
 import { DEFAULT_FOLLOWS } from './timeline'
@@ -29,7 +29,7 @@ export function parseScope(value: unknown): Scope | undefined {
   return isRowItem(value) ? value : undefined
 }
 
-/** The Scope a Viewer starts on: their Follows if they have any. */
+/** The Scope the native apps' `default` names: their Follows if they have any. */
 export function defaultScope(viewerFollows: ReadonlyArray<Follow>): Scope {
   return viewerFollows.length > 0 ? 'following' : 'all'
 }
@@ -386,14 +386,16 @@ export function scopeBasisKey(
 }
 
 /**
- * The four tabs of the main navigation, each a way into the Timeline
- * (CONTEXT.md, "Scope"), in the order the nav shows them. All stands for
- * every League-shaped Scope: All, or one League.
+ * The three tabs of the main navigation, each a way into the Timeline
+ * (CONTEXT.md, "Scope"), in the order the nav shows them. Games (`all`)
+ * stands for every Scope that filters it: All, Following, or one League.
  */
-export type ScopeTab = 'following' | 'all' | 'predictions' | 'fantasy'
+export type ScopeTab = 'all' | 'predictions' | 'fantasy'
+
+/** What the Games tab can show. */
+export type GamesFilter = 'all' | 'following' | RowItem
 
 export const SCOPE_TABS: ReadonlyArray<ScopeTab> = [
-  'following',
   'all',
   'predictions',
   'fantasy',
@@ -401,26 +403,23 @@ export const SCOPE_TABS: ReadonlyArray<ScopeTab> = [
 
 /** Each tab's label, as the nav shows it. */
 export const SCOPE_TAB_LABELS: Record<ScopeTab, string> = {
-  following: 'Following',
-  all: 'All',
+  all: 'Games',
   predictions: 'Predictions',
   fantasy: 'Fantasy',
 }
 
-/** The tab a Scope sits under: All for any League-shaped Scope. */
+/** The tab a Scope sits under: Games for Following and any League. */
 export function scopeTab(scope: Scope): ScopeTab {
-  return scope === 'following' || scope === 'predictions' || scope === 'fantasy'
-    ? scope
-    : 'all'
+  return scope === 'predictions' || scope === 'fantasy' ? scope : 'all'
 }
 
 /**
  * The Scope the Timeline shows: narrowing to one Prediction or Matchup
  * implies its Scope; otherwise the one asked for (the link, or a tab),
- * else the one last chosen on this device, else the default (Following
- * for a Viewer who follows anything, otherwise All). A Scope with nothing
- * behind it yet (no Follows, no Kalshi, no Fantasy) is still that Scope:
- * the Timeline offers to set it up rather than quietly showing another.
+ * else the one last chosen on this device, else All. A Scope with nothing
+ * behind it yet (no Kalshi, no Fantasy) is still that Scope: the Timeline
+ * offers to set it up rather than quietly showing another. But Following
+ * is only a filter on Games: remembered with nobody left in it, it's All.
  */
 export function chooseScope({
   requested,
@@ -437,22 +436,24 @@ export function chooseScope({
 }): Scope {
   if (predictionId) return 'predictions'
   if (matchupId) return 'fantasy'
-  return requested ?? stored ?? defaultScope(viewerFollows)
+  if (requested) return requested
+  if (stored === 'following' && viewerFollows.length === 0) return 'all'
+  return stored ?? 'all'
 }
 
 /**
- * The Scopes a swipe steps through, in the nav's order: Following, the
- * League choice (the last one the Viewer chose under All), Predictions,
- * Fantasy. Always all four, so the order never reshuffles.
+ * The Scopes a swipe steps through, in the nav's order: Games (by the
+ * filter last chosen there), Predictions, Fantasy. Always all three, so
+ * the order never reshuffles.
  */
-export function scopeStops(lastLeague: 'all' | RowItem): Array<Scope> {
-  return SCOPE_TABS.map((tab) => (tab === 'all' ? lastLeague : tab))
+export function scopeStops(gamesFilter: GamesFilter): Array<Scope> {
+  return SCOPE_TABS.map((tab) => (tab === 'all' ? gamesFilter : tab))
 }
 
 /**
  * The Scope a step moves to from `scope` (1: the next tab, -1: the one
- * before), or null at either end: it doesn't wrap. Any League choice
- * stands in the All tab's place.
+ * before), or null at either end: it doesn't wrap. Any filter
+ * stands in the Games tab's place.
  */
 export function neighborScope(
   stops: ReadonlyArray<Scope>,

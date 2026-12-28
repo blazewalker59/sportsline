@@ -61,7 +61,7 @@ export const Route = createFileRoute('/')({
     // A Prediction or Matchup narrows to what only loads in the browser.
     const source = deps.narrowed
       ? null
-      : openingSource(context.viewerState, deps.scope ?? readStoredScope())
+      : openingSource(context.viewerState, deps.scope, readStoredScope())
     const { queryClient } = context
     return warm(
       Promise.all([

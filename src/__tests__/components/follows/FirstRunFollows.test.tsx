@@ -66,16 +66,20 @@ function viewerState(over: Partial<ViewerState> = {}): ViewerState {
 
 let client: QueryClient
 
-function renderPicker(state: ViewerState = viewerState()) {
+/** Past the asking, where there is one, unless `asking`. */
+function renderPicker(state: ViewerState = viewerState(), asking = false) {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(VIEWER_KEY, state)
-  return render(
+  const screen = render(
     <QueryClientProvider client={client}>
       <FirstRunFollows />
     </QueryClientProvider>,
   )
+  const pick = screen.queryByRole('button', { name: 'Pick Teams' })
+  if (pick && !asking) fireEvent.click(pick)
+  return screen
 }
 
 beforeEach(() => {
@@ -101,6 +105,18 @@ afterEach(() => {
 })
 
 describe('FirstRunFollows', () => {
+  it('asks first, and takes no for an answer', async () => {
+    const { getByRole, queryByRole, container } = renderPicker(
+      viewerState(),
+      true,
+    )
+    expect(getByRole('heading', { name: 'Follow your teams' }))
+    expect(queryByRole('heading', { name: 'Pick your Leagues' })).toBeNull()
+    fireEvent.click(getByRole('button', { name: 'Not now' }))
+    expect(container.innerHTML).toBe('')
+    await waitFor(() => expect(server.dismissFirstRun).toHaveBeenCalled())
+  })
+
   it('offers the Viewer’s Leagues to a Viewer with no Follows', () => {
     const { getByRole } = renderPicker()
     expect(getByRole('heading', { name: 'Pick your Leagues' }))

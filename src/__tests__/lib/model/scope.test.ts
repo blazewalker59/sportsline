@@ -15,7 +15,7 @@ import { DEFAULT_FOLLOWS } from '@/lib/model/timeline'
 const mine: Array<Follow> = [{ kind: 'team', teamId: 'tm_pit' }]
 
 describe('Scope', () => {
-  it('starts on Following only for a Viewer who follows something', () => {
+  it('names Following to the native apps for a Viewer who follows something', () => {
     expect(defaultScope(mine)).toBe('following')
     expect(defaultScope([])).toBe('all')
   })
@@ -66,12 +66,12 @@ describe('college Scopes (opt-in)', () => {
 })
 
 describe('the nav’s Scope tabs', () => {
-  it('are Following, All, Predictions and Fantasy, in that order', () => {
-    expect(SCOPE_TABS).toEqual(['following', 'all', 'predictions', 'fantasy'])
+  it('are Games, Predictions and Fantasy, in that order', () => {
+    expect(SCOPE_TABS).toEqual(['all', 'predictions', 'fantasy'])
   })
 
   it.each([
-    ['following', 'following'],
+    ['following', 'all'],
     ['predictions', 'predictions'],
     ['fantasy', 'fantasy'],
     ['all', 'all'],
@@ -83,15 +83,21 @@ describe('the nav’s Scope tabs', () => {
 })
 
 describe('chooseScope', () => {
-  it('takes the asked-for Scope, then the remembered one, then the default', () => {
+  it('takes the asked-for Scope, then the remembered one, then All', () => {
     expect(
       chooseScope({ requested: 'nba', stored: 'fantasy', viewerFollows: [] }),
     ).toBe('nba')
     expect(chooseScope({ stored: 'fantasy', viewerFollows: [] })).toBe(
       'fantasy',
     )
-    expect(chooseScope({ viewerFollows: mine })).toBe('following')
+    expect(chooseScope({ viewerFollows: mine })).toBe('all')
     expect(chooseScope({ viewerFollows: [] })).toBe('all')
+  })
+
+  it('remembers Following only while someone is followed', () => {
+    const stored = 'following'
+    expect(chooseScope({ stored, viewerFollows: mine })).toBe('following')
+    expect(chooseScope({ stored, viewerFollows: [] })).toBe('all')
   })
 
   it('keeps a Scope with nothing behind it (its tab offers to set it up)', () => {
@@ -114,33 +120,23 @@ describe('chooseScope', () => {
 })
 
 describe('swiping between Scopes', () => {
-  it('steps through all four tabs in the nav’s order, the League choice for All', () => {
-    expect(scopeStops('nfl')).toEqual([
-      'following',
-      'nfl',
-      'predictions',
-      'fantasy',
-    ])
-    expect(scopeStops('all')).toEqual([
-      'following',
-      'all',
-      'predictions',
-      'fantasy',
-    ])
+  it('steps through all three tabs in the nav’s order, by Games’ filter', () => {
+    expect(scopeStops('nfl')).toEqual(['nfl', 'predictions', 'fantasy'])
+    expect(scopeStops('all')).toEqual(['all', 'predictions', 'fantasy'])
   })
 
   it('steps to the next or previous tab, and stops at the ends', () => {
     const stops = scopeStops('nfl')
-    expect(neighborScope(stops, 'following', 1)).toBe('nfl')
     expect(neighborScope(stops, 'nfl', 1)).toBe('predictions')
     expect(neighborScope(stops, 'predictions', -1)).toBe('nfl')
     expect(neighborScope(stops, 'fantasy', 1)).toBeNull()
-    expect(neighborScope(stops, 'following', -1)).toBeNull()
+    expect(neighborScope(stops, 'nfl', -1)).toBeNull()
   })
 
-  it('treats any League choice as the All tab', () => {
+  it('treats any filter as the Games tab', () => {
     const stops = scopeStops('nfl')
     expect(neighborScope(stops, 'cfb', 1)).toBe('predictions')
-    expect(neighborScope(stops, 'mlb', -1)).toBe('following')
+    expect(neighborScope(stops, 'following', 1)).toBe('predictions')
+    expect(neighborScope(stops, 'mlb', -1)).toBeNull()
   })
 })

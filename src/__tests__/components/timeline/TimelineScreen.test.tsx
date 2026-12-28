@@ -509,7 +509,7 @@ describe('TimelineScreen, narrow (one feed)', () => {
 describe('TimelineScreen, Scopes (chosen from the main navigation)', () => {
   beforeEach(() => setWide(false))
 
-  const leagueRow = () => screen.queryByRole('list', { name: 'Leagues' })
+  const leagueRow = () => screen.queryByRole('list', { name: 'Games shown' })
   const prompt = () =>
     document.querySelector<HTMLElement>('[data-scope-prompt]')
 
@@ -533,7 +533,7 @@ describe('TimelineScreen, Scopes (chosen from the main navigation)', () => {
     },
   )
 
-  it.each(['following', 'predictions', 'fantasy'])(
+  it.each(['predictions', 'fantasy'])(
     'has no League row under the %s tab',
     async (scope) => {
       renderTimeline(`/?scope=${scope}`)
@@ -551,6 +551,25 @@ describe('TimelineScreen, Scopes (chosen from the main navigation)', () => {
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ scope: 'cfb' }),
     )
+  })
+
+  it('offers Following beside the Leagues, or to follow someone', async () => {
+    const { router } = renderTimeline('/?scope=nba')
+    await waitFor(() => expect(leagueRow()).toBeTruthy())
+    // This Viewer follows nobody yet.
+    const chip = within(leagueRow()!).getByRole('button', { name: 'Follow' })
+    fireEvent.click(chip)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/follows'))
+  })
+
+  it('leads from a League to its Standings', async () => {
+    renderTimeline('/?scope=nba')
+    const link = await screen.findByRole('link', { name: 'Standings' })
+    expect(link.getAttribute('href')).toBe('/standings/nba')
+    cleanup()
+    renderTimeline('/?scope=all')
+    await waitFor(() => expect(leagueRow()).toBeTruthy())
+    expect(screen.queryByRole('link', { name: 'Standings' })).toBeNull()
   })
 
   it.each([
@@ -579,17 +598,18 @@ describe('TimelineScreen, Scopes (chosen from the main navigation)', () => {
   it('leaves a new Viewer’s Following to the first-run picker', async () => {
     scopeOver.current = { setup: 'following' }
     renderTimeline('/?scope=following', viewerState({ firstRunDone: false }))
-    await waitFor(() => expect(screen.getByText(/Step 1 of 2/)).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText('Follow your teams')).toBeTruthy(),
+    )
     expect(prompt()).toBeNull()
   })
 
   it.each([
-    ['following', 'left', 'nfl'],
+    ['following', 'left', 'predictions'],
     ['nfl', 'left', 'predictions'],
     ['predictions', 'left', 'fantasy'],
     ['fantasy', 'right', 'predictions'],
     ['predictions', 'right', 'nfl'],
-    ['cfb', 'right', 'following'],
   ] as const)(
     'a swipe from %s (%s) steps to %s, in the nav’s order',
     async (from, direction, to) => {
@@ -1003,9 +1023,9 @@ describe('TimelineScreen, narrow: the home board', () => {
     renderTimeline(`/?scope=${scope}`)
     await waitFor(() => expect(hero()).toBeTruthy())
     expect(hero()!.getAttribute('aria-label')).toBe(kicker)
-    // Under All the League row is in the hero, and only there.
-    const leagues = screen.queryAllByRole('list', { name: 'Leagues' })
-    if (scope === 'all' || scope === 'nba') {
+    // Under Games the filters are in the hero, and only there.
+    const leagues = screen.queryAllByRole('list', { name: 'Games shown' })
+    if (['following', 'all', 'nba'].includes(scope)) {
       expect(leagues).toHaveLength(1)
       expect(hero()!.contains(leagues[0])).toBe(true)
     } else expect(leagues).toHaveLength(0)

@@ -23,6 +23,7 @@ import { ConferenceMark, conferenceName } from '@/components/brand/RowItemMark'
 import { TeamLogo } from '@/components/brand/TeamMark'
 import { FollowButton } from '@/components/follows/FollowButton'
 import { Num } from '@/components/signal/Num'
+import { TeamStanding } from '@/components/standings/TeamStanding'
 import { SectionLabel } from '@/components/signal/Section'
 import { gameSearch } from '@/lib/timeline/gameLink'
 import { openTeamGame } from '@/lib/teams/server'
@@ -60,6 +61,7 @@ export function TeamScreen({ teamId }: { teamId: string }) {
       ) : (
         <SubjectPage subject={teamSubject(data.team.colors)}>
           <TeamHeader page={data} canFollow={Boolean(viewerState?.viewer)} />
+          <TeamStanding league={data.team.league} teamId={data.team.id} />
           <TeamResults page={data} />
           <div className="mb-5 empty:hidden">
             <PredictionsSection teamId={data.team.id} />

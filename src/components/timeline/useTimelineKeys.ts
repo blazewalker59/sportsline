@@ -18,7 +18,7 @@ import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
 import type { FantasyLeagueView } from '@/lib/fantasy/server'
 import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import type { RowItem } from '@/lib/model/leagues'
-import type { Scope } from '@/lib/model/scope'
+import type { GamesFilter, Scope } from '@/lib/model/scope'
 import {
   NAV_ITEM,
   moveListFocus,
@@ -33,7 +33,7 @@ type Tiled = Exclude<ScopePage, { kind: 'all' }>
 
 export function useTimelineKeys({
   scope,
-  lastLeague,
+  gamesFilter,
   goToScope,
   boardPages,
   currentPage,
@@ -52,7 +52,7 @@ export function useTimelineKeys({
   openMatchup,
 }: {
   scope: Scope
-  lastLeague: Parameters<typeof scopeStops>[0]
+  gamesFilter: GamesFilter
   goToScope: (s: Scope) => void
   /** What the board narrows to, in its order. */
   boardPages: ReadonlyArray<Tiled>
@@ -78,7 +78,7 @@ export function useTimelineKeys({
   const timeZone = useTimeZone()
 
   const stepScope = (delta: 1 | -1) => {
-    const next = neighborScope(scopeStops(lastLeague), scope, delta)
+    const next = neighborScope(scopeStops(gamesFilter), scope, delta)
     if (!next) return false
     goToScope(next)
     return true
@@ -194,6 +194,18 @@ export function useTimelineKeys({
         label: rowItemName(l),
         keywords: l,
         run: () => a().goToScope(l),
+      })
+    for (const l of rowItems)
+      out.push({
+        id: `standings:${l}`,
+        group: 'Leagues',
+        label: `${rowItemName(l)} standings`,
+        keywords: l,
+        run: () =>
+          void a().navigate({
+            to: '/standings/$league',
+            params: { league: l },
+          }),
       })
     for (const p of predictions)
       out.push({

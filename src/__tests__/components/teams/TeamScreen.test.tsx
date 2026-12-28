@@ -12,6 +12,9 @@ const server = vi.hoisted(() => ({
   openTeamGame: vi.fn(),
 }))
 vi.mock('@/lib/teams/server', () => server)
+vi.mock('@/lib/standings/server', () => ({
+  getStandings: () => new Promise(() => {}),
+}))
 vi.mock('@/lib/ops/useClientErrors', () => ({ sendClientError: vi.fn() }))
 vi.mock('@/components/layout/AppHeader', () => ({
   AppHeader: () => <header>Sportsline</header>,
