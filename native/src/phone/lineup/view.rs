@@ -51,9 +51,11 @@ pub fn view(s: &State, l: &FantasyLeague, body: El, f: Frame) -> El {
     // A day comes in from its own side of the last one.
     let mut page = col().key(format!("roster-{}", t.period)).w_full().min_w(0.0).gap(14.0);
     page = page.transition(Transition::offset(if t.later { f.width } else { -f.width }, 0.0)).transition_motion(SLIDE, SLIDE);
-    if !b.weekly() {
-        let day = b.periods.name(&b.period);
-        page = page.child(text(day).key("roster-date").role("heading").font(TextStyle::new(17.0, 650.0)).color(k.fg));
+    let day = b.periods.name(&b.period);
+    let day = wrapping(day).key("roster-date").role("heading").font(TextStyle::new(17.0, 650.0)).color(k.fg);
+    let quick = super::quick_view::key(s, l, &b, k);
+    if !b.weekly() || quick.is_some() {
+        page = page.child(row().w_full().min_w(0.0).gap(10.0).center_y().child(day.w(0.0).grow(1.0)).children(quick));
     }
     page = page.children(figures(&b, k));
     page = page.children(r.sent.and_then(|h| checking(h, t, l, k)));

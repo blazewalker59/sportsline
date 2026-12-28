@@ -2,8 +2,9 @@
 //! `SPORTSLINE_OPEN=lineup:ID`). Nothing here sends anything.
 
 use super::board::demo;
+use super::quick::Went;
 use super::record::{Kept, MINUTE, now};
-use super::{Board, Change, Held, Pick, Stage, Tab};
+use super::{Board, Change, Held, Pick, Stage, Tab, quick};
 use crate::app::{Load, State};
 
 const NFL: &str = "fl_espn_nfl";
@@ -46,6 +47,29 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
         put(s, NFL, |t| t.refused = Some((WADDLE, "That slot is full.".into())));
         put(s, NBA, |t| t.refused = Some((GILGEOUS, "That slot is full.".into())));
         bring(s, GILGEOUS);
+    }),
+    // Quick lineup: the day, what's left of the Matchup, and how that came out when a day was refused.
+    ("roster-quick", |s| {
+        put(s, NBA, |_| {});
+        quick::open(s, NBA);
+    }),
+    ("roster-quick-nfl", |s| {
+        put(s, NFL, |_| {});
+        quick::open(s, NFL);
+    }),
+    ("roster-quick-week", |s| {
+        put(s, NBA, |_| {});
+        quick::open(s, NBA);
+        quick::span(s, true);
+    }),
+    ("roster-quick-part", |s| {
+        put(s, NBA, |_| {});
+        quick::open(s, NBA);
+        quick::span(s, true);
+        if let Some(q) = &mut s.phone.lineups.quick {
+            let went = [Went::Set, Went::Not("That slot is full.".into()), Went::Set];
+            q.went = q.days().into_iter().zip(went).collect();
+        }
     }),
     // Someone off IR once Games have started: tomorrow, with them picked up, then waiting.
     ("roster-tomorrow", |s| {
@@ -142,6 +166,7 @@ fn sent(s: &mut State, id: &str, who: i64, other: i64, stage: Stage) {
         moves: c.moves,
         who: b.man(who).map_or_else(String::new, |m| m.p.name.clone()),
         sent_at: now(),
+        quick: false,
     };
     s.phone.lineups.held.push(Held::new(kept, stage));
 }

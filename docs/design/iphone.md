@@ -439,6 +439,17 @@ build. A development build changes a Lineup only on a server on this Mac.
   same id and key and is never more than a minute after the tap, and its league takes no other change until the
   server's record says how it came out. No record counts as never sent only after two minutes.
 - **Refused:** they go back to where they were, with ESPN's reason on the row.
+- **Quick lineup** (`lineup/best.rs`, `quick.rs`) sets the day shown, or every day left in the matchup:
+  - **Who starts:** the most starting places with someone who plays. Between two who could, one who isn't doubtful, then
+    the most points, projected or else averaged. A category league has no points: whoever starts and plays stays, and the
+    most rostered come in. Then the fewest moves.
+  - **Never:** adds, drops, IR, anyone locked or whose Game has begun.
+  - **Every move is shown by the day,** and nothing is sent until Set lineup. "Already set" when there's nothing to do.
+  - **A day at a time,** in order, each an ordinary change with its own record. ESPN can copy a day's Lineup to the days
+    after it, so each is read again first and brought to the Lineup that was shown for it, whatever it is by then. A
+    day whose roster, injuries or Games changed since is left alone. One that's refused doesn't stop the next, and the
+    sheet says which. Stop, five minutes, or the day turning over ends it.
+  - **Head-to-head leagues only.** A season-long one limits the Games each place can use, which the server doesn't give.
 - **Look only:** Sleeper, a server without the routes, and a phone without "Can make roster moves".
 - Rune posts no announcements on iOS, so `phone/voice.rs` does: moved, not moved, locked, the day changed.
 

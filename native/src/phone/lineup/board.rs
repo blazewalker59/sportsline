@@ -304,31 +304,31 @@ impl Board {
 
     /// Whoever isn't there yet goes: a Lineup read since may have some or all of it.
     pub fn make(&mut self, c: &Change) {
-        if c.moves.iter().all(|m| self.row_of(m.man).is_none_or(|i| self.rows[i].slot_id == m.to)) {
-            return;
+        // Everyone's lifted before anyone's put down, so a swap or a chain finds its places.
+        let mut going = vec![];
+        for m in &c.moves {
+            let Some(i) = self.row_of(m.man).filter(|i| self.rows[*i].slot_id != m.to) else { continue };
+            going.push((m.to, i, self.rows[i].player.take()));
         }
-        match c.moves.as_slice() {
-            [a, b] => {
-                if let (Some(i), Some(j)) = (self.row_of(a.man), self.row_of(b.man)) {
-                    let (x, y) = (self.rows[i].player.take(), self.rows[j].player.take());
-                    (self.rows[i].player, self.rows[j].player) = (y, x);
-                }
+        let left: Vec<i64> = going.iter().map(|(_, i, _)| *i as i64).collect();
+        let mut added = vec![];
+        for (to, _, who) in going {
+            // A place someone just left, before one that was empty.
+            let free = |i: &usize| self.rows[*i].slot_id == to && self.rows[*i].player.is_none();
+            let at = (0..self.rows.len()).filter(free).min_by_key(|i| !left.contains(&(*i as i64)));
+            match at {
+                Some(j) => self.rows[j].player = who,
+                None => added.push((to, who)),
             }
-            [a] => {
-                let Some(i) = self.row_of(a.man) else { return };
-                let who = self.rows[i].player.take();
-                match self.rows.iter().position(|r| r.slot_id == a.to && r.player.is_none()) {
-                    Some(j) => self.rows[j].player = who,
-                    None => {
-                        let Some(kind) = self.kind(a.to) else { return };
-                        let at = self.rows.iter().rposition(|r| r.slot_id == a.to).map_or(self.rows.len(), |j| j + 1);
-                        self.rows.insert(at, Row { slot_id: a.to, slot: self.slot_name(a.to).to_string(), kind, player: who });
-                    }
-                }
-                // A bench has no empty places to show.
-                self.rows.retain(|r| r.kind != Kind::Bench || r.player.is_some());
-            }
-            _ => {}
+        }
+        for (to, who) in added {
+            let Some(kind) = self.kind(to) else { continue };
+            let at = self.rows.iter().rposition(|r| r.slot_id == to).map_or(self.rows.len(), |j| j + 1);
+            self.rows.insert(at, Row { slot_id: to, slot: self.slot_name(to).to_string(), kind, player: who });
+        }
+        // A bench has no empty places to show.
+        if !left.is_empty() {
+            self.rows.retain(|r| r.kind != Kind::Bench || r.player.is_some());
         }
     }
 

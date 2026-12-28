@@ -14,6 +14,12 @@ pub enum Ask {
         league_id: String,
         period: Option<i64>,
     },
+    /// A day for Quick lineup (quick.rs), by its sheet's id.
+    Look {
+        id: String,
+        league_id: String,
+        period: i64,
+    },
     /// Only for a change already written down.
     Send(Kept),
     Follow {
@@ -27,6 +33,11 @@ pub enum Answer {
         league_id: String,
         period: Option<i64>,
         asked_at: i64,
+        result: Result<Board, Error>,
+    },
+    Looked {
+        id: String,
+        period: i64,
         result: Result<Board, Error>,
     },
     /// `lost`: a try before the last had no answer.
@@ -54,6 +65,11 @@ pub fn run(client: &Client, ask: Ask) -> Answer {
             let query: Vec<(&str, &str)> = on.iter().map(|p| ("period", p.as_str())).collect();
             let result = client.get(&format!("/api/v1/fantasy/{league_id}/lineup"), &query);
             Answer::Read { league_id, period, asked_at, result }
+        }
+        Ask::Look { id, league_id, period } => {
+            let on = period.to_string();
+            let result = client.get(&format!("/api/v1/fantasy/{league_id}/lineup"), &[("period", on.as_str())]);
+            Answer::Looked { id, period, result }
         }
         Ask::Send(k) if cfg!(debug_assertions) && !local(&client.base) => {
             let message = "A development build only changes a Lineup against a server on this Mac.".into();

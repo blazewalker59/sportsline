@@ -199,6 +199,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Over the keyboard, while a bid, or a number of contracts, is typed.
     let up = Frame { bottom: f.bottom.max(f.keyboard), ..f };
     root = root.children(moves::sheet(s, up));
+    #[cfg(feature = "lineup")]
+    {
+        root = root.children(lineup::sheet(s, f));
+    }
     #[cfg(feature = "cash-out")]
     {
         root = root.children(cash_out::sheet(s, up));
@@ -610,6 +614,8 @@ fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
         || p.reacting.is_some()
         || p.fantasy.who_has_up;
     let up = up || p.moves.sheet_up();
+    #[cfg(feature = "lineup")]
+    let up = up || p.lineups.quick.is_some();
     #[cfg(feature = "cash-out")]
     let up = up || p.sales.open.is_some() || s.cash.is_some();
     if !up {

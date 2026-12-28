@@ -4,8 +4,11 @@
 //! place, for one more tap. One change at a time in a league: it's written down before it's sent, and
 //! until it's known how it came out, no other is.
 
+mod best;
 mod board;
 pub mod net;
+pub mod quick;
+mod quick_view;
 pub mod record;
 mod scenes;
 mod view;
@@ -16,8 +19,9 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use rune::{Haptic, HapticOutcome, ImpactStrength, Tx};
 
-pub use self::board::{Board, Change, Kind, Man, Period, Row, Step};
+pub use self::board::{Board, Change, Kind, Man, Period, Row, Step, Way};
 use self::net::{Answer, Ask};
+pub use self::quick_view::sheet;
 use self::record::{FILE, Kept, MINUTE, Over, SECOND, SENDING_FOR, now};
 pub use self::scenes::SCENES;
 pub use self::view::view;
@@ -104,6 +108,8 @@ pub struct Lineups {
     pub leagues: HashMap<String, Tab>,
     pub held: Vec<Held>,
     pub book: Book,
+    /// Quick lineup's sheet, while it's up.
+    pub quick: Option<quick::Quick>,
     /// The app isn't in front.
     away: bool,
     /// What an answer has the phone do, once there's a frame to do it in.
@@ -205,6 +211,7 @@ impl Lineups {
     /// Nothing of theirs shows. A change that isn't settled stays written down.
     fn signed_out(&mut self) {
         self.leagues.clear();
+        self.quick = None;
         self.held.iter_mut().for_each(|h| h.last = None);
     }
 }
@@ -380,6 +387,7 @@ fn send(s: &mut State, id: &str, change: Change, tx: &mut Tx) {
         moves: change.moves,
         who,
         sent_at: now(),
+        quick: false,
     };
     t.put_back();
     t.refused = None;
@@ -418,6 +426,7 @@ fn go_on(s: &mut State, id: &str, tx: &mut Tx) {
 pub fn apply(s: &mut State, a: Answer) -> bool {
     match a {
         Answer::Read { league_id, period, asked_at, result } => return was_read(s, &league_id, period, asked_at, result),
+        Answer::Looked { id, period, result } => return quick::looked(s, &id, period, result),
         Answer::Sent { id, result, lost } => {
             stop_at("answered");
             let Some(h) = s.phone.lineups.held.iter_mut().find(|h| h.kept.id == id) else { return false };
@@ -426,7 +435,14 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
             }
             // Said only once the server has looked for a record of it: true of a lost try too.
             if let Err(ActionError::Landing { lands_on, .. }) = &result {
-                ask_again(s, &id, lands_on);
+                if quick::owns(s, &id) {
+                    let period = h_period(s, &id);
+                    s.phone.lineups.held.retain(|h| h.kept.id != id);
+                    keep(s);
+                    quick::landing(s, period, lands_on);
+                } else {
+                    ask_again(s, &id, lands_on);
+                }
                 return true;
             }
             match record::sent(&h.kept, &result, lost, now()) {
@@ -501,6 +517,10 @@ fn ask_again(s: &mut State, id: &str, lands: &LandsOn) {
     reveal(s, &league);
 }
 
+fn h_period(s: &State, id: &str) -> i64 {
+    s.phone.lineups.held.iter().find(|h| h.kept.id == id).map_or(NOW, |h| h.kept.period)
+}
+
 fn keep(s: &mut State) {
     if let Err(e) = s.phone.lineups.save(s.phone.moves.viewer.as_deref()) {
         log::warn("lineup", format!("couldn't keep the changes: {e}"));
@@ -510,6 +530,7 @@ fn keep(s: &mut State) {
 fn finish(s: &mut State, id: &str, over: Over) {
     let Some(i) = s.phone.lineups.held.iter().position(|h| h.kept.id == id) else { return };
     let kept = s.phone.lineups.held.remove(i).kept;
+    let quick = quick::owns(s, id);
     keep(s);
     let league = kept.league_id.clone();
     let here = on_screen(s, &league);
@@ -524,27 +545,30 @@ fn finish(s: &mut State, id: &str, over: Over) {
             b.make(&kept.change());
         }
     }
+    if quick {
+        return quick::settled(s, kept.period, &over);
+    }
     s.phone.lineups.feel = Some(Haptic::Notify(if over == Over::Done { HapticOutcome::Success } else { HapticOutcome::Error }));
     match over {
         Over::Done => {
-            voice::say(&format!("{} moved", kept.who));
+            voice::say(&format!("{} {}", kept.who, kept.did()));
             if kept.lands.is_now {
                 super::moves::changed(s, &league);
             }
         }
         Over::Not(why) => {
-            voice::say(&format!("{} wasn’t moved. {why}", kept.who));
-            let man = kept.moves.first().map(|m| m.man);
+            voice::say(&format!("{} wasn’t {}. {why}", kept.who, kept.did()));
+            let man = kept.moves.first().map(|m| m.man).filter(|_| !kept.quick);
             let shows = here && shown(s, &league).is_some_and(|b| man.is_some_and(|m| b.man(m).is_some()));
             if shows {
                 if let (Some(t), Some(m)) = (tab(s, &league), man) {
                     t.refused = Some((m, why));
                 }
             } else {
-                s.notice = Some(Notice { text: format!("{}: {} wasn’t moved. {why}", kept.league, kept.who), scope: None });
+                s.notice = Some(Notice { text: format!("{}: {} wasn’t {}. {why}", kept.league, kept.who, kept.did()), scope: None });
             }
         }
-        Over::NoSwitch => voice::say(&format!("{} wasn’t moved", kept.who)),
+        Over::NoSwitch => voice::say(&format!("{} wasn’t {}", kept.who, kept.did())),
     }
 }
 
@@ -631,13 +655,19 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     due.into_iter().for_each(|a| ask(s, a));
+    quick::tidy(s);
+    changed |= quick::step(s);
     changed | read_for_screen(s, t, tx)
 }
 
 /// The Lineup on screen, as often as its locks ask for.
 fn read_for_screen(s: &mut State, t: i64, tx: &mut Tx) -> bool {
     let Page::League(id) = s.phone.nav.top().clone() else { return false };
-    if !on_screen(s, &id) || s.phone.moves.sheet_up() || !fantasy::find(s, &id).is_some_and(|l| l.provider == "espn") {
+    if !on_screen(s, &id)
+        || s.phone.lineups.quick.is_some()
+        || s.phone.moves.sheet_up()
+        || !fantasy::find(s, &id).is_some_and(|l| l.provider == "espn")
+    {
         return false;
     }
     let tab = s.phone.lineups.leagues.entry(id.clone()).or_default();
@@ -667,6 +697,10 @@ pub fn demo(a: Ask) -> Answer {
     let no = || Error::Transport("the demo".into());
     match a {
         Ask::Read { league_id, period } => Answer::Read { league_id, period, asked_at: now(), result: Err(no()) },
+        // Its days are read where they're kept (quick.rs), and a test's own Viewer is answered by the test: these
+        // are no one's.
+        Ask::Look { period, .. } => Answer::Looked { id: String::new(), period, result: Err(no()) },
+        Ask::Send(k) if k.viewer != super::moves::DEMO => Answer::Followed { id: String::new(), result: Err(no()) },
         Ask::Send(k) => {
             let period = Period { id: k.period, date: k.lands.date };
             let r = record::LineupChange { id: k.id.clone(), period, status: "done".into(), reason: None };

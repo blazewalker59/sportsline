@@ -5,8 +5,9 @@ use super::*;
 use sportsline::api::actions::{ActionError, LandsOn};
 use sportsline::phone::league::{self, Tab};
 use sportsline::phone::lineup::net::Answer;
+use sportsline::phone::lineup::quick::{self, Went};
 use sportsline::phone::lineup::record::{Kept, LineupChange, MINUTE, now};
-use sportsline::phone::lineup::{self, Board, Period, SCENES, Stage, Step};
+use sportsline::phone::lineup::{self, Board, Period, SCENES, Stage, Step, Way};
 use sportsline::phone::moves::record::Book;
 use sportsline::phone::voice;
 
@@ -426,6 +427,7 @@ fn a_kept_change_locks_its_league_after_a_restart_and_is_only_its_viewers() {
         moves: vec![Step { man: 4278073, to: 5 }, Step { man: 4431678, to: 12 }],
         who: "Shai Gilgeous-Alexander".into(),
         sent_at: now() - 3 * MINUTE,
+        quick: false,
     };
     Book::Dir(dir.path().into()).write_as("lineup-changes.json", std::slice::from_ref(&kept)).unwrap();
     let mut rt = phone();
@@ -493,4 +495,322 @@ fn the_servers_nulls_are_read() {
         "projected":null,"average":null,"points":null,"dayLine":null,"teamAbbrev":null,"teamLogo":null,"proTeamId":null}}]}"#;
     let b: Board = serde_json::from_str(text).unwrap();
     assert!(b.rows[0].player.as_ref().unwrap().locked());
+}
+
+// ---------------------------------------------------------------- Quick lineup
+
+/// The sheet, as a real Viewer's: what's asked of the server is answered by the test.
+fn quick(rt: &mut Runtime<State>, week: bool) {
+    go(rt, "roster-quick");
+    slide(rt);
+    if week {
+        go(rt, "quick-week");
+        slide(rt);
+    }
+}
+
+fn went(rt: &Runtime<State>) -> Vec<(i64, Went)> {
+    let q = rt.state.phone.lineups.quick.as_ref().expect("the sheet");
+    let mut v: Vec<_> = q.went.iter().map(|(d, w)| (*d, w.clone())).collect();
+    v.sort_by_key(|(d, _)| *d);
+    v
+}
+
+#[test]
+fn quick_lineup_shows_every_move_and_sends_nothing_until_its_told() {
+    let mut rt = phone();
+    quick(&mut rt, false);
+    let t = said(&rt);
+    assert!(t.contains("Shai Gilgeous-Alexander") && t.contains("BN → UTIL") && t.contains("7 → 8 playing"), "{t}");
+    assert!(t.contains("Takes effect today"), "{t}");
+    assert_eq!(label(&rt, "quick-66-4278073"), "Shai Gilgeous-Alexander, Bench to UTIL");
+    assert_eq!(label(&rt, "quick-head-66"), "Friday, December 25, 7 to 8 playing");
+    assert_eq!((held(&rt), slot_of(&rt, 4278073)), (0, Some(12)), "nothing moves");
+    go(&mut rt, "quick-close");
+    slide(&mut rt);
+    assert!(rt.state.phone.lineups.quick.is_none());
+    assert_eq!(slot_of(&rt, 4278073), Some(12));
+    // Then for real.
+    quick(&mut rt, false);
+    go(&mut rt, "quick-set");
+    tick(&mut rt);
+    slide(&mut rt);
+    assert_eq!(went(&rt), [(66, Went::Set)]);
+    assert!(said(&rt).contains("Lineup set"));
+    assert!(voice::said().iter().any(|t| t == "Lineup set"));
+    go(&mut rt, "quick-done");
+    slide(&mut rt);
+    assert_eq!(slot_of(&rt, 4278073), Some(11));
+    // There's nothing more to do, and it says so.
+    quick(&mut rt, false);
+    assert!(said(&rt).contains("Already set"), "{}", said(&rt));
+    assert!(rect(&rt, "quick-set").is_none());
+}
+
+#[test]
+fn quick_lineup_sets_the_rest_of_the_matchup_day_by_day() {
+    let mut rt = phone();
+    quick(&mut rt, true);
+    let t = said(&rt);
+    for day in ["Friday, December 25", "Saturday, December 26", "Sunday, December 27"] {
+        assert!(t.contains(day), "{day}: {t}");
+    }
+    assert!(!t.contains("Monday, December 28"));
+    assert!(t.contains("Takes effect on each day shown"), "{t}");
+    go(&mut rt, "quick-set");
+    for _ in 0..6 {
+        tick(&mut rt);
+    }
+    let days = went(&rt);
+    assert_eq!(days.len(), 3);
+    assert!(days.iter().all(|(_, w)| matches!(w, Went::Set | Went::Same)), "{days:?}");
+    assert_eq!(held(&rt), 0);
+}
+
+/// A Viewer's own, with a server the test plays.
+fn as_a_viewer(s: &mut State) {
+    s.auth = sportsline::app::Auth::SignedIn { from_env: true };
+    s.phone.moves.viewer = Some("v1".into());
+}
+
+fn plans(rt: &Runtime<State>) -> Vec<Board> {
+    let q = rt.state.phone.lineups.quick.as_ref().unwrap();
+    q.days().iter().map(|d| q.plan(*d).unwrap().board.clone()).collect()
+}
+
+/// Each day is read, then sent, one at a time; one that's refused doesn't stop the next, and it's told
+/// which.
+#[test]
+fn a_week_that_only_partly_goes_says_which_days() {
+    let mut rt = phone();
+    quick(&mut rt, true);
+    let (boards, id) = (plans(&rt), quick_id(&rt));
+    rt.update(|s, tx| {
+        as_a_viewer(s);
+        quick::confirm(s, tx);
+        for (b, status) in boards.iter().zip(["done", "refused", "done"]) {
+            lineup::poll(s, tx);
+            assert_eq!(s.phone.lineups.held.len(), 0, "it's read again first");
+            lineup::apply(s, Answer::Looked { id: id.clone(), period: b.period.id, result: Ok(b.clone()) });
+            assert_eq!(s.phone.lineups.held.len(), 1);
+            let k = s.phone.lineups.held[0].kept.clone();
+            assert_eq!((k.period, k.lands.period, &k.revision), (b.period.id, b.period.id, &b.revision));
+            let r = LineupChange { period: b.period.clone(), ..done(&k.id, status, (status == "refused").then_some("That slot is full.")) };
+            lineup::apply(s, Answer::Sent { id: k.id.clone(), result: Ok(r), lost: false });
+        }
+        lineup::poll(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(went(&rt), [(66, Went::Set), (67, Went::Not("That slot is full.".into())), (68, Went::Set)]);
+    let t = said(&rt);
+    assert!(t.contains("2 of 3 days set") && t.contains("That slot is full."), "{t}");
+    assert_eq!(label(&rt, "quick-head-67"), "Saturday, December 26, Not set");
+}
+
+fn places(b: &Board) -> std::collections::BTreeMap<i64, i64> {
+    b.rows.iter().filter_map(|r| Some((r.player.as_ref()?.id(), r.slot_id))).collect()
+}
+
+/// ESPN copies a day's Lineup to the days after it that have none of their own, whichever those are: every
+/// day still ends as it was shown, and one it can't be is said.
+#[test]
+fn each_day_ends_as_shown_when_the_one_before_carries_over() {
+    for own in 0..4 {
+        let mut rt = phone();
+        quick(&mut rt, true);
+        let id = quick_id(&rt);
+        // A day with nothing to change is carried over to as well.
+        let mut espn = plans(&rt);
+        let shown: Vec<_> = {
+            let q = rt.state.phone.lineups.quick.as_ref().unwrap();
+            q.days().iter().map(|d| places(&q.plan(*d).unwrap().after())).collect()
+        };
+        rt.update(|s, tx| {
+            as_a_viewer(s);
+            quick::confirm(s, tx);
+            for _ in 0..10 {
+                lineup::poll(s, tx);
+                let Some(day) = s.phone.lineups.quick.as_ref().unwrap().at() else { break };
+                let at = (day - 66) as usize;
+                // Whoever isn't locked can go anywhere here but IR; ESPN's own places are tested in best.rs.
+                let mut fresh = espn[at].clone();
+                for r in &mut fresh.rows {
+                    let from = r.slot_id;
+                    let Some(m) = r.player.as_mut().filter(|m| !m.locked() && from != 13) else { continue };
+                    let lands_on = LandsOn { period: day, date: None, is_now: day == 66 };
+                    m.moves = (0..=12).filter(|x| *x != from).map(|slot_id| Way { slot_id, lands_on: lands_on.clone() }).collect();
+                }
+                lineup::apply(s, Answer::Looked { id: id.clone(), period: day, result: Ok(fresh) });
+                let Some(k) = s.phone.lineups.held.first().map(|h| h.kept.clone()) else { continue };
+                assert_eq!(k.period, day, "only its own day");
+                espn[at].make(&k.change());
+                // `own`: a bit for each later day that has a Lineup of its own.
+                let now = places(&espn[at]);
+                for (later, b) in espn.iter_mut().enumerate().skip(at + 1) {
+                    if own & (1 << (later - 1)) != 0 {
+                        break;
+                    }
+                    let was = places(b);
+                    let moves = now.iter().filter(|(m, to)| was[m] != **to).map(|(m, to)| Step { man: *m, to: *to }).collect();
+                    b.make(&lineup::Change { moves });
+                }
+                let r = LineupChange { period: Period { id: day, date: None }, ..done(&k.id, "done", None) };
+                lineup::apply(s, Answer::Sent { id: k.id, result: Ok(r), lost: false });
+            }
+        });
+        settle(&mut rt);
+        assert!(went(&rt).iter().all(|(_, w)| *w == Went::Set), "{own}: {:?}", went(&rt));
+        assert_eq!(espn.iter().map(places).collect::<Vec<_>>(), shown, "{own}");
+    }
+}
+
+/// The day turned over as it was sent: nothing went, and no other day does.
+#[test]
+fn a_day_that_turned_over_stops_the_rest() {
+    let mut rt = phone();
+    quick(&mut rt, true);
+    let (boards, id) = (plans(&rt), quick_id(&rt));
+    rt.update(|s, tx| {
+        as_a_viewer(s);
+        quick::confirm(s, tx);
+        lineup::poll(s, tx);
+        lineup::apply(s, Answer::Looked { id: id.clone(), period: 66, result: Ok(boards[0].clone()) });
+        let id = s.phone.lineups.held[0].kept.id.clone();
+        let lands_on = LandsOn { period: 67, date: "2026-12-26".parse().ok(), is_now: true };
+        lineup::apply(s, Answer::Sent { id, result: Err(ActionError::Landing { lands_on, message: "Changed.".into() }), lost: false });
+        lineup::poll(s, tx);
+    });
+    settle(&mut rt);
+    let days = went(&rt);
+    assert_eq!((held(&rt), days.len()), (0, 3));
+    assert!(days.iter().all(|(_, w)| matches!(w, Went::Not(why) if why.starts_with("Not sent."))), "{days:?}");
+}
+
+/// Behind another app nothing's begun, and what's left five minutes on isn't sent.
+#[test]
+fn a_week_left_half_way_isnt_picked_up_later() {
+    let mut rt = phone();
+    quick(&mut rt, true);
+    rt.update(|s, tx| {
+        as_a_viewer(s);
+        quick::confirm(s, tx);
+        lineup::on_visibility(s, false);
+        lineup::poll(s, tx);
+    });
+    assert!(went(&rt).is_empty() && held(&rt) == 0);
+    rt.update(|s, tx| {
+        s.phone.lineups.quick.as_mut().unwrap().confirmed_ago(6 * MINUTE);
+        lineup::on_visibility(s, true);
+        lineup::poll(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(held(&rt), 0);
+    assert!(went(&rt).iter().all(|(_, w)| *w == Went::Not("Not sent.".into())), "{:?}", went(&rt));
+}
+
+fn quick_id(rt: &Runtime<State>) -> String {
+    rt.state.phone.lineups.quick.as_ref().unwrap().id.clone()
+}
+
+/// Stopped, or with no answer, nothing more is sent.
+#[test]
+fn stop_lets_the_day_on_its_way_finish_and_sends_no_other() {
+    let mut rt = phone();
+    quick(&mut rt, true);
+    let (first, id) = (plans(&rt)[0].clone(), quick_id(&rt));
+    let mut k = String::new();
+    rt.update(|s, tx| {
+        as_a_viewer(s);
+        quick::confirm(s, tx);
+        lineup::poll(s, tx);
+        lineup::apply(s, Answer::Looked { id: id.clone(), period: 66, result: Ok(first) });
+        k = s.phone.lineups.held[0].kept.id.clone();
+        // No answer: the next day waits until its record says.
+        lineup::apply(s, Answer::Sent { id: k.clone(), result: Err(ActionError::Uncertain("cut".into())), lost: true });
+        lineup::poll(s, tx);
+        quick::close(s);
+        lineup::poll(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!((held(&rt), went(&rt)), (1, vec![]));
+    assert!(rt.state.phone.lineups.quick.is_some(), "it stays to say how it came out");
+    rt.update(|s, tx| {
+        lineup::apply(s, Answer::Followed { id: k.clone(), result: Ok(Some(done(&k, "done", None))) });
+        lineup::poll(s, tx);
+    });
+    settle(&mut rt);
+    let no = || Went::Not("Not sent.".into());
+    assert_eq!(went(&rt), [(66, Went::Set), (67, no()), (68, no())]);
+    assert_eq!(held(&rt), 0);
+}
+
+#[test]
+fn a_lineup_changed_elsewhere_isnt_overwritten() {
+    let mut rt = phone();
+    quick(&mut rt, false);
+    let mut b = rt.state.phone.lineups.quick.as_ref().unwrap().plan(66).unwrap().board.clone();
+    b.make(&lineup::Change { moves: vec![Step { man: 4431678, to: 12 }] });
+    let id = quick_id(&rt);
+    rt.update(|s, tx| {
+        as_a_viewer(s);
+        quick::confirm(s, tx);
+        lineup::poll(s, tx);
+        lineup::apply(s, Answer::Looked { id: id.clone(), period: 66, result: Ok(b) });
+        lineup::poll(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!((held(&rt), went(&rt)), (0, vec![(66, Went::Not("Your lineup changed on ESPN.".into()))]));
+    assert!(said(&rt).contains("Lineup not set"));
+}
+
+#[test]
+fn quick_lineup_is_only_where_it_can_be_used() {
+    let mut rt = phone();
+    assert!(rect(&rt, "roster-quick").is_some());
+    for scene in ["roster-off", "roster-look-only"] {
+        roster(&mut rt, NBA, scene);
+        assert!(rect(&rt, "roster-quick").is_none(), "{scene}");
+    }
+    // Season-long leagues count each place's Games.
+    roster(&mut rt, NBA, "roster");
+    tap_state(&mut rt, |s| {
+        let Load::Ready(f) = &mut s.fantasy else { panic!("no leagues") };
+        f.leagues.iter_mut().find(|l| l.id == NBA).unwrap().matchup.as_mut().unwrap().scoring_type = "ROTO".into();
+    });
+    assert!(rect(&rt, "roster-quick").is_none());
+    // Football has its week, and nothing to choose.
+    roster(&mut rt, NFL, "roster");
+    quick(&mut rt, false);
+    assert!(rect(&rt, "quick-week").is_none());
+    assert!(said(&rt).contains("Takes effect today"), "{}", said(&rt));
+}
+
+#[test]
+fn quick_lineup_fits_every_phone() {
+    every(|rt, _, what| {
+        for (id, week) in [(NBA, false), (NBA, true), (NFL, false)] {
+            roster(rt, id, "roster");
+            quick(rt, week);
+            for step in ["before", "after"] {
+                let foot = if step == "before" { "quick-set" } else { "quick-done" };
+                let size = rect(rt, "root").expect("the app");
+                let r = rect(rt, foot).unwrap_or_else(|| panic!("{what}: {id}: no {foot}"));
+                assert!(r[0] >= 0.0 && r[0] + r[2] <= size[2] && r[1] + r[3] <= size[3], "{what}: {id}: {foot} is {r:?}");
+                let top = rect(rt, "quick-close").expect("Close");
+                assert!(top[1] >= 0.0 && top[2] >= 43.5, "{what}: {id}: Close is {top:?}");
+                for e in rt.elements().iter().filter(|e| !e.exiting && e.path.split('/').any(|p| p == "quick-sheet")) {
+                    assert!(e.rect[0] >= -0.5 && e.rect[0] + e.rect[2] <= size[2] + 0.5, "{what}: {id}: {:?} is {:?}", e.path, e.rect);
+                }
+                if step == "before" {
+                    rt.update(quick::confirm);
+                    for _ in 0..6 {
+                        tick(rt);
+                    }
+                    slide(rt);
+                }
+            }
+            tap_state(rt, quick::close);
+            slide(rt);
+        }
+    });
 }

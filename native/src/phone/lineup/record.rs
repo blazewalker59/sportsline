@@ -35,11 +35,19 @@ pub struct Kept {
     /// Who was picked up.
     pub who: String,
     pub sent_at: i64,
+    /// A day of Quick lineup's (quick.rs).
+    #[serde(default)]
+    pub quick: bool,
 }
 
 impl Kept {
     pub fn change(&self) -> Change {
         Change { moves: self.moves.clone() }
+    }
+
+    /// What it did, or didn't: "Bub Carrington wasn’t moved".
+    pub fn did(&self) -> &'static str {
+        if self.quick { "set" } else { "moved" }
     }
 
     pub fn body(&self) -> serde_json::Value {
@@ -144,6 +152,7 @@ pub mod tests {
             moves: vec![Step { man: 1, to: 12 }, Step { man: 2, to: 3 }],
             who: "Bub Carrington".into(),
             sent_at: 0,
+            quick: false,
         }
     }
 
