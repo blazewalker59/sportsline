@@ -186,6 +186,16 @@ impl Man {
         self.games.as_ref().is_some_and(|g| g.is_empty())
     }
 
+    /// They have a Game that hasn't begun, and could start in it.
+    pub fn could_start(&self) -> bool {
+        !self.locked() && self.games.as_ref().is_some_and(|g| !g.is_empty()) && !self.out()
+    }
+
+    /// They won't play, whatever the schedule says.
+    pub fn out(&self) -> bool {
+        matches!(self.p.injury.as_deref(), Some("SUSPENSION" | "OUT" | "INJURY_RESERVE"))
+    }
+
     /// Why a Starter won't score, if they won't.
     pub fn problem(&self, weekly: bool) -> Option<&'static str> {
         match self.p.injury.as_deref() {
@@ -236,10 +246,16 @@ impl Board {
         free.then(|| Row { slot_id: s.slot_id, slot: s.slot.clone(), kind: Kind::Bench, player: None })
     }
 
-    /// Starters who won't score and places with no one, where that can still be changed.
-    pub fn problems(&self) -> usize {
-        let bad = |r: &&&Row| r.player.as_ref().is_none_or(|m| !m.locked() && m.problem(self.weekly()).is_some());
-        self.of(Kind::Starter).iter().filter(bad).count()
+    /// Who the Lineup can use and has a Game in this period, starting or not; None when the schedule
+    /// couldn't be read. IR can't be used.
+    pub fn with_a_game(&self) -> Option<usize> {
+        let men = || self.rows.iter().filter(|r| r.kind != Kind::Ir).filter_map(|r| r.player.as_ref());
+        men().all(|m| m.games.is_some()).then(|| men().filter(|m| !m.off()).count())
+    }
+
+    /// Starting places with someone in them who plays.
+    pub fn playing(&self) -> usize {
+        self.of(Kind::Starter).iter().filter(|r| r.player.as_ref().is_some_and(|m| m.problem(self.weekly()).is_none())).count()
     }
 
     pub fn can_pick(&self, pick: &Pick) -> bool {

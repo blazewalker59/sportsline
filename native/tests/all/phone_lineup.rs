@@ -109,6 +109,112 @@ fn every_state_fits_every_phone() {
     });
 }
 
+/// The ink of a Player's words in their row.
+fn ink(rt: &Runtime<State>, man: &str, says: &str) -> rune::Color {
+    let e = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.path.split('/').any(|p| p == man) && e.text.as_deref().is_some_and(|t| t.starts_with(says)));
+    e.and_then(|e| e.text_color).unwrap_or_else(|| panic!("{man} doesn't say {says}"))
+}
+
+const WHITE: &str = "man-4395651";
+const WAGNER: &str = "man-4566434";
+const BOOKER: &str = "man-3136193";
+
+fn change_man(rt: &mut Runtime<State>, id: i64, f: impl Fn(&mut lineup::Man)) {
+    tap_state(rt, |s| {
+        let t = s.phone.lineups.leagues.get_mut(NBA).unwrap();
+        let Some(Load::Ready(b)) = t.boards.get_mut(&t.period) else { panic!("no Lineup") };
+        b.rows.iter_mut().filter_map(|r| r.player.as_mut()).filter(|m| m.id() == id).for_each(&f);
+    });
+}
+
+/// The roster's Games, bench too but not IR, beside the starting places that have someone playing, on
+/// whichever day is shown.
+#[test]
+fn it_counts_who_has_a_game_and_which_starters_play() {
+    let mut rt = phone();
+    let counts = |rt: &Runtime<State>| {
+        let b = rt.state.phone.lineups.leagues[NBA].boards[&period(rt)].ready().unwrap().clone();
+        let (games, starters) =
+            (format!("With a game, {} players", b.with_a_game().unwrap()), format!("Starters playing, {} of 10", b.playing()));
+        let said: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.label.clone()).collect();
+        assert!(said.contains(&games) && said.contains(&starters), "{games}; {starters}: {said:?}");
+        (b.with_a_game().unwrap(), b.playing())
+    };
+    // Booker is out with a Game; Gilgeous-Alexander has one, on the bench; Banchero's IR isn't counted.
+    assert_eq!(counts(&rt), (9, 7));
+    change_man(&mut rt, 4433218, |m| m.games = Some(vec![serde_json::from_str(r#"{"startsAt":1,"home":true}"#).unwrap()]));
+    assert_eq!(counts(&rt), (9, 7));
+    tap_state(&mut rt, |s| lineup::show(s, NBA, 67));
+    slide(&mut rt);
+    counts(&rt);
+    // One is a player.
+    rt.update(|s, _| {
+        let Some(Load::Ready(b)) = s.phone.lineups.leagues.get_mut(NBA).unwrap().boards.get_mut(&67) else { panic!("no Lineup") };
+        let mut men = b.rows.iter_mut().filter(|r| r.slot_id != 13).filter_map(|r| r.player.as_mut());
+        men.next().unwrap().games = Some(vec![serde_json::from_str(r#"{"startsAt":1,"home":true}"#).unwrap()]);
+        men.for_each(|m| m.games = Some(vec![]));
+    });
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("With a game, 1 player")));
+}
+
+/// Green on the bench is a Game they could still start in: not one that's begun, been played, or that
+/// they're out of.
+#[test]
+fn a_benched_player_with_a_game_to_come_is_marked() {
+    let mut rt = phone();
+    let marked = |rt: &Runtime<State>| label(rt, GILGEOUS).contains(", has a game, ");
+    assert!(marked(&rt), "{}", label(&rt, GILGEOUS));
+    let green = ink(&rt, GILGEOUS, "OKC vs SA");
+    let plain = ink(&rt, MAXEY, "PHI @ CLE");
+    assert_ne!(green, plain);
+    assert!(green.g > green.r, "{green:?}: never the orange of a live Game");
+    assert!(label(&rt, WHITE).starts_with("Bench, Coby White, No game"), "{}", label(&rt, WHITE));
+    assert!(!label(&rt, MAXEY).contains("has a game"), "he starts");
+    change_man(&mut rt, 4278073, |m| m.lock.locked = true);
+    assert!(!marked(&rt) && ink(&rt, GILGEOUS, "OKC vs SA") == plain, "{}", label(&rt, GILGEOUS));
+    change_man(&mut rt, 4278073, |m| (m.lock.locked, m.p.injury) = (false, Some("OUT".into())));
+    assert!(!marked(&rt));
+    change_man(&mut rt, 4278073, |m| m.p.injury = Some("DAY_TO_DAY".into()));
+    assert!(marked(&rt));
+    // ESPN hasn't locked him yet, and it's on, then over.
+    for status in ["live", "final"] {
+        change_man(&mut rt, 4278073, |m| (m.p.team_abbrev, m.p.team_id) = (Some("LAL".into()), None));
+        rt.update(|s, _| {
+            s.tl.games
+                .values_mut()
+                .filter(|g| g.away_team.abbreviation == "LAL" || g.home_team.abbreviation == "LAL")
+                .for_each(|g| g.status = status.into())
+        });
+        settle(&mut rt);
+        assert!(!marked(&rt), "{status}: {}", label(&rt, GILGEOUS));
+    }
+}
+
+/// No Game is quieter than Out, neither fills its row, and both can be read.
+#[test]
+fn a_starter_without_a_game_is_quiet() {
+    for dark in [true, false] {
+        let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, dark);
+        roster(&mut rt, NBA, "roster");
+        let k = sportsline::ui::theme::sig(dark);
+        let (off, out) = (ink(&rt, WAGNER, "No game"), ink(&rt, BOOKER, "Out"));
+        assert_eq!(out, k.negative);
+        assert_ne!(off, out);
+        for c in [off, ink(&rt, GILGEOUS, "OKC vs SA")] {
+            assert!(sportsline::ui::signal::contrast(c, k.surface) >= 4.5, "{c:?}");
+        }
+        for man in [WAGNER, BOOKER] {
+            let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(man)).unwrap();
+            assert_eq!(row.fill.a, 0.0, "{man}");
+        }
+        assert!(label(&rt, WAGNER).contains(", No game"));
+    }
+}
+
 /// Brunson is on the court; Towns, in the same Game, has sat down.
 #[test]
 fn who_is_on_the_court_is_said() {
@@ -342,20 +448,20 @@ fn a_league_that_cant_be_set_is_only_shown() {
         roster(&mut rt, NBA, scene);
         let before = said(&rt);
         assert_eq!(before.contains("off for this iPhone"), scene == "roster-off", "{before}");
-        assert!(!before.contains("To fix"), "{scene}");
+        assert!(!before.to_lowercase().contains("to fix"), "{scene}");
+        assert_eq!(before.contains("OF 10") || before.contains("of 10"), scene == "roster-off", "{scene}: no schedule, no counts");
         assert!(rt.state.phone.lineups.leagues[NBA].pick.is_none());
     }
 }
 
 #[test]
-fn an_empty_bench_place_says_empty_and_isnt_something_to_fix() {
+fn an_empty_bench_place_says_empty_and_isnt_a_starting_one() {
     let mut rt = phone();
-    let mut fix = 0;
     tap_state(&mut rt, |s| {
         let Some(Load::Ready(b)) = s.phone.lineups.leagues.get_mut(NBA).unwrap().boards.get_mut(&66) else { panic!("no Lineup") };
-        fix = b.problems();
+        let playing = b.playing();
         b.rows.iter_mut().filter(|r| r.slot_id == 12).for_each(|r| r.player = None);
-        assert_eq!(b.problems(), fix);
+        assert_eq!(b.playing(), playing);
     });
     let empty =
         rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("bench-empty") && e.text.as_deref() == Some("Empty")).count();
@@ -369,7 +475,7 @@ fn a_schedule_that_couldnt_be_read_says_nothing() {
     tap_state(&mut rt, |s| {
         let Some(Load::Ready(b)) = s.phone.lineups.leagues.get_mut(NBA).unwrap().boards.get_mut(&66) else { panic!("no Lineup") };
         b.rows.iter_mut().filter_map(|r| r.player.as_mut()).for_each(|m| m.games = None);
-        assert_eq!(b.problems(), 2, "who is out, and the empty place");
+        assert_eq!(b.with_a_game(), None);
         (b.period.date, b.periods.current.date, b.periods.last.date) = (None, None, None);
     });
     assert!(!said(&rt).to_uppercase().contains("WEEK"), "{}", said(&rt));

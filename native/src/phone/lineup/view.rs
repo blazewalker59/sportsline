@@ -55,7 +55,7 @@ pub fn view(s: &State, l: &FantasyLeague, body: El, f: Frame) -> El {
         let day = b.periods.name(&b.period);
         page = page.child(text(day).key("roster-date").role("heading").font(TextStyle::new(17.0, 650.0)).color(k.fg));
     }
-    page = page.child(figures(&b, k));
+    page = page.children(figures(&b, k));
     page = page.children(r.sent.and_then(|h| checking(h, t, l, k)));
     let off = (!absent).then(|| super::super::moves::switched_off(s, &l.id, k)).flatten();
     page = match (off, b.read_only_reason.as_deref().filter(|_| !b.editable)) {
@@ -131,33 +131,33 @@ fn days(l: &FantasyLeague, t: &Tab, k: Sig) -> Option<El> {
     Some(well(row().w_full().min_w(0.0), k).radius(13.0).clip_rounded(13.0).child(keys))
 }
 
-fn total(name: &str, t: String, ink: rune::Color, k: Sig) -> El {
+fn total(name: &str, t: String, k: Sig) -> El {
     col()
+        .role("group")
+        .label(format!("{name}, {t}"))
         .w(0.0)
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
         .child(label(name, k))
-        .child(text(t).font(TextStyle::new(20.0, 700.0).features("\"tnum\"")).color(ink))
+        .child(text(t).font(TextStyle::new(20.0, 700.0).features("\"tnum\"")).color(k.fg))
 }
 
-/// What the Starters have and should score, or how many play; and how many places need someone.
-fn figures(b: &Board, k: Sig) -> El {
+/// What the Starters have and should score; and by the day, how many on the roster have a Game, beside
+/// how many starting places have someone who plays. The day itself is the heading over it.
+fn figures(b: &Board, k: Sig) -> Option<El> {
     let (have, should) = b.totals();
-    let n = b.problems();
-    let mut r = well(row(), k).key("roster-figures").w_full().min_w(0.0).gap(12.0).px(14.0).py(10.0).radius(18.0);
-    let all = b.of(Kind::Starter);
-    // How many play can't be said without the schedule.
-    let known = all.iter().filter_map(|r| r.player.as_ref()).all(|m| m.games.is_some());
-    r = match should {
-        Some(x) => r.child(total("Points", pts(Some(have)), k.fg, k)).child(total("Projected", pts(Some(x)), k.fg, k)),
-        None if !known => r,
-        None => {
-            let play = all.iter().filter_map(|r| r.player.as_ref()).filter(|m| m.problem(b.weekly()).is_none()).count();
-            r.child(total("Playing", format!("{play} of {}", all.len()), k.fg, k))
-        }
-    };
-    r.children(b.editable.then(|| total("To fix", n.to_string(), if n > 0 { k.negative } else { k.fg }, k)))
+    let pair = || row().w_full().min_w(0.0).gap(12.0);
+    let scores = should.map(|x| pair().child(total("Points", pts(Some(have)), k)).child(total("Projected", pts(Some(x)), k)));
+    // Nothing's said of who plays without the schedule.
+    let games = b.with_a_game().filter(|_| !b.weekly() || should.is_none()).map(|n| {
+        let men = format!("{n} player{}", if n == 1 { "" } else { "s" });
+        let starts = format!("{} of {}", b.playing(), b.of(Kind::Starter).len());
+        pair().child(total("With a game", men, k)).child(total("Starters playing", starts, k))
+    });
+    let rows: Vec<El> = scores.into_iter().chain(games).collect();
+    let well = well(col(), k).key("roster-figures").w_full().min_w(0.0).gap(10.0).px(14.0).py(10.0).radius(18.0);
+    (!rows.is_empty()).then(|| well.children(rows))
 }
 
 /// ESPN hasn't said: nothing else can be moved until its rosters have.
@@ -180,6 +180,11 @@ fn checking(h: &Held, t: &Tab, l: &FantasyLeague, k: Sig) -> Option<El> {
     )
 }
 
+/// "No game" on a Starter: red enough to find, and quieter than Out.
+fn quiet_red(k: Sig) -> rune::Color {
+    readable(srgb_mix(k.muted, k.negative, 0.5), k.surface)
+}
+
 struct Rows<'a> {
     s: &'a State,
     l: &'a FantasyLeague,
@@ -194,6 +199,8 @@ struct Match {
     what: String,
     status: String,
     live: bool,
+    /// It has been played, or is over.
+    over: bool,
     on_court: bool,
 }
 
@@ -220,7 +227,7 @@ impl Rows<'_> {
             let (us, them) = if g.home { (score.home, score.away) } else { (score.away, score.home) };
             let other = if g.home { &g.game.away_team } else { &g.game.home_team };
             let what = format!("{team} {}–{} {}", crate::ui::format::num(us), crate::ui::format::num(them), other.abbreviation);
-            return Some(Match { what, status: g.status(), live: g.live, on_court: g.on_court() });
+            return Some(Match { what, status: g.status(), live: g.live, over: !g.live, on_court: g.on_court() });
         }
         let games = m.games.as_ref()?;
         let g = games.first()?;
@@ -233,7 +240,12 @@ impl Rows<'_> {
         };
         let more = if games.len() > 1 { " (2)" } else { "" };
         let what = g.opponent.as_ref().map(|o| format!("{team} {} {o}{more}", if g.home { "vs" } else { "@" }).trim_start().to_string());
-        Some(Match { what: what.unwrap_or(team), status, live: false, on_court: false })
+        Some(Match { what: what.unwrap_or(team), status, live: false, over: false, on_court: false })
+    }
+
+    /// On the bench by the day, with a Game still to come: worth a look. In football nearly all have one.
+    fn could_start(&self, m: &Man, p: &Row) -> bool {
+        p.kind == Kind::Bench && !self.b.weekly() && m.could_start() && self.game(m).is_some_and(|g| !g.live && !g.over)
     }
 
     fn place(&self, list: &str, i: usize, p: &Row) -> El {
@@ -243,13 +255,12 @@ impl Rows<'_> {
         let lit = self.lit(p);
         let locked = man.is_some_and(|m| m.locked());
         let movable = b.editable && !locked;
-        let fixable = movable && p.kind == Kind::Starter && man.is_none_or(|m| m.problem(b.weekly()).is_some());
 
         let waits = self.t.waits.as_ref().filter(|c| man.is_some_and(|m| c.moves.iter().any(|x| x.man == m.id())));
         let middle = match man {
             Some(m) => self.who(m, p),
             None => {
-                let ink = if fixable { k.negative } else { k.muted };
+                let ink = if movable && p.kind == Kind::Starter { k.negative } else { k.muted };
                 col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(text("Empty").font(TextStyle::new(15.0, 600.0)).color(ink))
             }
         };
@@ -282,13 +293,7 @@ impl Rows<'_> {
             .children(end);
         // As the MATCHUP's rows are.
         let on_court = !picked && waits.is_none() && man.and_then(|m| self.game(m)).is_some_and(|g| g.on_court);
-        let tint = if picked || locked || waits.is_some() {
-            k.well
-        } else if fixable {
-            k.negative.alpha(if k.dark { 0.10 } else { 0.06 })
-        } else {
-            k.surface.alpha(0.0)
-        };
+        let tint = if picked || locked || waits.is_some() { k.well } else { k.surface.alpha(0.0) };
         // Everything that isn't a place to go steps back.
         let away = match &self.t.waits {
             Some(_) => waits.is_none(),
@@ -402,20 +407,21 @@ impl Rows<'_> {
         // Whole on two lines before it's cut on one.
         let mut under = row().w_full().min_w(0.0).gap(5.0).center_y().flex_wrap();
         if let Some(why) = problem {
-            under = under.child(small(why.into(), k.negative).shrink_by(0.0));
+            under = under.child(small(why.into(), if m.out() { k.negative } else { quiet_red(k) }).shrink_by(0.0));
         }
         let off = if self.b.weekly() { "Bye" } else { "No game" };
+        let ink = if self.could_start(m, p) { plus(k) } else { k.muted };
         under = match self.game(m) {
-            Some(g) => under
-                .child(wrapping(g.what).font(TextStyle::new(12.0, 500.0).features("\"tnum\"")).color(k.muted).shrink().min_w(0.0))
-                .child(
+            Some(g) => {
+                under.child(wrapping(g.what).font(TextStyle::new(12.0, 500.0).features("\"tnum\"")).color(ink).shrink().min_w(0.0)).child(
                     row()
                         .gap(5.0)
                         .center_y()
                         .shrink_by(0.0)
                         .children(g.live.then(|| led_lit(6.0)))
-                        .child(small(g.status, if g.live { k.live } else { k.muted })),
-                ),
+                        .child(small(g.status, if g.live { k.live } else { ink })),
+                )
+            }
             None => {
                 let team = m.p.team_abbrev.clone().unwrap_or_default();
                 under.child(small(
@@ -483,6 +489,11 @@ impl Rows<'_> {
                     Some("first_game") => ", locked, the first game has started",
                     _ => ", locked",
                 };
+            }
+            if p.kind == Kind::Bench && !self.b.weekly() && m.off() {
+                t += ", No game";
+            } else if self.could_start(m, p) {
+                t += ", has a game";
             }
             match m.problem(self.b.weekly()).filter(|_| p.kind == Kind::Starter) {
                 Some(why) => t += &format!(", {why}"),
