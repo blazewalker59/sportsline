@@ -17,7 +17,7 @@ use tungstenite::http::HeaderValue;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-use crate::api::{Change, Client, ItemKind, League, TimelineChanges, TimelineEvent};
+use crate::api::{Change, Client, GameSummary, ItemKind, League, TimelineChanges, TimelineEvent};
 use crate::backend::{self, Response};
 use crate::{log, net};
 
@@ -99,6 +99,21 @@ pub fn covers(event: &TimelineEvent, follows: &str) -> bool {
             _ => false,
         }),
     }
+}
+
+/// Keeps what `follows` covers, and hands back the other Games' scoreboards: a Lineup's Players are in
+/// Games the Timeline's Scope may not cover, and who's on the court changes by the minute.
+fn other_boards(events: &mut Vec<TimelineEvent>, follows: &str) -> Vec<GameSummary> {
+    let (kept, others) = std::mem::take(events).into_iter().partition(|e| covers(e, follows));
+    *events = kept;
+    others.into_iter().filter_map(|e| if let TimelineEvent::Game { game } = e { Some(*game) } else { None }).collect()
+}
+
+/// Whether these cover every Game a Lineup can have a Player in.
+fn every_board(follows: &str) -> bool {
+    let has = |f: &str| follows.split(',').any(|p| p == f);
+    follows.split(',').any(|p| p.starts_with("player:") || p.starts_with("fantasy:"))
+        || ["league:nfl", "league:nba", "league:mlb"].into_iter().all(has)
 }
 
 /// One Game's events among these.
@@ -226,6 +241,13 @@ fn fill_gap(session: u64, client: &Client, target: &backend::Target) {
             advance(target, &now.query, Some(cursor));
             if !events.is_empty() {
                 backend::deliver(session, Response::Changes(query, events));
+            }
+            // The changes are the Scope's own.
+            if !every_board(&now.follows) {
+                match client.games() {
+                    Ok(games) => backend::deliver(session, Response::Boards(games)),
+                    Err(e) => log::warn("live", format!("the other Games weren't read: {e}")),
+                }
             }
         }
         Ok(CatchUp::Reset) => match (client.timeline(&query, None), client.games()) {
@@ -614,9 +636,12 @@ pub fn run(session: u64, client: Client, target: backend::Target, game: GameTarg
                         let t = current(&target);
                         let (mut events, top) = fresh(changes, t.cursor);
                         advance(&target, &t.query, top);
-                        events.retain(|e| covers(e, &t.follows));
+                        let boards = other_boards(&mut events, &t.follows);
                         if !events.is_empty() {
                             backend::deliver(session, Response::Live(events));
+                        }
+                        if !boards.is_empty() {
+                            backend::deliver(session, Response::Boards(boards));
                         }
                     },
                 );
@@ -814,6 +839,31 @@ mod tests {
         let board = TimelineEvent::Game { game: Box::new(game.clone()) };
         assert!(covers(&board, &format!("team:{}", game.away_team.id)) && covers(&board, "fantasy:") && !covers(&board, "team:tm_x"));
         assert!(covers(&TimelineEvent::Remove { id: "a".into(), game_id: "g".into() }, ""), "a removal goes to everyone");
+    }
+
+    #[test]
+    fn a_game_the_scope_leaves_out_still_moves_its_board() {
+        let mut games = crate::demo::games();
+        let (mut inside, mut outside) = (games.remove(0), games.remove(0));
+        let mut tl = crate::timeline::Timeline::new(&inside.sports_day);
+        tl.with_games([inside.clone(), outside.clone()]);
+        (inside.score.home, outside.score.home) = (71.0, 72.0);
+        let mut unheard = outside.clone();
+        unheard.id = "gm_unheard".into();
+        let play = crate::demo::items().into_iter().find(|i| i.game_id == outside.id).expect("a Play in it");
+        let mut events: Vec<_> = [&inside, &outside, &unheard].map(|g| TimelineEvent::Game { game: Box::new(g.clone()) }).into();
+        events.push(TimelineEvent::Upsert { item: Box::new(play) });
+        let boards = other_boards(&mut events, &format!("game:{}", inside.id));
+        assert_eq!(events.len(), 1, "its own Game's");
+        assert_eq!(boards.len(), 2, "the Plays of the others are still dropped");
+        assert!(tl.apply_boards(boards));
+        assert_eq!(tl.games[&outside.id].score.home, 72.0);
+        assert!(!tl.games.contains_key("gm_unheard"), "none is added");
+        for (follows, every) in
+            [("fantasy:pl_x", true), ("player:pl_x", true), (every_league().as_str(), true), ("league:nba", false), ("", false)]
+        {
+            assert_eq!(every_board(follows), every, "{follows}");
+        }
     }
 
     // ------------------------------------------------------------ Against a Hub of our own

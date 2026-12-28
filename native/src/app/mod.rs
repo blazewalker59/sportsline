@@ -490,6 +490,7 @@ impl State {
                 self.ask_stakes();
                 return changed;
             }
+            Response::Boards(games) => return self.tl.apply_boards(games),
             Response::Conn(c) => {
                 if self.conn == c {
                     return false;

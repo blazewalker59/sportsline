@@ -102,6 +102,13 @@ impl Timeline {
         changed
     }
 
+    /// Games as they stand now, of the ones held.
+    pub fn apply_boards(&mut self, games: Vec<GameSummary>) -> bool {
+        let held = games.into_iter().filter(|g| self.games.contains_key(&g.id));
+        let events = held.map(|g| TimelineEvent::Game { game: Box::new(g) }).collect();
+        self.apply(events)
+    }
+
     /// Items held without the Viewer's Stakes that could have some (a `/live` upsert naming a
     /// Player), not asked for yet: what to ask `/timeline/stakes` for.
     pub fn untagged(&self) -> Vec<String> {

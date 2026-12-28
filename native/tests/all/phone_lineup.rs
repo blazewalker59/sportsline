@@ -109,6 +109,14 @@ fn every_state_fits_every_phone() {
     });
 }
 
+/// Brunson is on the court; Towns, in the same Game, has sat down.
+#[test]
+fn who_is_on_the_court_is_said() {
+    let rt = phone();
+    assert!(label(&rt, BRUNSON).contains(", Q4 2:31, on the court, "), "{}", label(&rt, BRUNSON));
+    assert!(label(&rt, "man-3136195").contains(", Q4 2:31, 28.0 points"), "{}", label(&rt, "man-3136195"));
+}
+
 #[test]
 fn a_swap_sends_on_one_tap_and_asks_nothing() {
     let mut rt = phone();

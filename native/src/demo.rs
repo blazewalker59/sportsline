@@ -633,7 +633,15 @@ const GAMES: [G; 8] = [
         "TOP 6",
         r#"{"league":"mlb","outs":0,"balls":0,"strikes":0}"#,
     ),
-    ("gm_bos_nyk", League::Nba, ("BOS", "#007a33"), ("NYK", "#f58426"), (101.0, 103.0), "Q4 2:31", r#"{"league":"nba","onCourt":[]}"#),
+    (
+        "gm_bos_nyk",
+        League::Nba,
+        ("BOS", "#007a33"),
+        ("NYK", "#f58426"),
+        (101.0, 103.0),
+        "Q4 2:31",
+        r#"{"league":"nba","onCourt":["pl_brunson","pl_tatum"]}"#,
+    ),
     ("gm_lal_den", League::Nba, ("LAL", "#552583"), ("DEN", "#0e2240"), (78.0, 84.0), "Q3 5:12", r#"{"league":"nba","onCourt":[]}"#),
     (
         "gm_kc_buf",

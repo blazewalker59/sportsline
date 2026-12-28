@@ -670,6 +670,48 @@ fn a_category_lineup_has_faces() {
     });
 }
 
+/// Who's on the court is lit across their whole row, Starter or bench, wherever the figures are scrolled;
+/// someone whose Game is only on isn't.
+#[test]
+fn who_is_on_the_court_is_lit() {
+    every(|rt, _, what| {
+        rt.update(|s, _| {
+            for mut g in demo::fixture_games(sportsline::demo::SPORTS_DAY) {
+                if g.id == "gm_fx_cle_mia" {
+                    g.status = "live".into();
+                    g.situation = serde_json::from_value(
+                        json!({ "segmentLabel": "Q4 1:12", "detail": { "league": "nba", "onCourt": ["pl_demo_4066261"] } }),
+                    )
+                    .unwrap();
+                }
+                s.tl.games.insert(g.id.clone(), g);
+            }
+        });
+        open(rt, Page::League(demo::NBA.into()));
+        let part = |rt: &Runtime<State>, part: &str, id: i64| {
+            let key = format!("box-{part}-{id}");
+            rt.elements().into_iter().rfind(|e| !e.exiting && e.key.as_deref() == Some(&key)).expect("a row")
+        };
+        let label = |rt: &Runtime<State>, id: i64| part(rt, "row", id).label.expect("a label");
+        for (id, lit) in [(3975, true), (3136193, true), (4066261, true), (3945, false), (4279888, false), (4433134, false)] {
+            let (name, figures) = (part(rt, "row", id), part(rt, "line", id));
+            assert_eq!(name.fill, figures.fill, "{what}: {id}'s two halves");
+            assert_eq!(name.fill.a > 0.0, lit, "{what}: {id}");
+            assert!((name.rect[1] - figures.rect[1]).abs() < 0.1 && (name.rect[3] - figures.rect[3]).abs() < 0.1, "{what}: {id}");
+        }
+        assert!(label(rt, 3975).starts_with("Stephen Curry, on the court: 36 MIN"), "{what}: {}", label(rt, 3975));
+        assert!(label(rt, 4066261).starts_with("Bam Adebayo (bench), on the court: "), "{what}: {}", label(rt, 4066261));
+        // Durant's Game is on; Morant's is over; Barnes has none.
+        for id in [3945, 4279888, 4433134] {
+            assert!(!label(rt, id).contains("court"), "{what}: {}", label(rt, id));
+        }
+        rt.update(|s, _| s.show_summary(demo::NBA));
+        slide(rt);
+        assert!(!label(rt, 3975).contains("court"), "{what}: the whole matchup is no moment");
+        home(rt);
+    });
+}
+
 /// A tap on a photo, or a name, opens the Player; a finger that moves doesn't.
 #[test]
 fn a_category_lineups_faces_open_their_players() {

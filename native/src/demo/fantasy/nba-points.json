@@ -19,6 +19,7 @@
    "lineup": [
     {
      "espnId": 3975,
+     "playerId": "pl_demo_3975",
      "name": "Stephen Curry",
      "slot": "PG",
      "slotId": 0,
@@ -102,6 +103,7 @@
     },
     {
      "espnId": 3136193,
+     "playerId": "pl_demo_3136193",
      "name": "Devin Booker",
      "slot": "SG",
      "slotId": 1,
@@ -179,6 +181,7 @@
     },
     {
      "espnId": 3934672,
+     "playerId": "pl_brunson",
      "name": "Jalen Brunson",
      "slot": "G",
      "slotId": 5,
@@ -256,6 +259,7 @@
     },
     {
      "espnId": 3945,
+     "playerId": "pl_demo_3945",
      "name": "Kevin Durant",
      "slot": "SF",
      "slotId": 2,
@@ -333,6 +337,7 @@
     },
     {
      "espnId": 4432573,
+     "playerId": "pl_demo_4432573",
      "name": "Paolo Banchero",
      "slot": "PF",
      "slotId": 3,
@@ -410,6 +415,7 @@
     },
     {
      "espnId": 4433134,
+     "playerId": "pl_demo_4433134",
      "name": "Scottie Barnes",
      "slot": "F",
      "slotId": 6,
@@ -426,6 +432,7 @@
     },
     {
      "espnId": 4432158,
+     "playerId": "pl_demo_4432158",
      "name": "Evan Mobley",
      "slot": "UTIL",
      "slotId": 11,
@@ -503,6 +510,7 @@
     },
     {
      "espnId": 3078576,
+     "playerId": "pl_white",
      "name": "Derrick White",
      "slot": "UTIL",
      "slotId": 11,
@@ -574,6 +582,7 @@
     },
     {
      "espnId": 4066261,
+     "playerId": "pl_demo_4066261",
      "name": "Bam Adebayo",
      "slot": "Bench",
      "slotId": 12,
@@ -651,6 +660,7 @@
     },
     {
      "espnId": 4279888,
+     "playerId": "pl_demo_4279888",
      "name": "Ja Morant",
      "slot": "IR",
      "slotId": 13,
@@ -678,6 +688,7 @@
    "lineup": [
     {
      "espnId": 6583,
+     "playerId": "pl_demo_6583",
      "name": "Luka Doncic",
      "slot": "PG",
      "slotId": 0,
@@ -755,6 +766,7 @@
     },
     {
      "espnId": 4594268,
+     "playerId": "pl_demo_4594268",
      "name": "Anthony Edwards",
      "slot": "SG",
      "slotId": 1,
@@ -838,6 +850,7 @@
     },
     {
      "espnId": 4431678,
+     "playerId": "pl_demo_4431678",
      "name": "Tyrese Maxey",
      "slot": "G",
      "slotId": 5,
@@ -854,6 +867,7 @@
     },
     {
      "espnId": 4065648,
+     "playerId": "pl_tatum",
      "name": "Jayson Tatum",
      "slot": "SF",
      "slotId": 2,
@@ -937,6 +951,7 @@
     },
     {
      "espnId": 3032977,
+     "playerId": "pl_demo_3032977",
      "name": "Giannis Antetokounmpo",
      "slot": "PF",
      "slotId": 3,
@@ -1014,6 +1029,7 @@
     },
     {
      "espnId": 4277961,
+     "playerId": "pl_demo_4277961",
      "name": "Jaren Jackson Jr.",
      "slot": "F",
      "slotId": 6,
@@ -1097,6 +1113,7 @@
     },
     {
      "espnId": 3155942,
+     "playerId": "pl_demo_3155942",
      "name": "Domantas Sabonis",
      "slot": "UTIL",
      "slotId": 11,
@@ -1168,6 +1185,7 @@
     },
     {
      "espnId": 4432166,
+     "playerId": "pl_demo_4432166",
      "name": "Cade Cunningham",
      "slot": "UTIL",
      "slotId": 11,
@@ -1245,6 +1263,7 @@
     },
     {
      "espnId": 4593803,
+     "playerId": "pl_demo_4593803",
      "name": "Jalen Williams",
      "slot": "Bench",
      "slotId": 12,

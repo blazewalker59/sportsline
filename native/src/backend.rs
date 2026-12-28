@@ -188,6 +188,8 @@ pub enum Response {
     Extra(ExtraResponse),
     Entity(Box<EntityAnswer>),
     Live(Vec<TimelineEvent>),
+    /// Games as they stand that the Scope doesn't cover, for the Lineups: only ones already held.
+    Boards(Vec<GameSummary>),
     /// The open Game's events from `/live`, whatever the Scope covers: for its pane, not the Timeline.
     GameLive(String, Vec<TimelineEvent>),
     /// After a reconnect: the first page and the Games again, merged by id.

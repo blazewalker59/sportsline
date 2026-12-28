@@ -500,3 +500,6 @@ which keeps the hue. A tackler's quieter name is held to the same.
 
 It means live, or a score. A selected tab, chip or segment has its raised or filled cap and nothing
 else; a Stake, a starter, reading again and Catch-up have no orange dot either.
+
+A Player on the court right now has their whole row lit in it, faintly, with a solid edge: in a box
+score, a points Lineup and the Roster, Starter or bench. A live Game alone doesn't light a row.

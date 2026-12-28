@@ -12,7 +12,9 @@ use super::board::{Period, look_only};
 use super::{Board, Held, Kind, Man, Row, Stage, Tab, again, go_on, sent, show, shown, tap};
 use crate::api::accounts::FantasyLeague;
 use crate::app::{Load, State};
-use crate::ui::matchup::{game_state, injury_abbrev, injury_color, injury_label, lineup_avatar, pts, short_name, sports_today};
+use crate::ui::matchup::{
+    ON_COURT, floor_bar, floor_tint, game_state, injury_abbrev, injury_color, injury_label, lineup_avatar, pts, short_name, sports_today,
+};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 
@@ -192,6 +194,7 @@ struct Match {
     what: String,
     status: String,
     live: bool,
+    on_court: bool,
 }
 
 impl Rows<'_> {
@@ -217,7 +220,7 @@ impl Rows<'_> {
             let (us, them) = if g.home { (score.home, score.away) } else { (score.away, score.home) };
             let other = if g.home { &g.game.away_team } else { &g.game.home_team };
             let what = format!("{team} {}–{} {}", crate::ui::format::num(us), crate::ui::format::num(them), other.abbreviation);
-            return Some(Match { what, status: g.status(), live: g.live });
+            return Some(Match { what, status: g.status(), live: g.live, on_court: g.on_court() });
         }
         let games = m.games.as_ref()?;
         let g = games.first()?;
@@ -230,7 +233,7 @@ impl Rows<'_> {
         };
         let more = if games.len() > 1 { " (2)" } else { "" };
         let what = g.opponent.as_ref().map(|o| format!("{team} {} {o}{more}", if g.home { "vs" } else { "@" }).trim_start().to_string());
-        Some(Match { what: what.unwrap_or(team), status, live: false })
+        Some(Match { what: what.unwrap_or(team), status, live: false, on_court: false })
     }
 
     fn place(&self, list: &str, i: usize, p: &Row) -> El {
@@ -277,6 +280,8 @@ impl Rows<'_> {
             .child(man.map_or_else(|| col().w(face).shrink_by(0.0), |m| lineup_avatar(&self.l.sport, &m.p, face, k)))
             .child(middle)
             .children(end);
+        // As the MATCHUP's rows are.
+        let on_court = !picked && waits.is_none() && man.and_then(|m| self.game(m)).is_some_and(|g| g.on_court);
         let tint = if picked || locked || waits.is_some() {
             k.well
         } else if fixable {
@@ -301,6 +306,9 @@ impl Rows<'_> {
             .opacity(if away { 0.35 } else { 1.0 })
             .press_fill(k.well)
             .child(line);
+        if on_court {
+            item = floor_bar(floor_tint(item, k), false);
+        }
         if picked && let Some(m) = man {
             item = item.children(self.more(m));
         }
@@ -485,7 +493,7 @@ impl Rows<'_> {
                 }
             }
             if let Some(g) = self.game(m) {
-                t += &format!(", {}, {}", g.what, g.status);
+                t += &format!(", {}, {}{}", g.what, g.status, if g.on_court { ON_COURT } else { "" });
             }
             if let Some(x) = m.p.points {
                 t += &format!(", {} points", pts(Some(x)));
