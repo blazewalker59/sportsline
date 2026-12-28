@@ -68,6 +68,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             if let Some(ls) = d.box_score.as_ref().and_then(|b| linescore(b, g, f)) {
                 body = body.child(ls);
             }
+            body = body.children(kalshi(s, g, d, k));
             body = body.child(tabs(id, look, k));
             if look.box_score { box_score(s, d, g, f, body) } else { plays(s, d, g, look, f, body) }
         }
@@ -80,8 +81,10 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
                 },
             };
             let body = match &d.preview {
-                Some(p) if g.status == "scheduled" => body.child(super::preview::view(g, p, k)),
-                _ => body.child(quiet("not-started", &what, k)),
+                Some(p) if g.status == "scheduled" => {
+                    body.child(super::preview::view(g, p, d.kalshi.as_ref().map(|m| (m, s.more.price_display)), k))
+                }
+                _ => body.child(quiet("not-started", &what, k)).children(kalshi(s, g, d, k)),
             };
             // "Postponed", with why, comes as a Play does.
             if d.items.is_empty() { body } else { plays(s, d, g, Look::default(), f, body) }
@@ -101,6 +104,12 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             true
         })
     })
+}
+
+/// The Game on Kalshi, until it's over: a Final's markets are closed.
+fn kalshi(s: &State, g: &GameSummary, d: &GameDetail, k: Sig) -> Option<El> {
+    let open = is_live(g) || g.status == "scheduled";
+    d.kalshi.as_ref().filter(|_| open).map(|m| super::lines::view(g, m, s.more.price_display, k))
 }
 
 /// A sentence in a well, where there's nothing else to show.

@@ -703,6 +703,16 @@ fn situation(g: &mut GameSummary) {
     sit.detail = serde_json::from_value(typed).ok().map(Box::new);
 }
 
+/// What a demo Game costs on Kalshi.
+fn kalshi() -> R<crate::api::GameKalshi> {
+    decode(json!({
+        "url": "https://kalshi.com/markets/kxnbagame/boston-vs-new-york/KXNBAGAME-26DEC28BOSNYK",
+        "winner": { "away": 0.41, "home": 0.6 },
+        "spread": { "away": { "line": 3.5, "price": 0.51 }, "home": { "line": -3.5, "price": 0.5 } },
+        "total": { "line": 224.5, "over": 0.49, "under": 0.52 },
+    }))
+}
+
 /// A demo Game that hasn't started, with its preview: `gm_next_bos_nyk` is `gm_bos_nyk`, to come.
 fn next_game(id: &str, source: &str) -> R<GameDetail> {
     let mut g = games().into_iter().find(|g| g.id.strip_prefix("gm_") == Some(source)).ok_or_else(|| not_found("Game"))?;
@@ -725,7 +735,7 @@ fn next_game(id: &str, source: &str) -> R<GameDetail> {
             { "label": "Rebounds", "away": who("pl_tatum", "Jayson Tatum", "8.6"), "home": who("pl_towns", "Karl-Anthony Towns", "12.3") },
         ],
     }))?;
-    Ok(GameDetail { game: g, box_score: None, items: vec![], preview: Some(preview) })
+    Ok(GameDetail { game: g, box_score: None, items: vec![], preview: Some(preview), kalshi: Some(kalshi()?) })
 }
 
 /// A demo Game in full, as `/games/{id}` answers it (and Finals opened from a Team's schedule).
@@ -743,7 +753,7 @@ pub fn game(id: &str) -> R<GameDetail> {
         Some(b) => Some(decode(b)?),
         None => None,
     };
-    Ok(GameDetail { game: g, box_score, items, preview: None })
+    Ok(GameDetail { game: g, box_score, items, preview: None, kalshi: Some(kalshi()?) })
 }
 
 /// A past Final from a Team's schedule (`gm_final_<sourceGameId>`).
@@ -833,7 +843,7 @@ fn final_game(source: &str) -> R<GameDetail> {
         .collect();
     let b = json!({ "linescore": { "segments": ["1","2","3","4"], "away": quarters(sa), "home": quarters(sh),
                     "totalColumns": ["T"], "awayTotals": [sa], "homeTotals": [sh] }, "tables": [] });
-    Ok(GameDetail { game, box_score: Some(decode(b)?), items, preview: None })
+    Ok(GameDetail { game, box_score: Some(decode(b)?), items, preview: None, kalshi: None })
 }
 
 // ---------------------------------------------------------------- Play

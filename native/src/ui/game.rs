@@ -83,7 +83,7 @@ fn content(s: &State, g: &GameSummary, data: &GameDetail, k: Sig) -> (El, El) {
     // The Situation drawn: the freshest copy that has it typed (an older `/live` frame may not),
     // with the box's names (who's on the court).
     let sit_game = if crate::api::detail::situation_detail(g).is_some() { g } else { &data.game };
-    let with_box = GameDetail { game: sit_game.clone(), box_score: data.box_score.clone(), items: vec![], preview: None };
+    let with_box = GameDetail { game: sit_game.clone(), box_score: data.box_score.clone(), items: vec![], preview: None, kalshi: None };
     if let Some(sit) = super::field::situation(&with_box, k) {
         body = body.child(sit);
     }

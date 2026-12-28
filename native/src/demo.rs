@@ -1040,7 +1040,7 @@ pub fn detail(game_id: &str) -> std::result::Result<GameDetail, Error> {
     let game = games().into_iter().find(|g| g.id == game_id).ok_or_else(|| not_found("Game"))?;
     let mut items: Vec<TimelineItem> = items().into_iter().filter(|i| i.game_id == game_id).collect();
     items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
-    Ok(GameDetail { game, box_score: None, items, preview: None })
+    Ok(GameDetail { game, box_score: None, items, preview: None, kalshi: None })
 }
 
 // ---------------------------------------------------------------- Predictions and Fantasy (mock)

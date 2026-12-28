@@ -19,6 +19,7 @@ mod game;
 mod icons;
 pub mod kalshi;
 pub mod league;
+mod lines;
 #[cfg(feature = "lineup")]
 pub mod lineup;
 pub mod matchup;

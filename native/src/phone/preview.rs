@@ -7,7 +7,8 @@ use rune::{Align, El, Tx, col, el, row, text};
 
 use super::TOUCH;
 use super::nav::{self, Page};
-use crate::api::{GamePreview, GameSummary, PreviewLeader, PreviewSide};
+use crate::api::sharp::PriceDisplay;
+use crate::api::{GameKalshi, GamePreview, GameSummary, PreviewLeader, PreviewSide};
 use crate::app::State;
 use crate::ui::format::{num, parse_instant, team_color};
 use crate::ui::images;
@@ -35,8 +36,16 @@ fn note(t: &str, k: Sig) -> El {
     wrapping(t.to_string()).font(TEXT_SM).color(k.muted)
 }
 
-pub fn view(g: &GameSummary, p: &GamePreview, k: Sig) -> El {
-    let mut c = col().key("preview").w_full().min_w(0.0).gap(12.0).child(facts(g, p, k));
+/// With what it costs on Kalshi, which says what the line would.
+pub fn view(g: &GameSummary, p: &GamePreview, kalshi: Option<(&GameKalshi, PriceDisplay)>, k: Sig) -> El {
+    let priced = kalshi.is_some_and(|(m, _)| m.winner.is_some() || m.spread.is_some() || m.total.is_some());
+    let mut c = col()
+        .key("preview")
+        .w_full()
+        .min_w(0.0)
+        .gap(12.0)
+        .child(facts(g, p, !priced, k))
+        .children(kalshi.map(|(m, shown)| super::lines::view(g, m, shown, k)));
     if let Some(chance) = p.home_chance {
         c = c.child(chances(g, home_percent(chance), k));
     }
@@ -87,7 +96,7 @@ pub fn view(g: &GameSummary, p: &GamePreview, k: Sig) -> El {
     c
 }
 
-fn facts(g: &GameSummary, p: &GamePreview, k: Sig) -> El {
+fn facts(g: &GameSummary, p: &GamePreview, line: bool, k: Sig) -> El {
     let mut c = card("preview-when", k).child(
         col()
             .w_full()
@@ -98,7 +107,7 @@ fn facts(g: &GameSummary, p: &GamePreview, k: Sig) -> El {
             .children((!p.channels.is_empty()).then(|| note(&p.channels.join(" · "), k))),
     );
     let odds: Vec<_> = [p.line.clone().map(|l| ("Line", l)), p.over_under.map(|o| ("Over/under", num(o)))].into_iter().flatten().collect();
-    if !odds.is_empty() {
+    if line && !odds.is_empty() {
         c = c.child(el().w_full().h(1.0).fill(k.border.alpha(0.6))).child(row().w_full().min_w(0.0).gap(12.0).children(
             odds.into_iter().map(|(name, v)| {
                 col()

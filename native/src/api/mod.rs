@@ -421,6 +421,44 @@ pub struct GameDetail {
     /// Before it starts, from a server that has one to show.
     #[serde(default)]
     pub preview: Option<GamePreview>,
+    /// Until it's over, when Kalshi has it.
+    #[serde(default)]
+    pub kalshi: Option<GameKalshi>,
+}
+
+/// A Game on Kalshi: prices are what a contract costs to buy (0–1).
+#[derive(Clone, Debug, Deserialize)]
+pub struct GameKalshi {
+    pub url: String,
+    pub winner: Option<KalshiWinner>,
+    pub spread: Option<KalshiSpread>,
+    pub total: Option<KalshiTotal>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiWinner {
+    pub away: f64,
+    pub home: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiSpread {
+    pub away: KalshiSide,
+    pub home: KalshiSide,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiSide {
+    /// The points this side gives (−) or gets (+).
+    pub line: f64,
+    pub price: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiTotal {
+    pub line: f64,
+    pub over: f64,
+    pub under: f64,
 }
 
 /// What's known before a Game starts (CONTEXT.md, "Game Preview").

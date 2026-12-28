@@ -653,10 +653,20 @@ fn a_player_or_team_that_cant_be_read_says_so() {
 fn a_game_to_come_has_a_preview() {
     every(|rt, _, what| {
         open(rt, Page::Game("gm_next_bos_nyk".into()));
-        for part in ["preview-when", "preview-chance", "preview-form", "preview-leaders", "preview-injuries"] {
+        for part in [
+            "preview-when",
+            "kalshi-lines",
+            "kalshi-table",
+            "game-kalshi",
+            "preview-chance",
+            "preview-form",
+            "preview-leaders",
+            "preview-injuries",
+        ] {
             assert!(rect(rt, part).is_some(), "{what}: no {part}");
         }
         assert!(rect(rt, "not-started").is_none(), "{what}");
+        assert!(!said(rt).contains("OVER/UNDER"), "{what}: Kalshi's prices take the line's place");
         fits(rt, &format!("{what}, a preview"));
         // The one after it on the screen too, so the tab bar isn't over the one tapped.
         rt.update(|_, tx| tx.scroll_into_view("leader-home-1".to_string()));
