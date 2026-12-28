@@ -272,6 +272,72 @@ export const openedGameSchema = z
   .object({ gameId: z.string() })
   .meta({ id: 'OpenedGame' })
 
+// ─── Standings ─────────────────────────────────────────────────────────────
+
+const placeSchema = z.object({ name: z.string(), rank: int() })
+
+export const standingsTeamSchema = z
+  .object({
+    /** What the tables' rows name it by. */
+    key: z.string(),
+    /** Sportsline's id, when known (for its page). */
+    teamId: z.string().nullable(),
+    name: z.string(),
+    /** "Nuggets"; college: "Ohio State". */
+    shortName: z.string(),
+    abbreviation: z.string(),
+    logoUrl: z.string().nullable(),
+    colors: z.object({ primary: z.string(), secondary: z.string() }).nullable(),
+    /** "24–9", or "23–10–5" in the NHL (overtime losses). */
+    record: z.string(),
+    /** College: the record within the conference. */
+    conferenceRecord: z.string().nullable(),
+    /** The NHL's points. */
+    points: int().nullable(),
+    /** "W3" */
+    streak: z.string().nullable(),
+    /** A playoff place is certain, or gone. */
+    clinched: z.enum(['in', 'out']).nullable(),
+    conference: placeSchema.nullable(),
+    division: placeSchema.nullable(),
+    /** Across the whole League; null for college. */
+    overallRank: int().nullable(),
+    /** College: the AP Top 25. */
+    apRank: int().nullable(),
+  })
+  .meta({ id: 'StandingsTeam' })
+
+/** `GET /api/v1/standings/{league}` (CONTEXT.md, "Standings") */
+export const standingsSchema = z
+  .object({
+    league: leagueSchema,
+    /** "2026-27" */
+    season: z.string().nullable(),
+    teams: z.array(standingsTeamSchema),
+    views: z.array(
+      z.object({
+        id: z.enum(['conference', 'division', 'overall', 'ranking']),
+        label: z.string(),
+        tables: z.array(
+          z.object({
+            name: z.string(),
+            rows: z.array(
+              z.object({
+                key: z.string(),
+                rank: int(),
+                /** "3.5", or "–" for the leader; null where it isn't counted. */
+                gamesBack: z.string().nullable(),
+              }),
+            ),
+            /** Where the playoffs cut off, if the season ended today. */
+            cuts: z.array(z.object({ after: int(), label: z.string() })),
+          }),
+        ),
+      }),
+    ),
+  })
+  .meta({ id: 'Standings' })
+
 // ─── Follows search ────────────────────────────────────────────────────────
 
 /** `GET /api/v1/follows/search` and `/follows/teams`: Follows to offer. */
@@ -309,6 +375,7 @@ export const ENTITY_SCHEMAS = {
   'player.response': playerScreenSchema,
   'player-plays.response': playerPageSchema,
   'player-detail.response': playerDetailSchema,
+  'standings.response': standingsSchema,
   'team.response': teamScreenSchema,
   'team-game.response': openedGameSchema,
   'followables.response': followablesSchema,

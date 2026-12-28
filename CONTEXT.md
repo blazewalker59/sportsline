@@ -81,6 +81,9 @@ The drill-in view of one Game: scoreboard, linescore, box score, and every Play 
 **Game Preview**:
 What Game Detail shows of a Game that hasn't started: when, where and on what channel, the line, each side's chance to win, records and last five, leaders, and who's in doubt. ESPN's, for every League.
 
+**Standings**:
+Where every Team in a League stands: by conference (the American and National League in MLB), with a line where the playoffs would cut off if the season ended today, by division, and overall. A college League has its conferences and the AP Top 25. ESPN's, for every League.
+
 **Game on Kalshi**:
 Until a Game's over, Game Detail links to its page on Kalshi, with what each side of the winner, the main spread and the main total costs there now. The main one is the line priced nearest even.
 

@@ -6,18 +6,10 @@
  */
 
 import { getJson as jsonFrom } from '../pool'
-import { espnHeadshot } from './common'
+import { ESPN_PATHS, espnHeadshot } from './common'
 import type { EspnCompetitor, EspnScoreboard } from './common'
 import type { League } from '@/lib/model/types'
 
-const PATHS: Record<League, string> = {
-  nba: 'basketball/nba',
-  nfl: 'football/nfl',
-  nhl: 'hockey/nhl',
-  mlb: 'baseball/mlb',
-  cfb: 'football/college-football',
-  cbb: 'basketball/mens-college-basketball',
-}
 /** Leagues whose Source is ESPN: its ids are ours to look up. */
 const ESPN_IDS: ReadonlySet<League> = new Set(['nba', 'nfl', 'cfb', 'cbb'])
 
@@ -331,7 +323,7 @@ export async function fetchPreview(
   game: PreviewGame,
   get: <T>(url: string) => Promise<T> = getJson,
 ): Promise<SourcePreview | null> {
-  const site = `https://site.api.espn.com/apis/site/v2/sports/${PATHS[game.league]}`
+  const site = `https://site.api.espn.com/apis/site/v2/sports/${ESPN_PATHS[game.league]}`
   const event = ESPN_IDS.has(game.league)
     ? game.sourceGameId
     : findEvent(

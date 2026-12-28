@@ -561,6 +561,13 @@ The Team page: `{ team, games, roster, scheduleError, predictions }`. Schemas: `
 
 Open one of the Team's `games` that has no `gameId` yet, as the web's Team page does before going to it: a Game already stored answers at once; otherwise its League's `sportsDay` (the row's) is read from the Source (at most once a minute), storing the Game and backfilling it if it has been played. Answers `{ gameId }`; then read it with `/games/{gameId}`. 404 when the Source doesn't list it or the day is out of reach (earlier than a past Sports Day can be backfilled, or more than 3 days ahead). Offer it, as the web does, when `gameId` is set or `status` is `final` or `live`. Schemas: `team-game.input.json`, `team-game.response.json`.
 
+### `GET /api/v1/standings/{league}`
+
+A League's Standings: `{ league, season, teams, views }`. Read from ESPN at most every 5 minutes; 400 when it can't be reached and nothing is kept. Schemas: `standings.input.json`, `standings.response.json`.
+
+- `teams`: every one, with its `record`, `streak`, `clinched` (`in`, `out` or null), its place in its `conference` and `division` (`{name, rank}`) and `overallRank`; the NHL's `points`; college's `conferenceRecord` and `apRank`. `teamId` is Sportsline's id when known (open it with `/teams/{teamId}`).
+- `views`: the ways to look at them, in order: `conference`, `division`, `overall`; `conference` and `ranking` for college. Each has `tables`, whose `rows` name a team by `key`, with its `rank` there and `gamesBack`; `cuts` say after which row the playoffs cut off, if the season ended today. The NHL's `conference` tables are each division's top three, then the wild card.
+
 ### `GET /api/v1/follows/search?q=`
 
 The Follows search box: Teams (up to 8) whose name or abbreviation contains `q`, then Players (up to 15) whose name does, those on a Team first. `q` is 2–60 characters. Each is a `FollowEntry`, as in `/viewer`'s `follows` (for a Player, `detail` is `"PHI · SS"` and `logoUrl` their Team's); follow one with `POST /follows`. Schemas: `follows-search.input.json`, `followables.response.json`.
