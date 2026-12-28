@@ -11,6 +11,7 @@ mod scenes;
 /// The narrowing cards' scenes, for the headless tests.
 pub use scenes::{narrow_fantasy, narrow_following, narrow_predictions};
 pub mod sign_in;
+pub mod standings;
 #[cfg(test)]
 mod tests;
 /// The Timeline's view and commands (WS3).
@@ -161,6 +162,7 @@ pub struct State {
     pub keys: crate::keys::KeyState,
     /// The entity pane above the Game: Plays, Players, Teams and Games, with back and forward.
     pub pane: entity::Pane,
+    pub standings: standings::Tables,
 
     pub signin_cancel: Option<Arc<AtomicBool>>,
     pub signin_url: Option<String>,
@@ -218,6 +220,7 @@ impl State {
             more: extras::More::new(),
             keys: crate::keys::KeyState::default(),
             pane: entity::Pane::default(),
+            standings: standings::Tables::default(),
             signin_cancel: None,
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
@@ -285,6 +288,7 @@ impl State {
         self.keys.close_overlays();
         self.keys.history = crate::keys::History::default();
         self.pane = entity::Pane::default();
+        self.standings = standings::Tables::default();
     }
 
     pub fn start_demo(&mut self) {

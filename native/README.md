@@ -129,7 +129,9 @@ requirement, so installed copies refuse builds from the new identity: reinstall 
 
 ## Timeline
 
-The Timeline's tabs (Following, All, Predictions, Fantasy) and the League row under All come
+The Timeline has three tabs: Games, Predictions and Fantasy. Under Games are its filters: All,
+★ Following and each League. It opens on All at first, then on the filter last chosen (with
+nobody followed, the chip says Follow and leads to Settings). The Scopes behind them come
 from the server (`GET /api/v1/viewer`, then `/timeline/scopes`), each page from
 `/timeline?scope=…`, and `/live` follows the Follows the server resolved for the Scope shown.
 Narrowing to one Prediction or Matchup reads its own page (`scope=prediction:<id>`,
@@ -140,6 +142,9 @@ What each play and Game has riding on it (★ your Starter, a Leg and its count,
 are asked for on `/timeline/stakes`.
 
 The Timeline also has:
+- a League's Standings in the pane (`ui/standings.rs`): conference with the playoff lines, division
+  and overall; college one conference at a time, and the Top 25. From STANDINGS or S under a
+  League, ⌘K, or a Team's place on its page
 - a Sports Day picker (the last 30 days)
 - Highlights, and "Affects me" (the Plays that move a Starter or a Leg)
 - narrowing to one Prediction or Matchup: cards in the hero (`ui/narrowing.rs`) that wrap to as
@@ -147,7 +152,7 @@ The Timeline also has:
   (sport mark, provider), both teams with avatars, the live score with the leader in ink, the
   meter or the categories won, and Starters in play and to go; a Prediction's its title or
   legs, odds and their move since entry, worth and payout, stat progress and its Games' state.
-  The "ONLY …" bar over the feed says it in a line. Under Following and All the board's Games
+  The "ONLY …" bar over the feed says it in a line. Under Games the board's Games
   are what the Timeline narrows to
 - Catch-up since the Read Marker
 - Stakes tags on Plays (★ your Starter, the Leg and its count) and marks on Games
@@ -172,7 +177,7 @@ ring, each row is one roving group, and the Plays are a list. Timeline keys:
 | Return or → | Open the Game |
 | ← | Close the Game |
 | N | Go to "New since you looked" |
-| [ ] or ⌃Tab / ⌃⇧Tab | Previous / next Scope |
+| [ ] or ⌃Tab / ⌃⇧Tab | Previous / next tab |
 | { } (⇧[ ⇧]) | Previous / next Matchup, Prediction or Game (the whole Scope between last and first) |
 | ⌘⌫ | Show the whole Scope (Esc too, once nothing else is open) |
 | ← → ↑ ↓ Home End in the cards | Move between cards (↑ ↓ a row); Return or Space narrows, Esc widens |
@@ -180,11 +185,12 @@ ring, each row is one roving group, and the Plays are a list. Timeline keys:
 | M | Affects me |
 | D | Sports Day picker (← → move through the days) |
 | T | Today |
+| S | Standings of the League (or open Team's) shown |
 | E | React |
 | F | Follow |
 | G | Board as grid or row |
 
-Two-finger swipes also step through the Scopes. The full list is `app::timeline::COMMANDS`,
+Two-finger swipes also step through the tabs. The full list is `app::timeline::COMMANDS`,
 registered with the app keymap (below).
 
 ## Keyboard
@@ -400,7 +406,7 @@ Matchup pane against the web's, each with a `-dark` twin: `fx-matchup-nfl`, `fx-
 `fx-matchup-nba-summary`, `fx-matchup-nba-points` (screenshots in `screenshots/fantasy-web/`, web
 references in `screenshots/fantasy-web-ref/`, side by side in `screenshots/fantasy-web/compare/`); the entity pane: `game-visuals` (`-dark`, `-mlb`,
 `-nhl`, `-nba`), `game-box` (`-dark`), `play-mlb` (`-dark`), `play-nfl`, `play-nhl` (`-dark`),
-`player` (`-dark`), `team` (`-dark`), `team-roster` (`-dark`) (screenshots in
+`player` (`-dark`), `team` (`-dark`), `team-roster` (`-dark`), `standings` (`-team`, `-nfl`, `-nhl`, `-cfb`) (screenshots in
 `screenshots/entities/`; `scripts/pane-scroll.json`, `pane-scroll-end.json` and `box-focus.json`
 scroll the pane and show a box-score cell's keyboard focus); the keyboard: `palette`,
 `palette-query`, `help`, `help-filter`, `hints`, `hints-predictions`, `hints-pane` (screenshots

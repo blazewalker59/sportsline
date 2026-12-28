@@ -31,6 +31,7 @@ mod field;
 mod game;
 mod play;
 mod player;
+mod standings;
 mod team;
 
 use rune::{Cx, El, ScrollSpec, Spring, Transition, col, row, text};

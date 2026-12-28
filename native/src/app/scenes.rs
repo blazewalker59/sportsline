@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::{Auth, State, Tab};
 use crate::api::actions::{ActionError, MoveDraft, MovePlayer, Scope};
-use crate::api::{ItemKind, ItemStatus, Side, Significance, TimelineEvent, TimelineItem};
+use crate::api::{ItemKind, ItemStatus, League, Side, Significance, TimelineEvent, TimelineItem};
 use crate::backend::Response;
 use crate::cashout;
 use crate::live::{self, Conn};
@@ -420,6 +420,11 @@ pub const SCENES: &[Scene] = &[
     ("player", |s| super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Player("pl_mahomes".into())))),
     ("player-dark", |s| super::entity::scene_dark(s, "gm_kc_buf", Some(super::entity::Open::Player("pl_mahomes".into())))),
     ("team", |s| super::entity::scene(s, "gm_kc_buf", Some(super::entity::Open::Team("tm_kc".into())))),
+    ("standings", |s| scene_standings(s, League::Nba, None)),
+    ("standings-team", |s| scene_standings(s, League::Nba, Some("tm_den"))),
+    ("standings-nfl", |s| scene_standings(s, League::Nfl, None)),
+    ("standings-nhl", |s| scene_standings(s, League::Nhl, None)),
+    ("standings-cfb", |s| scene_standings(s, League::Cfb, None)),
     ("team-dark", |s| super::entity::scene_dark(s, "gm_kc_buf", Some(super::entity::Open::Team("tm_kc".into())))),
     ("team-roster", super::entity::scene_roster),
     ("team-roster-dark", |s| {
@@ -579,9 +584,19 @@ pub fn narrow_predictions(s: &mut State, dark: bool) {
     s.narrow(Some(crate::timeline::Narrow::Prediction("pr_burrow_combo".into())));
 }
 
+/// A League's Games with its Standings beside them, or a Team's place in them.
+fn scene_standings(s: &mut State, league: League, team: Option<&str>) {
+    if !league.is_college() {
+        s.select_scope(&format!("league:{}", league.slug()));
+    }
+    if let Some(id) = team {
+        s.open_entity(super::entity::Open::Team(id.into()), None);
+    }
+    s.open_entity(super::entity::Open::Standings(league, team.map(Into::into)), None);
+}
+
 /// Following: the board's Games are what it narrows to (⇧] ⇧[ step through them).
 pub fn narrow_following(s: &mut State, dark: bool) {
-    use crate::api::League;
     s.dark = Some(dark);
     for (team, label, league) in
         [("tm_kc", "KC", League::Nfl), ("tm_nyk", "NYK", League::Nba), ("tm_tor", "TOR", League::Nhl), ("tm_lad", "LAD", League::Mlb)]

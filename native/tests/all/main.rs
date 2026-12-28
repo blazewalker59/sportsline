@@ -11,6 +11,7 @@ mod live_actions;
 mod live_timeline;
 mod matchup;
 mod narrowing;
+mod standings;
 mod timeline_keys;
 mod ui;
 mod updates;

@@ -195,7 +195,7 @@ pub struct View {
     pub catchup_since: Option<String>,
     pub catchup_dismissed: Option<String>,
     pub catchup_open: bool,
-    /// The League Scope the All tab returns to.
+    /// The filter the Games tab returns to: `all`, `following` or a League's Scope.
     pub last_league: Option<String>,
     /// Loading an older page failed: the end of the feed offers to try again.
     pub older_failed: bool,
@@ -233,6 +233,16 @@ pub fn game_stakes(g: &GameSummary) -> &[GameStake] {
 }
 
 /// A Game on now (live, or held up mid-game).
+/// The Scopes under the Games tab: every Game, the Viewer's Follows, or one League.
+pub fn is_games(scope: &str) -> bool {
+    matches!(scope, "all" | "following") || scope.starts_with("league:")
+}
+
+/// The filter to go back to, if it still means something; else every Game.
+pub fn games_filter(kept: Option<&str>, leagues: &[crate::api::ScopeLeague], follows: bool) -> String {
+    kept.filter(|k| (*k == "following" && follows) || leagues.iter().any(|l| l.scope == *k)).unwrap_or("all").to_string()
+}
+
 pub fn is_live(g: &GameSummary) -> bool {
     g.status == "live" || g.status == "delayed"
 }
@@ -453,6 +463,16 @@ mod sports_day_tests {
 mod tests {
     use super::*;
     use crate::demo;
+
+    #[test]
+    fn games_opens_on_the_filter_kept_while_it_means_something() {
+        let nfl = [crate::api::ScopeLeague { scope: "league:nfl".into(), label: "NFL".into(), league: crate::api::League::Nfl }];
+        assert_eq!(games_filter(None, &nfl, true), "all", "every Game at first, whoever's followed");
+        assert_eq!(games_filter(Some("following"), &nfl, true), "following");
+        assert_eq!(games_filter(Some("following"), &nfl, false), "all");
+        assert_eq!(games_filter(Some("league:nfl"), &nfl, false), "league:nfl");
+        assert_eq!(games_filter(Some("league:nhl"), &nfl, false), "all", "a League hidden since");
+    }
 
     #[test]
     fn highlights_keep_scores_notables_overturns_and_milestones() {

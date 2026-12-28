@@ -263,11 +263,12 @@ fn act(client: &Client, a: Act) -> Response {
     }
 }
 
-/// `/viewer` (with the tabs) → the default Scope's first page → `/games`.
+/// `/viewer` (with the tabs) → the first page of the Games filter last chosen → `/games`.
 pub fn boot(client: &Client) -> Result<Boot> {
     let me = client.viewer()?;
     let scopes = me.scopes.clone();
-    let scope = scopes.default.clone();
+    let kept = crate::prefs::load().last_league;
+    let scope = crate::timeline::games_filter(kept.as_deref(), &scopes.leagues, !me.follows.is_empty());
     let query = TimelineQuery::Scope(scope.clone());
     let page = client.timeline(&query, None)?;
     let games = client.games()?;

@@ -51,6 +51,7 @@ pub enum Target {
     },
     /// A Timeline Scope (a League, Following…).
     Scope(String),
+    Standings(crate::api::League),
     Prediction(String),
     Matchup(String),
 }
@@ -193,6 +194,9 @@ fn entities(s: &State, q: &str, out: &mut Vec<Item>) {
             let n = out.len();
             push(out, q, (Kind::League, l.label.clone(), "Timeline".into()), None, Target::Scope(l.scope.clone()), 6);
             mark(out, n, Mark::League(l.league));
+            let n = out.len();
+            push(out, q, (Kind::League, format!("{} standings", l.label), "Timeline".into()), None, Target::Standings(l.league), 3);
+            mark(out, n, Mark::League(l.league));
         }
         for t in sc.tabs.iter().filter(|t| t.scope != "all") {
             push(out, q, (Kind::Screen, format!("Timeline: {}", t.label), "Scope".into()), None, Target::Scope(t.scope.clone()), 4);
@@ -289,6 +293,11 @@ pub fn open(s: &mut State, target: &Target, tx: &mut Tx) -> bool {
         Target::Scope(scope) => {
             s.go(Tab::Timeline);
             s.select_scope(scope);
+            true
+        }
+        Target::Standings(league) => {
+            s.go(Tab::Timeline);
+            s.open_entity(crate::app::entity::Open::Standings(*league, None), Some(tx));
             true
         }
         Target::Prediction(id) => {

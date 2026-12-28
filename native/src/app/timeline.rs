@@ -71,8 +71,8 @@ impl State {
     /// Ask for `query`'s first page on the day shown.
     fn request_query(&mut self, query: TimelineQuery) {
         self.view.older_failed = false;
-        // The All tab returns to the League row's choice.
-        if (self.scope == "all" || self.scope.starts_with("league:")) && self.view.last_league.as_deref() != Some(&self.scope) {
+        // The Games tab returns to the filter last chosen.
+        if timeline::is_games(&self.scope) && self.view.last_league.as_deref() != Some(&self.scope) {
             self.view.last_league = Some(self.scope.clone());
             self.save_prefs();
         }
@@ -96,6 +96,9 @@ impl State {
         self.request(Request::Day { query, day });
         if let Some(id) = self.selected.clone() {
             self.request(Request::Game(id));
+        }
+        if let Some(super::entity::Entity::Standings(league, _)) = self.entity() {
+            self.read_standings(*league);
         }
     }
 
@@ -348,12 +351,20 @@ impl State {
         self.save_prefs();
     }
 
-    /// Where swiping and ⌘[ ⌘] stop: the tabs in the server's order, All standing for the
-    /// League row's choice.
+    /// What the Games tab goes back to.
+    pub fn games_filter(&self) -> String {
+        let leagues = self.scopes.as_ref().map_or(&[][..], |s| &s.leagues);
+        timeline::games_filter(self.view.last_league.as_deref(), leagues, !self.account.follows.is_empty())
+    }
+
+    /// Where swiping and [ ] stop: the tabs, Games standing for its filter.
     pub fn scope_stops(&self) -> Vec<String> {
         let Some(sc) = &self.scopes else { return vec![] };
-        let league = self.view.last_league.clone().filter(|l| l == "all" || sc.leagues.iter().any(|x| &x.scope == l));
-        sc.tabs.iter().map(|t| if t.scope == "all" { league.clone().unwrap_or_else(|| "all".into()) } else { t.scope.clone() }).collect()
+        sc.tabs
+            .iter()
+            .filter(|t| t.scope != "following")
+            .map(|t| if t.scope == "all" { self.games_filter() } else { t.scope.clone() })
+            .collect()
     }
 
     /// Step to the next (+1) or previous (-1) Scope. Not while a Game is open: that's a
@@ -363,8 +374,8 @@ impl State {
             return false;
         }
         let stops = self.scope_stops();
-        let on_all_tab = self.scope == "all" || self.scope.starts_with("league:");
-        let Some(at) = stops.iter().position(|s| *s == self.scope || (on_all_tab && (s == "all" || s.starts_with("league:")))) else {
+        let on_games = timeline::is_games(&self.scope);
+        let Some(at) = stops.iter().position(|s| *s == self.scope || (on_games && timeline::is_games(s))) else {
             return false;
         };
         let Some(next) = at.checked_add_signed(by as isize).and_then(|i| stops.get(i)).cloned() else { return false };
@@ -774,6 +785,7 @@ pub const COMMANDS: &[Command] = &[
             moved
         },
     },
+    Command { id: "timeline.standings", name: "Standings", keys: &["s"], run: |s, tx| s.open_standings(tx) },
     Command { id: "timeline.react", name: "React", keys: &["e"], run: |s, tx| s.react_cursor(tx) },
     Command { id: "timeline.follow", name: "Follow Player or Team", keys: &["f"], run: |s, _| s.follow_cursor() },
     Command {
