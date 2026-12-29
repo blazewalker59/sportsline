@@ -1104,7 +1104,12 @@ fn words(n: &Next) -> String {
 
 /// About how wide `game` sets.
 fn game_w(n: &Next) -> f32 {
-    words(n).chars().map(|c| if matches!(c, ' ' | ':') { 3.2 } else { 6.9 }).sum::<f32>() + if n.counts { 2.0 * PLATE } else { 0.0 }
+    let wide = |c| match c {
+        ' ' | ':' => 3.2,
+        'M' | 'W' => 10.6,
+        _ => 6.9,
+    };
+    words(n).chars().map(wide).sum::<f32>() + if n.counts { 2.0 * PLATE } else { 0.0 }
 }
 
 fn search_shown(s: &mut State, on: bool) {
