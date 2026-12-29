@@ -66,7 +66,7 @@ export interface CloudflareEnv {
   SIGN_IN_LIMIT?: RateLimit
   /** 32 bytes, base64: seals Viewers' Kalshi keys (docs/adr/0003). */
   KALSHI_ENCRYPTION_KEY?: string
-  /** Sports with Big night cards, "basketball,football"; empty: none (docs/adr/0020). */
+  /** Sports with Big night cards, "basketball,football"; empty: none (docs/adr/0021). */
   BIG_NIGHT_SPORTS?: string
   /** 32 bytes, base64: seals Viewers' ESPN session cookies (docs/adr/0004). */
   ESPN_ENCRYPTION_KEY?: string

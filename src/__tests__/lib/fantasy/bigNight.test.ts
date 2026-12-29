@@ -1,4 +1,4 @@
-/** The Big night bar (docs/adr/0020). */
+/** The Big night bar (docs/adr/0021). */
 
 import { describe, expect, it } from 'vitest'
 import type { GameBox } from '@/lib/model/types'
