@@ -708,6 +708,7 @@ impl State {
                         self.tl.with_games(games);
                         self.setup = page.setup;
                         self.has_stakes = page.has_stakes;
+ self.has_outlook = page.has_outlook;
                     }
                     Err(e) => {
                         log::info("day", format!("{day}: {e}"));
@@ -727,7 +728,7 @@ impl State {
                         if self.view.is_today() {
                             self.follows = crate::backend::live_follows(&query, &page);
                         }
-                        (self.has_stakes, self.setup) = (page.has_stakes, page.setup);
+                        (self.has_stakes, self.has_outlook, self.setup) = (page.has_stakes, page.has_outlook, page.setup);
                         if self.tl.with_what_rides(page.items, games, stakes) {
                             // Games new to this Scope: what's older of them is paged from here.
                             self.tl.next_before = page.next_before;

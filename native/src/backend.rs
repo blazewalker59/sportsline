@@ -58,6 +58,9 @@ pub enum Request {
     /// Every Game on a Sports Day, for a Lineup whose week the Timeline isn't showing.
     #[cfg(feature = "phone")]
     Games(String),
+    /// What the Viewer still needs of the Games a filter shows.
+    #[cfg(feature = "phone")]
+    Outlook(String),
     /// A Fantasy extra (race, days, other Matchups, Activity, What-if, History, Who Has?, Alert
     /// levels): `api::fantasy_extras`.
     Extra(ExtraRequest),
@@ -71,7 +74,7 @@ impl Request {
     /// Whether it gets a thread of its own, so a Scope's page never waits behind it.
     fn may_be_slow(&self) -> bool {
         #[cfg(feature = "phone")]
-        if matches!(self, Request::Games(_)) {
+        if matches!(self, Request::Games(_) | Request::Outlook(_)) {
             return true;
         }
         matches!(self, Request::Act(_) | Request::Predictions | Request::Fantasy | Request::League(_))
@@ -190,6 +193,8 @@ pub enum Response {
     League(String, Result<FantasyLeaguePage>),
     #[cfg(feature = "phone")]
     Games(String, Result<Vec<GameSummary>>),
+    #[cfg(feature = "phone")]
+    Outlook(String, Result<crate::api::outlook::Outlook>),
     Extra(ExtraResponse),
     Entity(Box<EntityAnswer>),
     Live(Vec<TimelineEvent>),
@@ -393,6 +398,11 @@ fn fetch(client: &Client, req: Request) -> Response {
         Request::Games(day) => {
             let r = client.games_on(Some(&day));
             Response::Games(day, r)
+        }
+        #[cfg(feature = "phone")]
+        Request::Outlook(scope) => {
+            let r = client.outlook(&scope);
+            Response::Outlook(scope, r)
         }
         Request::League(id) => {
             let r = client.fantasy_league(&id);

@@ -1,5 +1,5 @@
 //! The Timeline's view, as `impl State` kept apart from app/mod.rs: the Sports Day picked,
-//! Highlights and "Affects me" (the server's Stakes), narrowing to a Prediction or Matchup (a
+//! Highlights and "Mine" (the server's Stakes), narrowing to a Prediction or Matchup (a
 //! `scope=prediction:`/`matchup:` page of its own), Catch-up, the board's
 //! layout, stepping through Scopes (keys and trackpad swipes), the open Game's own events,
 //! reconnecting when the Mac wakes, and the screen's commands (`COMMANDS`): what its keys and
@@ -326,7 +326,7 @@ impl State {
         false
     }
 
-    /// The Viewer has Stakes ("Affects me" is worth offering), as the server said.
+    /// The Viewer has Stakes ("Mine" is worth offering), as the server said.
     pub fn has_stakes(&self) -> bool {
         self.has_stakes
     }
@@ -389,7 +389,7 @@ impl State {
     }
 
     /// The Plays on screen, in order: the Scope's (or narrowing's) items, through the open Game,
-    /// Highlights and "Affects me" (what the server said moves one of the Viewer's stakes).
+    /// Highlights and "Mine" (what the server said moves one of the Viewer's stakes).
     pub fn shown(&self) -> Vec<&TimelineItem> {
         self.tl
             .ordered()
@@ -620,6 +620,7 @@ impl State {
                         self.tl.with_games(games);
                         self.setup = page.setup;
                         self.has_stakes = page.has_stakes;
+ self.has_outlook = page.has_outlook;
                     }
                     Err(e) => self.error = Some(e.user_message()),
                 }
@@ -675,6 +676,7 @@ impl State {
                     self.tl.with_items(page.items);
                     self.tl.with_games(games);
                     self.has_stakes = page.has_stakes;
+ self.has_outlook = page.has_outlook;
                     self.loading_older = false;
                     self.view.older_failed = false;
                 }
@@ -768,7 +770,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "timeline.affects-me",
-        name: "Only Plays That Affect Me",
+        name: "Only My Plays",
         keys: &["m"],
         run: |s, _| {
             s.view.mine = !s.view.mine && s.has_stakes();

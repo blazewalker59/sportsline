@@ -49,6 +49,11 @@ pub fn respond(req: Request) -> Option<Response> {
             let games = if day == SPORTS_DAY { crate::api::fantasy_extras::demo::fixture_games(&day) } else { vec![] };
             Response::Games(day, Ok(games))
         }
+        #[cfg(feature = "phone")]
+        Request::Outlook(scope) => {
+            let r = Ok(outlook(&scope));
+            Response::Outlook(scope, r)
+        }
         Request::League(id) => {
             let r = fantasy_league(&id);
             Response::League(id, r)
@@ -342,6 +347,22 @@ fn stakes_of(ids: &[String]) -> crate::api::TimelineStakes {
     crate::api::TimelineStakes { has_stakes: true, items }
 }
 
+/// `/outlook`, as the server would say it of the demo's own Predictions and Matchup.
+#[cfg(any(feature = "phone", test))]
+pub fn outlook(scope: &str) -> crate::api::outlook::Outlook {
+    let mut o: crate::api::outlook::Outlook = serde_json::from_str(include_str!("demo/outlook.json")).expect("the demo's outlook");
+    o.as_of = iso_ago(0);
+    let games = games();
+    o.games.retain(|x| {
+        games.iter().find(|g| g.id == x.game_id).is_some_and(|g| match scope {
+            "all" => true,
+            "following" => game_stakes(g).contains(&GameStake::Following),
+            s => s.strip_prefix("league:") == Some(g.league.slug()),
+        })
+    });
+    o
+}
+
 /// A demo Game's marks, with Following from the demo's Follows.
 fn game_stakes(g: &GameSummary) -> Vec<GameStake> {
     let following = follows_list().iter().any(|f| match &f.follow {
@@ -425,6 +446,7 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
         scope: Some(scope.clone()),
         setup: setup.map(Into::into),
         has_stakes: true,
+        has_outlook: true,
     })
 }
 
