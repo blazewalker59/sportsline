@@ -405,6 +405,26 @@ pub struct FantasyLeague {
     pub who_has_enabled: bool,
     pub last_error: Option<String>,
     pub matchup: Option<Matchup>,
+    /// A Starter is out, and it can still be put right (docs/adr/0019).
+    #[serde(default)]
+    pub guard: Option<LineupGuard>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineupGuard {
+    /// The day or week it's about.
+    pub period: i64,
+    /// When it's too late.
+    pub locks_at: String,
+    pub out: Vec<GuardedStarter>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardedStarter {
+    pub espn_id: i64,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

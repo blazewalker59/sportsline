@@ -10,6 +10,7 @@ use rune::{Haptic, HapticOutcome, ImpactStrength, Tx};
 
 use super::best::best;
 use super::board::{Board, Change, Kind, Period, Step};
+use super::guard::{self, Guard};
 use super::net::Ask;
 use super::record::{Kept, MINUTE, Over, now};
 use super::{Held, Pick, Stage, ask, board, on_screen, sent, tab};
@@ -91,6 +92,10 @@ pub struct Quick {
     pub went: HashMap<i64, Went>,
     owned: HashMap<i64, f64>,
     run: Option<Run>,
+    /// Opened for a Starter who's out, by the Alert or the Fantasy tab.
+    pub guarded: bool,
+    /// The minutes its clock shows.
+    left: Option<i64>,
 }
 
 impl Quick {
@@ -145,6 +150,12 @@ impl Quick {
     /// Whether it can be confirmed: every day is in, and something would change.
     fn ready(&self) -> bool {
         self.run.is_none() && self.went.is_empty() && !self.loading() && self.trouble().is_none() && self.changes()
+    }
+
+    /// Who's out on the one day shown, and by when.
+    pub fn guard(&self, t: i64) -> Option<Guard> {
+        let p = self.plan(self.day).filter(|_| !self.week)?;
+        guard::guard(&p.board, p.steps.as_deref()?, t)
     }
 
     /// When it takes effect: one day's own words, or that each day has its own.
@@ -203,6 +214,8 @@ pub fn open(s: &mut State, id: &str) {
         went: HashMap::new(),
         owned,
         run: None,
+        guarded: false,
+        left: None,
     });
     more(s);
 }
@@ -229,6 +242,30 @@ pub fn close(s: &mut State) {
         Some(r) => r.stop = true,
         None => s.phone.lineups.quick = None,
     }
+}
+
+/// Back in front, or past its lock: what isn't sent is worked out again.
+pub fn refresh(s: &mut State) {
+    if let Some(q) = open_one(s).filter(|q| q.run.is_none() && q.went.is_empty()) {
+        q.plans.clear();
+        more(s);
+    }
+}
+
+/// Its clock, by the minute.
+pub fn clock(s: &mut State, t: i64, tx: &mut Tx) -> bool {
+    let Some(q) = open_one(s).filter(|q| q.run.is_none() && q.went.is_empty()) else { return false };
+    let left = q.guard(t).map(|g| g.locks_at - t);
+    if let Some(l) = left {
+        super::wake(tx, t + if l % MINUTE == 0 { MINUTE } else { l % MINUTE }, t);
+    }
+    let was = std::mem::replace(&mut q.left, left.map(guard::minutes));
+    let over = was.is_some() && q.left.is_none() && !q.week && !q.loading();
+    let changed = was != q.left;
+    if over {
+        refresh(s);
+    }
+    changed
 }
 
 /// Read the days that are wanted and not here.
@@ -469,6 +506,9 @@ fn finish(s: &mut State) {
     s.phone.lineups.feel = Some(Haptic::Notify(if bad { HapticOutcome::Error } else { HapticOutcome::Success }));
     if let Some(t) = tab(s, &league) {
         t.read.clear();
+    }
+    if !bad {
+        guard::clear(s, &league);
     }
     super::super::moves::changed(s, &league);
 }
