@@ -75,7 +75,7 @@ its navigation stack; the Mac app doesn't build it.
 - **Feed and Need** (`phone/outlook.rs`; CONTEXT.md) share Games: Need takes the feed's place, under the same hero and
   tiles, and the last choice is kept. The figures and words are all the server's (`/api/v1/outlook`). It's asked for again
   when `/live` moves a Game the Viewer has a Prediction or a Starter in, 4 seconds apart at most, and only while it shows.
-  In the feed, **All | Mine** at the row's other end picks the Plays. With nothing linked, neither is there.
+  In the feed, **All | Mine** at the row's other end picks the Plays, and is kept too. Predictions and Fantasy have neither. With nothing linked, neither is there.
 - **A Game** keeps its score pinned, then its Plays newest first (the home Team from the right), its box score, or what
   the Viewer still needs of it while it's live. Opened from Need, it starts there. A live
   Game has its own `/live?game=` socket, and its box score is read again every 20 seconds, as the web does.

@@ -121,7 +121,7 @@ A college team in the AP Top 25 when a Game is played. The rank belongs to the G
 _Avoid_: top team, rated
 
 **Stakes**:
-What a Viewer has riding on the night: their Fantasy Matchups' Starters (and their opponents'), the Players and Games in their open Predictions, and their Follows. Each Play is tagged with the Stakes it moved ("★ Your starter · Brunson", a Leg's count so far), and the feed can show **All** of its Plays or only **Mine**: those that move the Viewer's own.
+What a Viewer has riding on the night: their Fantasy Matchups' Starters (and their opponents'), the Players and Games in their open Predictions, and their Follows. Each Play is tagged with the Stakes it moved ("★ Your starter · Brunson", a Leg's count so far), and Games' feed can show **All** of its Plays or only **Mine**: those that move the Viewer's own. Predictions and Fantasy have no such choice: everything there is theirs.
 _Avoid_: bets, exposure
 
 **Feed** and **Need**:

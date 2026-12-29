@@ -15,8 +15,17 @@ use crate::timeline::{self, CatchUp, Narrow, Timeline, View};
 
 /// A fresh view, with this Mac's saved preferences.
 pub(super) fn fresh_view() -> View {
-    let p = prefs::load();
-    View { board_row: p.board_row, catchup_dismissed: p.catchup_dismissed, last_league: p.last_league, ..View::default() }
+    view_from(prefs::load())
+}
+
+pub(super) fn view_from(p: prefs::Prefs) -> View {
+    View {
+        board_row: p.board_row,
+        catchup_dismissed: p.catchup_dismissed,
+        last_league: p.last_league,
+        mine: p.games_mine,
+        ..View::default()
+    }
 }
 
 /// The Mac woke (or the Viewer came back to their session): the socket is asked to answer now, and
@@ -326,9 +335,26 @@ impl State {
         false
     }
 
-    /// The Viewer has Stakes ("Mine" is worth offering), as the server said.
+    /// The Viewer has Stakes, as the server said.
     pub fn has_stakes(&self) -> bool {
         self.has_stakes
+    }
+
+    /// All or Mine is a question here: on Games, with Stakes. Everything on Predictions and
+    /// Fantasy is the Viewer's already.
+    pub fn offers_mine(&self) -> bool {
+        self.has_stakes && timeline::is_games(&self.scope)
+    }
+
+    /// The feed shows only Mine: chosen on Games, and Games is what's shown.
+    pub fn only_mine(&self) -> bool {
+        self.view.mine && self.offers_mine()
+    }
+
+    /// Choose All or Mine for Games, kept for next time.
+    pub fn set_mine(&mut self, mine: bool) {
+        self.view.mine = mine;
+        prefs::update(|p| p.games_mine = mine);
     }
 
     /// Catch-up, today only, until dismissed for this Read Marker.
@@ -391,12 +417,13 @@ impl State {
     /// The Plays on screen, in order: the Scope's (or narrowing's) items, through the open Game,
     /// Highlights and "Mine" (what the server said moves one of the Viewer's stakes).
     pub fn shown(&self) -> Vec<&TimelineItem> {
+        let only_mine = self.only_mine();
         self.tl
             .ordered()
             .into_iter()
             .filter(|it| self.selected.as_ref().is_none_or(|g| g == &it.game_id))
             .filter(|it| !self.view.highlights || timeline::is_highlight(it))
-            .filter(|it| !self.view.mine || it.stakes.as_ref().and_then(Option::as_ref).is_some_and(|s| s.affects_me))
+            .filter(|it| !only_mine || it.stakes.as_ref().and_then(Option::as_ref).is_some_and(|s| s.affects_me))
             .collect()
     }
 
@@ -773,8 +800,11 @@ pub const COMMANDS: &[Command] = &[
         name: "Only My Plays",
         keys: &["m"],
         run: |s, _| {
-            s.view.mine = !s.view.mine && s.has_stakes();
-            true
+            let offered = s.offers_mine();
+            if offered {
+                s.set_mine(!s.view.mine);
+            }
+            offered
         },
     },
     Command { id: "timeline.sports-day", name: "Sports Day…", keys: &["d"], run: |s, tx| s.open_day_picker(tx) },

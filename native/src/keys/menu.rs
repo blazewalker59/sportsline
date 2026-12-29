@@ -25,7 +25,7 @@ pub fn checked(s: &State, id: &str) -> Option<bool> {
         "go.predictions" => s.tab == Tab::Predictions,
         "go.fantasy" => s.tab == Tab::Fantasy,
         "timeline.highlights" => s.view.highlights,
-        "timeline.mine" => s.view.mine,
+        "timeline.mine" => s.only_mine(),
         _ => return None,
     })
 }
@@ -80,6 +80,7 @@ pub fn model(s: Option<&State>) -> Vec<MenuSpec> {
                 && match (e.id(), s) {
                     ("pane.back", Some(s)) => !s.pane.stack.is_empty() || s.keys.history.can_go_back(),
                     ("pane.forward", Some(s)) => !s.pane.forward.is_empty() || s.keys.history.can_go_forward(),
+                    ("timeline.mine", Some(s)) => s.offers_mine(),
                     _ => true,
                 };
             out.push(MenuSpec {

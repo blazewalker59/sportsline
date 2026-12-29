@@ -1379,12 +1379,78 @@ describe('TimelineScreen, Feed and Need', () => {
     expect(key('Feed')).toBeTruthy()
   })
 
-  it('is Games’ alone: Predictions keeps just the filter', async () => {
-    localStorage.setItem('sportsline:games-view', 'need')
-    renderTimeline('/?scope=predictions')
+  // One of the Viewer's own plays (Brunson's), and others that aren't.
+  const plays = fx.items.map((i) => ({
+    ...i,
+    stakes: i.description.includes('Brunson')
+      ? {
+          affectsMe: true,
+          fantasy: { side: 'mine' as const, names: ['Brunson'] },
+          legs: [],
+        }
+      : null,
+  }))
+  const offered = () =>
+    ['Feed', 'Need', 'All', 'Mine'].filter((name) =>
+      screen.queryByRole('button', { name }),
+    )
+
+  it('keeps Mine on Games, a League’s feed and after a reload', async () => {
+    scopeOver.current = { ...staked, items: plays }
+    renderTimeline('/?scope=all')
     await waitFor(() => key('Mine'))
-    expect(screen.queryByRole('button', { name: 'Need' })).toBeNull()
-    expect(need()).toBeNull()
+    expect(scopeFeed()!.textContent).toContain('Jayson Tatum')
+    fireEvent.click(key('Mine'))
+    await waitFor(() =>
+      expect(scopeFeed()!.textContent).not.toContain('Jayson Tatum'),
+    )
+    for (const scope of ['all', 'nba']) {
+      cleanup()
+      renderTimeline(`/?scope=${scope}`)
+      await waitFor(() =>
+        expect(key('Mine').getAttribute('aria-pressed')).toBe('true'),
+      )
+      expect(scopeFeed()!.textContent).toContain('Jalen Brunson')
+      expect(scopeFeed()!.textContent).not.toContain('Jayson Tatum')
+    }
+  })
+
+  it.each(['predictions', 'fantasy'])(
+    'has no bar on %s, whose feed is whole whatever Games was left on',
+    async (scope) => {
+      localStorage.setItem('sportsline:games-view', 'need')
+      localStorage.setItem('sportsline:games-plays', 'mine')
+      scopeOver.current = { ...staked, items: plays }
+      const { router } = renderTimeline(`/?scope=${scope}`)
+      await waitFor(() =>
+        expect(scopeFeed()!.textContent).toContain('Jayson Tatum'),
+      )
+      expect(scopeFeed()!.textContent).toContain('Jalen Brunson')
+      expect(offered()).toEqual([])
+      expect(document.querySelector('[data-feed-bar]')).toBeNull()
+      expect(need()).toBeNull()
+      // Games still has what was chosen there.
+      localStorage.setItem('sportsline:games-view', 'feed')
+      await act(() =>
+        router.navigate({ to: '/', search: { scope: 'all' } as never }),
+      )
+      await waitFor(() =>
+        expect(key('Mine').getAttribute('aria-pressed')).toBe('true'),
+      )
+      expect(scopeFeed()!.textContent).not.toContain('Jayson Tatum')
+    },
+  )
+
+  it('shows every play beside an open Game, then Mine again', async () => {
+    setWide(true)
+    localStorage.setItem('sportsline:games-plays', 'mine')
+    scopeOver.current = { ...staked, items: plays }
+    renderTimeline('/?scope=all&game=g_nfl')
+    await waitFor(() =>
+      expect(scopeFeed()!.textContent).toContain('Jayson Tatum'),
+    )
+    expect(offered()).not.toContain('Mine')
+    expect(localStorage.getItem('sportsline:games-plays')).toBe('mine')
   })
 
   it('offers neither to a Viewer with nothing linked, even if once chosen', async () => {

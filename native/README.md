@@ -184,7 +184,7 @@ ring, each row is one roving group, and the Plays are a list. Timeline keys:
 | ⌘⌫ | Show the whole Scope (Esc too, once nothing else is open) |
 | ← → ↑ ↓ Home End in the cards | Move between cards (↑ ↓ a row); Return or Space narrows, Esc widens |
 | H | Highlights |
-| M | Mine |
+| M | Mine (on Games) |
 | D | Sports Day picker (← → move through the days) |
 | T | Today |
 | S | Standings of the League (or open Team's) shown |

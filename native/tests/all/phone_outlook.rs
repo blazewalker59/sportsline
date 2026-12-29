@@ -109,16 +109,47 @@ fn nothing_linked_has_no_need_and_no_filter() {
     assert!(has(&rt, "view-need") && !has(&rt, "feed-filter"));
 }
 
-/// Predictions and Fantasy keep only which Plays.
+/// The demo's Fantasy asks to be set up: as it is with a Matchup, and Plays.
+fn with_a_matchup(s: &mut State) {
+    let page = sportsline::api::TimelinePage {
+        scope: None,
+        cursor: None,
+        follows: String::new(),
+        sports_day: s.view.today.clone(),
+        items: sportsline::demo::items(),
+        next_before: None,
+        setup: None,
+        has_stakes: true,
+        has_outlook: true,
+    };
+    s.apply(sportsline::backend::Response::Page(sportsline::api::TimelineQuery::Scope("fantasy".into()), Ok(page)));
+}
+
+/// Feed | Need and All | Mine are Games': Predictions and Fantasy have no bar and every Play,
+/// whatever Games was left on, and Games has it still.
 #[test]
-fn only_games_has_need() {
+fn only_games_has_the_bar_and_what_it_chooses() {
     let mut rt = phone();
-    for scope in ["predictions", "fantasy"] {
-        tap_state(&mut rt, |s| {
-            need(s);
-            s.select_scope(scope);
-        });
-        assert!(!has(&rt, "games-view") && !has(&rt, "outlook"), "{scope}");
+    tap_state(&mut rt, |s| s.view.highlights = false);
+    go(&mut rt, "filter-mine");
+    assert!(rt.state.only_mine() && rt.state.shown().len() < rt.state.tl.items.len());
+    for on_need in [false, true] {
+        for scope in ["predictions", "fantasy"] {
+            tap(&mut rt, &format!("tab-{scope}"));
+            tap_state(&mut rt, |s| {
+                s.phone.outlook.need = on_need;
+                if scope == "fantasy" {
+                    with_a_matchup(s);
+                }
+            });
+            assert_eq!(rt.state.scope, scope);
+            for key in ["feed-bar", "games-view", "feed-filter", "filter-all", "filter-mine", "outlook"] {
+                assert!(!has(&rt, key), "{scope}: {key}");
+            }
+            assert!(!rt.state.tl.items.is_empty() && rt.state.shown().len() == rt.state.tl.items.len(), "{scope}");
+        }
+        tap(&mut rt, "tab-all");
+        assert!(rt.state.only_mine() && has(&rt, "games-view") && has(&rt, "filter-mine") != on_need);
     }
 }
 

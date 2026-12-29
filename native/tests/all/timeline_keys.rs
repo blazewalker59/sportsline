@@ -192,6 +192,51 @@ fn h_toggles_highlights_and_t_comes_back_to_today() {
     assert!(read(&mut rt, |s| s.view.is_today()));
 }
 
+/// The demo's Fantasy asks to be set up: as it is with a Matchup, and Plays.
+fn with_a_matchup(s: &mut State) {
+    let page = sportsline::api::TimelinePage {
+        scope: None,
+        cursor: None,
+        follows: String::new(),
+        sports_day: s.view.today.clone(),
+        items: sportsline::demo::items(),
+        next_before: None,
+        setup: None,
+        has_stakes: true,
+        has_outlook: true,
+    };
+    s.apply(sportsline::backend::Response::Page(sportsline::api::TimelineQuery::Scope("fantasy".into()), Ok(page)));
+}
+
+/// M is Games' alone: Predictions and Fantasy have no Mine, and what was chosen comes back.
+#[test]
+fn m_shows_mine_on_games_only() {
+    let mut rt = demo();
+    let pill = |rt: &Runtime<State>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("MINE"));
+    rt.update(|s, _| s.view.highlights = false);
+    let all = read(&mut rt, |s| s.tl.items.len());
+    settle(&mut rt);
+    tap(&mut rt, "m");
+    assert!(pill(&rt) && shown_ids(&mut rt).len() < all);
+    for scope in ["predictions", "fantasy"] {
+        tap(&mut rt, "]");
+        assert_eq!(read(&mut rt, |s| s.scope.clone()), scope);
+        if scope == "fantasy" {
+            rt.update(|s, _| with_a_matchup(s));
+            settle(&mut rt);
+        }
+        assert!(!pill(&rt), "{scope}");
+        // Nothing to press here, and pressing it changes nothing on Games.
+        tap(&mut rt, "m");
+        assert!(read(&mut rt, |s| s.view.mine && s.shown().len() == s.tl.items.len()), "{scope}");
+    }
+    tap(&mut rt, "[");
+    tap(&mut rt, "[");
+    assert!(pill(&rt) && read(&mut rt, |s| s.only_mine()) && shown_ids(&mut rt).len() < all);
+    tap(&mut rt, "m");
+    assert_eq!(shown_ids(&mut rt).len(), all);
+}
+
 #[test]
 fn d_opens_the_day_picker_and_arrows_change_the_day() {
     let mut rt = demo();

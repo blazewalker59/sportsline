@@ -623,6 +623,48 @@ fn highlights_affects_me_and_narrowing_filter_what_shows() {
     assert_eq!(s.view.narrow, None);
 }
 
+/// Mine is Games' own: saved there, it comes back there after a relaunch, and Predictions and
+/// Fantasy (all the Viewer's already) show every Play.
+#[test]
+fn mine_is_kept_for_games_and_filters_nothing_else() {
+    let mut s = demo();
+    s.view = crate::timeline::View {
+        today: s.view.today.clone(),
+        ..super::timeline::view_from(crate::prefs::Prefs { games_mine: true, ..Default::default() })
+    };
+    let affects = |i: &&TimelineItem| i.stakes.as_ref().and_then(Option::as_ref).is_some_and(|st| st.affects_me);
+    let command = |s: &State| {
+        let all = crate::keys::menu::model(Some(s));
+        let m = all.into_iter().find(|m| m.id == "timeline.mine").expect("in the menu");
+        (m.enabled, m.checked)
+    };
+    for scope in ["all", "predictions", "fantasy", "league:nfl"] {
+        s.select_scope(scope);
+        if scope == "fantasy" {
+            // The demo's asks to be set up: as it is with a Matchup.
+            let day = s.view.today.clone();
+            let page = TimelinePage { has_stakes: true, has_outlook: true, ..page_for(&s, &day, demo::items()) };
+            s.apply(Response::Page(crate::api::TimelineQuery::Scope("fantasy".into()), Ok(page)));
+        }
+        let on_games = crate::timeline::is_games(scope);
+        assert!(!s.tl.items.is_empty(), "{scope}");
+        assert_eq!((s.offers_mine(), s.only_mine()), (on_games, on_games), "{scope}");
+        assert_eq!(command(&s), (on_games, on_games), "{scope}");
+        if on_games {
+            assert!(s.shown().iter().all(affects), "{scope}");
+        } else {
+            // One that Mine would hide.
+            s.tl.items.values_mut().next().expect("a Play").stakes = Some(None);
+            assert_eq!(s.shown().len(), s.tl.items.len(), "{scope}");
+        }
+        assert!(s.view.mine, "{scope}: still kept");
+    }
+    // With nothing at stake there's no choice, so nothing hides behind it.
+    s.select_scope("all");
+    s.has_stakes = false;
+    assert!(!s.only_mine() && s.shown().len() == s.tl.items.len());
+}
+
 #[test]
 fn a_swipe_steps_through_the_scopes_but_not_with_a_game_open() {
     let mut s = demo();
