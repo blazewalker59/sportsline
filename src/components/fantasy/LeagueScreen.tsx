@@ -15,6 +15,7 @@ import { ActivityFeed } from './ActivityFeed'
 import { AvailablePlayers } from './AvailablePlayers'
 import { MovePlayers } from './MovePlayers'
 import { MoveSheet } from './MoveSheet'
+import { GuardCards, QuickLineupSheet, hasQuickLineup } from './QuickLineup'
 import { MatchupSheet } from './FantasyParts'
 import { LeadersView } from './LeadersView'
 import { Picker, SectionHead } from './Picker'
@@ -71,12 +72,22 @@ const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
   { key: 'history', label: 'History' },
 ]
 
-export function LeagueScreen({ leagueId }: { leagueId: string }) {
+export function LeagueScreen({
+  leagueId,
+  opensOn = 'overview',
+  position,
+}: {
+  leagueId: string
+  opensOn?: Tab
+  /** Who's available, at this position first. */
+  position?: string
+}) {
   const { data: viewerState, isPending } = useViewer()
   const page = useFantasyLeague(leagueId)
   // The Matchup open in full: the Viewer's, or another in the league.
   const [open, setOpen] = useState<'mine' | LeagueMatchup | null>(null)
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>(opensOn)
+  const [quick, setQuick] = useState(false)
   const league = page.data?.league
   // Today's Games, for each Player's game state in the Matchup sheet.
   const today = useToday()
@@ -159,8 +170,20 @@ export function LeagueScreen({ leagueId }: { leagueId: string }) {
           </div>
           {tab === 'overview' ? (
             <>
+              <GuardCards
+                leagues={[league]}
+                onQuick={() => setQuick(true)}
+                onMatchup={() => setOpen('mine')}
+              />
               {league.matchup && (
-                <Slate league={league} games={games.data} onOpen={setOpen} />
+                <Slate
+                  league={league}
+                  games={games.data}
+                  onOpen={setOpen}
+                  onQuick={
+                    hasQuickLineup(league) ? () => setQuick(true) : undefined
+                  }
+                />
               )}
               {page.data?.leaders ? (
                 <LeadersView sport={league.sport} leaders={page.data.leaders} />
@@ -174,12 +197,15 @@ export function LeagueScreen({ leagueId }: { leagueId: string }) {
           ) : tab === 'history' ? (
             <HistoryTab league={league} />
           ) : tab === 'players' ? (
-            <PlayersTab league={league} />
+            <PlayersTab league={league} position={position} />
           ) : (
             <StandingsTab
               league={league}
               standings={page.data?.standings ?? null}
             />
+          )}
+          {quick && (
+            <QuickLineupSheet league={league} onClose={() => setQuick(false)} />
           )}
           {open !== null && league.matchup && (
             <MatchupSheet
@@ -292,7 +318,13 @@ function StandingsTab({
  * Who's available, read from the league's provider while the tab is
  * open; in an ESPN league with roster moves on, each one a move away.
  */
-function PlayersTab({ league }: { league: FantasyLeagueView }) {
+function PlayersTab({
+  league,
+  position,
+}: {
+  league: FantasyLeagueView
+  position?: string
+}) {
   const available = useQuery(availablePlayersQuery(league.id))
   const espn = league.provider === 'espn'
   const options = useQuery({ ...moveOptionsQuery(league.id), enabled: espn })
@@ -330,6 +362,7 @@ function PlayersTab({ league }: { league: FantasyLeagueView }) {
         <AvailablePlayers
           sport={league.sport}
           available={available.data}
+          position={position}
           onMove={
             moves
               ? (p) =>
@@ -495,8 +528,10 @@ function Slate({
   league,
   games,
   onOpen,
+  onQuick,
 }: {
   league: FantasyLeagueView
+  onQuick?: () => void
   games?: ReadonlyArray<GameSummary>
   onOpen: (matchup: 'mine' | LeagueMatchup) => void
 }) {
@@ -508,6 +543,15 @@ function Slate({
         title={others.length > 0 ? 'Matchups' : 'This matchup'}
         index="H1"
       >
+        {onQuick && (
+          <button
+            type="button"
+            onClick={onQuick}
+            className="key inline-flex h-8 items-center rounded-control px-2.5 text-3xs font-bold text-foreground uppercase"
+          >
+            Quick lineup
+          </button>
+        )}
         {others.length > 0 && <span>{others.length + 1}</span>}
       </SectionHead>
       <MatchupHero

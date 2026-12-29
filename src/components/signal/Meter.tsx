@@ -12,6 +12,7 @@ export function Meter({
   label,
   className,
   thin = false,
+  plain = false,
 }: {
   /** 0 to 1. */
   value: number
@@ -20,6 +21,8 @@ export function Meter({
   label: string
   className?: string
   thin?: boolean
+  /** Ink to its end: nothing here is live. */
+  plain?: boolean
 }) {
   const share = Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0))
   const filled = Math.round(share * segments)
@@ -38,7 +41,7 @@ export function Meter({
           key={i}
           className={cn('meter-seg', thin ? 'h-1.5' : 'h-3')}
           data-on={i < filled ? '' : undefined}
-          data-edge={i === filled - 1 ? '' : undefined}
+          data-edge={!plain && i === filled - 1 ? '' : undefined}
         />
       ))}
     </div>

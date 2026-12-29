@@ -166,7 +166,7 @@ describe.skipIf(!isBun)('Lineup guard', () => {
     const since = Date.now()
     await syncAccount(env, 'u1').catch(() => 0)
     const before = state.sent.length
-    await sendLineupAlerts(env, 'u1', since)
+    await sendLineupAlerts(env, 'u1', 'espn', since)
     return state.sent.slice(before).map((s) => {
       const m = JSON.parse(s.payload) as {
         title: string
@@ -215,6 +215,7 @@ describe.skipIf(!isBun)('Lineup guard', () => {
     sqlite.run(
       "INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,team_id,name,updated_at) VALUES ('u1~basketball~7','u1','basketball','7',2027,3,'Hardwood Heroes','x')",
     )
+    sqlite.run("INSERT INTO lineup_alert_switch (viewer_id) VALUES ('*')")
     sqlite.run(
       "INSERT INTO push_subscriptions (endpoint, viewer_id, p256dh, auth, created_at, time_zone) VALUES ('https://push/1','u1','k','a','','America/New_York')",
     )
@@ -325,10 +326,21 @@ describe.skipIf(!isBun)('Lineup guard', () => {
   it('stays quiet for leagues Quick lineup isn’t for', async () => {
     state.scoringType = 'TOTAL_SEASON_POINTS'
     expect(await pass()).toEqual([])
-    state.scoringType = 'H2H_POINTS'
-    sqlite.run('UPDATE espn_accounts SET moves_enabled = 0')
-    expect(await pass()).toEqual([])
     expect(state.schedules).toBe(0)
+  })
+
+  it('tells them with roster moves off too', async () => {
+    sqlite.run('UPDATE espn_accounts SET moves_enabled = 0')
+    expect(await pass()).toEqual([BOOKER])
+  })
+
+  it('sends none while they’re switched off, and shows it still', async () => {
+    sqlite.run('DELETE FROM lineup_alert_switch')
+    expect(await pass()).toEqual([])
+    expect((await view()).guard).toBeDefined()
+    // On for them alone.
+    sqlite.run("INSERT INTO lineup_alert_switch (viewer_id) VALUES ('u1')")
+    expect(await pass(NOW + 120_000)).toEqual([BOOKER])
   })
 
   it('sends none with Fantasy’s Alerts off, and tries again if none went', async () => {

@@ -718,6 +718,11 @@ export const lineupGuards = sqliteTable('lineup_guards', {
   told: text('told', { mode: 'json' }).$type<GuardTold | null>(),
 })
 
+/** Who Lineup guard's Alerts are on for, `*` being everyone; empty is off. */
+export const lineupAlertSwitch = sqliteTable('lineup_alert_switch', {
+  viewerId: text('viewer_id').primaryKey(),
+})
+
 /** Each Matchup's Players, mapped to ours: for the Fantasy feed and Alerts. */
 export const fantasyPlayers = sqliteTable(
   'fantasy_players',

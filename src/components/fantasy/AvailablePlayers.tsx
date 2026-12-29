@@ -26,15 +26,18 @@ export { availablePositions }
 export function AvailablePlayers({
   sport,
   available,
+  position: first = 'All',
   onMove,
 }: {
   sport: FantasySport
   available: Available
+  /** Shown first, if there are any there. */
+  position?: string
   /** Add or claim a Player, when roster moves are on (docs/adr/0010). */
   onMove?: (p: AvailablePlayer) => void
 }) {
   const [query, setQuery] = useState('')
-  const [position, setPosition] = useState('All')
+  const [position, setPosition] = useState(first)
   const [shown, setShown] = useState(SHOWN)
   const [span, setSpan] = useState<'season' | 'recent'>('season')
   const groups = availablePositions(sport, available.players)

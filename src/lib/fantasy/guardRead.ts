@@ -10,7 +10,7 @@ import { proSchedule } from './client'
 import { isGuarded, lineupGuard } from './guard'
 import { lineupView, ownTeam, slotKind } from './lineup'
 import { movePeriods } from './moves'
-import { movesEnabled } from './rosterMoves'
+import { sleeperLineup } from './sleeper/lineup'
 import { SPORTS } from './sports'
 import type { GuardRead } from './guard'
 import type { FantasyLineup } from './lineup'
@@ -78,7 +78,7 @@ export async function dropPostponed(
  */
 async function readGuard(
   db: Database,
-  row: Pick<typeof fantasyLeagues.$inferSelect, 'viewerId' | 'sport'>,
+  row: Pick<typeof fantasyLeagues.$inferSelect, 'sport'>,
   input: {
     league: WireLeague
     season: number
@@ -127,14 +127,7 @@ async function readGuard(
     !view.opponent
   )
     return read
-  if (!(await movesEnabled(db, row.viewerId))) return read
-  // Not quickSchedule: one that may be days old isn't good enough here.
-  const schedule = await proSchedule(
-    sport,
-    season,
-    asOf.getTime(),
-    SCHEDULE,
-  ).catch(() => null)
+  const schedule = await scheduleNow(sport, season, asOf)
   if (!schedule) return null
   const lineup = await lineupView({
     sport,
@@ -143,6 +136,7 @@ async function readGuard(
     team,
     period: current,
     schedule,
+    // With roster moves off they're still told; it just can't be set here.
     enabled: true,
   })
   const known = new Map(view.mine.lineup.map((p) => [p.espnId, p]))
@@ -158,13 +152,67 @@ async function readGuard(
   return guard === undefined ? null : { ...read, guard }
 }
 
-/** Keep what a sync found; a league with nothing wrong never gets a row. */
-export async function keepGuard(
+/** The same for a Sleeper league, from the Matchup its sync has just stored. */
+async function readSleeperGuard(
   db: Database,
-  row: Pick<typeof fantasyLeagues.$inferSelect, 'id' | 'viewerId' | 'sport'>,
+  input: {
+    view: MatchupView
+    taxi: ReadonlyArray<string>
+    week: number
+    season: number
+    asOf: Date
+  },
+): Promise<GuardRead | null> {
+  const { view, asOf } = input
+  const men = view.mine.lineup
+  const read: GuardRead = {
+    asOf: asOf.toISOString(),
+    period: input.week,
+    guard: null,
+    starting: men.filter((p) => p.starter).map((p) => p.espnId),
+    out: men.filter((p) => isOut(p.injury)).map((p) => p.espnId),
+  }
+  if (!men.some((p) => p.starter && isOut(p.injury)) || !view.opponent)
+    return read
+  const schedule = await scheduleNow('football', input.season, asOf)
+  if (!schedule) return null
+  const now = asOf.getTime()
+  const lineup = sleeperLineup({ ...input, lineup: men, schedule, now })
+  await dropPostponed(db, 'football', lineup)
+  const guard = lineupGuard(lineup, new Map(), now)
+  return guard === undefined ? null : { ...read, guard }
+}
+
+/** Not quickSchedule: one that may be days old isn't good enough here. */
+const scheduleNow = (sport: FantasySport, season: number, asOf: Date) =>
+  proSchedule(sport, season, asOf.getTime(), SCHEDULE).catch(() => null)
+
+type LeagueRow = Pick<typeof fantasyLeagues.$inferSelect, 'id' | 'sport'>
+
+/** Only a warning: a league's scores are kept whether or not it's read. */
+const quietly = (work: Promise<void>) =>
+  work.catch((error: unknown) =>
+    console.error('Lineup guard failed', String(error)),
+  )
+
+export const guardEspn = (
+  db: Database,
+  row: LeagueRow,
   input: Parameters<typeof readGuard>[2],
+) => quietly(readGuard(db, row, input).then((read) => keep(db, row, read)))
+
+export const guardSleeper = (
+  db: Database,
+  row: LeagueRow,
+  input: Parameters<typeof readSleeperGuard>[1],
+) => quietly(readSleeperGuard(db, input).then((read) => keep(db, row, read)))
+
+/** Keep what a sync found; a league with nothing wrong never gets a row. */
+async function keep(
+  db: Database,
+  row: LeagueRow,
+  read: GuardRead | null,
 ): Promise<void> {
-  const read = await readGuard(db, row, input)
   if (!read) return
   if (read.guard) {
     // They set it here while ESPN was being read: this is how it was before.

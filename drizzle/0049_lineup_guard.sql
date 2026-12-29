@@ -1,3 +1,7 @@
+CREATE TABLE `lineup_alert_switch` (
+	`viewer_id` text PRIMARY KEY NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE `lineup_guards` (
 	`league_row_id` text PRIMARY KEY NOT NULL,
 	`read` text NOT NULL,

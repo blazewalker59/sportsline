@@ -10,24 +10,50 @@ import { and, eq, gte, inArray, or } from 'drizzle-orm'
 import { alertLevels } from './deliver'
 import { PushFailures, pushService } from './failures'
 import { alertSenders, forgetDevices, sendAlert } from './send'
-import type { CloudflareEnv } from '@/lib/db'
+import type { CloudflareEnv, Database } from '@/lib/db'
 import type { OpsEnv } from '@/lib/ops/errors'
 import { dbFromD1 } from '@/lib/db'
 import {
   fantasyLeagues,
+  lineupAlertSwitch,
   lineupChanges,
   lineupGuards,
   pushSubscriptions,
 } from '@/lib/db/schema'
 import { guardAlert } from '@/lib/fantasy/guard'
+import { EVERYONE } from '@/lib/liveCard/switch'
 
 /** A change with no answer is settled, or given up on, well within this. */
 const UNSETTLED_FOR_MS = 10 * 60_000
 
-/** `since`: when this pass began; what an earlier one read isn't news. */
+/**
+ * Whether these Alerts are on, and for whom: rows in `lineup_alert_switch`,
+ * so stopping them needs no deploy. No row, or a table that can't be read,
+ * is off. What's shown in the app goes on.
+ */
+async function alertsOn(db: Database, viewerId: string): Promise<boolean> {
+  try {
+    const row = await db
+      .select()
+      .from(lineupAlertSwitch)
+      .where(inArray(lineupAlertSwitch.viewerId, [EVERYONE, viewerId]))
+      .limit(1)
+      .get()
+    return row !== undefined
+  } catch (error) {
+    console.warn('[lineup-alerts] switch unreadable: off', String(error))
+    return false
+  }
+}
+
+/**
+ * After one provider's leagues are read, which each have their own pass.
+ * `since`: when it began; what an earlier one read isn't news.
+ */
 export async function sendLineupAlerts(
   env: OpsEnv,
   viewerId: string,
+  provider: 'espn' | 'sleeper',
   since: number,
 ): Promise<number> {
   const senders = alertSenders(env as CloudflareEnv)
@@ -45,13 +71,14 @@ export async function sendLineupAlerts(
     .where(
       and(
         eq(fantasyLeagues.viewerId, viewerId),
+        eq(fantasyLeagues.provider, provider),
         eq(fantasyLeagues.enabled, true),
       ),
     )
   const fresh = kept.filter(
     (r) => Date.parse(r.read.asOf) >= since && (r.read.guard || r.told),
   )
-  if (fresh.length === 0) return 0
+  if (fresh.length === 0 || !(await alertsOn(db, viewerId))) return 0
   const level = (await alertLevels(db, [viewerId])).get(viewerId)
   if (level?.fantasy === 'off') return 0
   const devices = await db

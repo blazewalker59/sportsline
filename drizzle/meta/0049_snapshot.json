@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4080487d-37a0-4ef1-b164-69d925219c6e",
+  "id": "1221df20-e5cd-4eeb-89da-2dceeb5a5d84",
   "prevId": "fa7fc76a-840e-4324-8cf2-a8351030b7c1",
   "tables": {
     "account": {
@@ -2299,6 +2299,23 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "lineup_alert_switch": {
+      "name": "lineup_alert_switch",
+      "columns": {
+        "viewer_id": {
+          "name": "viewer_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

@@ -6,7 +6,7 @@ A Starter ruled out an hour before the Game scores nothing unless the Viewer hap
 
 **It only looks.** The server never changes a Lineup. The Alert opens Quick lineup, which reads ESPN again, and the Viewer sets it.
 
-**It rides on the sync.** Each sync of an ESPN league already reads the Viewer's roster with injuries, slots and locks, so the check asks ESPN for nothing more. Only when an unlocked Starter is out does it read ESPN's public schedule, which is cached for an hour. Our own Games then take out any that are postponed.
+**It rides on the sync.** Each sync already reads the Viewer's roster with injuries and slots (and ESPN's locks), so the check asks a league's provider for nothing more. Only when an unlocked Starter is out does it read ESPN's public schedule, which is cached for an hour. Our own Games then take out any that are postponed.
 
 **Out means won't play.** `OUT`, `SUSPENSION`, `INJURY_RESERVE`, and baseball's injured lists, paternity and bereavement. Doubtful, questionable, day-to-day and any status we don't know are not out. They must have a Game to come today (this week in football) with a time, and not be locked by ESPN's word.
 
@@ -20,7 +20,11 @@ A Starter ruled out an hour before the Game scores nothing unless the Viewer hap
 
 **Only the Viewer's `ViewerSync` sends,** so two never do at once. What was found and what was said are one row a league in `lineup_guards`, written only once there's been something.
 
-**Head-to-head ESPN leagues with roster moves on.** Sleeper can't be set from here, and Quick lineup isn't for season-long leagues. Both stay quiet.
+**A table turns the Alerts on.** `lineup_alert_switch` holds the Viewers they're on for, or `*` for everyone. No row is off, and so is a table that can't be read, so stopping them needs no deploy. The app still shows who's out.
+
+**Head-to-head leagues, on ESPN and Sleeper.** Sleeper's Players lock as their own Game starts, and which slots they fit comes from their position. With ESPN's roster moves off, or on Sleeper, the Viewer is told the same, but there's no Set lineup here. Season-long leagues stay quiet: Quick lineup isn't for them.
+
+**Quick lineup is on the web too,** for now's period only. It reads ESPN as it opens, picks with `best.ts`, and sends only on Set lineup, through the same change the iPhone makes. After no answer, trying again sends the same id, so it's never made twice.
 
 ## Consequences
 

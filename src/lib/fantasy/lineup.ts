@@ -185,6 +185,32 @@ function readOnly(
   return enabled ? null : 'moves_off'
 }
 
+/** Each pro team's Games in a scoring period, by ESPN's team id, soonest first. */
+export function gamesByTeam(schedule: WireProSchedule | null, period: number) {
+  const pros = schedule?.settings?.proTeams ?? []
+  const abbrevs = new Map(pros.map((t) => [t.id, t.abbrev]))
+  return new Map(
+    pros.map((t) => [
+      t.id,
+      (t.proGamesByScoringPeriod?.[period] ?? [])
+        .flatMap((g) => {
+          if (g.date === undefined) return []
+          const home = g.homeProTeamId === t.id
+          const other = home ? g.awayProTeamId : g.homeProTeamId
+          return [
+            {
+              startsAt: g.date,
+              opponent: abbrevs.get(other) ?? null,
+              home,
+              tbd: g.startTimeTBD === true,
+            },
+          ]
+        })
+        .sort((a, b) => a.startsAt - b.startsAt),
+    ]),
+  )
+}
+
 /** The Viewer's team in one scoring period, as the lineup screen shows it. */
 export async function lineupView(input: {
   sport: FantasySport
@@ -209,28 +235,7 @@ export async function lineupView(input: {
     ? leagueCategories(sport, scoring?.scoringItems ?? [])
     : null
 
-  const pros = schedule?.settings?.proTeams ?? []
-  const abbrevs = new Map(pros.map((t) => [t.id, t.abbrev]))
-  const gamesOf = new Map(
-    pros.map((t) => [
-      t.id,
-      (t.proGamesByScoringPeriod?.[period] ?? [])
-        .flatMap((g) => {
-          if (g.date === undefined) return []
-          const home = g.homeProTeamId === t.id
-          const other = home ? g.awayProTeamId : g.homeProTeamId
-          return [
-            {
-              startsAt: g.date,
-              opponent: abbrevs.get(other) ?? null,
-              home,
-              tbd: g.startTimeTBD === true,
-            },
-          ]
-        })
-        .sort((a, b) => a.startsAt - b.startsAt),
-    ]),
-  )
+  const gamesOf = gamesByTeam(schedule, period)
   const starts = [...gamesOf.values()]
     .flat()
     .filter((g) => !g.tbd)

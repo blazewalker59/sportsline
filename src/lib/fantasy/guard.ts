@@ -65,7 +65,7 @@ export const isGuarded = (scoringType: string | undefined) =>
   scoringType?.startsWith('H2H') ?? false
 
 /** Who takes each Starter's place, by a set of moves: arrivals by leavers. */
-function takers(
+export function takers(
   lineup: FantasyLineup,
   moves: ReadonlyArray<SlotMove>,
 ): Map<number, LineupEntry> {

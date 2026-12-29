@@ -42,6 +42,8 @@ const search = z.object({
    * (`prediction:<id>`, `matchup:<leagueId>[@<teamId>]`; parseDetail).
    */
   detail: optional(420),
+  /** An Alert's (docs/adr/0018): open Quick lineup for `matchup`. */
+  lineup: z.catch(z.optional(z.number()), undefined),
 })
 
 export const Route = createFileRoute('/')({
@@ -71,7 +73,7 @@ export const Route = createFileRoute('/')({
     )
   },
   component: function TimelineRoute() {
-    const { day, game, scope, play, prediction, matchup, detail } =
+    const { day, game, scope, play, prediction, matchup, detail, lineup } =
       Route.useSearch()
     return (
       <TimelineScreen
@@ -82,6 +84,7 @@ export const Route = createFileRoute('/')({
         predictionId={prediction}
         matchupId={matchup}
         detail={detail}
+        lineup={lineup !== undefined}
       />
     )
   },

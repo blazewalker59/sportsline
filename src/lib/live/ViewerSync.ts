@@ -213,10 +213,14 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
         return job(async () => {
           const since = Date.now()
           await syncEspn(env, viewerId)
-          await sendLineupAlerts(env, viewerId, since)
+          await sendLineupAlerts(env, viewerId, 'espn', since)
         })
       case 'sleeper':
-        return job(() => syncSleeper(env, viewerId))
+        return job(async () => {
+          const since = Date.now()
+          await syncSleeper(env, viewerId)
+          await sendLineupAlerts(env, viewerId, 'sleeper', since)
+        })
       case 'trades':
         // Agents' approved orders and the Viewer's own cash outs.
         return job(async () => {
