@@ -7,6 +7,7 @@ import {
   legGlyph,
   legPending,
   legWords,
+  priceAge,
   toneOf,
 } from '@/components/predictions/PredictionParts'
 import { dayChange } from '@/components/predictions/PredictionPortfolio'
@@ -39,6 +40,26 @@ describe('Signal parts for Predictions', () => {
     expect(toneOf(0)).toBe('text-muted')
     expect(arrowOf(3.4)).toBe('▲')
     expect(arrowOf(-1.1)).toBe('▼')
+  })
+
+  it('says how old a price is only once it’s old', () => {
+    const now = Date.parse('2026-10-17T20:00:00Z')
+    const age = (minutes: number) =>
+      priceAge(
+        { pricedAt: new Date(now - minutes * 60_000).toISOString() },
+        now,
+      )
+    expect([age(0), age(4.9)]).toEqual([null, null])
+    expect([age(5), age(59), age(60), age(180), age(60 * 72)]).toEqual([
+      '5m ago',
+      '59m ago',
+      '1h ago',
+      '3h ago',
+      '3d ago',
+    ])
+    expect(priceAge({}, now)).toBeNull()
+    // No client clock yet.
+    expect(priceAge({ pricedAt: '2026-10-01T00:00:00Z' }, null)).toBeNull()
   })
 
   it('draws Legs as glyphs: ● won, ◐ to play, ○ lost, – between', () => {
