@@ -536,6 +536,10 @@ export const predictions = sqliteTable(
     result: text('result').$type<'won' | 'lost' | 'void'>(),
     payout: real('payout'),
     pnl: real('pnl'),
+    /** Contracts sold before it settled; null until that's known. */
+    sold: real('sold'),
+    /** When its fills were last checked for sales (null: not yet). */
+    reconciledAt: text('reconciled_at'),
     openedAt: text('opened_at').notNull(),
     /** When the Viewer first bought in, from Kalshi's fills (null: unknown). */
     tradedAt: text('traded_at'),

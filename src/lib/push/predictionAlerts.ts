@@ -96,7 +96,14 @@ export async function sendPredictionAlerts(
       .where(
         and(
           inArray(predictions.viewerId, part),
-          or(eq(predictions.status, 'open'), gte(predictions.settledAt, since)),
+          // One sold in full (`closed`) is over: no more news about it.
+          or(
+            eq(predictions.status, 'open'),
+            and(
+              eq(predictions.status, 'settled'),
+              gte(predictions.settledAt, since),
+            ),
+          ),
         ),
       ),
   )
