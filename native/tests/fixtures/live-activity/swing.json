@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_1",
+      "league": "NFL",
+      "state": "live",
+      "period": "Q4",
+      "clock": "1:42",
+      "away": {
+        "abbr": "BUF",
+        "logo": "nfl/buf",
+        "color": "#00338D",
+        "score": 27
+      },
+      "home": {
+        "abbr": "KC",
+        "logo": "nfl/kc",
+        "color": "#E31837",
+        "score": 24
+      },
+      "url": "/?game=gm_1&day=2026-12-26"
+    }
+  ],
+  "more": 0,
+  "line": {
+    "text": "Bills win 81% ▲22",
+    "moment": true,
+    "scored": null
+  },
+  "stakes": [
+    {
+      "kind": "prediction",
+      "name": "Bills win",
+      "versus": null,
+      "mine": null,
+      "theirs": null,
+      "value": "81%",
+      "url": "/?scope=predictions&prediction=pr_1"
+    }
+  ]
+}

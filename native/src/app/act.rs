@@ -4,6 +4,7 @@
 //! answer that never came (`ActionError::Uncertain`) is never taken as a failure: the state is
 //! read again.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -11,7 +12,7 @@ use rune::Tx;
 
 use super::{Load, State, Tab};
 use crate::api::actions::{
-    ActionError, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, PlayersQuery, Scope, TradeProposal, Trading, new_key,
+    ActionError, Counts, FantasyMove, FantasyPlayers, LeagueSettings, MoveDraft, PlayersQuery, Scope, TradeProposal, Trading, new_key,
 };
 use crate::api::{League, MeFollow, ViewerFollow};
 use crate::backend::{Act, Request, Response};
@@ -49,6 +50,18 @@ pub struct Account {
     pub save_read_at: Option<Instant>,
     /// Their own Reactions, wherever they were given.
     pub reactions: super::reactions::Reactions,
+    /// Follows still to send, one at a time: each answer is the whole list, and two at once can come back
+    /// in the other order.
+    follow_queue: VecDeque<(&'static str, String, bool)>,
+    follow_busy: bool,
+    /// One failed: the list is read again once the rest are in.
+    follow_reread: bool,
+    /// Changes made to any of this, and how many there were when it was last read: an answer from
+    /// before the latest one would put it back.
+    edits: u32,
+    edits_read: u32,
+    /// The Leagues as arranged on the phone, on their way; and whether they've changed since.
+    pub(crate) arranging: Option<bool>,
     /// A League settings draft, while the settings view is open.
     pub draft: Option<LeagueSettings>,
 }
@@ -116,6 +129,17 @@ impl State {
 
     // ------------------------------------------------------------ Account
 
+    /// Read who's followed, the Leagues and the price display as the server has them.
+    pub fn reread_viewer(&mut self) {
+        self.account.edits_read = self.account.edits;
+        self.act(Act::Viewer);
+    }
+
+    /// The Viewer changed one of those.
+    pub(crate) fn edited(&mut self) {
+        self.account.edits = self.account.edits.wrapping_add(1);
+    }
+
     pub fn is_following(&self, kind: &str, target: &str) -> bool {
         self.account.follows.iter().any(|f| {
             let (k, t) = follow_target(&f.follow);
@@ -127,20 +151,100 @@ impl State {
     pub fn toggle_follow(&mut self, kind: &'static str, target: String, label: String, league: League) {
         let following = !self.is_following(kind, &target);
         // Optimistic: show it now; the answer replaces the list.
-        if following {
+        let entry = following.then(|| {
             let follow = match kind {
                 "league" => serde_json::json!({ "kind": "league", "league": target }),
                 "team" => serde_json::json!({ "kind": "team", "teamId": target }),
                 _ => serde_json::json!({ "kind": "player", "playerId": target }),
             };
             let entry = serde_json::json!({ "follow": follow, "label": label, "detail": null, "league": league, "logoUrl": null });
-            if let Ok(f) = serde_json::from_value(entry) {
-                self.account.follows.push(f);
-            }
-        } else {
-            self.account.follows.retain(|f| follow_target(&f.follow) != (kind, target.clone()));
+            serde_json::from_value(entry).ok()
+        });
+        self.set_follow(kind, target, entry.flatten());
+    }
+
+    /// The same, for one whose entry is at hand.
+    pub fn toggle_entry(&mut self, f: &MeFollow) {
+        let (kind, target) = follow_target(&f.follow);
+        let entry = (!self.is_following(kind, &target)).then(|| f.clone());
+        self.set_follow(kind, target, entry);
+    }
+
+    fn set_follow(&mut self, kind: &'static str, target: String, entry: Option<MeFollow>) {
+        self.edited();
+        let following = entry.is_some();
+        match entry {
+            Some(f) => self.account.follows.push(f),
+            None => self.account.follows.retain(|f| follow_target(&f.follow) != (kind, target.clone())),
         }
+        let q = &mut self.account.follow_queue;
+        // Turned back before it was sent: there's nothing to send.
+        if let Some(i) = q.iter().position(|(k, t, _)| *k == kind && *t == target) {
+            q.remove(i);
+        } else {
+            q.push_back((kind, target, following));
+        }
+        self.send_follow();
+    }
+
+    /// Follows are still on their way.
+    pub fn follows_unsaved(&self) -> bool {
+        self.account.follow_busy || !self.account.follow_queue.is_empty()
+    }
+
+    fn send_follow(&mut self) {
+        if self.account.follow_busy {
+            return;
+        }
+        let Some((kind, target, following)) = self.account.follow_queue.pop_front() else { return };
+        self.account.follow_busy = true;
         self.act(Act::Follow { key: new_key(), kind, target, following });
+    }
+
+    /// Arrange the Leagues: shown at once, saved behind it, one save at a time.
+    pub fn arrange_leagues(&mut self, to: LeagueSettings) {
+        if self.account.leagues.as_ref().is_some_and(|l| l.order == to.order && l.hidden == to.hidden) {
+            return;
+        }
+        self.edited();
+        self.account.leagues = Some(to.clone());
+        if self.account.arranging.is_some() {
+            self.account.arranging = Some(true);
+            return;
+        }
+        self.account.arranging = Some(false);
+        self.act(Act::LeagueOrder { key: new_key(), order: to.order, hidden: to.hidden });
+    }
+
+    /// The Leagues' save is answered. The next one goes if they've changed since.
+    fn arranged(&mut self, r: Result<LeagueSettings, ActionError>) {
+        let more = self.account.arranging.take() == Some(true);
+        match r {
+            Ok(_) if more => {
+                if let Some(to) = self.account.leagues.take() {
+                    self.arrange_leagues(to);
+                }
+            }
+            Ok(saved) => {
+                // All leaves a hidden League out: what's on screen is read again.
+                let hidden = saved.hidden.iter().any(|l| self.scope == format!("league:{}", l.slug()));
+                self.view.last_league =
+                    self.view.last_league.take().filter(|s| !saved.hidden.iter().any(|l| *s == format!("league:{}", l.slug())));
+                self.account.leagues = Some(saved);
+                for r in self.backend.request(Request::Scopes) {
+                    self.apply(r);
+                }
+                if hidden {
+                    self.select_scope("all");
+                } else if self.scope == "all" {
+                    self.refresh_timeline();
+                }
+            }
+            Err(e) => {
+                self.fail(&e);
+                self.reread_viewer();
+            }
+        }
     }
 
     /// An item scrolled into view: the Read Marker moves up to it, saved a moment later.
@@ -267,8 +371,10 @@ impl State {
     pub fn tick_cash_out(&mut self, now: Instant, tx: &mut Tx) -> bool {
         let blocked = self.sell_blocked().is_some();
         let Some(sheet) = &mut self.cash else { return false };
+        let was = std::mem::discriminant(&sheet.flow.phase);
         let mut effects = sheet.flow.tick(Utc::now());
-        let mut changed = !effects.is_empty();
+        // A price that ran out asks for nothing, and still has to come off the screen.
+        let mut changed = !effects.is_empty() || std::mem::discriminant(&sheet.flow.phase) != was;
         if let Some(t) = sheet.hold {
             changed = true;
             if blocked {
@@ -334,8 +440,14 @@ impl State {
             return;
         }
         sheet.state = MoveState::Sending;
-        let a =
-            Act::Move { key: new_key(), league_id: sheet.league_id.clone(), move_id: sheet.move_id.clone(), draft: sheet.draft.clone() };
+        let lands = self.moves.get(&sheet.league_id).and_then(|m| m.ready()).and_then(|m| m.lands_on.as_ref()).map(|l| l.period);
+        let a = Act::Move {
+            key: new_key(),
+            league_id: sheet.league_id.clone(),
+            move_id: sheet.move_id.clone(),
+            draft: sheet.draft.clone(),
+            lands,
+        };
         self.act(a);
     }
 
@@ -359,16 +471,43 @@ impl State {
     /// Action answers into state. Whether the screen changed.
     pub(super) fn apply_action(&mut self, r: Response) -> bool {
         match r {
-            Response::Followed(Ok(list)) => self.account.follows = list,
-            Response::Followed(Err(e)) => {
-                self.fail(&e);
-                // Lost or refused: read the Follows as they are.
-                self.act(Act::Viewer);
+            Response::Followed(r) => {
+                self.account.follow_busy = false;
+                let list = match r {
+                    Ok(list) => Some(list),
+                    Err(e) => {
+                        self.fail(&e);
+                        // Lost or refused: read the Follows as they are.
+                        self.account.follow_reread = true;
+                        if matches!(e, ActionError::MissingScope { .. }) {
+                            self.account.follow_queue.clear();
+                        }
+                        None
+                    }
+                };
+                if !self.account.follow_queue.is_empty() {
+                    self.send_follow();
+                } else if std::mem::take(&mut self.account.follow_reread) {
+                    self.reread_viewer();
+                } else if let Some(list) = list {
+                    self.account.follows = list;
+                    // What Following covers has changed under it.
+                    #[cfg(feature = "phone")]
+                    if self.scope == "following" {
+                        self.refresh_timeline();
+                    }
+                }
             }
+            Response::Viewer(Ok(_)) if self.account.edits != self.account.edits_read => self.reread_viewer(),
             Response::Viewer(Ok(me)) => {
                 self.more.price_display = me.price_display;
-                self.account.follows = me.follows;
-                self.account.leagues = Some(LeagueSettings { order: me.leagues.order, hidden: me.leagues.hidden });
+                // Not over what's still being saved.
+                if !self.follows_unsaved() {
+                    self.account.follows = me.follows;
+                }
+                if self.account.arranging.is_none() {
+                    self.account.leagues = Some(LeagueSettings { order: me.leagues.order, hidden: me.leagues.hidden });
+                }
             }
             Response::Viewer(Err(e)) => log::warn("account", e.to_string()),
             Response::Reacted { item_id, emoji, result } => self.reacted(&item_id, emoji, result),
@@ -384,6 +523,7 @@ impl State {
                     return false;
                 }
             },
+            Response::LeagueOrdered(r) if self.account.arranging.is_some() => self.arranged(r),
             Response::LeagueOrdered(Ok(settings)) => {
                 self.account.draft = Some(settings.clone());
                 self.account.leagues = Some(settings.clone());
@@ -394,14 +534,16 @@ impl State {
                 self.notice = Some(Notice { text: "Saved.".into(), scope: None });
             }
             Response::LeagueOrdered(Err(e)) => self.fail(&e),
-            Response::Quoted(r) => {
-                if let Some(sheet) = &mut self.cash {
+            Response::Quoted(key, r) => {
+                // A price asked for from a sheet since closed, or for another count, isn't this one's.
+                if let Some(sheet) = self.cash.as_mut().filter(|c| c.flow.asked_with(&key)) {
                     let effects = sheet.flow.quoted(r, Utc::now());
                     self.run_cash(effects);
                 }
             }
             Response::CashOutStatus(r) => {
-                if let Some(sheet) = &mut self.cash {
+                let its = |c: &CashSheet| r.as_ref().map_or(true, |a| c.flow.wants_poll().as_deref() == Some(&a.id));
+                if let Some(sheet) = self.cash.as_mut().filter(|c| its(c)) {
                     let effects = sheet.flow.status(r);
                     self.run_cash(effects);
                 }
@@ -485,6 +627,13 @@ impl State {
                         sheet.state = MoveState::Checking;
                         self.load_moves(&league_id);
                     }
+                    // Nothing was sent: the new day shows, to be confirmed again.
+                    Err(ActionError::Landing { lands_on, .. }) => {
+                        sheet.state = MoveState::Confirm;
+                        if let Some(Load::Ready(m)) = self.moves.get_mut(&league_id) {
+                            m.lands_on = Some(lands_on);
+                        }
+                    }
                     Err(ActionError::MissingScope { .. }) => {
                         sheet.state =
                             MoveState::Failed(ActionError::MissingScope { scope: Scope::Roster, message: String::new() }.user_message());
@@ -494,12 +643,14 @@ impl State {
                 }
             }
             Response::More(a) => return self.apply_more(a),
+            #[cfg(feature = "phone")]
+            Response::Phone(a) => return self.apply_phone(a),
             _ => return false,
         }
         true
     }
 
-    pub(super) fn fail(&mut self, e: &ActionError) {
+    pub(crate) fn fail(&mut self, e: &ActionError) {
         log::info("action", format!("{e:?}"));
         if let ActionError::Unauthorized = e {
             self.signed_out(Some(e.user_message()));
@@ -530,16 +681,31 @@ pub fn trade_outcome(t: &TradeProposal) -> String {
     }
 }
 
+impl State {
+    /// How a league counts its days or weeks, for saying when a move lands.
+    pub fn counts(&self, league_id: &str) -> Counts {
+        let listed = self.fantasy.ready().into_iter().flat_map(|f| &f.leagues).find(|l| l.id == league_id);
+        let open = self.league.as_ref().filter(|(id, _)| id == league_id).and_then(|(_, l)| l.ready()).map(|p| &p.league);
+        let both = [listed, open];
+        let known = both.iter().flatten();
+        Counts { weeks: known.clone().any(|l| l.sport == "football"), now: known.filter_map(|l| l.matchup.as_ref()?.scoring_period).max() }
+    }
+}
+
 /// What a sent move did, in words.
-pub fn move_outcome(m: &FantasyMove) -> String {
+pub fn move_outcome(m: &FantasyMove, by: Counts) -> String {
     let who = |p: &Option<crate::api::actions::MovePlayer>| p.as_ref().map(|p| p.name.clone()).unwrap_or_default();
     let what = match m.kind.as_str() {
         "drop" => format!("Dropped {}", who(&m.drop)),
         "claim" => format!("Claimed {}", who(&m.add)),
+        _ if m.drop.is_some() => format!("Added {}, dropped {}", who(&m.add), who(&m.drop)),
         _ => format!("Added {}", who(&m.add)),
     };
     match m.status.as_str() {
-        "done" => format!("{what}."),
+        "done" => {
+            let when = m.lands_on.as_ref().and_then(|l| l.later(by)).map(|t| format!(" {t}.")).unwrap_or_default();
+            format!("{what}.{when}")
+        }
         "pending" => format!("{what}: waiting on waivers."),
         "refused" => format!("ESPN said no{}.", m.reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default()),
         "lost" => "It didn’t go through. Nothing changed.".into(),

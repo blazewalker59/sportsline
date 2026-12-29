@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Sign-in's way back into the app (docs/design/iphone.md). -->
+  <key>com.apple.developer.associated-domains</key><array><string>webcredentials:sportsline.dev</string></array>
+  <!-- Alerts (docs/design/iphone.md): TestFlight and the App Store both use Apple's production service. -->
+  <key>aps-environment</key><string>production</string>
+</dict>
+</plist>

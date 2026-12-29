@@ -5,6 +5,11 @@
 //
 //   swift native/icon/make-icon.swift native/icon/AppIcon-1024.png
 //
+// With --ios, the iPhone's: the same tile filling the whole square, opaque (iOS rounds the corners
+// itself, and App Store Connect refuses an icon with transparency):
+//
+//   swift native/icon/make-icon.swift --ios native/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+//
 // MARK_ROWS and the colours are src/components/signal/Logo.tsx's and scripts/icons.ts's; keep
 // them in step.
 
@@ -18,21 +23,27 @@ let signal = NSColor(srgbRed: 1, green: 0x4F / 255, blue: 0, alpha: 1)
 let unlit = NSColor(srgbRed: 0x24 / 255, green: 0x24 / 255, blue: 0x24 / 255, alpha: 1)
 
 let canvas: CGFloat = 1024
-let body = CGRect(x: 100, y: 100, width: 824, height: 824)
+let ios = CommandLine.arguments.contains("--ios")
+let body = ios ? CGRect(x: 0, y: 0, width: 1024, height: 1024) : CGRect(x: 100, y: 100, width: 824, height: 824)
 let radius: CGFloat = 185.4
 // As the web's icon: the mark spans 66% of the tile.
 let scale: CGFloat = 0.66
 
-guard CommandLine.arguments.count == 2 else {
-    FileHandle.standardError.write("usage: make-icon.swift OUT.png\n".data(using: .utf8)!)
+let paths = CommandLine.arguments.dropFirst().filter { $0 != "--ios" }
+guard paths.count == 1 else {
+    FileHandle.standardError.write("usage: make-icon.swift [--ios] OUT.png\n".data(using: .utf8)!)
     exit(2)
 }
-let out = URL(fileURLWithPath: CommandLine.arguments[1])
+let out = URL(fileURLWithPath: paths[0])
 
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 guard let ctx = CGContext(data: nil, width: Int(canvas), height: Int(canvas), bitsPerComponent: 8, bytesPerRow: 0,
-                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(1) }
+                          space: space, bitmapInfo: (ios ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue) else { exit(1) }
 
+if ios {
+    ctx.setFillColor(black.cgColor)
+    ctx.fill(body)
+} else {
 // The tile, with macOS's icon shadow (down 10px, 28px blur, 30% black).
 let tile = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
 ctx.saveGState()
@@ -51,6 +62,7 @@ ctx.setLineWidth(3)
 ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 1.5, dy: 1.5), cornerWidth: radius - 1.5, cornerHeight: radius - 1.5, transform: nil))
 ctx.strokePath()
 ctx.restoreGState()
+}
 
 // The dots: nearly touching, so the mark reads as a bold S.
 let pitch = body.width * scale / 7

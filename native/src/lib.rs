@@ -9,6 +9,7 @@
 //! - `app`: state, actions and the reducer; `ui`: the views.
 //! - `keys`: the one keymap (key handling, the menu bar, ⌘K, the ⌘/ help, keycap hints).
 //! - `demo`: sample data for demo mode and tests.
+//! - `phone`: the iPhone app's front end (docs/design/iphone.md), only with that feature.
 //! - `media`: team logos, headshots and League marks (async loader, disk cache, `/logo`).
 //! - `update`: in-app updates (Check for Updates…, the signed manifest, install and rollback).
 
@@ -25,6 +26,8 @@ pub mod log;
 pub mod media;
 pub mod net;
 pub mod notify;
+#[cfg(feature = "phone")]
+pub mod phone;
 pub mod prefs;
 pub mod timeline;
 pub mod ui;

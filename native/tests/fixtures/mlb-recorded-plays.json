@@ -1,0 +1,1177 @@
+[
+ {
+  "item": {
+   "id": "gm_mlb_final~pa:1",
+   "gameId": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "kind": "play",
+   "side": "away",
+   "sequence": 19990,
+   "occurredAt": "2026-12-24T17:30:33.748Z",
+   "segmentLabel": "Top 1st",
+   "score": {
+    "away": 0,
+    "home": 0
+   },
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "description": "Adley Rutschman called out on strikes.",
+   "playType": "strikeout",
+   "significance": "routine",
+   "milestone": null,
+   "status": "active",
+   "revisedAt": null,
+   "overturnOf": null,
+   "players": [
+    {
+     "id": "pl_mlb668939",
+     "name": "Adley Rutschman",
+     "role": "batter"
+    },
+    {
+     "id": "pl_mlb608331",
+     "name": "Max Fried",
+     "role": "pitcher"
+    },
+    {
+     "id": "pl_mlb669224",
+     "name": "Austin Wells",
+     "role": "fielder"
+    }
+   ],
+   "detail": {
+    "event": "Strikeout",
+    "rbi": 0,
+    "outs": 2,
+    "batSide": "R",
+    "pitchHand": "L",
+    "menOnBase": "Empty",
+    "reviewed": false,
+    "basesBefore": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "basesAfter": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "pitches": [
+     {
+      "number": 1,
+      "type": "Curveball",
+      "typeCode": "CU",
+      "mph": 74.5,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": -0.061719199345658525,
+      "pz": 1.2057669405770366,
+      "zone": 13,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 1,
+      "strikes": 0
+     },
+     {
+      "number": 2,
+      "type": "Sweeper",
+      "typeCode": "ST",
+      "mph": 79.5,
+      "call": "Called Strike",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": -0.1857526289699746,
+      "pz": 2.034133994072041,
+      "zone": 8,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 1,
+      "strikes": 1
+     },
+     {
+      "number": 3,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 97.9,
+      "call": "Foul",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": 0.2082717126329311,
+      "pz": 2.3159475929120554,
+      "zone": 5,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 1,
+      "strikes": 2
+     },
+     {
+      "number": 4,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 96.8,
+      "call": "Foul",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": 0.6357365349351635,
+      "pz": 3.8638231548361626,
+      "zone": 12,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 1,
+      "strikes": 2
+     },
+     {
+      "number": 5,
+      "type": "Sweeper",
+      "typeCode": "ST",
+      "mph": 82.4,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": 0.9684475348130275,
+      "pz": 2.4171464548391914,
+      "zone": 14,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 2,
+      "strikes": 2
+     },
+     {
+      "number": 6,
+      "type": "Sweeper",
+      "typeCode": "ST",
+      "mph": 81,
+      "call": "Foul",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": -0.6680588571185831,
+      "pz": 1.2662417828744617,
+      "zone": 13,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 2,
+      "strikes": 2
+     },
+     {
+      "number": 7,
+      "type": "Cutter",
+      "typeCode": "FC",
+      "mph": 92.6,
+      "call": "Foul",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": 0.3986819100895539,
+      "pz": 3.0868665216661517,
+      "zone": 3,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 2,
+      "strikes": 2
+     },
+     {
+      "number": 8,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 96.2,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": -0.07395173378923987,
+      "pz": 4.1503058246229045,
+      "zone": 11,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 3,
+      "strikes": 2
+     },
+     {
+      "number": 9,
+      "type": "Sweeper",
+      "typeCode": "ST",
+      "mph": 81.4,
+      "call": "Foul",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": -0.47575249572991996,
+      "pz": 1.5681259196943182,
+      "zone": 13,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 3,
+      "strikes": 2
+     },
+     {
+      "number": 10,
+      "type": "Changeup",
+      "typeCode": "CH",
+      "mph": 87.5,
+      "call": "Called Strike",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": -0.6705435802157669,
+      "pz": 1.7249685767153093,
+      "zone": 7,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 3,
+      "strikes": 3
+     }
+    ],
+    "hit": null,
+    "league": "mlb"
+   },
+   "headline": null,
+   "summary": null
+  },
+  "game": {
+   "id": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "status": "final",
+   "startsAt": "2026-12-24T17:08:55Z",
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "score": {
+    "away": 2,
+    "home": 9
+   },
+   "situation": null
+  },
+  "players": [
+   {
+    "player": {
+     "id": "pl_mlb668939",
+     "name": "Adley Rutschman",
+     "role": "batter"
+    },
+    "lines": [
+     "0-1, K"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/668939/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb111",
+     "abbreviation": "BOS",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+     "name": "Boston Red Sox",
+     "colors": {
+      "primary": "#0d2b56",
+      "secondary": "#bd3039"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb608331",
+     "name": "Max Fried",
+     "role": "pitcher"
+    },
+    "lines": [
+     "0.2 IP, 0 H, 0 R, 0 BB, 2 K, 16 P"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/608331/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb147",
+     "abbreviation": "NYY",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+     "name": "New York Yankees",
+     "colors": {
+      "primary": "#132448",
+      "secondary": "#c4ced4"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb669224",
+     "name": "Austin Wells",
+     "role": "fielder"
+    },
+    "lines": [],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/669224/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb147",
+     "abbreviation": "NYY",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+     "name": "New York Yankees",
+     "colors": {
+      "primary": "#132448",
+      "secondary": "#c4ced4"
+     },
+     "rank": null
+    }
+   }
+  ]
+ },
+ {
+  "item": {
+   "id": "gm_mlb_final~pa:68",
+   "gameId": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "kind": "play",
+   "side": "home",
+   "sequence": 689990,
+   "occurredAt": "2026-12-24T20:12:18.516Z",
+   "segmentLabel": "Bot 8th",
+   "score": {
+    "away": 2,
+    "home": 9
+   },
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "description": "Spencer Jones strikes out swinging.",
+   "playType": "strikeout",
+   "significance": "routine",
+   "milestone": null,
+   "status": "active",
+   "revisedAt": null,
+   "overturnOf": null,
+   "players": [
+    {
+     "id": "pl_mlb682987",
+     "name": "Spencer Jones",
+     "role": "batter"
+    },
+    {
+     "id": "pl_mlb547973",
+     "name": "Aroldis Chapman",
+     "role": "pitcher"
+    },
+    {
+     "id": "pl_mlb668939",
+     "name": "Adley Rutschman",
+     "role": "fielder"
+    }
+   ],
+   "detail": {
+    "event": "Strikeout",
+    "rbi": 0,
+    "outs": 3,
+    "batSide": "L",
+    "pitchHand": "L",
+    "menOnBase": "Empty",
+    "reviewed": false,
+    "basesBefore": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "basesAfter": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "pitches": [
+     {
+      "number": 1,
+      "type": "Sinker",
+      "typeCode": "SI",
+      "mph": 99,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": 1.521188896110346,
+      "pz": 3.570158001875396,
+      "zone": 12,
+      "zoneTop": 3.5,
+      "zoneBottom": 1.766,
+      "balls": 1,
+      "strikes": 0
+     },
+     {
+      "number": 2,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 98.1,
+      "call": "Swinging Strike",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": 0.35771322055911603,
+      "pz": 4.033013618539246,
+      "zone": 12,
+      "zoneTop": 3.5,
+      "zoneBottom": 1.766,
+      "balls": 1,
+      "strikes": 1
+     },
+     {
+      "number": 3,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 98,
+      "call": "Swinging Strike",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": -0.6296692004155874,
+      "pz": 2.9955424529929524,
+      "zone": 4,
+      "zoneTop": 3.5,
+      "zoneBottom": 1.766,
+      "balls": 1,
+      "strikes": 2
+     },
+     {
+      "number": 4,
+      "type": "Sinker",
+      "typeCode": "SI",
+      "mph": 99.4,
+      "call": "Foul",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": 0.6149743448303477,
+      "pz": 3.8311932903115973,
+      "zone": 12,
+      "zoneTop": 3.5,
+      "zoneBottom": 1.766,
+      "balls": 1,
+      "strikes": 2
+     },
+     {
+      "number": 5,
+      "type": "Splitter",
+      "typeCode": "FS",
+      "mph": 97.1,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": -0.9047131502289198,
+      "pz": -1.450246308929238,
+      "zone": 13,
+      "zoneTop": 3.5,
+      "zoneBottom": 1.766,
+      "balls": 2,
+      "strikes": 2
+     },
+     {
+      "number": 6,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 99.8,
+      "call": "Swinging Strike",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": -1.145888259092071,
+      "pz": 2.2140189151596714,
+      "zone": 13,
+      "zoneTop": 3.5,
+      "zoneBottom": 1.766,
+      "balls": 2,
+      "strikes": 3
+     }
+    ],
+    "hit": null,
+    "league": "mlb"
+   },
+   "headline": null,
+   "summary": null
+  },
+  "game": {
+   "id": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "status": "final",
+   "startsAt": "2026-12-24T17:08:55Z",
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "score": {
+    "away": 2,
+    "home": 9
+   },
+   "situation": null
+  },
+  "players": [
+   {
+    "player": {
+     "id": "pl_mlb682987",
+     "name": "Spencer Jones",
+     "role": "batter"
+    },
+    "lines": [
+     "1-5, 4 K"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/682987/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb147",
+     "abbreviation": "NYY",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+     "name": "New York Yankees",
+     "colors": {
+      "primary": "#132448",
+      "secondary": "#c4ced4"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb547973",
+     "name": "Aroldis Chapman",
+     "role": "pitcher"
+    },
+    "lines": [
+     "1.0 IP, 0 H, 0 R, 0 BB, 3 K, 14 P"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/547973/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb111",
+     "abbreviation": "BOS",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+     "name": "Boston Red Sox",
+     "colors": {
+      "primary": "#0d2b56",
+      "secondary": "#bd3039"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb668939",
+     "name": "Adley Rutschman",
+     "role": "fielder"
+    },
+    "lines": [
+     "0-4, K"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/668939/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb111",
+     "abbreviation": "BOS",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+     "name": "Boston Red Sox",
+     "colors": {
+      "primary": "#0d2b56",
+      "secondary": "#bd3039"
+     },
+     "rank": null
+    }
+   }
+  ]
+ },
+ {
+  "item": {
+   "id": "gm_mlb_final~pa:31",
+   "gameId": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "kind": "play",
+   "side": "away",
+   "sequence": 319990,
+   "occurredAt": "2026-12-24T18:39:55.404Z",
+   "segmentLabel": "Top 5th",
+   "score": {
+    "away": 0,
+    "home": 1
+   },
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "description": "Trevor Story pops out to shortstop George Lombard Jr. in foul territory.",
+   "playType": "field_out",
+   "significance": "routine",
+   "milestone": null,
+   "status": "active",
+   "revisedAt": null,
+   "overturnOf": null,
+   "players": [
+    {
+     "id": "pl_mlb596115",
+     "name": "Trevor Story",
+     "role": "batter"
+    },
+    {
+     "id": "pl_mlb608331",
+     "name": "Max Fried",
+     "role": "pitcher"
+    },
+    {
+     "id": "pl_mlb806146",
+     "name": "George Lombard Jr.",
+     "role": "fielder"
+    }
+   ],
+   "detail": {
+    "event": "Pop Out",
+    "rbi": 0,
+    "outs": 2,
+    "batSide": "R",
+    "pitchHand": "L",
+    "menOnBase": "Empty",
+    "reviewed": false,
+    "basesBefore": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "basesAfter": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "pitches": [
+     {
+      "number": 1,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 95.2,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": 0.1862642014443359,
+      "pz": 5.1015789541985574,
+      "zone": 12,
+      "zoneTop": 3.242,
+      "zoneBottom": 1.636,
+      "balls": 1,
+      "strikes": 0
+     },
+     {
+      "number": 2,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 94.5,
+      "call": "Swinging Strike",
+      "isStrike": true,
+      "isBall": false,
+      "isInPlay": false,
+      "px": -0.9710945296679162,
+      "pz": 2.7973027418612775,
+      "zone": 11,
+      "zoneTop": 3.242,
+      "zoneBottom": 1.636,
+      "balls": 1,
+      "strikes": 1
+     },
+     {
+      "number": 3,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 94.7,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": 0.7661092414498278,
+      "pz": 3.5669336131496303,
+      "zone": 12,
+      "zoneTop": 3.242,
+      "zoneBottom": 1.636,
+      "balls": 2,
+      "strikes": 1
+     },
+     {
+      "number": 4,
+      "type": "Curveball",
+      "typeCode": "CU",
+      "mph": 73.5,
+      "call": "In play, out(s)",
+      "isStrike": false,
+      "isBall": false,
+      "isInPlay": true,
+      "px": -0.21207953816821512,
+      "pz": 1.8688421819030845,
+      "zone": 8,
+      "zoneTop": 3.242,
+      "zoneBottom": 1.636,
+      "balls": 2,
+      "strikes": 1
+     }
+    ],
+    "hit": {
+     "exitVelocity": 87.9,
+     "launchAngle": 63,
+     "distance": 164,
+     "trajectory": "popup"
+    },
+    "league": "mlb"
+   },
+   "headline": null,
+   "summary": null
+  },
+  "game": {
+   "id": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "status": "final",
+   "startsAt": "2026-12-24T17:08:55Z",
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "score": {
+    "away": 2,
+    "home": 9
+   },
+   "situation": null
+  },
+  "players": [
+   {
+    "player": {
+     "id": "pl_mlb596115",
+     "name": "Trevor Story",
+     "role": "batter"
+    },
+    "lines": [
+     "0-2"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/596115/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb111",
+     "abbreviation": "BOS",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+     "name": "Boston Red Sox",
+     "colors": {
+      "primary": "#0d2b56",
+      "secondary": "#bd3039"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb608331",
+     "name": "Max Fried",
+     "role": "pitcher"
+    },
+    "lines": [
+     "4.2 IP, 2 H, 0 R, 1 BB, 5 K, 75 P"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/608331/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb147",
+     "abbreviation": "NYY",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+     "name": "New York Yankees",
+     "colors": {
+      "primary": "#132448",
+      "secondary": "#c4ced4"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb806146",
+     "name": "George Lombard Jr.",
+     "role": "fielder"
+    },
+    "lines": [
+     "0-2, 2 K"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/806146/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb147",
+     "abbreviation": "NYY",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+     "name": "New York Yankees",
+     "colors": {
+      "primary": "#132448",
+      "secondary": "#c4ced4"
+     },
+     "rank": null
+    }
+   }
+  ]
+ },
+ {
+  "item": {
+   "id": "gm_mlb_final~pa:40",
+   "gameId": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "kind": "play",
+   "side": "away",
+   "sequence": 409990,
+   "occurredAt": "2026-12-24T19:01:37.269Z",
+   "segmentLabel": "Top 6th",
+   "score": {
+    "away": 0,
+    "home": 2
+   },
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "description": "Adley Rutschman flies out to second baseman Jazz Chisholm Jr.",
+   "playType": "field_out",
+   "significance": "routine",
+   "milestone": null,
+   "status": "active",
+   "revisedAt": null,
+   "overturnOf": null,
+   "players": [
+    {
+     "id": "pl_mlb668939",
+     "name": "Adley Rutschman",
+     "role": "batter"
+    },
+    {
+     "id": "pl_mlb608331",
+     "name": "Max Fried",
+     "role": "pitcher"
+    },
+    {
+     "id": "pl_mlb665862",
+     "name": "Jazz Chisholm Jr.",
+     "role": "fielder"
+    }
+   ],
+   "detail": {
+    "event": "Flyout",
+    "rbi": 0,
+    "outs": 2,
+    "batSide": "R",
+    "pitchHand": "L",
+    "menOnBase": "Empty",
+    "reviewed": false,
+    "basesBefore": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "basesAfter": {
+     "first": null,
+     "second": null,
+     "third": null
+    },
+    "pitches": [
+     {
+      "number": 1,
+      "type": "Sinker",
+      "typeCode": "SI",
+      "mph": 92.3,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": 2.2375560565986774,
+      "pz": 2.9155045253870813,
+      "zone": 12,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 1,
+      "strikes": 0
+     },
+     {
+      "number": 2,
+      "type": "Sinker",
+      "typeCode": "SI",
+      "mph": 90.9,
+      "call": "Ball",
+      "isStrike": false,
+      "isBall": true,
+      "isInPlay": false,
+      "px": 1.6164670556500853,
+      "pz": 2.863952164279225,
+      "zone": 12,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 2,
+      "strikes": 0
+     },
+     {
+      "number": 3,
+      "type": "Four-Seam Fastball",
+      "typeCode": "FF",
+      "mph": 94,
+      "call": "In play, out(s)",
+      "isStrike": false,
+      "isBall": false,
+      "isInPlay": true,
+      "px": -0.31105711871004815,
+      "pz": 3.745412849148401,
+      "zone": 11,
+      "zoneTop": 3.253,
+      "zoneBottom": 1.642,
+      "balls": 2,
+      "strikes": 0
+     }
+    ],
+    "hit": {
+     "exitVelocity": 75.3,
+     "launchAngle": 46,
+     "distance": 228,
+     "trajectory": "fly_ball"
+    },
+    "league": "mlb"
+   },
+   "headline": null,
+   "summary": null
+  },
+  "game": {
+   "id": "gm_mlb_final",
+   "league": "mlb",
+   "sportsDay": "2026-12-24",
+   "status": "final",
+   "startsAt": "2026-12-24T17:08:55Z",
+   "awayTeam": {
+    "id": "tm_mlb111",
+    "abbreviation": "BOS",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+    "name": "Boston Red Sox",
+    "colors": {
+     "primary": "#0d2b56",
+     "secondary": "#bd3039"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "homeTeam": {
+    "id": "tm_mlb147",
+    "abbreviation": "NYY",
+    "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+    "name": "New York Yankees",
+    "colors": {
+     "primary": "#132448",
+     "secondary": "#c4ced4"
+    },
+    "rank": null,
+    "conference": null
+   },
+   "score": {
+    "away": 2,
+    "home": 9
+   },
+   "situation": null
+  },
+  "players": [
+   {
+    "player": {
+     "id": "pl_mlb668939",
+     "name": "Adley Rutschman",
+     "role": "batter"
+    },
+    "lines": [
+     "0-3, K"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/668939/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb111",
+     "abbreviation": "BOS",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/111.svg",
+     "name": "Boston Red Sox",
+     "colors": {
+      "primary": "#0d2b56",
+      "secondary": "#bd3039"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb608331",
+     "name": "Max Fried",
+     "role": "pitcher"
+    },
+    "lines": [
+     "5.2 IP, 2 H, 0 R, 1 BB, 6 K, 90 P"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/608331/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb147",
+     "abbreviation": "NYY",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+     "name": "New York Yankees",
+     "colors": {
+      "primary": "#132448",
+      "secondary": "#c4ced4"
+     },
+     "rank": null
+    }
+   },
+   {
+    "player": {
+     "id": "pl_mlb665862",
+     "name": "Jazz Chisholm Jr.",
+     "role": "fielder"
+    },
+    "lines": [
+     "1-2"
+    ],
+    "headshotUrl": "https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:silo:current.png/w_120,q_auto:best/v1/people/665862/headshot/silo/current",
+    "team": {
+     "id": "tm_mlb147",
+     "abbreviation": "NYY",
+     "logoUrl": "https://www.mlbstatic.com/team-logos/team-cap-on-dark/147.svg",
+     "name": "New York Yankees",
+     "colors": {
+      "primary": "#132448",
+      "secondary": "#c4ced4"
+     },
+     "rank": null
+    }
+   }
+  ]
+ }
+]

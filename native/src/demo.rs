@@ -13,7 +13,7 @@ use crate::api::*;
 use crate::backend::{Act, Boot, Request, Response};
 use crate::cashout::Effect;
 
-mod entities;
+pub(crate) mod entities;
 
 fn decode<T: DeserializeOwned>(v: Value) -> std::result::Result<T, Error> {
     serde_json::from_value(v).map_err(|e| Error::Transport(format!("demo data: {e}")))
@@ -27,7 +27,6 @@ fn not_found(what: &str) -> Error {
 pub fn respond(req: Request) -> Option<Response> {
     Some(match req {
         Request::Boot => Response::Booted(boot()),
-        Request::Boards => Response::Boards(Ok(games())),
         Request::Older { .. } => return None,
         Request::Day { query, day } => {
             let result = past_day(&query, &day);
@@ -45,6 +44,11 @@ pub fn respond(req: Request) -> Option<Response> {
         }
         Request::Predictions => Response::Predictions(predictions()),
         Request::Fantasy => Response::Fantasy(fantasy()),
+        #[cfg(feature = "phone")]
+        Request::Games(day) => {
+            let games = if day == SPORTS_DAY { crate::api::fantasy_extras::demo::fixture_games(&day) } else { vec![] };
+            Response::Games(day, Ok(games))
+        }
         Request::League(id) => {
             let r = fantasy_league(&id);
             Response::League(id, r)
@@ -71,6 +75,10 @@ fn follows_list() -> Vec<MeFollow> {
                 "team" => json!({ "kind": "team", "teamId": target }),
                 _ => json!({ "kind": "player", "playerId": target }),
             };
+            #[cfg(feature = "phone")]
+            if let Some(f) = crate::phone::following::demo_named(&target) {
+                return Some(f);
+            }
             decode(json!({ "follow": follow, "label": target, "detail": null, "league": "nfl", "logoUrl": null })).ok()
         })
         .collect()
@@ -128,11 +136,11 @@ fn act(a: Act) -> Response {
         Act::Reactions { turn } => Response::Reactions { turn, result: Ok(Default::default()) },
         Act::ReadMarker { read_at, .. } => Response::ReadMarked { read_at, result: Ok(()) },
         Act::LeagueOrder { order, hidden, .. } => Response::LeagueOrdered(Ok(LeagueSettings { order, hidden })),
-        Act::CashOut(Effect::Quote { prediction_id, count, .. }) => {
+        Act::CashOut(Effect::Quote { prediction_id, count, key }) => {
             let combo = prediction_id == "pr_3";
             let held = if combo { 60.0 } else { 40.0 };
             let n = count.unwrap_or(held);
-            Response::Quoted(Ok(CashOutQuote {
+            let q = CashOutQuote {
                 kind: if combo { "combo" } else { "single" }.into(),
                 cash_out_id: if combo { "co_demo_combo".into() } else { "co_demo".into() },
                 prediction_id,
@@ -149,7 +157,8 @@ fn act(a: Act) -> Response {
                 }),
                 expires_at: now_plus(if combo { 300 } else { 30 }),
                 error: None,
-            }))
+            };
+            Response::Quoted(key, Ok(q))
         }
         Act::CashOut(Effect::Poll { cash_out_id }) => {
             let maker = MakerQuote { id: "mq_demo".into(), price: 0.19, gross: 11.4, fees: 0.8, net: 10.6 };
@@ -157,10 +166,16 @@ fn act(a: Act) -> Response {
         }
         Act::CashOut(Effect::Sell { cash_out_id, .. }) => Response::Sold(Ok(demo_cash_out(&cash_out_id, "filled", None))),
         Act::CashOut(Effect::Cancel { .. } | Effect::Refresh) => Response::CashOutClosed,
+        #[cfg(feature = "cash-out")]
+        Act::Sale(a) => Response::Sale(Box::new(crate::phone::cash_out::demo(a))),
         Act::Trades => Response::Trades(Ok(Trading { key: None, spent_today: 0.0, trades: vec![demo_trade("pending")] })),
         Act::Decide { id, approve, .. } => {
             Response::Decided { id, result: Ok(Some(demo_trade(if approve { "filled" } else { "rejected" }))) }
         }
+        #[cfg(feature = "phone")]
+        Act::Roster(a) => Response::Roster(Box::new(crate::phone::moves::demo(a))),
+        #[cfg(feature = "lineup")]
+        Act::Lineup(a) => Response::Lineup(Box::new(crate::phone::lineup::demo(a))),
         Act::Moves(league_id) => {
             let roster: Vec<crate::api::actions::RosterPlayer> = fantasy()
                 .ok()
@@ -190,7 +205,10 @@ fn act(a: Act) -> Response {
             let result = if roster.is_empty() {
                 Err(not_found("Fantasy league"))
             } else {
-                Ok(MoveOptions { enabled: true, roster, budget: None, moves: vec![] })
+                {
+                    let lands_on = Some(crate::api::actions::LandsOn { period: 13, date: None, is_now: true });
+                    Ok(MoveOptions { enabled: true, roster, budget: None, lands_on, moves: vec![] })
+                }
             };
             Response::Moves { league_id, result }
         }
@@ -216,6 +234,7 @@ fn act(a: Act) -> Response {
                 bid: None,
                 status: status.into(),
                 reason: None,
+                lands_on: None,
                 created_at: now_plus(0),
             });
             Response::MoveMade { league_id, move_id, result }
@@ -223,6 +242,8 @@ fn act(a: Act) -> Response {
         Act::Viewer => Response::Viewer(boot().map(|b| b.me)),
         Act::More(ask, before) => Response::More(ask.demo(before)),
         Act::Extra(a) => Response::Extra(crate::api::fantasy_extras::demo::act(a)),
+        #[cfg(feature = "phone")]
+        Act::Phone(a) => Response::Phone(a.demo()),
     }
 }
 
@@ -1028,7 +1049,7 @@ pub fn detail(game_id: &str) -> std::result::Result<GameDetail, Error> {
     let game = games().into_iter().find(|g| g.id == game_id).ok_or_else(|| not_found("Game"))?;
     let mut items: Vec<TimelineItem> = items().into_iter().filter(|i| i.game_id == game_id).collect();
     items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
-    Ok(GameDetail { game, box_score: None, items })
+    Ok(GameDetail { game, box_score: None, items, preview: None, kalshi: None })
 }
 
 // ---------------------------------------------------------------- Predictions and Fantasy (mock)
@@ -1195,6 +1216,7 @@ pub fn players(
         return Err(not_found("Fantasy league"));
     }
     let all = [
+        // When their Team plays next, days and Eastern hours on from the demo's Saturday.
         ("Jaxon Smith-Njigba", "SEA", "WR", 61.2, false, "12.4", "7.1"),
         ("Rico Dowdle", "DAL", "RB", 48.0, false, "10.9", "4.2"),
         ("Tucker Kraft", "GB", "TE", 39.5, true, "9.8", "5.0"),
@@ -1202,6 +1224,20 @@ pub fn players(
         ("Jalen McMillan", "TB", "WR", 22.7, true, "8.1", "3.3"),
         ("Tyjae Spears", "TEN", "RB", 18.4, false, "7.6", "1.8"),
     ];
+    // Tonight, tomorrow, and a bye.
+    let next = |i: usize| {
+        let (days, hour, home, against) = [
+            (1, 16, true, "ARI"),
+            (0, 20, false, "CHI"),
+            (1, 13, true, "MIN"),
+            (8, 16, false, "KC"),
+            (2, 20, true, "ATL"),
+            (1, 13, false, "HOU"),
+        ][i];
+        let day = chrono::NaiveDate::parse_from_str(SPORTS_DAY, "%Y-%m-%d").unwrap_or_default() + chrono::Duration::days(days);
+        let at = day.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc() + chrono::Duration::hours(hour + 5);
+        json!({ "startsAt": at.timestamp_millis(), "opponent": against, "home": home, "tbd": false })
+    };
     let words: Vec<String> = query.q.split_whitespace().map(|w| w.to_lowercase()).collect();
     let rows: Vec<Value> = all
         .iter()
@@ -1214,7 +1250,7 @@ pub fn players(
         .map(|(i, p)| {
             json!({ "espnId": 5000 + i, "name": p.0, "positionId": null, "proTeamId": null, "teamAbbrev": p.1, "injury": null,
                     "owned": p.3, "ownedChange": 0.4, "waivers": p.4, "projected": null, "stats": { "season": null, "recent": null },
-                    "nextGame": null, "cells": { "pos": p.2, "own": format!("{}%", p.3), "avg": p.5, "proj": p.6 } })
+                    "nextGame": next(i), "cells": { "pos": p.2, "own": format!("{}%", p.3), "avg": p.5, "proj": p.6 } })
         })
         .collect();
     decode(json!({

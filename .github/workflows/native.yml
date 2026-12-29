@@ -120,6 +120,45 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # The iPhone app is the same code with other features on (docs/design/iphone.md). Its own job, so
+  # it runs beside the Mac's checks, and a Mac release doesn't wait on it.
+  phone:
+    name: Native (iPhone)
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      PBT_SEED: '1'
+      # Its tests draw whole screens: seven times faster with a little optimization, which more
+      # than pays for the slower build.
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: clippy
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native
+      - run: cargo clippy --all-targets --features cash-out,lineup -- -D warnings
+      # The code only an iPhone compiles; the app itself is built by ios-testflight.yml.
+      - run: cargo clippy --lib --target aarch64-apple-ios --features cash-out,lineup -- -D warnings
+      - run: cargo test --features cash-out,lineup
+
   release:
     name: Release (macOS, ${{ github.ref_name == 'main' && 'stable' || 'beta' }})
     needs: native

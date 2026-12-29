@@ -52,6 +52,12 @@ impl Reactions {
         self.mine.get(item_id)?.emoji.as_deref()
     }
 
+    /// Whether what the Viewer gave it, or that they gave nothing, has been read or chosen here.
+    #[cfg(feature = "phone")]
+    pub fn knows(&self, item_id: &str) -> bool {
+        self.mine.contains_key(item_id)
+    }
+
     /// Items as a page or Game Detail read them; those without Reactions say nothing.
     fn read_items(&mut self, items: &[TimelineItem]) {
         for it in items {
@@ -111,6 +117,12 @@ impl State {
     /// The Viewer's Reaction to a Play, given anywhere.
     pub fn my_reaction(&self, item_id: &str) -> Option<&str> {
         self.account.reactions.mine(item_id)
+    }
+
+    /// The Viewer's Reactions in items the phone read for itself.
+    #[cfg(feature = "phone")]
+    pub(crate) fn note_items(&mut self, items: &[TimelineItem]) {
+        self.account.reactions.read_items(items);
     }
 
     /// React to a Play (the same emoji again clears it).

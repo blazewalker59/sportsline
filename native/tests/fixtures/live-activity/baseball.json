@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_5",
+      "league": "MLB",
+      "state": "live",
+      "period": "Top 7",
+      "clock": null,
+      "away": {
+        "abbr": "NYY",
+        "logo": "mlb/nyy",
+        "color": "#003087",
+        "score": 3
+      },
+      "home": {
+        "abbr": "BOS",
+        "logo": "mlb/bos",
+        "color": "#BD3039",
+        "score": 2
+      },
+      "url": "/?game=gm_5&day=2026-12-26"
+    }
+  ],
+  "more": 0,
+  "line": {
+    "text": "Aaron Judge homers (41) on a fly ball to left field.",
+    "moment": true,
+    "scored": "away"
+  },
+  "stakes": []
+}

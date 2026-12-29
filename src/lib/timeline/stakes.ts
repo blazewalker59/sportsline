@@ -118,9 +118,14 @@ export function stakeIndex(
   return { starters, starterTeams, legs, predictionGames }
 }
 
-/** Anything to tag plays with: "Affects me" is worth offering. */
+/** Anything to tag plays with: "Mine" is worth offering. */
 export function hasStakes(index: StakeIndex): boolean {
   return index.starters.size > 0 || index.legs.size > 0
+}
+
+/** Anything the Outlook could speak of: a team to win names no Player. */
+export function hasOutlook(index: StakeIndex): boolean {
+  return hasStakes(index) || index.predictionGames.size > 0
 }
 
 /** A Player's name as a tag shows it: "Brunson", not "Jalen Brunson". */
@@ -146,7 +151,7 @@ export function itemStakes(
   const names = hits.filter((h) => h.side === side).map((h) => h.name)
   const fantasy = names.length ? { side, names: [...new Set(names)] } : null
   if (!fantasy && legs.length === 0) return null
-  // "Affects me": the Viewer's own Starter, or one of their Legs.
+  // "Mine": the Viewer's own Starter, or one of their Legs.
   return {
     affectsMe: fantasy?.side === 'mine' || legs.length > 0,
     fantasy,

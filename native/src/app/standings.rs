@@ -49,6 +49,12 @@ impl State {
         true
     }
 
+    /// Read, or being read, lately enough; a read that failed counts, so a screen that asks each frame
+    /// doesn't ask again and again.
+    pub fn standings_fresh(&self, league: League) -> bool {
+        self.standings.read.get(&league).is_some_and(|(_, at)| at.elapsed() < FRESH)
+    }
+
     /// Read them unless they just were; what's there stays up meanwhile.
     pub(super) fn want_standings(&mut self, league: League) {
         if self.standings.read.get(&league).is_none_or(|(l, at)| at.elapsed() >= FRESH || matches!(l, Load::Failed(_))) {
