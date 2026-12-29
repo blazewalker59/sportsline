@@ -224,6 +224,8 @@ The Viewer's own Reactions, newest first, 50 a page, each with its Play: the web
 
 The Predictions screen's main view: the Viewer's Kalshi link and their Predictions (every open one, then the last 100 settled), each with its chance, value, last day's odds and Legs (with each Leg's Game and Progress). Schema: `predictions.response.json`.
 
+A Leg's `status` is `pending`, `won` or `lost`. One that settled in between (a Player who never played) is over but neither: it stays `pending`, with `settled: "between"`, and its `chance` is what it settled at for the Viewer's side (0.73 pays 73% of the Combo). Don't show it as still to play.
+
 `linked` is false (and `connection` null, `predictions` empty) until the Viewer links a read-only Kalshi key in the web app: say so and point them there. `connection.status` is `error` (with `lastError`) when the key stopped working.
 
 ### `GET /api/v1/predictions/record`

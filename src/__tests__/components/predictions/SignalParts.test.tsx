@@ -5,6 +5,8 @@ import {
   LegDots,
   arrowOf,
   legGlyph,
+  legPending,
+  legWords,
   toneOf,
 } from '@/components/predictions/PredictionParts'
 import { dayChange } from '@/components/predictions/PredictionPortfolio'
@@ -39,12 +41,21 @@ describe('Signal parts for Predictions', () => {
     expect(arrowOf(-1.1)).toBe('▼')
   })
 
-  it('draws Legs as glyphs: ● won, ◐ to play, ○ lost', () => {
-    expect([legGlyph('won'), legGlyph('pending'), legGlyph('lost')]).toEqual([
-      '●',
-      '◐',
-      '○',
+  it('draws Legs as glyphs: ● won, ◐ to play, ○ lost, – between', () => {
+    const legs = [
+      { status: 'won' },
+      { status: 'pending' },
+      { status: 'lost' },
+      { status: 'pending', settled: 'between' },
+    ] as const
+    expect(legs.map(legGlyph)).toEqual(['●', '◐', '○', '–'])
+    expect(legs.map(legWords)).toEqual([
+      'Hit',
+      'To play',
+      'Missed',
+      'Settled in between',
     ])
+    expect(legs.map(legPending)).toEqual([false, true, false, false])
     const html = renderToStaticMarkup(
       <LegDots
         legs={(['won', 'pending', 'lost'] as const).map((status) => ({

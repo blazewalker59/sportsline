@@ -78,6 +78,16 @@ const by = (...players: Array<{ id: string; name: string }>) =>
   })
 
 describe('stakes', () => {
+  it('leaves out a Leg that settled in between: it’s over', () => {
+    const p = prediction()
+    const over = {
+      ...p,
+      legs: p.legs.map((l) => ({ ...l, settled: 'between' as const })),
+    }
+    expect(stakeIndex([], [p]).legs.size).toBe(1)
+    expect(stakeIndex([], [over]).legs.size).toBe(0)
+  })
+
   const index = stakeIndex([league()], [prediction()])
 
   it('names the Viewer’s Starter, theirs winning over the opponent’s', () => {

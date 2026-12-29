@@ -835,6 +835,12 @@ export const legViewSchema = z
     /** The chance this Leg goes the Viewer's way (0–1), if priced. */
     chance: z.number().nullable(),
     status: z.enum(['pending', 'won', 'lost']),
+    /**
+     * Over, but neither won nor lost: its market settled in between (a
+     * Player who never played), and `chance` is what it settled at. Its
+     * `status` stays `pending`, for apps from before this field.
+     */
+    settled: z.enum(['between']).optional(),
     game: gameSummarySchema.nullable(),
     playerId: z.string().nullable(),
     playerName: z.string().nullable(),

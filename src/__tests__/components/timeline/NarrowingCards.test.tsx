@@ -175,6 +175,19 @@ describe('Prediction cards', () => {
     )
   })
 
+  it('a Leg settled in between says so, not that it’s to play', () => {
+    const p = combo()
+    p.legs[2] = { ...p.legs[2], settled: 'between', chance: 0.73 }
+    board([page.prediction(p)])
+    const leg = cardFor('prediction:pred_combo').querySelectorAll<HTMLElement>(
+      '[data-leg]',
+    )[2]
+    expect(within(leg).getByRole('img').getAttribute('aria-label')).toBe(
+      'Settled in between',
+    )
+    expect(leg.textContent).toContain('Settled 73%')
+  })
+
   it('a combo lists its Legs compactly, with hit marks and progress', () => {
     board([page.prediction(combo())])
     const card = cardFor('prediction:pred_combo')

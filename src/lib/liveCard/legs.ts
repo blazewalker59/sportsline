@@ -8,6 +8,7 @@ import { cut } from './words'
 import type { CardLeg, CardStake, CardStarter } from './schema'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { GameBox, League } from '@/lib/model/types'
+import { legState } from '@/lib/kalshi/legState'
 import { progressOf, statOf, targetOf } from '@/lib/kalshi/props'
 
 export const MAX_LEGS = 5
@@ -165,10 +166,10 @@ function legOf(leg: LegIn): { who: string; player: boolean; row: CardLeg } {
   }
 
   const state = ((): CardLeg['state'] => {
-    if (settled(market?.result))
-      return market!.result === leg.side ? 'hit' : 'missed'
-    // Settled in between: over, neither hit nor missed.
-    if (market?.result === 'scalar') return 'void'
+    const settledAs = legState(leg.side, market?.result)
+    if (settledAs === 'won') return 'hit'
+    if (settledAs === 'lost') return 'missed'
+    if (settledAs === 'between') return 'void'
     // A count only goes up, but for a correction: read afresh each time, so
     // one taken back opens the Leg again. A lead can always turn.
     if (stat && !spread && target !== null && now !== null && now >= target)
