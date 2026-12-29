@@ -152,6 +152,10 @@ _Avoid_: bookmark, last seen
 What happened while the Viewer was away, offered at the top of the Timeline when they return past their Read Marker: the Finals and the key Plays since then. Dismissing it does not move the Read Marker.
 _Avoid_: recap, digest, summary
 
+**Last night**:
+What the Sports Day before today came to for one Viewer: the Predictions it settled, where it left each Matchup, and the Plays that decided them. Its card is on Games in the morning, until it's dismissed or the day's first Game (noon Eastern if that's earlier); Settings always opens it. A Prediction belongs to the night of the last of its Games to have begun when it settled, one sold early to the night it was sold.
+_Avoid_: recap, daily digest, summary (Catch-up is what happened since the Viewer last looked)
+
 **Reaction**:
 A Viewer's one-emoji response to a Play. Each Viewer has at most one Reaction per Play; reacting again replaces it.
 _Avoid_: like, emote
@@ -204,6 +208,10 @@ _Avoid_: tracker, status
 A Viewer selling an open Prediction back on Kalshi from its sheet, all of it or some contracts, held to confirm. A single sells into its market at the price shown, or up to 2¢ under it, whatever fills at once; a Combo has no order book, so Sportsline asks Kalshi's market makers for a quote and sells at the price the Viewer accepts. It only ever sells what the Viewer holds, with their trade key (docs/adr/0012). Beside it, Open in Kalshi takes them to the market there (a Combo to their portfolio).
 _Avoid_: sell, close, exit (say cash out)
 
+**Winning image**:
+A won Prediction as a picture to share from its sheet, as a post or a story: the profit after fees, what went in and came back, and each Leg with what it came to, or the same with no money on it. Offered only when the profit is certain: settled, every Leg won, none of it sold early. The server says where each thing goes; the Viewer's own device draws it, so no address ever holds it (docs/adr/0019).
+_Avoid_: card, slip, receipt
+
 **Fantasy league**:
 A Viewer's fantasy league: on ESPN (football, basketball or baseball), read through their ESPN connection, or on Sleeper (football), read through their Sleeper connection. The Viewer's own Fantasy team in it, and this scoring period's Matchup; both providers' leagues look and behave the same.
 _Avoid_: league (that's a sports League), contest
@@ -246,6 +254,10 @@ _Avoid_: hot pickup, breakout
 
 **Lineup change**:
 A Viewer moving their own Players between starting places, the bench and IR in an ESPN league, for today or a later day, under the same opt-in as Roster moves (docs/adr/0010). All of it is made or none; a Player whose Game has started, by ESPN's word, can't be moved. Not on Sleeper.
+
+**Lineup guard**:
+The check that finds a Viewer’s own Starters who are out with a Game still to come, who on their bench can take each one’s place, and the time it’s too late. Said once in an Alert that opens Quick lineup filled in, and on the league in the Fantasy tab. Head-to-head leagues only; on Sleeper, or with Roster moves off, it can’t be set from here (docs/adr/0018).
+_Avoid_: injury alert, auto-sub (nothing is changed)
 
 **Roster move**:
 A change a Viewer makes to their own Fantasy team in an ESPN league from Sportsline: adding a free agent, claiming a Player on waivers (with a bid where the league has a budget) or dropping a Player, any of them with a drop. Off until the Viewer turns roster moves on for their ESPN connection, and made only when they confirm one; sent to ESPN once, then done, pending (a claim before waivers run), lost, refused with ESPN’s reason, or unknown until the league’s next syncs settle it (docs/adr/0010). Not on Sleeper, which has no way to make one.

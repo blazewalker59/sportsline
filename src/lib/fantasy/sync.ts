@@ -17,6 +17,7 @@ import {
   sql,
 } from 'drizzle-orm'
 import { shouldRecord } from './race'
+import { recordNight } from './night'
 import {
   EspnError,
   availablePlayers,
@@ -37,6 +38,7 @@ import {
   readEspnActivity,
 } from './activity'
 import { discoverLeagues } from './discovery'
+import { guardEspn } from './guardRead'
 import { liveProjected } from './liveProjection'
 import { countsInMatchupWindow, matchupWindow } from './schedule'
 import {
@@ -485,6 +487,7 @@ export async function storeMatchup(
     await attachMatchup(db, row, view)
     await storePlayers(db, row.id, view)
     await recordRacePoint(db, row.id, view)
+    await recordNight(db, row.id, view)
   }
   await db
     .update(fantasyLeagues)
@@ -757,6 +760,7 @@ export async function syncLeague(
   session: EspnSession,
   row: typeof fantasyLeagues.$inferSelect,
 ): Promise<MatchupView | null> {
+  const asOf = new Date()
   let league
   let season = row.season
   try {
@@ -800,6 +804,14 @@ export async function syncLeague(
     standings: readStandings(league, teamId),
     ...kept,
   })
+  if (view)
+    await guardEspn(db, row, {
+      league,
+      season,
+      swid: session.swid,
+      view,
+      asOf,
+    })
   return view
 }
 

@@ -1,0 +1,13 @@
+{
+  "title": "last-night-dismiss.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "sportsDay": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "sportsDay"
+  ]
+}

@@ -31,7 +31,7 @@ pub(super) fn on_power(s: &mut State, ev: PowerEvent, _: &mut Tx) {
 
 impl State {
     /// Someone to act as (Reactions and Follows need a Viewer, or the demo's).
-    fn signed_in_or_demo(&self) -> bool {
+    pub fn signed_in_or_demo(&self) -> bool {
         matches!(self.auth, super::Auth::SignedIn { .. } | super::Auth::Demo)
     }
 

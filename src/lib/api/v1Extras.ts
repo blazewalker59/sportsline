@@ -52,6 +52,12 @@ import {
   whoHasIdInput,
 } from '@/lib/fantasy/extrasRead'
 
+import {
+  dismissLastNight,
+  lastNightInput,
+  readLastNight,
+} from '@/lib/lastNight/read'
+
 const NO_LEAGUE = 'No such Fantasy league'
 
 const get = (pattern: RegExp, handle: Route['handle']): Route => ({
@@ -127,6 +133,16 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
     if (!detail) throw new UserError('No such Prediction', 404)
     return detail
   }),
+
+  // ─── Last night (src/lib/lastNight) ─────────────────────────────────────
+  get(/^\/last-night$/, ({ ctx }) => readLastNight(ctx)),
+  {
+    method: 'POST',
+    pattern: /^\/last-night\/dismiss$/,
+    scope: 'account',
+    handle: ({ ctx, body }) =>
+      dismissLastNight(ctx, lastNightInput.parse(body)),
+  },
 
   // ─── Fantasy extras ─────────────────────────────────────────────────────
   get(/^\/fantasy\/([^/]+)\/race$/, async ({ ctx, params: [id] }) =>

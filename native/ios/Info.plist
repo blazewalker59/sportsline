@@ -33,6 +33,8 @@
   <!-- The live card (docs/design/iphone.md): the server updates it as often as a game needs. -->
   <key>NSSupportsLiveActivities</key><true/>
   <key>NSSupportsLiveActivitiesFrequentUpdates</key><true/>
+  <!-- Save Image, in the share sheet. It only ever adds. -->
+  <key>NSPhotoLibraryAddUsageDescription</key><string>Saves the image you share.</string>
   <key>UILaunchScreen</key><dict/>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>metal</string></array>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>

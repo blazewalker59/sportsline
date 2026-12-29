@@ -108,6 +108,7 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     if let Some(e) = &s.error {
         page = page.child(trouble("Can’t read this right now.", e, s.page_loading, k));
     }
+    page = page.children(super::last_night::card(s, k));
     let games = s.board_games();
     // Not linked: there's no portfolio to head the page with.
     if !matches!(s.setup.as_deref(), Some("predictions" | "fantasy")) {

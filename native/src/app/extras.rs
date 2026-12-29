@@ -13,6 +13,7 @@ use super::{Load, State, Tab};
 use crate::api::accounts::Point;
 use crate::api::actions::{ActionError, new_key};
 use crate::api::alerts::AlertLevels;
+use crate::api::last_night::LastNight;
 use crate::api::record::{OddsWindow, PredictionDetail, PredictionMove, RangeKey, RecordQuery, RecordSummary, fake, local_zone};
 use crate::api::sharp::{PickOutcome, PriceDisplay, Slate};
 use crate::api::{self, Client, League, MeFollow};
@@ -67,6 +68,10 @@ pub struct More {
     /// failure is said).
     #[cfg(feature = "phone")]
     pub rereading: Option<bool>,
+    /// Last night, the Sports Day it was read on and when; and the night whose card was put away here.
+    pub night: Load<LastNight>,
+    pub night_read: Option<(String, std::time::Instant)>,
+    pub night_dismissed: Option<String>,
     pub alerts: Load<AlertLevels>,
     pub price_display: PriceDisplay,
     pub settings_tab: SettingsTab,
@@ -95,6 +100,9 @@ impl More {
             odds_window: OddsWindow::Life,
             #[cfg(feature = "phone")]
             rereading: None,
+            night: Load::Idle,
+            night_read: None,
+            night_dismissed: None,
             alerts: Load::Idle,
             price_display: PriceDisplay::default(),
             settings_tab: SettingsTab::default(),
@@ -121,6 +129,8 @@ pub enum Ask {
     History,
     Record(RecordQuery),
     Odds(String),
+    Night,
+    DismissNight { key: String, sports_day: String },
     Alerts,
     SetAlerts { key: String, levels: AlertLevels },
     SetPriceDisplay { key: String, display: PriceDisplay },
@@ -133,7 +143,9 @@ pub enum Answer {
     Slate(R<Option<Slate>>),
     History(R<Vec<PickOutcome>>),
     Record(RecordQuery, Box<R<RecordSummary>>),
-    Odds(String, R<PredictionDetail>),
+    Odds(String, Box<R<PredictionDetail>>),
+    Night(Box<R<LastNight>>),
+    NightDismissed(Result<(), ActionError>),
     Alerts(R<AlertLevels>),
     AlertsSaved { sent: AlertLevels, before: AlertLevels, result: Result<AlertLevels, ActionError> },
     PriceDisplaySaved { sent: PriceDisplay, before: PriceDisplay, result: Result<PriceDisplay, ActionError> },
@@ -154,8 +166,10 @@ impl Ask {
             }
             Ask::Odds(id) => {
                 let r = c.prediction_detail(&id, OddsWindow::Life);
-                Answer::Odds(id, r)
+                Answer::Odds(id, Box::new(r))
             }
+            Ask::Night => Answer::Night(Box::new(c.last_night())),
+            Ask::DismissNight { key, sports_day } => Answer::NightDismissed(c.dismiss_last_night(&key, &sports_day)),
             Ask::Alerts => Answer::Alerts(c.alert_levels()),
             Ask::SetAlerts { key, levels } => {
                 Answer::AlertsSaved { sent: levels, before: before.levels, result: c.set_alert_levels(&key, &levels) }
@@ -186,8 +200,10 @@ impl Ask {
                     })?;
                     Ok(demo_life(&p))
                 });
-                Answer::Odds(id, r)
+                Answer::Odds(id, Box::new(r))
             }
+            Ask::Night => Answer::Night(Box::new(Ok(demo_night()))),
+            Ask::DismissNight { .. } => Answer::NightDismissed(Ok(())),
             Ask::Alerts => Answer::Alerts(Ok(DEMO_ALERTS.lock().map(|g| *g).unwrap_or_default())),
             Ask::SetAlerts { levels, .. } => {
                 if let Ok(mut g) = DEMO_ALERTS.lock() {
@@ -210,6 +226,13 @@ pub struct Before {
     pub display: PriceDisplay,
 }
 
+/// The demo's night, always this morning's.
+fn demo_night() -> LastNight {
+    let mut n: LastNight = serde_json::from_str(include_str!("../demo/last-night.json")).expect("the demo's Last night");
+    n.card_until = (Utc::now() + chrono::Duration::hours(3)).to_rfc3339();
+    n
+}
+
 static DEMO_ALERTS: std::sync::Mutex<AlertLevels> = std::sync::Mutex::new(AlertLevels {
     following: api::alerts::FollowingLevel::Scores,
     predictions: api::alerts::PredictionLevel::Key,
@@ -220,7 +243,8 @@ static DEMO_ALERTS: std::sync::Mutex<AlertLevels> = std::sync::Mutex::new(AlertL
 /// slow drift and a few scoring plays, so the chart has a life to show.
 fn demo_life(p: &crate::api::accounts::Prediction) -> PredictionDetail {
     let Some(first) = p.history.first().map(|h| h.chance) else {
-        return PredictionDetail { history: vec![], entry_chance: p.entry_chance, moves: vec![] };
+        let share = (p.result.as_deref() == Some("won")).then(|| serde_json::from_str(include_str!("../demo/posters.json")).ok()).flatten();
+        return PredictionDetail { history: vec![], entry_chance: p.entry_chance, moves: vec![], share };
     };
     let now = Utc::now();
     let hours = 30;
@@ -256,7 +280,7 @@ fn demo_life(p: &crate::api::accounts::Prediction) -> PredictionDetail {
             color: Some("#f58426".into()),
         },
     ];
-    PredictionDetail { history, entry_chance: p.entry_chance, moves }
+    PredictionDetail { history, entry_chance: p.entry_chance, moves, share: None }
 }
 
 fn demo_college() -> Vec<MeFollow> {
@@ -386,6 +410,39 @@ impl State {
             }
         }
         self.ask(Ask::Odds(id.to_string()));
+    }
+
+    /// Read Last night, unless it has been on this Sports Day and lately.
+    pub fn want_night(&mut self) {
+        let today = self.view.today.clone();
+        let lately = |(day, at): &(String, std::time::Instant)| *day == today && at.elapsed().as_secs() < 300;
+        if !self.more.night_read.as_ref().is_some_and(lately) {
+            self.read_night();
+        }
+    }
+
+    pub fn read_night(&mut self) {
+        let today = self.view.today.clone();
+        // Another day's isn't last night's.
+        if self.more.night.ready().is_none() || self.more.night_read.as_ref().is_some_and(|(day, _)| *day != today) {
+            self.more.night = Load::Loading;
+        }
+        self.more.night_read = Some((today, std::time::Instant::now()));
+        self.ask(Ask::Night);
+    }
+
+    /// The night whose card is up: something happened in it, and it hasn't been put away or run out.
+    pub fn night_card(&self) -> Option<&LastNight> {
+        let n = self.more.night.ready()?;
+        let away = n.dismissed || self.more.night_dismissed.as_ref() == Some(&n.sports_day);
+        (n.eventful && !away && n.in_time(Utc::now())).then_some(n)
+    }
+
+    /// Gone at once, and on the Viewer's other devices once the server has it.
+    pub fn dismiss_night(&mut self) {
+        let Some(sports_day) = self.more.night.ready().map(|n| n.sports_day.clone()) else { return };
+        self.more.night_dismissed = Some(sports_day.clone());
+        self.ask(Ask::DismissNight { key: new_key(), sports_day });
     }
 
     /// The college Teams to opt in to (once).
@@ -535,9 +592,14 @@ impl State {
                 _ => return false,
             },
             Answer::Odds(id, r) => {
+                let r = *r;
                 self.more.odds.entry(id).or_insert(Load::Idle).settle(r);
             }
             Answer::CollegeTeams(r) => self.more.college = Load::from(r),
+            Answer::Night(r) => self.more.night.settle(*r),
+            // It stays away here; another device may still show it.
+            Answer::NightDismissed(Err(e)) => crate::log::warn("night", format!("couldn't put the card away: {e:?}")),
+            Answer::NightDismissed(Ok(())) => {}
             Answer::Alerts(r) => self.more.alerts = Load::from(r),
             Answer::AlertsSaved { sent, before, result } => match result {
                 Ok(saved) => {

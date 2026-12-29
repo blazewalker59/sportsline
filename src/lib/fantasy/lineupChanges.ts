@@ -14,6 +14,7 @@ import {
   postMove,
   quickSchedule,
 } from './client'
+import { clearGuard, dropPostponed } from './guardRead'
 import {
   CHANGES_PER_HOUR,
   landing,
@@ -244,6 +245,7 @@ export async function readLineup(
     return false
   })
   if (fresh.length > 0) await attachOurs(db, row, fresh)
+  await dropPostponed(db, row.sport, view)
   const waiting = await db
     .select()
     .from(lineupChanges)
@@ -438,6 +440,7 @@ export async function changeLineup(
     .update(lineupChanges)
     .set(outcome)
     .where(eq(lineupChanges.id, request.changeId))
+  if (outcome.status === 'done') await clearGuard(db, row.id)
   if (outcome.status === 'unknown')
     await reportError(
       env,

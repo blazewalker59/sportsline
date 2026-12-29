@@ -13,6 +13,7 @@ import {
   keepLeague,
   storeMatchup,
 } from '../sync'
+import { guardSleeper } from '../guardRead'
 import {
   SleeperError,
   league as fetchLeague,
@@ -163,6 +164,7 @@ async function syncLeague(
   data: WeekData,
   found: Map<string, SleeperPlayerInfo>,
 ): Promise<void> {
+  const asOf = new Date()
   const week = await readWeek(row.leagueId, state, data, found)
   const mine = myRoster(week.rosters, userId)
   const standings = readSleeperStandings({
@@ -193,6 +195,13 @@ async function syncLeague(
     lastError: null,
     standings,
     ...kept,
+  })
+  await guardSleeper(db, row, {
+    view,
+    taxi: mine.taxi ?? [],
+    week: week.week,
+    season: Number(state.season),
+    asOf,
   })
 }
 

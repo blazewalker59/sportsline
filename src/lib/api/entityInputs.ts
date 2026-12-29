@@ -7,6 +7,7 @@
 
 import { teamGameInput } from './entityRoutes'
 import { playDetailInput } from '@/lib/games/playDetail'
+import { lastNightInput } from '@/lib/lastNight/read'
 import { playerIdInput, playerPageInput } from '@/lib/players/read'
 import { standingsInput } from '@/lib/standings/read'
 import { teamIdInput } from '@/lib/teams/read'
@@ -43,4 +44,5 @@ export const ENTITY_INPUTS = {
   'live-activity-show.input': cardShowInput,
   'live-activity-card.input': cardUpdateTokenInput,
   'live-activity-card-remove.input': cardRemovedInput,
+  'last-night-dismiss.input': lastNightInput,
 } as const

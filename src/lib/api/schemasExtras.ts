@@ -163,6 +163,64 @@ export const predictionMoveSchema = z
 /** The windows a Prediction's odds are read over. */
 export const ODDS_WINDOWS = ['life', 'day'] as const
 
+/**
+ * One mark of an image a device draws itself, in order, over its
+ * background. Lengths are in the image's own pixels.
+ */
+export const posterMarkSchema = z
+  .discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('box'),
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+      /** #rrggbb, or #rrggbbaa. */
+      color: z.string(),
+      radius: z.number(),
+    }),
+    z.object({
+      kind: z.literal('text'),
+      text: z.string(),
+      /** Inter, Space Mono (bold) or Doto. */
+      face: z.enum(['sans', 'mono', 'dots']),
+      weight: z.number(),
+      size: z.number(),
+      /** Its left edge, or its right edge when it's aligned right. */
+      x: z.number(),
+      /** Its baseline; with `middle`, the middle of its capitals. */
+      y: z.number(),
+      middle: z.boolean(),
+      align: z.enum(['left', 'right']),
+      color: z.string(),
+      /** Between letters, in ems. */
+      tracking: z.number(),
+      /** Drawn smaller, whole, when it would be wider. */
+      maxWidth: z.number(),
+    }),
+  ])
+  .meta({ id: 'PosterMark' })
+
+const posterSchema = z
+  .object({
+    width: int(),
+    height: int(),
+    background: z.string(),
+    marks: z.array(posterMarkSchema),
+  })
+  .meta({ id: 'Poster' })
+
+/** A won Prediction to share: 1080 by 1350 and 1080 by 1920. */
+export const postersSchema = z
+  .object({
+    post: posterSchema,
+    story: posterSchema,
+    /** The same with no amount of money on them. */
+    hiddenPost: posterSchema,
+    hiddenStory: posterSchema,
+  })
+  .meta({ id: 'Posters' })
+
 /** `GET /api/v1/predictions/{id}`: its odds and the plays that moved them. */
 export const predictionDetailSchema = z
   .object({
@@ -176,8 +234,99 @@ export const predictionDetailSchema = z
     entryChance: z.number().nullable(),
     /** At most 60, oldest first, within the window. */
     moves: z.array(predictionMoveSchema),
+    /**
+     * Its image to share, for the device to draw. Null unless it won and
+     * its profit is certain (part of it sold, and it isn't).
+     */
+    share: postersSchema.nullable().optional(),
   })
   .meta({ id: 'PredictionDetail' })
+
+const nightSideSchema = z.object({
+  name: z.string(),
+  score: z.number(),
+})
+
+/** `GET /api/v1/last-night`: what the last finished Sports Day came to. */
+export const lastNightSchema = z
+  .object({
+    /** The Sports Day it's about (YYYY-MM-DD). */
+    sportsDay: z.string(),
+    /** Something settled or a Matchup moved: worth a card. */
+    eventful: z.boolean(),
+    /** The Viewer put its card away, on any device. */
+    dismissed: z.boolean(),
+    /** When its card goes by itself: today's first Game, or noon Eastern. */
+    cardUntil: z.string(),
+    /** Null without a Kalshi link. */
+    predictions: z
+      .object({
+        /** The rows' sum; null when one sold isn't priced yet. */
+        total: z.number().nullable(),
+        won: int(),
+        lost: int(),
+        staked: z.number(),
+        /** The largest first, either way. */
+        rows: z.array(
+          z.object({
+            id: z.string(),
+            title: z.string(),
+            /** "$10.00 in · 11.7×". */
+            note: z.string(),
+            /** "Won", "Lost", "Sold" or "Void". */
+            outcome: z.string(),
+            pnl: z.number(),
+          }),
+        ),
+      })
+      .nullable(),
+    /** Null without a Fantasy league. Only those whose scores were kept. */
+    matchups: z
+      .array(
+        z.object({
+          leagueId: z.string(),
+          league: z.string(),
+          mine: nightSideSchema,
+          opponent: nightSideSchema,
+          /** Where the night began; null when that isn't known. */
+          was: z.object({ mine: z.number(), opponent: z.number() }).nullable(),
+          /** Its score changed; null when that isn't known. */
+          moved: z.boolean().nullable(),
+          /** Category leagues: scores are categories won. */
+          categories: z
+            .array(
+              z.object({
+                label: z.string(),
+                mine: z.string(),
+                opponent: z.string(),
+                leader: z.enum(['mine', 'opponent', 'tie']).nullable(),
+              }),
+            )
+            .nullable(),
+        }),
+      )
+      .nullable(),
+    /** The plays that settled Predictions, in the order they came. */
+    moments: z.array(
+      z.object({
+        /** The Timeline item. */
+        id: z.string(),
+        team: z.string(),
+        color: z.string().nullable(),
+        /** "Q4 1:12". */
+        when: z.string(),
+        headline: z.string(),
+        /** The Prediction, and what it came to. */
+        line: z.string(),
+      }),
+    ),
+  })
+  .meta({ id: 'LastNight' })
+
+/** `POST /api/v1/last-night/dismiss`, sent and answered. */
+export const lastNightDismissedSchema = z
+  .object({ sportsDay: z.string() })
+  .meta({ id: 'LastNightDismissed' })
 
 const lineSchema = z.object({
   label: z.string(),
@@ -505,6 +654,8 @@ export const API_EXTRA_SCHEMAS = {
   'prediction-detail.response': predictionDetailSchema,
   'prediction-record-summary.response': recordSummarySchema,
   'prediction-links.response': kalshiLinksSchema,
+  'last-night.response': lastNightSchema,
+  'last-night-dismiss.response': lastNightDismissedSchema,
   'fantasy-race.response': matchupRaceSchema,
   'fantasy-day.response': matchupDaySchema,
   'fantasy-matchup.response': matchupViewSchema,

@@ -203,7 +203,8 @@ fn a_search_answers_only_for_whats_typed() {
 
 #[test]
 fn leagues_are_ordered_and_hidden_but_never_all() {
-    let mut rt = phone();
+    // Tall enough that none is under the dock.
+    let mut rt = demo((402.0, 1600.0), [62.0, 0.0, 34.0, 0.0], 1.0, false);
     open(&mut rt, Page::Settings);
     tap_state(&mut rt, |s| s.account.leagues = Some(LeagueSettings { order: vec![League::Mlb, League::Nba, League::Nfl], hidden: vec![] }));
     let order = |rt: &Runtime<State>| rt.state.account.leagues.as_ref().unwrap().order.clone();
