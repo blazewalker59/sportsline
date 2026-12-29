@@ -100,9 +100,13 @@ export function rowOf(p: PredictionView): Row | null {
   if (p.pnl === null) return null
   const won = winnings(p)
   const legs = p.legs.filter((l) => l.status === 'won').length
+  // A Combo is lost at its first lost Leg: the rest may have no result yet.
+  const known = p.legs.every((l) => l.status !== 'pending')
   const more =
     p.kind === 'combo' && p.result === 'lost'
-      ? `${legs} of ${p.legs.length} legs`
+      ? known
+        ? `${legs} of ${p.legs.length} legs`
+        : null
       : p.kind === 'combo' && won
         ? multiplier(won)
         : p.legs.length === 1
