@@ -38,6 +38,7 @@ mod react;
 mod record;
 pub mod refresh;
 pub mod settings;
+pub mod share;
 mod sharp;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
@@ -110,6 +111,8 @@ pub struct Phone {
     /// Alerts on this phone, and one just tapped.
     pub alerts: alerts::Look,
     pub card: card::Look,
+    /// The image of a win, about to be shared.
+    pub share: share::Look,
     /// What it asks for itself.
     pub ask: ask::Asks,
     /// The refresh that's going, if one is.
@@ -194,6 +197,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
+    root = root.children(share::sheet(s, f));
     // Over the keyboard, while a bid, or a number of contracts, is typed.
     let up = Frame { bottom: f.bottom.max(f.keyboard), ..f };
     root = root.children(moves::sheet(s, up));
@@ -610,6 +614,7 @@ fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
         || p.predictions.portfolio
         || p.predictions.picking.is_some()
         || p.reacting.is_some()
+        || p.share.open.is_some()
         || p.fantasy.who_has_up;
     let up = up || p.moves.sheet_up();
     #[cfg(feature = "lineup")]

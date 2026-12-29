@@ -52,6 +52,9 @@ pub struct Prefs {
     /// The live card is switched off, on this phone.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub card_off: bool,
+    /// The image of a win is shared without its amounts (the phone's).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub share_hidden: bool,
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 

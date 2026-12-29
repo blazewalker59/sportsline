@@ -133,7 +133,7 @@ pub enum Answer {
     Slate(R<Option<Slate>>),
     History(R<Vec<PickOutcome>>),
     Record(RecordQuery, Box<R<RecordSummary>>),
-    Odds(String, R<PredictionDetail>),
+    Odds(String, Box<R<PredictionDetail>>),
     Alerts(R<AlertLevels>),
     AlertsSaved { sent: AlertLevels, before: AlertLevels, result: Result<AlertLevels, ActionError> },
     PriceDisplaySaved { sent: PriceDisplay, before: PriceDisplay, result: Result<PriceDisplay, ActionError> },
@@ -154,7 +154,7 @@ impl Ask {
             }
             Ask::Odds(id) => {
                 let r = c.prediction_detail(&id, OddsWindow::Life);
-                Answer::Odds(id, r)
+                Answer::Odds(id, Box::new(r))
             }
             Ask::Alerts => Answer::Alerts(c.alert_levels()),
             Ask::SetAlerts { key, levels } => {
@@ -186,7 +186,7 @@ impl Ask {
                     })?;
                     Ok(demo_life(&p))
                 });
-                Answer::Odds(id, r)
+                Answer::Odds(id, Box::new(r))
             }
             Ask::Alerts => Answer::Alerts(Ok(DEMO_ALERTS.lock().map(|g| *g).unwrap_or_default())),
             Ask::SetAlerts { levels, .. } => {
@@ -220,7 +220,8 @@ static DEMO_ALERTS: std::sync::Mutex<AlertLevels> = std::sync::Mutex::new(AlertL
 /// slow drift and a few scoring plays, so the chart has a life to show.
 fn demo_life(p: &crate::api::accounts::Prediction) -> PredictionDetail {
     let Some(first) = p.history.first().map(|h| h.chance) else {
-        return PredictionDetail { history: vec![], entry_chance: p.entry_chance, moves: vec![] };
+        let share = (p.result.as_deref() == Some("won")).then(|| serde_json::from_str(include_str!("../demo/posters.json")).ok()).flatten();
+        return PredictionDetail { history: vec![], entry_chance: p.entry_chance, moves: vec![], share };
     };
     let now = Utc::now();
     let hours = 30;
@@ -256,7 +257,7 @@ fn demo_life(p: &crate::api::accounts::Prediction) -> PredictionDetail {
             color: Some("#f58426".into()),
         },
     ];
-    PredictionDetail { history, entry_chance: p.entry_chance, moves }
+    PredictionDetail { history, entry_chance: p.entry_chance, moves, share: None }
 }
 
 fn demo_college() -> Vec<MeFollow> {
@@ -535,6 +536,7 @@ impl State {
                 _ => return false,
             },
             Answer::Odds(id, r) => {
+                let r = *r;
                 self.more.odds.entry(id).or_insert(Load::Idle).settle(r);
             }
             Answer::CollegeTeams(r) => self.more.college = Load::from(r),
