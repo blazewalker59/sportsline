@@ -39,6 +39,7 @@ import { markets } from '@/lib/kalshi/client'
 import { dollars } from '@/lib/kalshi/markets'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
+import { PushFailures, pushService } from '@/lib/push/failures'
 import { alertSenders, sendAlertToAll } from '@/lib/push/send'
 import { zonedParts } from '@/lib/time/format'
 import { pluralize } from '@/lib/plural'
@@ -246,13 +247,16 @@ async function announce(env: CloudflareEnv, rows: ReadonlyArray<PickRow>) {
     tag: 'sharp-picks',
     final: false,
   })
+  const failures = new PushFailures()
   await sendAlertToAll(
     db,
     devices.filter((d) => d.level !== 'off'),
     (d) => message(d.priceDisplay ?? 'cents'),
     senders,
-    { topic: 'sharp' },
+    { topic: 'sharp', onFailed: failures.note },
+    (d) => failures.noteThrown(pushService(d.endpoint)),
   )
+  await failures.report(env, 'sharp-picks')
 }
 
 /** A side's price from a market: what buying it costs, and its midpoint. */

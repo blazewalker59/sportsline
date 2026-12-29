@@ -217,6 +217,16 @@ export async function vapidAuthorization(
   return `vapid t=${unsigned}.${b64urlEncode(signature)}, k=${keys.publicKey}`
 }
 
+/**
+ * What replaces what, as a `Topic` header: at most 32 base64url characters
+ * that decode (RFC 8030; Apple refuses others with `BadWebPushTopic`). A
+ * hash, so any name fits whole and two names never share one.
+ */
+export async function topicHeader(name: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(name))
+  return b64urlEncode(new Uint8Array(digest).subarray(0, 24))
+}
+
 export type PushResult = 'sent' | 'gone' | 'failed'
 
 /**
@@ -230,6 +240,7 @@ export async function sendPush(
   keys: VapidKeys,
   options: {
     ttlSeconds?: number
+    /** Any name: messages with the same one replace each other. */
     topic?: string
     /** Told of a push service refusing (any status but 404/410). */
     onFailed?: (failure: PushFailure) => void
@@ -246,7 +257,7 @@ export async function sendPush(
       TTL: String(options.ttlSeconds ?? 600),
       Urgency: 'high',
       // A newer message with the same topic replaces an undelivered older one.
-      ...(options.topic ? { Topic: options.topic } : {}),
+      ...(options.topic ? { Topic: await topicHeader(options.topic) } : {}),
     },
     body,
   })

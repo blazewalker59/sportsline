@@ -299,7 +299,7 @@ export async function deliverAlerts(
     const results = await Promise.allSettled(
       to.map((r) =>
         sendAlert(r, alertMessage(item, r.reason), senders, {
-          topic: item.gameId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
+          topic: item.gameId,
           onFailed: failures?.note,
           moment: {
             viewerId: r.viewerId,

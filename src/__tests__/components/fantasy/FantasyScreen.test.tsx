@@ -11,6 +11,7 @@ const server = vi.hoisted(() => ({
   getEspnConnection: vi.fn(),
   getSleeperConnection: vi.fn(),
   getFantasy: vi.fn(),
+  connectEspn: vi.fn(),
 }))
 vi.mock('@/lib/fantasy/server', () => server)
 vi.mock('@/lib/ops/useClientErrors', () => ({ sendClientError: vi.fn() }))
@@ -78,5 +79,42 @@ describe('FantasyScreen', () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('No leagues yet.')).toBeTruthy()
     expect(server.getFantasy).toHaveBeenCalledTimes(2)
+  })
+
+  describe('back from the ESPN bookmark', () => {
+    beforeEach(() => {
+      server.getEspnConnection.mockResolvedValue(null)
+      server.connectEspn.mockResolvedValue({ leagues: 1 })
+      window.location.hash = '#espn_s2=a%252Bb&swid=%7BSWID%7D'
+    })
+    afterEach(() => {
+      history.replaceState(null, '', window.location.pathname)
+    })
+
+    it('asks before connecting, and wipes the address either way', async () => {
+      renderScreen(FantasyScreen)
+      const heading = await screen.findByText('Connect this ESPN account?')
+      expect(window.location.hash).toBe('')
+      expect(server.connectEspn).not.toHaveBeenCalled()
+      fireEvent.click(
+        within(heading.parentElement!).getByRole('button', { name: 'Connect' }),
+      )
+      await vi.waitFor(() =>
+        expect(server.connectEspn).toHaveBeenCalledTimes(1),
+      )
+      expect(server.connectEspn.mock.calls[0]?.[0]).toMatchObject({
+        data: { swid: '{SWID}', espnS2: 'a+b' },
+      })
+    })
+
+    it('“Don’t connect” forgets it and connects nothing', async () => {
+      renderScreen(FantasyScreen)
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Don’t connect' }),
+      )
+      expect(await screen.findByText('The easy way')).toBeTruthy()
+      expect(screen.queryByText('Connect this ESPN account?')).toBeNull()
+      expect(server.connectEspn).not.toHaveBeenCalled()
+    })
   })
 })
