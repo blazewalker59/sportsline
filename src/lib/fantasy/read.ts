@@ -8,6 +8,7 @@
  */
 
 import { and, desc, eq, sql } from 'drizzle-orm'
+import { currentGuard } from './guard'
 import { currentLeaders } from './leaders'
 import type { z } from 'zod'
 import type {
@@ -16,8 +17,14 @@ import type {
   fantasyLeagueViewSchema,
   sleeperConnectionSchema,
 } from '@/lib/api/schemas'
+import type { GuardRead } from './guard'
 import type { ViewerContext } from '@/lib/viewer/context'
-import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
+import {
+  espnAccounts,
+  fantasyLeagues,
+  lineupGuards,
+  sleeperAccounts,
+} from '@/lib/db/schema'
 
 type Reader = Pick<ViewerContext, 'db' | 'viewer'>
 
@@ -92,11 +99,16 @@ export const LEAGUE_VIEW = {
   lastError: fantasyLeagues.lastError,
   updatedAt: fantasyLeagues.updatedAt,
   matchup: fantasyLeagues.matchup,
+  guard: lineupGuards.read,
 }
 
 export function leagueView(
-  r: Pick<typeof fantasyLeagues.$inferSelect, keyof typeof LEAGUE_VIEW>,
+  r: Pick<
+    typeof fantasyLeagues.$inferSelect,
+    Exclude<keyof typeof LEAGUE_VIEW, 'guard'>
+  > & { guard: GuardRead | null },
 ): FantasyLeagueView {
+  const guard = r.enabled ? currentGuard(r.guard, Date.now()) : null
   return {
     id: r.id,
     sport: r.sport,
@@ -108,6 +120,7 @@ export function leagueView(
     lastError: r.lastError,
     updatedAt: r.updatedAt,
     matchup: r.matchup ?? null,
+    ...(guard && { guard }),
   }
 }
 
@@ -119,6 +132,7 @@ export async function readFantasyLeagues({
   const rows = await db
     .select(LEAGUE_VIEW)
     .from(fantasyLeagues)
+    .leftJoin(lineupGuards, eq(lineupGuards.leagueRowId, fantasyLeagues.id))
     .where(eq(fantasyLeagues.viewerId, viewer.id))
     // The Viewer's order; leagues they haven't placed after, by sport.
     .orderBy(
@@ -143,6 +157,7 @@ export async function readFantasyLeague(
       leaders: fantasyLeagues.leaders,
     })
     .from(fantasyLeagues)
+    .leftJoin(lineupGuards, eq(lineupGuards.leagueRowId, fantasyLeagues.id))
     .where(
       and(
         eq(fantasyLeagues.id, leagueId),

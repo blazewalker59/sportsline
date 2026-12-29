@@ -16,7 +16,9 @@ self.addEventListener('push', (event) => {
       body: alert.body,
       tag: alert.tag,
       // A newer Alert for the same Game replaces the older one, but still buzzes.
-      renotify: Boolean(alert.tag),
+      // One that only puts it right doesn't.
+      renotify: Boolean(alert.tag) && !alert.quiet,
+      silent: Boolean(alert.quiet),
       icon: '/icon-192.png',
       badge: '/icon-192.png',
       data: { url: alert.url },

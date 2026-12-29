@@ -61,6 +61,11 @@ import { rowItemName } from '@/components/brand/RowItemMark'
 import { useSwipe } from '@/components/layout/useSwipe'
 import { withoutCourt } from '@/components/fantasy/gameState'
 import { MatchupDetail } from '@/components/fantasy/FantasyParts'
+import {
+  GuardCards,
+  QuickLineupSheet,
+  hasQuickLineup,
+} from '@/components/fantasy/QuickLineup'
 import { StakesProvider } from '@/components/chat/StakeTags'
 import { boardOrder, isLiveGame } from '@/lib/timeline/stakes'
 import { ReactionsProvider } from '@/components/chat/Reactions'
@@ -92,6 +97,7 @@ export function TimelineScreen({
   predictionId,
   matchupId,
   detail,
+  lineup,
 }: {
   day?: string
   gameId?: string
@@ -101,6 +107,8 @@ export function TimelineScreen({
   matchupId?: string
   /** A Prediction or Matchup open beside the wide Timeline (parseDetail). */
   detail?: string
+  /** An Alert's: open Quick lineup for the Matchup it's narrowed to. */
+  lineup?: boolean
 }) {
   const viewerState = useViewer()
   // Rolls over at the Sports Day boundary: today's Timeline moves on with it.
@@ -128,6 +136,7 @@ export function TimelineScreen({
         predictionId={predictionId ?? null}
         matchupId={matchupId ?? null}
         detail={detail}
+        lineup={lineup}
       />
     </ReactionsProvider>
   )
@@ -142,6 +151,7 @@ function Timeline({
   predictionId,
   matchupId,
   detail,
+  lineup,
 }: {
   sportsDay: string
   today: string
@@ -153,6 +163,7 @@ function Timeline({
   /** One Fantasy Matchup selected: the Timeline narrows to its Starters. */
   matchupId: string | null
   detail?: string
+  lineup?: boolean
 }) {
   const isToday = sportsDay === today
   const { data } = useViewer()
@@ -166,6 +177,12 @@ function Timeline({
     id: string
     other?: LeagueMatchup
   } | null>(null)
+  // Whose Quick lineup is open: from its card, or from an Alert's address.
+  const [quickFor, setQuickFor] = useState<string | null>(null)
+  const quickLeague = s.fantasyLeagues.find(
+    (l) =>
+      l.id === (quickFor ?? (lineup ? matchupId : null)) && hasQuickLineup(l),
+  )
   const [portfolioOpen, setPortfolioOpen] = useState(false)
   const navigate = useNavigate()
   // The divider marks where the Viewer stopped last time, so it is fixed at
@@ -666,6 +683,13 @@ function Timeline({
         boardRef={setBoard}
         games={timeline.games}
       />
+      {scope === 'fantasy' && (
+        <GuardCards
+          leagues={s.fantasyLeagues}
+          onQuick={setQuickFor}
+          onMatchup={(id) => openMatchup(id)}
+        />
+      )}
       {narrowedTo && narrowedTo.kind !== 'all' ? (
         <NarrowedBar
           page={narrowedTo}
@@ -948,6 +972,21 @@ function Timeline({
         box={game.data?.box ?? null}
         onBoxClose={() => setBoxFor(null)}
       />
+      {quickLeague && (
+        <QuickLineupSheet
+          league={quickLeague}
+          onClose={() => {
+            setQuickFor(null)
+            if (lineup)
+              void navigate({
+                to: '/',
+                search: (prev) => ({ ...prev, lineup: undefined }),
+                replace: true,
+                resetScroll: false,
+              })
+          }}
+        />
+      )}
     </div>
   )
 }

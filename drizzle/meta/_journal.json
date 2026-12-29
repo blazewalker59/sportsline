@@ -351,6 +351,13 @@
       "when": 1798510130739,
       "tag": "0049_sold_predictions",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1798518932393,
+      "tag": "0050_lineup_guard",
+      "breakpoints": true
     }
   ]
 }

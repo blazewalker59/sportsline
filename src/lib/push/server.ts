@@ -13,6 +13,7 @@ import type { AlertLevels } from './alerts'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv, getDb } from '@/lib/db'
 import { pushSubscriptions } from '@/lib/db/schema'
+import { timeZoneOrNull } from '@/lib/time/format'
 
 /** The VAPID public key browsers subscribe with; null when Alerts aren't configured. */
 export const getPushKey = createServerFn({ method: 'GET' })
@@ -35,6 +36,7 @@ const subscriptionInput = z.object({
     p256dh: z.string().min(40).max(200),
     auth: z.string().min(16).max(100),
   }),
+  timeZone: z.string().max(64).optional(),
 })
 
 export const savePushSubscription = createServerFn({ method: 'POST' })
@@ -58,10 +60,15 @@ export const savePushSubscription = createServerFn({ method: 'POST' })
           p256dh: data.keys.p256dh,
           auth: data.keys.auth,
           createdAt: new Date().toISOString(),
+          timeZone: timeZoneOrNull(data.timeZone),
         })
         .onConflictDoUpdate({
           target: pushSubscriptions.endpoint,
-          set: { p256dh: data.keys.p256dh, auth: data.keys.auth },
+          set: {
+            p256dh: data.keys.p256dh,
+            auth: data.keys.auth,
+            timeZone: timeZoneOrNull(data.timeZone),
+          },
           setWhere: eq(pushSubscriptions.viewerId, id),
         })
         .returning({ endpoint: pushSubscriptions.endpoint })

@@ -243,6 +243,10 @@ _Avoid_: free agents (ESPN’s word, and it leaves out waivers), waiver wire
 **Lineup change**:
 A Viewer moving their own Players between starting places, the bench and IR in an ESPN league, for today or a later day, under the same opt-in as Roster moves (docs/adr/0010). All of it is made or none; a Player whose Game has started, by ESPN's word, can't be moved. Not on Sleeper.
 
+**Lineup guard**:
+The check that finds a Viewer’s own Starters who are out with a Game still to come, who on their bench can take each one’s place, and the time it’s too late. Said once in an Alert that opens Quick lineup filled in, and on the league in the Fantasy tab. Head-to-head leagues only; on Sleeper, or with Roster moves off, it can’t be set from here (docs/adr/0019).
+_Avoid_: injury alert, auto-sub (nothing is changed)
+
 **Roster move**:
 A change a Viewer makes to their own Fantasy team in an ESPN league from Sportsline: adding a free agent, claiming a Player on waivers (with a bid where the league has a budget) or dropping a Player, any of them with a drop. Off until the Viewer turns roster moves on for their ESPN connection, and made only when they confirm one; sent to ESPN once, then done, pending (a claim before waivers run), lost, refused with ESPN’s reason, or unknown until the league’s next syncs settle it (docs/adr/0010). Not on Sleeper, which has no way to make one.
 _Avoid_: transaction (ESPN’s word, which takes in trades), pickup
