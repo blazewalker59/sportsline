@@ -192,7 +192,7 @@ function AccountButton() {
                 <MenuItem
                   to="/admin"
                   icon="health"
-                  label="Health"
+                  label="Admin"
                   onPick={() => setOpen(false)}
                 />
               )}

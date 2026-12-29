@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use rune::tok::TextStyle;
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 
@@ -13,7 +14,7 @@ use super::ask::{self, Service};
 use super::kalshi::*;
 use super::nav::{self, Page};
 use super::{Frame, TOUCH, icons, odds, record, sharp, timeline};
-use crate::api::accounts::Prediction;
+use crate::api::accounts::{Prediction, oldest_price};
 use crate::api::entity::EntityRead;
 use crate::api::sharp::PriceDisplay;
 use crate::api::{GameDetail, GameSummary};
@@ -383,6 +384,7 @@ fn day_change(open: &[&Prediction]) -> Option<f64> {
 fn summary(s: &State, open: &[&Prediction], f: Frame) -> El {
     let k = f.k;
     let t = totals(open);
+    let old = oldest_price(open.iter().copied(), Utc::now());
     let on = open.iter().filter(|p| live(p)).count();
     let light = if on > 0 { led_lit(8.0) } else { led_off(k) };
     let day = match day_change(open) {
@@ -410,7 +412,13 @@ fn summary(s: &State, open: &[&Prediction], f: Frame) -> El {
                 .gap(8.0)
                 .justify_between()
                 .center_y()
-                .child(row().gap(8.0).center_y().child(light).child(label("Portfolio · Kalshi", k)))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(light)
+                        .child(label(old.map_or("Portfolio · Kalshi".into(), |age| format!("Portfolio · Kalshi · {age}")), k)),
+                )
                 .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(k.muted)),
         )
         .child(figure(money(if t.profit.is_some() { t.worth } else { t.staked }), 52.0, f.width - 66.0).key("portfolio-figure").color(k.fg))
@@ -494,8 +502,7 @@ fn settled(past: &[&Prediction], k: Sig) -> El {
         let hit = p.legs.iter().filter(|l| l.status == "won").count();
         let combo = if p.kind == "combo" && !p.legs.is_empty() { format!("{hit}/{} legs · ", p.legs.len()) } else { String::new() };
         let mut right = col().items_end().gap(1.0).child(label(
-            match result(p) {
-                "Closed out" => "Closed",
+            match p.outcome() {
                 "Voided" => "Void",
                 r => r,
             },
@@ -614,7 +621,8 @@ fn portfolio(s: &State, f: Frame) -> El {
     let fact = |d: f64| text(money(d)).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg);
     let worth = if t.profit.is_some() { fact(t.worth) } else { text("—").font(TEXT_SM_SEMI).color(k.fg) };
     let up = t.profit.map(|p| text(p.text(s)).font(TEXT_XS_SEMI).color(money_ink(p.dollars, k)));
-    let sums = facts(vec![("Staked", fact(t.staked), None), ("Cash out now", worth, up), ("If all win", fact(t.pays), None)], f, k);
+    let old = oldest_price(open.iter().copied(), Utc::now()).map_or("Cash out now".into(), |age| format!("Worth {age}"));
+    let sums = facts(vec![("Staked", fact(t.staked), None), (old.as_str(), worth, up), ("If all win", fact(t.pays), None)], f, k);
     let mut list = col().key("portfolio-rows").w_full().min_w(0.0).role("list").label("Open Predictions");
     for (i, p) in open.iter().enumerate() {
         list = list.child(super::player::ruled(portfolio_row(s, p, k), i + 1 == open.len(), k));
@@ -658,7 +666,8 @@ fn portfolio_row(s: &State, p: &Prediction, k: Sig) -> El {
         .items_end()
         .gap(1.0)
         .child(now.child(text(p.chance.map_or("—".into(), pct)).font(num_style(16.0)).color(k.fg)))
-        .child(text(p.value.map_or("—".into(), money)).font(TEXT_XS).color(k.fg));
+        .child(text(p.value.map_or("—".into(), money)).font(TEXT_XS).color(k.fg))
+        .children(p.price_age(Utc::now()).map(|age| label(age, k)));
     if let Some(d) = profit(p.value, p.cost) {
         right = right.child(text(d.text(s)).font(TEXT_XS_SEMI).color(money_ink(d.dollars, k)));
     }

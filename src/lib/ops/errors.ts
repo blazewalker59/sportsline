@@ -174,5 +174,8 @@ export function isAdmin(
   env: Pick<CloudflareEnv, 'ADMIN_EMAILS'>,
   email: string | null | undefined,
 ): boolean {
-  return Boolean(email) && adminEmails(env).includes(email!.toLowerCase())
+  // Plain ASCII only: other letters can lower-case into it (the Kelvin sign
+  // is a "k"), and would make someone else's address read as an admin's.
+  if (!email || !/^[\x21-\x7e]+$/.test(email)) return false
+  return adminEmails(env).includes(email.toLowerCase())
 }

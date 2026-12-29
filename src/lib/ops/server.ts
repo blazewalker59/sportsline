@@ -1,120 +1,158 @@
 /**
- * The health page's reads (admins only) and the browser's error reports
- * (docs/adr/0005).
+ * The admin screen's reads, for the owner only (docs/adr/0018), and the
+ * browser's error reports (docs/adr/0005).
  */
 
 import { createServerFn } from '@tanstack/react-start'
 import { and, count, desc, eq, gte } from 'drizzle-orm'
 import { z } from 'zod'
-import { fingerprintOf, isAdmin, messageOf, reportError } from './errors'
-import { isStale } from './jobs'
+import { ownerMiddleware } from './access'
+import { fingerprintOf, messageOf, reportError } from './errors'
+import { isFailing, isStale } from './jobs'
+import { redactDetails, redactMessage } from './redact'
+import { readAccounts, readTotals } from './usage'
 import type { Database } from '@/lib/db'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
-import { getCloudflareEnv, getDb } from '@/lib/db'
-import {
-  errorEvents,
-  espnAccounts,
-  jobRuns,
-  kalshiAccounts,
-  sleeperAccounts,
-  user,
-} from '@/lib/db/schema'
+import { getCloudflareEnv } from '@/lib/db'
+import { errorEvents, jobRuns } from '@/lib/db/schema'
+import { requestTimeZone } from '@/lib/time/requestTimeZone'
+
+export type { AccountUsage, AccountsPage, UsageTotals } from './usage'
 
 export interface JobView {
+  /** Global jobs by name; the per-Viewer ones as one row a task. */
   name: string
-  everyMs: number
-  lastStartedAt: string | null
+  state: 'ok' | 'failing' | 'stale'
+  /** How many run it, and how many of those aren't working. */
+  viewers: number | null
+  troubled: number
   lastOkAt: string | null
-  lastErrorAt: string | null
   lastError: string | null
   lastDurationMs: number | null
   runs: number
   failures: number
-  stale: boolean
-}
-
-export interface AccountView {
-  viewer: string
-  provider: 'kalshi' | 'espn' | 'sleeper'
-  status: 'ok' | 'error'
-  lastError: string | null
-  syncedAt: string | null
 }
 
 export interface ErrorView {
-  fingerprint: string
   scope: string
   message: string
   count: number
   firstAt: string
   lastAt: string
-  /** The latest occurrence's details, as JSON. */
   details: string | null
 }
 
-/** Why there's nothing to show: who the server sees. Nothing about who
- * the admins are, or how many. */
-export interface OpsDenied {
-  denied: true
-  email: string
+export interface OpsHealth {
+  jobs: Array<JobView>
+  /** The latest kinds of error. */
+  errors: Array<ErrorView>
+  /** Kinds of error seen in the last 24 hours, and those of a refused Alert. */
+  errorKinds: number
+  alertKinds: number
+  /** Sockets open to the LiveHub; null if it didn't answer. */
+  sockets: number | null
 }
 
-export interface OpsHealth {
-  denied?: false
-  jobs: Array<JobView>
-  accounts: Array<AccountView>
-  errors: Array<ErrorView>
+/** The jobs run for each Viewer (`task:viewerId`, live/ViewerSync.ts). */
+const VIEWER_TASKS = [
+  'kalshiPrices',
+  'kalshiPositions',
+  'espn',
+  'sleeper',
+  'trades',
+]
+
+type JobRow = Omit<JobView, 'state' | 'viewers' | 'troubled'> & {
+  everyMs: number
+  lastStartedAt: string | null
+  lastErrorAt: string | null
 }
+
+/** Job rows as the page lists them: never whose a Viewer's job is. */
+function jobViews(rows: Array<JobRow>): Array<JobView> {
+  const byName = new Map<string, Array<JobRow>>()
+  for (const row of rows) {
+    const task = row.name.split(':')[0]
+    const name = VIEWER_TASKS.includes(task) ? task : row.name
+    byName.set(name, [...(byName.get(name) ?? []), row])
+  }
+  const order = { stale: 0, failing: 1, ok: 2 }
+  return [...byName]
+    .map(([name, runs]): JobView => {
+      const stateOf = (r: JobRow) =>
+        isStale(r) ? 'stale' : isFailing(r) ? 'failing' : 'ok'
+      const worst = runs.reduce((a, b) =>
+        order[stateOf(b)] < order[stateOf(a)] ? b : a,
+      )
+      const state = stateOf(worst)
+      const total = (of: (r: JobRow) => number) =>
+        runs.reduce((n, r) => n + of(r), 0)
+      return {
+        name,
+        state,
+        viewers: VIEWER_TASKS.includes(name) ? runs.length : null,
+        troubled: runs.filter((r) => stateOf(r) !== 'ok').length,
+        lastOkAt: worst.lastOkAt,
+        lastError:
+          state !== 'ok' && worst.lastError
+            ? redactMessage(worst.lastError)
+            : null,
+        lastDurationMs: worst.lastDurationMs,
+        runs: total((r) => r.runs),
+        failures: total((r) => r.failures),
+      }
+    })
+    .sort(
+      (a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name),
+    )
+}
+
+/** Accounts counted by the owner's own calendar. */
+const timeZone = () => requestTimeZone() ?? 'America/New_York'
+
+/** The totals; the page's own check too, since only the owner gets them. */
+export const getUsageTotals = createServerFn({ method: 'GET' })
+  .middleware([ownerMiddleware])
+  .handler(({ context: { db } }) => readTotals(db, { timeZone: timeZone() }))
+
+export const getAccounts = createServerFn({ method: 'GET' })
+  .middleware([ownerMiddleware])
+  .validator((data: { before?: number }) =>
+    z.object({ before: z.number().int().positive().optional() }).parse(data),
+  )
+  .handler(({ data, context: { db } }) =>
+    readAccounts(db, { before: data.before, timeZone: timeZone() }),
+  )
 
 export const getOpsHealth = createServerFn({ method: 'GET' })
-  .middleware([viewerMiddleware])
-  .handler(async ({ context: { viewer } }): Promise<OpsHealth | OpsDenied> => {
-    const env = getCloudflareEnv()
-    if (!isAdmin(env, viewer.email)) {
-      console.warn('[ops] health denied', { viewerId: viewer.id })
-      return { denied: true, email: viewer.email }
-    }
-    const db = getDb()
-    const [jobs, errors, users, kalshi, espn, sleeper] = await Promise.all([
+  .middleware([ownerMiddleware])
+  .handler(async ({ context: { db, env } }): Promise<OpsHealth> => {
+    const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
+    const [jobs, errors, kinds, sockets] = await Promise.all([
       db.select().from(jobRuns),
-      db.select().from(errorEvents).orderBy(desc(errorEvents.lastAt)).limit(60),
-      db.select({ id: user.id, name: user.name }).from(user),
-      db.select().from(kalshiAccounts),
-      db.select().from(espnAccounts),
-      db.select().from(sleeperAccounts),
+      db.select().from(errorEvents).orderBy(desc(errorEvents.lastAt)).limit(30),
+      db
+        .select({ scope: errorEvents.scope, n: count() })
+        .from(errorEvents)
+        .where(gte(errorEvents.lastAt, dayAgo))
+        .groupBy(errorEvents.scope),
+      env.LIVE_HUB.get(env.LIVE_HUB.idFromName('global'))
+        .openSockets()
+        .catch(() => null),
     ])
-    const nameOf = (id: string) => users.find((u) => u.id === id)?.name ?? id
-    const account = (
-      provider: AccountView['provider'],
-      r: {
-        viewerId: string
-        status: 'ok' | 'error'
-        lastError: string | null
-        syncedAt: string | null
-      },
-    ): AccountView => ({
-      viewer: nameOf(r.viewerId),
-      provider,
-      status: r.status,
-      lastError: r.lastError,
-      syncedAt: r.syncedAt,
-    })
     return {
-      jobs: jobs
-        .map((j) => ({ ...j, stale: isStale(j) }))
-        .sort(
-          (a, b) =>
-            Number(b.stale) - Number(a.stale) || a.name.localeCompare(b.name),
-        ),
-      accounts: [
-        ...kalshi.map((r) => account('kalshi', r)),
-        ...espn.map((r) => account('espn', r)),
-        ...sleeper.map((r) => account('sleeper', r)),
-      ],
-      errors: errors.map(({ context, notifiedAt: _, ...e }) => ({
-        ...e,
-        details: context ? JSON.stringify(context, null, 2) : null,
+      jobs: jobViews(jobs),
+      errors: errors.map((e) => ({
+        scope: e.scope,
+        message: redactMessage(e.message),
+        count: e.count,
+        firstAt: e.firstAt,
+        lastAt: e.lastAt,
+        details: redactDetails(e.context),
       })),
+      errorKinds: kinds.reduce((total, k) => total + k.n, 0),
+      alertKinds: kinds.find((k) => k.scope === 'push')?.n ?? 0,
+      sockets,
     }
   })
 

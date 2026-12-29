@@ -120,7 +120,7 @@ Who the Viewer is and what every client shows the same way. Schema: `viewer.resp
 
 ### `GET /api/v1/me` (deprecated; Sunset 2027-02-01)
 
-The web app's ViewerState: `/viewer`'s `viewer`, `follows`, `readAt`, `leagues` and `priceDisplay`, plus web-only preferences (`firstRunDone`, `isAdmin`), without `scopes`. Unchanged and still served for Mac builds already installed (16 and before boot from it), with `Deprecation`, `Sunset: Mon, 01 Feb 2027 00:00:00 GMT` and `Link: </api/v1/viewer>; rel="successor-version"` on every answer. Use `/viewer`. Schema: `me.response.json`.
+The web app's ViewerState: `/viewer`'s `viewer`, `follows`, `readAt`, `leagues` and `priceDisplay`, plus the web's `firstRunDone`, without `scopes`. Unchanged and still served for Mac builds already installed (16 and before boot from it), with `Deprecation`, `Sunset: Mon, 01 Feb 2027 00:00:00 GMT` and `Link: </api/v1/viewer>; rel="successor-version"` on every answer. Use `/viewer`. Schema: `me.response.json`.
 
 ### `GET /api/v1/timeline`
 

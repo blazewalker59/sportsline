@@ -156,7 +156,12 @@ pub fn kalshi_actions(p: &Prediction, open: bool, k: Sig) -> El {
 /// Cash out ≈ $28.40: opens the sheet (also C); the hold key takes focus when its price shows.
 pub fn cash_out_key(p: &Prediction, k: Sig) -> El {
     let combo = p.kind == "combo";
-    let value = p.value.map(|v| format!("  {}{}", if combo { "≈ " } else { "" }, money(v))).unwrap_or_default();
+    // An old price isn't what it would bring; the sheet reads a fresh one.
+    let value = p
+        .value
+        .filter(|_| p.price_age(Utc::now()).is_none())
+        .map(|v| format!("  {}{}", if combo { "≈ " } else { "" }, money(v)))
+        .unwrap_or_default();
     let id = p.id.clone();
     let key = row()
         .key("cash-out")
