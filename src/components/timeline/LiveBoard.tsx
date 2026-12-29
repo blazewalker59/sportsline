@@ -926,7 +926,7 @@ export function FeedBar({
               className={cn(
                 'min-h-11 min-w-11 px-2.5 text-3xs font-bold uppercase transition-colors',
                 mine === value
-                  ? 'text-foreground underline decoration-live decoration-2 underline-offset-[6px]'
+                  ? 'text-foreground underline decoration-2 underline-offset-[6px]'
                   : 'text-muted hover:text-foreground',
               )}
             >
