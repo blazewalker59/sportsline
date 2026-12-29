@@ -672,7 +672,6 @@ mod tests {
                 "value",
                 "maxPayout",
                 "pricedAt",
-                "sold",
                 "history",
                 "legs",
             ],
