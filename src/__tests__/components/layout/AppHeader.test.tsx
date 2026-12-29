@@ -32,11 +32,11 @@ const viewer = {
   isAdmin: true,
 } as unknown as ViewerState
 
-async function openMenu() {
+async function openMenu(state: ViewerState = viewer) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  queryClient.setQueryData(VIEWER_KEY, viewer)
+  queryClient.setQueryData(VIEWER_KEY, state)
   const router = createRouter({
     routeTree: createRootRoute({ component: () => <AppHeader /> }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -56,12 +56,18 @@ async function openMenu() {
 describe('AppHeader account menu', () => {
   afterEach(cleanup)
 
-  it('keeps Reactions, Alerts, Agents, Health and sign-out', async () => {
+  it('keeps Reactions, Alerts, Agents, the owner’s Admin and sign-out', async () => {
     const menu = await openMenu()
-    for (const label of ['Reactions', 'Alerts', 'Agents', 'Health']) {
+    for (const label of ['Reactions', 'Alerts', 'Agents', 'Admin']) {
       expect(menu.textContent).toContain(label)
     }
     expect(menu.textContent).toContain('Sign out')
+  })
+
+  it('has nothing about Admin for anyone else', async () => {
+    const { isAdmin: _, ...anyone } = viewer
+    const menu = await openMenu(anyone)
+    expect(menu.innerHTML).not.toMatch(/admin/i)
   })
 
   it('has the screens for managing Follows, Predictions and Fantasy', async () => {

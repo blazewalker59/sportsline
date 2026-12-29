@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   mcpLoaded: 0,
   errors: [] as Array<string>,
   appHeaders: false,
+  owner: false,
 }))
 
 vi.mock('@tanstack/react-start/server', () => ({
@@ -70,6 +71,10 @@ vi.mock('@/lib/ops/errors', () => ({
     state.errors.push(scope)
     return Promise.resolve()
   },
+}))
+
+vi.mock('@/lib/ops/owner', () => ({
+  ownerAsking: () => Promise.resolve(state.owner),
 }))
 
 vi.mock('@/lib/live/LiveHub', () => ({
@@ -257,6 +262,20 @@ describe('worker routing', () => {
     const page = await get('https://sportsline.test/timeline')
     expect(await page.text()).toBe('app:/timeline')
     expect(state.appHeaders).toBe(true)
+  })
+
+  it('answers /admin as an unknown address to anyone but the owner', async () => {
+    state.owner = false
+    for (const path of ['/admin', '/Admin', '/admin?x=1']) {
+      const hidden = await get(`https://sportsline.test${path}`)
+      expect(await hidden.text()).toBe('app:/none')
+    }
+    // Start's own answer to a trailing slash, the same for every address.
+    const slash = await get('https://sportsline.test/admin/')
+    expect(await slash.text()).toBe('app:/admin/')
+    state.owner = true
+    const shown = await get('https://sportsline.test/admin')
+    expect(await shown.text()).toBe('app:/admin')
   })
 
   it('adds security headers to every response but the live socket', async () => {

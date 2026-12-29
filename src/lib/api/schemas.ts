@@ -684,8 +684,6 @@ export const meSchema = z
     readAt: z.string().nullable(),
     /** League order on the Scope row, and which Leagues are hidden. */
     leagues: leagueSettingsSchema,
-    /** Sees the health page (docs/adr/0005). */
-    isAdmin: z.boolean().optional(),
     /** Kalshi prices as cents or as a payout multiplier. */
     priceDisplay: z.enum(['cents', 'multiplier']).optional(),
     /** The first-run Follow picker is behind them (finished, skipped or moot). */

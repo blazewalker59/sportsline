@@ -151,9 +151,24 @@ async function route(
     return getAuth(env, url.origin).handler(request)
   }
 
-  return serverRequestContext.run({ headers: request.headers, env }, () =>
-    startFetch(request, env, ctx),
+  return serverRequestContext.run({ headers: request.headers, env }, async () =>
+    startFetch(await hideAdmin(request, url), env, ctx),
   )
+}
+
+/**
+ * The admin screen, asked for by anyone but the owner, is answered as an
+ * address that doesn't exist, to the byte (docs/adr/0018). The route
+ * refuses them itself, whatever gets past this, but its refusal would name
+ * what it refused.
+ */
+async function hideAdmin(request: Request, url: URL): Promise<Request> {
+  if (url.pathname.toLowerCase() !== '/admin') return request
+  const { ownerAsking } = await import('@/lib/ops/owner')
+  if (await ownerAsking()) return request
+  const nowhere = new URL(url)
+  nowhere.pathname = '/none'
+  return new Request(nowhere, request)
 }
 
 export default {
