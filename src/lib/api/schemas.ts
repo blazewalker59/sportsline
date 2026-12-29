@@ -1062,6 +1062,11 @@ export const predictionViewSchema = z
     result: z.enum(['won', 'lost', 'void']).nullable(),
     payout: z.number().nullable(),
     pnl: z.number().nullable(),
+    /**
+     * Contracts sold before it settled, when any were. `payout` counts what
+     * they brought. All of them: its `status` is `closed`, with no `result`.
+     */
+    sold: z.number().optional(),
     openedAt: z.string(),
     settledAt: z.string().nullable(),
     /** The chance of the Viewer's side now (0–1), if priced. */
@@ -1100,6 +1105,8 @@ export const recordEntrySchema = z
     status: z.enum(['open', 'settled', 'closed']),
     result: z.enum(['won', 'lost', 'void']).nullable(),
     pnl: z.number().nullable(),
+    /** Contracts sold before it settled, when any were. */
+    sold: z.number().optional(),
     /** When it was made (Kalshi's first fill), else first seen. */
     madeAt: z.string(),
     settledAt: z.string().nullable(),

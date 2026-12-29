@@ -137,6 +137,9 @@
             "null"
           ]
         },
+        "sold": {
+          "type": "number"
+        },
         "openedAt": {
           "type": "string"
         },
