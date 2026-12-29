@@ -161,7 +161,7 @@ fn month(s: &State, first: bool, shown: NaiveDate, name: &str, f: Frame) -> El {
     let (chosen, least, most) = if first { (a, NaiveDate::MIN, b) } else { (b, a, today()) };
     let start = shown.with_day(1).unwrap_or(shown);
     let turn = |key: &'static str, said: &'static str, glyph, to: Option<NaiveDate>| {
-        let cap = key_cap(el().size(TOUCH, 40.0).radius(12.0).center(), false, k).key(key).role("button").label(said);
+        let cap = key_cap(el().size(TOUCH, 40.0).radius(22.0).center(), false, k).key(key).role("button").label(said);
         let cap = cap.child(icon(glyph, 16.0).color(k.fg));
         match to {
             Some(day) => cap.focusable(true).on_press(move |s: &mut State| s.phone.predictions.picking = Some((first, day))),

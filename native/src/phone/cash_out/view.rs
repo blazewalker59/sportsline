@@ -48,7 +48,7 @@ pub fn key(s: &State, p: &Prediction, k: Sig) -> El {
         .px(8.0)
         .gap(8.0)
         .center()
-        .radius(12.0)
+        .radius(25.0)
         .press_scale(0.98)
         .on_press(move |s: &mut State| open(s, &id));
     let words = |ink| text(name).font(TextStyle::new(15.0, 700.0)).color(ink);

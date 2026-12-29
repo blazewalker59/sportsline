@@ -59,7 +59,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
 /// Follow, as a key (follows/FollowButton.tsx): pressed in while following. Never lit.
 pub fn follow_key(s: &State, kind: &'static str, id: &str, name: &str, league: League, k: Sig) -> El {
     let on = s.is_following(kind, id);
-    let mut cap = key_cap(row().h(36.0).px(12.0).gap(6.0).center().radius(10.0), on, k);
+    let mut cap = key_cap(row().h(36.0).px(12.0).gap(6.0).center().radius(18.0), on, k);
     if on {
         cap = cap.child(led_ink(k));
     }

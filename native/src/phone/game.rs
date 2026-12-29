@@ -5,6 +5,7 @@
 use rune::tok::TextStyle;
 use rune::{Align, El, Tx, col, el, icon, row, text};
 
+use super::line::stage;
 use super::nav::{self, Page};
 use super::outlook::{self, Tab};
 use super::{FADE, Frame, TOUCH, icons, timeline};
@@ -23,6 +24,8 @@ use crate::ui::{field, images};
 
 /// Plays drawn at first, and how many more as the end comes near.
 const PLAYS: usize = 80;
+/// The line's height, its clock's ticks under it.
+const LEAD_H: f32 = 236.0;
 
 /// A Game's screen, as the Viewer left it.
 #[derive(Clone, Copy)]
@@ -54,11 +57,17 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         return nav::screen("game", None, label("Game", k), None, col().child(body), f, |e| e);
     };
     let mut title = row().gap(8.0).center_y().min_w(0.0);
-    if is_live(g) {
-        title = title.child(led_lit(8.0));
+    if is_live(g) && stage::past(id).is_none() {
+        title = title.child(led_lit(8.0).key("live-dot"));
     }
-    title = title.child(label(format!("{} · {}", g.league.label(), game_status(g)), k).truncate().shrink().min_w(0.0));
+    // Under a finger on the line, the clock is the moment's.
+    let past = stage::past(id);
+    let clock = past.as_ref().map_or_else(|| game_status(g), |p| p.1.clone());
+    title = title.child(label(format!("{} · {clock}", g.league.label()), k).key("clock").truncate().shrink().min_w(0.0));
     let mut body = col().gap(14.0).children(s.phone.refreshing.then(|| timeline::reading_again(k)));
+    if started(g) {
+        body = body.child(row().mx(-16.0).mt(-6.0).child(stage::hero(s, g, [f.width, LEAD_H], k)));
+    }
     body = body.children(super::card::show(s, Some(g), k));
     if let Some(now) = situation(g, read, k) {
         body = body.child(now);
@@ -67,10 +76,6 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         Some(Load::Failed(why)) => body.child(nav::problem("game", why, k)),
         Some(Load::Ready(d)) if started(g) => {
             let look = s.phone.games.get(id).copied().unwrap_or_default();
-            if let Some(ls) = d.box_score.as_ref().and_then(|b| linescore(b, g, f)) {
-                body = body.child(ls);
-            }
-            body = body.children(kalshi(s, g, d, k));
             let need = outlook::of_game(s, id);
             // Opened from Need, it starts there; with nothing needed (any more), on the Plays.
             let start = if outlook::showing(s) { Tab::Need } else { Tab::Plays };
@@ -78,9 +83,12 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             let on = if on == Tab::Need && need.is_none() { Tab::Plays } else { on };
             body = body.child(outlook::tabs(id, on, need.is_some(), k));
             match (on, need) {
-                (Tab::Need, Some(o)) => outlook::detail(o, g, f, body),
-                (Tab::Box, _) => box_score(s, d, g, f, body),
-                _ => plays(s, d, g, look, f, body),
+                (Tab::Need, Some(o)) => outlook::detail(o, g, f, body).children(kalshi(s, g, d, k)),
+                (Tab::Box, _) => {
+                    let by = d.box_score.as_ref().and_then(|b| linescore(b, g, f));
+                    box_score(s, d, g, f, body.children(by))
+                }
+                _ => plays(s, d, g, look, f, body.children(kalshi(s, g, d, k))),
             }
         }
         Some(Load::Ready(d)) => {
@@ -102,10 +110,9 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         }
         _ => body.child(nav::waiting("plays", &[56.0, 84.0, 56.0, 56.0, 84.0], k)),
     };
-    let crown = nav::crown(nav::wash(g.away_team.colors.as_ref(), k), nav::wash(g.home_team.colors.as_ref(), k), f);
     let more = id.to_string();
     let total = read.map_or(0, |d| d.items.len());
-    nav::screen("game", crown, title, Some(scoreboard(g, f)), body, f, |feed| {
+    nav::screen("game", None, title, Some(scoreboard(g, past.map(|p| p.0), f)), body, f, |feed| {
         feed.on_scroll_offset(timeline::on_pull).on_scroll_tail_gap_if(900.0, move |s: &mut State, far| {
             let look = s.phone.games.entry(more.clone()).or_default();
             if far || look.tab == Some(Tab::Box) || look.plays >= total {
@@ -151,7 +158,7 @@ fn score_sizes(g: &GameSummary, width: f32) -> (f32, f32, f32, f32) {
 }
 
 /// Each Team by its mark, abbreviation and score, its name under them, and the Viewer's Stakes.
-fn scoreboard(g: &GameSummary, f: Frame) -> El {
+fn scoreboard(g: &GameSummary, past: Option<(f64, f64)>, f: Frame) -> El {
     let k = f.k;
     let on = started(g);
     let (figure, mark_w, abbr, gap_w) = score_sizes(g, f.width);
@@ -163,7 +170,15 @@ fn scoreboard(g: &GameSummary, f: Frame) -> El {
         }
         name = name.child(text(t.abbreviation.clone()).font(TextStyle::new(abbr, 700.0)).color(k.fg));
         let mark = images::team_logo(t, mark_w);
-        let points = on.then(|| text(num(mine)).key(if home { "score-home" } else { "score-away" }).font(num_style(figure)).color(ink));
+        let points = on.then(|| {
+            let name = if home { "score-home" } else { "score-away" };
+            // The score as it was isn't the score: it doesn't roll.
+            if past.is_some() {
+                text(num(mine)).key(name).font(num_style(figure)).color(ink)
+            } else {
+                stage::figure(name, num(mine), num_style(figure), ink, k)
+            }
+        });
         let gap = || el().w(0.0).grow(1.0);
         let mut top = row().w_full().h(44.0).gap(gap_w).center_y();
         top = if home {
@@ -188,6 +203,7 @@ fn scoreboard(g: &GameSummary, f: Frame) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Team(id.clone()), tx))
     };
     let (a, h) = (&g.away_team, &g.home_team);
+    let (away, home) = past.unwrap_or((g.score.away, g.score.home));
     let said = if on {
         format!("{} {}, {} {}", a.abbreviation, num(g.score.away), h.abbreviation, num(g.score.home))
     } else {
@@ -197,9 +213,9 @@ fn scoreboard(g: &GameSummary, f: Frame) -> El {
         row()
             .w_full()
             .gap(gap_w + 2.0)
-            .child(side(a, g.score.away, g.score.home, false))
+            .child(side(a, away, home, false))
             .child(row().h(44.0).center_y().child(text(if on { "–" } else { "@" }).font(LABEL_3XS).color(k.muted)))
-            .child(side(h, g.score.home, g.score.away, true)),
+            .child(side(h, home, away, true)),
     );
     if let Some(l) = timeline::stake_line(game_stakes(g), f.width - 32.0, k) {
         c = c.child(l.key("game-stakes"));
@@ -434,7 +450,7 @@ fn key_play(d: &GameDetail, g: &GameSummary, pick: Option<&str>, k: Sig) -> El {
     let all = scoring_plays(&d.items);
     let at = pick.and_then(|p| all.iter().position(|i| i.id == p));
     let step = |key: &'static str, name: &'static str, glyph, to: Option<usize>| {
-        let cap = key_cap(el().size(TOUCH, TOUCH).radius(12.0).center(), false, k).key(key).role("button").label(name);
+        let cap = key_cap(el().size(TOUCH, TOUCH).radius(22.0).center(), false, k).key(key).role("button").label(name);
         let cap = cap.child(icon(glyph, 18.0).color(k.fg));
         match to.and_then(|i| all.get(i)) {
             Some(it) => {
@@ -515,7 +531,7 @@ fn box_card(s: &State, b: &GameBox, g: &GameSummary, f: Frame) -> El {
     );
     let tab = |v: BoxView, key: &'static str, team: Option<&TeamRef>| {
         let on = v == view;
-        let ink = if on { k.fg } else { k.muted };
+        let ink = segment_ink(on, k);
         let name = team.map_or_else(|| "Team stats".to_string(), |t| t.abbreviation.clone());
         let mut t = segment(row(), on, k)
             .key(key)
@@ -526,16 +542,17 @@ fn box_card(s: &State, b: &GameBox, g: &GameSummary, f: Frame) -> El {
             .h(40.0)
             .gap(6.0)
             .center()
-            .radius(10.0);
+            .radius(20.0);
         t = if team.is_some() { t.w(0.0).grow(1.0).min_w(0.0) } else { t.px(12.0) };
-        if let Some(team) = team {
+        // The marks are made for a dark ground, and a chosen tab is white.
+        if let Some(team) = team.filter(|_| !on) {
             t = t.child(images::team_logo(team, 20.0));
         }
         let id = g.id.clone();
         t.child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(ink))
             .on_press(move |s: &mut State| s.game_ui_mut(&id).box_view = Some(v))
     };
-    let mut tray = well(row(), k).key("box-tabs").role("tablist").label("Box score").w_full().padding(4.0).gap(4.0).radius(13.0);
+    let mut tray = well(row(), k).key("box-tabs").role("tablist").label("Box score").w_full().padding(4.0).gap(4.0).radius(24.0);
     tray = tray.child(tab(BoxView::Away, "box-away", Some(&g.away_team)));
     if !totals.is_empty() {
         tray = tray.child(tab(BoxView::Teams, "box-teams", None));

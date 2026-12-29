@@ -108,8 +108,10 @@ fn nothing_passes_the_edge() {
             let right = e.rect[0] + e.rect[2];
             assert!(e.rect[0] >= -0.5 && right <= width + 0.5, "{what}: {} is {:?} of {width}", e.path, e.rect);
             // Inside its tile, with the tile's margin: a Stake's name is whole or isn't there.
+            // Its line runs to its edges.
             if let Some(tile) = e.path.split('/').find(|p| p.starts_with("tile-"))
                 && e.key.as_deref() != Some(tile)
+                && e.key.as_deref() != Some("the-line")
             {
                 let t = rect(rt, tile).expect("the tile");
                 assert!(right <= t[0] + t[2] - 11.5, "{what}: {:?} ends at {right} in {t:?}", e.text);
@@ -120,6 +122,36 @@ fn nothing_passes_the_edge() {
         let words: Vec<String> = rt.elements().iter().filter(|e| e.path.contains("tile-")).filter_map(|e| e.text.clone()).collect();
         assert!(!words.iter().any(|w| w.contains('…')), "{what}: {words:?}");
     });
+}
+
+/// A score rolls its own Game's figure, holds its orange for a moment, and then nothing asks for another frame.
+#[test]
+fn a_score_moves_and_then_everything_rests() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    let shown = |rt: &Runtime<State>, key: &str| -> String {
+        rt.elements().iter().filter(|e| !e.exiting && e.path.contains(key)).filter_map(|e| e.text.clone()).collect()
+    };
+    open(&mut rt, Page::Game("gm_bos_nyk".into()));
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(shown(&rt, "score-away"), "101");
+    rt.update(|s, _| {
+        let mut g = s.tl.games["gm_bos_nyk"].clone();
+        g.score.away = 104.0;
+        s.apply_events(vec![sportsline::api::TimelineEvent::Game { game: Box::new(g) }]);
+    });
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(shown(&rt, "score-away"), "104");
+    // Home again: eight live Games, and none of them needs a frame.
+    rt.update(|s, tx| nav::back(s, tx));
+    slide(&mut rt);
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!rt.animating(), "at rest with eight live Games");
 }
 
 #[test]

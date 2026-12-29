@@ -96,7 +96,7 @@ pub fn button(s: &State, it: &TimelineItem, k: Sig) -> El {
         Some(m) => text(m).font(TextStyle::new(20.0, 400.0)),
         None => icon(&super::icons::REACTIONS, 20.0).color(k.muted),
     };
-    key_cap(row().size(TOUCH, TOUCH).radius(12.0).center().shrink_by(0.0), false, k)
+    key_cap(row().size(TOUCH, TOUCH).radius(22.0).center().shrink_by(0.0), false, k)
         .key("play-react")
         .role("button")
         .label(said)
@@ -138,7 +138,7 @@ pub fn bar(s: &State, f: Frame) -> Option<El> {
     for (i, e) in REACTIONS.iter().enumerate() {
         let on = mine.as_deref() == Some(*e);
         let id = r.item.clone();
-        let cap = key_cap(el().size(TOUCH, TOUCH).radius(12.0).center(), false, k);
+        let cap = key_cap(el().size(TOUCH, TOUCH).radius(22.0).center(), false, k);
         let cap = if on { cap.fill(k.fg).gradient(k.fg, k.fg) } else { cap };
         keys = keys.child(
             cap.key(format!("react-{i}"))

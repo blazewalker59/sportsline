@@ -155,10 +155,10 @@ fn recent_form(page: &TeamPage, k: Sig) -> Option<El> {
 }
 
 fn tabs(now: TeamTab, players: usize, k: Sig) -> El {
-    let mut tray = well(row(), k).key("team-tabs").role("tablist").label("Team").w_full().padding(4.0).gap(4.0).radius(13.0);
+    let mut tray = well(row(), k).key("team-tabs").role("tablist").label("Team").w_full().padding(4.0).gap(4.0).radius(24.0);
     for (tab, name, n) in [(TeamTab::Schedule, "Schedule", 0), (TeamTab::Roster, "Roster", players)] {
         let on = tab == now;
-        let ink = if on { k.fg } else { k.muted };
+        let ink = segment_ink(on, k);
         let mut t = segment(row(), on, k)
             .key(format!("tab-{}", name.to_lowercase()))
             .role("tab")
@@ -170,10 +170,10 @@ fn tabs(now: TeamTab, players: usize, k: Sig) -> El {
             .grow(1.0)
             .gap(6.0)
             .center()
-            .radius(10.0)
+            .radius(20.0)
             .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(ink));
         if n > 0 {
-            t = t.child(text(n.to_string()).font(LABEL_3XS).color(k.muted));
+            t = t.child(text(n.to_string()).font(LABEL_3XS).color(ink));
         }
         tray = tray.child(t.on_press(move |s: &mut State, tx: &mut Tx| {
             s.set_team_tab(tab);
@@ -246,7 +246,7 @@ fn games(title: &'static str, all: &[&TeamGame], shown: usize, more: String, t: 
                 .w_full()
                 .h(TOUCH)
                 .child(
-                    key_cap(row().w_full().h(42.0).center().radius(10.0), false, k)
+                    key_cap(row().w_full().h(42.0).center().radius(20.0), false, k)
                         .child(text(more.to_uppercase()).font(LABEL_3XS_BOLD).color(k.fg)),
                 )
                 .on_press(move |s: &mut State| s.show_all_team_games(results)),

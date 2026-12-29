@@ -106,7 +106,7 @@ fn days(l: &FantasyLeague, t: &Tab, k: Sig) -> Option<El> {
         let at = Period { id: p.current.id + n, date: p.current.date.map(|d| d + chrono::Duration::days(n)) };
         let (id, on) = (at.id, at.id == t.period);
         let name = p.short(&at);
-        let ink = if on { k.fg } else { k.muted };
+        let ink = segment_ink(on, k);
         let league = l.id.clone();
         keys = keys.child(
             segment(col(), on, k)
@@ -120,9 +120,9 @@ fn days(l: &FantasyLeague, t: &Tab, k: Sig) -> Option<El> {
                 .px(12.0)
                 .center()
                 .gap(1.0)
-                .radius(10.0)
+                .radius(20.0)
                 .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(ink))
-                .children(at.date.map(|d| text(d.format("%b %-d").to_string()).font(LABEL_3XS).color(k.muted)))
+                .children(at.date.map(|d| text(d.format("%b %-d").to_string()).font(LABEL_3XS).color(ink)))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     show(s, &league, id);
                     tx.haptic(rune::Haptic::Selection);
@@ -130,7 +130,7 @@ fn days(l: &FantasyLeague, t: &Tab, k: Sig) -> Option<El> {
         );
     }
     let keys = keys.scroll_x().scroll_edge_fade(super::super::FADE).w(0.0).grow(1.0);
-    Some(well(row().w_full().min_w(0.0), k).radius(13.0).clip_rounded(13.0).child(keys))
+    Some(well(row().w_full().min_w(0.0), k).radius(24.0).clip_rounded(24.0).child(keys))
 }
 
 fn total(name: &str, t: String, k: Sig) -> El {

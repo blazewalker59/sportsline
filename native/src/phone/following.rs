@@ -150,7 +150,7 @@ fn toggle(s: &mut State, f: &MeFollow) {
 fn follow_key(s: &State, f: &MeFollow, k: Sig) -> El {
     let (kind, target) = follow_target(&f.follow);
     let on = s.is_following(kind, &target);
-    let mut cap = key_cap(row().h(36.0).px(12.0).gap(6.0).center().radius(10.0), on, k);
+    let mut cap = key_cap(row().h(36.0).px(12.0).gap(6.0).center().radius(18.0), on, k);
     if on {
         cap = cap.child(led_ink(k));
     }

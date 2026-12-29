@@ -277,7 +277,7 @@ pub fn choice<T: Copy + PartialEq + 'static>(
     pick: fn(&mut State, T),
     k: Sig,
 ) -> El {
-    let mut tray = well(row(), k).key(key).role("tablist").label(name).w_full().min_w(0.0).padding(4.0).gap(2.0).radius(13.0);
+    let mut tray = well(row(), k).key(key).role("tablist").label(name).w_full().min_w(0.0).padding(4.0).gap(2.0).radius(24.0);
     for (i, (v, t)) in options.iter().enumerate() {
         let (v, on) = (*v, *v == value);
         tray = tray.child(
@@ -292,8 +292,8 @@ pub fn choice<T: Copy + PartialEq + 'static>(
                 .grow(1.0)
                 .h(TOUCH - 4.0)
                 .center()
-                .radius(10.0)
-                .child(text(t.to_uppercase()).font(LABEL_3XS_BOLD.tracking(0.2)).color(if on { k.fg } else { k.muted }))
+                .radius(20.0)
+                .child(text(t.to_uppercase()).font(LABEL_3XS_BOLD.tracking(0.2)).color(segment_ink(on, k)))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     pick(s, v);
                     tx.haptic(rune::Haptic::Selection);
@@ -330,7 +330,7 @@ pub fn switch(key: &'static str, name: &str, on: bool, flip: impl Fn(&mut State)
 /// A key that opens a page outside the app.
 pub fn link_key(key: impl Into<String>, name: &str, said: &str, url: String, k: Sig) -> El {
     row().key(key.into()).role("link").label(said.to_string()).focusable(true).h(TOUCH).center_y().on_press(go_to(url)).child(
-        key_cap(row().h(36.0).px(12.0).center().radius(10.0), false, k)
+        key_cap(row().h(36.0).px(12.0).center().radius(20.0), false, k)
             .child(text(format!("{} ↗", name.to_uppercase())).font(LABEL_3XS_BOLD).color(k.fg)),
     )
 }

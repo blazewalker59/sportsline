@@ -167,15 +167,15 @@ fn spans(s: &State, q: &Quick, k: Sig) -> Option<El> {
                 .h(TOUCH)
                 .w(0.0)
                 .grow(1.0)
-                .radius(10.0)
-                .child(text(name).font(TEXT_SM_SEMI).color(if on { k.fg } else { k.muted }))
+                .radius(20.0)
+                .child(text(name).font(TEXT_SM_SEMI).color(segment_ink(on, k)))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     span(s, week);
                     tx.haptic(rune::Haptic::Selection);
                 }),
         );
     }
-    Some(well(row().w_full().min_w(0.0), k).radius(13.0).child(keys))
+    Some(well(row().w_full().min_w(0.0), k).radius(24.0).child(keys))
 }
 
 fn days(q: &Quick, g: Option<&Guard>, k: Sig) -> El {

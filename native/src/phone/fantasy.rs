@@ -696,7 +696,7 @@ pub fn who_has(s: &State, f: Frame) -> Option<El> {
                 .min_h(56.0)
                 .px(12.0)
                 .py(8.0)
-                .radius(12.0)
+                .radius(25.0)
                 .center()
                 .press_scale(0.98);
             let b = if owner { b.fill(k.fg) } else { key_cap(b, false, k) };

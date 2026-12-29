@@ -197,7 +197,7 @@ pub fn bar(s: &State, f: Frame) -> Option<El> {
     let tight = f.width < 300.0;
     let mut r = row().key("feed-bar").w_full().min_w(0.0).center_y();
     if views {
-        let mut tray = well(row(), k).key("games-view").role("group").label("View").padding(3.0).gap(2.0).radius(13.0);
+        let mut tray = well(row(), k).key("games-view").role("group").label("View").padding(3.0).gap(2.0).radius(24.0);
         for (need, name) in [(false, FEED), (true, NEED)] {
             tray = tray.child(
                 tab(if need { "view-need" } else { "view-feed" }, name, need == on_need, k)
@@ -242,8 +242,8 @@ fn tab(key: &'static str, name: &str, on: bool, k: Sig) -> El {
         .focusable(true)
         .h(40.0)
         .center()
-        .radius(10.0)
-        .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted }))
+        .radius(20.0)
+        .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(segment_ink(on, k)))
 }
 
 /// What a Game's own page shows.
@@ -257,7 +257,7 @@ pub enum Tab {
 
 /// A Game's tabs, Need among them while it has any.
 pub fn tabs(id: &str, on: Tab, need: bool, k: Sig) -> El {
-    let mut tray = well(row(), k).key("game-tabs").role("tablist").label("Show").w_full().padding(4.0).gap(4.0).radius(13.0);
+    let mut tray = well(row(), k).key("game-tabs").role("tablist").label("Show").w_full().padding(4.0).gap(4.0).radius(24.0);
     for (t, key, name) in [(Tab::Need, "tab-need", NEED), (Tab::Plays, "tab-plays", PLAYS), (Tab::Box, "tab-box", BOX)] {
         if t == Tab::Need && !need {
             continue;

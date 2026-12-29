@@ -438,19 +438,19 @@ fn tabs(id: &str, now: Tab, matchup: bool, f: Frame) -> El {
             .shrink_by(0.0)
             .h(TOUCH - 4.0)
             .center()
-            .radius(10.0)
-            .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD.tracking(0.0)).color(if on { k.fg } else { k.muted }));
+            .radius(20.0)
+            .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD.tracking(0.0)).color(segment_ink(on, k)));
         cap = if fits { cap.grow(1.0).px(3.0) } else { cap.px(pad) };
         keys = keys.child(cap.on_press(move |s: &mut State, tx: &mut Tx| {
             select(s, &id, tab, tx);
             tx.haptic(rune::Haptic::Selection);
         }));
     }
-    let tray = well(row().w_full().min_w(0.0), k).radius(13.0);
+    let tray = well(row().w_full().min_w(0.0), k).radius(24.0);
     let tray = if fits {
         tray.child(keys)
     } else {
-        tray.clip_rounded(13.0).child(keys.scroll_x().scroll_edge_fade(FADE).scroll_margin(28.0).w(0.0).grow(1.0))
+        tray.clip_rounded(24.0).child(keys.scroll_x().scroll_edge_fade(FADE).scroll_margin(28.0).w(0.0).grow(1.0))
     };
     row().w_full().px(16.0).pb(8.0).child(tray)
 }
@@ -1017,7 +1017,7 @@ fn bar(s: &State, l: &FantasyLeague, d: Option<&FantasyPlayers>, q: &PlayersQuer
             .h(TOUCH)
             .px(14.0)
             .py(11.0)
-            .radius(12.0)
+            .radius(22.0)
             .fill(k.well)
             .border(1.0, k.border)
             .on_edit(|s: &mut State| &mut s.players_search)
@@ -1038,7 +1038,7 @@ fn bar(s: &State, l: &FantasyLeague, d: Option<&FantasyPlayers>, q: &PlayersQuer
     let mut r = row().key("positions").pr(10.0).gap(6.0).center_y().role("group").label("Which Players");
     // What's searched for stands first, with the way out of it.
     if !q.q.is_empty() {
-        let cap = row().h(34.0).pl(11.0).gap(6.0).center_y().radius(10.0).fill(k.fg).max_w(150.0);
+        let cap = row().h(34.0).pl(11.0).gap(6.0).center_y().radius(20.0).fill(k.fg).max_w(150.0);
         let word = text(q.q.clone()).font(TEXT_XS_SEMI).color(k.bg).truncate().shrink().min_w(0.0);
         let name = format!("Searching for {}", q.q);
         r = r.child(

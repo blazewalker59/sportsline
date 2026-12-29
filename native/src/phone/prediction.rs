@@ -140,7 +140,7 @@ fn kalshi(id: &str, k: Sig) -> El {
         .w_full()
         .on_press(move |s: &mut State, tx: &mut Tx| ask::open_market(s, &id, tx))
         .child(
-            key_cap(row().w_full().h(48.0).center().radius(12.0), false, k)
+            key_cap(row().w_full().h(48.0).center().radius(25.0), false, k)
                 .child(text("Open in Kalshi ↗").font(TextStyle::new(15.0, 700.0)).color(k.fg)),
         )
 }

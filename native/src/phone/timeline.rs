@@ -7,6 +7,7 @@ use std::cell::Cell;
 use rune::tok::TextStyle;
 use rune::{Cycle, El, Live, LoopSpec, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
+use super::line::stage;
 use super::nav::{self, Page};
 use super::{Frame, TOUCH, fantasy, header, icons, outlook, play_text, predictions, react};
 use crate::api::detail::SituationDetail;
@@ -25,6 +26,10 @@ pub const SCROLL: &str = "timeline-scroll";
 const PULL: f32 = 72.0;
 /// Without a live Game, the board shows this many of what's next (LiveBoard's GRID_UPCOMING).
 const UPCOMING: usize = 4;
+/// With none to come either, this many of the finished ones.
+const FINISHED: usize = 6;
+/// A tile is as tall as its words and its line.
+const TILE_H: f32 = 158.0;
 
 thread_local! {
     /// The pull has passed `PULL` and not been let go.
@@ -277,7 +282,8 @@ fn hero(s: &State, games: &[&GameSummary], f: Frame) -> El {
     let mut figure =
         row().w_full().min_w(0.0).gap(8.0).items_end().child(text(h.figure).key("hero-figure").font(num_style(52.0)).color(k.fg));
     if !h.unit.is_empty() {
-        figure = figure.child(text(h.unit.to_uppercase()).font(TextStyle::new(14.0, 700.0).mono()).color(k.muted).mb(9.0));
+        figure = figure
+            .child(text(h.unit.to_uppercase()).font(TextStyle::new(14.0, 700.0).mono()).color(if h.live { k.fg } else { k.muted }).mb(9.0));
     }
     if let Some((t, c)) = h.aside {
         figure = figure.child(text(t).font(TEXT_SM_SEMI).color(c).truncate().shrink().min_w(0.0).ml(4.0).mb(8.0));
@@ -320,8 +326,8 @@ pub fn chip(key: String, name: String, on: bool, mark: Option<El>, k: Sig) -> El
         .px(11.0)
         .gap(6.0)
         .center_y()
-        .radius(10.0)
-        .fill(if on { k.fg } else { k.surface })
+        .radius(18.0)
+        .fill(if on { k.fg } else { rune::Color::TRANSPARENT })
         .border(1.0, if on { k.fg } else { k.border });
     if let Some(m) = mark {
         r = r.child(m);
@@ -390,15 +396,21 @@ fn board(s: &State, games: &[&GameSummary], f: Frame) -> El {
         return page;
     }
     let live: Vec<&GameSummary> = games.iter().copied().filter(|g| is_live(g)).collect();
-    let tiles: Vec<&GameSummary> =
-        if live.is_empty() { games.iter().copied().filter(|g| g.status != "final").take(UPCOMING).collect() } else { live.clone() };
+    let mut tiles = live.clone();
+    if live.is_empty() {
+        // A quiet board: what's next, else what's just been, each with its line.
+        tiles = games.iter().copied().filter(|g| g.status != "final").take(UPCOMING).collect();
+        if tiles.is_empty() {
+            tiles = games.iter().copied().take(FINISHED).collect();
+        }
+    }
     let title = if live.is_empty() { format!("Games · {}", games.len()) } else { format!("Live now · {}", live.len()) };
     let mut page = page.child(section_label(title, None, None, k));
     let (across, w) = tile_grid(f.width);
-    for pair in tiles.chunks(across) {
-        let mut r = row().w_full().gap(8.0);
+    for (i, pair) in tiles.chunks(across).enumerate() {
+        let mut r = row().key(format!("tiles-{i}")).w_full().gap(8.0);
         for g in pair {
-            r = r.child(tile(g, w, k));
+            r = r.child(tile(s, g, w, k));
         }
         page = page.child(r);
     }
@@ -430,7 +442,7 @@ pub fn stake_line(st: &[GameStake], room: f32, k: Sig) -> Option<El> {
     let mut r = row().w_full().h(14.0).center_y();
     // The label face is monospaced: 7.5 points a letter, spacing included.
     if names.chars().count() as f32 * 7.5 <= room {
-        r = r.child(text(names).font(LABEL_3XS).color(k.live));
+        r = r.child(text(names).font(LABEL_3XS).color(k.muted));
     } else {
         r = r.gap(6.0);
         for s in st {
@@ -440,7 +452,7 @@ pub fn stake_line(st: &[GameStake], room: f32, k: Sig) -> Option<El> {
                 GameStake::Fantasy => "fantasy",
                 GameStake::Other => continue,
             };
-            r = r.child(icon(icons::scope(scope), 14.0).color(k.live));
+            r = r.child(icon(icons::scope(scope), 14.0).color(k.muted));
         }
     }
     Some(r)
@@ -459,18 +471,20 @@ fn stake_names(st: &[GameStake]) -> String {
     names.join(" · ")
 }
 
-/// A Game, two across: League and segment, each Team with its logo and score, the Viewer's Stakes.
-fn tile(g: &GameSummary, w: f32, k: Sig) -> El {
-    let started = is_live(g) || g.status == "final";
+/// A Game, two across: League and segment, each Team with its logo and score, the Viewer's Stakes, and the Game's line
+/// along its foot.
+fn tile(s: &State, g: &GameSummary, w: f32, k: Sig) -> El {
+    let live = is_live(g);
+    let started = live || g.status == "final";
     let status = game_status(g);
-    let mut head = row().w_full().gap(6.0).center_y();
-    if is_live(g) {
+    let mut head = row().w_full().h(15.0).gap(7.0).center_y();
+    if live {
         head = head.child(led_lit(8.0));
     }
     head =
         head.child(label(g.league.label(), k)).child(el().w(0.0).grow(1.0)).child(label(status.clone(), k).truncate().shrink().min_w(0.0));
-    let side = |t: &TeamRef, mine: f64, theirs: f64| {
-        let ink = if started && mine <= theirs { k.muted } else { k.fg };
+    let side = |n: usize, t: &TeamRef, mine: f64, theirs: f64| {
+        let ink = if started && mine < theirs { k.muted } else { k.fg };
         let mut r = row()
             .w_full()
             .h(28.0)
@@ -479,7 +493,7 @@ fn tile(g: &GameSummary, w: f32, k: Sig) -> El {
             .child(images::team_logo(t, 20.0))
             .child(text(t.abbreviation.clone()).font(TEXT_SM_SEMI).color(ink).truncate().w(0.0).grow(1.0).min_w(0.0));
         if started {
-            r = r.child(text(num(mine)).font(num_style(26.0)).color(ink));
+            r = r.child(stage::figure(&format!("tile-{}-{n}", g.id), num(mine), num_style(26.0), ink, k));
         }
         r
     };
@@ -487,6 +501,12 @@ fn tile(g: &GameSummary, w: f32, k: Sig) -> El {
     let line = stake_line(game_stakes(g), w - 24.0, k);
     let mut said =
         format!("{} {}, {} {}, {status}", g.away_team.abbreviation, num(g.score.away), g.home_team.abbreviation, num(g.score.home));
+    let ground = k.glass.map_or(k.surface, |g| g.bottom);
+    let drawing = stage::tile(s, g, [w, TILE_H], ground, k);
+    let words = stage::tile_words(g);
+    if !words.is_empty() {
+        said.push_str(&format!(". {words}"));
+    }
     if !stakes.is_empty() {
         said.push_str(&format!(". {stakes}"));
     }
@@ -496,12 +516,16 @@ fn tile(g: &GameSummary, w: f32, k: Sig) -> El {
         .label(said)
         .focusable(true)
         .w(w)
-        .padding(12.0)
-        .gap(4.0)
+        .h(TILE_H)
+        .clip_rounded(18.0)
+        .px(12.0)
+        .pt(12.0)
+        .gap(3.0)
         .press_scale(0.98)
+        .child(drawing)
         .child(head)
-        .child(side(&g.away_team, g.score.away, g.score.home))
-        .child(side(&g.home_team, g.score.home, g.score.away));
+        .child(side(0, &g.away_team, g.score.away, g.score.home))
+        .child(side(1, &g.home_team, g.score.home, g.score.away));
     if let Some(l) = line {
         t = t.child(l);
     }
@@ -532,7 +556,7 @@ fn game_chip(g: &GameSummary, k: Sig) -> El {
                 .px(10.0)
                 .gap(6.0)
                 .center_y()
-                .radius(10.0)
+                .radius(18.0)
                 .fill(k.surface)
                 .border(1.0, k.border)
                 .child(images::team_logo(a, 16.0))
@@ -1130,7 +1154,7 @@ mod tests {
         let s = State::demo(crate::config::Config::from_env());
         let it = s.shown().into_iter().find(|i| i.side.is_some()).expect("a Play").clone();
         for dark in [false, true] {
-            let k = sig(dark);
+            let k = crate::phone::look::sig(dark);
             let mut lifted = vec![];
             for (league, name, colors) in &teams {
                 let ink = team_ink(Some(colors), k).unwrap();

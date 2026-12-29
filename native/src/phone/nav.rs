@@ -465,40 +465,24 @@ pub fn hex(c: &str) -> Option<rune::Color> {
     u32::from_str_radix(c, 16).ok().map(rgb)
 }
 
-/// A Team's color where it washes a surface: its primary, else its secondary where the primary
-/// would vanish into the page (lib/brand/subject.ts `washColor`).
+/// A Team's color on an edge: the one its line has, which is never the orange that means live.
 pub fn wash(colors: Option<&Colors>, k: Sig) -> Option<rune::Color> {
-    let c = colors?;
-    let primary = hex(&c.primary)?;
-    let lum = |c: rune::Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-    let (a, b) = (lum(primary), lum(k.bg));
-    let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-    Some(if contrast < if k.dark { 1.6 } else { 1.3 } { hex(&c.secondary).unwrap_or(primary) } else { primary })
+    colors.map(|c| super::line::colour::team(c, k.dark).hi)
 }
 
-/// The top of the screen in its Team's color, or its two Teams', fading into the page
-/// (styles.css `.subject-crown`).
+/// A pushed screen's Teams, as a line under the status bar: solid, away then home, and nothing washes the page.
 pub fn crown(away: Option<rune::Color>, home: Option<rune::Color>, f: Frame) -> Option<El> {
     let (a, b) = (away.or(home)?, home.or(away)?);
-    let amount = if f.k.dark { 0.26 } else { 0.16 };
-    let (a, b) = (srgb_mix(f.k.bg, a, amount), srgb_mix(f.k.bg, b, amount));
-    let h = f.top + 260.0;
-    let across = std::f32::consts::FRAC_PI_2;
-    Some(
-        el().key("crown").absolute(0.0, 0.0).w_full().h(h).linear_gradient(across, [(0.0, a), (0.38, a), (0.62, b), (1.0, b)]).child(
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h(h)
-                .linear_gradient(across * 2.0, [(0.0, f.k.bg.alpha(0.0)), ((f.top + 64.0) / h, f.k.bg.alpha(0.0)), (1.0, f.k.bg)]),
-        ),
-    )
+    let half = |c| el().h(2.0).w(0.0).grow(1.0).fill(readable(c, f.k.bg));
+    Some(row().key("crown").absolute(0.0, f.top + 50.0).w_full().h(2.0).child(half(a)).child(half(b)))
 }
 
 /// Cards in a Team's color, as the web's `.subject-cards` tints them.
 pub fn tinted(team: Option<&TeamRef>, k: Sig) -> Sig {
     let Some(c) = team.and_then(|t| wash(t.colors.as_ref(), k)) else { return k };
-    let (tint, edge) = if k.dark { (0.05, 0.22) } else { (0.02, 0.14) };
-    Sig { surface: srgb_mix(k.surface, c, tint), border: srgb_mix(k.border, c, edge), ..k }
+    let edge = if k.dark { 0.5 } else { 0.3 };
+    let glass = k.glass.map(|g| Glass { rim_top: srgb_mix(g.rim_top, c, edge), rim_bottom: srgb_mix(g.rim_bottom, c, edge), ..g });
+    Sig { border: srgb_mix(k.border, c, edge / 2.0), glass, ..k }
 }
 
 /// The freshest copy of a Game: the Timeline's (which `/live` updates), else the one read.
@@ -548,7 +532,7 @@ pub fn trouble(key: &'static str, what: &str, why: &str, again: fn(&mut State), 
 /// A key 36 points tall in a finger's 44.
 pub fn small_key(key: &'static str, name: &str, k: Sig) -> El {
     row().key(key).role("button").label(name.to_string()).focusable(true).h(TOUCH).center_y().child(
-        key_cap(row().h(36.0).px(12.0).center().radius(10.0), false, k).child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(k.fg)),
+        key_cap(row().h(36.0).px(12.0).center().radius(18.0), false, k).child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(k.fg)),
     )
 }
 

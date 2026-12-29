@@ -39,6 +39,19 @@ pub struct Sig {
     pub key_shade: Color,
     pub key_highlight: Color,
     pub dark: bool,
+    /// The iPhone's material; None is Signal's own.
+    pub glass: Option<Glass>,
+}
+
+/// Glass: a panel's face top to bottom, its lit rim, the ring round a key or a tray, and a meter's empty cell.
+#[derive(Clone, Copy)]
+pub struct Glass {
+    pub top: Color,
+    pub bottom: Color,
+    pub rim_top: Color,
+    pub rim_bottom: Color,
+    pub ring: Color,
+    pub cell: Color,
 }
 
 /// Signal orange: the LED, the meter.
@@ -67,6 +80,7 @@ pub fn sig(dark: bool) -> Sig {
             key_shade: Color::BLACK.alpha(0.6),
             key_highlight: Color::WHITE.alpha(0.07),
             dark: true,
+            glass: None,
         }
     } else {
         Sig {
@@ -88,6 +102,7 @@ pub fn sig(dark: bool) -> Sig {
             key_shade: Color::BLACK.alpha(0.16),
             key_highlight: Color::WHITE.alpha(0.8),
             dark: false,
+            glass: None,
         }
     }
 }

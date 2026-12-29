@@ -34,7 +34,7 @@ fn act_key(s: &State, key: String, league_id: &str, kind: Kind, who: Face, k: Si
         Kind::Claim => ("CLAIM", "Claim"),
         Kind::Drop => ("DROP", "Drop"),
     };
-    let cap = key_cap(row().w(52.0).h(34.0).center().radius(10.0), false, k);
+    let cap = key_cap(row().w(52.0).h(34.0).center().radius(18.0), false, k);
     pressed(s, key, league_id, kind, verb, who).h(TOUCH).child(cap.child(text(name).font(LABEL_3XS_BOLD.tracking(0.2)).color(k.fg)))
 }
 
@@ -434,7 +434,7 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
     if let (Some(b), Some((least, most))) = (budget, bids(s, &x.league_id)) {
         let typed = s.phone.moves.bid.text.trim().parse::<i64>().ok();
         let step = |key: &'static str, sign: &str, said: &str, by: i64, on: bool| {
-            let e = key_cap(el().size(TOUCH, TOUCH).radius(12.0).center(), false, k)
+            let e = key_cap(el().size(TOUCH, TOUCH).radius(22.0).center(), false, k)
                 .key(key)
                 .role("button")
                 .label(said.to_string())
@@ -449,7 +449,7 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
             .px(14.0)
             .gap(2.0)
             .center_y()
-            .radius(12.0)
+            .radius(22.0)
             .child(text("$").font(TextStyle::new(18.0, 600.0)).color(k.muted))
             .child(
                 rune::text_input(&s.phone.moves.bid, TextStyle::new(18.0, 700.0))

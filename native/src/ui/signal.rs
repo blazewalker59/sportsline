@@ -55,6 +55,9 @@ pub const NUM_CELL: TextStyle = num_style(18.0);
 
 /// `.panel` on `bg-surface rounded-card`: a raised card with a lit top edge and a hairline.
 pub fn panel(k: Sig) -> El {
+    if let Some(g) = k.glass {
+        return col().w_full().min_w(0.0).radius(18.0).fill(g.top).gradient(g.top, g.bottom).border_gradient(1.0, g.rim_top, g.rim_bottom);
+    }
     col()
         .w_full()
         .min_w(0.0)
@@ -67,11 +70,23 @@ pub fn panel(k: Sig) -> El {
 
 /// `.well`: recessed into the page (segmented controls, readouts, a Game's strip).
 pub fn well(e: El, k: Sig) -> El {
+    if let Some(g) = k.glass {
+        return e.fill(k.well).box_shadow(ring(g.ring));
+    }
     e.fill(k.well).box_shadow(Shadow { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: k.key_shade, inset: true })
+}
+
+/// A hairline just inside an edge.
+fn ring(color: Color) -> Shadow {
+    Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color, inset: true }
 }
 
 /// `.key`: a raised cap on a darker edge; `pressed` sits it in (the current choice).
 pub fn key_cap(e: El, pressed: bool, k: Sig) -> El {
+    if let Some(g) = k.glass {
+        let e = if pressed { e.fill(g.cell) } else { e.fill(k.key_top).gradient(k.key_top, k.key_bottom).press_scale(0.98) };
+        return e.box_shadow(ring(g.ring));
+    }
     if pressed {
         e.fill(k.key_bottom).box_shadow(Shadow { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: k.key_shade, inset: true }).mt(2.0)
     } else {
@@ -110,6 +125,9 @@ pub fn key(id: impl Into<String>, label: impl Into<String>, k: Sig) -> El {
 /// A segmented choice's option (`Segmented`): pressed in when chosen, else quiet text in the well.
 pub fn segment(e: El, on: bool, k: Sig) -> El {
     let e = e.radius(8.0).px(10.0).h(28.0).center_y().center().checked(on);
+    if k.glass.is_some() {
+        return if on { e.fill(k.fg) } else { e };
+    }
     if on {
         key_cap(e, true, k).mt(0.0).fill(k.surface).box_shadow(Shadow {
             x: 0.0,
@@ -128,7 +146,12 @@ pub fn segment(e: El, on: bool, k: Sig) -> El {
 
 /// `.led`: lit orange. Live (a Starter in play too) or a score, and nothing else.
 pub fn led_lit(size: f32) -> El {
-    el().size(size, size).radius(size / 2.0).fill(signal()).shadow(0.0, 8.0, signal().alpha(0.7))
+    let e = el().size(size, size).radius(size / 2.0).fill(signal());
+    // The iPhone's has an edge and no glow.
+    if cfg!(feature = "phone") {
+        return e;
+    }
+    e.shadow(0.0, 8.0, signal().alpha(0.7))
 }
 
 /// `.led-ink`: a steady ink light (connected, OK).
@@ -144,6 +167,9 @@ pub fn led_off(k: Sig) -> El {
 /// One `.meter-seg`: an unlit well, ink when filled, the last filled one lit orange.
 fn meter_seg(h: f32, state: u8, k: Sig) -> El {
     let s = el().h(h).w(0.0).grow(1.0).min_w(0.0).radius(2.0);
+    if let Some(g) = k.glass {
+        return s.fill(if state == 0 { g.cell } else { k.fg });
+    }
     match state {
         0 => s.fill(k.well).box_shadow(Shadow { x: 0.0, y: 1.0, blur: 1.0, spread: 0.0, color: k.key_shade, inset: true }),
         1 => s.fill(k.fg),
@@ -195,6 +221,8 @@ pub fn lean_meter(lean: f64, left: Color, right: Color, k: Sig) -> El {
             let seg = el().h(6.0).w(0.0).grow(1.0).min_w(0.0).radius(2.0);
             r = r.child(if on && out < filled {
                 seg.fill(color)
+            } else if let Some(g) = k.glass {
+                seg.fill(g.cell)
             } else {
                 seg.fill(k.well).box_shadow(Shadow { x: 0.0, y: 1.0, blur: 1.0, spread: 0.0, color: k.key_shade, inset: true })
             });
@@ -221,6 +249,15 @@ pub fn section_label(title: impl Into<String>, index: Option<&str>, trailing: Op
         r = r.child(t);
     }
     r
+}
+
+/// The ink on a segmented choice, chosen or not.
+pub fn segment_ink(on: bool, k: Sig) -> Color {
+    match (on, k.glass) {
+        (true, Some(_)) => k.bg,
+        (true, None) => k.fg,
+        _ => k.muted,
+    }
 }
 
 /// Small uppercase text in the label face, muted (`text-3xs text-muted uppercase`).

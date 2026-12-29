@@ -325,7 +325,7 @@ fn plot(p: &Prediction, d: &PredictionDetail, all: &Series, (a, b): (f64, f64), 
 fn reader(p: &Prediction, d: &PredictionDetail, plays: &[Swing], look: &View, k: Sig) -> El {
     let at = look.pick.as_ref().and_then(|key| plays.iter().position(|q| key_of(&d.moves[q.of]) == *key));
     let step = |key: &'static str, name: &'static str, glyph, to: Option<usize>| {
-        let cap = key_cap(el().size(TOUCH, TOUCH).radius(12.0).center(), false, k).key(key).role("button").label(name);
+        let cap = key_cap(el().size(TOUCH, TOUCH).radius(22.0).center(), false, k).key(key).role("button").label(name);
         let cap = cap.child(icon(glyph, 18.0).color(k.fg));
         match to.and_then(|i| plays.get(i)) {
             Some(q) => {

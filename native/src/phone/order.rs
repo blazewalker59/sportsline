@@ -132,7 +132,7 @@ fn one(item: Item, i: usize, n: usize, at: fn(&mut State) -> &mut Option<Moving>
             .h(TOUCH)
             .center_y()
             .child(
-                key_cap(row().h(36.0).px(12.0).center().radius(10.0), false, k)
+                key_cap(row().h(36.0).px(12.0).center().radius(18.0), false, k)
                     .child(text(word.to_uppercase()).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted })),
             )
             .on_press(move |s: &mut State, tx: &mut Tx| {

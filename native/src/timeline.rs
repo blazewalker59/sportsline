@@ -23,6 +23,13 @@ pub struct Timeline {
     pub live_ids: Vec<String>,
     /// Ids whose Stakes were asked for (`/timeline/stakes`), so each is asked once.
     pub stakes_asked: HashSet<String>,
+    /// Another each time its Plays or Games change, across every Timeline there's been.
+    pub rev: u64,
+}
+
+fn next_rev() -> u64 {
+    static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Timeline {
@@ -31,15 +38,17 @@ impl Timeline {
         let mut next = Timeline::new(sports_day);
         if sports_day == self.sports_day {
             next.games = self.games.clone();
+            next.rev = next_rev();
         }
         next
     }
 
     pub fn new(sports_day: &str) -> Self {
-        Timeline { sports_day: sports_day.into(), ..Default::default() }
+        Timeline { sports_day: sports_day.into(), rev: next_rev(), ..Default::default() }
     }
 
     pub fn with_items(&mut self, items: impl IntoIterator<Item = TimelineItem>) {
+        self.rev = next_rev();
         for item in items {
             if item.sports_day == self.sports_day {
                 self.items.insert(item.id.clone(), item);
@@ -48,6 +57,7 @@ impl Timeline {
     }
 
     pub fn with_games(&mut self, games: impl IntoIterator<Item = GameSummary>) {
+        self.rev = next_rev();
         for g in games {
             if g.sports_day == self.sports_day {
                 self.games.insert(g.id.clone(), g);
@@ -60,6 +70,7 @@ impl Timeline {
     /// a Removal drops it. Returns whether anything visible changed.
     pub fn apply(&mut self, events: Vec<TimelineEvent>) -> bool {
         let mut changed = false;
+        self.rev = next_rev();
         for ev in events {
             match ev {
                 TimelineEvent::Upsert { item } => {
@@ -151,6 +162,7 @@ impl Timeline {
     #[cfg(feature = "phone")]
     pub fn with_what_rides(&mut self, page: Vec<TimelineItem>, games: Vec<GameSummary>, stakes: Vec<crate::api::TimelineStakes>) -> bool {
         let mut joined = false;
+        self.rev = next_rev();
         for item in page.into_iter().filter(|i| i.sports_day == self.sports_day) {
             match self.items.get_mut(&item.id) {
                 Some(had) => had.stakes = item.stakes,

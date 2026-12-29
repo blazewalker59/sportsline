@@ -21,9 +21,11 @@ mod icons;
 pub mod kalshi;
 pub mod last_night;
 pub mod league;
+pub mod line;
 mod lines;
 #[cfg(feature = "lineup")]
 pub mod lineup;
+pub mod look;
 pub mod matchup;
 pub mod moves;
 pub mod nav;
@@ -177,7 +179,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.zoom(zoom);
     let [top, _, bottom, _] = cx.safe_area().map(|v| v / zoom);
     let f = Frame {
-        k: sig(dark),
+        k: look::sig(dark),
         width: cx.window_size().0,
         height: cx.window_size().1,
         top,
@@ -191,7 +193,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if matches!(s.auth, Auth::Checking | Auth::SignedOut(_) | Auth::Waiting) {
         return root.child(sign_in::view(s, f));
     }
-    let mut root = root.child(nav::view(s, f)).child(dock(s, f));
+    line::stage::begin(f);
+    let mut root = root.child(nav::view(s, f)).child(line::stage::over(f)).child(dock(s, f));
+    line::stage::end();
     if s.phone.account {
         root = root.child(account_sheet(s, f));
     }
@@ -268,24 +272,11 @@ fn dock(s: &State, f: Frame) -> El {
     let cell = inner / all.len() as f32;
     let scopes: Vec<&str> = all.iter().map(|t| t.0).collect();
     let active = tab_of(s, &scopes);
-    let (fill, ink, quiet, edge) = if k.dark {
-        (rgb(0x1c1c1c), k.fg, rgb(0xa9a8a2), rune::Color::BLACK.alpha(0.6))
-    } else {
-        (rgb(0xdcdbd4), k.fg, rgb(0x4a4a46), rune::Color::BLACK.alpha(0.1))
-    };
-    let cap = el()
-        .key("dock-cap")
-        .absolute(6.0, 6.0)
-        .size(cell, DOCK_H - 12.0 - 2.0)
-        .radius(22.0)
-        .fill(k.key_top)
-        .gradient(k.key_top, k.key_bottom)
-        .box_shadow(Shadow { x: 0.0, y: 2.0, blur: 0.0, spread: 0.0, color: k.key_edge, inset: false })
-        .box_shadow(Shadow { x: 0.0, y: 4.0, blur: 8.0, spread: -4.0, color: k.key_shade, inset: false })
-        .offset(cell * active as f32, 0.0)
-        .offset_motion(Spring::new(0.38, 0.25));
+    let g = k.glass.expect("the phone's own colours");
+    let quiet = k.muted;
+    let ink = k.fg;
     // "PREDICTIONS" has a quarter of a small phone: the label gives before the key does.
-    let label = TextStyle::new((cell / 7.6).min(11.0), 700.0).mono();
+    let label = TextStyle::new((cell / 7.6).min(10.5), 700.0).mono();
     let mut keys = row().absolute(6.0, 0.0).w(inner).h(DOCK_H).role("tablist").label("Main");
     for (i, (scope, name)) in all.iter().enumerate() {
         let on = i == active;
@@ -312,18 +303,21 @@ fn dock(s: &State, f: Frame) -> El {
         .size(width, DOCK_H)
         .raise()
         .radius(DOCK_H / 2.0)
-        .fill(fill)
-        .border(1.0, edge)
+        .fill(g.top)
+        .gradient(g.top, g.bottom)
+        .border_gradient(1.0, g.rim_top, g.rim_bottom)
+        // What scrolls under it stops at its edge.
         .box_shadow(Shadow {
             x: 0.0,
             y: 10.0,
-            blur: 26.0,
-            spread: -12.0,
-            color: rune::Color::BLACK.alpha(if k.dark { 0.8 } else { 0.28 }),
+            blur: 22.0,
+            spread: -8.0,
+            color: rune::Color::BLACK.alpha(if k.dark { 0.9 } else { 0.25 }),
             inset: false,
         })
-        .box_shadow(Shadow { x: 0.0, y: 1.0, blur: 0.0, spread: 0.0, color: k.highlight, inset: true })
-        .child(cap)
+        .child(line::stage::pill([inner, DOCK_H], cell, active, k))
+        // Where the light is going, for what reads the layout.
+        .child(el().key("dock-cap").absolute(6.0 + cell * active as f32, 6.0).size(cell, DOCK_H - 12.0).inert())
         .child(keys)
 }
 
@@ -388,7 +382,7 @@ fn header(s: &State, f: Frame) -> El {
         .h(TOUCH)
         .center_y()
         .child({
-            let r = row().h(36.0).px(12.0).gap(6.0).center_y().radius(10.0);
+            let r = row().h(36.0).px(12.0).gap(6.0).center_y().radius(18.0);
             let r = if on { r.fill(k.fg) } else { key_cap(r, false, k) };
             let ink = if on { k.bg } else { k.muted };
             r.child(icon(&icons::SPARK, 14.0).color(ink)).child(if wide {
@@ -532,7 +526,7 @@ fn wide_key(key: &'static str, name: &str, primary: bool, k: Sig) -> El {
 
 /// `wide_key` with a mark before its name.
 fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>, k: Sig) -> El {
-    let e = row().key(key).role("button").label(name.to_string()).focusable(true).w_full().h(50.0).center().radius(12.0).press_scale(0.98);
+    let e = row().key(key).role("button").label(name.to_string()).focusable(true).w_full().h(50.0).center().radius(25.0).press_scale(0.98);
     let e = if primary { e.fill(k.fg) } else { key_cap(e, false, k) };
     let e = match mark {
         Some(m) => e.gap(10.0).child(m),
@@ -546,6 +540,7 @@ fn wide_key_with(key: &'static str, name: &str, primary: bool, mark: Option<El>,
 /// Behind another app, `/live` is let go. In front again, it's asked to answer or opened, reads
 /// what it missed, a new Sports Day is noticed, and Kalshi and Fantasy are read again if that was a while ago.
 fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
+    line::stage::on_visibility(visible);
     crate::live::in_front(visible);
     moves::on_visibility(s, visible);
     alerts::on_visibility(s, visible);
@@ -691,6 +686,13 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.select_scope(&id);
             tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
         }
+        // The demo's Plays as they'd come, on Games or in one Game.
+        "tick" if s.is_demo() => {
+            s.ticker.on = true;
+            if !id.is_empty() {
+                nav::open(s, nav::Page::Game(id), tx);
+            }
+        }
         "need-game" => {
             s.phone.outlook.need = true;
             nav::open(s, nav::Page::Game(id), tx);
@@ -778,6 +780,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         s.phone.refreshing = false;
         changed = true;
     }
+    changed |= line::stage::poll(s, now, tx);
     // Signed in, refused or cancelled: the system's sheet has nothing left to show.
     #[cfg(target_os = "ios")]
     if s.auth != Auth::Waiting {

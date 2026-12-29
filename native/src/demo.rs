@@ -637,7 +637,7 @@ fn team(league: League, abbr: &str, color: &str) -> TeamRef {
         id: format!("tm_{}", abbr.to_lowercase()),
         abbreviation: abbr.into(),
         logo_url: logo_url(league, abbr),
-        colors: Some(Colors { primary: color.into(), secondary: "#ffffff".into() }),
+        colors: Some(Colors { primary: color.into(), secondary: if abbr == "NYK" { "#1d428a" } else { "#ffffff" }.into() }),
         rank: None,
         conference: None,
         name: Some(abbr.into()),
@@ -1067,10 +1067,51 @@ pub fn live_pool(n: u32) -> TimelineItem {
             (3, 1),
         ),
     ];
+    #[cfg(feature = "phone")]
+    let mut it = match (n as usize).checked_sub(pool.len()) {
+        None => pool[n as usize].clone(),
+        Some(i) => close_finish(i).unwrap_or_else(|| pool[3].clone()),
+    };
+    #[cfg(not(feature = "phone"))]
     let mut it = pool[n as usize % pool.len()].clone();
     it.id = format!("mock-live-{n}");
     it.sequence = 100.0 + n as f64;
     it
+}
+
+/// After those, on the phone: a close finish in New York, a run in Denver, and a score or two elsewhere.
+#[cfg(feature = "phone")]
+fn close_finish(i: usize) -> Option<TimelineItem> {
+    type S = (&'static str, bool, &'static str, &'static str, &'static str, (u32, u32));
+    const SCRIPT: [S; 17] = [
+        ("gm_bos_nyk", true, "Q4 1:48", "three-pointer", "OG Anunoby 25' three point jumper, assist Brunson.", (104, 106)),
+        ("gm_lal_den", false, "Q3 4:40", "layup", "LeBron James driving layup.", (80, 84)),
+        ("gm_tor_mtl", true, "P3 3:10", "goal", "Cole Caufield scores on a wrist shot.", (3, 2)),
+        ("gm_bos_nyk", false, "Q4 1:31", "layup", "Jaylen Brown driving layup.", (106, 106)),
+        ("gm_lal_den", false, "Q3 4:12", "three-pointer", "Austin Reaves 26' three point jumper.", (83, 84)),
+        ("gm_bos_nyk", true, "Q4 1:12", "jumper", "Jalen Brunson 14' pull-up jump shot.", (106, 108)),
+        ("gm_kc_buf", true, "Q3 4:12", "field-goal", "Matt Prater 41 yard field goal is good.", (17, 23)),
+        ("gm_lal_den", false, "Q3 3:41", "jumper", "Luka Dončić 12' turnaround jump shot.", (85, 84)),
+        ("gm_bos_nyk", false, "Q4 0:55", "three-pointer", "Jayson Tatum 27' three point jumper, assist White.", (109, 108)),
+        ("gm_lad_sf", true, "BOT 6", "home-run", "Rafael Devers homers on a fly ball to right field.", (3, 2)),
+        ("gm_bos_nyk", true, "Q4 0:38", "dunk", "Karl-Anthony Towns dunk, assist Brunson.", (109, 110)),
+        ("gm_lal_den", false, "Q3 3:05", "three-pointer", "Luka Dončić 28' step back three point jumper.", (88, 84)),
+        ("gm_bos_nyk", true, "Q4 0:14", "free-throw", "Jalen Brunson makes 2 free throws.", (109, 112)),
+        ("gm_bos_nyk", false, "Q4 0:06", "three-pointer", "Derrick White 26' three point jumper, assist Tatum.", (112, 112)),
+        ("gm_lal_den", true, "Q3 2:44", "layup", "Nikola Jokić layup.", (88, 86)),
+        ("gm_bos_nyk", true, "Q4 0:01", "jumper", "Jalen Brunson 9' floating jump shot.", (112, 114)),
+        ("gm_bos_nyk", true, "Q4 0:00", "final", "Final: NYK 114, BOS 112", (112, 114)),
+    ];
+    let (game, home, label, kind, text, score) = *SCRIPT.get(i)?;
+    let mut it = item(0, game, home, label, 0, Significance::Scoring, K::N, kind, text, score);
+    if kind == "final" {
+        it.kind = ItemKind::Milestone;
+        it.milestone = Some("final".into());
+        it.significance = None;
+        it.play_type = None;
+        it.side = None;
+    }
+    Some(it)
 }
 
 pub fn detail(game_id: &str) -> std::result::Result<GameDetail, Error> {

@@ -737,6 +737,10 @@ fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if let Some(sit) = &mut g.situation {
             sit.segment_label = item.segment_label.clone();
         }
+        if item.milestone.as_deref() == Some("final") {
+            g.status = "final".into();
+            g.situation = None;
+        }
         events.push(TimelineEvent::Game { game: Box::new(g) });
     }
     events.push(TimelineEvent::Upsert { item: Box::new(item) });
