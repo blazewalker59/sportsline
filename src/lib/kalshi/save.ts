@@ -26,10 +26,12 @@ export async function savePrediction(
     side: 'yes' | 'no'
     contracts: number
     cost: number
-    status: 'open' | 'settled'
+    status: 'open' | 'settled' | 'closed'
     result?: 'won' | 'lost' | 'void' | null
     payout?: number | null
     pnl?: number | null
+    /** Contracts sold before it settled, if known. */
+    sold?: number | null
     settledAt?: string | null
     /** Match Legs to our Games and Players (skipped for old history). */
     match?: boolean
@@ -86,6 +88,11 @@ export async function savePrediction(
     }),
   )
   const now = new Date().toISOString()
+  // With none sold there's nothing to look for in the fills.
+  const sold = {
+    sold: fields.sold ?? null,
+    reconciledAt: fields.sold === 0 ? now : null,
+  }
   const prediction = db
     .insert(predictions)
     .values({
@@ -109,6 +116,7 @@ export async function savePrediction(
       result: fields.result ?? null,
       payout: fields.payout ?? null,
       pnl: fields.pnl ?? null,
+      ...sold,
       openedAt: now,
       settledAt: fields.settledAt ?? null,
       updatedAt: now,
@@ -124,6 +132,7 @@ export async function savePrediction(
         result: fields.result ?? null,
         payout: fields.payout ?? null,
         pnl: fields.pnl ?? null,
+        ...sold,
         settledAt: fields.settledAt ?? null,
         updatedAt: now,
       },
