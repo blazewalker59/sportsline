@@ -205,7 +205,7 @@ A Viewer selling an open Prediction back on Kalshi from its sheet, all of it or 
 _Avoid_: sell, close, exit (say cash out)
 
 **Winning image**:
-A won Prediction as a picture to share from its sheet, as a post or a story: the profit after fees, what went in and came back, and each Leg with what it came to, or the same with no money on it. Offered only when the profit is certain: settled, every Leg won, none of it sold early. The server says where each thing goes; the Viewer's own device draws it, so no address ever holds it (docs/adr/0018).
+A won Prediction as a picture to share from its sheet, as a post or a story: the profit after fees, what went in and came back, and each Leg with what it came to, or the same with no money on it. Offered only when the profit is certain: settled, every Leg won, none of it sold early. The server says where each thing goes; the Viewer's own device draws it, so no address ever holds it (docs/adr/0019).
 _Avoid_: card, slip, receipt
 
 **Fantasy league**:
