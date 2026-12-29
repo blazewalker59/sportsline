@@ -158,7 +158,7 @@ async function route(
 
 /**
  * The admin screen, asked for by anyone but the owner, is answered as an
- * address that doesn't exist, to the byte (docs/adr/0018). The route
+ * address that doesn't exist, to the byte (docs/adr/0020). The route
  * refuses them itself, whatever gets past this, but its refusal would name
  * what it refused.
  */

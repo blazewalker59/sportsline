@@ -1,4 +1,4 @@
-/** What of an error the admin screen may show (docs/adr/0018). */
+/** What of an error the admin screen may show (docs/adr/0020). */
 
 import { describe, expect, it } from 'vitest'
 import { redactDetails, redactMessage } from '@/lib/ops/redact'

@@ -1,5 +1,5 @@
 /**
- * An error as the admin screen may show it (docs/adr/0018). What's stored
+ * An error as the admin screen may show it (docs/adr/0020). What's stored
  * can name a person's market, league or page: Kalshi's words quote tickers,
  * a failed query lists its values, a browser's report says where they were.
  * So only its shape leaves the server; the whole of it stays in Workers
