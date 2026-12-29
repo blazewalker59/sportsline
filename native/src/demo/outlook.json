@@ -1,0 +1,406 @@
+{
+  "asOf": "",
+  "stakes": [
+    {
+      "kind": "prediction",
+      "id": "pr_3",
+      "label": "Combo",
+      "value": "19%",
+      "staleSince": null
+    },
+    {
+      "kind": "matchup",
+      "id": "fl_mock_1",
+      "label": "Sunday Scaries",
+      "value": "Up 11.4",
+      "staleSince": null
+    },
+    {
+      "kind": "prediction",
+      "id": "pr_1",
+      "label": "New York wins",
+      "value": "71%",
+      "staleSince": null
+    },
+    {
+      "kind": "prediction",
+      "id": "pr_2",
+      "label": "Matthews 2+ pts",
+      "value": "48%",
+      "staleSince": null
+    },
+    {
+      "kind": "prediction",
+      "id": "pr_7",
+      "label": "Hurts under 275 pass yds",
+      "value": "58%",
+      "staleSince": null
+    }
+  ],
+  "games": [
+    {
+      "gameId": "gm_phi_dal",
+      "lines": [
+        {
+          "id": "hurts-under-275",
+          "subject": {
+            "kind": "player",
+            "playerId": "pl_hurts",
+            "teamId": "tm_phi",
+            "name": "Jalen Hurts",
+            "headshotUrl": null
+          },
+          "title": "Hurts",
+          "note": "Prediction and Your starter",
+          "figure": "33 left",
+          "detail": "241 pass yds so far",
+          "conflict": "hurts-under-275"
+        },
+        {
+          "id": "phi-wins",
+          "subject": {
+            "kind": "team",
+            "playerId": null,
+            "teamId": "tm_phi",
+            "name": null,
+            "headshotUrl": null
+          },
+          "title": "Philadelphia wins",
+          "note": "Combo",
+          "figure": "Up 7",
+          "detail": null,
+          "conflict": null
+        }
+      ],
+      "predictions": [
+        {
+          "id": "pr_3",
+          "label": "Combo · 3 legs",
+          "title": "Chiefs, Eagles and Dodgers all win",
+          "chance": "19%",
+          "pays": 60,
+          "staleSince": null,
+          "legs": [
+            {
+              "id": "phi-wins",
+              "subject": {
+                "kind": "team",
+                "playerId": null,
+                "teamId": "tm_phi",
+                "name": null,
+                "headshotUrl": null
+              },
+              "title": "Philadelphia wins",
+              "note": null,
+              "figure": "Up 7",
+              "detail": null,
+              "share": null,
+              "conflict": null
+            }
+          ]
+        },
+        {
+          "id": "pr_7",
+          "label": "Prediction",
+          "title": "Jalen Hurts under 275 passing yards",
+          "chance": "58%",
+          "pays": 20,
+          "staleSince": null,
+          "legs": [
+            {
+              "id": "hurts-under-275",
+              "subject": {
+                "kind": "player",
+                "playerId": "pl_hurts",
+                "teamId": "tm_phi",
+                "name": "Jalen Hurts",
+                "headshotUrl": null
+              },
+              "title": "Hurts under 275 pass yds",
+              "note": "Your starter",
+              "figure": "33 left",
+              "detail": "241 pass yds so far",
+              "share": null,
+              "conflict": "hurts-under-275"
+            }
+          ]
+        }
+      ],
+      "matchups": [
+        {
+          "leagueId": "fl_mock_1",
+          "name": "Sunday Scaries",
+          "scoring": "points",
+          "mine": "27.7",
+          "opponent": "13.3",
+          "myStarters": [
+            {
+              "playerId": "pl_hurts",
+              "name": "Hurts",
+              "value": "24.6"
+            },
+            {
+              "playerId": "pl_lamb",
+              "name": "Lamb",
+              "value": "3.1"
+            }
+          ],
+          "theirStarters": [
+            {
+              "playerId": "pl_brown",
+              "name": "Brown",
+              "value": "8.9"
+            },
+            {
+              "playerId": "pl_goedert",
+              "name": "Goedert",
+              "value": "4.4"
+            }
+          ],
+          "categories": [],
+          "staleSince": null
+        }
+      ],
+      "conflicts": [
+        {
+          "id": "hurts-under-275",
+          "playerId": "pl_hurts",
+          "name": "Jalen Hurts",
+          "need": {
+            "label": "You need",
+            "figure": "33 left",
+            "detail": "241 pass yds so far"
+          },
+          "starter": {
+            "side": "mine",
+            "label": "You get",
+            "value": "24.6",
+            "detail": "Tua Legit"
+          },
+          "predictions": [
+            {
+              "id": "pr_7",
+              "title": "Jalen Hurts under 275 passing yards",
+              "cost": 11.0,
+              "chance": "58%",
+              "pays": 20
+            }
+          ],
+          "matchups": [
+            {
+              "leagueId": "fl_mock_1",
+              "name": "Sunday Scaries",
+              "mine": "87.4",
+              "opponent": "76.0",
+              "myPlaying": 4,
+              "theirPlaying": 4
+            }
+          ]
+        }
+      ],
+      "staleSince": null
+    },
+    {
+      "gameId": "gm_kc_buf",
+      "lines": [
+        {
+          "id": "kc-wins",
+          "subject": {
+            "kind": "team",
+            "playerId": null,
+            "teamId": "tm_kc",
+            "name": null,
+            "headshotUrl": null
+          },
+          "title": "Kansas City wins",
+          "note": "Combo",
+          "figure": "Down 3",
+          "detail": null,
+          "conflict": null
+        }
+      ],
+      "predictions": [
+        {
+          "id": "pr_3",
+          "label": "Combo · 3 legs",
+          "title": "Chiefs, Eagles and Dodgers all win",
+          "chance": "19%",
+          "pays": 60,
+          "staleSince": null,
+          "legs": [
+            {
+              "id": "kc-wins",
+              "subject": {
+                "kind": "team",
+                "playerId": null,
+                "teamId": "tm_kc",
+                "name": null,
+                "headshotUrl": null
+              },
+              "title": "Kansas City wins",
+              "note": null,
+              "figure": "Down 3",
+              "detail": null,
+              "share": null,
+              "conflict": null
+            }
+          ]
+        }
+      ],
+      "matchups": [
+        {
+          "leagueId": "fl_mock_1",
+          "name": "Sunday Scaries",
+          "scoring": "points",
+          "mine": "21.0",
+          "opponent": "32.2",
+          "myStarters": [
+            {
+              "playerId": "pl_pacheco",
+              "name": "Pacheco",
+              "value": "9.8"
+            },
+            {
+              "playerId": "pl_kelce",
+              "name": "Kelce",
+              "value": "11.2"
+            }
+          ],
+          "theirStarters": [
+            {
+              "playerId": "pl_mahomes",
+              "name": "Mahomes",
+              "value": "18.2"
+            },
+            {
+              "playerId": "pl_cook",
+              "name": "Cook",
+              "value": "14.0"
+            }
+          ],
+          "categories": [],
+          "staleSince": null
+        }
+      ],
+      "conflicts": [],
+      "staleSince": null
+    },
+    {
+      "gameId": "gm_tor_mtl",
+      "lines": [
+        {
+          "id": "matthews-2",
+          "subject": {
+            "kind": "player",
+            "playerId": "pl_matthews",
+            "teamId": "tm_tor",
+            "name": "Auston Matthews",
+            "headshotUrl": null
+          },
+          "title": "Matthews",
+          "note": "Prediction",
+          "figure": "1 more",
+          "detail": "1 of 2 pts",
+          "conflict": null
+        }
+      ],
+      "predictions": [
+        {
+          "id": "pr_2",
+          "label": "Prediction",
+          "title": "Auston Matthews 2+ points",
+          "chance": "48%",
+          "pays": 25,
+          "staleSince": null,
+          "legs": [
+            {
+              "id": "matthews-2",
+              "subject": {
+                "kind": "player",
+                "playerId": "pl_matthews",
+                "teamId": "tm_tor",
+                "name": "Auston Matthews",
+                "headshotUrl": null
+              },
+              "title": "Matthews 2+ pts",
+              "note": null,
+              "figure": "1 more",
+              "detail": "1 of 2 pts",
+              "share": 0.5,
+              "conflict": null
+            }
+          ]
+        }
+      ],
+      "matchups": [],
+      "conflicts": [],
+      "staleSince": null
+    },
+    {
+      "gameId": "gm_bos_nyk",
+      "lines": [
+        {
+          "id": "nyk-wins",
+          "subject": {
+            "kind": "team",
+            "playerId": null,
+            "teamId": "tm_nyk",
+            "name": null,
+            "headshotUrl": null
+          },
+          "title": "New York wins",
+          "note": "Prediction",
+          "figure": "Up 2",
+          "detail": null,
+          "conflict": null
+        }
+      ],
+      "predictions": [
+        {
+          "id": "pr_1",
+          "label": "Prediction",
+          "title": "Knicks to beat the Celtics",
+          "chance": "71%",
+          "pays": 40,
+          "staleSince": null,
+          "legs": [
+            {
+              "id": "nyk-wins",
+              "subject": {
+                "kind": "team",
+                "playerId": null,
+                "teamId": "tm_nyk",
+                "name": null,
+                "headshotUrl": null
+              },
+              "title": "New York wins",
+              "note": null,
+              "figure": "Up 2",
+              "detail": null,
+              "share": null,
+              "conflict": null
+            }
+          ]
+        }
+      ],
+      "matchups": [],
+      "conflicts": [],
+      "staleSince": null
+    }
+  ],
+  "next": [
+    {
+      "gameId": "gm_sea_den",
+      "subject": {
+        "kind": "player",
+        "playerId": null,
+        "teamId": null,
+        "name": "Jaxon Smith-Njigba",
+        "headshotUrl": null
+      },
+      "title": "Smith-Njigba",
+      "note": "Sunday Scaries · Your starter",
+      "startsAt": "2026-12-06T21:25:00.000Z"
+    }
+  ]
+}

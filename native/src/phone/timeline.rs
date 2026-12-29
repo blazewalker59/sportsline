@@ -8,7 +8,7 @@ use rune::tok::TextStyle;
 use rune::{Cycle, El, Live, LoopSpec, ScrollPos, ScrollSource, ScrollSpec, col, el, icon, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, fantasy, header, icons, play_text, predictions, react};
+use super::{Frame, TOUCH, fantasy, header, icons, outlook, play_text, predictions, react};
 use crate::api::detail::SituationDetail;
 use crate::api::{GameStake, GameSummary, ItemKind, ItemStatus, Side, Significance, TeamRef, TimelineItem};
 use crate::app::State;
@@ -73,7 +73,7 @@ pub fn view(s: &State, f: Frame) -> El {
         .scroll_anchor()
         .on_scroll_offset(on_pull)
         .on_scroll_tail_gap_if(900.0, |s: &mut State, far| {
-            if !far {
+            if !far && !outlook::showing(s) {
                 s.load_older();
             }
             false
@@ -126,8 +126,11 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     if let Some(n) = predictions::narrowed(s, k).or_else(|| shared::narrowed_strip(s, k)) {
         page = page.child(n);
     }
-    if s.selected.is_none() && s.view.narrow.is_none() && s.has_stakes() {
-        page = page.child(feed_filter(s, k));
+    if s.selected.is_none() && s.view.narrow.is_none() {
+        page = page.children(outlook::bar(s, f));
+    }
+    if outlook::showing(s) {
+        return outlook::board(s, f, page);
     }
     if s.scope == "predictions" && s.view.narrow.is_none() {
         page = page.children(predictions::banner(s, f));
@@ -149,26 +152,6 @@ fn trouble(what: &str, why: &str, trying: bool, k: Sig) -> El {
         return r.child(label("Trying…", k));
     }
     r.child(nav::small_key("error-retry", "Try again", k).on_press(super::try_again))
-}
-
-/// Over the feed: every Play, or only those that move the Viewer's Stakes (LiveBoard's `FeedFilter`).
-fn feed_filter(s: &State, k: Sig) -> El {
-    let mut tray = row().key("feed-filter").role("group").label("Which Plays").padding(3.0).gap(2.0).radius(12.0);
-    for (mine, name) in [(false, "Everything"), (true, "Affects me")] {
-        let on = s.view.mine == mine;
-        let key = segment(row(), on, k)
-            .h(34.0)
-            .px(12.0)
-            .radius(9.0)
-            .key(if mine { "filter-mine" } else { "filter-all" })
-            .role("button")
-            .label(name)
-            .checked(on)
-            .focusable(true)
-            .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted }));
-        tray = tray.child(key.on_press(move |s: &mut State| s.view.mine = mine));
-    }
-    row().w_full().child(well(tray, k))
 }
 
 // ---------------------------------------------------------------- The hero
