@@ -204,6 +204,10 @@ _Avoid_: tracker, status
 A Viewer selling an open Prediction back on Kalshi from its sheet, all of it or some contracts, held to confirm. A single sells into its market at the price shown, or up to 2¢ under it, whatever fills at once; a Combo has no order book, so Sportsline asks Kalshi's market makers for a quote and sells at the price the Viewer accepts. It only ever sells what the Viewer holds, with their trade key (docs/adr/0012). Beside it, Open in Kalshi takes them to the market there (a Combo to their portfolio).
 _Avoid_: sell, close, exit (say cash out)
 
+**Winning image**:
+A won Prediction as a picture to share from its sheet, as a post or a story: the profit after fees, what went in and came back, and each Leg with what it came to, or the same with no money on it. Offered only when the profit is certain: settled, every Leg won, none of it sold early. The server says where each thing goes; the Viewer's own device draws it, so no address ever holds it (docs/adr/0020).
+_Avoid_: card, slip, receipt
+
 **Fantasy league**:
 A Viewer's fantasy league: on ESPN (football, basketball or baseball), read through their ESPN connection, or on Sleeper (football), read through their Sleeper connection. The Viewer's own Fantasy team in it, and this scoring period's Matchup; both providers' leagues look and behave the same.
 _Avoid_: league (that's a sports League), contest

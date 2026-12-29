@@ -48,19 +48,24 @@ const SETTLED_SHOWN = 100
 /**
  * The Viewer's Predictions, open first then the latest settled. `openOnly`
  * (the Timeline's Stakes): just the open ones, without their chance's
- * history.
+ * history. `id`: only that one, however old.
  */
 export async function readPredictions(
   { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
-  { openOnly = false }: { openOnly?: boolean } = {},
+  { openOnly = false, id }: { openOnly?: boolean; id?: string } = {},
 ): Promise<Array<PredictionView>> {
   const viewerId = viewer.id
+  const only = id === undefined ? undefined : eq(predictions.id, id)
   const [open, settled] = await Promise.all([
     db
       .select()
       .from(predictions)
       .where(
-        and(eq(predictions.viewerId, viewerId), eq(predictions.status, 'open')),
+        and(
+          eq(predictions.viewerId, viewerId),
+          eq(predictions.status, 'open'),
+          only,
+        ),
       )
       .orderBy(desc(predictions.openedAt)),
     openOnly
@@ -72,6 +77,7 @@ export async function readPredictions(
             and(
               eq(predictions.viewerId, viewerId),
               inArray(predictions.status, ['settled', 'closed']),
+              only,
             ),
           )
           .orderBy(desc(predictions.settledAt), desc(predictions.updatedAt))

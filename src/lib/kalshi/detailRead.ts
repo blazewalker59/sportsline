@@ -6,9 +6,20 @@
  * only.
  */
 
-import { aliasedTable, and, eq, gte, inArray, lte } from 'drizzle-orm'
+import {
+  aliasedTable,
+  and,
+  eq,
+  gte,
+  inArray,
+  lte,
+  notInArray,
+} from 'drizzle-orm'
 import { z } from 'zod'
 import { inChunks } from './inChunks'
+import { postersOf, winnings } from './poster'
+import { readPredictions } from './read'
+import type { Posters } from './poster'
 import type {
   predictionDetailSchema,
   predictionMoveSchema,
@@ -16,6 +27,7 @@ import type {
 import type { ViewerContext } from '@/lib/viewer/context'
 import { ODDS_WINDOWS } from '@/lib/api/schemasExtras'
 import {
+  cashOuts,
   kalshiPrices,
   predictionLegs,
   predictions,
@@ -24,6 +36,8 @@ import {
 } from '@/lib/db/schema'
 import { toTimelineItem } from '@/lib/live/rows'
 import { teamRef } from '@/lib/players/cards'
+import { sportsDayOf } from '@/lib/model/sportsDay'
+import { formatDay } from '@/lib/time/format'
 import { scoringHeadline } from '@/lib/timeline/chat'
 
 export type PredictionMove = z.output<typeof predictionMoveSchema>
@@ -146,7 +160,52 @@ export async function readPredictionDetail(
     history,
     entryChance: p.contracts > 0 ? p.cost / p.contracts : null,
     moves,
+    share: await readPosters({ db, viewer }, p),
   }
+}
+
+/**
+ * Its image to share (./poster): only for one that won, with nothing sold.
+ * `sold` is Kalshi's own count, null until it's been read; a cash out from here
+ * may be newer than that.
+ */
+async function readPosters(
+  { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
+  p: typeof predictions.$inferSelect,
+): Promise<Posters | null> {
+  if (p.sold !== 0 || !winnings(p)) return null
+  const [sold, [view]] = await Promise.all([
+    db
+      .select({ id: cashOuts.id })
+      .from(cashOuts)
+      .where(
+        and(
+          eq(cashOuts.viewerId, viewer.id),
+          eq(cashOuts.marketTicker, p.marketTicker),
+          // Anything that may have sold some of it.
+          notInArray(cashOuts.status, [
+            'quoting',
+            'unfilled',
+            'failed',
+            'expired',
+          ]),
+        ),
+      )
+      .limit(1)
+      .get(),
+    readPredictions({ db, viewer }, { id: p.id }),
+  ])
+  if (sold || !view) return null
+  // The day its last Game belongs to; else when Kalshi settled it.
+  const day =
+    view.legs
+      .flatMap((l) => (l.game ? [l.game.sportsDay] : []))
+      .sort()
+      .at(-1) ?? sportsDayOf(new Date(p.settledAt ?? p.updatedAt))
+  return postersOf(
+    view,
+    formatDay(day, { month: 'short', day: 'numeric', year: 'numeric' }),
+  )
 }
 
 const maxIso = (a: string, b: string) =>

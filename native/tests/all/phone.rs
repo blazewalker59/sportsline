@@ -1155,6 +1155,14 @@ fn no_tap_leads_nowhere() {
         ("the first day", with(|s| s.phone.predictions.picking = Some((true, chrono::Utc::now().date_naive())))),
         ("a single", page(Page::Prediction("pr_1".into()))),
         ("a Combo", page(Page::Prediction("pr_3".into()))),
+        ("a win", page(Page::Prediction("pr_4".into()))),
+        (
+            "a win, to be shared",
+            Box::new(|rt: &mut Runtime<State>| {
+                open(rt, Page::Prediction("pr_4".into()));
+                tap(rt, "share-win");
+            }),
+        ),
         (
             "Who you follow",
             Box::new(|rt: &mut Runtime<State>| {
@@ -1307,6 +1315,52 @@ fn catch_up_fits_every_phone() {
         assert!(y >= 20.0 && w <= width + 0.5 && y + h <= height + 0.5, "{what}: {:?}", (y, w, h, size));
         for e in rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("catch-up-scroll")) {
             assert!(e.rect[0] >= -0.5 && e.rect[0] + e.rect[2] <= width + 0.5, "{what}: {} is {:?} of {width}", e.path, e.rect);
+        }
+    });
+}
+
+/// A win has its image to share, first with its amounts. Nothing else has.
+#[test]
+fn a_win_can_be_shared() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    for id in ["pr_1", "pr_5"] {
+        open(&mut rt, Page::Prediction(id.into()));
+        slide(&mut rt);
+        assert!(rect(&rt, "share-win").is_none(), "{id}");
+        rt.update(nav::back);
+        slide(&mut rt);
+    }
+    open(&mut rt, Page::Prediction("pr_4".into()));
+    slide(&mut rt);
+    tap(&mut rt, "share-win");
+    let image = |rt: &Runtime<State>| {
+        let e = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("share-image")).expect("the image");
+        (e.label.clone().unwrap_or_default(), e.rect[3] / e.rect[2])
+    };
+    let (words, shape) = image(&rt);
+    assert!(words.contains("+$13.20") && words.contains("$16.80 → $30.00"), "{words}");
+    assert!((shape - 1.25).abs() < 0.01);
+    tap(&mut rt, "share-amounts");
+    let (words, _) = image(&rt);
+    assert!(words.contains("1.7×") && !words.contains('$'), "{words}");
+    tap(&mut rt, "share-shape-1");
+    let (words, shape) = image(&rt);
+    assert!(!words.contains('$') && (shape - 1920.0 / 1080.0).abs() < 0.01, "{words}");
+    tap(&mut rt, "share-close");
+    assert!(rect(&rt, "share-sheet").is_none());
+}
+
+#[test]
+fn the_share_sheet_fits_every_phone() {
+    every(|rt, _, what| {
+        open(rt, Page::Prediction("pr_4".into()));
+        slide(rt);
+        rt.update(|s, _| sportsline::phone::share::open(s, "pr_4"));
+        slide(rt);
+        let [_, _, width, height] = rect(rt, "root").expect("the app");
+        for key in ["share-sheet", "share-close", "share-send"] {
+            let [x, y, w, h] = rect(rt, key).unwrap_or_else(|| panic!("{what}: {key}"));
+            assert!(x >= -0.5 && x + w <= width + 0.5 && y >= 20.0 && y + h <= height + 0.5, "{what}: {key} {:?}", (x, y, w, h));
         }
     });
 }

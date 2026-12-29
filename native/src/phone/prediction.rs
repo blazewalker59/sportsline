@@ -118,8 +118,15 @@ fn on_kalshi(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
             row().w_full().min_w(0.0).gap(8.0).child(half(kalshi(&p.id, k))).child(half(cash))
         };
     }
-    let _ = (s, f);
-    kalshi(&p.id, k)
+    // Side by side where there's room for both names.
+    match super::share::key(s, p, k) {
+        Some(share) if f.width < 360.0 => col().w_full().gap(8.0).child(share).child(kalshi(&p.id, k)),
+        Some(share) => {
+            let half = |e: El| col().w(0.0).grow(1.0).min_w(0.0).child(e);
+            row().w_full().min_w(0.0).gap(8.0).child(half(kalshi(&p.id, k))).child(half(share))
+        }
+        None => kalshi(&p.id, k),
+    }
 }
 
 /// Its own page on Kalshi; the Viewer's portfolio there for a combo.

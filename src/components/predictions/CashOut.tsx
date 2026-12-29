@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { money } from './PredictionParts'
+import { ShareWin } from './ShareWin'
 import type { ReactNode } from 'react'
 import type { CashOutView } from '@/lib/kalshi/cashOutServer'
 import type { PredictionView } from '@/lib/kalshi/predictionViews'
@@ -59,7 +60,7 @@ export function kalshiLinksQuery(predictionId: string) {
   }
 }
 
-/** The Prediction sheet's two keys: Open in Kalshi, and Cash out. */
+/** The Prediction sheet's keys: Open in Kalshi, and Cash out; Share once it's won. */
 export function KalshiActions({
   prediction: p,
 }: {
@@ -72,7 +73,7 @@ export function KalshiActions({
   const href = links.data?.market ?? links.data?.portfolio ?? PORTFOLIO_URL
   return (
     <section aria-label="On Kalshi" className="flex flex-col gap-2">
-      <div className={cn('grid gap-2', open ? 'grid-cols-2' : 'grid-cols-1')}>
+      <div className="flex gap-2 *:flex-1">
         <a
           href={href}
           target="_blank"
@@ -86,6 +87,7 @@ export function KalshiActions({
         >
           Open in Kalshi <span aria-hidden="true">↗</span>
         </a>
+        {p.result === 'won' && <ShareWin predictionId={p.id} />}
         {open && (
           <button
             type="button"

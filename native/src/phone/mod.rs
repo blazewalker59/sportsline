@@ -39,6 +39,7 @@ mod react;
 mod record;
 pub mod refresh;
 pub mod settings;
+pub mod share;
 mod sharp;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
@@ -111,6 +112,8 @@ pub struct Phone {
     /// Alerts on this phone, and one just tapped.
     pub alerts: alerts::Look,
     pub card: card::Look,
+    /// The image of a win, about to be shared.
+    pub share: share::Look,
     /// What it asks for itself.
     pub ask: ask::Asks,
     /// The refresh that's going, if one is.
@@ -197,6 +200,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
+    root = root.children(share::sheet(s, f));
     // Over the keyboard, while a bid, or a number of contracts, is typed.
     let up = Frame { bottom: f.bottom.max(f.keyboard), ..f };
     root = root.children(moves::sheet(s, up));
@@ -614,6 +618,7 @@ fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
         || p.predictions.portfolio
         || p.predictions.picking.is_some()
         || p.reacting.is_some()
+        || p.share.open.is_some()
         || p.fantasy.who_has_up;
     let up = up || conflict || p.moves.sheet_up();
     #[cfg(feature = "lineup")]
@@ -652,7 +657,7 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
+/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
 /// or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles;
 /// `lineup:ID+SCENE` is one of a Lineup's named states).
@@ -670,6 +675,10 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "play" => nav::open(s, nav::Page::Play(id), tx),
         "player" => nav::open(s, nav::Page::Player(id), tx),
         "scope" => s.select_scope(&id),
+        "share" => {
+            nav::open(s, nav::Page::Prediction(id.clone()), tx);
+            share::open(s, &id);
+        }
         "feed" => {
             s.select_scope(&id);
             tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
@@ -755,6 +764,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     changed |= refresh::poll(s, tx) | outlook::poll(s, tx);
     changed |= alerts::poll(s, tx);
     card::poll(s);
+    share::draw(s);
     #[cfg(feature = "cash-out")]
     {
         changed |= cash_out::poll(s, tx);

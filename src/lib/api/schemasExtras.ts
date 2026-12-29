@@ -163,6 +163,64 @@ export const predictionMoveSchema = z
 /** The windows a Prediction's odds are read over. */
 export const ODDS_WINDOWS = ['life', 'day'] as const
 
+/**
+ * One mark of an image a device draws itself, in order, over its
+ * background. Lengths are in the image's own pixels.
+ */
+export const posterMarkSchema = z
+  .discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('box'),
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+      /** #rrggbb, or #rrggbbaa. */
+      color: z.string(),
+      radius: z.number(),
+    }),
+    z.object({
+      kind: z.literal('text'),
+      text: z.string(),
+      /** Inter, Space Mono (bold) or Doto. */
+      face: z.enum(['sans', 'mono', 'dots']),
+      weight: z.number(),
+      size: z.number(),
+      /** Its left edge, or its right edge when it's aligned right. */
+      x: z.number(),
+      /** Its baseline; with `middle`, the middle of its capitals. */
+      y: z.number(),
+      middle: z.boolean(),
+      align: z.enum(['left', 'right']),
+      color: z.string(),
+      /** Between letters, in ems. */
+      tracking: z.number(),
+      /** Drawn smaller, whole, when it would be wider. */
+      maxWidth: z.number(),
+    }),
+  ])
+  .meta({ id: 'PosterMark' })
+
+const posterSchema = z
+  .object({
+    width: int(),
+    height: int(),
+    background: z.string(),
+    marks: z.array(posterMarkSchema),
+  })
+  .meta({ id: 'Poster' })
+
+/** A won Prediction to share: 1080 by 1350 and 1080 by 1920. */
+export const postersSchema = z
+  .object({
+    post: posterSchema,
+    story: posterSchema,
+    /** The same with no amount of money on them. */
+    hiddenPost: posterSchema,
+    hiddenStory: posterSchema,
+  })
+  .meta({ id: 'Posters' })
+
 /** `GET /api/v1/predictions/{id}`: its odds and the plays that moved them. */
 export const predictionDetailSchema = z
   .object({
@@ -176,6 +234,11 @@ export const predictionDetailSchema = z
     entryChance: z.number().nullable(),
     /** At most 60, oldest first, within the window. */
     moves: z.array(predictionMoveSchema),
+    /**
+     * Its image to share, for the device to draw. Null unless it won and
+     * its profit is certain (part of it sold, and it isn't).
+     */
+    share: postersSchema.nullable().optional(),
   })
   .meta({ id: 'PredictionDetail' })
 

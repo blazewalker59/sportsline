@@ -249,6 +249,36 @@ pub struct PredictionDetail {
     pub entry_chance: Option<f64>,
     /// At most 60, oldest first.
     pub moves: Vec<PredictionMove>,
+    /// Its image to share: only a win's, when its profit is certain. An older server says nothing.
+    #[serde(default)]
+    pub share: Option<Posters>,
+}
+
+/// A won Prediction to share, as a post and a story, with the amounts and without.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Posters {
+    pub post: Poster,
+    pub story: Poster,
+    pub hidden_post: Poster,
+    pub hidden_story: Poster,
+}
+
+/// An image as the marks that make it (src/lib/kalshi/poster.ts), handed on as they came to what draws them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Poster {
+    pub width: u32,
+    pub height: u32,
+    pub background: String,
+    pub marks: Vec<serde_json::Value>,
+}
+
+impl Poster {
+    /// Everything written on it, for who can't see it.
+    pub fn words(&self) -> String {
+        let said: Vec<&str> = self.marks.iter().filter_map(|m| m.get("text")?.as_str()).filter(|t| !t.is_empty()).collect();
+        said.join(", ")
+    }
 }
 
 /// How far back the Prediction pane's odds chart reads.
@@ -878,7 +908,7 @@ mod tests {
         let cal = props(&d["Calibration"]);
         assert_eq!(cal, sorted(vec!["buckets", "edge", "count"]));
         let detail = schema("prediction-detail.response");
-        assert_eq!(props(&detail["$defs"]["PredictionDetail"]), sorted(vec!["history", "entryChance", "moves"]));
+        assert_eq!(props(&detail["$defs"]["PredictionDetail"]), sorted(vec!["history", "entryChance", "moves", "share"]));
         assert_eq!(props(&detail["$defs"]["PredictionMove"]), sorted(vec!["at", "headline", "description", "team", "color"]));
     }
 

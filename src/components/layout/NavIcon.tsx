@@ -16,6 +16,7 @@ export type IconName =
   | 'agents'
   | 'health'
   | 'signOut'
+  | 'share'
 
 /**
  * An icon's seat where it stands alone (a menu row, a prompt): a recessed
@@ -32,6 +33,7 @@ export const ICON_TONES: Record<IconName, string> = {
   agents: ICON_SEAT,
   health: ICON_SEAT,
   signOut: ICON_SEAT,
+  share: ICON_SEAT,
 }
 
 const ICON_PATHS: Record<IconName, React.ReactNode> = {
@@ -68,6 +70,7 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
   ),
   health: <path d="M3 12h4l2-5 4 10 2-5h6" />,
   signOut: <path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" />,
+  share: <path d="M12 15V3.5M8 7l4-3.5L16 7M7 11H5v9.5h14V11h-2" />,
 }
 
 /**
