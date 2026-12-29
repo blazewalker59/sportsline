@@ -15,6 +15,7 @@ import {
   mostOf,
   movement,
   pct,
+  priceAge,
   profitOf,
   profitText,
   toneOf,
@@ -23,6 +24,7 @@ import { PredictionGames } from './PredictionGames'
 import { KalshiActions, kalshiLinksQuery } from './CashOut'
 import type { LegView, PredictionView } from '@/lib/kalshi/predictionViews'
 import type { SheetFrame } from '@/components/chat/Sheet'
+import { useNow } from '@/components/timeline/format'
 import { OddsChart } from '@/components/charts/lazy'
 import { LeagueLogo } from '@/components/brand/LeagueLogo'
 import { TeamLogo } from '@/components/brand/TeamMark'
@@ -214,6 +216,7 @@ export function PredictionDetail({
   frame: SheetFrame
 }) {
   const move = movement(p)
+  const age = priceAge(p, useNow())
   const settled = p.status !== 'open'
   const combo = p.kind === 'combo'
   const subject = predictionSubject(p.legs)
@@ -264,7 +267,7 @@ export function PredictionDetail({
                 {p.chance === null ? '—' : Math.round(p.chance * 100)}
               </Num>
               <span className="pb-1 text-right text-3xs text-muted uppercase">
-                Odds now
+                Odds {age ?? 'now'}
                 {move !== null && (
                   <span className="block tabular-nums">
                     {move > 0 ? '▲' : move < 0 ? '▼' : '·'} {Math.abs(move)} pts
@@ -295,7 +298,7 @@ export function PredictionDetail({
           </div>
           <div className={cn(!settled && 'order-first')}>
             <dt className="subject-ink">
-              {settled ? 'Payout' : 'Cash out now'}
+              {settled ? 'Payout' : age ? `Worth ${age}` : 'Cash out now'}
             </dt>
             <dd className={DD}>
               {settled

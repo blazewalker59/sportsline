@@ -18,12 +18,13 @@ import {
   predictionLegs,
   predictions,
 } from '@/lib/db/schema'
-import { reportError } from '@/lib/ops/errors'
 
 /**
  * Latest prices for every market an open Prediction depends on, plus a
  * point of history a minute for each Prediction's own market. Each
- * Viewer's markets are read with their own key (see client.ts).
+ * Viewer's markets are read with their own key (see client.ts). A Viewer
+ * whose markets couldn't be read gets no point (the stored prices are old,
+ * not what it's worth now), and it throws once the others are done.
  */
 export async function refreshPrices(
   env: Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>,
@@ -72,6 +73,9 @@ export async function refreshPrices(
   const at = new Date().toISOString().slice(0, 16)
   const own = new Set(open.map((o) => o.ticker))
   const done = new Set<string>()
+  /** Viewers whose markets were all just read. */
+  const fresh = new Set<string>()
+  const failures: Array<unknown> = []
   let count = 0
   for (const owner of new Set(open.map((o) => o.viewerId))) {
     const ids = new Set(
@@ -83,18 +87,20 @@ export async function refreshPrices(
         ...legs.filter((l) => ids.has(l.predictionId)).map((l) => l.ticker),
       ]),
     ].filter((t) => !done.has(t))
-    if (tickers.length === 0) continue
+    if (tickers.length === 0) {
+      fresh.add(owner)
+      continue
+    }
     const account = await loadAccount(env, owner).catch(() => null)
     if (!account) continue
-    const latest = await fetchMarkets(account, tickers).catch(
-      async (error: unknown) => {
-        await reportError(env, 'kalshi', error, {
-          viewerId: owner,
-          step: 'prices',
-        })
-        return []
-      },
-    )
+    let latest: Array<KalshiMarket>
+    try {
+      latest = await fetchMarkets(account, tickers)
+    } catch (error) {
+      failures.push(error)
+      continue
+    }
+    fresh.add(owner)
     await rememberMarkets(db, latest)
     for (const m of latest) done.add(m.ticker)
     count += latest.length
@@ -112,6 +118,7 @@ export async function refreshPrices(
   }
   const points = new Map<string, number>()
   for (const o of open) {
+    if (!fresh.has(o.viewerId)) continue
     const chance = predictionYesChance(
       o.kind,
       stored.get(o.ticker),
@@ -135,6 +142,7 @@ export async function refreshPrices(
       .values(rows.slice(i, i + 30))
       .onConflictDoNothing()
   }
+  if (failures.length > 0) throw failures[0]
   return count
 }
 
