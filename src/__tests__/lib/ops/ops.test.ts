@@ -89,4 +89,11 @@ describe('admins', () => {
     expect(isAdmin(env, 'someone@else.com')).toBe(false)
     expect(isAdmin({}, 'blazewalker59@gmail.com')).toBe(false)
   })
+
+  it('never match a letter that only lower-cases into theirs', () => {
+    // The Kelvin sign's lower case is a plain "k".
+    const env = { ADMIN_EMAILS: 'kim@example.com' }
+    expect('\u212Aim@example.com'.toLowerCase()).toBe('kim@example.com')
+    expect(isAdmin(env, '\u212Aim@example.com')).toBe(false)
+  })
 })

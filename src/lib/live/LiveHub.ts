@@ -65,6 +65,11 @@ export class LiveHub extends DurableObject<CloudflareEnv> {
     }
   }
 
+  /** How many sockets are open now (the admin screen); never whose. */
+  openSockets(): number {
+    return this.ctx.getWebSockets().length
+  }
+
   webSocketClose(ws: WebSocket, code: number): void {
     // 1005/1006/1015 are reserved and may not be sent back.
     ws.close([1005, 1006, 1015].includes(code) ? 1000 : code, 'closing')

@@ -1,12 +1,32 @@
-/** The health page's query: its key with its fetch and timing. */
+/** The admin screen's queries: each key with its fetch and timing. */
 
-import { queryOptions } from '@tanstack/react-query'
-import { getOpsHealth } from './server'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
+import { getAccounts, getOpsHealth, getUsageTotals } from './server'
+
+/** Asked for before the page opens: no answer, no page (routes/admin). */
+export function usageTotalsQuery() {
+  return queryOptions({
+    queryKey: ['admin', 'totals'] as const,
+    queryFn: () => getUsageTotals(),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+}
+
+export function accountsQuery() {
+  return infiniteQueryOptions({
+    queryKey: ['admin', 'accounts'] as const,
+    queryFn: ({ pageParam }) => getAccounts({ data: { before: pageParam } }),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+    staleTime: 5 * 60_000,
+  })
+}
 
 export function opsHealthQuery() {
   return queryOptions({
-    queryKey: ['ops-health'] as const,
+    queryKey: ['admin', 'health'] as const,
     queryFn: () => getOpsHealth(),
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   })
 }

@@ -10,6 +10,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { runWithStartContext } from '@tanstack/start-storage-context'
+import { isNotFound } from '@tanstack/react-router'
 import { isBun } from '../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv } from '@/lib/db'
@@ -31,6 +32,12 @@ vi.mock('@/lib/db', async (original) => ({
   getCloudflareEnv: () => env,
 }))
 
+// No response to set a status on here.
+vi.mock('@tanstack/react-start/server', async (original) => ({
+  ...(await original<object>()),
+  setResponseStatus: () => undefined,
+}))
+
 // Signed out: there's no session to find.
 vi.mock('@/lib/auth/server', () => ({
   getAuth: () => ({ api: { getSession: () => Promise.resolve(null) } }),
@@ -42,6 +49,13 @@ const PUBLIC: Record<string, (result: unknown) => void> = {
   'viewer/server.ts#getViewerState': (result) =>
     expect(result).toMatchObject({ viewer: null }),
 }
+
+/** The owner's, which tell anyone else there's nothing here. */
+const HIDDEN = new Set([
+  'ops/server.ts#getUsageTotals',
+  'ops/server.ts#getAccounts',
+  'ops/server.ts#getOpsHealth',
+])
 
 const LIB = join(process.cwd(), 'src/lib')
 
@@ -101,6 +115,9 @@ describe.skipIf(!isBun)('server functions with no session', () => {
         if (expectPublic) {
           expect(error, id).toBeUndefined()
           expectPublic(result)
+        } else if (HIDDEN.has(id)) {
+          expect(result, id).toBeUndefined()
+          expect(isNotFound(error), id).toBe(true)
         } else {
           expect(isSignInRequired(error), id).toBe(true)
         }
@@ -108,7 +125,7 @@ describe.skipIf(!isBun)('server functions with no session', () => {
     },
   )
 
-  it('lists only public server functions that exist', async () => {
+  it('lists only server functions that exist', async () => {
     const ids = new Set<string>()
     for (const path of modules) {
       const provider = (await import(
@@ -120,6 +137,7 @@ describe.skipIf(!isBun)('server functions with no session', () => {
         )
       }
     }
-    for (const id of Object.keys(PUBLIC)) expect(ids).toContain(id)
+    for (const id of [...Object.keys(PUBLIC), ...HIDDEN])
+      expect(ids).toContain(id)
   })
 })
