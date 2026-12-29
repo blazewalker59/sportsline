@@ -1524,6 +1524,12 @@ export const nextGameSchema = z.object({
   tbd: z.boolean(),
 })
 
+/** One of a Team's Games to come, with ESPN's scoring period for it. */
+export const upcomingGameSchema = nextGameSchema.extend({
+  /** Counted as `landsOn.period` is: a day; in football, the week. */
+  period: int(),
+})
+
 /** ESPN's scoring period: a day; in football, the week (no date). */
 export const lineupPeriodSchema = landsOnSchema
   .omit({ isNow: true })
@@ -1637,6 +1643,11 @@ export const availablePlayerSchema = activityPlayerSchema
       .optional(),
     /** Their Team's next Game (ESPN's pro schedule), when it's known. */
     nextGame: nextGameSchema.nullish(),
+    /**
+     * Their Team's next few Games that haven't started, soonest first (at
+     * most 4). Empty when none are left; missing or null when not known.
+     */
+    upcoming: z.array(upcomingGameSchema).nullish(),
   })
   .meta({ id: 'AvailablePlayer' })
 

@@ -29,7 +29,7 @@ import {
   proSchedule,
   waiverClaims,
 } from './client'
-import { nextGames } from './proSchedule'
+import { nextGames, upcomingGames } from './proSchedule'
 import {
   attachClaims,
   espnActivityPlayerIds,
@@ -53,7 +53,7 @@ import { AVAILABLE_LIMIT, readEspnAvailable } from './freeAgents'
 import { movePeriods, rosteredBy, settleMove } from './moves'
 import { injuryEvents, rostersDue, rostersOf, whoHasOptions } from './whoHas'
 import type { BatchItem } from 'drizzle-orm/batch'
-import type { NextGame } from './proSchedule'
+import type { WireProSchedule } from './proSchedule'
 import type { ActivityPlayer, LeagueActivity } from './activity'
 import type { EspnSession, PlayerCard } from './client'
 import type { LeagueCategory } from './categories'
@@ -427,22 +427,28 @@ export async function attachOurs(
 }
 
 /**
- * Each Available player's Team's next Game, from ESPN's pro schedule. The
- * list reads fine without it, so a failed read leaves them unset.
+ * Each Available player's Team's next Game and the few to come, from one
+ * read of ESPN's pro schedule. The list reads fine without them, so a
+ * failed read leaves them unset.
  */
 export async function attachNextGames(
   row: Pick<typeof fantasyLeagues.$inferSelect, 'sport' | 'season'>,
   available: ReadonlyArray<AvailablePlayer>,
   now: number = Date.now(),
 ): Promise<void> {
-  let next: Map<number, NextGame>
+  let wire: WireProSchedule
   try {
-    next = nextGames(await proSchedule(row.sport, row.season, now), now)
+    wire = await proSchedule(row.sport, row.season, now)
   } catch {
     return
   }
-  for (const p of available)
+  const next = nextGames(wire, now)
+  const upcoming = upcomingGames(wire, now)
+  for (const p of available) {
     p.nextGame = p.proTeamId === null ? null : (next.get(p.proTeamId) ?? null)
+    p.upcoming =
+      p.proTeamId === null ? null : (upcoming.get(p.proTeamId) ?? null)
+  }
 }
 
 /**

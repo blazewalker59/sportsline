@@ -5,11 +5,14 @@
  */
 
 import type { z } from 'zod'
-import type { nextGameSchema } from '@/lib/api/schemas'
+import type { nextGameSchema, upcomingGameSchema } from '@/lib/api/schemas'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 
 /** A Player's Team's next Game, as a row shows it. */
 export type NextGame = z.output<typeof nextGameSchema>
+
+/** One of the Games after it, with the scoring period it's in. */
+export type UpcomingGame = z.output<typeof upcomingGameSchema>
 
 /** One of ESPN's pro Games. */
 export interface WireProGame {
@@ -18,6 +21,8 @@ export interface WireProGame {
   homeProTeamId?: number
   awayProTeamId?: number
   startTimeTBD?: boolean
+  /** False for a Game put off (its makeup is another Game) or with no time set. */
+  validForLocking?: boolean
 }
 
 /** One of ESPN's pro Teams, with its season's Games by scoring period. */
@@ -62,19 +67,40 @@ export function periodDay(
   )
 }
 
+/** How many Games to come each Player carries. */
+export const UPCOMING_GAMES = 4
+
+const abbrevsOf = (wire: WireProSchedule): Map<number, string> =>
+  new Map(
+    (wire.settings?.proTeams ?? []).flatMap((t) =>
+      t.id === undefined || !t.abbrev ? [] : [[t.id, t.abbrev] as const],
+    ),
+  )
+
+/** A Game as one of its Teams' rows shows it. */
+function gameFor(
+  teamId: number,
+  g: WireProGame,
+  abbrevs: Map<number, string>,
+): NextGame {
+  const home = g.homeProTeamId === teamId
+  const other = home ? g.awayProTeamId : g.homeProTeamId
+  return {
+    startsAt: g.date!,
+    opponent: (other !== undefined && abbrevs.get(other)) || null,
+    home,
+    tbd: g.startTimeTBD === true,
+  }
+}
+
 /** Each pro Team's next Game from `now`, by ESPN pro team id. */
 export function nextGames(
   wire: WireProSchedule,
   now: number,
 ): Map<number, NextGame> {
-  const teams = wire.settings?.proTeams ?? []
-  const abbrevs = new Map(
-    teams.flatMap((t) =>
-      t.id === undefined || !t.abbrev ? [] : [[t.id, t.abbrev] as const],
-    ),
-  )
+  const abbrevs = abbrevsOf(wire)
   const out = new Map<number, NextGame>()
-  for (const t of teams) {
+  for (const t of wire.settings?.proTeams ?? []) {
     if (t.id === undefined || t.id === 0) continue
     let best: WireProGame | null = null
     for (const games of Object.values(t.proGamesByScoringPeriod ?? {}))
@@ -82,15 +108,36 @@ export function nextGames(
         if (g.date === undefined || g.date < now - IN_PROGRESS_MS) continue
         if (!best || g.date < best.date!) best = g
       }
-    if (!best) continue
-    const home = best.homeProTeamId === t.id
-    const other = home ? best.awayProTeamId : best.homeProTeamId
-    out.set(t.id, {
-      startsAt: best.date!,
-      opponent: (other !== undefined && abbrevs.get(other)) || null,
-      home,
-      tbd: best.startTimeTBD === true,
-    })
+    if (best) out.set(t.id, gameFor(t.id, best, abbrevs))
+  }
+  return out
+}
+
+/**
+ * Each pro Team's next few Games that haven't started, soonest first, by
+ * ESPN pro team id: empty for a Team with none left. A doubleheader is two
+ * Games in one period and a bye a period without one. A Game put off keeps
+ * its old entry, which can't lock any more, beside its makeup's.
+ */
+export function upcomingGames(
+  wire: WireProSchedule,
+  now: number,
+): Map<number, Array<UpcomingGame>> {
+  const abbrevs = abbrevsOf(wire)
+  const out = new Map<number, Array<UpcomingGame>>()
+  for (const t of wire.settings?.proTeams ?? []) {
+    const id = t.id
+    if (id === undefined || id === 0) continue
+    const games = Object.entries(t.proGamesByScoringPeriod ?? {}).flatMap(
+      ([period, all]) =>
+        all.flatMap((g) => {
+          if (g.date === undefined || g.date <= now) return []
+          if (g.validForLocking === false && !g.startTimeTBD) return []
+          return [{ ...gameFor(id, g, abbrevs), period: Number(period) }]
+        }),
+    )
+    games.sort((a, b) => a.startsAt - b.startsAt)
+    out.set(id, games.slice(0, UPCOMING_GAMES))
   }
   return out
 }

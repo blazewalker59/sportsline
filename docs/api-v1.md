@@ -254,6 +254,8 @@ A league's Available players (free agents, and ESPN's waiver Players), browsed a
 
 Players come most rostered first on ESPN (`order: "owned"`), by this week's projection on Sleeper (`"projected"`). There's one table, or baseball's `Batters` and `Pitchers`, each with its `columns` (`key`, `label`, `reverse`), its `total` before paging, and its page of Players. Each Player carries `cells`, the strings the web shows in each column for that `span`, and `waivers`. To add one, see [Roster moves](#roster-moves-roster): `kind: "claim"` when `waivers` is true, else `"add"`, with `add: {espnId, name}`.
 
+`nextGame` is their Team's next Game, which can have started already. `upcoming` is up to 4 that haven't, soonest first, with the same fields and `period`, ESPN's scoring period (as `landsOn.period`: a day; in football, the week). A doubleheader is two with one `period`, a bye is a `period` skipped, and a postponed Game is left out for its makeup. `[]`: none left. Null or missing: not known, so use `nextGame`.
+
 Linking Kalshi, ESPN or Sleeper stays in the web app.
 
 ### `GET /api/v1/sharp`
