@@ -40,6 +40,7 @@ pub fn view(s: &State, f: Frame) -> El {
         .w_full()
         .min_w(0.0)
         .gap(24.0)
+        .children(super::last_night::way_in(s, k))
         .children(alerts::settings(s, f).map(|a| part("Alerts", a)))
         .child(part("Leagues", leagues))
         .child(part("Kalshi prices", prices))

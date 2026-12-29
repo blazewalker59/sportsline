@@ -39,6 +39,7 @@ pub enum Page {
     /// Who the Viewer follows (the web's `/follows`).
     Following,
     Settings,
+    LastNight,
     /// A League's Standings, from one of its Teams or not.
     Standings(League, Option<String>),
 }
@@ -54,6 +55,7 @@ impl Page {
             | Page::League(_)
             | Page::Following
             | Page::Settings
+            | Page::LastNight
             | Page::Standings(..) => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
             Page::Play(id) => Some(Open::Play(id.clone())),
@@ -267,6 +269,7 @@ fn failed(s: &State, page: &Page) -> bool {
         Page::Fantasy | Page::League(_) => super::fantasy::failed(s, page),
         Page::Following => super::following::failed(s),
         Page::Settings => false,
+        Page::LastNight => matches!(s.more.night, Load::Failed(_)),
         Page::Standings(league, _) => matches!(super::standings::of(s, *league), Some(Load::Failed(_))),
         Page::Predictions => {
             let record = s.more.record.as_ref().is_some_and(|(_, l)| matches!(l, Load::Failed(_)));
@@ -320,6 +323,7 @@ pub fn retry_failed(s: &mut State) -> bool {
             Page::Fantasy | Page::League(_) => super::fantasy::retry(s, p),
             Page::Following => super::following::retry(s),
             Page::Settings => {}
+            Page::LastNight => super::last_night::retry(s),
             Page::Standings(league, _) => super::standings::read(s, *league),
         }
     }
@@ -396,6 +400,7 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Prediction(id) => (format!("page-{id}"), super::prediction::view(s, id, f)),
                 Page::Following => ("page-following".into(), super::following::view(s, f)),
                 Page::Settings => ("page-settings".into(), super::settings::view(s, f)),
+                Page::LastNight => ("page-last-night".into(), super::last_night::view(s, f)),
                 Page::Standings(l, team) => {
                     let key = format!("page-standings-{}-{}", l.slug(), team.as_deref().unwrap_or_default());
                     (key, super::standings::view(s, *l, team.as_deref(), f))
@@ -455,7 +460,7 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
     page.child(head).child(feed)
 }
 
-fn hex(c: &str) -> Option<rune::Color> {
+pub fn hex(c: &str) -> Option<rune::Color> {
     let c = c.strip_prefix('#').filter(|c| c.len() == 6)?;
     u32::from_str_radix(c, 16).ok().map(rgb)
 }

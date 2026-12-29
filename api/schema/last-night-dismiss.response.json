@@ -1,0 +1,18 @@
+{
+  "title": "last-night-dismiss.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LastNightDismissed",
+  "$defs": {
+    "LastNightDismissed": {
+      "type": "object",
+      "properties": {
+        "sportsDay": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sportsDay"
+      ]
+    }
+  }
+}

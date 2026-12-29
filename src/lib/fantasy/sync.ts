@@ -17,6 +17,7 @@ import {
   sql,
 } from 'drizzle-orm'
 import { shouldRecord } from './race'
+import { recordNight } from './night'
 import {
   EspnError,
   availablePlayers,
@@ -486,6 +487,7 @@ export async function storeMatchup(
     await attachMatchup(db, row, view)
     await storePlayers(db, row.id, view)
     await recordRacePoint(db, row.id, view)
+    await recordNight(db, row.id, view)
   }
   await db
     .update(fantasyLeagues)

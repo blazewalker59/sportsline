@@ -18,6 +18,7 @@ pub mod following;
 mod game;
 mod icons;
 pub mod kalshi;
+pub mod last_night;
 pub mod league;
 mod lines;
 #[cfg(feature = "lineup")]
@@ -708,6 +709,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
         "following" => nav::open(s, nav::Page::Following, tx),
         "settings" => nav::open(s, nav::Page::Settings, tx),
+        "last-night" => nav::open(s, nav::Page::LastNight, tx),
         "picker" => following::open_picker(s),
         // `table:nba`, or `table:nba/TEAM`.
         "table" => {
@@ -765,6 +767,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     changed |= alerts::poll(s, tx);
     card::poll(s);
     share::draw(s);
+    last_night::poll(s);
     #[cfg(feature = "cash-out")]
     {
         changed |= cash_out::poll(s, tx);

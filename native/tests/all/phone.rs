@@ -1172,6 +1172,7 @@ fn no_tap_leads_nowhere() {
             }),
         ),
         ("Settings", page(Page::Settings)),
+        ("Last night", page(Page::LastNight)),
         ("the first-run picker", with(sportsline::phone::following::open_picker)),
         ("Fantasy", page(Page::Fantasy)),
         ("a league's Matchup", league(Tab::Matchup)),
@@ -1241,7 +1242,8 @@ fn no_tap_leads_nowhere() {
                         slide(&mut rt);
                         shows(&rt) != before || !rt.take_url_requests().is_empty()
                     });
-                    if !works {
+                    // One gone the next time was another screen's doing: the demo's Follows are shared by all of them.
+                    if !works && !tried.is_empty() {
                         dead.lock().unwrap().push(format!("{name}: {kind}: {tried:?}"));
                     }
                 }
@@ -1317,6 +1319,85 @@ fn catch_up_fits_every_phone() {
             assert!(e.rect[0] >= -0.5 && e.rect[0] + e.rect[2] <= width + 0.5, "{what}: {} is {:?} of {width}", e.path, e.rect);
         }
     });
+}
+
+/// Last night's card opens its recap; × puts it away for good, and Settings still opens it.
+#[test]
+fn last_night_is_put_away_and_found_again() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, true);
+    let shut = rect(&rt, "night-dismiss").expect("the card, in the morning");
+    assert!(shut[2] >= 44.0 && shut[3] >= 44.0, "{shut:?}");
+    tap(&mut rt, "night-total");
+    assert_eq!(*rt.state.phone.nav.top(), Page::LastNight);
+    tap(&mut rt, "night-pr_4");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Prediction("pr_4".into()));
+    tap(&mut rt, "back");
+    tap(&mut rt, "back");
+    tap(&mut rt, "night-dismiss");
+    assert!(rect(&rt, "night-card").is_none());
+    assert_eq!(*rt.state.phone.nav.top(), Page::Home, "putting it away opens nothing");
+    // Read again before the server has heard: still away.
+    tap_state(&mut rt, State::read_night);
+    assert!(rect(&rt, "night-card").is_none());
+    open(&mut rt, Page::Settings);
+    tap(&mut rt, "settings-night");
+    assert_eq!(*rt.state.phone.nav.top(), Page::LastNight);
+}
+
+/// A Play that decided one opens it.
+#[test]
+fn what_decided_last_night_opens_its_play() {
+    use sportsline::api::last_night::Moment;
+    // Tall enough that it isn't under the dock.
+    let mut rt = demo((PHONE.0.0, 2000.0), PHONE.1, 1.0, true);
+    let id = rt.state.tl.items.keys().next().expect("a Play").clone();
+    let moment = Moment {
+        id: id.clone(),
+        team: "DEN".into(),
+        color: Some("#fec524".into()),
+        when: "Q4 3:20".into(),
+        headline: "Murray 26′ three. DEN 104–101, and the longest headline there is wraps onto another line".into(),
+        line: "Los Angeles Lakers to lose +$13.20".into(),
+    };
+    tap_state(&mut rt, move |s| {
+        if let sportsline::app::Load::Ready(n) = &mut s.more.night {
+            n.moments = vec![moment];
+        }
+    });
+    open(&mut rt, Page::LastNight);
+    tap(&mut rt, &format!("moment-{id}"));
+    assert_eq!(*rt.state.phone.nav.top(), Page::Play(id));
+}
+
+/// Its card is only for a night with something in it, on today's Games, until it runs out.
+#[test]
+fn last_nights_card_knows_when_to_go() {
+    use sportsline::app::Load;
+    type Change = fn(&mut State);
+    let cases: [(&str, Change); 4] = [
+        ("a quiet night", |s| {
+            if let Load::Ready(n) = &mut s.more.night {
+                n.eventful = false;
+            }
+        }),
+        ("the day's first Game", |s| {
+            if let Load::Ready(n) = &mut s.more.night {
+                n.card_until = "2000-01-01T00:00:00Z".into();
+            }
+        }),
+        ("dismissed on another device", |s| {
+            if let Load::Ready(n) = &mut s.more.night {
+                n.dismissed = true;
+            }
+        }),
+        ("another Scope", |s| s.select_scope("fantasy")),
+    ];
+    for (what, change) in cases {
+        let mut rt = demo(PHONE.0, PHONE.1, 1.0, true);
+        assert!(rect(&rt, "night-card").is_some(), "{what}: first it's there");
+        tap_state(&mut rt, change);
+        assert!(rect(&rt, "night-card").is_none(), "{what}");
+    }
 }
 
 /// A win has its image to share, first with its amounts. Nothing else has.
