@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_1",
+      "league": "NBA",
+      "state": "live",
+      "period": "Q1",
+      "clock": "4:30",
+      "away": {
+        "abbr": "POR",
+        "logo": "nba/por",
+        "color": "#E03A3E",
+        "score": 15
+      },
+      "home": {
+        "abbr": "WAS",
+        "logo": "nba/wsh",
+        "color": "#002B5C",
+        "score": 22
+      },
+      "url": "/?game=gm_1&day=2026-12-26",
+      "winChance": 41
+    }
+  ],
+  "more": 0,
+  "line": {
+    "text": "Owen Clements vs. Lee Sayles (Tom Camden gains possession)",
+    "moment": false,
+    "scored": null
+  },
+  "stakes": [
+    {
+      "kind": "prediction",
+      "name": "Dan Adler: 20+ points · Jo…",
+      "versus": null,
+      "mine": null,
+      "theirs": null,
+      "value": "55%",
+      "url": "/?scope=predictions&prediction=pr_1",
+      "legs": [
+        {
+          "name": "Adler",
+          "stat": "pts",
+          "now": 2,
+          "target": 20,
+          "chance": 58,
+          "state": "open"
+        },
+        {
+          "name": "Marlow",
+          "stat": "pts",
+          "now": 8,
+          "target": 15,
+          "chance": 94,
+          "state": "open"
+        }
+      ],
+      "moreLegs": 0
+    }
+  ]
+}

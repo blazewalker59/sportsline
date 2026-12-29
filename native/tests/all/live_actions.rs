@@ -68,6 +68,6 @@ fn money_and_roster_need_their_switch() {
     let decide = c.decide_trade(&new_key(), "tp_none", true);
     assert!(matches!(decide, Err(ActionError::MissingScope { scope: Scope::Trade, .. })), "{decide:?}");
     let drop = actions::MoveDraft::Drop { player: actions::MovePlayer { espn_id: 1, name: "Nobody".into() } };
-    let moved = c.roster_move(&new_key(), "fl_none", &new_key(), &drop);
+    let moved = c.roster_move(&new_key(), "fl_none", &new_key(), &drop, None);
     assert!(matches!(moved, Err(ActionError::MissingScope { scope: Scope::Roster, .. })), "{moved:?}");
 }

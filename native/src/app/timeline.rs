@@ -1,7 +1,7 @@
 //! The Timeline's view, as `impl State` kept apart from app/mod.rs: the Sports Day picked,
 //! Highlights and "Affects me" (the server's Stakes), narrowing to a Prediction or Matchup (a
 //! `scope=prediction:`/`matchup:` page of its own), Catch-up, the board's
-//! layout, stepping through Scopes (keys and trackpad swipes), the open Game's own socket,
+//! layout, stepping through Scopes (keys and trackpad swipes), the open Game's own events,
 //! reconnecting when the Mac wakes, and the screen's commands (`COMMANDS`): what its keys and
 //! buttons run, for the app's keymap to bind (native-keyboard-spec.md).
 
@@ -19,8 +19,8 @@ pub(super) fn fresh_view() -> View {
     View { board_row: p.board_row, catchup_dismissed: p.catchup_dismissed, last_league: p.last_league, ..View::default() }
 }
 
-/// The Mac woke (or the Viewer came back to their session): the sockets reconnect now and read
-/// what they missed, rather than waiting to notice they're dead.
+/// The Mac woke (or the Viewer came back to their session): the socket is asked to answer now, and
+/// replaced if it doesn't, rather than waiting to notice it's dead.
 pub(super) fn on_power(s: &mut State, ev: PowerEvent, _: &mut Tx) {
     if matches!(ev, PowerEvent::DidWake { .. } | PowerEvent::ScreenUnlocked | PowerEvent::SessionActive) {
         crate::live::nudge();
@@ -160,7 +160,7 @@ impl State {
     /// The clock has passed into a later Sports Day than the Timeline's today (the Mac woke after
     /// days asleep, before any Play says so): ask the server for today's page, once a day; its
     /// answer moves today on (`Response::Page`). The server's day decides, not the Mac's clock.
-    pub(super) fn check_clock(&mut self, now: chrono::DateTime<chrono::Utc>) {
+    pub(crate) fn check_clock(&mut self, now: chrono::DateTime<chrono::Utc>) {
         if self.is_demo() || !self.view.is_today() || self.view.today.is_empty() {
             return;
         }
@@ -568,7 +568,7 @@ impl State {
         }
     }
 
-    /// The Game in the pane gets its own socket (today's; a past day's Games are over).
+    /// The Game in the pane gets all its events (today's; a past day's Games are over).
     pub(super) fn follow_open_game(&mut self) {
         if self.selected.is_some() {
             self.view.catchup_open = false;
@@ -612,6 +612,7 @@ impl State {
                 self.view.day_loading = false;
                 match result {
                     Ok((page, games)) => {
+                        self.error = None;
                         self.follows = backend::live_follows(&query, &page);
                         self.tl = Timeline::new(&day);
                         self.tl.next_before = page.next_before;
@@ -644,7 +645,7 @@ impl State {
                 }
             }
             Response::GameLive(id, events) => {
-                if self.detail.as_ref().is_none_or(|d| d.id != id) {
+                if self.detail.as_ref().is_none_or(|d| d.id != id) && !self.pane.has_game(&id) {
                     return false;
                 }
                 // Its plays may alert (each item once, so one also on `/live` alerts once).

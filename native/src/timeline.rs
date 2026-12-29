@@ -146,6 +146,36 @@ impl Timeline {
         changed
     }
 
+    /// What's riding on this day now, on what's held: `/live` has the rest of it fresher than a page. Plays
+    /// and Games that weren't here join it. Whether any Play did.
+    #[cfg(feature = "phone")]
+    pub fn with_what_rides(&mut self, page: Vec<TimelineItem>, games: Vec<GameSummary>, stakes: Vec<crate::api::TimelineStakes>) -> bool {
+        let mut joined = false;
+        for item in page.into_iter().filter(|i| i.sports_day == self.sports_day) {
+            match self.items.get_mut(&item.id) {
+                Some(had) => had.stakes = item.stakes,
+                None => {
+                    joined = true;
+                    self.items.insert(item.id.clone(), item);
+                }
+            }
+        }
+        for a in stakes.into_iter().flat_map(|s| s.items) {
+            if let Some(had) = self.items.get_mut(&a.id) {
+                had.stakes = Some(a.stakes);
+            }
+        }
+        for g in games.into_iter().filter(|g| g.sports_day == self.sports_day) {
+            match self.games.get_mut(&g.id) {
+                Some(had) => had.stakes = g.stakes,
+                None => {
+                    self.games.insert(g.id.clone(), g);
+                }
+            }
+        }
+        joined
+    }
+
     /// Newest first; ties broken by in-Game order.
     pub fn ordered(&self) -> Vec<&TimelineItem> {
         let mut v: Vec<&TimelineItem> = self.items.values().collect();
@@ -239,7 +269,6 @@ pub fn game_stakes(g: &GameSummary) -> &[GameStake] {
     g.stakes.as_deref().unwrap_or_default()
 }
 
-/// A Game on now (live, or held up mid-game).
 /// The Scopes under the Games tab: every Game, the Viewer's Follows, or one League.
 pub fn is_games(scope: &str) -> bool {
     matches!(scope, "all" | "following") || scope.starts_with("league:")
@@ -250,6 +279,7 @@ pub fn games_filter(kept: Option<&str>, leagues: &[crate::api::ScopeLeague], fol
     kept.filter(|k| (*k == "following" && follows) || leagues.iter().any(|l| l.scope == *k)).unwrap_or("all").to_string()
 }
 
+/// A Game on now (live, or held up mid-game).
 pub fn is_live(g: &GameSummary) -> bool {
     g.status == "live" || g.status == "delayed"
 }

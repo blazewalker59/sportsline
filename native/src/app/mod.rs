@@ -2,7 +2,6 @@
 //! server goes through (`State::apply`).
 
 pub mod act;
-pub mod boards;
 pub mod commands;
 pub mod entity;
 pub mod extras;
@@ -77,6 +76,15 @@ impl<T> Load<T> {
         }
     }
 
+    /// An answer. One that failed leaves what's shown: only something read again still has it (a
+    /// first read, and every read on the Mac, is `Loading` until then).
+    fn settle(&mut self, r: backend::Result<T>) {
+        match r {
+            Err(e) if self.ready().is_some() => log::warn("load", format!("re-read failed: {e}")),
+            r => *self = Load::from(r),
+        }
+    }
+
     pub fn ready(&self) -> Option<&T> {
         match self {
             Load::Ready(v) => Some(v),
@@ -125,8 +133,6 @@ pub struct State {
     /// The Follows the Scope resolved to (what `/live` follows).
     pub follows: String,
     pub tl: Timeline,
-    /// When the Games the Scope doesn't follow were read (app/boards.rs).
-    pub boards: boards::Boards,
     /// How the Viewer looks at the Timeline (app/timeline.rs).
     pub view: crate::timeline::View,
     pub selected: Option<String>,
@@ -173,6 +179,9 @@ pub struct State {
     pub ticker: Ticker,
     /// In-app updates (update/): this copy, the checks, the update sheet. Kept across sign-in.
     pub update: crate::update::Updater,
+    /// The iPhone front end's own state (phone/).
+    #[cfg(feature = "phone")]
+    pub phone: crate::phone::Phone,
     /// Set by tooling scenes that inject data, shown in the header so screenshots don't lie.
     pub note: Option<&'static str>,
 }
@@ -198,7 +207,6 @@ impl State {
             page_loading: false,
             follows: String::new(),
             tl: Timeline::default(),
-            boards: boards::Boards::default(),
             view: timeline::fresh_view(),
             selected: None,
             detail: None,
@@ -229,6 +237,8 @@ impl State {
             signin_url: None,
             ticker: Ticker { on: false, next: 4.0, n: 0 },
             update: crate::update::Updater::new(),
+            #[cfg(feature = "phone")]
+            phone: Default::default(),
             note: None,
         }
     }
@@ -244,8 +254,13 @@ impl State {
         self.auth == Auth::Demo
     }
 
+    /// Whether the scoreboards held are how the Games stand now: `/live` brings every League's (live.rs).
+    pub fn boards_are_current(&self) -> bool {
+        matches!(self.conn, Conn::Live | Conn::Demo)
+    }
+
     /// Ask the backend; apply whatever is ready now.
-    fn request(&mut self, req: Request) {
+    pub(crate) fn request(&mut self, req: Request) {
         for r in self.backend.request(req) {
             self.apply(r);
         }
@@ -317,6 +332,18 @@ impl State {
         }
     }
 
+    /// The first load failed (no connection at launch): start the session over. `/live` only
+    /// begins once that load is in.
+    #[cfg(feature = "phone")]
+    pub fn boot_again(&mut self) {
+        let Some(client) = self.backend.session_client() else { return };
+        self.conn = Conn::Connecting;
+        self.backend = Backend::for_client(client, None);
+        if !matches!(self.backend, Backend::Threaded(_)) {
+            self.request(Request::Boot);
+        }
+    }
+
     pub fn signed_out(&mut self, why: Option<String>) {
         log::info("auth", format!("signed out ({})", why.as_deref().unwrap_or("by the Viewer")));
         self.cancel_sign_in();
@@ -340,6 +367,14 @@ impl State {
         match r {
             Response::Booted(Ok(b)) => {
                 self.viewer = Some(b.me.viewer.name.clone());
+                #[cfg(feature = "phone")]
+                {
+                    self.phone.moves.viewer = Some(b.me.viewer.id.clone());
+                }
+                #[cfg(feature = "cash-out")]
+                {
+                    self.phone.sales.signed_in(&b.me.viewer.id);
+                }
                 self.more.price_display = b.me.price_display;
                 self.account.follows = b.me.follows.clone();
                 self.account.read_at = b.me.read_at.clone();
@@ -390,6 +425,7 @@ impl State {
                     // and its page and Games are read together.
                     Ok(page) if self.roll_to(page.sports_day.clone()) => {}
                     Ok(page) => {
+                        self.error = None;
                         self.follows = crate::backend::live_follows(&query, &page);
                         self.tl = self.tl.rescoped(&page.sports_day);
                         self.tl.next_before = page.next_before;
@@ -415,17 +451,48 @@ impl State {
                 return self.apply_timeline(r);
             }
             Response::Game(id, r) => {
-                let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return false };
+                let shown = self.game_reread(&id, &r); // opened inside the pane
+                let Some(d) = self.detail.as_mut().filter(|d| d.id == id) else { return shown };
                 d.load = Load::from(r);
             }
-            Response::Predictions(r) => self.preds = Load::from(r),
-            Response::Fantasy(r) => self.fantasy = Load::from(r),
+            Response::Predictions(r) => {
+                #[cfg(feature = "phone")]
+                if let Some(asked) = self.more.rereading.take()
+                    && let Err(e) = &r
+                    && self.preds.ready().is_some()
+                {
+                    log::warn("predictions", format!("re-read failed: {e}"));
+                    if asked {
+                        self.notice = Some(act::Notice { text: e.user_message(), scope: None });
+                    }
+                    return asked;
+                }
+                self.preds = Load::from(r);
+                #[cfg(feature = "phone")]
+                if self.preds.ready().is_some() {
+                    let percent = crate::phone::kalshi::percent_saved(self);
+                    self.phone.ask.agreed(percent);
+                }
+            }
+            Response::Fantasy(r) => {
+                #[cfg(feature = "phone")]
+                self.phone.fantasy.answered(r.as_ref().err().map(|e| e.user_message()), &mut self.notice);
+                self.fantasy.settle(r);
+                #[cfg(feature = "phone")]
+                if let Load::Ready(all) = &mut self.fantasy {
+                    self.phone.ask.amend(all);
+                }
+            }
+            #[cfg(feature = "phone")]
+            Response::Games(day, r) => self.phone.fantasy.games.entry(day).or_insert(Load::Idle).settle(r),
             Response::Extra(r) => return self.apply_extra(r),
             Response::League(id, r) => {
                 let Some((open, slot)) = self.league.as_mut().filter(|(open, _)| *open == id) else { return false };
                 let _ = open;
-                *slot = Load::from(r);
+                slot.settle(r);
             }
+            #[cfg(feature = "phone")]
+            Response::Entity(a) if crate::phone::refresh::page_in(self, &a) => {}
             Response::Entity(a) => return self.apply_entity(*a),
             Response::Live(events) => {
                 self.frames += 1;
@@ -434,13 +501,19 @@ impl State {
                 self.ask_stakes();
                 return changed;
             }
-            Response::Boards(r) => return self.boards_read(r),
+            Response::Boards(games) => return self.tl.apply_boards(games),
             Response::Conn(c) => {
                 if self.conn == c {
                     return false;
                 }
                 self.conn = c;
             }
+            #[cfg(feature = "phone")]
+            Response::Roster(a) => return crate::phone::moves::apply(self, *a),
+            #[cfg(feature = "lineup")]
+            Response::Lineup(a) => return crate::phone::lineup::apply(self, *a),
+            #[cfg(feature = "cash-out")]
+            Response::Sale(a) => return crate::phone::cash_out::apply(self, *a),
             other => return self.apply_action(other),
         }
         true
@@ -496,7 +569,7 @@ impl State {
     pub fn select(&mut self, id: Option<String>) {
         self.pane.reset();
         self.select_game(id);
-        self.follow_open_game(); // WS3: its own `/live?game=` socket
+        self.follow_open_game();
     }
 
     fn select_game(&mut self, id: Option<String>) {
@@ -615,19 +688,23 @@ impl State {
 
 /// The app's clock: the Read Marker's save, the cash-out sheet, the demo's ticker.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = poll_data(s, now, tx);
+    changed |= crate::keys::poll(s, now, tx);
+    changed | crate::update::poll(s, tx)
+}
+
+/// The poll without the Mac's menu bar and updater: what the iPhone runs too.
+pub(crate) fn poll_data(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let clock = std::time::Instant::now();
     // A later Sports Day on the clock than the Timeline's today: today's page is asked for.
     s.check_clock(chrono::Utc::now());
     let mut changed = s.flush_read_marker(clock);
     changed |= s.tick_cash_out(clock, tx);
     changed |= s.tick_player_detail(clock, tx);
-    s.tick_boards(clock, tx);
     s.tick_reactions(clock, tx);
     if let Some(due) = s.account.save_read_at {
         tx.wake_after(due.saturating_duration_since(clock));
     }
-    changed |= crate::keys::poll(s, now, tx);
-    changed |= crate::update::poll(s, tx);
     changed | demo_tick(s, now, tx)
 }
 
@@ -683,6 +760,14 @@ fn setup(s: &mut State, _: rune::Waker) {
     }
     crate::notify::install();
     crate::update::setup(s);
+    resume(s);
+}
+
+/// Sign in with what's saved: the env token, else the Keychain's, else the sign-in screen.
+pub(crate) fn resume(s: &mut State) {
+    if rune::is_headless() {
+        return;
+    }
     if s.config.token.is_some() {
         start(s);
         return;
@@ -702,7 +787,7 @@ fn setup(s: &mut State, _: rune::Waker) {
     });
 }
 
-fn init() -> State {
+pub(crate) fn init() -> State {
     let mut s = State::new(Config::from_env());
     if rune::is_headless() {
         start(&mut s);

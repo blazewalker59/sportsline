@@ -675,9 +675,12 @@ pub fn parse_target(key: &str) -> Option<OpenTarget> {
     })
 }
 
+/// The Mac makes its own Alerts; the iPhone's come from the server (`phone/alerts.rs`).
+pub const ALERTS: bool = cfg!(not(feature = "phone"));
+
 /// Show Alerts in Notification Center, unless the app is in front (the Timeline shows them).
 pub fn post(alerts: &[LocalAlert]) {
-    if alerts.is_empty() || !rune_notify::available() || rune_notify::app_focused() {
+    if !ALERTS || alerts.is_empty() || !rune_notify::available() || rune_notify::app_focused() {
         return;
     }
     for a in alerts {
@@ -690,6 +693,9 @@ pub fn post(alerts: &[LocalAlert]) {
 
 /// At launch, in the bundled app: read the permission, and route clicks to the item.
 pub fn install() {
+    if !ALERTS {
+        return;
+    }
     if !rune_notify::available() {
         crate::backend::on_ui(|s, _| s.fx.notify.permission = Permission::Unavailable);
         return;
@@ -714,6 +720,9 @@ pub fn install() {
 
 /// Ask macOS (the first Alert), then post what was held if the Viewer allows it.
 pub fn ask() {
+    if !ALERTS {
+        return;
+    }
     rune_notify::request_permission(|p| {
         let p = Permission::from_system(p);
         crate::backend::on_ui(move |s, _| {

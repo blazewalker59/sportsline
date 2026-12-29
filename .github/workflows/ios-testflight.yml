@@ -1,0 +1,61 @@
+name: iPhone TestFlight
+
+# Builds the iPhone app and uploads it to TestFlight (docs/ios-release.md). Started by hand only:
+# no push, merge or schedule runs it. `check` needs no secrets and sends nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign and upload to TestFlight (off builds and checks only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One at a time, so build numbers (the UTC minute) never meet.
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    name: ${{ inputs.upload && 'Upload to TestFlight' || 'Check only' }}
+    # Xcode 26 or later (App Store Connect asks for the iOS 26 SDK; iOS 27's from April 2027).
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: ${{ inputs.upload && 'testflight' || '' }}
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: aarch64-apple-ios
+      - name: Test the phone app
+        run: cargo test --locked --features phone,lineup,cash-out
+      - name: Build and check
+        if: ${{ !inputs.upload }}
+        run: ios/testflight.sh --check
+      - name: Build, sign and upload
+        if: ${{ inputs.upload }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/asc.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$key")
+          unset ASC_KEY_P8
+          ASC_KEY_PATH="$key" ios/testflight.sh --upload
