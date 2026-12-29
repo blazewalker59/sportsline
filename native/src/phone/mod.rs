@@ -657,11 +657,7 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-<<<<<<< HEAD
-/// `scope:NAME`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
-=======
-/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
->>>>>>> origin/main
+/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
 /// or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles).
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
@@ -675,11 +671,10 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "play" => nav::open(s, nav::Page::Play(id), tx),
         "player" => nav::open(s, nav::Page::Player(id), tx),
         "scope" => s.select_scope(&id),
-<<<<<<< HEAD
         "share" => {
             nav::open(s, nav::Page::Prediction(id.clone()), tx);
             share::open(s, &id);
-=======
+        }
         "feed" => {
             s.select_scope(&id);
             tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
@@ -698,7 +693,6 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "conflict" => {
             s.phone.outlook.need = true;
             s.phone.outlook.conflict = id.split_once('/').map(|(g, c)| (g.into(), c.into()));
->>>>>>> origin/main
         }
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
