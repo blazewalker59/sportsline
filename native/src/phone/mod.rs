@@ -652,9 +652,9 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-/// `scope:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
+/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
-/// or `who-has:` on the demo, for screenshots.
+/// or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles).
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
         return false;
@@ -666,10 +666,15 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "play" => nav::open(s, nav::Page::Play(id), tx),
         "player" => nav::open(s, nav::Page::Player(id), tx),
         "scope" => s.select_scope(&id),
+        "feed" => {
+            s.select_scope(&id);
+            tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
+        }
         // `need:all`, `need:league:nba`.
         "need" => {
             s.phone.outlook.need = true;
             s.select_scope(&id);
+            tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
         }
         "need-game" => {
             s.phone.outlook.need = true;

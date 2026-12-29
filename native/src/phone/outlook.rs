@@ -425,7 +425,10 @@ fn block(o: &OutlookGame, g: &GameSummary, old: bool, f: Frame) -> El {
     for l in o.lines.iter().take(LINES) {
         p = p.child(rule(k)).child(opens(line(l, g, k)));
     }
-    for m in &o.matchups {
+    for (i, m) in o.matchups.iter().enumerate() {
+        // Inside the panel's border, and its corners where it's the last.
+        let last = i + 1 == o.matchups.len();
+        let round = if last { 17.0 } else { 0.0 };
         let foot = row()
             .w_full()
             .min_w(0.0)
@@ -434,9 +437,11 @@ fn block(o: &OutlookGame, g: &GameSummary, old: bool, f: Frame) -> El {
             .gap(12.0)
             .center_y()
             .fill(k.bg)
+            .corners([0.0, 0.0, round, round])
             .child(label(m.name.clone(), k).truncate().w(0.0).grow(1.0).min_w(0.0))
             .child(score(&m.mine, m.opponent.as_deref(), m.stale_since.as_deref(), k));
-        p = p.child(rule(k)).child(opens(foot));
+        let foot = col().w_full().min_w(0.0).px(1.0).pb(if last { 1.0 } else { 0.0 }).child(opens(foot));
+        p = p.child(rule(k)).child(foot);
     }
     p
 }
