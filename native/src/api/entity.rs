@@ -34,6 +34,7 @@ pub enum EntityRead {
 
 /// What came back, keyed as asked.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // one at a time, moved once: a message, not a store
 pub enum EntityAnswer {
     Play(String, Result<Box<PlayView>, Error>),
     Player(String, Result<PlayerScreen, Error>),

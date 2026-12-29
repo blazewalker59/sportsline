@@ -97,7 +97,7 @@ export const percent = (chance: number) =>
  * enough where it says how long they played, nor is being in another table
  * where each kind of Player has their own.
  */
-function played(
+export function played(
   league: League,
   box: GameBox,
   playerId: string,

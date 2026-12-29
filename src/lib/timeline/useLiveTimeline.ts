@@ -44,6 +44,11 @@ import {
 } from '@/lib/model/timeline'
 import { shiftSportsDay } from '@/lib/model/sportsDay'
 import { applyEventsToGames } from '@/lib/games/queries'
+import {
+  OUTLOOK_EVERY_MS,
+  movesOutlook,
+  refreshOutlook,
+} from '@/lib/outlook/queries'
 
 export type { Connection } from './useHubSocket'
 
@@ -204,6 +209,7 @@ export function useLiveTimeline(
   /** Fill the gap since `since`; read the day again if that can't. */
   const fill = useCallback(
     async (since: number | null) => {
+      void refreshOutlook(queryClient)
       const reached =
         since === null
           ? null
@@ -253,6 +259,31 @@ export function useLiveTimeline(
     [sportsDay],
   )
 
+  // Nor does `/live` say what the Viewer needs from a Game: when one they
+  // have something in moves, the Outlook is read again, if it's showing.
+  const outlookTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const outlookLater = useCallback(
+    (events: ReadonlyArray<TimelineEvent>) => {
+      if (outlookTimer.current !== null) return
+      const day = queryClient.getQueryData<Array<GameSummary>>(
+        gamesKey(sportsDay),
+      )
+      if (!movesOutlook(events, day ?? [])) return
+      outlookTimer.current = setTimeout(() => {
+        outlookTimer.current = null
+        void refreshOutlook(queryClient)
+      }, OUTLOOK_EVERY_MS)
+    },
+    [queryClient, sportsDay],
+  )
+  useEffect(
+    () => () => {
+      if (outlookTimer.current !== null) clearTimeout(outlookTimer.current)
+      outlookTimer.current = null
+    },
+    [sportsDay],
+  )
+
   // One live connection for every League; each cached Scope for this day
   // takes the events its Follows cover, so switching Scope never reconnects
   // and every cached Scope stays current.
@@ -263,6 +294,7 @@ export function useLiveTimeline(
     (events) => {
       applyLiveEvents(queryClient, sportsDay, events)
       tagLater(untagged(queryClient, sportsDay, events))
+      outlookLater(events)
       const top = highestSeq(events)
       if (top !== null) {
         seen.current = Math.max(seen.current, top)
@@ -321,8 +353,10 @@ export function useLiveTimeline(
      * read it (null until the page is in, and when nothing).
      */
     setup: first?.setup ?? null,
-    /** The Viewer has Stakes for "Affects me" to keep (the server's say). */
+    /** The Viewer has Stakes for "Mine" to keep (the server's say). */
     hasStakes: first?.hasStakes === true,
+    /** There's something for Need to speak of (the server's say). */
+    hasOutlook: first?.hasOutlook === true,
     /** The previous day's items while this day loads, to show dimmed. */
     previousItems,
     previousGames: games.isPlaceholderData ? (games.data ?? []) : [],

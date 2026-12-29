@@ -32,13 +32,13 @@ done
 
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 cd "$here"
-cargo build --release --bin "$exe"
-
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 # A build number that only grows: BUILD_NUMBER if given, CI's run number, else 0 (a local
 # build, which any published release counts as newer).
 build="${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-0}}"
 case "$build" in ''|*[!0-9]*) echo "bundle.sh: BUILD_NUMBER must be a number" >&2; exit 2 ;; esac
+# The app says it to the server (api::user_agent).
+SPORTSLINE_BUILD="$build" cargo build --release --bin "$exe"
 # The update channel: stable from main, beta from anything else, or none (no updates).
 if [ -z "${UPDATE_CHANNEL:-}" ]; then
   branch="${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo)}"

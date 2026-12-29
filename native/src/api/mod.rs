@@ -8,6 +8,9 @@ pub mod alerts;
 pub mod detail;
 pub mod entity;
 pub mod fantasy_extras;
+pub mod fantasy_stats;
+#[cfg(any(feature = "phone", test))]
+pub mod outlook;
 pub mod players;
 pub mod plays;
 pub mod record;
@@ -34,6 +37,9 @@ pub enum League {
 }
 
 impl League {
+    /// Every League, in the web's order (lib/model/types.ts).
+    pub const ALL: [League; 6] = [League::Mlb, League::Nba, League::Nfl, League::Cfb, League::Cbb, League::Nhl];
+
     pub fn label(self) -> &'static str {
         match self {
             League::Mlb => "MLB",
@@ -221,7 +227,7 @@ pub struct LegStake {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemStakes {
-    /// "Affects me": the Viewer's own Starter, or one of their Legs.
+    /// "Mine": the Viewer's own Starter, or one of their Legs.
     pub affects_me: bool,
     pub fantasy: Option<FantasyStake>,
     pub legs: Vec<LegStake>,
@@ -316,9 +322,12 @@ pub struct TimelinePage {
     /// fantasy-matchups.
     #[serde(default)]
     pub setup: Option<String>,
-    /// The Viewer has a Starter or a pending Leg on a Player: "Affects me" has something to keep.
+    /// The Viewer has a Starter or a pending Leg on a Player: "Mine" has something to keep.
     #[serde(default)]
     pub has_stakes: bool,
+    /// There's something for Need to speak of: an open Prediction on a Game, or a Stake.
+    #[serde(default)]
+    pub has_outlook: bool,
 }
 
 /// `GET /timeline/stakes?items=`: what these items (`/live` upserts) did for the Viewer.
@@ -415,6 +424,103 @@ pub struct GameDetail {
     #[serde(rename = "box")]
     pub box_score: Option<GameBox>,
     pub items: Vec<TimelineItem>,
+    /// Before it starts, from a server that has one to show.
+    #[serde(default)]
+    pub preview: Option<GamePreview>,
+    /// Until it's over, when Kalshi has it.
+    #[serde(default)]
+    pub kalshi: Option<GameKalshi>,
+}
+
+/// A Game on Kalshi: prices are what a contract costs to buy (0–1).
+#[derive(Clone, Debug, Deserialize)]
+pub struct GameKalshi {
+    pub url: String,
+    pub winner: Option<KalshiWinner>,
+    pub spread: Option<KalshiSpread>,
+    pub total: Option<KalshiTotal>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiWinner {
+    pub away: f64,
+    pub home: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiSpread {
+    pub away: KalshiSide,
+    pub home: KalshiSide,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiSide {
+    /// The points this side gives (−) or gets (+).
+    pub line: f64,
+    pub price: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct KalshiTotal {
+    pub line: f64,
+    pub over: f64,
+    pub under: f64,
+}
+
+/// What's known before a Game starts (CONTEXT.md, "Game Preview").
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GamePreview {
+    pub venue: Option<String>,
+    pub channels: Vec<String>,
+    pub line: Option<String>,
+    pub over_under: Option<f64>,
+    /// The home side's chance to win (0–1).
+    pub home_chance: Option<f64>,
+    pub series: Option<String>,
+    pub away: PreviewSide,
+    pub home: PreviewSide,
+    pub leaders: Vec<PreviewLeaders>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PreviewSide {
+    pub record: Option<String>,
+    /// At home, or on the road, as they'll play this one.
+    pub venue_record: Option<String>,
+    /// Their last five, oldest first.
+    pub form: Vec<PreviewResult>,
+    pub injuries: Vec<PreviewInjury>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PreviewResult {
+    /// W | L | T
+    pub result: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PreviewInjury {
+    pub name: String,
+    pub position: Option<String>,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PreviewLeaders {
+    pub label: String,
+    pub away: Option<PreviewLeader>,
+    pub home: Option<PreviewLeader>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLeader {
+    pub player_id: Option<String>,
+    pub name: String,
+    pub headshot_url: Option<String>,
+    pub value: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -593,7 +699,7 @@ impl Error {
         match self {
             Error::Api { status: 401, .. } => "Your sign-in has expired or was revoked.".into(),
             Error::Api { status: 403, code, .. } if code == "missing_scope" => {
-                "This Mac isn't allowed to do that yet: switch it on on the web's Agents page.".into()
+                format!("This {DEVICE} isn't allowed to do that yet: switch it on on the web's Agents page.")
             }
             Error::Api { status: 404, .. } => "That's no longer there.".into(),
             Error::Api { status: 429, .. } => "Too many requests just now. Try again in a minute.".into(),
@@ -604,9 +710,23 @@ impl Error {
     }
 }
 
+/// What this runs on, as messages to the Viewer call it.
+pub const DEVICE: &str = if cfg!(target_os = "ios") { "iPhone" } else { "Mac" };
+
+/// Who's asking, in the server's logs: the app, its platform, version and build, and nothing about
+/// the Viewer or their device. `SPORTSLINE_BUILD` is set as a release is built (0: a local one).
+pub fn user_agent() -> &'static str {
+    static SAID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SAID.get_or_init(|| {
+        let app = if cfg!(target_os = "ios") { "sportsline-ios" } else { "sportsline-mac" };
+        let build = option_env!("SPORTSLINE_BUILD").filter(|b| !b.is_empty()).unwrap_or("0");
+        format!("{app}/{} (build {build})", env!("CARGO_PKG_VERSION"))
+    })
+}
+
 /// The app's HTTP agent (rustls, its User-Agent), for the API and for images (`media`).
 pub fn agent(timeout: std::time::Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(timeout).user_agent(concat!("sportsline-mac/", env!("CARGO_PKG_VERSION"))).build()
+    ureq::AgentBuilder::new().timeout(timeout).user_agent(user_agent()).build()
 }
 
 impl Client {

@@ -6,7 +6,7 @@
 use rune::{El, Tx, col, el, row, text};
 
 use super::Ui;
-use super::charts::team_results;
+use super::charts::{self, team_results};
 use super::entity::*;
 use super::theme::*;
 use crate::api::League;
@@ -71,7 +71,7 @@ pub fn view(s: &State, t: &TeamPane, page: &TeamPage, ui: Ui) -> El {
     if let Some(l) = super::standings::line(s, &team.id, team.league, k) {
         body = body.child(l);
     }
-    if let Some(chart) = team_results(&page.games, k) {
+    if let Some(chart) = team_results(&page.games, charts::W, k) {
         body = body.child(chart);
     }
     if let Some(p) = super::player::predictions_section("team-predictions", &page.predictions, k) {

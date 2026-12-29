@@ -245,7 +245,7 @@ fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> E
     ring(r.child(text(label.to_string()).font(LABEL).color(if on { k.bg } else { k.fg })), 10.0)
 }
 
-/// The day, Highlights, "Affects me" and the board's layout: one toolbar.
+/// The day, Highlights, "Mine" and the board's layout: one toolbar.
 fn controls(s: &State, k: Sig) -> El {
     let day = if s.view.today.is_empty() { String::new() } else { tl::day_title(s.view.sports_day(), &s.view.today).to_uppercase() };
     let mut r = row().key("timeline-controls").gap(6.0).center_y().role("toolbar").label("Timeline controls").focus_group().flex_wrap();
@@ -259,7 +259,7 @@ fn controls(s: &State, k: Sig) -> El {
     }
     r = r.child(command_pill("timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
     if s.has_stakes() {
-        r = r.child(command_pill("timeline.affects-me", "AFFECTS ME".into(), s.view.mine, k));
+        r = r.child(command_pill("timeline.mine", "MINE".into(), s.view.mine, k));
     }
     if s.scope_league().is_some() {
         r = r.child(command_pill("timeline.standings", "STANDINGS".into(), false, k));
@@ -393,7 +393,7 @@ fn scoreboard(s: &State, games: &[&GameSummary], grid: bool, k: Sig) -> El {
 }
 
 /// "Only this Game / Prediction / Matchup": over the feed while it's narrowed, with the way back.
-fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
+pub(crate) fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
     let label = if let Some(id) = &s.selected {
         s.tl.games
             .get(id)
@@ -448,8 +448,9 @@ fn narrowed_strip(s: &State, k: Sig) -> Option<El> {
     )
 }
 
-/// The Catch-up card: what happened while the Viewer was away, opening the full list.
-fn catch_up_card(s: &State, k: Sig) -> Option<El> {
+/// The Catch-up card: what happened while the Viewer was away, opening the full list. `light` puts
+/// the Mac's light on it; on the phone one means live.
+pub(crate) fn catch_up_card(s: &State, light: bool, k: Sig) -> Option<El> {
     let c = s.catch_up()?;
     let line = c.line();
     let open = row()
@@ -461,6 +462,7 @@ fn catch_up_card(s: &State, k: Sig) -> Option<El> {
         .center_y()
         .grow(1.0)
         .min_w(0.0)
+        .children(light.then(|| led(true)))
         .child(
             col().gap(2.0).shrink().min_w(0.0).child(text("CATCH UP").font(LABEL).color(k.live)).child(
                 wrapping(format!("{line} in {} Game{} since you looked", c.game_count, if c.game_count == 1 { "" } else { "s" }))
@@ -485,6 +487,8 @@ fn catch_up_card(s: &State, k: Sig) -> Option<El> {
         .on_press(|s: &mut State, tx: &mut rune::Tx| {
             run(s, "timeline.dismiss-catch-up", tx);
         });
+    // On the phone, a finger's reach.
+    let dismiss = if light { dismiss } else { dismiss.w(44.0).h(44.0).center().py(0.0).my(-6.0).mr(-8.0) };
     Some(
         row()
             .key("catchup-card")
@@ -566,7 +570,7 @@ fn catch_up_pane(s: &State, k: Sig) -> El {
 
 /// Under a bubble: whose Starter the Play named, and which of the Viewer's Legs it moved.
 /// (The server's Stakes: none until it has said.)
-fn stake_tags(it: &TimelineItem, k: Sig) -> Option<El> {
+pub(crate) fn stake_tags(it: &TimelineItem, k: Sig) -> Option<El> {
     let st = it.stakes.as_ref()?.as_ref()?;
     let mut r = row().key(format!("stakes-{}", it.id)).gap(10.0).px(6.0).flex_wrap().min_w(0.0);
     if let Some(f) = &st.fantasy {
@@ -574,11 +578,11 @@ fn stake_tags(it: &TimelineItem, k: Sig) -> Option<El> {
             FantasySide::Mine => ("★ YOUR STARTER", k.live),
             FantasySide::Opponent => ("OPPONENT", k.notable),
         };
-        r = r.child(text(format!("{lead} · {}", f.names.join(", ").to_uppercase())).font(LABEL).color(color));
+        r = r.child(wrapping(format!("{lead} · {}", f.names.join(", ").to_uppercase())).font(LABEL).color(color));
     }
     for l in &st.legs {
         let progress = l.leg.progress.as_ref().map(|p| format!(" {}/{}", num(p.current), num(p.target))).unwrap_or_default();
-        r = r.child(text(format!("◆ {}{progress}", l.leg.title.to_uppercase())).font(LABEL).color(k.live));
+        r = r.child(wrapping(format!("◆ {}{progress}", l.leg.title.to_uppercase())).font(LABEL).color(k.live));
     }
     Some(r)
 }
@@ -598,7 +602,7 @@ fn feed(s: &State, k: Sig) -> El {
     }
     if s.selected.is_none()
         && s.view.narrow.is_none()
-        && let Some(c) = catch_up_card(s, k)
+        && let Some(c) = catch_up_card(s, true, k)
     {
         list = list.child(c);
     }
@@ -608,7 +612,7 @@ fn feed(s: &State, k: Sig) -> El {
             _ if s.page_loading || s.view.day_loading => "Loading…".to_string(),
             Conn::Connecting if s.view.is_today() => "Loading…".into(),
             _ if s.view.highlights && !s.tl.items.is_empty() => "No highlights yet.".into(),
-            _ if s.view.mine && !s.tl.items.is_empty() => "Nothing that affects you yet.".into(),
+            _ if s.view.mine && !s.tl.items.is_empty() => "None of yours yet.".into(),
             _ if !s.view.is_today() => "Nothing on this Sports Day.".into(),
             _ => "No plays yet.".into(),
         };
@@ -682,7 +686,7 @@ fn feed(s: &State, k: Sig) -> El {
 
 /// The end of the feed: older pages load as it comes into view (and as the list nears its
 /// end); a failure offers to try again; the last page says so.
-fn older(s: &State, k: Sig) -> El {
+pub(crate) fn older(s: &State, k: Sig) -> El {
     let Some(cursor) = s.tl.next_before.clone() else {
         let done = !s.tl.items.is_empty() && !s.page_loading;
         return if done { text("THE START OF THE DAY").key("older-end").font(LABEL_LIGHT).color(k.muted).py(10.0) } else { el() };
@@ -711,7 +715,7 @@ fn older(s: &State, k: Sig) -> El {
 }
 
 /// What a screen reader says for a Play in the list.
-fn item_label(it: &TimelineItem) -> String {
+pub(crate) fn item_label(it: &TimelineItem) -> String {
     let mut l = format!(
         "{}, {} {} – {} {}, {}",
         it.league.label(),
@@ -735,7 +739,7 @@ fn item_label(it: &TimelineItem) -> String {
 }
 
 /// What a Scope needs before it shows anything: where to set it up.
-fn setup_card(s: &State, setup: &str, k: Sig) -> El {
+pub(crate) fn setup_card(s: &State, setup: &str, k: Sig) -> El {
     let card = |title: &str| card(k).key("scope-setup").child(wrapping(title.to_string()).font(HEADLINE).color(k.fg));
     match setup {
         "following" => card("Nothing followed yet").child(
@@ -750,7 +754,7 @@ fn setup_card(s: &State, setup: &str, k: Sig) -> El {
     }
 }
 
-fn milestone(it: &TimelineItem, k: Sig) -> El {
+pub(crate) fn milestone(it: &TimelineItem, k: Sig) -> El {
     let line = || el().h(1.0).w(0.0).grow(1.0).fill(k.border);
     row()
         .w_full()
@@ -838,7 +842,13 @@ fn with_mark(bubble: El, it: &TimelineItem, k: Sig) -> El {
 /// A Scoring Play or Overturn as a heavy card; anything else as a chat bubble. An Overturned Play
 /// stays, struck through. The big line is the server's
 /// `headline` (no client mapping of `playType`); under the description, the typed detail.
-fn bubble(it: &TimelineItem, k: Sig) -> El {
+pub(crate) fn bubble(it: &TimelineItem, k: Sig) -> El {
+    play_card(it, k, true, |words, _| words)
+}
+
+/// `bubble`, with a card's big line in capitals (the Mac) or as the server wrote it (the web).
+/// `said` finishes a card's description, given the ink it's on.
+pub(crate) fn play_card(it: &TimelineItem, k: Sig, capitals: bool, said: impl FnOnce(El, Color) -> El) -> El {
     let detail = it.detail.as_ref().and_then(|d| d.line());
     let is_struck = it.status == ItemStatus::Overturned;
     let overturn = it.kind == ItemKind::Overturn;
@@ -857,7 +867,8 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
         } else {
             "SCORE".into()
         };
-        let head = if overturn { it.headline.clone().unwrap_or_else(|| "Overturned".into()) } else { headline.clone() }.to_uppercase();
+        let head = if overturn { it.headline.clone().unwrap_or_else(|| "Overturned".into()) } else { headline.clone() };
+        let head = if capitals { head.to_uppercase() } else { head };
         let head_el = if head.is_empty() { el() } else { struck(text(head.clone()).font(HEADLINE).color(ink), &head, is_struck) };
         b.child(row().gap(8.0).center_y().child(led(!overturn && !is_struck)).child(text(tag).font(LABEL).color(if overturn {
             k.muted
@@ -870,11 +881,12 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
             None => el(),
         })
         .child(struck(
-            wrapping(it.description.clone()).font(if it.summary.is_some() { SMALL } else { BODY_BOLD }).color(if it.summary.is_some() {
-                ink.alpha(0.7)
-            } else {
-                ink
-            }),
+            said(
+                wrapping(it.description.clone())
+                    .font(if it.summary.is_some() { SMALL } else { BODY_BOLD })
+                    .color(if it.summary.is_some() { ink.alpha(0.7) } else { ink }),
+                ink,
+            ),
             &it.description,
             is_struck,
         ))
@@ -888,6 +900,7 @@ fn bubble(it: &TimelineItem, k: Sig) -> El {
                 .pt(8.0)
                 .gap(8.0)
                 .center_y()
+                .flex_wrap()
                 .border_sides([1.0, 0.0, 0.0, 0.0], ink.alpha(0.15))
                 .child(super::images::team_logo_on(&it.away_team, 14.0, crate::media::dark() == overturn))
                 .child(

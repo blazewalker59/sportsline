@@ -280,7 +280,7 @@ export const legStakeSchema = z
 export const itemStakesSchema = z
   .object({
     /**
-     * "Affects me": it named one of the Viewer's own Starters, or a
+     * "Mine": it named one of the Viewer's own Starters, or a
      * Player one of their pending Legs is on.
      */
     affectsMe: z.boolean(),
@@ -501,9 +501,14 @@ export const timelinePageSchema = z
     cursor: int(),
     /**
      * The Viewer has a Fantasy Starter (either side) or a pending Leg on a
-     * Player: "Affects me" has something to keep.
+     * Player: "Mine" has something to keep.
      */
     hasStakes: z.boolean().optional(),
+    /**
+     * They have anything `/outlook` could speak of: the above, or an open
+     * Prediction on a Game (a team to win names no Player).
+     */
+    hasOutlook: z.boolean().optional(),
   })
   .meta({ id: 'TimelinePage' })
 
@@ -812,6 +817,199 @@ export const myReactionsSchema = z
     nextBefore: z.string().nullable(),
   })
   .meta({ id: 'MyReactions' })
+
+// ─── The Outlook (CONTEXT.md): what each live Game still holds ─────────────
+// Computed by src/lib/outlook/outlook.ts. Every figure and word is ready to
+// draw, so no client works out "6 more" for itself.
+
+/** What an Outlook's line is about, for its mark. */
+const outlookSubjectSchema = z
+  .object({
+    kind: z.enum(['player', 'team', 'game']),
+    playerId: z.string().nullable(),
+    /** The Player's Team, or the Team itself; null for a Game's total. */
+    teamId: z.string().nullable(),
+    /** A Player's whole name (a line's title may be only their last). */
+    name: z.string().nullable(),
+    headshotUrl: z.string().nullable(),
+  })
+  .meta({ id: 'OutlookSubject' })
+
+/** A figure, and the smaller words that go with it. */
+const outlookFigureShape = {
+  /** "6 more", "181 left", "Up 3"; null when it can't be counted. */
+  figure: z.string().nullable(),
+  /** "19 of 25 pts", "43 so far", "41%"; null when there's no more to say. */
+  detail: z.string().nullable(),
+}
+
+/** One thing the Viewer still needs from a Game. */
+export const outlookLineSchema = z
+  .object({
+    /** The same from one read to the next while it stands. */
+    id: z.string(),
+    subject: outlookSubjectSchema,
+    /** "Tatum", "New York win", "Under 224.5". */
+    title: z.string(),
+    /** Whose it is: "Combo · Your starter". */
+    note: z.string(),
+    ...outlookFigureShape,
+    /** Its conflict's id, when it has one. */
+    conflict: z.string().nullable(),
+  })
+  .meta({ id: 'OutlookLine' })
+
+/** An open Prediction's Legs still open in this Game. */
+export const outlookPredictionSchema = z
+  .object({
+    id: z.string(),
+    /** "Combo · 5 legs", "Prediction". */
+    label: z.string(),
+    title: z.string(),
+    /** "27%" */
+    chance: z.string().nullable(),
+    /** The most it can still pay (dollars). */
+    pays: z.number(),
+    /** Its price is old: when it was read. */
+    staleSince: z.string().nullable(),
+    legs: z.array(
+      z.object({
+        id: z.string(),
+        subject: outlookSubjectSchema,
+        /** "Brunson 30+ pts" */
+        title: z.string(),
+        /** "Your starter", "Opp. starter". */
+        note: z.string().nullable(),
+        ...outlookFigureShape,
+        /** How far along a count is (0 to 1), for its meter. */
+        share: z.number().nullable(),
+        conflict: z.string().nullable(),
+      }),
+    ),
+  })
+  .meta({ id: 'OutlookPrediction' })
+
+const outlookStarterSchema = z
+  .object({
+    playerId: z.string().nullable(),
+    name: z.string(),
+    /** Fantasy points ("41.0"), or in a category league their line. */
+    value: z.string(),
+  })
+  .meta({ id: 'OutlookStarter' })
+
+/** A Matchup's Starters in this Game. */
+export const outlookMatchupSchema = z
+  .object({
+    leagueId: z.string(),
+    name: z.string(),
+    scoring: z.enum(['points', 'categories']),
+    /**
+     * Fantasy points from this Game alone; in a category league, the
+     * categories each side leads in the whole Matchup.
+     */
+    mine: z.string(),
+    opponent: z.string().nullable(),
+    myStarters: z.array(outlookStarterSchema),
+    theirStarters: z.array(outlookStarterSchema),
+    /** Category leagues: the ones a Starter here could still turn. */
+    categories: z.array(
+      z.object({
+        /** "AST" */
+        label: z.string(),
+        /** "88–91", the Viewer's first. */
+        score: z.string(),
+        figure: z.string(),
+        detail: z.string(),
+      }),
+    ),
+    /** The Matchup is old: when it was read. */
+    staleSince: z.string().nullable(),
+  })
+  .meta({ id: 'OutlookMatchup' })
+
+/** A Leg pulling one way on a Player and a Matchup the other. */
+export const outlookConflictSchema = z
+  .object({
+    id: z.string(),
+    playerId: z.string(),
+    name: z.string(),
+    need: z.object({ label: z.string(), ...outlookFigureShape }),
+    starter: z.object({
+      side: fantasySideSchema,
+      /** "They get", "You get". */
+      label: z.string(),
+      value: z.string(),
+      /** The Fantasy team starting them. */
+      detail: z.string(),
+    }),
+    predictions: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        cost: z.number(),
+        chance: z.string().nullable(),
+        pays: z.number(),
+      }),
+    ),
+    matchups: z.array(
+      z.object({
+        leagueId: z.string(),
+        name: z.string(),
+        mine: z.string(),
+        opponent: z.string().nullable(),
+        /** Starters whose Game is on now, on each side. */
+        myPlaying: int(),
+        theirPlaying: int(),
+      }),
+    ),
+  })
+  .meta({ id: 'OutlookConflict' })
+
+export const outlookGameSchema = z
+  .object({
+    gameId: z.string(),
+    /** Every line, most pressing first; show the first few. */
+    lines: z.array(outlookLineSchema),
+    predictions: z.array(outlookPredictionSchema),
+    matchups: z.array(outlookMatchupSchema),
+    conflicts: z.array(outlookConflictSchema),
+    /** Nothing has come from the Game for too long: since when. */
+    staleSince: z.string().nullable(),
+  })
+  .meta({ id: 'OutlookGame' })
+
+/** `GET /api/v1/outlook` */
+export const outlookSchema = z
+  .object({
+    /** When this was worked out. */
+    asOf: z.string(),
+    /** What the live Games below are for, each as it stands overall. */
+    stakes: z.array(
+      z.object({
+        kind: z.enum(['prediction', 'matchup']),
+        /** The Prediction's id, or the Fantasy league's. */
+        id: z.string(),
+        label: z.string(),
+        /** "27%", "Down 13.5", "Up 5–4"; null when unpriced. */
+        value: z.string().nullable(),
+        staleSince: z.string().nullable(),
+      }),
+    ),
+    /** Live Games with something in them for the Viewer. */
+    games: z.array(outlookGameSchema),
+    /** What's still to start today, soonest first (a few). */
+    next: z.array(
+      z.object({
+        gameId: z.string(),
+        subject: outlookSubjectSchema,
+        title: z.string(),
+        note: z.string(),
+        startsAt: z.string(),
+      }),
+    ),
+  })
+  .meta({ id: 'Outlook' })
 
 // ─── Predictions (read-only; docs/adr/0003) ────────────────────────────────
 
@@ -1766,6 +1964,7 @@ export const API_SCHEMAS = {
   'timeline.response': timelinePageSchema,
   'timeline-scopes.response': scopesSchema,
   'timeline-stakes.response': timelineStakesSchema,
+  'outlook.response': outlookSchema,
   'games.response': gamesSchema,
   'game-detail.response': gameDetailSchema,
   'predictions.response': predictionsSchema,

@@ -104,6 +104,7 @@ fn an_older_page_merges_and_moves_the_cursor() {
         scope: None,
         setup: None,
         has_stakes: false,
+        has_outlook: false,
     };
     let q = s.query.clone().expect("a Scope");
     s.apply(Response::Older(q, Ok(page)));
@@ -138,6 +139,7 @@ fn a_reset_reads_the_first_page_again_in_place_of_what_was_held() {
         scope: None,
         setup: None,
         has_stakes: false,
+        has_outlook: false,
     };
     let other = crate::api::TimelineQuery::Scope("league:mlb".into());
     assert!(!s.apply(Response::GapFilled(other, page_for(&s, demo::SPORTS_DAY, vec![]), vec![])), "an earlier Scope's reset");
@@ -327,9 +329,10 @@ fn a_lost_move_answer_settles_from_the_moves_list() {
         bid: None,
         status: "done".into(),
         reason: None,
+        lands_on: None,
         created_at: "t".into(),
     };
-    let options = crate::api::actions::MoveOptions { enabled: true, roster: vec![], budget: None, moves: vec![done] };
+    let options = crate::api::actions::MoveOptions { enabled: true, roster: vec![], budget: None, lands_on: None, moves: vec![done] };
     s.apply(Response::Moves { league_id: "fl_mock_1".into(), result: Ok(options) });
     assert!(matches!(s.move_sheet.as_ref().map(|m| &m.state), Some(act::MoveState::Done(m)) if m.status == "done"));
 }
@@ -439,6 +442,7 @@ fn a_page_for_an_earlier_scope_is_dropped() {
         scope: Some("league:mlb".into()),
         setup: None,
         has_stakes: false,
+        has_outlook: false,
     };
     assert!(!s.apply(Response::Page(crate::api::TimelineQuery::Scope("league:mlb".into()), Ok(stale))));
     assert!(s.tl.items.values().all(|i| i.league == crate::api::League::Nba));
@@ -457,6 +461,7 @@ fn page_for(s: &State, day: &str, items: Vec<TimelineItem>) -> TimelinePage {
         scope: Some("all".into()),
         setup: None,
         has_stakes: false,
+        has_outlook: false,
     }
 }
 
@@ -678,6 +683,7 @@ fn loaded(server: &[TimelineItem], games: &[crate::api::GameSummary]) -> State {
         scope: Some("all".into()),
         setup: None,
         has_stakes: true,
+        has_outlook: true,
     };
     // The first page in place of the demo's, then the older one as the feed scrolls.
     s.apply(Response::GapFilled(q.clone(), page(first, Some("older")), games.to_vec()));

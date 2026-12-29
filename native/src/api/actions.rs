@@ -183,6 +183,75 @@ pub struct MovePlayer {
     pub name: String,
 }
 
+/// When an add or drop lands, by ESPN's own word: in basketball and baseball it's the next day once
+/// the day's first Game has started. An older server doesn't say.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LandsOn {
+    /// ESPN's scoring period: a day, or a football week.
+    pub period: i64,
+    #[serde(default, with = "day")]
+    pub date: Option<chrono::NaiveDate>,
+    pub is_now: bool,
+}
+
+/// "2026-12-26", or null. One that can't be read is no day, not a failed answer.
+pub mod day {
+    use chrono::NaiveDate;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(d: &Option<NaiveDate>, s: S) -> Result<S::Ok, S::Error> {
+        d.map(|d| d.to_string()).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<NaiveDate>, D::Error> {
+        Ok(Option::<String>::deserialize(d)?.and_then(|t| t.parse().ok()))
+    }
+}
+
+/// What a league counts its periods in, and the one it's in as last read: that can be behind, never ahead.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub weeks: bool,
+    pub now: Option<i64>,
+}
+
+impl LandsOn {
+    /// The day `effect` names, as a Sports Day: in football, one of the week's.
+    pub fn day(&self, by: Counts, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+        let ahead = by.now.map(|now| self.period - now).filter(|n| *n >= 0);
+        match (self.is_now, self.date) {
+            (true, _) => Some(today),
+            (_, Some(d)) => Some(d),
+            _ if by.weeks => Some(today + chrono::Duration::weeks(ahead?)),
+            _ => ahead.filter(|n| *n == 1).map(|n| today + chrono::Duration::days(n)),
+        }
+    }
+
+    /// "Takes effect today", "Takes effect Saturday, December 26", or football's "Takes effect Week 17".
+    /// A day has no date while ESPN's schedule is down: then "tomorrow" if it's the next one, else "later".
+    pub fn effect(&self, by: Counts) -> String {
+        let when = match (self.is_now, self.date) {
+            (true, _) => "today".to_string(),
+            (_, Some(d)) => d.format("%A, %B %-d").to_string(),
+            _ if by.weeks => format!("Week {}", self.period),
+            _ if by.now == Some(self.period - 1) => "tomorrow".to_string(),
+            _ => "later".to_string(),
+        };
+        format!("Takes effect {when}")
+    }
+
+    /// "This now takes effect Saturday, December 26": it isn't the day it was.
+    pub fn now_effect(&self, by: Counts) -> String {
+        self.effect(by).replacen("Takes", "This now takes", 1)
+    }
+
+    /// The same, only when that's later: for a move already made.
+    pub fn later(&self, by: Counts) -> Option<String> {
+        (!self.is_now).then(|| self.effect(by))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FantasyMove {
@@ -195,6 +264,9 @@ pub struct FantasyMove {
     /// sending | done | pending | lost | refused | unknown
     pub status: String,
     pub reason: Option<String>,
+    /// None for a claim, which lands when waivers run.
+    #[serde(default)]
+    pub lands_on: Option<LandsOn>,
     pub created_at: String,
 }
 
@@ -211,6 +283,9 @@ pub struct MoveOptions {
     pub enabled: bool,
     pub roster: Vec<RosterPlayer>,
     pub budget: Option<Budget>,
+    /// When an add or drop made now lands.
+    #[serde(default, rename = "landsOn")]
+    pub lands_on: Option<LandsOn>,
     pub moves: Vec<FantasyMove>,
 }
 
@@ -223,11 +298,20 @@ pub enum MoveDraft {
     Claim { add: MovePlayer, drop: Option<MovePlayer>, bid: Option<i64> },
 }
 
+/// What dropping someone means.
+pub fn goes_to_waivers(name: &str) -> String {
+    format!("{name} goes to waivers, where any team can claim them.")
+}
+
+/// When a claim does.
+pub const CLAIM_EFFECT: &str = "Takes effect when waivers run, if your claim wins";
+
 impl MoveDraft {
-    /// The body of `POST /fantasy/{id}/moves`.
-    pub fn body(&self, move_id: &str) -> Value {
+    /// The body of `POST /fantasy/{id}/moves`. `lands`: the period the Viewer was shown; the server
+    /// sends nothing if it would land in another.
+    pub fn body(&self, move_id: &str, lands: Option<i64>) -> Value {
         let player = |p: &MovePlayer| serde_json::json!({ "espnId": p.espn_id, "name": p.name });
-        match self {
+        let mut body = match self {
             MoveDraft::Drop { player: p } => {
                 serde_json::json!({ "moveId": move_id, "kind": "drop", "add": null, "dropId": p.espn_id, "bid": null })
             }
@@ -237,7 +321,11 @@ impl MoveDraft {
             MoveDraft::Claim { add, drop, bid } => serde_json::json!({
                 "moveId": move_id, "kind": "claim", "add": player(add), "dropId": drop.as_ref().map(|d| d.espn_id), "bid": bid
             }),
+        };
+        if let Some(period) = lands.filter(|_| !matches!(self, MoveDraft::Claim { .. })) {
+            body["landsOn"] = period.into();
         }
+        body
     }
 }
 
@@ -266,6 +354,9 @@ pub struct AvailablePlayer {
     pub owned: Option<f64>,
     /// On waivers: a claim, not an add.
     pub waivers: bool,
+    /// Their Player here, when they're one of ours.
+    #[serde(default)]
+    pub player_id: Option<String>,
     /// Another provider's Player: its own id (the headshot then comes from `headshot`).
     #[serde(default)]
     pub source_player_id: Option<String>,
@@ -274,8 +365,36 @@ pub struct AvailablePlayer {
     pub headshot: Option<String>,
     #[serde(default)]
     pub team_logo: Option<String>,
+    /// Their Team's next Game, which can be on already.
+    #[serde(default)]
+    pub next_game: Option<ProGame>,
+    /// Their Team's next few, where the server says: what's after the one today.
+    #[serde(default)]
+    pub upcoming: Option<Vec<ProGame>>,
     #[serde(default)]
     pub cells: std::collections::BTreeMap<String, String>,
+}
+
+/// A Game on ESPN's schedule for one of its Teams.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProGame {
+    /// Epoch milliseconds.
+    pub starts_at: i64,
+    pub opponent: Option<String>,
+    pub home: bool,
+    /// The day is known, the time isn't.
+    #[serde(default)]
+    pub tbd: bool,
+    /// ESPN's scoring period, as `LandsOn` counts them.
+    #[serde(default)]
+    pub period: Option<i64>,
+}
+
+impl ProGame {
+    pub fn at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::from_timestamp_millis(self.starts_at)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -384,25 +503,19 @@ pub struct ReactedItem {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActionError {
     /// This Mac lacks the scope: the Viewer switches it on on the web's Agents page.
-    MissingScope {
-        scope: Scope,
-        message: String,
-    },
+    MissingScope { scope: Scope, message: String },
     /// A 409 the action itself gives (`price_moved`, `quote_expired`): nothing was sent.
-    Conflict {
-        code: String,
-        message: String,
-    },
+    Conflict { code: String, message: String },
+    /// A roster move would land on another day than the Viewer was shown: nothing was sent.
+    Landing { lands_on: LandsOn, message: String },
     /// The server refused it (400, 404, 422…): nothing happened.
-    Refused {
-        status: u16,
-        code: String,
-        message: String,
-    },
+    Refused { status: u16, code: String, message: String },
     /// The sign-in is no longer accepted.
     Unauthorized,
     RateLimited {
         message: String,
+        /// Seconds until it can be sent again.
+        retry_after: Option<u64>,
     },
     /// No answer we can trust (connection lost, the server erring after retries): it may or may
     /// not have happened. Re-read the state; don't assume either way.
@@ -413,9 +526,11 @@ impl ActionError {
     pub fn user_message(&self) -> String {
         match self {
             ActionError::MissingScope { scope, .. } => {
-                format!("Turn on “{}” for this Mac on the web’s Agents page.", scope.switch_name())
+                format!("Turn on “{}” for this {} on the web’s Agents page.", scope.switch_name(), super::DEVICE)
             }
-            ActionError::Conflict { message, .. } | ActionError::Refused { message, .. } => message.clone(),
+            ActionError::Conflict { message, .. } | ActionError::Landing { message, .. } | ActionError::Refused { message, .. } => {
+                message.clone()
+            }
             ActionError::Unauthorized => "Your sign-in has expired or was revoked.".into(),
             ActionError::RateLimited { .. } => "Too many requests just now. Try again in a minute.".into(),
             ActionError::Uncertain(_) => "No answer from Sportsline. Checking whether it went through…".into(),
@@ -498,6 +613,8 @@ struct ErrorDetail {
     message: String,
     #[serde(default)]
     scope: Option<Scope>,
+    #[serde(default, rename = "landsOn")]
+    lands_on: Option<LandsOn>,
 }
 
 /// POST `body` to `path` as one action with `key`, retrying with the same key when that's safe.
@@ -534,13 +651,19 @@ pub fn post<T: Transport + ?Sized>(t: &T, path: &str, key: &str, body: &Value) -
                 }
                 t.sleep(Duration::from_secs(raw.retry_after.unwrap_or(1).clamp(1, 10)));
             }
-            409 => return Err(ActionError::Conflict { code, message }),
+            409 => {
+                let lands_on = err.and_then(|e| e.lands_on).filter(|_| code == "landing_changed");
+                return Err(match lands_on {
+                    Some(lands_on) => ActionError::Landing { lands_on, message },
+                    None => ActionError::Conflict { code, message },
+                });
+            }
             403 if code == "missing_scope" => {
                 let scope = err.and_then(|e| e.scope).unwrap_or(Scope::Account);
                 return Err(ActionError::MissingScope { scope, message });
             }
             401 => return Err(ActionError::Unauthorized),
-            429 => return Err(ActionError::RateLimited { message }),
+            429 => return Err(ActionError::RateLimited { message, retry_after: raw.retry_after }),
             s if s >= 500 => {
                 // Not kept by the server: the same key runs it again; each money or roster
                 // action carries its own id besides, so it still can't happen twice.
@@ -617,8 +740,15 @@ impl Client {
         }
     }
 
-    pub fn roster_move(&self, key: &str, league_id: &str, move_id: &str, draft: &MoveDraft) -> Result<FantasyMove, ActionError> {
-        decode(post(self, &format!("/api/v1/fantasy/{league_id}/moves"), key, &draft.body(move_id))?)
+    pub fn roster_move(
+        &self,
+        key: &str,
+        league_id: &str,
+        move_id: &str,
+        draft: &MoveDraft,
+        lands: Option<i64>,
+    ) -> Result<FantasyMove, ActionError> {
+        decode(post(self, &format!("/api/v1/fantasy/{league_id}/moves"), key, &draft.body(move_id, lands))?)
     }
 
     // Reads that go with the actions.
