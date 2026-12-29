@@ -13,7 +13,7 @@ type Leg = PredictionView['legs'][number]
 const team = (id: string, primary = '#1d428a', secondary = '#f58426') => ({
   id,
   abbreviation: id,
-  name: id,
+  name: id === 'NYK' ? 'New York Knicks' : id,
   logoUrl: null,
   colors: { primary, secondary },
 })
@@ -119,7 +119,7 @@ describe('posterLeg', () => {
       ),
     ).toEqual(['New York', 'over BOS', '118–112'])
     expect(words(leg({ title: 'Boston vs New York Winner?' }))).toEqual([
-      'NYK',
+      'New York Knicks',
       'over BOS',
       '118–112',
     ])
@@ -162,6 +162,10 @@ describe('posterLeg', () => {
       'BOS at NYK',
       null,
     ])
+  })
+
+  it('says which of a city’s two Teams', () => {
+    expect(words(leg({ title: 'New York K wins' }))[0]).toBe('New York Knicks')
   })
 
   it('turns one held on No around', () => {

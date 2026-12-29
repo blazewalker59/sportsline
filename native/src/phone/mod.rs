@@ -728,6 +728,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     changed |= refresh::poll(s, tx);
     changed |= alerts::poll(s, tx);
     card::poll(s);
+    share::draw(s);
     #[cfg(feature = "cash-out")]
     {
         changed |= cash_out::poll(s, tx);

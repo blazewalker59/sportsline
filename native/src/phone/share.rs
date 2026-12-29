@@ -90,7 +90,7 @@ fn close(s: &mut State) {
 }
 
 /// Has what's chosen drawn, unless it is already or is on its way.
-fn draw(s: &mut State) {
+pub fn draw(s: &mut State) {
     let Some(want) = s.phone.share.which() else { return };
     let l = &s.phone.share;
     if l.drawn.as_ref().is_some_and(|d| d.of == want) || l.asked.as_ref().is_some_and(|(_, w)| *w == want) {

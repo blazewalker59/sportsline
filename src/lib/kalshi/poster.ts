@@ -91,6 +91,7 @@ export function posterLeg(leg: Leg): PosterLeg {
   const g = leg.game
   const team = legTeam(leg)
   const no = leg.side === 'no'
+  const fullName = (team === g?.awayTeam ? g?.awayTeam : g?.homeTeam)?.name
   const other =
     g && team ? (team === g.awayTeam ? g.homeTeam : g.awayTeam) : null
   const own = g && team ? g.score[team === g.awayTeam ? 'away' : 'home'] : 0
@@ -115,12 +116,12 @@ export function posterLeg(leg: Leg): PosterLeg {
   // "Washington vs Texas Winner", "Arizona vs Los Angeles C … game: Arizona wins"
   const winner =
     /(?:^|: )([^:]+?) wins$/i.exec(title)?.[1] ??
-    (/ winner$/i.test(title) && team ? team.abbreviation : null)
+    (/ winner$/i.test(title) && team ? fullName : null)
   if (winner) {
     const right = score !== null && own !== theirs && own > theirs !== no
     const over = other ? `over ${other.abbreviation}` : 'to win'
     return {
-      name: winner,
+      name: named(winner, fullName),
       detail: no ? 'to lose' : over,
       figure: right ? score : null,
       team,
@@ -130,7 +131,7 @@ export function posterLeg(leg: Leg): PosterLeg {
   if (spread) {
     const covered = own - theirs > Number(spread[2])
     return {
-      name: spread[1],
+      name: named(spread[1], fullName),
       detail: `${no ? 'not ' : ''}by over ${spread[2]}`,
       figure: covered !== no ? score : null,
       team,
@@ -143,7 +144,7 @@ export function posterLeg(leg: Leg): PosterLeg {
     const line = `${no ? 'under' : 'over'} ${total[2]}`
     const whose = total[1].replace(/:$/, '')
     return whose
-      ? { name: whose, detail: line, figure: count, team }
+      ? { name: named(whose, fullName), detail: line, figure: count, team }
       : { name: capital(line), detail: at, figure: count, team: null }
   }
   const prop = /^(.+?): (.+)$/.exec(title)
@@ -159,6 +160,12 @@ export function posterLeg(leg: Leg): PosterLeg {
   }
   return { name: no ? `Not ${title}` : title, detail: at, figure: count, team }
 }
+
+/** Kalshi tells a city's two Teams apart by a letter ("Los Angeles L"). */
+const named = (name: string, full: string | undefined) =>
+  full && / [A-Z]$/.test(name) && full.startsWith(name.slice(0, -1))
+    ? full
+    : name
 
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 

@@ -34,7 +34,9 @@ private func font(_ m: Poster.Mark, _ size: Double) -> CTFont {
   case "dots": d = faces[3]
   default:
     let weight = m.weight ?? 700
-    d = CTFontDescriptorCreateCopyWithAttributes(at(faces[0], weight), [kCTFontCascadeListAttribute: [at(faces[1], weight)]] as CFDictionary)
+    // Neither file has the arrow: the system's bold does.
+    let rest = [at(faces[1], weight), CTFontCopyFontDescriptor(UIFont.systemFont(ofSize: size, weight: .bold) as CTFont)]
+    d = CTFontDescriptorCreateCopyWithAttributes(at(faces[0], weight), [kCTFontCascadeListAttribute: rest] as CFDictionary)
   }
   return CTFontCreateWithFontDescriptor(d, size, nil)
 }
