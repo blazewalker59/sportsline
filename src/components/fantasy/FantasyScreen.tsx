@@ -36,7 +36,6 @@ import {
   useSleeperConnection,
   useSyncFantasy,
 } from '@/lib/fantasy/useFantasy'
-import { useDeviceValue } from '@/lib/useDeviceValue'
 import { useViewer } from '@/lib/viewer/useViewer'
 import { cn } from '@/lib/utils'
 
@@ -85,14 +84,28 @@ function Connections() {
   const sync = useSyncFantasy()
   const disconnectEspn = useDisconnectEspn()
   const disconnectSleeper = useDisconnectSleeper()
-  // Back from the ESPN bookmarklet: open ESPN's form so it connects.
-  // Until the Viewer picks: open ESPN's form when back from its bookmarklet.
+  // Until the Viewer picks: ESPN's form when back from its bookmarklet.
   const [chosen, setOpen] = useState<'espn' | 'sleeper' | null | undefined>()
-  const returning = useDeviceValue(
-    () => window.location.hash.includes('espn_s2'),
-    false,
-  )
-  const open = chosen === undefined ? (returning ? 'espn' : null) : chosen
+  const [brought, setBrought] = useState<EspnCookies | null>(null)
+  // Take what the bookmarklet brought, wipe it from the address bar and
+  // history, and show it as a step to confirm.
+  useEffect(() => {
+    const hash = new URLSearchParams(window.location.hash.slice(1))
+    const espnS2 = hash.get('espn_s2')
+    const swid = hash.get('swid')
+    if (!espnS2 || !swid) return
+    history.replaceState(null, '', window.location.pathname)
+    setBrought({
+      swid: decodeURIComponent(swid),
+      espnS2: decodeURIComponent(espnS2),
+    })
+  }, [])
+  // Connected, by this or already: nothing left to ask about.
+  const connected = Boolean(espn.data)
+  useEffect(() => {
+    if (connected) setBrought(null)
+  }, [connected])
+  const open = chosen === undefined ? (brought ? 'espn' : null) : chosen
   /** Said only when the last sync failed. */
   const failure = (c: { status: 'ok' | 'error'; lastError: string | null }) =>
     c.status === 'error' ? (c.lastError ?? 'Last sync failed') : null
@@ -177,7 +190,19 @@ function Connections() {
             </div>
             {open === r.key && !r.data && (
               <div className="border-t border-border px-3 py-3">
-                {r.key === 'espn' ? <ConnectForm /> : <SleeperForm />}
+                {r.key === 'sleeper' ? (
+                  <SleeperForm />
+                ) : brought ? (
+                  <ConfirmEspn
+                    cookies={brought}
+                    onCancel={() => {
+                      setBrought(null)
+                      setOpen('espn')
+                    }}
+                  />
+                ) : (
+                  <ConnectForm />
+                )}
               </div>
             )}
             {r.key === 'espn' && espn.data && (
@@ -277,28 +302,60 @@ function bookmarklet(origin: string): string {
   return `javascript:${encodeURIComponent(code)}`
 }
 
+interface EspnCookies {
+  swid: string
+  espnS2: string
+}
+
+/** The bookmarklet's last step: the Viewer confirms the account. */
+function ConfirmEspn({
+  cookies,
+  onCancel,
+}: {
+  cookies: EspnCookies
+  onCancel: () => void
+}) {
+  const connect = useConnectEspn()
+  return (
+    <div className="flex flex-col gap-3">
+      <h2 className="text-sm font-bold">Connect this ESPN account?</h2>
+      <p className="text-sm text-muted">
+        Only if you just tapped your Sportsline bookmark on espn.com.
+      </p>
+      <span className="flex gap-2">
+        <button
+          type="button"
+          disabled={connect.isPending}
+          onClick={() => connect.mutate(cookies)}
+          className="key key-ink inline-flex h-10 items-center rounded-control px-4 text-3xs font-bold uppercase"
+        >
+          {connect.isPending ? 'Connecting…' : 'Connect'}
+        </button>
+        <button
+          type="button"
+          disabled={connect.isPending}
+          onClick={onCancel}
+          className="key inline-flex h-10 items-center rounded-control px-4 text-3xs font-bold uppercase"
+        >
+          Don’t connect
+        </button>
+      </span>
+      {connect.error && (
+        <p role="alert" className="text-sm text-negative">
+          {connect.error.message}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function ConnectForm() {
   const connect = useConnectEspn()
   const [swid, setSwid] = useState('')
   const [espnS2, setEspnS2] = useState('')
   const [origin, setOrigin] = useState('')
   const link = useRef<HTMLAnchorElement>(null)
-  // Back from the bookmarklet: connect with what it brought, then wipe it
-  // from the address bar and history.
-  useEffect(() => {
-    setOrigin(window.location.origin)
-    const hash = new URLSearchParams(window.location.hash.slice(1))
-    const s2 = hash.get('espn_s2')
-    const id = hash.get('swid')
-    if (s2 && id) {
-      history.replaceState(null, '', window.location.pathname)
-      connect.mutate({
-        swid: decodeURIComponent(id),
-        espnS2: decodeURIComponent(s2),
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  useEffect(() => setOrigin(window.location.origin), [])
   // React drops javascript: hrefs, so the bookmarklet's is set directly.
   useEffect(() => {
     if (link.current && origin)
@@ -325,7 +382,7 @@ function ConnectForm() {
           className="list-decimal space-y-1 pl-5 text-sm text-muted"
         >
           <li>Open espn.com, signed in.</li>
-          <li>Tap the bookmark. You’ll land back here, connected.</li>
+          <li>Tap the bookmark. You’ll land back here to connect.</li>
         </ol>
       </section>
       <form
