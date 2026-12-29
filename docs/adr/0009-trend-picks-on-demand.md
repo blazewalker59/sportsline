@@ -28,7 +28,7 @@ Equivalent bets collapse into one, the best-valued: on a winner market, "COL win
 
 Without a day, a Team's next game is used, and a League's games today.
 
-College football is covered too, though not by the Sharp picks (The Odds API and Polymarket aren't read for it). Its Games are the ones Sportsline covers (CONTEXT.md, "League"), so a Team's trend counts only its stored games: an opponent from outside the covered conferences often has too few for a pick. Kalshi's offers are read as the Sharp picks read them: with the Viewer's read-only key, or the admin's.
+College football is covered too, though not by the Sharp picks (The Odds API and Polymarket aren't read for it). Its Games are the ones Sportsline covers (CONTEXT.md, "League"), so a Team's trend counts only its stored games: an opponent from outside the covered conferences often has too few for a pick. Kalshi's offers are read as the Sharp picks read them: with the read-only key the Viewer linked. Without one, `find_bet` asks them to connect Kalshi.
 
 The tool is `find_bet`. Every pick comes with its trend note (records and margins), our trend's own chance, the blended fair price and edge, and a plain value label: value, slight, or none (the least bad on offer). The tool's description tells the Agent these are weaker than Sharp picks and to say so.
 
