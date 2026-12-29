@@ -1,7 +1,10 @@
 # Releasing the iPhone app
 
-How a build gets to TestFlight, and what has to exist first. **Nothing here has been run against Apple yet**: signing,
-uploading and cloud certificates are unproven until the first upload.
+How a build gets to TestFlight, and what has to exist first. Builds go from a Mac with `testflight.sh`;
+the GitHub workflow has not sent one yet.
+
+Send only what's on `main`: merge first, then build from a clean checkout of it, and tag the commit `testflight-<n>`
+and push the tag.
 
 ## A build, once set up
 

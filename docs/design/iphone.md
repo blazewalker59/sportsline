@@ -4,6 +4,13 @@ The iPhone app is the Mac app's Rust code with a phone front end, drawn by Rune.
 `/api/v1` and `/live` (docs/api-v1.md, ADR 0013). It looks like the web app at phone width, in Signal
 (docs/design/signal.md), and behaves like an iPhone app. Live Activities stay out (ADR 0015).
 
+## Where the work happens
+
+On `main`, like the Mac app and the web: a short branch from `main`, pushed as soon as it has a commit, a pull request,
+merged when CI is green. `ios-games-tab`, where the app was first built, is merged and only kept for its history. Shared
+code (`app`, `ui`, `api`) has one copy that both apps use, and CI's "Native (iPhone)" job compiles and tests the phone's
+features on every pull request that touches `native/`.
+
 ## One codebase, two front ends
 
 ```
