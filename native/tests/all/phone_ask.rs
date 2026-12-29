@@ -266,6 +266,7 @@ fn a_past_day_fills_in() {
         next_before: None,
         setup: None,
         has_stakes: false,
+        has_outlook: false,
     };
     let on: Vec<_> = games.iter().cloned().map(|g| sportsline::api::GameSummary { sports_day: day.clone(), ..g }).collect();
     let none = Response::Day { query: query.clone(), day: day.clone(), result: Ok((page(0), vec![])) };

@@ -10,6 +10,8 @@ pub mod entity;
 pub mod fantasy_extras;
 pub mod fantasy_stats;
 pub mod last_night;
+#[cfg(any(feature = "phone", test))]
+pub mod outlook;
 pub mod players;
 pub mod plays;
 pub mod record;
@@ -226,7 +228,7 @@ pub struct LegStake {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemStakes {
-    /// "Affects me": the Viewer's own Starter, or one of their Legs.
+    /// "Mine": the Viewer's own Starter, or one of their Legs.
     pub affects_me: bool,
     pub fantasy: Option<FantasyStake>,
     pub legs: Vec<LegStake>,
@@ -321,9 +323,12 @@ pub struct TimelinePage {
     /// fantasy-matchups.
     #[serde(default)]
     pub setup: Option<String>,
-    /// The Viewer has a Starter or a pending Leg on a Player: "Affects me" has something to keep.
+    /// The Viewer has a Starter or a pending Leg on a Player: "Mine" has something to keep.
     #[serde(default)]
     pub has_stakes: bool,
+    /// There's something for Need to speak of: an open Prediction on a Game, or a Stake.
+    #[serde(default)]
+    pub has_outlook: bool,
 }
 
 /// `GET /timeline/stakes?items=`: what these items (`/live` upserts) did for the Viewer.

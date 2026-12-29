@@ -49,6 +49,11 @@ pub fn respond(req: Request) -> Option<Response> {
             let games = if day == SPORTS_DAY { crate::api::fantasy_extras::demo::fixture_games(&day) } else { vec![] };
             Response::Games(day, Ok(games))
         }
+        #[cfg(feature = "phone")]
+        Request::Outlook(scope) => {
+            let r = Ok(outlook(&scope));
+            Response::Outlook(scope, r)
+        }
         Request::League(id) => {
             let r = fantasy_league(&id);
             Response::League(id, r)
@@ -302,6 +307,15 @@ fn leg_stakes(player_id: &str) -> Vec<LegStake> {
                 status: "pending".into(),
             },
         }],
+        "pl_hurts" => vec![LegStake {
+            prediction: StakePrediction { id: "pr_7".into(), title: "Jalen Hurts under 275 passing yards".into(), kind: "single".into() },
+            leg: StakeLeg {
+                title: "Jalen Hurts: 275+ passing yards".into(),
+                player_name: Some("Jalen Hurts".into()),
+                progress: Some(crate::api::accounts::Progress { current: 241.0, target: 275.0, label: "pass yds".into(), margin: None }),
+                status: "pending".into(),
+            },
+        }],
         _ => vec![],
     }
 }
@@ -340,6 +354,22 @@ fn stakes_of(ids: &[String]) -> crate::api::TimelineStakes {
         })
         .collect();
     crate::api::TimelineStakes { has_stakes: true, items }
+}
+
+/// `/outlook`, as the server would say it of the demo's own Predictions and Matchup.
+#[cfg(any(feature = "phone", test))]
+pub fn outlook(scope: &str) -> crate::api::outlook::Outlook {
+    let mut o: crate::api::outlook::Outlook = serde_json::from_str(include_str!("demo/outlook.json")).expect("the demo's outlook");
+    o.as_of = iso_ago(0);
+    let games = games();
+    o.games.retain(|x| {
+        games.iter().find(|g| g.id == x.game_id).is_some_and(|g| match scope {
+            "all" => true,
+            "following" => game_stakes(g).contains(&GameStake::Following),
+            s => s.strip_prefix("league:") == Some(g.league.slug()),
+        })
+    });
+    o
 }
 
 /// A demo Game's marks, with Following from the demo's Follows.
@@ -425,6 +455,7 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
         scope: Some(scope.clone()),
         setup: setup.map(Into::into),
         has_stakes: true,
+        has_outlook: true,
     })
 }
 
@@ -1094,6 +1125,12 @@ pub fn predictions() -> std::result::Result<(Predictions, PredictionRecord), Err
                 { "title": "Philadelphia wins", "side": "yes", "chance": 0.83, "status": "pending", "game": game_json("gm_phi_dal"), "playerId": null, "playerName": null, "teamId": null, "progress": null },
                 { "title": "Los Angeles wins", "side": "yes", "chance": 1.0, "status": "won", "game": game_json("gm_lad_sf"), "playerId": null, "playerName": null, "teamId": null, "progress": null }
               ] },
+            { "id": "pr_7", "kind": "single", "side": "no", "title": "Jalen Hurts under 275 passing yards", "contracts": 20, "cost": 11.0,
+              "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(100), "settledAt": null,
+              "chance": 0.58, "entryChance": 0.55, "value": 11.6, "history": history(0.55, 0.58),
+              "legs": [{ "title": "Jalen Hurts: 275+ passing yards", "side": "no", "chance": 0.58, "status": "pending", "game": game_json("gm_phi_dal"),
+                         "playerId": "pl_hurts", "playerName": "Jalen Hurts", "teamId": "tm_phi",
+                         "progress": { "current": 241, "target": 275, "label": "pass yds" } }] },
             { "id": "pr_4", "kind": "single", "side": "no", "title": "Lakers to beat the Nuggets", "contracts": 30, "cost": 16.8,
               "status": "settled", "result": "won", "payout": 30, "pnl": 13.2, "openedAt": iso_ago(2000), "settledAt": iso_ago(900),
               "chance": null, "entryChance": 0.56, "value": null, "history": [], "legs": [] },

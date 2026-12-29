@@ -245,7 +245,7 @@ fn chip(scope: &str, label: &str, league: Option<League>, on: bool, k: Sig) -> E
     ring(r.child(text(label.to_string()).font(LABEL).color(if on { k.bg } else { k.fg })), 10.0)
 }
 
-/// The day, Highlights, "Affects me" and the board's layout: one toolbar.
+/// The day, Highlights, "Mine" and the board's layout: one toolbar.
 fn controls(s: &State, k: Sig) -> El {
     let day = if s.view.today.is_empty() { String::new() } else { tl::day_title(s.view.sports_day(), &s.view.today).to_uppercase() };
     let mut r = row().key("timeline-controls").gap(6.0).center_y().role("toolbar").label("Timeline controls").focus_group().flex_wrap();
@@ -259,7 +259,7 @@ fn controls(s: &State, k: Sig) -> El {
     }
     r = r.child(command_pill("timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
     if s.has_stakes() {
-        r = r.child(command_pill("timeline.affects-me", "AFFECTS ME".into(), s.view.mine, k));
+        r = r.child(command_pill("timeline.mine", "MINE".into(), s.view.mine, k));
     }
     if s.scope_league().is_some() {
         r = r.child(command_pill("timeline.standings", "STANDINGS".into(), false, k));
@@ -612,7 +612,7 @@ fn feed(s: &State, k: Sig) -> El {
             _ if s.page_loading || s.view.day_loading => "Loading…".to_string(),
             Conn::Connecting if s.view.is_today() => "Loading…".into(),
             _ if s.view.highlights && !s.tl.items.is_empty() => "No highlights yet.".into(),
-            _ if s.view.mine && !s.tl.items.is_empty() => "Nothing that affects you yet.".into(),
+            _ if s.view.mine && !s.tl.items.is_empty() => "None of yours yet.".into(),
             _ if !s.view.is_today() => "Nothing on this Sports Day.".into(),
             _ => "No plays yet.".into(),
         };

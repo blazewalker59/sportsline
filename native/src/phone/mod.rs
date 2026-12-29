@@ -29,6 +29,7 @@ pub mod nav;
 pub mod next_game;
 mod odds;
 mod order;
+pub mod outlook;
 mod play;
 mod play_text;
 mod player;
@@ -118,6 +119,8 @@ pub struct Phone {
     pub ask: ask::Asks,
     /// The refresh that's going, if one is.
     pub refresh: refresh::Refresh,
+    /// Need: what the Viewer's stakes still need of the live Games.
+    pub outlook: outlook::Look,
     /// The Play a long press is reacting to.
     pub reacting: Option<react::Reacting>,
     /// Roster moves: the one being put together, and any still unsettled.
@@ -194,7 +197,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.phone.live_list {
         root = root.child(sheet("live-list", "Live now", f, timeline::live_list(s, f), |s| s.phone.live_list = false));
     }
-    root = root.children(timeline::catch_up(s, f));
+    root = root.children(timeline::catch_up(s, f)).children(outlook::sheet(s, f));
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
@@ -609,6 +612,7 @@ fn settle_notice(s: &mut State, tx: &mut rune::Tx) -> bool {
 /// VoiceOver and Switch Control would go by where it started. Draw it once more when it's there.
 fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
     const SLIDE: Duration = Duration::from_millis(600);
+    let conflict = outlook::sheet_up(s);
     let p = &mut s.phone;
     let up = p.account
         || p.live_list
@@ -617,7 +621,7 @@ fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
         || p.reacting.is_some()
         || p.share.open.is_some()
         || p.fantasy.who_has_up;
-    let up = up || p.moves.sheet_up();
+    let up = up || conflict || p.moves.sheet_up();
     #[cfg(feature = "lineup")]
     let up = up || p.lineups.quick.is_some();
     #[cfg(feature = "cash-out")]
@@ -654,9 +658,9 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-/// `scope:NAME`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
+/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
-/// or `who-has:` on the demo, for screenshots.
+/// or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles).
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
         return false;
@@ -671,6 +675,25 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "share" => {
             nav::open(s, nav::Page::Prediction(id.clone()), tx);
             share::open(s, &id);
+        }
+        "feed" => {
+            s.select_scope(&id);
+            tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
+        }
+        // `need:all`, `need:league:nba`.
+        "need" => {
+            s.phone.outlook.need = true;
+            s.select_scope(&id);
+            tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
+        }
+        "need-game" => {
+            s.phone.outlook.need = true;
+            nav::open(s, nav::Page::Game(id), tx);
+        }
+        // `conflict:GAME/ID`, its sheet over Need.
+        "conflict" => {
+            s.phone.outlook.need = true;
+            s.phone.outlook.conflict = id.split_once('/').map(|(g, c)| (g.into(), c.into()));
         }
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
@@ -710,7 +733,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
         }
         _ => {
-            s.phone.games.entry(id.clone()).or_default().box_score = kind == "box";
+            s.phone.games.entry(id.clone()).or_default().tab = (kind == "box").then_some(outlook::Tab::Box);
             nav::open(s, nav::Page::Game(id), tx);
         }
     }
@@ -727,7 +750,7 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     {
         changed |= lineup::poll(s, tx);
     }
-    changed |= refresh::poll(s, tx);
+    changed |= refresh::poll(s, tx) | outlook::poll(s, tx);
     changed |= alerts::poll(s, tx);
     card::poll(s);
     share::draw(s);
@@ -756,6 +779,7 @@ fn setup(s: &mut State, _: rune::Waker) {
     let prefs = crate::prefs::load();
     s.phone.predictions.dismissed = prefs.sharp_dismissed;
     s.phone.fantasy.race_open = prefs.race_open;
+    s.phone.outlook.need = prefs.games_need;
     if let Some(dir) = crate::prefs::dir() {
         moves::load(s, moves::record::Book::Dir(dir));
     }
