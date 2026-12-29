@@ -48,7 +48,12 @@ fn a_card_fits_every_phone() {
             let card = rect(rt, &key("big-night")).unwrap_or_else(|| panic!("{what}: no card"));
             assert!(card[0] >= 0.0 && card[0] + card[2] <= width + 0.5, "{what}: {card:?} of {width}");
             for e in rt.elements().iter().filter(|e| !e.exiting && e.rect[2] > 0.0 && e.path.contains("big-night-")) {
-                assert!(e.rect[0] >= card[0] - 0.5 && e.rect[0] + e.rect[2] <= card[0] + card[2] + 0.5, "{what}: {} {:?} in {card:?}", e.path, e.rect);
+                assert!(
+                    e.rect[0] >= card[0] - 0.5 && e.rect[0] + e.rect[2] <= card[0] + card[2] + 0.5,
+                    "{what}: {} {:?} in {card:?}",
+                    e.path,
+                    e.rect
+                );
                 assert!(e.role != "button" || e.rect[3] >= 43.5, "{what}: {:?} is {:?}", e.key, e.rect);
             }
             assert!(rect(rt, &key("night-add")).is_some(), "{what}: no +");
