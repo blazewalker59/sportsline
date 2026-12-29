@@ -275,6 +275,8 @@ export function useTimelineScope({
     selectedPrediction,
     selectPrediction,
     fantasyLeagues,
+    /** When they were last read. */
+    fantasyUpdatedAt: fantasy.dataUpdatedAt,
     selectedMatchup,
     selectMatchup,
   }
