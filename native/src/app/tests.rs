@@ -423,10 +423,6 @@ fn switching_scope_reads_its_page_from_the_server() {
 fn a_scope_that_needs_setting_up_says_so() {
     let mut s = demo();
     s.select_scope("fantasy");
-    // Linked, with no Matchup this week.
-    let day = s.view.today.clone();
-    let page = TimelinePage { scope: Some(String::new()), setup: Some("fantasy-matchups".into()), ..page_for(&s, &day, vec![]) };
-    s.apply(Response::Page(crate::api::TimelineQuery::Scope("fantasy".into()), Ok(page)));
     assert_eq!(s.setup.as_deref(), Some("fantasy-matchups"));
     assert!(s.tl.items.is_empty());
     s.select_scope("all");
@@ -642,8 +638,14 @@ fn mine_is_kept_for_games_and_filters_nothing_else() {
         let m = all.into_iter().find(|m| m.id == "timeline.mine").expect("in the menu");
         (m.enabled, m.checked)
     };
-    for scope in ["all", "predictions", "fantasy", "league:nfl", "following"] {
+    for scope in ["all", "predictions", "fantasy", "league:nfl"] {
         s.select_scope(scope);
+        if scope == "fantasy" {
+            // The demo's asks to be set up: as it is with a Matchup.
+            let day = s.view.today.clone();
+            let page = TimelinePage { has_stakes: true, has_outlook: true, ..page_for(&s, &day, demo::items()) };
+            s.apply(Response::Page(crate::api::TimelineQuery::Scope("fantasy".into()), Ok(page)));
+        }
         let on_games = crate::timeline::is_games(scope);
         assert!(!s.tl.items.is_empty(), "{scope}");
         assert_eq!((s.offers_mine(), s.only_mine()), (on_games, on_games), "{scope}");

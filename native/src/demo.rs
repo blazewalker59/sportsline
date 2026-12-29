@@ -425,12 +425,7 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
                 games.map(|g| format!("game:{g}")).join(","),
             )
         }
-        // The Plays naming either side's Starters.
-        "fantasy" => {
-            let theirs = |i: &TimelineItem| i.players.iter().any(|p| STARTERS.iter().any(|(id, _)| *id == p.id));
-            let follows = STARTERS.map(|(id, _)| format!("player:{id}")).join(",");
-            (items().into_iter().filter(theirs).collect(), None, follows)
-        }
+        "fantasy" => (vec![], Some("fantasy-matchups"), String::new()),
         // Narrowed to one of the demo's Predictions or Matchups, as the server covers them.
         s if s.starts_with("prediction:") || s.starts_with("matchup:") => {
             let (players, games) = narrowed_cover(s);
