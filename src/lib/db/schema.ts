@@ -21,12 +21,14 @@ import {
 import type { BigNight } from '@/lib/fantasy/bigNight'
 import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
 import type { FantasySport } from '@/lib/fantasy/sports'
+import type { CategoryResult } from '@/lib/fantasy/categories'
 import type { MatchupView } from '@/lib/fantasy/matchup'
 import type { ScoringLeaders } from '@/lib/fantasy/leaders'
 import type { WhatIfMatchup } from '@/lib/fantasy/whatIf'
 import type { HistorySeason } from '@/lib/fantasy/history'
 import type { Standings } from '@/lib/fantasy/standings'
 import type { LineupChange } from '@/lib/fantasy/lineup'
+import type { GuardRead, GuardTold } from '@/lib/fantasy/guard'
 import type {
   LandsOn,
   MoveKind,
@@ -400,6 +402,8 @@ export const pushSubscriptions = sqliteTable(
     tokenId: text('token_id').references(() => apiTokens.id, {
       onDelete: 'cascade',
     }),
+    /** Where the device is (IANA), for a time an Alert says. */
+    timeZone: text('time_zone'),
   },
   (table) => [
     index('push_subscriptions_viewer_idx').on(table.viewerId),
@@ -709,6 +713,23 @@ export const fantasyLeagues = sqliteTable(
   (table) => [index('fantasy_leagues_viewer_idx').on(table.viewerId)],
 )
 
+/**
+ * A league's Starters who are out, as its last sync found them, and what
+ * the Viewer has been told (docs/adr/0019). A row only once there's been one.
+ */
+export const lineupGuards = sqliteTable('lineup_guards', {
+  leagueRowId: text('league_row_id')
+    .primaryKey()
+    .references(() => fantasyLeagues.id, { onDelete: 'cascade' }),
+  read: text('read', { mode: 'json' }).$type<GuardRead>().notNull(),
+  told: text('told', { mode: 'json' }).$type<GuardTold | null>(),
+})
+
+/** Who Lineup guard's Alerts are on for, `*` being everyone; empty is off. */
+export const lineupAlertSwitch = sqliteTable('lineup_alert_switch', {
+  viewerId: text('viewer_id').primaryKey(),
+})
+
 /** Each Matchup's Players, mapped to ours: for the Fantasy feed and Alerts. */
 export const fantasyPlayers = sqliteTable(
   'fantasy_players',
@@ -929,6 +950,41 @@ export const fantasyScorePoints = sqliteTable(
     opponent: real('opponent').notNull(),
   },
   (table) => [primaryKey({ columns: [table.leagueRowId, table.at] })],
+)
+
+/** A Matchup's score at one moment, as a night keeps it. */
+export interface NightScore {
+  mine: number
+  opponent: number
+  ties?: number
+  /** Category leagues: each category's two values and who led it. */
+  categories?: Array<
+    Pick<CategoryResult, 'label' | 'mine' | 'opponent' | 'leader'>
+  >
+}
+
+/**
+ * Each league's Matchup over one Sports Day, for Last night
+ * (src/lib/fantasy/night.ts): the score the day began at and the last one
+ * read in it. Kept a week.
+ */
+export const fantasyNights = sqliteTable(
+  'fantasy_nights',
+  {
+    leagueRowId: text('league_row_id')
+      .notNull()
+      .references(() => fantasyLeagues.id, { onDelete: 'cascade' }),
+    sportsDay: text('sports_day').notNull(),
+    matchupPeriod: integer('matchup_period').notNull(),
+    mineName: text('mine_name').notNull(),
+    opponentName: text('opponent_name').notNull(),
+    /** Null when the day's first reading came after a Game had begun. */
+    before: text('before', { mode: 'json' }).$type<NightScore>(),
+    after: text('after', { mode: 'json' }).$type<NightScore>().notNull(),
+    /** When `after` was last known to be the score. */
+    readAt: text('read_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.leagueRowId, table.sportsDay] })],
 )
 
 // ─── Operations (src/lib/ops) ───────────────────────────────────────────────
@@ -1361,4 +1417,6 @@ export const viewerSettings = sqliteTable('viewer_settings', {
    * first followed anything; null while it's still to offer.
    */
   firstRunDoneAt: text('first_run_done_at'),
+  /** The latest Sports Day whose Last night card the Viewer dismissed. */
+  lastNightDismissed: text('last_night_dismissed'),
 })

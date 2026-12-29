@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ThemeButton } from './ThemeButton'
 import { ICON_TONES, NavGlyph } from './NavIcon'
@@ -13,6 +13,8 @@ import {
   useAriaShortcuts,
   useKeyboard,
 } from '@/components/keys/Keyboard'
+import { lastNightQuery } from '@/lib/lastNight/server'
+import { useToday } from '@/lib/timeline/useToday'
 import { useStoredValue } from '@/lib/useStoredValue'
 import { cn } from '@/lib/utils'
 
@@ -172,6 +174,7 @@ function AccountButton() {
               />
             </MenuGroup>
             <MenuGroup index="M3" title="Settings">
+              <LastNightItem onPick={() => setOpen(false)} />
               <MenuItem
                 to="/alerts"
                 icon="alerts"
@@ -189,7 +192,7 @@ function AccountButton() {
                 <MenuItem
                   to="/admin"
                   icon="health"
-                  label="Health"
+                  label="Admin"
                   onPick={() => setOpen(false)}
                 />
               )}
@@ -313,6 +316,20 @@ function MenuIcon({ name }: { name: IconName }) {
   )
 }
 
+/** Always there with Kalshi or a Fantasy league linked, card or no card. */
+function LastNightItem({ onPick }: { onPick: () => void }) {
+  const { data } = useQuery(lastNightQuery(useToday()))
+  if (data && !data.predictions && !data.matchups) return null
+  return (
+    <MenuItem
+      to="/last-night"
+      icon="lastNight"
+      label="Last night"
+      onPick={onPick}
+    />
+  )
+}
+
 function MenuItem({
   to,
   icon,
@@ -327,6 +344,7 @@ function MenuItem({
     | '/alerts'
     | '/agents'
     | '/admin'
+    | '/last-night'
   icon: IconName
   label: string
   onPick: () => void

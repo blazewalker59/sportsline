@@ -146,6 +146,16 @@ pub struct Board {
     pub read_only_reason: Option<String>,
     pub slots: Vec<Slot>,
     pub rows: Vec<Row>,
+    /// Whether someone added now could still play in it.
+    #[serde(default)]
+    pub adds: Option<Adds>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Adds {
+    pub open: bool,
+    #[serde(default)]
+    pub until: Option<String>,
 }
 
 /// One Player to one slot, as it's kept and sent.
@@ -193,18 +203,24 @@ impl Man {
 
     /// They won't play, whatever the schedule says.
     pub fn out(&self) -> bool {
-        matches!(self.p.injury.as_deref(), Some("SUSPENSION" | "OUT" | "INJURY_RESERVE"))
+        self.p.injury.as_deref().is_some_and(out)
     }
 
     /// Why a Starter won't score, if they won't.
     pub fn problem(&self, weekly: bool) -> Option<&'static str> {
         match self.p.injury.as_deref() {
             Some("SUSPENSION") => Some("Suspended"),
-            Some("OUT" | "INJURY_RESERVE") => Some("Out"),
+            Some(x) if out(x) => Some("Out"),
             _ if self.off() => Some(if weekly { "Bye week" } else { "No game" }),
             _ => None,
         }
     }
+}
+
+/// ESPN's statuses for someone who won't play, baseball's lists too ("FIFTEEN_DAY_DL"): as best.ts has it.
+fn out(injury: &str) -> bool {
+    matches!(injury, "OUT" | "SUSPENSION" | "INJURY_RESERVE" | "PATERNITY" | "BEREAVEMENT")
+        || injury.strip_suffix("_DL").or(injury.strip_suffix("_IL")).is_some_and(|x| !x.is_empty())
 }
 
 impl Row {
@@ -362,6 +378,7 @@ pub fn look_only(l: &FantasyLeague) -> Option<Board> {
         editable: false,
         read_only_reason: None,
         slots: vec![],
+        adds: None,
     })
 }
 

@@ -2,6 +2,7 @@
 //! since they got in, the money, every Leg with its Game, and those Games as they're played. In
 //! its Team's color, or its Game's two. It sells only with the `cash-out` feature.
 
+use chrono::Utc;
 use rune::tok::TextStyle;
 use rune::{El, Tx, col, el, icon, row, text};
 
@@ -77,11 +78,15 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
         .child(title(&p.side, &p.title, TextStyle::new(18.0, 700.0).lh(24.0), k).key("prediction-title").role("heading"));
     if p.status != "open" {
         let won = if p.result.as_deref() == Some("won") { "●" } else { "○" };
-        let mut r =
-            row().key("prediction-result").gap(6.0).flex_wrap().child(text(format!("{won} {}", result(p))).font(TEXT_SM_SEMI).color(k.fg));
+        let mut r = row()
+            .key("prediction-result")
+            .gap(6.0)
+            .flex_wrap()
+            .child(text(format!("{won} {}", p.outcome())).font(TEXT_SM_SEMI).color(k.fg));
         if let Some(d) = p.pnl {
             r = r.child(text(format!("· {}", change(d))).font(TEXT_SM_SEMI).color(money_ink(d, k)));
         }
+        r = r.children(p.sold_early().map(|t| text(format!("· {t}")).font(TEXT_SM).color(k.muted)));
         return c.child(r);
     }
     let size = if f.width < 330.0 { 56.0 } else { 76.0 };
@@ -91,7 +96,8 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
     if p.chance.is_some() {
         now = now.child(text("%").font(num_style(size * 0.42)).color(k.muted).mb(size * 0.12).ml(2.0));
     }
-    let mut since = col().items_end().pb(8.0).gap(2.0).child(label("Odds now", k));
+    let mut since =
+        col().items_end().pb(8.0).gap(2.0).child(label(format!("Odds {}", p.price_age(Utc::now()).as_deref().unwrap_or("now")), k));
     if let (Some(c), Some(e)) = (p.chance, p.entry_chance) {
         let mv = ((c - e) * 100.0).round();
         since = since.child(label(format!("{} {} pts from {}", arrow(mv), mv.abs(), pct(e)), k)).child(label("when you got in", k));
@@ -112,8 +118,15 @@ fn on_kalshi(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
             row().w_full().min_w(0.0).gap(8.0).child(half(kalshi(&p.id, k))).child(half(cash))
         };
     }
-    let _ = (s, f);
-    kalshi(&p.id, k)
+    // Side by side where there's room for both names.
+    match super::share::key(s, p, k) {
+        Some(share) if f.width < 360.0 => col().w_full().gap(8.0).child(share).child(kalshi(&p.id, k)),
+        Some(share) => {
+            let half = |e: El| col().w(0.0).grow(1.0).min_w(0.0).child(e);
+            row().w_full().min_w(0.0).gap(8.0).child(half(kalshi(&p.id, k))).child(half(share))
+        }
+        None => kalshi(&p.id, k),
+    }
 }
 
 /// Its own page on Kalshi; the Viewer's portfolio there for a combo.
@@ -140,6 +153,7 @@ fn money_card(p: &Prediction, f: Frame, k: Sig) -> El {
         let held = if p.contracts.fract() == 0.0 { num(p.contracts) } else { format!("{:.2}", p.contracts) };
         ("Contracts", value(held), None)
     };
+    let worth = p.price_age(Utc::now()).map_or("Cash out now".into(), |age| format!("Worth {age}"));
     let last = if p.status != "open" {
         ("Payout", value(p.payout.map_or("—".into(), money)), None)
     } else {
@@ -147,7 +161,7 @@ fn money_card(p: &Prediction, f: Frame, k: Sig) -> El {
             let share = d.percent().map(|t| format!(" ({t})")).unwrap_or_default();
             wrapping(format!("{}{share}", change(d.dollars))).font(TEXT_XS_SEMI).color(money_ink(d.dollars, k))
         });
-        ("Cash out now", value(p.value.map_or("—".into(), money)), up)
+        (worth.as_str(), value(p.value.map_or("—".into(), money)), up)
     };
     let cost = ("Cost", value(money(p.cost)), None);
     panel(k).key("prediction-money").padding(16.0).child(facts(
@@ -161,7 +175,7 @@ fn money_card(p: &Prediction, f: Frame, k: Sig) -> El {
 
 fn legs(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
     let combo = p.kind == "combo";
-    let done = p.legs.iter().filter(|l| l.status != "pending").count();
+    let done = p.legs.iter().filter(|l| !l.pending()).count();
     let count = combo.then(|| label(format!("{done} of {} settled", p.legs.len()), k));
     let head = if combo { format!("{} legs", p.legs.len()) } else { "Market".into() };
     let mut c = col().key("legs").w_full().min_w(0.0).gap(8.0);
@@ -184,16 +198,20 @@ fn leg(s: &State, p: &Prediction, l: &Leg, i: usize, pips: bool, f: Frame, k: Si
     if g.is_some_and(is_live) {
         top = top.child(led_lit(8.0));
     }
-    let odds = l.chance.filter(|_| l.status == "pending");
-    let state = match l.status.as_str() {
+    let odds = l.chance.filter(|_| l.pending());
+    let state = match l.state() {
         "won" => "Won",
         "lost" => "Lost",
+        "between" => "Settled in between",
         _ => "To play",
     };
     // "Leg 2 · Odds 60%", "Leg 1 · Won"
-    let now = odds.map(|c| format!("Odds {}", pct(c))).unwrap_or_else(|| state.into());
+    let now = odds.map(|c| format!("Odds {}", pct(c))).unwrap_or_else(|| match l.chance.filter(|_| l.state() == "between") {
+        Some(c) => format!("{state} · {}", pct(c)),
+        None => state.into(),
+    });
     top = top.child(label(if combo { format!("Leg {} · {now}", i + 1) } else { now }, k));
-    let mark = text(glyph(&l.status)).font(TEXT_XS).color(if l.status == "lost" { k.muted } else { k.fg }).role("img").label(state);
+    let mark = text(glyph(l.state())).font(TEXT_XS).color(if l.status == "lost" { k.muted } else { k.fg }).role("img").label(state);
     let lost = l.status == "lost";
     let mut words = title(&l.side, &l.title, TextStyle::new(15.0, 600.0).lh(20.0), k).w(0.0).grow(1.0);
     if lost {
@@ -224,7 +242,7 @@ fn leg(s: &State, p: &Prediction, l: &Leg, i: usize, pips: bool, f: Frame, k: Si
         .child(row().w_full().min_w(0.0).gap(8.0).center_y().child(top).child(mark))
         .child(name);
     c = match (&l.progress, odds) {
-        (Some(pr), _) => c.child(progress(pr, &l.side, l.status != "pending", false, k)),
+        (Some(pr), _) => c.child(progress(pr, &l.side, !l.pending(), false, k)),
         (None, Some(o)) => c.child(segmented_meter(o, 20, true, k).label(format!("Odds {}", pct(o)))),
         _ => c,
     };

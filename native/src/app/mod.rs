@@ -8,8 +8,8 @@ pub mod extras;
 pub mod fantasy_extras;
 pub mod reactions;
 mod scenes;
-/// The narrowing cards' scenes, for the headless tests.
-pub use scenes::{narrow_fantasy, narrow_following, narrow_predictions};
+/// Scenes the headless tests draw too.
+pub use scenes::{mixed, narrow_fantasy, narrow_following, narrow_predictions};
 pub mod sign_in;
 pub mod standings;
 #[cfg(test)]
@@ -490,6 +490,8 @@ impl State {
                 if let Load::Ready(all) = &mut self.fantasy {
                     self.phone.ask.amend(all);
                 }
+                #[cfg(all(feature = "phone", feature = "lineup"))]
+                crate::phone::lineup::guard::was_read(self);
             }
             #[cfg(feature = "phone")]
             Response::Games(day, r) => self.phone.fantasy.games.entry(day).or_insert(Load::Idle).settle(r),

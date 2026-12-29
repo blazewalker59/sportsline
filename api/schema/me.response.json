@@ -24,9 +24,6 @@
         "leagues": {
           "$ref": "#/$defs/LeagueSettings"
         },
-        "isAdmin": {
-          "type": "boolean"
-        },
         "priceDisplay": {
           "type": "string",
           "enum": [

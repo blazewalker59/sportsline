@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::{Auth, State, Tab};
+use super::{Auth, Load, State, Tab};
 use crate::api::actions::{ActionError, MoveDraft, MovePlayer, Scope};
 use crate::api::{ItemKind, ItemStatus, League, Side, Significance, TimelineEvent, TimelineItem};
 use crate::backend::Response;
@@ -71,6 +71,18 @@ pub const SCENES: &[Scene] = &[
     }),
     ("predictions-pane", |s| open_prediction(s, "single")),
     ("predictions-pane-combo", |s| open_prediction(s, "combo")),
+    ("predictions-mixed", |s| {
+        mixed(s);
+        s.go(Tab::Predictions);
+    }),
+    ("predictions-mixed-pane", |s| {
+        mixed(s);
+        open_prediction(s, "combo");
+    }),
+    ("predictions-mixed-cards", |s| {
+        mixed(s);
+        s.select_scope("predictions");
+    }),
     ("predictions-pane-dark", |s| {
         s.dark = Some(true);
         open_prediction(s, "single");
@@ -710,5 +722,27 @@ fn real_frame(s: &mut State) {
             s.note = Some("REAL /LIVE FRAME");
         }
         Err(e) => s.error = Some(format!("No /live frame: {e}")),
+    }
+}
+
+/// Prices eight minutes old, a Leg settled in between, one sold, one just sold and one partly sold.
+pub fn mixed(s: &mut State) {
+    let Load::Ready((p, _)) = &mut s.preds else { return };
+    let read = (chrono::Utc::now() - chrono::Duration::seconds(8 * 60 + 5)).to_rfc3339();
+    for p in p.predictions.iter_mut().filter(|p| p.status == "open") {
+        p.priced_at = Some(read.clone());
+        if let [l, _, ..] = p.legs.as_mut_slice() {
+            (l.settled, l.chance) = (Some("between".into()), Some(0.73));
+        }
+    }
+    let mut over = p.predictions.iter_mut().filter(|p| p.status == "settled");
+    if let Some(p) = over.next() {
+        (p.status, p.result, p.pnl, p.sold) = ("closed".into(), None, Some(3.4), Some(p.contracts));
+    }
+    if let Some(p) = over.next() {
+        (p.status, p.result, p.pnl) = ("closed".into(), None, None);
+    }
+    if let Some(p) = over.next() {
+        p.sold = Some(5.0);
     }
 }

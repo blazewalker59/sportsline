@@ -6,6 +6,7 @@
 
 mod best;
 mod board;
+pub mod guard;
 pub mod net;
 pub mod quick;
 mod quick_view;
@@ -110,6 +111,10 @@ pub struct Lineups {
     pub book: Book,
     /// Quick lineup's sheet, while it's up.
     pub quick: Option<quick::Quick>,
+    /// It's to be opened, once there's a roster to open it on.
+    wish: Option<guard::Wish>,
+    /// The minutes the Fantasy tab's cards show.
+    cards: Vec<i64>,
     /// The app isn't in front.
     away: bool,
     /// What an answer has the phone do, once there's a frame to do it in.
@@ -211,7 +216,7 @@ impl Lineups {
     /// Nothing of theirs shows. A change that isn't settled stays written down.
     fn signed_out(&mut self) {
         self.leagues.clear();
-        self.quick = None;
+        (self.quick, self.wish) = (None, None);
         self.held.iter_mut().for_each(|h| h.last = None);
     }
 }
@@ -582,6 +587,7 @@ pub fn on_visibility(s: &mut State, visible: bool) {
     } else if std::mem::take(&mut l.away) {
         l.leagues.values_mut().for_each(|t| t.read.clear());
         l.held.iter_mut().for_each(|h| h.last = None);
+        quick::refresh(s);
     }
 }
 
@@ -657,7 +663,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     due.into_iter().for_each(|a| ask(s, a));
     quick::tidy(s);
     changed |= quick::step(s);
-    changed | read_for_screen(s, t, tx)
+    changed |= read_for_screen(s, t, tx);
+    changed |= guard::grant(s);
+    changed | quick::clock(s, t, tx) | guard::tick(s, t, tx)
 }
 
 /// The Lineup on screen, as often as its locks ask for.

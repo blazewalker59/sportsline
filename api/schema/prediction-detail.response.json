@@ -35,6 +35,16 @@
           "items": {
             "$ref": "#/$defs/PredictionMove"
           }
+        },
+        "share": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Posters"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -74,6 +84,160 @@
         "description",
         "team",
         "color"
+      ]
+    },
+    "Posters": {
+      "type": "object",
+      "properties": {
+        "post": {
+          "$ref": "#/$defs/Poster"
+        },
+        "story": {
+          "$ref": "#/$defs/Poster"
+        },
+        "hiddenPost": {
+          "$ref": "#/$defs/Poster"
+        },
+        "hiddenStory": {
+          "$ref": "#/$defs/Poster"
+        }
+      },
+      "required": [
+        "post",
+        "story",
+        "hiddenPost",
+        "hiddenStory"
+      ]
+    },
+    "Poster": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "background": {
+          "type": "string"
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PosterMark"
+          }
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "background",
+        "marks"
+      ]
+    },
+    "PosterMark": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "box"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "width": {
+              "type": "number"
+            },
+            "height": {
+              "type": "number"
+            },
+            "color": {
+              "type": "string"
+            },
+            "radius": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y",
+            "width",
+            "height",
+            "color",
+            "radius"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            },
+            "face": {
+              "type": "string",
+              "enum": [
+                "sans",
+                "mono",
+                "dots"
+              ]
+            },
+            "weight": {
+              "type": "number"
+            },
+            "size": {
+              "type": "number"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "middle": {
+              "type": "boolean"
+            },
+            "align": {
+              "type": "string",
+              "enum": [
+                "left",
+                "right"
+              ]
+            },
+            "color": {
+              "type": "string"
+            },
+            "tracking": {
+              "type": "number"
+            },
+            "maxWidth": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "face",
+            "weight",
+            "size",
+            "x",
+            "y",
+            "middle",
+            "align",
+            "color",
+            "tracking",
+            "maxWidth"
+          ]
+        }
       ]
     }
   }

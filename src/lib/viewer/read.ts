@@ -27,7 +27,7 @@ import {
 import { LEAGUES, isCollege } from '@/lib/model/types'
 import { normalizeLeagueSettings } from '@/lib/model/leagues'
 import { startViewerSync } from '@/lib/live/startViewerSync'
-import { isAdmin, reportError } from '@/lib/ops/errors'
+import { reportError } from '@/lib/ops/errors'
 import { firstRunDoneOf, priceDisplayOf } from '@/lib/viewer/prefs'
 
 /** A Follow with what the UI needs to show it. */
@@ -36,6 +36,8 @@ export type FollowEntry = z.output<typeof followEntrySchema>
 /** `/me`'s shape, signed out too (viewer null). */
 export type ViewerState = Omit<z.output<typeof meSchema>, 'viewer'> & {
   viewer: ViewerProfile | null
+  /** The owner, on the web only (docs/adr/0018); absent for anyone else. */
+  isAdmin?: true
 }
 
 const LEAGUE_LABELS: Record<League, string> = {
@@ -161,7 +163,7 @@ export type ViewerView = z.output<typeof viewerSchema>
 /**
  * `/api/v1/viewer`: the part of a Viewer's state every client shares (who,
  * Follows, Read Marker, League row, price display) and their Timeline tabs.
- * The web-only rest of ViewerState (isAdmin, firstRunDone) stays with /me.
+ * The web-only rest of ViewerState (firstRunDone) stays with /me.
  */
 export function viewerView(
   state: ViewerState & { viewer: ViewerProfile },
@@ -206,7 +208,6 @@ export async function readViewerState({
     follows: entries,
     readAt: marker?.readAt ?? null,
     leagues: arrangement,
-    isAdmin: isAdmin(env, viewer.email),
     priceDisplay,
     firstRunDone,
   }

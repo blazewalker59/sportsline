@@ -33,7 +33,7 @@ pub fn key(s: &State, p: &Prediction, k: Sig) -> El {
     let id = p.id.clone();
     let lock = s.phone.sales.lock(&p.id);
     let combo = p.kind == "combo";
-    let (name, said) = match (lock, p.value) {
+    let (name, said) = match (lock, p.value.filter(|_| p.price_age(chrono::Utc::now()).is_none())) {
         (Some(_), _) => ("Checking…".to_string(), "Checking a sale with Kalshi".to_string()),
         (_, Some(v)) => (format!("Cash out {}{}", if combo { "≈ " } else { "" }, money(v)), format!("Cash out, about {}", money(v))),
         _ => ("Cash out".into(), "Cash out".into()),

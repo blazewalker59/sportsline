@@ -249,7 +249,7 @@ fn send<T: Transport + ?Sized>(t: &T, a: PhoneAsk) -> Option<PhoneAnswer> {
             PhoneAnswer::Ensured { day, result }
         }
         PhoneAsk::AlertsOn { key, token } => {
-            let body = json!({ "token": token.0, "environment": alerts::ENVIRONMENT });
+            let body = json!({ "token": token.0, "environment": alerts::ENVIRONMENT, "timeZone": crate::api::record::local_zone() });
             PhoneAnswer::AlertsOn(post(t, "/api/v1/alerts/phone", &key, &body).and_then(|v| {
                 serde_json::from_value(v.unwrap_or_default()).map_err(|e| ActionError::Uncertain(format!("unreadable answer: {e}")))
             }))

@@ -40,6 +40,7 @@ import { refreshPrices, syncAccount as syncKalshi } from '@/lib/kalshi/sync'
 import { UNSETTLED_CASH_OUTS, reconcileCashOuts } from '@/lib/kalshi/cashOutRun'
 import { reportError } from '@/lib/ops/errors'
 import { runJob } from '@/lib/ops/jobs'
+import { sendLineupAlerts } from '@/lib/push/lineupAlerts'
 import { sendPredictionAlerts } from '@/lib/push/predictionAlerts'
 
 const MINUTE = 60_000
@@ -215,15 +216,22 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
       case 'kalshiPositions':
         return job(() => syncKalshi(env, viewerId))
       case 'espn':
-        // Then who's having a Big night: its failure isn't the sync's.
+        // The leagues first, then anyone in a Lineup who's out, then who's
+        // having a Big night: its failure isn't the sync's.
         return job(async () => {
+          const since = Date.now()
           await syncEspn(env, viewerId)
+          await sendLineupAlerts(env, viewerId, 'espn', since)
           await syncBigNights(env, viewerId).catch((error: unknown) =>
             reportError(env, 'espn', error, { viewerId, step: 'big-night' }),
           )
         })
       case 'sleeper':
-        return job(() => syncSleeper(env, viewerId))
+        return job(async () => {
+          const since = Date.now()
+          await syncSleeper(env, viewerId)
+          await sendLineupAlerts(env, viewerId, 'sleeper', since)
+        })
       case 'trades':
         // Agents' approved orders and the Viewer's own cash outs.
         return job(async () => {

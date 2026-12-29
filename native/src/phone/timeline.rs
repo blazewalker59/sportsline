@@ -108,6 +108,7 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     if let Some(e) = &s.error {
         page = page.child(trouble("Can’t read this right now.", e, s.page_loading, k));
     }
+    page = page.children(super::last_night::card(s, k));
     let games = s.board_games();
     // Not linked: there's no portfolio to head the page with.
     if !matches!(s.setup.as_deref(), Some("predictions" | "fantasy")) {
@@ -189,6 +190,9 @@ fn headline(s: &State, games: &[&GameSummary], k: Sig) -> Headline {
             let worth: f64 = priced.iter().map(|p| p.0).sum();
             let up = worth - priced.iter().map(|p| p.1).sum::<f64>();
             h.figure = money(worth);
+            if let Some(age) = crate::api::accounts::oldest_price(open.iter().copied(), chrono::Utc::now()) {
+                h.line = h.line.map(|l| format!("{l} · prices {age}"));
+            }
             h.aside = Some((
                 signed(up),
                 if up > 0.0 {

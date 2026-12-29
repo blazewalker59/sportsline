@@ -1157,6 +1157,14 @@ fn no_tap_leads_nowhere() {
         ("the first day", with(|s| s.phone.predictions.picking = Some((true, chrono::Utc::now().date_naive())))),
         ("a single", page(Page::Prediction("pr_1".into()))),
         ("a Combo", page(Page::Prediction("pr_3".into()))),
+        ("a win", page(Page::Prediction("pr_4".into()))),
+        (
+            "a win, to be shared",
+            Box::new(|rt: &mut Runtime<State>| {
+                open(rt, Page::Prediction("pr_4".into()));
+                tap(rt, "share-win");
+            }),
+        ),
         (
             "Who you follow",
             Box::new(|rt: &mut Runtime<State>| {
@@ -1166,6 +1174,7 @@ fn no_tap_leads_nowhere() {
             }),
         ),
         ("Settings", page(Page::Settings)),
+        ("Last night", page(Page::LastNight)),
         ("the first-run picker", with(sportsline::phone::following::open_picker)),
         ("Fantasy", page(Page::Fantasy)),
         ("a league's Matchup", league(Tab::Matchup)),
@@ -1235,7 +1244,8 @@ fn no_tap_leads_nowhere() {
                         slide(&mut rt);
                         shows(&rt) != before || !rt.take_url_requests().is_empty()
                     });
-                    if !works {
+                    // One gone the next time was another screen's doing: the demo's Follows are shared by all of them.
+                    if !works && !tried.is_empty() {
                         dead.lock().unwrap().push(format!("{name}: {kind}: {tried:?}"));
                     }
                 }
@@ -1313,6 +1323,131 @@ fn catch_up_fits_every_phone() {
     });
 }
 
+/// Last night's card opens its recap; × puts it away for good, and Settings still opens it.
+#[test]
+fn last_night_is_put_away_and_found_again() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, true);
+    let shut = rect(&rt, "night-dismiss").expect("the card, in the morning");
+    assert!(shut[2] >= 44.0 && shut[3] >= 44.0, "{shut:?}");
+    tap(&mut rt, "night-total");
+    assert_eq!(*rt.state.phone.nav.top(), Page::LastNight);
+    tap(&mut rt, "night-pr_4");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Prediction("pr_4".into()));
+    tap(&mut rt, "back");
+    tap(&mut rt, "back");
+    tap(&mut rt, "night-dismiss");
+    assert!(rect(&rt, "night-card").is_none());
+    assert_eq!(*rt.state.phone.nav.top(), Page::Home, "putting it away opens nothing");
+    // Read again before the server has heard: still away.
+    tap_state(&mut rt, State::read_night);
+    assert!(rect(&rt, "night-card").is_none());
+    open(&mut rt, Page::Settings);
+    tap(&mut rt, "settings-night");
+    assert_eq!(*rt.state.phone.nav.top(), Page::LastNight);
+}
+
+/// A Play that decided one opens it.
+#[test]
+fn what_decided_last_night_opens_its_play() {
+    use sportsline::api::last_night::Moment;
+    // Tall enough that it isn't under the dock.
+    let mut rt = demo((PHONE.0.0, 2000.0), PHONE.1, 1.0, true);
+    let id = rt.state.tl.items.keys().next().expect("a Play").clone();
+    let moment = Moment {
+        id: id.clone(),
+        team: "DEN".into(),
+        color: Some("#fec524".into()),
+        when: "Q4 3:20".into(),
+        headline: "Murray 26′ three. DEN 104–101, and the longest headline there is wraps onto another line".into(),
+        line: "Los Angeles Lakers to lose +$13.20".into(),
+    };
+    tap_state(&mut rt, move |s| {
+        if let sportsline::app::Load::Ready(n) = &mut s.more.night {
+            n.moments = vec![moment];
+        }
+    });
+    open(&mut rt, Page::LastNight);
+    tap(&mut rt, &format!("moment-{id}"));
+    assert_eq!(*rt.state.phone.nav.top(), Page::Play(id));
+}
+
+/// Its card is only for a night with something in it, on today's Games, until it runs out.
+#[test]
+fn last_nights_card_knows_when_to_go() {
+    use sportsline::app::Load;
+    type Change = fn(&mut State);
+    let cases: [(&str, Change); 4] = [
+        ("a quiet night", |s| {
+            if let Load::Ready(n) = &mut s.more.night {
+                n.eventful = false;
+            }
+        }),
+        ("the day's first Game", |s| {
+            if let Load::Ready(n) = &mut s.more.night {
+                n.card_until = "2000-01-01T00:00:00Z".into();
+            }
+        }),
+        ("dismissed on another device", |s| {
+            if let Load::Ready(n) = &mut s.more.night {
+                n.dismissed = true;
+            }
+        }),
+        ("another Scope", |s| s.select_scope("fantasy")),
+    ];
+    for (what, change) in cases {
+        let mut rt = demo(PHONE.0, PHONE.1, 1.0, true);
+        assert!(rect(&rt, "night-card").is_some(), "{what}: first it's there");
+        tap_state(&mut rt, change);
+        assert!(rect(&rt, "night-card").is_none(), "{what}");
+    }
+}
+
+/// A win has its image to share, first with its amounts. Nothing else has.
+#[test]
+fn a_win_can_be_shared() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    for id in ["pr_1", "pr_5"] {
+        open(&mut rt, Page::Prediction(id.into()));
+        slide(&mut rt);
+        assert!(rect(&rt, "share-win").is_none(), "{id}");
+        rt.update(nav::back);
+        slide(&mut rt);
+    }
+    open(&mut rt, Page::Prediction("pr_4".into()));
+    slide(&mut rt);
+    tap(&mut rt, "share-win");
+    let image = |rt: &Runtime<State>| {
+        let e = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("share-image")).expect("the image");
+        (e.label.clone().unwrap_or_default(), e.rect[3] / e.rect[2])
+    };
+    let (words, shape) = image(&rt);
+    assert!(words.contains("+$13.20") && words.contains("$16.80 → $30.00"), "{words}");
+    assert!((shape - 1.25).abs() < 0.01);
+    tap(&mut rt, "share-amounts");
+    let (words, _) = image(&rt);
+    assert!(words.contains("1.7×") && !words.contains('$'), "{words}");
+    tap(&mut rt, "share-shape-1");
+    let (words, shape) = image(&rt);
+    assert!(!words.contains('$') && (shape - 1920.0 / 1080.0).abs() < 0.01, "{words}");
+    tap(&mut rt, "share-close");
+    assert!(rect(&rt, "share-sheet").is_none());
+}
+
+#[test]
+fn the_share_sheet_fits_every_phone() {
+    every(|rt, _, what| {
+        open(rt, Page::Prediction("pr_4".into()));
+        slide(rt);
+        rt.update(|s, _| sportsline::phone::share::open(s, "pr_4"));
+        slide(rt);
+        let [_, _, width, height] = rect(rt, "root").expect("the app");
+        for key in ["share-sheet", "share-close", "share-send"] {
+            let [x, y, w, h] = rect(rt, key).unwrap_or_else(|| panic!("{what}: {key}"));
+            assert!(x >= -0.5 && x + w <= width + 0.5 && y >= 20.0 && y + h <= height + 0.5, "{what}: {key} {:?}", (x, y, w, h));
+        }
+    });
+}
+
 /// Light, dark, or the phone's own, from the account.
 #[test]
 fn light_or_dark_can_be_chosen() {
@@ -1328,4 +1463,20 @@ fn light_or_dark_can_be_chosen() {
     assert!(rt.state.dark == Some(false) && paper(&rt) == light);
     go(&mut rt, "appearance-0");
     assert_eq!(rt.state.dark, None);
+}
+
+/// Old prices say so, a sold Prediction says what it made (or nothing, until that's known), and a
+/// Leg settled in between isn't still to play.
+#[test]
+fn old_prices_sales_and_split_legs_read_true() {
+    let mut rt = demo((402.0, 2400.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, _| sportsline::app::mixed(s));
+    open(&mut rt, Page::Predictions);
+    let list = said(&rt).to_uppercase();
+    assert!(list.contains("8M AGO") && !list.contains("CASH OUT $"), "{list}");
+    assert!(list.contains("SOLD") && !list.contains("CLOSED") && list.contains("+$3.40"), "{list}");
+    open(&mut rt, Page::Prediction("pr_3".into()));
+    let one = said(&rt).to_uppercase();
+    assert!(one.contains("ODDS 8M AGO") && one.contains("WORTH 8M AGO") && !one.contains("CASH OUT NOW"), "{one}");
+    assert!(one.contains("LEG 1 · SETTLED IN BETWEEN · 73%"), "{one}");
 }

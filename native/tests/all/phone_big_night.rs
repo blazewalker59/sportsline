@@ -13,6 +13,9 @@ fn key(name: &str) -> String {
 /// The Fantasy tab, with its leagues' moves read.
 fn show(rt: &mut Runtime<State>) {
     rt.update(|s, _| s.select_scope("fantasy"));
+    slide(rt);
+    // The demo's own feed says there's no Matchup.
+    tap_state(rt, |s| s.setup = None);
     for _ in 0..3 {
         rt.update(|s, tx| {
             sportsline::phone::moves::poll(s, tx);

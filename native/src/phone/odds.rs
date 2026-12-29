@@ -458,6 +458,7 @@ mod tests {
                 .iter()
                 .map(|m| PredictionMove { at: at(*m), headline: "Goal".into(), description: "A goal.".into(), team: None, color: None })
                 .collect(),
+            share: None,
         }
     }
 

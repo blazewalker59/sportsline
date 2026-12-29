@@ -164,6 +164,9 @@
               "type": "null"
             }
           ]
+        },
+        "guard": {
+          "$ref": "#/$defs/LineupGuard"
         }
       },
       "required": [
@@ -648,6 +651,75 @@
       "required": [
         "left",
         "right"
+      ]
+    },
+    "LineupGuard": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "integer"
+        },
+        "locksAt": {
+          "type": "string"
+        },
+        "out": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "espnId": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "slot": {
+                "type": "string"
+              },
+              "injury": {
+                "type": "string"
+              },
+              "locksAt": {
+                "type": "string"
+              },
+              "in": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "espnId": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "espnId",
+                      "name"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "espnId",
+              "name",
+              "slot",
+              "injury",
+              "locksAt",
+              "in"
+            ]
+          }
+        }
+      },
+      "required": [
+        "period",
+        "locksAt",
+        "out"
       ]
     },
     "BigNight": {

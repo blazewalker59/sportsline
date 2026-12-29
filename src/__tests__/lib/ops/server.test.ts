@@ -1,7 +1,6 @@
 /**
- * The health page's server functions: a non-admin learns nothing about the
- * admins and isn't logged by email, and browser error reports are bounded
- * by what error_events already holds, whichever isolate takes them.
+ * Browser error reports are bounded by what error_events already holds,
+ * whichever isolate takes them. (The admin screen's reads: admin.test.ts.)
  * Through the Start compiler's provider module so the handlers run. Bun
  * only.
  */
@@ -93,17 +92,6 @@ describe.skipIf(!isBun)('ops server functions', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
-  })
-
-  it('tells a non-admin only who they are signed in as', async () => {
-    state.viewerId = 'nosy'
-    const denied = await call('getOpsHealth')
-    expect(denied.result).toEqual({ denied: true, email: 'nosy@example.com' })
-    const logged = JSON.stringify([
-      ...vi.mocked(console.log).mock.calls,
-      ...vi.mocked(console.warn).mock.calls,
-    ])
-    expect(logged).not.toContain('nosy@example.com')
   })
 
   it('records a kind of browser error at most once a minute', async () => {

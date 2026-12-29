@@ -19,6 +19,7 @@ pub mod following;
 mod game;
 mod icons;
 pub mod kalshi;
+pub mod last_night;
 pub mod league;
 mod lines;
 #[cfg(feature = "lineup")]
@@ -40,6 +41,7 @@ mod react;
 mod record;
 pub mod refresh;
 pub mod settings;
+pub mod share;
 mod sharp;
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod sign_in;
@@ -112,6 +114,8 @@ pub struct Phone {
     /// Alerts on this phone, and one just tapped.
     pub alerts: alerts::Look,
     pub card: card::Look,
+    /// The image of a win, about to be shared.
+    pub share: share::Look,
     /// What it asks for itself.
     pub ask: ask::Asks,
     /// The refresh that's going, if one is.
@@ -198,6 +202,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(sheet) = predictions::sheets(s, f) {
         root = root.child(sheet);
     }
+    root = root.children(share::sheet(s, f));
     // Over the keyboard, while a bid, or a number of contracts, is typed.
     let up = Frame { bottom: f.bottom.max(f.keyboard), ..f };
     root = root.children(moves::sheet(s, up));
@@ -615,6 +620,7 @@ fn settle_sheet(s: &mut State, tx: &mut rune::Tx) -> bool {
         || p.predictions.portfolio
         || p.predictions.picking.is_some()
         || p.reacting.is_some()
+        || p.share.open.is_some()
         || p.fantasy.who_has_up;
     let up = up || conflict || p.moves.sheet_up();
     #[cfg(feature = "lineup")]
@@ -653,20 +659,28 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
+/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
-/// or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles).
+/// or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles;
+/// `lineup:ID+SCENE` is one of a Lineup's named states).
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
         return false;
     }
     let Some(what) = s.phone.open_first.take() else { return false };
+    // `lineup:ID+SCENE`: in one of the Lineups' named states.
+    #[cfg(feature = "lineup")]
+    let (what, scene) = what.split_once('+').map_or((what.clone(), None), |(w, n)| (w.to_string(), Some(n.to_string())));
     let Some((kind, id)) = what.split_once(':') else { return false };
     let id = id.to_string();
     match kind {
         "play" => nav::open(s, nav::Page::Play(id), tx),
         "player" => nav::open(s, nav::Page::Player(id), tx),
         "scope" => s.select_scope(&id),
+        "share" => {
+            nav::open(s, nav::Page::Prediction(id.clone()), tx);
+            share::open(s, &id);
+        }
         "feed" => {
             s.select_scope(&id);
             tx.scroll_to_instant("timeline-scroll", 0.0, 710.0);
@@ -687,10 +701,16 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.phone.outlook.conflict = id.split_once('/').map(|(g, c)| (g.into(), c.into()));
         }
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
+        // Old prices, sold ones and a Leg settled in between: the list, or one.
+        "mixed" if s.is_demo() => {
+            crate::app::mixed(s);
+            nav::open(s, if id.is_empty() { nav::Page::Predictions } else { nav::Page::Prediction(id) }, tx);
+        }
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
         "following" => nav::open(s, nav::Page::Following, tx),
         "settings" => nav::open(s, nav::Page::Settings, tx),
+        "last-night" => nav::open(s, nav::Page::LastNight, tx),
         "picker" => following::open_picker(s),
         // `table:nba`, or `table:nba/TEAM`.
         "table" => {
@@ -727,6 +747,10 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             nav::open(s, nav::Page::Game(id), tx);
         }
     }
+    #[cfg(feature = "lineup")]
+    if let Some((_, set)) = lineup::SCENES.iter().find(|(name, _)| s.is_demo() && Some(*name) == scene.as_deref()) {
+        set(s);
+    }
     true
 }
 
@@ -743,6 +767,8 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     changed |= refresh::poll(s, tx) | outlook::poll(s, tx);
     changed |= alerts::poll(s, tx);
     card::poll(s);
+    share::draw(s);
+    last_night::poll(s);
     #[cfg(feature = "cash-out")]
     {
         changed |= cash_out::poll(s, tx);
