@@ -254,6 +254,8 @@ The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, ea
 
 `linked` is false (`espn` and `sleeper` null) until the Viewer links ESPN or Sleeper in the web app. A league with `enabled: false` is one they've turned off; `matchup.asOf` says how old its scores are.
 
+`bigNights` are the Available players having a Big night (docs/adr/0020), three at most and usually none. Each names the league it's for (`leagueId`, `leagueName`), and has the `player` as the Players tab lists them (`waivers`: claim, not add), their `game` as it stands, and three `figures` ready to show: `{label, value, normal}`. To add one, see [Roster moves](#roster-moves-roster). One that's gone from the list is no longer available, or ESPN hasn't said so lately. Absent from an older server.
+
 ### `GET /api/v1/fantasy/{leagueId}`
 
 One league's page: the league with its Matchup, its Standings and its Scoring leaders. 404 if it isn't one of the Viewer's leagues. Schema: `fantasy-league.response.json`.
@@ -386,6 +388,7 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | `POST /api/v1/price-display` | `{priceDisplay}`: `cents` or `multiplier` | the saved `{priceDisplay}` (`price-display.response.json`); every client shows Kalshi prices this way (`/viewer`'s `priceDisplay`) |
 | `POST /api/v1/predictions/change-display` | `{changeDisplay}`: `dollars` or `percent` | the saved `{changeDisplay}` (`change-display.response.json`): how Predictions show profit and loss on every client (`/predictions`' `connection.changeDisplay`). 400 until Kalshi is linked |
 | `POST /api/v1/fantasy/leagues` | `{leagues?: [{id, enabled?, whoHasEnabled?}], order?: [id]}` (one or both): turn leagues on or off, offer Who Has? from them, and order them. What's left out stays; leagues missing from `order` follow it | every league's `{id, enabled, whoHasEnabled}` in order (`fantasy-leagues.response.json`). 404 if any isn't theirs, and nothing is saved |
+| `POST /api/v1/fantasy/big-nights/{id}/dismiss` | none | `{id}`: that card is hidden, and its Player in that league for a week. 404 if it isn't theirs |
 | `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
 | `POST /api/v1/predictions/sync` | none | 204 once the Viewer's Kalshi positions, settlements and prices have been read; then read `/predictions` again. See [Refreshing](#refreshing) |
 | `POST /api/v1/fantasy/sync` | none | 204 once their ESPN and Sleeper leagues have been read; then read `/fantasy` again. See [Refreshing](#refreshing) |

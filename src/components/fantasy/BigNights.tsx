@@ -10,6 +10,9 @@ import { useState } from 'react'
 import { MoveSheet } from './MoveSheet'
 import { POSITIONS, headshotOf } from './format'
 import type { BigNightView } from '@/lib/fantasy/bigNightRead'
+import { Sheet } from '@/components/chat/Sheet'
+import { InlineError } from '@/components/layout/RouteStates'
+import { RowsSkeleton } from '@/components/layout/Skeleton'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
 import { SectionLabel } from '@/components/signal/Section'
 import { PlayerButton } from '@/components/players/playerSheet'
@@ -155,7 +158,25 @@ function AddSheet({
     ...moveOptionsQuery(leagueId),
     staleTime: 0,
   })
-  if (!options.data?.enabled) return null
+  if (!options.data)
+    return (
+      <Sheet
+        title={player.waivers ? 'Waiver claim' : 'Add player'}
+        onClose={onClose}
+      >
+        {options.isError ? (
+          <InlineError
+            what="your roster"
+            error={options.error}
+            onRetry={() => options.refetch()}
+          />
+        ) : (
+          <RowsSkeleton rows={5} label="Loading your roster" />
+        )}
+      </Sheet>
+    )
+  // Roster moves turned off since the card was read: it's going too.
+  if (!options.data.enabled) return null
   return (
     <MoveSheet
       leagueId={leagueId}

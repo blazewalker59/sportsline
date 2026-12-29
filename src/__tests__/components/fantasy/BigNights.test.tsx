@@ -162,6 +162,17 @@ describe('BigNights', () => {
     ).toBe(true)
   })
 
+  it('says so when the league can’t be read, rather than nothing', async () => {
+    server.getMoveOptions.mockRejectedValue(new Error('down'))
+    renderScreen(BigNights)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Add Collin Gillespie' }),
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Try again' }),
+    ).toBeTruthy()
+  })
+
   it('hides a Player at once', async () => {
     renderScreen(BigNights)
     const hide = await screen.findByRole('button', {
