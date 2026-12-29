@@ -61,9 +61,25 @@ export const arrowOf = (n: number) => (n > 0.004 ? '▲' : n < -0.004 ? '▼' : 
 export const isLivePrediction = (p: Pick<PredictionView, 'legs' | 'status'>) =>
   p.status === 'open' && p.legs.some((l) => l.game && isLiveGame(l.game))
 
-/** A Leg's state as a glyph: ● won, ○ lost (unlit), ◐ still to play. */
-export const legGlyph = (status: LegView['status']) =>
-  status === 'won' ? '●' : status === 'lost' ? '○' : '◐'
+type LegStanding = Pick<LegView, 'status' | 'settled'>
+
+/** Still to play: no result yet, of any kind. */
+export const legPending = (l: LegStanding) =>
+  l.status === 'pending' && !l.settled
+
+/** A Leg's state as a glyph: ● won, ○ lost (unlit), – between, ◐ to play. */
+export const legGlyph = (l: LegStanding) =>
+  l.settled ? '–' : l.status === 'won' ? '●' : l.status === 'lost' ? '○' : '◐'
+
+/** The same in words. */
+export const legWords = (l: LegStanding) =>
+  l.settled
+    ? 'Settled in between'
+    : l.status === 'won'
+      ? 'Hit'
+      : l.status === 'lost'
+        ? 'Missed'
+        : 'To play'
 
 /** Odds over time as an ink line, with where the Viewer got in dashed. */
 export function Sparkline({
@@ -129,7 +145,7 @@ export function Sparkline({
 export const MAX_LEG_DOTS = 6
 
 /**
- * A glyph per Leg by status (● won, ◐ to play, ○ lost). A big Combo (16
+ * A glyph per Leg by status (● won, ◐ to play, – between, ○ lost). A big Combo (16
  * Legs) would run past the card's fixed width, so past MAX_LEG_DOTS the
  * rest read as "+K".
  */
@@ -151,7 +167,7 @@ export function LegDots({ legs }: { legs: ReadonlyArray<LegView> }) {
             l.status === 'lost' ? 'text-muted' : 'text-foreground',
           )}
         >
-          {legGlyph(l.status)}
+          {legGlyph(l)}
         </span>
       ))}
       {rest > 0 && (

@@ -69,7 +69,7 @@ type StakePrediction = Pick<
   legs: ReadonlyArray<
     Pick<
       PredictionView['legs'][number],
-      'title' | 'playerId' | 'playerName' | 'progress' | 'status'
+      'title' | 'playerId' | 'playerName' | 'progress' | 'status' | 'settled'
     > & { game: { id: string } | null }
   >
 }
@@ -101,7 +101,7 @@ export function stakeIndex(
     if (p.status !== 'open') continue
     for (const leg of p.legs) {
       if (leg.game) predictionGames.add(leg.game.id)
-      if (!leg.playerId || leg.status !== 'pending') continue
+      if (!leg.playerId || leg.status !== 'pending' || leg.settled) continue
       const list = legs.get(leg.playerId) ?? []
       list.push({
         prediction: { id: p.id, title: p.title, kind: p.kind },

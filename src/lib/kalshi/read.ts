@@ -9,6 +9,7 @@
  */
 
 import { aliasedTable, and, desc, eq, gte, inArray } from 'drizzle-orm'
+import { legStatus } from './legState'
 import { progressOf } from './props'
 import {
   bookChance,
@@ -204,19 +205,13 @@ export async function readPredictions(
       })),
       legs: own.map(({ leg, playerName }) => {
         const lm = marketBy.get(leg.marketTicker)
-        const result = lm?.result
         const game = leg.gameId ? (gameBy.get(leg.gameId) ?? null) : null
         return {
           title: leg.title,
           side: leg.side,
           eventTicker: leg.eventTicker,
           chance: forSide(yesChance(leg.marketTicker), leg.side),
-          status:
-            result === 'yes' || result === 'no'
-              ? result === leg.side
-                ? 'won'
-                : 'lost'
-              : 'pending',
+          ...legStatus(leg.side, lm?.result),
           game,
           playerId: leg.playerId,
           playerName,
@@ -286,13 +281,11 @@ export async function readPredictionRecord({
   ])
   const legsOf = new Map<string, Array<RecordEntry['legs'][number]>>()
   for (const l of legs) {
-    const r = l.result
     const list = legsOf.get(l.predictionId) ?? []
     list.push({
       series: l.eventTicker.split('-')[0],
       playerProp: l.playerId !== null,
-      status:
-        r === 'yes' || r === 'no' ? (r === l.side ? 'won' : 'lost') : 'pending',
+      status: legStatus(l.side, l.result).status,
     })
     legsOf.set(l.predictionId, list)
   }

@@ -6,6 +6,7 @@
  * Bun only.
  */
 
+import { sql as raw } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { Database } from '@/lib/db'
@@ -149,5 +150,26 @@ describe.skipIf(!isBun)('readPredictions', () => {
         .filter((p) => p.status === 'open')
         .map((p) => ({ ...p, history: [] })),
     )
+  })
+
+  it('says a Leg settled in between, keeping the status older apps know', async () => {
+    db.run(
+      raw`UPDATE kalshi_markets SET result = 'scalar', settlement_value = 0.73, yes_bid = 0, yes_ask = 1 WHERE ticker = 'LEG-0-2'`,
+    )
+    const all = await read()
+    const legs = all
+      .filter((p) => Number(p.id.slice(1)) % 7 === 0 && p.legs.length > 2)
+      .map((p) => p.legs[2])
+    expect(legs.length).toBeGreaterThan(0)
+    for (const leg of legs)
+      expect(leg).toMatchObject({
+        status: 'pending',
+        settled: 'between',
+        chance: 0.73,
+      })
+    // Every other Leg goes without the field.
+    expect(
+      all.flatMap((p) => p.legs).filter((l) => 'settled' in l),
+    ).toHaveLength(legs.length)
   })
 })

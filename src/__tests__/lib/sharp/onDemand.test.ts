@@ -14,18 +14,26 @@ import type { findBets as FindBets } from '@/lib/sharp/onDemand'
 const state = vi.hoisted(() => ({
   db: null as unknown,
   offersFor: [] as Array<string>,
+  /** Whose Kalshi key was asked for, and what each reads with. */
+  keyOf: [] as Array<string>,
+  account: null as { keyId: string } | null,
+  readWith: [] as Array<unknown>,
 }))
 vi.mock('@/lib/kalshi/account', () => ({
-  loadAccount: () => Promise.resolve(null),
+  loadAccount: (_env: unknown, viewerId: string) => {
+    state.keyOf.push(viewerId)
+    return Promise.resolve(state.account)
+  },
 }))
 vi.mock('@/lib/sharp/kalshi', () => ({
   serviceAccount: () => Promise.resolve({ keyId: 'svc' }),
   kalshiOffers: (
     _env: unknown,
-    _account: unknown,
+    account: unknown,
     _db: unknown,
     refs: Array<GameRef>,
   ): Promise<Array<KalshiOffer>> => {
+    state.readWith.push(account)
     state.offersFor.push(...refs.map((g) => g.gameId))
     return Promise.resolve(
       refs.flatMap((g) => {
@@ -116,6 +124,9 @@ describe.skipIf(!isBun)('findBets', () => {
     db = fresh.db as unknown as Db.Database
     state.db = db
     state.offersFor = []
+    state.keyOf = []
+    state.account = { keyId: 'own' }
+    state.readWith = []
     team('col', 'nhl', 'Colorado Avalanche', 'COL')
     team('ana', 'nhl', 'Anaheim Ducks', 'ANA')
     team('den', 'nba', 'Denver Nuggets', 'DEN')
@@ -393,5 +404,26 @@ describe.skipIf(!isBun)('findBets', () => {
       late,
     )
     expect(a.games).toEqual([])
+  })
+
+  it('reads Kalshi with the key the Viewer linked', async () => {
+    const ask = { league: 'nba' as const, day: 'today' as const, count: 1 }
+    expect(
+      (await findBets({} as CloudflareEnv, db, 'u2', ask, NOW)).picks,
+    ).toHaveLength(1)
+    expect(state.keyOf).toEqual(['u2'])
+    expect(state.readWith).toEqual([{ keyId: 'own' }])
+
+    // Without one, it says what to do and asks Kalshi nothing.
+    state.account = null
+    state.offersFor = []
+    expect(
+      await findBets({} as CloudflareEnv, db, 'u2', ask, NOW),
+    ).toMatchObject({
+      picks: [],
+      combo: null,
+      reason: 'Connect Kalshi in Sportsline to find bets.',
+    })
+    expect(state.offersFor).toEqual([])
   })
 })

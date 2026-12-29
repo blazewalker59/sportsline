@@ -13,7 +13,7 @@ import {
   selectPicks,
 } from './engine'
 import { FORM_LOOKBACK_DAYS, formOf, teamForms } from './form'
-import { kalshiOffers, serviceAccount } from './kalshi'
+import { kalshiOffers } from './kalshi'
 import { gamesFor } from './lookup'
 import { TREND_LEAGUES, loadFinals, loadGames } from './sources'
 import { leagueTotals, trendFair } from './trends'
@@ -68,6 +68,9 @@ const LEAGUE_NAMES: Record<League, string> = {
   cbb: 'college basketball',
 }
 
+/** Kalshi answers only signed requests, so there's no price without a key. */
+const CONNECT_KALSHI = 'Connect Kalshi in Sportsline to find bets.'
+
 /** Show nothing priced this far against us, even as a least-bad pick. */
 const MIN_TREND_EDGE = -0.05
 
@@ -120,8 +123,9 @@ export async function findBets(
     )
   }
 
-  const account =
-    (await loadAccount(env, viewerId)) ?? (await serviceAccount(env, db))
+  // Prices are read with the Kalshi key the Viewer linked.
+  const account = await loadAccount(env, viewerId)
+  if (!account) return none(CONNECT_KALSHI)
   const offers = await kalshiOffers(env, account, db, games, new Set([day]))
   if (offers.length === 0) return none('Kalshi has no open markets on it yet.')
 
