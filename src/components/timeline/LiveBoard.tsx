@@ -45,6 +45,8 @@ import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import type { ChangeDisplay } from '@/lib/kalshi/server'
 import type { IconName } from '@/components/layout/NavIcon'
 import type { GameStake } from '@/lib/timeline/stakes'
+import type { GamesView } from '@/components/outlook/view'
+import { PLAYS_LABEL, VIEW_LABEL } from '@/components/outlook/view'
 import { KeyHint, useAriaShortcuts } from '@/components/keys/Keyboard'
 import { startersInPlay } from '@/components/fantasy/MatchupHero'
 import { NavGlyph } from '@/components/layout/NavIcon'
@@ -887,36 +889,82 @@ export function LiveTicker({
   )
 }
 
-/** Over the feed: every play, or only those that move the Viewer's stakes. */
-export function FeedFilter({
+/**
+ * Under the board: Feed or Need, and at the other end of the row which of
+ * the feed's plays, as quiet words, so it reads as Feed's own filter and
+ * not a second set of tabs. Off Games there's only the filter.
+ */
+export function FeedBar({
+  view,
+  onView,
   mine,
   onMine,
 }: {
-  mine: boolean
+  /** The view showing; null where there's only the feed. */
+  view: GamesView | null
+  onView: (view: GamesView) => void
+  /** Only the plays that move the Viewer's stakes; null offers no filter. */
+  mine: boolean | null
   onMine: (mine: boolean) => void
 }) {
+  if (view === null && mine === null) return null
   return (
-    <div
-      role="group"
-      aria-label="Which plays"
-      className={cn(SEGMENTS, 'mb-3 self-start')}
-    >
-      {[
-        { value: false, label: 'Everything' },
-        { value: true, label: 'Affects me' },
-      ].map((o) => (
+    <div className="mb-3 flex items-center justify-between gap-3">
+      {view !== null && <ViewTabs view={view} onView={onView} />}
+      {mine !== null && view !== 'need' && (
+        <div
+          role="group"
+          aria-label="Which plays"
+          className={cn('flex', view === null ? '-ml-2.5' : '-mr-2.5')}
+        >
+          {([false, true] as const).map((value) => (
+            <button
+              key={String(value)}
+              type="button"
+              aria-pressed={mine === value}
+              onClick={() => onMine(value)}
+              className={cn(
+                'min-h-11 min-w-11 px-2.5 text-3xs font-bold uppercase transition-colors',
+                mine === value
+                  ? 'text-foreground underline decoration-live decoration-2 underline-offset-[6px]'
+                  : 'text-muted hover:text-foreground',
+              )}
+            >
+              {value ? PLAYS_LABEL.mine : PLAYS_LABEL.all}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Feed | Need, and on a Game's own page Plays | Need. */
+export function ViewTabs({
+  view,
+  onView,
+  feed = VIEW_LABEL.feed,
+}: {
+  view: GamesView
+  onView: (view: GamesView) => void
+  /** What the plays are called here. */
+  feed?: string
+}) {
+  return (
+    <div role="group" aria-label="View" className={SEGMENTS}>
+      {(['feed', 'need'] as const).map((value) => (
         <button
-          key={o.label}
+          key={value}
           type="button"
-          aria-pressed={mine === o.value}
-          onClick={() => onMine(o.value)}
+          aria-pressed={view === value}
+          onClick={() => onView(value)}
           className={cn(
             SEGMENT,
-            'min-h-8 px-3 text-3xs font-bold uppercase',
-            mine === o.value && SEGMENT_ON,
+            'min-h-10 px-5 text-3xs font-bold uppercase',
+            view === value && SEGMENT_ON,
           )}
         >
-          {o.label}
+          {value === 'feed' ? feed : VIEW_LABEL.need}
         </button>
       ))}
     </div>

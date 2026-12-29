@@ -45,6 +45,9 @@
         },
         "hasStakes": {
           "type": "boolean"
+        },
+        "hasOutlook": {
+          "type": "boolean"
         }
       },
       "required": [

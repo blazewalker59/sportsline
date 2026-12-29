@@ -1,0 +1,571 @@
+{
+  "title": "outlook.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Outlook",
+  "$defs": {
+    "Outlook": {
+      "type": "object",
+      "properties": {
+        "asOf": {
+          "type": "string"
+        },
+        "stakes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "prediction",
+                  "matchup"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "staleSince": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "label",
+              "value",
+              "staleSince"
+            ]
+          }
+        },
+        "games": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlookGame"
+          }
+        },
+        "next": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "gameId": {
+                "type": "string"
+              },
+              "subject": {
+                "$ref": "#/$defs/OutlookSubject"
+              },
+              "title": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "startsAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "gameId",
+              "subject",
+              "title",
+              "note",
+              "startsAt"
+            ]
+          }
+        }
+      },
+      "required": [
+        "asOf",
+        "stakes",
+        "games",
+        "next"
+      ]
+    },
+    "OutlookGame": {
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlookLine"
+          }
+        },
+        "predictions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlookPrediction"
+          }
+        },
+        "matchups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlookMatchup"
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlookConflict"
+          }
+        },
+        "staleSince": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "gameId",
+        "lines",
+        "predictions",
+        "matchups",
+        "conflicts",
+        "staleSince"
+      ]
+    },
+    "OutlookLine": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/OutlookSubject"
+        },
+        "title": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "figure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conflict": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "subject",
+        "title",
+        "note",
+        "figure",
+        "detail",
+        "conflict"
+      ]
+    },
+    "OutlookSubject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "player",
+            "team",
+            "game"
+          ]
+        },
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headshotUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "playerId",
+        "teamId",
+        "headshotUrl"
+      ]
+    },
+    "OutlookPrediction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "chance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pays": {
+          "type": "number"
+        },
+        "staleSince": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "legs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "subject": {
+                "$ref": "#/$defs/OutlookSubject"
+              },
+              "title": {
+                "type": "string"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "figure": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "share": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "conflict": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "subject",
+              "title",
+              "note",
+              "figure",
+              "detail",
+              "share",
+              "conflict"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "title",
+        "chance",
+        "pays",
+        "staleSince",
+        "legs"
+      ]
+    },
+    "OutlookMatchup": {
+      "type": "object",
+      "properties": {
+        "leagueId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scoring": {
+          "type": "string",
+          "enum": [
+            "points",
+            "categories"
+          ]
+        },
+        "mine": {
+          "type": "string"
+        },
+        "opponent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "myStarters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlookStarter"
+          }
+        },
+        "theirStarters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlookStarter"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "score": {
+                "type": "string"
+              },
+              "figure": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "score",
+              "figure",
+              "detail"
+            ]
+          }
+        },
+        "staleSince": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "leagueId",
+        "name",
+        "scoring",
+        "mine",
+        "opponent",
+        "myStarters",
+        "theirStarters",
+        "categories",
+        "staleSince"
+      ]
+    },
+    "OutlookStarter": {
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "playerId",
+        "name",
+        "value"
+      ]
+    },
+    "OutlookConflict": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "playerId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "need": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "figure": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "figure",
+            "detail"
+          ]
+        },
+        "starter": {
+          "type": "object",
+          "properties": {
+            "side": {
+              "$ref": "#/$defs/FantasySide"
+            },
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "side",
+            "label",
+            "value",
+            "detail"
+          ]
+        },
+        "predictions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "cost": {
+                "type": "number"
+              },
+              "chance": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pays": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "cost",
+              "chance",
+              "pays"
+            ]
+          }
+        },
+        "matchups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "leagueId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "mine": {
+                "type": "string"
+              },
+              "opponent": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "myPlaying": {
+                "type": "integer"
+              },
+              "theirPlaying": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "leagueId",
+              "name",
+              "mine",
+              "opponent",
+              "myPlaying",
+              "theirPlaying"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "playerId",
+        "name",
+        "need",
+        "starter",
+        "predictions",
+        "matchups"
+      ]
+    },
+    "FantasySide": {
+      "type": "string",
+      "enum": [
+        "mine",
+        "opponent"
+      ]
+    }
+  }
+}

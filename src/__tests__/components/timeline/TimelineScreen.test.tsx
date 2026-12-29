@@ -1115,7 +1115,7 @@ describe('TimelineScreen, Stakes (read on the server)', () => {
           : { ...i, stakes: null },
     )
 
-  it('tags each play as the server said, and “Affects me” keeps the Viewer’s own', async () => {
+  it('tags each play as the server said, and “Mine” keeps the Viewer’s own', async () => {
     scopeOver.current = { items: tagged(), hasStakes: true }
     renderTimeline('/?scope=all')
     await waitFor(() =>
@@ -1130,7 +1130,7 @@ describe('TimelineScreen, Stakes (read on the server)', () => {
     expect(scopeFeed()!.textContent).not.toContain('Josh Allen')
   })
 
-  it('offers no “Affects me” when the server says there are no Stakes', async () => {
+  it('offers no “Mine” when the server says there are no Stakes', async () => {
     scopeOver.current = { items: tagged(), hasStakes: false }
     renderTimeline('/?scope=all')
     await waitFor(() =>
