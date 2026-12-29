@@ -174,6 +174,13 @@ pub fn segmented_meter(value: f64, segments: usize, thin: bool, k: Sig) -> El {
     r
 }
 
+/// The same in ink to its end: nothing here is live.
+pub fn ink_meter(share: f64, segments: usize, k: Sig) -> El {
+    let filled = (share.clamp(0.0, 1.0) * segments as f64).round() as usize;
+    let r = row().gap(3.0).w_full().min_w(0.0).role("meter").range_value(share * 100.0, 0.0, 100.0);
+    r.children((0..segments).map(|i| meter_seg(6.0, u8::from(i < filled), k)).collect::<Vec<_>>())
+}
+
 /// The web's `LeanMeter`: ten segments each side of a hairline, lit from the middle out toward
 /// whoever leads, as far as the lead is decisive (`lean` 1 left … −1 right).
 pub fn lean_meter(lean: f64, left: Color, right: Color, k: Sig) -> El {

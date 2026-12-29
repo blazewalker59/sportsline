@@ -482,6 +482,8 @@ impl State {
                 if let Load::Ready(all) = &mut self.fantasy {
                     self.phone.ask.amend(all);
                 }
+                #[cfg(all(feature = "phone", feature = "lineup"))]
+                crate::phone::lineup::guard::was_read(self);
             }
             #[cfg(feature = "phone")]
             Response::Games(day, r) => self.phone.fantasy.games.entry(day).or_insert(Load::Idle).settle(r),

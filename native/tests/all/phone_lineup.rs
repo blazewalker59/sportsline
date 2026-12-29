@@ -814,3 +814,118 @@ fn quick_lineup_fits_every_phone() {
         }
     });
 }
+
+// ---------------------------------------------------------------- Lineup guard
+
+fn tapped(rt: &mut Runtime<State>, url: &str) {
+    rt.update(|s, tx| sportsline::phone::alerts::tapped(s, url, tx));
+    for _ in 0..3 {
+        rt.update(|s, tx| {
+            sportsline::phone::alerts::poll(s, tx);
+            lineup::poll(s, tx);
+        });
+        settle(rt);
+    }
+    slide(rt);
+}
+
+/// The league as it is with Booker out, and nothing open.
+fn hurt(rt: &mut Runtime<State>) {
+    roster(rt, NBA, "guard");
+    tap_state(rt, |s| s.phone.lineups.quick = None);
+    open(rt, Page::Home);
+}
+
+#[test]
+fn an_alert_opens_quick_lineup_filled_in_and_sends_nothing() {
+    let mut rt = phone();
+    hurt(&mut rt);
+    tapped(&mut rt, &format!("/?scope=fantasy&matchup={NBA}&lineup=66"));
+    assert_eq!(rt.state.phone.nav.top(), &Page::League(NBA.into()));
+    let t = said(&rt);
+    for words in ["41 min", "Tyrese Maxey", "BN → SG", "SG → BN", "9 → 10 playing", "Takes effect today"] {
+        assert!(t.contains(words), "{words}: {t}");
+    }
+    assert_eq!(held(&rt), 0, "only a tap sends");
+    // Tapped twice, it's sent once.
+    go(&mut rt, "quick-set");
+    rt.update(|s, tx| quick::confirm(s, tx));
+    tick(&mut rt);
+    tick(&mut rt);
+    assert_eq!(slot_of(&rt, 4431678), Some(1));
+    assert_eq!(rt.state.phone.lineups.quick.as_ref().unwrap().went.values().collect::<Vec<_>>(), [&Went::Set]);
+}
+
+#[test]
+fn an_old_alert_opens_the_lineup_as_it_is() {
+    // Another day's: only the roster.
+    let mut rt = phone();
+    hurt(&mut rt);
+    tapped(&mut rt, &format!("/?scope=fantasy&matchup={NBA}&lineup=65"));
+    assert_eq!(rt.state.phone.nav.top(), &Page::League(NBA.into()));
+    assert!(rt.state.phone.lineups.quick.is_none());
+    // Moves are off here: the same.
+    hurt(&mut rt);
+    tap_state(&mut rt, |s| {
+        s.moves.insert(NBA.into(), Load::Locked(sportsline::api::actions::Scope::Roster));
+    });
+    tapped(&mut rt, &format!("/?scope=fantasy&matchup={NBA}&lineup=66"));
+    assert!(rt.state.phone.lineups.quick.is_none());
+}
+
+#[test]
+fn no_one_to_start_offers_a_way_to_find_one() {
+    let mut rt = phone();
+    roster(&mut rt, NBA, "guard-none");
+    let t = said(&rt);
+    assert!(t.contains("No one on your bench can start") && t.contains("Not SG") && t.contains("No game"), "{t}");
+    assert!(rect(&rt, "quick-set").is_none());
+    assert_eq!(label(&rt, "quick-find"), "Find an SG");
+    go(&mut rt, "quick-find");
+    slide(&mut rt);
+    assert!(rt.state.phone.lineups.quick.is_none());
+    assert_eq!(league::tab(&rt.state, NBA), Tab::Players);
+}
+
+#[test]
+fn several_out_are_named_by_who_takes_their_place() {
+    let mut rt = phone();
+    roster(&mut rt, NBA, "guard-several");
+    let t = said(&rt);
+    for words in ["for Booker,", "for Towns,", "for Mobley", "PF → C", "7 → 9 playing"] {
+        assert!(t.contains(words), "{words}: {t}");
+    }
+    assert!(!t.contains("SG → BN"));
+    assert_eq!(label(&rt, "quick-find-4431680"), "Find an F");
+    assert!(rect(&rt, "quick-set").is_some());
+}
+
+#[test]
+fn the_fantasy_tab_opens_it_without_the_alert() {
+    every(|rt, _, what| {
+        let set = SCENES.iter().find(|(name, _)| *name == "guard-card").expect("a scene").1;
+        open(rt, Page::Home);
+        rt.update(|s, _| {
+            s.select_scope("fantasy");
+            set(s);
+        });
+        slide(rt);
+        let width = rect(rt, "root").expect("the app")[2];
+        for key in [format!("guard-{NBA}"), format!("guard-open-{NBA}")] {
+            let r = rect(rt, &key).unwrap_or_else(|| panic!("{what}: no {key}"));
+            assert!(r[0] >= 0.0 && r[0] + r[2] <= width + 0.5 && r[3] >= 43.5, "{what}: {key} is {r:?} of {width}");
+        }
+        assert!(said(rt).contains("Devin Booker"), "{what}");
+    });
+    let mut rt = phone();
+    open(&mut rt, Page::Home);
+    let set = SCENES.iter().find(|(name, _)| *name == "guard-card").unwrap().1;
+    rt.update(|s, tx| {
+        s.select_scope("fantasy");
+        set(s);
+        lineup::guard::go(s, NBA, Some(66), tx);
+    });
+    tick(&mut rt);
+    slide(&mut rt);
+    assert!(rt.state.phone.lineups.quick.as_ref().is_some_and(|q| q.guarded));
+}
