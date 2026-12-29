@@ -33,7 +33,7 @@ import { useTimelineScope } from './useTimelineScope'
 import { useWideTimeline } from './useWideTimeline'
 import { useTimelineKeys } from './useTimelineKeys'
 import {
-  FeedFilter,
+  FeedBar,
   HeroLead,
   LiveBoard,
   LiveTicker,
@@ -46,7 +46,8 @@ import { LeagueBar } from './LeagueBar'
 import type { ScopePage } from './scopePages'
 import type { Typing } from '@/lib/timeline/chat'
 import type { GameSummary, TimelineItem } from '@/lib/model/timeline'
-import type { Scope } from '@/lib/model/scope'
+import type { GamesFilter, Scope } from '@/lib/model/scope'
+import type { OutlookOpens } from '@/components/outlook/Outlook'
 import type { LeagueMatchup } from '@/lib/fantasy/matchup'
 import type { TimelineScopeState } from './useTimelineScope'
 import type { PaneDetail } from '@/lib/timeline/gameLink'
@@ -66,7 +67,7 @@ import {
   hasQuickLineup,
 } from '@/components/fantasy/QuickLineup'
 import { StakesProvider } from '@/components/chat/StakeTags'
-import { boardOrder } from '@/lib/timeline/stakes'
+import { boardOrder, isLiveGame } from '@/lib/timeline/stakes'
 import { ReactionsProvider } from '@/components/chat/Reactions'
 import { takePlayOpened } from '@/lib/timeline/playSheet'
 import { useLiveGame } from '@/lib/games/useLiveGame'
@@ -79,6 +80,9 @@ import { useReadMarkerWriter, useViewer } from '@/lib/viewer/useViewer'
 import { viewerQuery } from '@/lib/viewer/queries'
 import { useFocusReturn } from '@/components/keys/Keyboard'
 import { Mark } from '@/components/signal/Logo'
+import { OutlookBoard } from '@/components/outlook/Outlook'
+import { useGamesView } from '@/components/outlook/view'
+import { useOutlook } from '@/lib/outlook/queries'
 import { cn } from '@/lib/utils'
 
 /** The key at the end of the hero's label row. */
@@ -217,7 +221,13 @@ function Timeline({
   // each play and Game with (docs/adr/0013).
   const setup = timeline.setup
   const hasStakes = timeline.hasStakes
-  // "Affects me": only the plays that move one of those stakes.
+  // Need (CONTEXT.md): what those stakes still need, in the feed's place on
+  // Games. It's about now, so only today has it, and only a Viewer with
+  // something at stake is offered it.
+  const [chosenView, setView] = useGamesView()
+  const hasOutlook = isToday && timeline.hasOutlook
+  const view = hasOutlook && scopeTab(scope) === 'all' ? chosenView : null
+  // "Mine": only the plays that move one of those stakes.
   const [mine, setMine] = useState(false)
   // While a day loads, keep the previous one on screen, dimmed.
   const dimmed = timeline.loading && timeline.previousItems.length > 0
@@ -283,9 +293,41 @@ function Timeline({
   const sheetLeague =
     matchupOpen?.id ??
     (sheetDetail?.kind === 'matchup' ? sheetDetail.leagueId : null)
+  // Need stands in the feed's place (beside a wide pane too).
+  const showNeed = view === 'need' && !setup && showScope
+  const outlookBasis = Math.max(
+    s.predictionList.dataUpdatedAt,
+    s.fantasyUpdatedAt,
+  )
+  const outlook = useOutlook(
+    scopeTab(scope) === 'all' ? (scope as GamesFilter) : 'all',
+    {
+      enabled: showNeed,
+      basis: outlookBasis,
+    },
+  )
+  // The open Game's own, whatever the League filter: only while it's on.
+  const gameStaked = timeline.games.some(
+    (g) => g.id === gameId && isLiveGame(g),
+  )
+  const gameOutlook = useOutlook('all', {
+    enabled: hasOutlook && gameStaked,
+    basis: outlookBasis,
+  })
+  // Until it's read, the board's: opened from there, it's there at once.
+  const openedOutlook =
+    (hasOutlook &&
+      gameId &&
+      (gameOutlook.data ?? outlook.data)?.games.find(
+        (g) => g.gameId === gameId,
+      )) ||
+    null
   // Only today's Timeline moves the Read Marker; browsing history must not,
-  // nor a phone reading one Game.
-  useReadMarkerWriter(timeline.items, viewer !== null && isToday && showScope)
+  // nor a phone reading one Game, nor Need, which shows no plays.
+  useReadMarkerWriter(
+    timeline.items,
+    viewer !== null && isToday && showScope && !showNeed,
+  )
   const backfill = usePastDay(sportsDay, isToday, timeline.reload)
   // Today's Timeline socket already carries the Game's events.
   const game = useLiveGame(gameId, { shared: isToday })
@@ -510,7 +552,7 @@ function Timeline({
   // What the Timeline shows is picked from the home board (LiveBoard)
   // over the feed, narrowed or not, at every width: the one place.
   const home = !setup
-  // "Affects me" is the whole Scope's: narrowed, every play.
+  // "Mine" is the whole Scope's: narrowed, every play.
   const filterable = home && currentPage === 'all'
   useEffect(() => {
     if (!filterable) setMine(false)
@@ -558,6 +600,15 @@ function Timeline({
     if (here || page.kind === 'all') return pickPage({ kind: 'all' })
     if (page.kind === 'game') return pickPage(page)
     selectWide(page.kind, page.id)
+  }
+  const outlookOpens: OutlookOpens = {
+    game: (id) => {
+      const g = timeline.games.find((x) => x.id === id)
+      if (g && pageKey({ kind: 'game', id, game: g }) !== currentPage)
+        pickPage({ kind: 'game', id, game: g })
+    },
+    prediction: openPrediction,
+    matchup: openMatchup,
   }
   const pickGame = (g: GameSummary) =>
     pickTile({ kind: 'game', id: g.id, game: g })
@@ -647,7 +698,12 @@ function Timeline({
           onClear={() => pickPage({ kind: 'all' })}
         />
       ) : (
-        hasStakes && <FeedFilter mine={mine} onMine={setMine} />
+        <FeedBar
+          view={view}
+          onView={setView}
+          mine={hasStakes ? mine : null}
+          onMine={setMine}
+        />
       )}
     </div>
   )
@@ -778,21 +834,34 @@ function Timeline({
             ) : (
               <>
                 {homeTop}
-                <TimelineFeed
-                  entries={scopeEntries}
-                  typing={scopeTyping}
-                  gameId={null}
-                  dimmed={dimmed}
-                  loading={timeline.loading}
-                  recap={recap}
-                  readAt={readAt}
-                  dividerAt={dividerAt}
-                  newCount={newCount}
-                  onRecap={() => setRecapOpen(true)}
-                  onLive={() => setLiveOpen(true)}
-                  sharpPicks={scope === 'predictions'}
-                />
-                {feedFooter}
+                {showNeed ? (
+                  <OutlookBoard
+                    outlook={outlook.data}
+                    games={timeline.games}
+                    opens={outlookOpens}
+                    connected={timeline.connection !== 'offline'}
+                    error={outlook.error}
+                    onRetry={() => outlook.refetch()}
+                  />
+                ) : (
+                  <>
+                    <TimelineFeed
+                      entries={scopeEntries}
+                      typing={scopeTyping}
+                      gameId={null}
+                      dimmed={dimmed}
+                      loading={timeline.loading}
+                      recap={recap}
+                      readAt={readAt}
+                      dividerAt={dividerAt}
+                      newCount={newCount}
+                      onRecap={() => setRecapOpen(true)}
+                      onLive={() => setLiveOpen(true)}
+                      sharpPicks={scope === 'predictions'}
+                    />
+                    {feedFooter}
+                  </>
+                )}
               </>
             )}
           </div>
@@ -809,6 +878,10 @@ function Timeline({
             box={game.data?.box ?? null}
             preview={game.data?.preview ?? null}
             kalshi={game.data?.kalshi ?? null}
+            outlook={openedOutlook}
+            outlookOpens={outlookOpens}
+            // Opened from Need, it starts there.
+            startOn={chosenView}
             entries={gameEntries}
             typing={gameTyping}
             wide={wide}

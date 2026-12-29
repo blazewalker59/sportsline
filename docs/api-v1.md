@@ -139,20 +139,34 @@ One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope.
 - `follows`: the Follows the Scope resolved to (`league:nfl,team:tm_x,game:gm_y`, and `fantasy:pl_a|pl_b` for Fantasy). Keep a `/live` upsert in this Timeline when these cover it (the rules in CONTEXT.md, "Follow": a Team covers its Games' items, a Player the Plays naming them, a League or Game every item but Routine Plays unless asked for).
 - `scope`: the Scope asked for.
 - `setup`: what the Scope needs before it shows anything, with no items until then: `following` (no Follows yet), `predictions` (no Kalshi link; also `prediction:`), `fantasy` (no ESPN or Sleeper link; also `matchup:`), `fantasy-matchups` (linked, no Matchup this week). Null otherwise. Say so and point the Viewer to the web app, as the web's Timeline does.
-- `hasStakes`: the Viewer has a Fantasy Starter (either side) or a pending Leg on a Player, so "Affects me" has something to keep. Each item carries its [Stakes](#stakes).
+- `hasStakes`: the Viewer has a Fantasy Starter (either side) or a pending Leg on a Player, so "Mine" has something to keep. Each item carries its [Stakes](#stakes).
+- `hasOutlook`: the Viewer has a Stake or an open Prediction on a Game, so there's an [Outlook](#get-apiv1outlook) to offer. Wider than `hasStakes`: a Team to win names no Player.
 - `cursor`: the [catch-up](#catch-up-get-apiv1timelinechanges) cursor as the page was read; every change up to it is in the page.
 
 ### Stakes
 
 What the Viewer has riding on the Timeline (CONTEXT.md, "Stakes"), computed on the server from their Fantasy Matchups (once a provider is linked) and open Predictions (once Kalshi is), as they stand when read, by the web's one rule (`src/lib/timeline/stakes.ts`). No client indexes Lineups or Legs itself.
 
-- A `/timeline` page's items, and `/timeline/changes` upserts, carry `stakes`: null when the play moves nothing, else `{ affectsMe, fantasy, legs }`. `fantasy` is `{ side: "mine" | "opponent", names }`: the Starters it named, by surname, each once; the Viewer's own when it named any (★ Your starter), else their opponents' (Milestones: none). `legs` are their open Predictions' pending Legs on a Player it names: `{ prediction: { id, title, kind }, leg: { title, playerName, progress, status } }`, `progress` its count as read. `affectsMe` ("Affects me"): it named one of their own Starters, or moved a Leg.
+- A `/timeline` page's items, and `/timeline/changes` upserts, carry `stakes`: null when the play moves nothing, else `{ affectsMe, fantasy, legs }`. `fantasy` is `{ side: "mine" | "opponent", names }`: the Starters it named, by surname, each once; the Viewer's own when it named any (★ Your starter), else their opponents' (Milestones: none). `legs` are their open Predictions' pending Legs on a Player it names: `{ prediction: { id, title, kind }, leg: { title, playerName, progress, status } }`, `progress` its count as read. `affectsMe` ("Mine"): it named one of their own Starters, or moved a Leg.
 - `/games` and `/timeline/changes` Games carry `stakes`: `following` (their Follows cover it), `prediction` (an open Prediction's Leg is on it), `fantasy` (a Starter, either side, plays for one of its teams), in that order.
 - `/live` is one socket for everyone, so its upserts and Games carry no `stakes` (absent, not null). Keep the `stakes` you hold for a revised item or an updated Game; for a new item that names a Player (while `hasStakes`), ask:
 
 #### `GET /api/v1/timeline/stakes?items=<id>,<id>…`
 
 Up to 100 item ids. `{ hasStakes, items: [ { id, stakes } ] }`, `stakes` as on a page; ids not found are left out. Schemas: `timeline-stakes.input.json`, `timeline-stakes.response.json`.
+
+### `GET /api/v1/outlook`
+
+What the Viewer still needs of the Games on now (CONTEXT.md, "Need"), from what's stored: their open Predictions' Legs (while Kalshi is linked) and Fantasy Matchups (while ESPN or Sleeper is). Schemas: `outlook.input.json`, `outlook.response.json`. `?scope=` takes what the Games tab stands for: `all` (the default), `following` or `league:<league>`; any other Scope is a 400.
+
+`{ asOf, stakes, games, next }`. Every figure is ready to show ("6 more", "19 of 25 pts", "Up 5–4"): clients work nothing out, so web, Mac and iPhone say the same for the same moment.
+
+- `stakes`: what the Games below are for, each as it stands overall: Combos, then Matchups, then single Predictions.
+- `games`: each live Game (delayed included) with something at stake, in the order they started, which doesn't change as counts move. `lines` are what's still needed, conflicts first (the board shows three); `predictions` and `matchups` are the whole of it, for the Game's own page; `conflicts` are both sides of each, named by a line's or Leg's `conflict`.
+- `next`: up to five things to come, for when nothing is live.
+- `staleSince`, on anything that can be old: when it was last true. A price or Matchup over five minutes old, or a live Game nothing has been heard of for 25. Null while it's fresh. Show the age, not the figure alone.
+
+A Leg that is hit, lost or settled in between isn't listed, and nor is anything of a Combo with a Leg lost, or one held against (No). A count that isn't known yet has a null `figure` and its chance in `detail`, never a 0. `/live` is one socket for everyone and doesn't carry this: ask again, at most every few seconds, when a Game with a `prediction` or `fantasy` stake changes.
 
 ### `GET /api/v1/timeline/scopes`
 

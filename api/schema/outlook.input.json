@@ -1,0 +1,17 @@
+{
+  "title": "outlook.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/OutlookInput",
+  "$defs": {
+    "OutlookInput": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "default": "all",
+          "type": "string",
+          "maxLength": 220
+        }
+      }
+    }
+  }
+}

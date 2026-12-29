@@ -58,6 +58,7 @@ import {
   readTimelineStakes,
   timelineStakesInput,
 } from '@/lib/timeline/stakesRead'
+import { outlookInput, readOutlook } from '@/lib/outlook/read'
 import {
   readTimelineChanges,
   timelineChangesInput,
@@ -253,6 +254,9 @@ const ROUTES: Array<Route> = [
         limit: param(url, 'limit'),
       }),
     ),
+  ),
+  get(/^\/outlook$/, ({ ctx, url }) =>
+    readOutlook(ctx, outlookInput.parse({ scope: param(url, 'scope') })),
   ),
   get(/^\/games$/, ({ ctx, url }) =>
     readGames(ctx, gamesInput.parse({ sportsDay: param(url, 'sportsDay') })),

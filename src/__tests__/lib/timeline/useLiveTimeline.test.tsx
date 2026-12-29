@@ -10,6 +10,8 @@ import type { Follow, GameSummary, TimelineItem } from '@/lib/model/timeline'
 import { followsToParam } from '@/lib/model/timeline'
 import { gameKey } from '@/lib/games/queries'
 import { gamesKey, timelineKey } from '@/lib/timeline/queries'
+import { getOutlook } from '@/lib/outlook/server'
+import { OUTLOOK_EVERY_MS, useOutlook } from '@/lib/outlook/queries'
 import { getTimeline, getTimelineChanges } from '@/lib/timeline/server'
 import {
   applyLiveEvents,
@@ -34,6 +36,9 @@ vi.mock('@/lib/timeline/server', () => ({
   getGames: vi.fn(() => Promise.resolve([])),
   getTimelineChanges: vi.fn(),
   getTimelineStakes: vi.fn(),
+}))
+vi.mock('@/lib/outlook/server', () => ({
+  getOutlook: vi.fn(() => Promise.resolve({ games: [] })),
 }))
 vi.mock('@/lib/games/server', () => ({
   getGameDetail: vi.fn(() => Promise.resolve(null)),
@@ -314,6 +319,40 @@ describe('useLiveTimeline', () => {
       ),
     })
   }
+
+  it('reads the Outlook again when a Game with a stake moves, a burst at a time', async () => {
+    const qc = client()
+    const { result } = render(qc, DAY, DAY)
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    act(() => FakeSocket.latest.open())
+    qc.setQueryData(gamesKey(DAY), [
+      game('g1', { stakes: ['prediction'] }),
+      game('g2', { stakes: ['following'] }),
+    ])
+    renderHook(() => useOutlook('all', { enabled: true, basis: 0 }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      ),
+    })
+    const reads = vi.mocked(getOutlook)
+    await waitFor(() => expect(reads).toHaveBeenCalled())
+    reads.mockClear()
+    const say = (event: object) =>
+      act(() => FakeSocket.latest.message([event as never]))
+
+    say({ type: 'game', game: game('g2', { score: { away: 1, home: 0 } }) })
+    await act(() => vi.advanceTimersByTimeAsync(OUTLOOK_EVERY_MS + 50))
+    expect(reads).not.toHaveBeenCalled()
+
+    for (const away of [1, 2, 3])
+      say({ type: 'game', game: game('g1', { score: { away, home: 0 } }) })
+    expect(reads).not.toHaveBeenCalled()
+    await act(() => vi.advanceTimersByTimeAsync(OUTLOOK_EVERY_MS + 50))
+    expect(reads).toHaveBeenCalledTimes(1)
+    // Nothing moved since: nothing asked.
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(reads).toHaveBeenCalledTimes(1)
+  })
 
   it("routes today's socket events into the cache", async () => {
     const qc = client()
