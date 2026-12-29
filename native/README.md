@@ -159,8 +159,10 @@ The Timeline also has:
 - the board as a grid or a row (saved in `~/Library/Application Support/Sportsline/prefs.json`)
 - older pages as it scrolls
 
-The open Game has its own `/live?game=` socket. Sockets reconnect at once when the Mac wakes, the
-network changes, or a ping goes unanswered. Gaps are filled from the server's catch-up cursor:
+There's one `/live` socket, as the web's: it asks for every League, and what the Scope and the open
+Game don't cover is dropped here, so moving around never opens another. It's replaced when it
+stops answering (asked at once when the Mac wakes) or the address it was on goes, waiting longer
+each time one doesn't last. Gaps are filled from the server's catch-up cursor:
 after every connect the app asks `/timeline/changes?since=` (the page's `cursor`, then the last
 applied event's `seq`), pages while `more`, and applies the changes like `/live` frames (Reaction
 counts kept from the page). Only `reset: true`, or a server without catch-up, reads the first page

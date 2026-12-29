@@ -18,6 +18,8 @@ const X_RANGE: f64 = 2.0;
 const Z_MAX: f64 = 4.6;
 const ZONE_W: f32 = 180.0;
 const ZONE_H: f32 = 220.0;
+/// A pitch's marker, across.
+const PITCH: f32 = 22.0;
 
 fn sx(px: f64) -> f32 {
     (((px + X_RANGE) / (2.0 * X_RANGE)) * ZONE_W as f64) as f32
@@ -50,6 +52,13 @@ pub fn pitch_marker(p: &Pitch, i: usize, size: f32, k: Sig) -> El {
         .child(text(num(p.number.unwrap_or(i as f64 + 1.0))).font(rune::tok::TextStyle::new(size * 0.42, 700.0)).color(ink))
 }
 
+/// Where a pitch's marker is drawn: one far outside (in the dirt, over the batter's head) stays on
+/// the picture's edge rather than leaving it.
+fn pitch_at(px: f64, pz: f64) -> [f32; 2] {
+    let r = PITCH / 2.0;
+    [sx(px).clamp(r, ZONE_W - r), sz(pz).clamp(r, ZONE_H - r)]
+}
+
 /// Every located pitch on the strike zone, numbered, from the catcher's view.
 pub fn strike_zone(pitches: &[Pitch], k: Sig) -> El {
     let located: Vec<(usize, &Pitch)> = pitches.iter().enumerate().filter(|(_, p)| p.px.is_some() && p.pz.is_some()).collect();
@@ -69,8 +78,8 @@ pub fn strike_zone(pitches: &[Pitch], k: Sig) -> El {
     shape = shape.fill(vec![[pl, py], [pr, py], [pr, py + 5.0], [pm, py + 10.0], [pl, py + 5.0]], k.border);
     let mut zone = el().key("strike-zone").size(ZONE_W, ZONE_H).child(canvas(shape).size(ZONE_W, ZONE_H));
     for (i, p) in &located {
-        let (cx, cy) = (sx(p.px.unwrap_or(0.0)), sz(p.pz.unwrap_or(0.0)));
-        zone = zone.child(pitch_marker(p, *i, 22.0, k).absolute(cx - 11.0, cy - 11.0));
+        let [cx, cy] = pitch_at(p.px.unwrap_or(0.0), p.pz.unwrap_or(0.0));
+        zone = zone.child(pitch_marker(p, *i, PITCH, k).key(format!("zone-pitch-{}", i + 1)).absolute(cx - PITCH / 2.0, cy - PITCH / 2.0));
     }
     zone.role("img").label(format!("Strike zone with {} pitches, catcher's view", located.len()))
 }

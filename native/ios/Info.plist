@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+  <key>CFBundleName</key><string>Sportsline</string>
+  <key>CFBundleDisplayName</key><string>Sportsline</string>
+  <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+  <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>LSRequiresIPhoneOS</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.sports</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
+  <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+  <!-- Rune's window comes from its scene delegate; without this the app opens black. -->
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+      <key>UIWindowSceneSessionRoleApplication</key>
+      <array>
+        <dict>
+          <key>UISceneConfigurationName</key><string>Default Configuration</string>
+          <key>UISceneDelegateClassName</key><string>RuneIosSceneDelegate</string>
+        </dict>
+      </array>
+    </dict>
+  </dict>
+  <!-- The live card (docs/design/iphone.md): the server updates it as often as a game needs. -->
+  <key>NSSupportsLiveActivities</key><true/>
+  <key>NSSupportsLiveActivitiesFrequentUpdates</key><true/>
+  <key>UILaunchScreen</key><dict/>
+  <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>metal</string></array>
+  <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+  <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+  <!-- Only standard encryption (HTTPS and WSS). The owner confirms this: docs/ios-release.md. -->
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
+</dict>
+</plist>

@@ -15,6 +15,9 @@ pub struct KalshiConnection {
     pub status: String,
     pub last_error: Option<String>,
     pub synced_at: Option<String>,
+    /// How the Viewer reads profit and loss: dollars | percent
+    #[serde(default)]
+    pub change_display: Option<String>,
 }
 
 /// A stat prop's count so far against its line (212 of 300 rec yds).
@@ -79,8 +82,18 @@ pub struct Prediction {
     pub entry_chance: Option<f64>,
     /// What cashing out now would get, in dollars.
     pub value: Option<f64>,
+    /// The most an open one can still pay, in dollars. An older server doesn't say.
+    #[serde(default)]
+    pub max_payout: Option<f64>,
     pub history: Vec<Point>,
     pub legs: Vec<Leg>,
+}
+
+impl Prediction {
+    /// The most it can pay: a dollar a contract, unless the server knows of a Leg that lowered it.
+    pub fn most(&self) -> f64 {
+        self.max_payout.unwrap_or(self.contracts)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -152,6 +165,8 @@ impl PredictionRecord {
 pub struct EspnConnection {
     pub status: String,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub synced_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -160,6 +175,8 @@ pub struct SleeperConnection {
     pub username: String,
     pub status: String,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub synced_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -207,7 +224,11 @@ pub struct LineupPlayer {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StatPoints {
+    #[serde(default)]
+    pub stat_id: Option<i64>,
+    /// Named by the server when it isn't one of ESPN's (`fantasy_stats::stat_name`).
     #[serde(default)]
     pub label: Option<String>,
     pub value: f64,
@@ -315,6 +336,9 @@ pub struct FantasyLeague {
     pub name: String,
     pub team_name: Option<String>,
     pub enabled: bool,
+    /// Its Injury Events may ask Who Has?
+    #[serde(default)]
+    pub who_has_enabled: bool,
     pub last_error: Option<String>,
     pub matchup: Option<Matchup>,
 }
@@ -336,6 +360,8 @@ pub struct StandingRow {
     pub losses: f64,
     pub ties: f64,
     pub points_for: Option<f64>,
+    #[serde(default)]
+    pub points_against: Option<f64>,
     pub streak: Option<String>,
     pub mine: bool,
 }
@@ -366,6 +392,57 @@ pub struct LeaderPlayer {
     pub mine: bool,
     #[serde(default)]
     pub team_abbrev: Option<String>,
+    /// Our Player, when matched.
+    #[serde(default)]
+    pub player_id: Option<String>,
+    #[serde(default)]
+    pub starter: Option<bool>,
+    /// In a Category: its figure as the Category shows it, and a rate's parts ("8-15").
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub parts: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionLeaders {
+    pub position_id: i64,
+    pub players: Vec<LeaderPlayer>,
+}
+
+/// A Category's top Players, its leader first.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryLeaders {
+    pub stat_id: i64,
+    pub label: String,
+    pub reverse: bool,
+    /// A rate's volume to rank: "5+ FGA".
+    #[serde(default)]
+    pub minimum: Option<String>,
+    pub players: Vec<LeaderPlayer>,
+}
+
+/// A Fantasy team in a ranking: its points, or its figure in a Category.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamPlace {
+    pub name: String,
+    #[serde(default)]
+    pub score: Option<f64>,
+    #[serde(default)]
+    pub value: Option<String>,
+    pub mine: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamCategoryLeaders {
+    pub stat_id: i64,
+    pub label: String,
+    pub reverse: bool,
+    pub teams: Vec<TeamPlace>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -373,6 +450,19 @@ pub struct LeaderPlayer {
 pub struct ScoringLeaders {
     pub scoring_period: f64,
     pub players: Vec<LeaderPlayer>,
+    #[serde(default)]
+    pub positions: Option<Vec<PositionLeaders>>,
+    #[serde(default)]
+    pub teams: Vec<TeamPlace>,
+    /// Category leagues: today's, then over the Matchup.
+    #[serde(default)]
+    pub categories: Vec<CategoryLeaders>,
+    #[serde(default)]
+    pub matchup_categories: Option<Vec<CategoryLeaders>>,
+    #[serde(default)]
+    pub team_categories: Option<Vec<TeamCategoryLeaders>>,
+    #[serde(default)]
+    pub matchup_team_categories: Option<Vec<TeamCategoryLeaders>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -423,6 +513,14 @@ mod tests {
         assert!(page.standings.is_some() && page.leaders.is_some());
     }
 
+    #[test]
+    fn the_most_it_can_pay_is_the_servers_else_a_dollar_a_contract() {
+        let mut p = crate::demo::predictions().expect("demo predictions decode").0.predictions.remove(0);
+        assert_eq!(p.most(), p.contracts);
+        p.max_payout = Some(12.5);
+        assert_eq!(p.most(), 12.5);
+    }
+
     /// The fields we read are ones the schema has, under the same names.
     #[test]
     fn typed_fields_exist_in_the_schema() {
@@ -454,6 +552,7 @@ mod tests {
                 "chance",
                 "entryChance",
                 "value",
+                "maxPayout",
                 "history",
                 "legs",
             ],

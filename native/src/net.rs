@@ -1,58 +1,38 @@
-//! Which network this Mac is on, as a fingerprint of its interfaces: each IPv4 address of an
-//! interface that's up, and the names of those up with IPv6 (whose temporary addresses rotate on
-//! their own). When it changes (Wi-Fi to Ethernet, another network, a VPN), `/live` reconnects
-//! at once rather than waiting out a dead socket or a backoff.
+//! Which addresses this device has, and which one it would leave by: how `/live` tells that the
+//! network its socket was on has gone, and that there's one to try again on. Only that: a phone's
+//! other interfaces (tunnels, AirDrop, cellular beside Wi-Fi) come and go by themselves.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 
-/// The network's fingerprint; equal while nothing changed.
-#[cfg(unix)]
-pub fn fingerprint() -> u64 {
-    let mut seen: Vec<(String, Option<[u8; 4]>)> = vec![];
-    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs fills `head` with a list we only read, then free with freeifaddrs.
-    unsafe {
-        if libc::getifaddrs(&mut head) != 0 {
-            return 0;
-        }
-        let mut at = head;
-        while !at.is_null() {
-            let ifa = &*at;
-            at = ifa.ifa_next;
-            let flags = ifa.ifa_flags as libc::c_int;
-            let up = flags & libc::IFF_UP != 0 && flags & libc::IFF_RUNNING != 0 && flags & libc::IFF_LOOPBACK == 0;
-            if !up || ifa.ifa_addr.is_null() || ifa.ifa_name.is_null() {
-                continue;
-            }
-            let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
-            match (*ifa.ifa_addr).sa_family as libc::c_int {
-                libc::AF_INET => {
-                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                    seen.push((name, Some(sin.sin_addr.s_addr.to_ne_bytes())));
-                }
-                libc::AF_INET6 => seen.push((name, None)),
-                _ => {}
-            }
-        }
-        libc::freeifaddrs(head);
-    }
-    seen.sort();
-    seen.dedup();
-    let mut h = DefaultHasher::new();
-    seen.hash(&mut h);
-    h.finish()
+/// The address this device would send from, if there's any way out. Nothing is sent: connecting
+/// a UDP socket only picks its route (192.0.2.1 and 2001:db8::1 are set aside for documentation).
+pub fn way_out() -> Option<IpAddr> {
+    let by = |from: IpAddr, to: IpAddr| {
+        let s = UdpSocket::bind((from, 0)).ok()?;
+        s.connect((to, 443)).ok()?;
+        s.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_unspecified())
+    };
+    by(Ipv4Addr::UNSPECIFIED.into(), Ipv4Addr::new(192, 0, 2, 1).into())
+        .or_else(|| by(Ipv6Addr::UNSPECIFIED.into(), Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into()))
 }
 
-#[cfg(not(unix))]
-pub fn fingerprint() -> u64 {
-    0
+/// Whether this device still has an address: only its own can be bound.
+pub fn has(ip: IpAddr) -> bool {
+    match UdpSocket::bind((ip, 0)) {
+        Ok(_) => true,
+        // Anything but "not ours" says nothing about the address.
+        Err(e) => e.kind() != std::io::ErrorKind::AddrNotAvailable,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn the_fingerprint_is_stable_while_nothing_changes() {
-        assert_eq!(super::fingerprint(), super::fingerprint());
+    fn only_our_own_addresses_are_ours() {
+        assert!(has(Ipv4Addr::LOCALHOST.into()));
+        assert!(!has(Ipv4Addr::new(192, 0, 2, 7).into()));
+        assert!(way_out().is_none_or(has), "the way out is an address of ours");
     }
 }

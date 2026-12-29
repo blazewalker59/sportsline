@@ -221,6 +221,17 @@ pub fn label(t: impl Into<String>, k: Sig) -> El {
     text(t.into().to_uppercase()).font(LABEL_3XS).color(k.muted)
 }
 
+/// The web's `--positive`, which stays readable on a well too.
+pub fn plus(k: Sig) -> Color {
+    rgb(if k.dark { 0x5cc38a } else { 0x1d6e43 })
+}
+
+/// "+" beside a Player added, "−" beside one dropped.
+pub fn move_sign(add: bool, font: TextStyle, k: Sig) -> El {
+    let (sign, ink, said) = if add { ("+", plus(k), "Add") } else { ("−", k.negative, "Drop") };
+    text(sign).label(said).font(font).color(ink).w(font.size * 0.9).shrink_by(0.0)
+}
+
 // ---------------------------------------------------------------- People and slots
 
 /// Two initials ("JH"), as the web's PlayerAvatar falls back to.

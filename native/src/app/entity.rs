@@ -50,6 +50,8 @@ pub struct PlayerPane {
     pub detail_pending: bool,
     /// A page of older Plays is on its way.
     pub older_pending: bool,
+    /// The whole screen is being read again.
+    pub rereading: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +72,8 @@ pub struct TeamPane {
     /// that asked (focus returns there from the Game).
     pub opening: Option<String>,
     pub opening_from: Option<String>,
+    /// The page is being read again.
+    pub rereading: bool,
 }
 
 #[derive(Debug)]
@@ -101,6 +105,7 @@ impl Entity {
                 detail_asked: None,
                 detail_pending: true,
                 older_pending: false,
+                rereading: false,
             })),
             Open::Team(id) => Entity::Team(Box::new(TeamPane {
                 id,
@@ -110,6 +115,7 @@ impl Entity {
                 all_upcoming: false,
                 opening: None,
                 opening_from: None,
+                rereading: false,
             })),
             Open::Game(id) => Entity::Game { id, load: Load::Loading },
             Open::Standings(league, team) => Entity::Standings(league, team),
@@ -182,6 +188,11 @@ impl Pane {
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut Entity> {
         self.stack.iter_mut().chain(self.forward.iter_mut()).map(|e| &mut e.entity)
+    }
+
+    /// Whether the Game is open somewhere in the history.
+    pub fn has_game(&self, id: &str) -> bool {
+        self.stack.iter().any(|e| matches!(&e.entity, Entity::Game { id: open, .. } if open == id))
     }
 
     /// Forget the history (a different Game opened, or signing out); view state stays per Game.
@@ -378,6 +389,25 @@ impl State {
         self.request(Request::Entity(read));
     }
 
+    /// Read the shown Player or Team again, keeping what's there until the answer. Whether it's one.
+    pub fn reread_pane(&mut self) -> bool {
+        let what = match self.pane.stack.last_mut().map(|e| &mut e.entity) {
+            Some(Entity::Player(p)) if !p.rereading => {
+                (p.rereading, p.detail_pending) = (true, true);
+                Open::Player(p.id.clone())
+            }
+            Some(Entity::Team(t)) if !t.rereading => {
+                t.rereading = true;
+                Open::Team(t.id.clone())
+            }
+            _ => return false,
+        };
+        for r in Entity::reads(&what) {
+            self.request(Request::Entity(r));
+        }
+        true
+    }
+
     fn team_mut(&mut self, id: &str) -> Option<&mut TeamPane> {
         self.pane.all_mut().find_map(|e| match e {
             Entity::Team(t) if t.id == id => Some(&mut **t),
@@ -457,14 +487,23 @@ impl State {
                 hit
             }
             EntityAnswer::Player(id, r) => {
-                let mut hit = false;
+                let (mut hit, mut failed) = (false, false);
                 for e in self.pane.all_mut() {
                     if let Entity::Player(p) = e
                         && p.id == id
                     {
-                        p.screen = Load::from(clone_result(&r));
+                        let kept = p.rereading && r.is_err() && p.screen.ready().is_some();
+                        p.rereading = false;
+                        // A failed re-read keeps what's shown.
+                        if !kept {
+                            p.screen = Load::from(clone_result(&r));
+                        }
+                        failed |= kept;
                         hit = true;
                     }
+                }
+                if failed && let Err(e) = &r {
+                    self.pane_error(e.user_message());
                 }
                 hit
             }
@@ -508,8 +547,8 @@ impl State {
                         }
                     }
                 }
-                if error.is_some() {
-                    self.error = error;
+                if let Some(e) = error {
+                    self.pane_error(e);
                 }
                 hit
             }
@@ -519,29 +558,26 @@ impl State {
                 if let Ok(page) = &r {
                     self.want_standings(page.team.league);
                 }
-                let mut hit = false;
+                let (mut hit, mut failed) = (false, false);
                 for e in self.pane.all_mut() {
                     if let Entity::Team(t) = e
                         && t.id == id
                     {
-                        t.load = Load::from(clone_result(&r));
+                        let kept = t.rereading && r.is_err() && t.load.ready().is_some();
+                        t.rereading = false;
+                        if !kept {
+                            t.load = Load::from(clone_result(&r));
+                        }
+                        failed |= kept;
                         hit = true;
                     }
                 }
-                hit
-            }
-            EntityAnswer::Game(id, r) => {
-                let mut hit = false;
-                for e in self.pane.all_mut() {
-                    if let Entity::Game { id: open, load } = e
-                        && *open == id
-                    {
-                        *load = Load::from(clone_result(&r).map(Box::new));
-                        hit = true;
-                    }
+                if failed && let Err(e) = &r {
+                    self.pane_error(e.user_message());
                 }
                 hit
             }
+            EntityAnswer::Game(id, r) => self.game_reread(&id, &r),
             EntityAnswer::OpenedTeamGame { source_game_id, result } => {
                 // Only the Team that asked, and only while it's still the one shown, opens it.
                 let team_id = match self.entity() {
@@ -573,46 +609,91 @@ impl State {
                             self.pane.focus_to = Some((BACK_KEY.to_string(), true));
                         }
                     }
-                    Ok(None) => self.error = Some("That game can't be opened yet.".into()),
-                    Err(e) => self.error = Some(e.user_message()),
+                    Ok(None) => self.pane_error("That game can't be opened yet.".into()),
+                    Err(e) => self.pane_error(e.user_message()),
                 }
                 true
             }
         }
     }
 
+    /// Something asked for from a pane that couldn't be had. The Mac's error line is on every
+    /// screen; the phone's is the Timeline's, so there it's a notice.
+    fn pane_error(&mut self, why: String) {
+        #[cfg(feature = "phone")]
+        if self.phone.nav.can_pop() {
+            self.notice = Some(super::act::Notice { text: why, scope: None });
+            return;
+        }
+        self.error = Some(why);
+    }
+
+    /// A Game read (again), into every view of it in the history. A failed re-read keeps what's
+    /// shown; the next one tries again.
+    pub(super) fn game_reread(&mut self, id: &str, r: &crate::backend::Result<GameDetail>) -> bool {
+        let mut hit = false;
+        for e in self.pane.all_mut() {
+            if let Entity::Game { id: open, load } = e
+                && open == id
+            {
+                match r {
+                    Err(e) if load.ready().is_some() => crate::log::warn("game", format!("re-read failed: {e}")),
+                    _ => *load = Load::from(clone_result(r).map(Box::new)),
+                }
+                hit = true;
+            }
+        }
+        // And into a Prediction's own list of its Games.
+        #[cfg(feature = "phone")]
+        if let Some(load) = self.phone.predictions.games.get_mut(id) {
+            load.settle(clone_result(r).map(Box::new));
+            hit = true;
+        }
+        hit
+    }
+
     /// `/live` events into Games opened inside the pane (the base is kept by `apply_events`).
     pub(super) fn apply_entity_events(&mut self, events: &[TimelineEvent]) {
         for e in self.pane.all_mut() {
-            let Entity::Game { id, load: Load::Ready(d) } = e else { continue };
-            let mut touched = false;
-            for ev in events {
-                match ev {
-                    TimelineEvent::Upsert { item } if &item.game_id == id => {
-                        match d.items.iter_mut().find(|i| i.id == item.id) {
-                            Some(slot) => {
-                                // Upserts carry no reactions: keep the ones read.
-                                let reactions = slot.reactions.take();
-                                *slot = (**item).clone();
-                                if slot.reactions.is_none() {
-                                    slot.reactions = reactions;
-                                }
-                            }
-                            None => d.items.push((**item).clone()),
-                        }
-                        touched = true;
-                    }
-                    TimelineEvent::Remove { id: gone, game_id } if game_id == id => {
-                        d.items.retain(|i| &i.id != gone);
-                    }
-                    TimelineEvent::Game { game } if &game.id == id => d.game = (**game).clone(),
-                    _ => {}
-                }
-            }
-            if touched {
-                d.items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
+            if let Entity::Game { id, load: Load::Ready(d) } = e {
+                keep_game(id, d, events);
             }
         }
+        #[cfg(feature = "phone")]
+        for (id, load) in &mut self.phone.predictions.games {
+            if let Load::Ready(d) = load {
+                keep_game(id, d, events);
+            }
+        }
+    }
+}
+
+/// `/live` events into one Game that was read.
+fn keep_game(id: &str, d: &mut GameDetail, events: &[TimelineEvent]) {
+    let mut touched = false;
+    for ev in events {
+        match ev {
+            TimelineEvent::Upsert { item } if item.game_id == id => {
+                match d.items.iter_mut().find(|i| i.id == item.id) {
+                    Some(slot) => {
+                        // Upserts carry no reactions: keep the ones read.
+                        let reactions = slot.reactions.take();
+                        *slot = (**item).clone();
+                        if slot.reactions.is_none() {
+                            slot.reactions = reactions;
+                        }
+                    }
+                    None => d.items.push((**item).clone()),
+                }
+                touched = true;
+            }
+            TimelineEvent::Remove { id: gone, game_id } if game_id == id => d.items.retain(|i| &i.id != gone),
+            TimelineEvent::Game { game } if game.id == id => d.game = (**game).clone(),
+            _ => {}
+        }
+    }
+    if touched {
+        d.items.sort_by(|a, b| a.sequence.total_cmp(&b.sequence));
     }
 }
 
@@ -806,6 +887,18 @@ mod tests {
         assert!(shown(&s));
         s.apply_entity(EntityAnswer::PlayerDetail("pl_devers".into(), Err(crate::api::Error::Transport("offline".into()))));
         assert!(shown(&s));
+    }
+
+    #[test]
+    fn a_failed_reread_keeps_the_game() {
+        let mut s = demo();
+        s.open_entity(Open::Game("gm_nyy_bos".into()), None);
+        let items = |s: &State| s.shown_game().map(|g| g.items.len());
+        let before = items(&s);
+        assert!(before.is_some_and(|n| n > 0) && s.pane.has_game("gm_nyy_bos"));
+        assert!(s.game_reread("gm_nyy_bos", &Err(crate::api::Error::Transport("offline".into()))));
+        assert_eq!(items(&s), before);
+        assert!(!s.game_reread("gm_other", &Err(crate::api::Error::Transport("offline".into()))));
     }
 
     #[test]

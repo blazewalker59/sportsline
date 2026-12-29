@@ -6,7 +6,7 @@
 
 use rune::{Align, El, col, row, text};
 
-use super::charts::player_form;
+use super::charts::{self, player_form};
 use super::entity::*;
 use super::format::*;
 use super::theme::*;
@@ -128,7 +128,7 @@ fn overview_sections(screen: &PlayerScreen, o: &PlayerOverview, k: Sig) -> Vec<E
     }
     if !o.recent.is_empty() {
         let mut c = col().w_full().min_w(0.0).gap(8.0);
-        if let Some(chart) = o.form.as_ref().and_then(|f| player_form(f, &o.recent, k)) {
+        if let Some(chart) = o.form.as_ref().and_then(|f| player_form(f, &o.recent, charts::W, k)) {
             c = c.child(chart);
         }
         let rows: Vec<El> = o

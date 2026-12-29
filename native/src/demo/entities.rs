@@ -704,10 +704,48 @@ fn situation(g: &mut GameSummary) {
     sit.detail = serde_json::from_value(typed).ok().map(Box::new);
 }
 
+/// What a demo Game costs on Kalshi.
+fn kalshi() -> R<crate::api::GameKalshi> {
+    decode(json!({
+        "url": "https://kalshi.com/markets/kxnbagame/boston-vs-new-york/KXNBAGAME-26DEC28BOSNYK",
+        "winner": { "away": 0.41, "home": 0.6 },
+        "spread": { "away": { "line": 3.5, "price": 0.51 }, "home": { "line": -3.5, "price": 0.5 } },
+        "total": { "line": 224.5, "over": 0.49, "under": 0.52 },
+    }))
+}
+
+/// A demo Game that hasn't started, with its preview: `gm_next_bos_nyk` is `gm_bos_nyk`, to come.
+fn next_game(id: &str, source: &str) -> R<GameDetail> {
+    let mut g = games().into_iter().find(|g| g.id.strip_prefix("gm_") == Some(source)).ok_or_else(|| not_found("Game"))?;
+    (g.id, g.status, g.starts_at) = (id.into(), "scheduled".into(), "2026-12-29T00:30:00Z".into());
+    (g.score, g.situation, g.stakes) = (Score { away: 0.0, home: 0.0 }, None, None);
+    let form = |s: &str| s.chars().map(|c| json!({ "result": c.to_string(), "text": "" })).collect::<Vec<_>>();
+    let who =
+        |id: &str, name: &str, value: &str| json!({ "playerId": id, "name": name, "headshotUrl": super::headshot_url(id), "value": value });
+    let preview = decode(json!({
+        "venue": "Madison Square Garden, New York", "channels": ["ESPN", "NBA League Pass"], "line": "NYK −3.5", "overUnder": 224.5,
+        "homeChance": 0.62, "series": "BOS leads series 1–0",
+        "away": { "record": "21–9", "venueRecord": "9–6", "form": form("WWLWW"),
+                  "injuries": [{ "name": "Derrick White", "position": "G", "status": "Questionable" }] },
+        "home": { "record": "19–12", "venueRecord": "12–4", "form": form("LWLLW"),
+                  "injuries": [{ "name": "Josh Hart", "position": "G", "status": "Day to day" },
+                               { "name": "Karl-Anthony Towns", "position": "C", "status": "Out" }] },
+        "leaders": [
+            { "label": "Points", "away": who("pl_tatum", "Jayson Tatum", "27.4"), "home": who("pl_brunson", "Jalen Brunson", "28.1") },
+            { "label": "Assists", "away": who("pl_white", "Derrick White", "5.2"), "home": who("pl_brunson", "Jalen Brunson", "7.0") },
+            { "label": "Rebounds", "away": who("pl_tatum", "Jayson Tatum", "8.6"), "home": who("pl_towns", "Karl-Anthony Towns", "12.3") },
+        ],
+    }))?;
+    Ok(GameDetail { game: g, box_score: None, items: vec![], preview: Some(preview), kalshi: Some(kalshi()?) })
+}
+
 /// A demo Game in full, as `/games/{id}` answers it (and Finals opened from a Team's schedule).
 pub fn game(id: &str) -> R<GameDetail> {
     if let Some(source) = id.strip_prefix("gm_final_") {
         return final_game(source);
+    }
+    if let Some(source) = id.strip_prefix("gm_next_") {
+        return next_game(id, source);
     }
     let mut g = games().into_iter().find(|g| g.id == id).ok_or_else(|| not_found("Game"))?;
     situation(&mut g);
@@ -716,7 +754,7 @@ pub fn game(id: &str) -> R<GameDetail> {
         Some(b) => Some(decode(b)?),
         None => None,
     };
-    Ok(GameDetail { game: g, box_score, items })
+    Ok(GameDetail { game: g, box_score, items, preview: None, kalshi: Some(kalshi()?) })
 }
 
 /// A past Final from a Team's schedule (`gm_final_<sourceGameId>`).
@@ -806,7 +844,7 @@ fn final_game(source: &str) -> R<GameDetail> {
         .collect();
     let b = json!({ "linescore": { "segments": ["1","2","3","4"], "away": quarters(sa), "home": quarters(sh),
                     "totalColumns": ["T"], "awayTotals": [sa], "homeTotals": [sh] }, "tables": [] });
-    Ok(GameDetail { game, box_score: Some(decode(b)?), items })
+    Ok(GameDetail { game, box_score: Some(decode(b)?), items, preview: None, kalshi: None })
 }
 
 // ---------------------------------------------------------------- Play
@@ -934,28 +972,46 @@ pub fn player_detail(id: &str) -> R<PlayerDetail> {
             "TB",
             1.9,
             [3.0, 0.0, 4.0, 1.0, 2.0],
-            ["2-4, 2B", "0-3, BB", "2-4, HR, 3 RBI", "1-4", "1-3, 2B"],
+            [
+                "4 AB · 1 R · 2 H · 1 2B · 0 HR",
+                "3 AB · 0 R · 0 H · 0 2B · 0 HR",
+                "4 AB · 2 R · 2 H · 0 2B · 1 HR",
+                "4 AB · 0 R · 1 H · 0 2B · 0 HR",
+                "3 AB · 1 R · 1 H · 1 2B · 0 HR",
+            ],
         ),
         League::Nfl => (
             json!({ "title": "2026 Passing", "stats": [{"label":"YDS","value":"3,412","group":"Passing"},{"label":"TD","value":"24","group":"Passing"},{"label":"INT","value":"8","group":"Passing"},{"label":"YDS","value":"301","group":"Rushing"},{"label":"TD","value":"3","group":"Rushing"}] }),
             "Pass yds",
             268.0,
             [312.0, 198.0, 287.0, 244.0, 331.0],
-            ["24/35, 312 YDS, 3 TD", "17/30, 198 YDS, INT", "26/38, 287 YDS, 2 TD", "21/31, 244 YDS, TD", "28/39, 331 YDS, 3 TD"],
+            [
+                "24 CMP · 35 ATT · 312 YDS · 3 TD · 0 INT",
+                "17 CMP · 30 ATT · 198 YDS · 0 TD · 1 INT",
+                "26 CMP · 38 ATT · 287 YDS · 2 TD · 0 INT",
+                "21 CMP · 31 ATT · 244 YDS · 1 TD · 0 INT",
+                "28 CMP · 39 ATT · 331 YDS · 3 TD · 1 INT",
+            ],
         ),
         League::Nhl => (
             json!({ "title": "2026–27 Season", "stats": [{"label":"G","value":"23"},{"label":"A","value":"19"},{"label":"P","value":"42"},{"label":"+/-","value":"+11"}] }),
             "P",
             1.3,
             [2.0, 0.0, 1.0, 3.0, 1.0],
-            ["1 G, 1 A, 5 SOG", "0 P, 3 SOG", "1 A, 2 SOG", "2 G, 1 A, 7 SOG", "1 G, 4 SOG"],
+            ["1 G · 1 A · 2 P · 5 S", "0 G · 0 A · 0 P · 3 S", "0 G · 1 A · 1 P · 2 S", "2 G · 1 A · 3 P · 7 S", "1 G · 0 A · 1 P · 4 S"],
         ),
         _ => (
-            json!({ "title": "2026–27 Season", "stats": [{"label":"PTS","value":"27.9"},{"label":"REB","value":"8.4"},{"label":"AST","value":"5.1"},{"label":"FG%","value":".471"}] }),
+            json!({ "title": "2026–27 Season", "stats": [{"label":"GP","value":"21"},{"label":"MIN","value":"36.4"},{"label":"FG%","value":"46.1"},{"label":"3P%","value":"33.1"},{"label":"FT%","value":"82.4"},{"label":"REB","value":"8.4"},{"label":"AST","value":"5.1"},{"label":"BLK","value":"0.6"},{"label":"STL","value":"1.1"},{"label":"PF","value":"2.0"},{"label":"TO","value":"2.9"},{"label":"PTS","value":"27.9"}] }),
             "PTS",
             27.9,
             [31.0, 22.0, 34.0, 29.0, 25.0],
-            ["11-21 FG, 31 PTS", "8-19 FG, 22 PTS", "12-20 FG, 34 PTS", "10-22 FG, 29 PTS", "9-18 FG, 25 PTS"],
+            [
+                "36 MIN · 9 REB · 5 AST · 1 BLK · 1 STL · 11/21 FG · 5/6 FT",
+                "38 MIN · 7 REB · 4 AST · 0 BLK · 2 STL · 8/19 FG · 4/4 FT",
+                "35 MIN · 11 REB · 6 AST · 1 BLK · 0 STL · 12/20 FG · 6/7 FT",
+                "39 MIN · 8 REB · 7 AST · 0 BLK · 1 STL · 10/22 FG · 5/5 FT",
+                "34 MIN · 10 REB · 3 AST · 2 BLK · 1 STL · 9/18 FG · 4/6 FT",
+            ],
         ),
     };
     let opponents = ["MIA", "CLE", "DEN", "LAC", "PIT"];
