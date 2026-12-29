@@ -32,6 +32,10 @@ pub struct Prefs {
     /// The filter the Games tab opens on and returns to (`all`, `following`, `league:nfl`).
     pub last_league: Option<String>,
 
+    /// Games was left on Need (the phone's).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub games_need: bool,
+
     // Appearance, Predictions, Settings
     /// Light (false) or Graphite (true); absent: the Mac's appearance.
     pub dark: Option<bool>,

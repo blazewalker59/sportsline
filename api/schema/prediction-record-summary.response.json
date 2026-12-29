@@ -428,6 +428,9 @@
             "null"
           ]
         },
+        "sold": {
+          "type": "number"
+        },
         "madeAt": {
           "type": "string"
         },

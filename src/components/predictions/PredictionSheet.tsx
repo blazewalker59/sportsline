@@ -244,7 +244,7 @@ export function PredictionDetail({
                 {p.result === 'won' ? '●' : '○'}
               </span>
               {p.status === 'closed'
-                ? 'Closed out'
+                ? 'Sold'
                 : p.result === 'won'
                   ? 'Won'
                   : p.result === 'lost'
@@ -255,6 +255,11 @@ export function PredictionDetail({
               {p.pnl !== null && (
                 <span className={toneOf(p.pnl)}>
                   {` · ${p.pnl >= 0 ? '+' : ''}${money(p.pnl)}`}
+                </span>
+              )}
+              {p.sold !== undefined && p.status !== 'closed' && (
+                <span className="text-muted">
+                  {` · ${Number(p.sold.toFixed(2))} sold early`}
                 </span>
               )}
             </span>
