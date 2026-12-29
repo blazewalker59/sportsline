@@ -659,7 +659,7 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-/// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
+/// `scope:NAME`, `feed:NAME`, `quiet:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
 /// `big-night:` (or `big-night:claim`, its sheet) or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles;
 /// `lineup:ID+SCENE` is one of a Lineup's named states).
@@ -680,6 +680,11 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "share" => {
             nav::open(s, nav::Page::Prediction(id.clone()), tx);
             share::open(s, &id);
+        }
+        // The tab before its first Play of the day.
+        "quiet" => {
+            s.select_scope(&id);
+            s.tl.items.clear();
         }
         "feed" => {
             s.select_scope(&id);

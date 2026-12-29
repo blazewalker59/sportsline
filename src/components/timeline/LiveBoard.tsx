@@ -892,7 +892,7 @@ export function LiveTicker({
 /**
  * Under the board: Feed or Need, and at the other end of the row which of
  * the feed's plays, as quiet words, so it reads as Feed's own filter and
- * not a second set of tabs. Off Games there's only the filter.
+ * not a second set of tabs. Both are Games' alone: elsewhere, nothing.
  */
 export function FeedBar({
   view,
@@ -909,7 +909,10 @@ export function FeedBar({
 }) {
   if (view === null && mine === null) return null
   return (
-    <div className="mb-3 flex items-center justify-between gap-3">
+    <div
+      data-feed-bar=""
+      className="mb-3 flex items-center justify-between gap-3"
+    >
       {view !== null && <ViewTabs view={view} onView={onView} />}
       {mine !== null && view !== 'need' && (
         <div

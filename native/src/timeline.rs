@@ -223,7 +223,8 @@ pub struct View {
     pub day_picker: bool,
     /// Scoring and Notable Plays, and Milestones, only.
     pub highlights: bool,
-    /// Only plays that move one of the Viewer's stakes.
+    /// Mine was chosen on Games: only plays that move one of the Viewer's stakes. It counts only
+    /// there (`State::only_mine`).
     pub mine: bool,
     /// The board as one row (else a grid at the top of the feed).
     pub board_row: bool,

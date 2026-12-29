@@ -192,6 +192,31 @@ fn h_toggles_highlights_and_t_comes_back_to_today() {
     assert!(read(&mut rt, |s| s.view.is_today()));
 }
 
+/// M is Games' alone: Predictions and Fantasy have no Mine, and what was chosen comes back.
+#[test]
+fn m_shows_mine_on_games_only() {
+    let mut rt = demo();
+    let pill = |rt: &Runtime<State>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("MINE"));
+    rt.update(|s, _| s.view.highlights = false);
+    let all = read(&mut rt, |s| s.tl.items.len());
+    settle(&mut rt);
+    tap(&mut rt, "m");
+    assert!(pill(&rt) && shown_ids(&mut rt).len() < all);
+    for scope in ["predictions", "fantasy"] {
+        tap(&mut rt, "]");
+        assert_eq!(read(&mut rt, |s| s.scope.clone()), scope);
+        assert!(!pill(&rt), "{scope}");
+        // Nothing to press here, and pressing it changes nothing on Games.
+        tap(&mut rt, "m");
+        assert!(read(&mut rt, |s| s.view.mine && s.shown().len() == s.tl.items.len()), "{scope}");
+    }
+    tap(&mut rt, "[");
+    tap(&mut rt, "[");
+    assert!(pill(&rt) && read(&mut rt, |s| s.only_mine()) && shown_ids(&mut rt).len() < all);
+    tap(&mut rt, "m");
+    assert_eq!(shown_ids(&mut rt).len(), all);
+}
+
 #[test]
 fn d_opens_the_day_picker_and_arrows_change_the_day() {
     let mut rt = demo();

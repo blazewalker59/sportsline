@@ -258,7 +258,7 @@ fn controls(s: &State, k: Sig) -> El {
         ));
     }
     r = r.child(command_pill("timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
-    if s.has_stakes() {
+    if s.offers_mine() {
         r = r.child(command_pill("timeline.mine", "MINE".into(), s.view.mine, k));
     }
     if s.scope_league().is_some() {
@@ -612,7 +612,7 @@ fn feed(s: &State, k: Sig) -> El {
             _ if s.page_loading || s.view.day_loading => "Loading…".to_string(),
             Conn::Connecting if s.view.is_today() => "Loading…".into(),
             _ if s.view.highlights && !s.tl.items.is_empty() => "No highlights yet.".into(),
-            _ if s.view.mine && !s.tl.items.is_empty() => "None of yours yet.".into(),
+            _ if s.only_mine() && !s.tl.items.is_empty() => "None of yours yet.".into(),
             _ if !s.view.is_today() => "Nothing on this Sports Day.".into(),
             _ => "No plays yet.".into(),
         };

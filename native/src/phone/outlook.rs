@@ -184,12 +184,12 @@ fn choose(s: &mut State, need: bool, tx: &mut Tx) {
 }
 
 /// Under the board: Feed or Need, and at the other end of the row which of the feed's Plays, as
-/// quiet words. Off Games there's only the filter; with nothing linked, nothing.
+/// quiet words. Both are Games' alone; with nothing linked, nothing.
 pub fn bar(s: &State, f: Frame) -> Option<El> {
     let k = f.k;
     let views = offered(s) && is_games(&s.scope);
     let on_need = showing(s);
-    let filter = s.has_stakes() && !on_need;
+    let filter = s.offers_mine() && !on_need;
     if !views && !filter {
         return None;
     }
@@ -225,7 +225,7 @@ pub fn bar(s: &State, f: Frame) -> Option<El> {
                 .px(8.0)
                 .center()
                 .child(col().gap(4.0).pt(6.0).child(said).child(under));
-            words = words.child(key.on_press(move |s: &mut State| s.view.mine = mine));
+            words = words.child(key.on_press(move |s: &mut State| s.set_mine(mine)));
         }
         r = r.child(words);
     }

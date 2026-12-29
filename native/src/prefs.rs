@@ -35,6 +35,9 @@ pub struct Prefs {
     /// Games was left on Need (the phone's).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub games_need: bool,
+    /// Games' feed was left on Mine.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub games_mine: bool,
 
     // Appearance, Predictions, Settings
     /// Light (false) or Graphite (true); absent: the Mac's appearance.
@@ -187,12 +190,13 @@ mod tests {
     #[test]
     fn one_screens_save_keeps_the_others_keys() {
         let d = scratch("keep");
-        write_in(&d, &Prefs { board_row: true, last_league: Some("league:nfl".into()), ..Prefs::default() }).expect("write");
+        write_in(&d, &Prefs { board_row: true, games_mine: true, last_league: Some("league:nfl".into()), ..Prefs::default() })
+            .expect("write");
         let mut p = read_in(&d);
         p.dark = Some(true);
         write_in(&d, &p).expect("write");
         let p = read_in(&d);
-        assert!(p.board_row);
+        assert!(p.board_row && p.games_mine);
         assert_eq!(p.last_league.as_deref(), Some("league:nfl"));
         assert_eq!(p.dark, Some(true));
         let _ = std::fs::remove_dir_all(&d);

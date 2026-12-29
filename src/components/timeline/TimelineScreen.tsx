@@ -83,7 +83,7 @@ import { viewerQuery } from '@/lib/viewer/queries'
 import { useFocusReturn } from '@/components/keys/Keyboard'
 import { Mark } from '@/components/signal/Logo'
 import { OutlookBoard } from '@/components/outlook/Outlook'
-import { useGamesView } from '@/components/outlook/view'
+import { useGamesMine, useGamesView } from '@/components/outlook/view'
 import { useOutlook } from '@/lib/outlook/queries'
 import { cn } from '@/lib/utils'
 
@@ -228,9 +228,13 @@ function Timeline({
   // something at stake is offered it.
   const [chosenView, setView] = useGamesView()
   const hasOutlook = isToday && timeline.hasOutlook
-  const view = hasOutlook && scopeTab(scope) === 'all' ? chosenView : null
-  // "Mine": only the plays that move one of those stakes.
-  const [mine, setMine] = useState(false)
+  const onGames = scopeTab(scope) === 'all'
+  const view = hasOutlook && onGames ? chosenView : null
+  // "Mine": only the plays that move one of those stakes. Games' alone:
+  // everything on Predictions and Fantasy is the Viewer's already, so what
+  // was chosen on Games neither shows nor filters there.
+  const [chosenMine, setMine] = useGamesMine()
+  const mine = hasStakes && onGames ? chosenMine : null
   // While a day loads, keep the previous one on screen, dimmed.
   const dimmed = timeline.loading && timeline.previousItems.length > 0
   // Beside the wide feed a Game opens in its own pane; on phones it takes
@@ -301,13 +305,10 @@ function Timeline({
     s.predictionList.dataUpdatedAt,
     s.fantasyUpdatedAt,
   )
-  const outlook = useOutlook(
-    scopeTab(scope) === 'all' ? (scope as GamesFilter) : 'all',
-    {
-      enabled: showNeed,
-      basis: outlookBasis,
-    },
-  )
+  const outlook = useOutlook(onGames ? (scope as GamesFilter) : 'all', {
+    enabled: showNeed,
+    basis: outlookBasis,
+  })
   // The open Game's own, whatever the League filter: only while it's on.
   const gameStaked = timeline.games.some(
     (g) => g.id === gameId && isLiveGame(g),
@@ -384,13 +385,15 @@ function Timeline({
   useEffect(() => {
     if (!playId) takePlayOpened()
   }, [playId])
+  // Narrowed to one thing, the bar isn't there to say Mine: every play.
+  const narrowed = Boolean(gameId || s.selectedPrediction || s.selectedMatchup)
   // Two feeds: the Scope's, and the selected Game's. On phones selecting a
   // Game only swaps one for the other (newest first, same bubbles); from
   // `lg` they sit side by side (useWideTimeline).
   const scopeItems = useMemo(() => {
     const source = dimmed ? timeline.previousItems : timeline.items
     const shown = highlights ? onlyHighlights(source) : source
-    return mine && hasStakes
+    return mine && !narrowed
       ? shown.filter((i) => i.stakes?.affectsMe === true)
       : shown
   }, [
@@ -399,7 +402,7 @@ function Timeline({
     dimmed,
     highlights,
     mine,
-    hasStakes,
+    narrowed,
   ])
   // Until the Game's full history loads, filter what is here.
   const gameItems = useMemo(() => {
@@ -554,11 +557,6 @@ function Timeline({
   // What the Timeline shows is picked from the home board (LiveBoard)
   // over the feed, narrowed or not, at every width: the one place.
   const home = !setup
-  // "Mine" is the whole Scope's: narrowed, every play.
-  const filterable = home && currentPage === 'all'
-  useEffect(() => {
-    if (!filterable) setMine(false)
-  }, [filterable])
   const [boardLayout, setBoardLayout] = useBoardLayout()
   const staked = useCallback((g: GameSummary) => g.stakes ?? [], [])
   const boardGames = useMemo(
@@ -704,12 +702,7 @@ function Timeline({
           onClear={() => pickPage({ kind: 'all' })}
         />
       ) : (
-        <FeedBar
-          view={view}
-          onView={setView}
-          mine={hasStakes ? mine : null}
-          onMine={setMine}
-        />
+        <FeedBar view={view} onView={setView} mine={mine} onMine={setMine} />
       )}
     </div>
   )
