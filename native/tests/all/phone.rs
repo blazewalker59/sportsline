@@ -1218,7 +1218,8 @@ fn no_tap_leads_nowhere() {
                         slide(&mut rt);
                         shows(&rt) != before || !rt.take_url_requests().is_empty()
                     });
-                    if !works {
+                    // One gone the next time was another screen's doing: the demo's Follows are shared by all of them.
+                    if !works && !tried.is_empty() {
                         dead.lock().unwrap().push(format!("{name}: {kind}: {tried:?}"));
                     }
                 }
@@ -1317,6 +1318,31 @@ fn last_night_is_put_away_and_found_again() {
     open(&mut rt, Page::Settings);
     tap(&mut rt, "settings-night");
     assert_eq!(*rt.state.phone.nav.top(), Page::LastNight);
+}
+
+/// A Play that decided one opens it.
+#[test]
+fn what_decided_last_night_opens_its_play() {
+    use sportsline::api::last_night::Moment;
+    // Tall enough that it isn't under the dock.
+    let mut rt = demo((PHONE.0.0, 2000.0), PHONE.1, 1.0, true);
+    let id = rt.state.tl.items.keys().next().expect("a Play").clone();
+    let moment = Moment {
+        id: id.clone(),
+        team: "DEN".into(),
+        color: Some("#fec524".into()),
+        when: "Q4 3:20".into(),
+        headline: "Murray 26′ three. DEN 104–101, and the longest headline there is wraps onto another line".into(),
+        line: "Los Angeles Lakers to lose +$13.20".into(),
+    };
+    tap_state(&mut rt, move |s| {
+        if let sportsline::app::Load::Ready(n) = &mut s.more.night {
+            n.moments = vec![moment];
+        }
+    });
+    open(&mut rt, Page::LastNight);
+    tap(&mut rt, &format!("moment-{id}"));
+    assert_eq!(*rt.state.phone.nav.top(), Page::Play(id));
 }
 
 /// Its card is only for a night with something in it, on today's Games, until it runs out.

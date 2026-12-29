@@ -118,14 +118,5 @@
       ]
     }
   ],
-  "moments": [
-    {
-      "id": "DEMOPLAY",
-      "team": "DEN",
-      "color": "#fec524",
-      "when": "Q4 3:20",
-      "headline": "Murray 26′ three. DEN 104–101",
-      "line": "Los Angeles Lakers to lose +$13.20"
-    }
-  ]
+  "moments": []
 }
