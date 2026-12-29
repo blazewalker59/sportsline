@@ -114,6 +114,7 @@ import {
 } from '@/lib/fantasy/lineupChanges'
 import { moveInput, moveOptions, sendMove } from '@/lib/fantasy/rosterMoves'
 import { readAvailablePlayers } from '@/lib/fantasy/availableRead'
+import { readBigNights } from '@/lib/fantasy/bigNightRead'
 import { availableView, availableViewInput } from '@/lib/fantasy/availableView'
 import { readTrading } from '@/lib/agents/trading'
 import {
@@ -523,12 +524,19 @@ async function readPredictionsView(
 async function readFantasyView(
   ctx: ViewerContext,
 ): Promise<z.output<typeof fantasySchema>> {
-  const [espn, sleeper, leagues] = await Promise.all([
+  const [espn, sleeper, leagues, bigNights] = await Promise.all([
     readEspnConnection(ctx),
     readSleeperConnection(ctx),
     readFantasyLeagues(ctx),
+    readBigNights(ctx),
   ])
-  return { linked: espn !== null || sleeper !== null, espn, sleeper, leagues }
+  return {
+    linked: espn !== null || sleeper !== null,
+    espn,
+    sleeper,
+    leagues,
+    bigNights,
+  }
 }
 
 export function apiError(

@@ -524,6 +524,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
         espn: null,
         sleeper: null,
         leagues: [],
+        bigNights: [],
       })
     })
 

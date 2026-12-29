@@ -31,6 +31,7 @@ import {
   changeDisplayInput,
   setChangeDisplayAs,
 } from '@/lib/kalshi/changeDisplay'
+import { bigNightIdInput, dismissBigNight } from '@/lib/fantasy/bigNightRead'
 import {
   fantasyLeagueSettingsInput,
   saveFantasyLeagueSettings,
@@ -199,6 +200,14 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
     scope: 'account',
     handle: ({ ctx, body }) =>
       saveFantasyLeagueSettings(ctx, fantasyLeagueSettingsInput.parse(body)),
+  },
+
+  {
+    method: 'POST',
+    pattern: /^\/fantasy\/big-nights\/([^/]+)\/dismiss$/,
+    scope: 'account',
+    handle: ({ ctx, params: [id] }) =>
+      dismissBigNight(ctx, bigNightIdInput.parse(id)),
   },
 
   // ─── Who Has? (across the Viewer's leagues) ─────────────────────────────

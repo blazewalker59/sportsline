@@ -52,12 +52,15 @@ export function MoveSheet({
   sport,
   options,
   intent,
+  taken = false,
   onClose,
 }: {
   leagueId: string
   sport: FantasySport
   options: MoveOptions
   intent: MoveIntent
+  /** Gone from the Available players since the sheet opened. */
+  taken?: boolean
   onClose: () => void
 }) {
   const [moveId] = useState(() => crypto.randomUUID())
@@ -194,6 +197,11 @@ export function MoveSheet({
               </span>
             </label>
           )}
+          {taken && add && !make.isPending && (
+            <p role="alert" className="text-sm text-negative">
+              {add.name} isn’t available any more.
+            </p>
+          )}
           {make.error && (
             <p role="alert" className="text-sm text-negative">
               {make.error.message}
@@ -223,7 +231,7 @@ export function MoveSheet({
       ) : (
         <button
           type="button"
-          disabled={!ready || make.isPending}
+          disabled={!ready || taken || make.isPending}
           onClick={() =>
             make.mutate({
               moveId,

@@ -133,6 +133,8 @@
         "VAPID_SUBJECT": "https://sportsline.dev",
         // The admin: sees /admin and is pushed about errors (docs/adr/0005).
         "ADMIN_EMAILS": "blazewalker59@gmail.com",
+        // Sports with Big night cards (docs/adr/0021). Empty: off.
+        "BIG_NIGHT_SPORTS": "basketball,football",
       },
       "ratelimits": [
         {
