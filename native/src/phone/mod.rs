@@ -653,7 +653,7 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 }
 
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
-/// `scope:NAME`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
+/// `scope:NAME`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
 /// or `who-has:` on the demo, for screenshots.
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
@@ -667,6 +667,10 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "play" => nav::open(s, nav::Page::Play(id), tx),
         "player" => nav::open(s, nav::Page::Player(id), tx),
         "scope" => s.select_scope(&id),
+        "share" => {
+            nav::open(s, nav::Page::Prediction(id.clone()), tx);
+            share::open(s, &id);
+        }
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),

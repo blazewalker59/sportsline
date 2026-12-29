@@ -71,11 +71,14 @@ fn poster<'a>(p: &'a Posters, w: &Which) -> &'a Poster {
 pub fn key(s: &State, p: &Prediction, k: Sig) -> Option<El> {
     posters(s, &p.id)?;
     let id = p.id.clone();
-    Some(share_key("share-win", k).on_press(move |s: &mut State, _: &mut Tx| {
-        let hidden = crate::prefs::load().share_hidden;
-        s.phone.share = Look { open: Some(id.clone()), hidden, ..Look::default() };
-        draw(s);
-    }))
+    Some(share_key("share-win", k).on_press(move |s: &mut State, _: &mut Tx| open(s, &id)))
+}
+
+/// Its sheet, with the amounts as they were left last time.
+pub fn open(s: &mut State, id: &str) {
+    let hidden = crate::prefs::load().share_hidden;
+    s.phone.share = Look { open: Some(id.to_string()), hidden, ..Look::default() };
+    draw(s);
 }
 
 fn share_key(key: &'static str, k: Sig) -> El {
@@ -167,7 +170,11 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
         .justify_between()
         .child(text("Share").font(TITLE).color(k.fg).role("heading"))
         .child(nav::small_key("share-close", "Done", k).on_press(close));
-    let body = col().w_full().min_w(0.0).gap(14.0).child(head).child(frame).child(shapes).child(amounts).child(share);
+    // The key stays put; what's over it scrolls when a small phone or large text needs it.
+    let most = (f.height - f.top - f.bottom - 165.0).max(46.0);
+    let feed = col().w_full().min_w(0.0).gap(14.0).child(frame).child(shapes).child(amounts);
+    let feed = col().key("share-scroll").w_full().max_h(most).min_h(0.0).child(feed).scroll(rune::ScrollSpec::default());
+    let body = col().w_full().min_w(0.0).gap(14.0).child(head).child(feed).child(share);
     Some(super::sheet("share-sheet", "Share", f, body, close))
 }
 

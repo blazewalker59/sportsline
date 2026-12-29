@@ -1331,10 +1331,10 @@ fn the_share_sheet_fits_every_phone() {
     every(|rt, _, what| {
         open(rt, Page::Prediction("pr_4".into()));
         slide(rt);
-        go(rt, "share-win");
+        rt.update(|s, _| sportsline::phone::share::open(s, "pr_4"));
         slide(rt);
         let [_, _, width, height] = rect(rt, "root").expect("the app");
-        for key in ["share-sheet", "share-preview", "share-image", "share-shape", "share-amounts", "share-send"] {
+        for key in ["share-sheet", "share-close", "share-send"] {
             let [x, y, w, h] = rect(rt, key).unwrap_or_else(|| panic!("{what}: {key}"));
             assert!(x >= -0.5 && x + w <= width + 0.5 && y >= 20.0 && y + h <= height + 0.5, "{what}: {key} {:?}", (x, y, w, h));
         }
