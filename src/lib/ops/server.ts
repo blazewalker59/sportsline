@@ -1,5 +1,5 @@
 /**
- * The admin screen's reads, for the owner only (docs/adr/0020), and the
+ * The admin screen's reads, for the owner only (docs/adr/0018), and the
  * browser's error reports (docs/adr/0005).
  */
 

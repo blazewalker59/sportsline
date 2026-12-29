@@ -4,7 +4,7 @@ import { AdminScreen } from '@/components/admin/AdminScreen'
 import { usageTotalsQuery } from '@/lib/ops/queries'
 
 export const Route = createFileRoute('/admin')({
-  // The server answers only the owner (docs/adr/0020). For anyone else this
+  // The server answers only the owner (docs/adr/0018). For anyone else this
   // is a not-found, left to the root: what any unknown address gets.
   beforeLoad: async ({ context }) => {
     await context.queryClient.ensureQueryData(usageTotalsQuery())

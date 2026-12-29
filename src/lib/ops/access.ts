@@ -1,5 +1,5 @@
 /**
- * What every read of the admin screen runs first (docs/adr/0020): anyone
+ * What every read of the admin screen runs first (docs/adr/0018): anyone
  * but the owner, signed in or not, is told what they'd be told about
  * something that doesn't exist.
  */

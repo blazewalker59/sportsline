@@ -1,5 +1,5 @@
 /**
- * The admin screen (docs/adr/0020), for the owner: who has an account and
+ * The admin screen (docs/adr/0018), for the owner: who has an account and
  * how each uses Sportsline, then its health (docs/adr/0005): the background
  * jobs' heartbeats and errors grouped by kind. Usage only, and view only.
  */

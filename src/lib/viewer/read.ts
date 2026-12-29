@@ -36,7 +36,7 @@ export type FollowEntry = z.output<typeof followEntrySchema>
 /** `/me`'s shape, signed out too (viewer null). */
 export type ViewerState = Omit<z.output<typeof meSchema>, 'viewer'> & {
   viewer: ViewerProfile | null
-  /** The owner, on the web only (docs/adr/0020); absent for anyone else. */
+  /** The owner, on the web only (docs/adr/0018); absent for anyone else. */
   isAdmin?: true
 }
 

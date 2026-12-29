@@ -1,5 +1,5 @@
 /**
- * Who uses Sportsline and how, for the admin screen (docs/adr/0020): usage
+ * Who uses Sportsline and how, for the admin screen (docs/adr/0018): usage
  * only, from what's already recorded. Each query names the few columns it
  * reads, so nothing about what anyone holds, follows or plays, no secret
  * and no address can reach the page. Times leave here as calendar days.

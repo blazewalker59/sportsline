@@ -1,5 +1,5 @@
 /**
- * Whose the admin screen is (docs/adr/0020): someone signed in on the web
+ * Whose the admin screen is (docs/adr/0018): someone signed in on the web
  * whose verified email is in ADMIN_EMAILS. Server only, and kept apart from
  * the middleware (./access), so the browser's bundle never pulls in auth or
  * the database.

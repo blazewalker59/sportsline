@@ -1,5 +1,5 @@
 /**
- * The admin screen's reads (docs/adr/0020): who gets an answer, that it
+ * The admin screen's reads (docs/adr/0018): who gets an answer, that it
  * holds usage and nothing private, and what it costs as accounts grow.
  * Called as the browser calls them, through the Start compiler's provider
  * module, against a real database. Bun only.
