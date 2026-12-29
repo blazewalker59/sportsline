@@ -4,6 +4,7 @@
  * card put away. Bun only.
  */
 
+import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { MatchupView } from '@/lib/fantasy/matchup'
@@ -207,6 +208,26 @@ describe.runIf(isBun)('last night', () => {
     expect(p.total).toBe(0.5)
     expect([p.won, p.lost, p.staked]).toEqual([2, 2, 50])
     expect(n.matchups).toBeNull()
+  })
+
+  it('counts a lost Combo’s Legs only once each has its result', async () => {
+    await predict('combo', {
+      pnl: -10.35,
+      result: 'lost',
+      settledAt: et(8, '22:20'),
+      legs: [
+        { game: 'g1', team: 'NYK', won: true },
+        { game: 'late', team: 'LAL' },
+      ],
+    })
+    const note = async () =>
+      (await readLastNight(ctx, MORNING)).predictions!.rows[0].note
+    expect(await note()).toBe('$10.00 in · 1 of 2 legs')
+    await ctx.db
+      .update(kalshiMarkets)
+      .set({ result: '' })
+      .where(eq(kalshiMarkets.ticker, 'KXNBAGAME-combo-1'))
+    expect(await note()).toBe('$10.00 in')
   })
 
   it('leaves the total out while one sold isn’t priced', async () => {
