@@ -341,7 +341,7 @@ pub struct FantasyLeague {
     pub who_has_enabled: bool,
     pub last_error: Option<String>,
     pub matchup: Option<Matchup>,
-    /// A Starter is out, and it can still be put right (docs/adr/0018).
+    /// A Starter is out, and it can still be put right (docs/adr/0019).
     #[serde(default)]
     pub guard: Option<LineupGuard>,
 }

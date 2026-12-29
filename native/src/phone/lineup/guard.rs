@@ -1,4 +1,4 @@
-//! Lineup guard (docs/adr/0018) on the phone: the Starters who are out with a Game still to come, who
+//! Lineup guard (docs/adr/0019) on the phone: the Starters who are out with a Game still to come, who
 //! takes each one's place, and by when. The server says so on the Fantasy tab and in the Alert; Quick
 //! lineup works it out again from the roster it has just read, by the same rules (fantasy/guard.ts).
 
