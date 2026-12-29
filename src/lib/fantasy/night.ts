@@ -83,6 +83,9 @@ export async function recordNight(
     )
     .limit(1)
     .get()
+  // First read mid-night at 0–0: next week's, turned over already. Not this
+  // night's to keep.
+  if (begun && after.mine === 0 && after.opponent === 0 && !after.ties) return
   await db.batch([
     db
       .insert(fantasyNights)

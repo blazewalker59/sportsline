@@ -352,6 +352,11 @@ describe.runIf(isBun)('last night', () => {
       expect(await night(et(10, '08:00'))).toEqual([])
     })
 
+    it('doesn’t take next week’s 0–0 for how this one ended', async () => {
+      await read(view(0, 0, 2), et(9, '04:00'))
+      expect(await night()).toEqual([])
+    })
+
     it('counts categories', async () => {
       const c = (mine: string, leader: 'mine' | 'opponent') => ({
         categories: [{ label: 'AST', mine, opponent: '102', leader }],
