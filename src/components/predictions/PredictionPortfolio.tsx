@@ -11,6 +11,7 @@ import {
   money,
   mostOf,
   pct,
+  priceAge,
   profitOf,
   profitText,
   toneOf,
@@ -20,6 +21,7 @@ import type { PredictionView } from '@/lib/kalshi/predictionViews'
 import { Sheet } from '@/components/chat/Sheet'
 import { TeamPip } from '@/components/brand/TeamPip'
 import { Num } from '@/components/signal/Num'
+import { useNow } from '@/components/timeline/format'
 import { predictionTeams } from '@/lib/kalshi/legTeam'
 import { cn } from '@/lib/utils'
 
@@ -179,6 +181,7 @@ export function PortfolioSheet({
   onOpen?: (id: string) => void
 }) {
   const totals = portfolioTotals(predictions)
+  const now = useNow()
   return (
     <Sheet title="Portfolio" onClose={onClose}>
       <dl className="grid grid-cols-3 gap-2 rounded-card bg-surface p-3 text-3xs text-muted uppercase">
@@ -214,6 +217,7 @@ export function PortfolioSheet({
       <ul className="divide-y divide-border rounded-card bg-surface">
         {predictions.map((p) => {
           const profit = profitOf(p)
+          const age = priceAge(p, now)
           const won = p.legs.filter((l) => l.status === 'won').length
           const lost = p.legs.some((l) => l.status === 'lost')
           const progress =
@@ -239,6 +243,7 @@ export function PortfolioSheet({
                   )}
                   <span>{money(p.cost)} in</span>
                   <span>· pays {money(mostOf(p))}</span>
+                  {age && <span>· odds {age}</span>}
                 </span>
                 {progress && (
                   <PropProgress progress={progress} side={p.side} compact />

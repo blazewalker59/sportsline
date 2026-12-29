@@ -152,6 +152,9 @@
             "null"
           ]
         },
+        "pricedAt": {
+          "type": "string"
+        },
         "entryChance": {
           "type": [
             "number",

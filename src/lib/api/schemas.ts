@@ -868,6 +868,12 @@ export const predictionViewSchema = z
     settledAt: z.string().nullable(),
     /** The chance of the Viewer's side now (0–1), if priced. */
     chance: z.number().nullable(),
+    /**
+     * When `chance` and `value` were last read from Kalshi (its oldest
+     * undecided market); while it's open and priced. Normally within two
+     * minutes, so past five say how old it is.
+     */
+    pricedAt: z.string().optional(),
     /** The chance they got in at: what they paid per contract. */
     entryChance: z.number().nullable(),
     /** What the position would sell for now (dollars), if priced. */

@@ -18,6 +18,7 @@
  * so the server render is right at every width.
  */
 
+import { useNow } from './format'
 import { gameStatusLabel } from './gameStatus'
 import { LABEL, LED_LIVE } from './signalClasses'
 import type { ScopePage } from './scopePages'
@@ -39,6 +40,7 @@ import {
   mostOf,
   movement,
   pct,
+  priceAge,
   profitOf,
   profitText,
   toneOf,
@@ -399,6 +401,7 @@ export function PredictionCardBody({
   const gamesText = predictionGamesText(p, timeZone)
   const profit = profitOf(p)
   const moved = movement(p)
+  const age = priceAge(p, useNow())
   const first = games.at(0)
   const stat = !combo ? p.legs.at(0)?.progress : null
   return (
@@ -478,7 +481,7 @@ export function PredictionCardBody({
             >
               {moved > 0 ? '▲' : moved < 0 ? '▼' : '·'} {Math.abs(moved)}
             </span>
-            <span className={LABEL}>from {pct(p.entryChance)}</span>
+            <span className={LABEL}>{age ?? `from ${pct(p.entryChance)}`}</span>
           </span>
         )}
         <span

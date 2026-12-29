@@ -200,10 +200,15 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
       )
     switch (task) {
       case 'kalshiPrices':
-        // Odds first, then any Prediction Alerts they reveal.
+        // Odds first, then any Prediction Alerts they reveal. Without new
+        // odds a result may still be news; then the job fails, and waits
+        // longer before asking Kalshi again.
         return job(async () => {
-          await refreshPrices(env, viewerId)
-          await sendPredictionAlerts(env, viewerId)
+          try {
+            await refreshPrices(env, viewerId)
+          } finally {
+            await sendPredictionAlerts(env, viewerId)
+          }
         })
       case 'kalshiPositions':
         return job(() => syncKalshi(env, viewerId))

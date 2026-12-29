@@ -67,7 +67,11 @@ export async function refreshPredictions(
   await allow(env, viewerId, 'predictions', sale || undefined)
   const counts = await syncKalshi(env, viewerId)
   // Only this Viewer's markets: never read with every Viewer's key.
-  await refreshPrices(env, viewerId)
+  // Without them the Predictions are still current; each says how old its
+  // price is (`pricedAt`).
+  await refreshPrices(env, viewerId).catch((error: unknown) =>
+    reportError(env, 'kalshi', error, { viewerId, step: 'prices' }),
+  )
   return counts
 }
 
