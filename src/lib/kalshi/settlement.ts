@@ -23,7 +23,7 @@ export function resultOf(
 }
 
 /** What one YES contract paid, in dollars; null when Kalshi hasn't said. */
-function yesValue(
+export function yesValue(
   s: Pick<KalshiSettlement, 'value' | 'value_dollars'>,
   m: Pick<KalshiMarket, 'settlement_value_dollars'>,
 ): number | null {
