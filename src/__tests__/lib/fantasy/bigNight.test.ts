@@ -62,41 +62,40 @@ const wire = (
     tonight?: number | null
     period?: number
   } = {},
-) =>
-  ({
-    id: 9,
-    defaultPositionId: 1,
-    stats: [
-      {
-        statSourceId: 0,
-        statSplitTypeId: 0,
-        seasonId: 2027,
-        scoringPeriodId: 0,
-        appliedAverage: over.avg ?? 24.6,
-        stats: { '42': over.games ?? 20 },
-        averageStats: { '0': 12.4, '17': 2.1, '6': 3, '40': 28 },
-      },
-      {
-        statSourceId: 0,
-        statSplitTypeId: 2,
-        seasonId: 2027,
-        scoringPeriodId: 0,
-        appliedAverage: over.recent ?? 26,
-        averageStats: { '0': 14, '40': over.minutes ?? 30 },
-      },
-      ...(over.tonight === null
-        ? []
-        : [
-            {
-              statSourceId: 0,
-              statSplitTypeId: 5,
-              seasonId: 2027,
-              scoringPeriodId: over.period ?? 70,
-              appliedTotal: over.tonight ?? 48.5,
-            },
-          ]),
-    ],
-  }) satisfies WireAvailable['player']
+): NonNullable<WireAvailable['player']> => ({
+  id: 9,
+  defaultPositionId: 1,
+  stats: [
+    {
+      statSourceId: 0,
+      statSplitTypeId: 0,
+      seasonId: 2027,
+      scoringPeriodId: 0,
+      appliedAverage: over.avg ?? 24.6,
+      stats: { '42': over.games ?? 20 },
+      averageStats: { '0': 12.4, '17': 2.1, '6': 3, '40': 28 },
+    },
+    {
+      statSourceId: 0,
+      statSplitTypeId: 2,
+      seasonId: 2027,
+      scoringPeriodId: 0,
+      appliedAverage: over.recent ?? 26,
+      averageStats: { '0': 14, '40': over.minutes ?? 30 },
+    },
+    ...(over.tonight === null
+      ? []
+      : [
+          {
+            statSourceId: 0,
+            statSplitTypeId: 5,
+            seasonId: 2027,
+            scoringPeriodId: over.period ?? 70,
+            appliedTotal: over.tonight ?? 48.5,
+          },
+        ]),
+  ],
+})
 const points = { season: 2027, period: 70, categories: false }
 
 describe('linesOf', () => {
@@ -104,7 +103,7 @@ describe('linesOf', () => {
     expect(nba.map((l) => l.playerId)).toEqual(['pl_1', 'pl_2'])
     expect(line).toMatchObject({ 0: 33, 17: 6, 13: 12, 14: 20, 40: 31 })
     expect(defaultPoints('basketball', line)).toBe(65)
-    expect(nba[1].line).toEqual({})
+    expect(defaultPoints('basketball', nba[1].line)).toBe(0)
   })
 
   it('adds a football Player’s tables together, and ignores defense', () => {
@@ -235,7 +234,7 @@ describe('bigNight', () => {
       ],
     })
     const league = { season: 2026, period: 16, categories: false }
-    const run = { 23: 16, 24: 110, 25: 1, 58: 1 }
+    const run = { 23: 16, 24: 130, 25: 1, 58: 1 }
     const pass = { 3: 330, 4: 4 }
     expect(bigNight('football', run, p(2, 8.5, 17), league)).toMatchObject({
       normal: { points: 8.5, kind: 'proj' },

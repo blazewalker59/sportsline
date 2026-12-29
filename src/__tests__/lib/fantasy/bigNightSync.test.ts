@@ -9,7 +9,9 @@ import type * as Db from '@/lib/db'
 import type * as FantasyClient from '@/lib/fantasy/client'
 import type * as Vault from '@/lib/kalshi/vault'
 import type { WireAvailable } from '@/lib/fantasy/freeAgents'
-import type { Viewer } from '@/lib/viewer/context'
+import type { ViewerContext } from '@/lib/viewer/context'
+
+type Viewer = ViewerContext['viewer']
 
 const state = vi.hoisted(() => ({
   db: null as unknown,
