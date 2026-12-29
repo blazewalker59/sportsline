@@ -661,7 +661,7 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
 /// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
-/// or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles;
+/// `big-night:` (or `big-night:claim`, its sheet) or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles;
 /// `lineup:ID+SCENE` is one of a Lineup's named states).
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
@@ -701,6 +701,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.phone.outlook.conflict = id.split_once('/').map(|(g, c)| (g.into(), c.into()));
         }
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
+        "big-night" if s.is_demo() => big_night::scene(s, id == "claim"),
         // Old prices, sold ones and a Leg settled in between: the list, or one.
         "mixed" if s.is_demo() => {
             crate::app::mixed(s);

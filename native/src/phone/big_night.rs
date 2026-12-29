@@ -55,6 +55,20 @@ pub(super) fn hidden(s: &mut State, id: &str, result: Result<(), ActionError>) {
     }
 }
 
+/// For screenshots, on the demo: the card, or the sheet its + opens.
+pub(super) fn scene(s: &mut State, claim: bool) {
+    s.select_scope("fantasy");
+    s.setup = None;
+    if s.fantasy.ready().is_none() {
+        s.load_fantasy();
+    }
+    let Some(n) = up(s).next().cloned().filter(|_| claim) else { return };
+    moves::start(s, &n.league_id, Kind::Claim, Some(moves::Face::from(&n.player)));
+    if let Some(x) = &mut s.phone.moves.sheet {
+        x.night = Some(n.id);
+    }
+}
+
 pub fn cards(s: &State, f: Frame) -> Option<El> {
     let k = f.k;
     let mut nights = up(s).peekable();
