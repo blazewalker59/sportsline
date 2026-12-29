@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
   titles: new Map<string, string>(),
   markets: [] as Array<Record<string, string>>,
   pushes: [] as Array<string>,
+  /** The push service refuses with this, instead of the device being gone. */
+  refusal: null as number | null,
   oddsCalls: 0,
 }))
 
@@ -75,9 +77,16 @@ vi.mock('@/lib/kalshi/client', async (original) => {
 
 vi.mock('@/lib/push/webpush', () => ({
   // Every device here turns out to be dead.
-  sendPush: (_sub: unknown, message: string) => {
+  sendPush: (
+    _sub: unknown,
+    message: string,
+    _keys: unknown,
+    options: { onFailed?: (f: { status: number; service: string }) => void },
+  ) => {
     state.pushes.push(message)
-    return Promise.resolve('gone')
+    if (state.refusal === null) return Promise.resolve('gone')
+    options.onFailed?.({ status: state.refusal, service: 'push.example' })
+    return Promise.resolve('failed')
   },
 }))
 
@@ -141,6 +150,7 @@ describe.skipIf(!isBun)('sharp slate', () => {
     state.titles = new Map()
     state.markets = []
     state.pushes = []
+    state.refusal = null
     state.oddsCalls = 0
     sqlite.run(
       "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','V','v@example.com',1,0,0)",
@@ -198,6 +208,30 @@ describe.skipIf(!isBun)('sharp slate', () => {
     )
     expect(await slate.publishSlate(env, NOW)).toBe(true)
     expect(state.oddsCalls).toBe(0)
+  })
+
+  it('reports a morning push the push service refuses', async () => {
+    addGame('g1', 'nhl', 'col', 'ana')
+    state.oddsQuotes = [quoteFor('g1', 'col')]
+    state.refusal = 400
+    sqlite.run(
+      "INSERT INTO kalshi_accounts (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,status,connected_at) VALUES ('u1','k','ed25519','c','i','[]','ok','2026-10-01T00:00:00Z')",
+    )
+    sqlite.run(
+      "INSERT INTO push_subscriptions (endpoint,viewer_id,p256dh,auth,created_at) VALUES ('https://push.example/1','u1','k','a','2026-10-08T00:00:00Z')",
+    )
+    expect(await slate.publishSlate(env, NOW)).toBe(true)
+    expect(state.pushes).toHaveLength(1)
+    const errors = (
+      sqlite as unknown as {
+        query: (sql: string) => { all: () => Array<{ message: string }> }
+      }
+    )
+      .query("SELECT message FROM error_events WHERE scope = 'push'")
+      .all()
+    expect(errors.map((row) => row.message)).toEqual([
+      'Web Push 400 from push.example',
+    ])
   })
 
   it('stores singles and a combo, and still publishes when one source fails', async () => {

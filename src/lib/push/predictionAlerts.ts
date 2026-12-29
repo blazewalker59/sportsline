@@ -322,7 +322,7 @@ export async function sendPredictionAlerts(
     let took = false
     for (const d of devices.filter((dv) => dv.viewerId === x.viewerId)) {
       const result = await sendAlert(d, x.message, senders, {
-        topic: x.message.tag.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
+        topic: x.message.tag,
         onFailed: failures.note,
         moment: { viewerId: x.viewerId, id: x.id, gameIds: x.gameIds },
       }).catch(() => {

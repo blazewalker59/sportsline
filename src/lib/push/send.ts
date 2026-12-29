@@ -111,10 +111,15 @@ export async function sendAlertToAll<T extends PushSubscriptionRecord>(
   message: (device: T) => PushMessage,
   senders: AlertSenders,
   options?: Parameters<typeof sendAlert>[3],
+  /** Told of a device whose send threw rather than being answered. */
+  onThrown?: (device: T) => void,
 ): Promise<void> {
   const results = await Promise.allSettled(
     devices.map((d) => sendAlert(d, message(d), senders, options)),
   )
+  results.forEach((r, i) => {
+    if (r.status === 'rejected') onThrown?.(devices[i])
+  })
   await forgetDevices(
     db,
     devices.flatMap((d, i) => {
