@@ -2,7 +2,7 @@
  * Big night (CONTEXT.md, "Big night"): when what an Available player has
  * done tonight is worth a card. Every number the bar is made of is in
  * `BARS`, set by replaying two seasons of play-by-play (the backtest is
- * described in docs/adr/0020). What's done is compared with a normal full
+ * described in docs/adr/0021). What's done is compared with a normal full
  * game, never projected. Pure.
  */
 

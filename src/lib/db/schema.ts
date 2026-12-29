@@ -858,7 +858,7 @@ export const fantasyMoves = sqliteTable(
 
 /**
  * An Available player's Big night in one of a Viewer's leagues
- * (docs/adr/0020): the card, and a record of what an Alert would have
+ * (docs/adr/0021): the card, and a record of what an Alert would have
  * said, kept to judge the bar by.
  */
 export const fantasyBigNights = sqliteTable(

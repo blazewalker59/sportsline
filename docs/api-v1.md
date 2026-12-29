@@ -258,7 +258,7 @@ The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, ea
 
 A league has `guard` when a Starter of the Viewer's is out and can still be replaced (docs/adr/0019): `{period, locksAt, out: [{espnId, name, slot, injury, locksAt, in}]}`, `in` being who can start for them or null. Left out otherwise, and once it's 10 minutes old or locked. Its Alert opens `/?scope=fantasy&matchup=<leagueId>&lineup=<period>`: read the Lineup again before showing anything.
 
-`bigNights` are the Available players having a Big night (docs/adr/0020), three at most and usually none. Each names the league it's for (`leagueId`, `leagueName`), and has the `player` as the Players tab lists them (`waivers`: claim, not add), their `game` as it stands, and three `figures` ready to show: `{label, value, normal}`. To add one, see [Roster moves](#roster-moves-roster). One that's gone from the list is no longer available, or ESPN hasn't said so lately. Absent from an older server.
+`bigNights` are the Available players having a Big night (docs/adr/0021), three at most and usually none. Each names the league it's for (`leagueId`, `leagueName`), and has the `player` as the Players tab lists them (`waivers`: claim, not add), their `game` as it stands, and three `figures` ready to show: `{label, value, normal}`. To add one, see [Roster moves](#roster-moves-roster). One that's gone from the list is no longer available, or ESPN hasn't said so lately. Absent from an older server.
 
 ### `GET /api/v1/fantasy/{leagueId}`
 

@@ -1,5 +1,5 @@
 /**
- * Big night cards from finding to dismissing (docs/adr/0020), against
+ * Big night cards from finding to dismissing (docs/adr/0021), against
  * real queries; ESPN is a stand-in. Bun only.
  */
 

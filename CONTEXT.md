@@ -249,7 +249,7 @@ The Players no Fantasy team in a Viewer’s Fantasy league has, searched by name
 _Avoid_: free agents (ESPN’s word, and it leaves out waivers), waiver wire
 
 **Big night**:
-An Available player doing far more tonight than in a normal full game of theirs (football: than projected for the week), as measured on past seasons to be worth picking up; football and basketball only. Shown as a card on the Fantasy tab, in the first of the Viewer’s ESPN leagues where ESPN says the Player is available and Roster moves are on: what they’ve done over their normal, and a Roster move away. One a Player a night, three at most, until noon Eastern the next day; dismissed, that Player stays away from that league for a week. Never an Alert (docs/adr/0020).
+An Available player doing far more tonight than in a normal full game of theirs (football: than projected for the week), as measured on past seasons to be worth picking up; football and basketball only. Shown as a card on the Fantasy tab, in the first of the Viewer’s ESPN leagues where ESPN says the Player is available and Roster moves are on: what they’ve done over their normal, and a Roster move away. One a Player a night, three at most, until noon Eastern the next day; dismissed, that Player stays away from that league for a week. Never an Alert (docs/adr/0021).
 _Avoid_: hot pickup, breakout
 
 **Lineup change**:
