@@ -8,7 +8,6 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { MatchupSheet } from './FantasyParts'
-import { BigNights } from './BigNights'
 import { MatchupHero } from './MatchupHero'
 import { SectionHead, SwitchWell } from './Picker'
 import { scoreText } from './format'
@@ -478,7 +477,6 @@ function Leagues() {
           onOpen={() => setOpen(hero.id)}
         />
       )}
-      <BigNights />
       <section>
         <SectionHead title="Your leagues" index="G1">
           {leagues.length > 0 && <span>{leagues.length}</span>}

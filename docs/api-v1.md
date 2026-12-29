@@ -242,6 +242,8 @@ A Leg's `status` is `pending`, `won` or `lost`. One that settled in between (a P
 
 An open, priced Prediction has `pricedAt`: when its `chance` and `value` were read from Kalshi. They're read about once a minute while someone is connected. When Kalshi can't be read the last ones stay, and `history` gains no points, so past five minutes say how old they are ("Odds 8m ago") rather than "now".
 
+`status` is `open`, `settled` or `closed`: sold in full before its market settled. A closed one has no `result` (it neither won nor lost), its `pnl` is what the sale made or lost after fees, and `settledAt` is when the last of it was sold; `pnl` is null for the few minutes until Kalshi lists the sale. `sold` is how many contracts were sold early, when any were, so a `settled` one with it was partly sold. `contracts` and `cost` count everything bought, and `payout` everything that came back: sales and settlement, before fees.
+
 `linked` is false (and `connection` null, `predictions` empty) until the Viewer links a read-only Kalshi key in the web app: say so and point them there. `connection.status` is `error` (with `lastError`) when the key stopped working.
 
 ### `GET /api/v1/predictions/record`
@@ -253,6 +255,8 @@ Every Prediction the Viewer has made, compactly, for their Record (the web app b
 The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, each with its stored Matchup (both Lineups, scores, projections; category leagues' categories). Schema: `fantasy.response.json`.
 
 `linked` is false (`espn` and `sleeper` null) until the Viewer links ESPN or Sleeper in the web app. A league with `enabled: false` is one they've turned off; `matchup.asOf` says how old its scores are.
+
+`bigNights` are the Available players having a Big night (docs/adr/0020), three at most and usually none. Each names the league it's for (`leagueId`, `leagueName`), and has the `player` as the Players tab lists them (`waivers`: claim, not add), their `game` as it stands, and three `figures` ready to show: `{label, value, normal}`. To add one, see [Roster moves](#roster-moves-roster). One that's gone from the list is no longer available, or ESPN hasn't said so lately. Absent from an older server.
 
 ### `GET /api/v1/fantasy/{leagueId}`
 
@@ -386,6 +390,7 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 | `POST /api/v1/price-display` | `{priceDisplay}`: `cents` or `multiplier` | the saved `{priceDisplay}` (`price-display.response.json`); every client shows Kalshi prices this way (`/viewer`'s `priceDisplay`) |
 | `POST /api/v1/predictions/change-display` | `{changeDisplay}`: `dollars` or `percent` | the saved `{changeDisplay}` (`change-display.response.json`): how Predictions show profit and loss on every client (`/predictions`' `connection.changeDisplay`). 400 until Kalshi is linked |
 | `POST /api/v1/fantasy/leagues` | `{leagues?: [{id, enabled?, whoHasEnabled?}], order?: [id]}` (one or both): turn leagues on or off, offer Who Has? from them, and order them. What's left out stays; leagues missing from `order` follow it | every league's `{id, enabled, whoHasEnabled}` in order (`fantasy-leagues.response.json`). 404 if any isn't theirs, and nothing is saved |
+| `POST /api/v1/fantasy/big-nights/{id}/dismiss` | none | `{id}`: that card is hidden, and its Player in that league for a week. 404 if it isn't theirs |
 | `POST /api/v1/who-has/{id}/answer` | `{teamId}`: the team guessed (an `options` `teamId`), or `null` to pass | `{ownerTeamId, record}` (`who-has-answer.response.json`); it's never offered again, and a second answer keeps the first. 404 if it isn't theirs |
 | `POST /api/v1/predictions/sync` | none | 204 once the Viewer's Kalshi positions, settlements and prices have been read; then read `/predictions` again. See [Refreshing](#refreshing) |
 | `POST /api/v1/fantasy/sync` | none | 204 once their ESPN and Sleeper leagues have been read; then read `/fantasy` again. See [Refreshing](#refreshing) |

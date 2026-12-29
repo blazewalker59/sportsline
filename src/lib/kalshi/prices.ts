@@ -4,7 +4,7 @@
  * only.
  */
 
-import { and, eq, inArray, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { loadAccount } from './account'
 import { markets as fetchMarkets } from './client'
 import { dollars, rememberMarkets, settlementOf } from './markets'
@@ -156,7 +156,7 @@ export function chanceOf(m: KalshiMarket): number | null {
   })
 }
 
-/** Drop price history for markets no open Prediction watches any more. */
+/** Drop price history for markets no Prediction, open or over, is on. */
 export async function pruneHistory(
   env: Pick<CloudflareEnv, 'DB'>,
 ): Promise<void> {
@@ -164,7 +164,6 @@ export async function pruneHistory(
   const watched = db
     .select({ ticker: predictions.marketTicker })
     .from(predictions)
-    .where(ne(predictions.status, 'closed'))
   await db
     .delete(kalshiPrices)
     .where(sql`${kalshiPrices.ticker} not in ${watched}`)

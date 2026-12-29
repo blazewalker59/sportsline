@@ -240,6 +240,10 @@ _Avoid_: leaderboard, top performers
 The Players no Fantasy team in a Viewer’s Fantasy league has, searched by name or Team and narrowed by position, each with their stats and opening their Player page: on ESPN its 300 most rostered free agents and waiver Players, with their season or last 15 days in the league’s Categories (per game in basketball) or Fantasy points, the share of ESPN’s leagues that roster them and how that moved this week; on Sleeper everyone projected this week, most projected first, with their season’s Fantasy points (Sleeper doesn’t say who’s on waivers). Read from the provider while the Viewer looks at the league’s page, never stored. In an ESPN league with Roster moves on, each is a Roster move away.
 _Avoid_: free agents (ESPN’s word, and it leaves out waivers), waiver wire
 
+**Big night**:
+An Available player doing far more tonight than in a normal full game of theirs (football: than projected for the week), as measured on past seasons to be worth picking up; football and basketball only. Shown as a card on the Fantasy tab, in the first of the Viewer’s ESPN leagues where ESPN says the Player is available and Roster moves are on: what they’ve done over their normal, and a Roster move away. One a Player a night, three at most, until noon Eastern the next day; dismissed, that Player stays away from that league for a week. Never an Alert (docs/adr/0020).
+_Avoid_: hot pickup, breakout
+
 **Lineup change**:
 A Viewer moving their own Players between starting places, the bench and IR in an ESPN league, for today or a later day, under the same opt-in as Roster moves (docs/adr/0010). All of it is made or none; a Player whose Game has started, by ESPN's word, can't be moved. Not on Sleeper.
 
