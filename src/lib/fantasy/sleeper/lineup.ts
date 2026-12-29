@@ -1,6 +1,6 @@
 /**
  * The Viewer's Sleeper Lineup as an ESPN one reads (fantasy/lineup.ts), so
- * Lineup guard can look at both the same way (docs/adr/0018). Sleeper has
+ * Lineup guard can look at both the same way (docs/adr/0019). Sleeper has
  * no way to set one: this is never shown as one that can be. Football
  * only, each Player locking as their Game starts. Pure.
  */

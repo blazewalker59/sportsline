@@ -256,7 +256,7 @@ The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, ea
 
 `linked` is false (`espn` and `sleeper` null) until the Viewer links ESPN or Sleeper in the web app. A league with `enabled: false` is one they've turned off; `matchup.asOf` says how old its scores are.
 
-A league has `guard` when a Starter of the Viewer's is out and can still be replaced (docs/adr/0018): `{period, locksAt, out: [{espnId, name, slot, injury, locksAt, in}]}`, `in` being who can start for them or null. Left out otherwise, and once it's 10 minutes old or locked. Its Alert opens `/?scope=fantasy&matchup=<leagueId>&lineup=<period>`: read the Lineup again before showing anything.
+A league has `guard` when a Starter of the Viewer's is out and can still be replaced (docs/adr/0019): `{period, locksAt, out: [{espnId, name, slot, injury, locksAt, in}]}`, `in` being who can start for them or null. Left out otherwise, and once it's 10 minutes old or locked. Its Alert opens `/?scope=fantasy&matchup=<leagueId>&lineup=<period>`: read the Lineup again before showing anything.
 
 ### `GET /api/v1/fantasy/{leagueId}`
 
