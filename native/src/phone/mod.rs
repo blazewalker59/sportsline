@@ -650,12 +650,15 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
 /// `scope:NAME`, `predictions:`, `prediction:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
-/// or `who-has:` on the demo, for screenshots.
+/// or `who-has:` on the demo, for screenshots; `lineup:ID+SCENE` for a Lineup's named states.
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
         return false;
     }
     let Some(what) = s.phone.open_first.take() else { return false };
+    // `lineup:ID+SCENE`: in one of the Lineups' named states.
+    #[cfg(feature = "lineup")]
+    let (what, scene) = what.split_once('+').map_or((what.clone(), None), |(w, n)| (w.to_string(), Some(n.to_string())));
     let Some((kind, id)) = what.split_once(':') else { return false };
     let id = id.to_string();
     match kind {
@@ -702,6 +705,10 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.phone.games.entry(id.clone()).or_default().box_score = kind == "box";
             nav::open(s, nav::Page::Game(id), tx);
         }
+    }
+    #[cfg(feature = "lineup")]
+    if let Some((_, set)) = lineup::SCENES.iter().find(|(name, _)| s.is_demo() && Some(*name) == scene.as_deref()) {
+        set(s);
     }
     true
 }

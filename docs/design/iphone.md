@@ -457,6 +457,13 @@ build. A development build changes a Lineup only on a server on this Mac.
     day whose roster, injuries or Games changed since is left alone. One that's refused doesn't stop the next, and the
     sheet says which. Stop, five minutes, or the day turning over ends it.
   - **Head-to-head leagues only.** A season-long one limits the Games each place can use, which the server doesn't give.
+- **Lineup guard** (`lineup/guard.rs`): a Starter is out with a Game still to come.
+  - **On the Fantasy tab,** under the Matchups: who, and when it locks. It comes from the server with the leagues, so it's
+    there whether or not the Alert came, and not while the phone is offline.
+  - **The Alert or its key** opens the league's ROSTER, reads it again, then opens Quick lineup over it. Another day's, moves
+    turned off, or Sleeper: only the roster. Already put right: "Already set".
+  - **The sheet** says when it locks, who takes whose place, and who has no one: "Find an SG" goes to PLAYERS. It's worked out
+    from the roster just read, never from the Alert, and read again when the app is back in front or the lock passes.
 - **Look only:** Sleeper, a server without the routes, and a phone without "Can make roster moves".
 - Rune posts no announcements on iOS, so `phone/voice.rs` does: moved, not moved, locked, the day changed.
 

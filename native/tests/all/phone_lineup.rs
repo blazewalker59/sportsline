@@ -849,7 +849,7 @@ fn an_alert_opens_quick_lineup_filled_in_and_sends_nothing() {
     assert_eq!(held(&rt), 0, "only a tap sends");
     // Tapped twice, it's sent once.
     go(&mut rt, "quick-set");
-    rt.update(|s, tx| quick::confirm(s, tx));
+    rt.update(quick::confirm);
     tick(&mut rt);
     tick(&mut rt);
     assert_eq!(slot_of(&rt, 4431678), Some(1));
@@ -906,7 +906,6 @@ fn the_fantasy_tab_opens_it_without_the_alert() {
         let set = SCENES.iter().find(|(name, _)| *name == "guard-card").expect("a scene").1;
         open(rt, Page::Home);
         rt.update(|s, _| {
-            s.select_scope("fantasy");
             set(s);
         });
         slide(rt);
@@ -921,7 +920,6 @@ fn the_fantasy_tab_opens_it_without_the_alert() {
     open(&mut rt, Page::Home);
     let set = SCENES.iter().find(|(name, _)| *name == "guard-card").unwrap().1;
     rt.update(|s, tx| {
-        s.select_scope("fantasy");
         set(s);
         lineup::guard::go(s, NBA, Some(66), tx);
     });

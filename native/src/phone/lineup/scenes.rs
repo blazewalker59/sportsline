@@ -206,6 +206,16 @@ fn guarded(s: &mut State, kind: char) {
 
 /// The league's guard, as the server gives it.
 pub fn card(s: &mut State) {
+    s.select_scope("fantasy");
+    s.setup = None;
+    if s.fantasy.ready().is_none() {
+        s.load_fantasy();
+    }
+    // Only this league: it's the one with a Lineup to set.
+    let league = crate::api::fantasy_extras::demo::fixture_league(NBA);
+    if let Load::Ready(all) = &mut s.fantasy {
+        all.leagues = league.into_iter().collect();
+    }
     put(s, NBA, |t| {
         let b = hurt('o');
         t.boards = [(b.period.id, Load::Ready(b))].into();
