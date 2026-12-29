@@ -12,6 +12,8 @@ import {
   getLeagueActivity,
   getLeagueHistory,
   getLeagueMatchup,
+  getLineup,
+  getLineupChange,
   getMatchupDay,
   getMatchupRace,
   getMoveOptions,
@@ -50,6 +52,32 @@ export function fantasyQuery() {
     queryFn: () => getFantasy(),
     refetchInterval: REFRESH_MS,
     staleTime: REFRESH_MS / 2,
+  })
+}
+
+/** The Viewer's Lineup as ESPN has it now: always read again to be shown. */
+export function lineupQuery(leagueId: string) {
+  return queryOptions({
+    queryKey: ['lineup', leagueId] as const,
+    queryFn: () => getLineup({ data: { leagueId } }),
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: 'always',
+  })
+}
+
+/** A change ESPN gave no answer for, until its roster says. */
+export function lineupChangeQuery(leagueId: string, changeId: string) {
+  return queryOptions({
+    queryKey: ['lineup-change', leagueId, changeId] as const,
+    queryFn: () => getLineupChange({ data: { leagueId, changeId } }),
+    staleTime: 0,
+    refetchInterval: (query) =>
+      query.state.data &&
+      !['sending', 'unknown'].includes(query.state.data.status)
+        ? false
+        : 15_000,
   })
 }
 

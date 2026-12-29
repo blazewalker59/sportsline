@@ -97,6 +97,24 @@
               "player"
             ]
           }
+        },
+        "adds": {
+          "type": "object",
+          "properties": {
+            "open": {
+              "type": "boolean"
+            },
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "open",
+            "until"
+          ]
         }
       },
       "required": [

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "017661bb-0329-4816-af3d-86ebafa9a76c",
+  "id": "be5aac0b-15f9-4968-9835-f5a5628e638e",
   "prevId": "da82ab4f-8d4c-4d75-bfae-47e66ebceb22",
   "tables": {
     "account": {
@@ -1319,87 +1319,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "fantasy_nights": {
-      "name": "fantasy_nights",
-      "columns": {
-        "league_row_id": {
-          "name": "league_row_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sports_day": {
-          "name": "sports_day",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "matchup_period": {
-          "name": "matchup_period",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "mine_name": {
-          "name": "mine_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "opponent_name": {
-          "name": "opponent_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "before": {
-          "name": "before",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "after": {
-          "name": "after",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "read_at": {
-          "name": "read_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "fantasy_nights_league_row_id_fantasy_leagues_id_fk": {
-          "name": "fantasy_nights_league_row_id_fantasy_leagues_id_fk",
-          "tableFrom": "fantasy_nights",
-          "tableTo": "fantasy_leagues",
-          "columnsFrom": ["league_row_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "fantasy_nights_league_row_id_sports_day_pk": {
-          "columns": ["league_row_id", "sports_day"],
-          "name": "fantasy_nights_league_row_id_sports_day_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "fantasy_players": {
       "name": "fantasy_players",
       "columns": {
@@ -2384,6 +2303,23 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "lineup_alert_switch": {
+      "name": "lineup_alert_switch",
+      "columns": {
+        "viewer_id": {
+          "name": "viewer_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "lineup_changes": {
       "name": "lineup_changes",
       "columns": {
@@ -2510,6 +2446,47 @@
         "lineup_changes_league_row_id_fantasy_leagues_id_fk": {
           "name": "lineup_changes_league_row_id_fantasy_leagues_id_fk",
           "tableFrom": "lineup_changes",
+          "tableTo": "fantasy_leagues",
+          "columnsFrom": ["league_row_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "lineup_guards": {
+      "name": "lineup_guards",
+      "columns": {
+        "league_row_id": {
+          "name": "league_row_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "read": {
+          "name": "read",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "told": {
+          "name": "told",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lineup_guards_league_row_id_fantasy_leagues_id_fk": {
+          "name": "lineup_guards_league_row_id_fantasy_leagues_id_fk",
+          "tableFrom": "lineup_guards",
           "tableTo": "fantasy_leagues",
           "columnsFrom": ["league_row_id"],
           "columnsTo": ["id"],
@@ -3059,6 +3036,13 @@
         },
         "token_id": {
           "name": "token_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "time_zone": {
+          "name": "time_zone",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -4494,13 +4478,6 @@
         },
         "first_run_done_at": {
           "name": "first_run_done_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_night_dismissed": {
-          "name": "last_night_dismissed",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

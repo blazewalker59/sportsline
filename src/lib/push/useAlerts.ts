@@ -14,6 +14,7 @@ import {
 } from './server'
 import { b64urlDecode } from './webpush'
 import type { AlertLevels } from './alerts'
+import { runtimeTimeZone } from '@/lib/time/format'
 
 /**
  * This device's Alerts state. On iPhone, Web Push only works once the site
@@ -87,7 +88,11 @@ export function useAlerts() {
           keys: { p256dh: string; auth: string }
         }
         return savePushSubscription({
-          data: { endpoint: json.endpoint, keys: json.keys },
+          data: {
+            endpoint: json.endpoint,
+            keys: json.keys,
+            timeZone: runtimeTimeZone(),
+          },
         })
       }
       const sub =

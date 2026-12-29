@@ -13,6 +13,7 @@ import {
   setEspnMoves,
   setFantasyLeagueEnabled,
   setFantasyLeagueWhoHas,
+  setLineup,
   syncFantasyNow,
 } from './server'
 import {
@@ -25,6 +26,7 @@ import {
 } from './queries'
 import { fantasyLeagueQuery } from './leagueQuery'
 import type { FantasyLeagueView } from './server'
+import type { SlotMove } from './lineup'
 import type { MoveKind, MovePlayer } from './moves'
 import { useViewer } from '@/lib/viewer/useViewer'
 
@@ -137,6 +139,27 @@ export function useMakeMove(leagueId: string) {
         moveOptionsQuery(leagueId),
         availablePlayersQuery(leagueId),
         fantasyLeagueQuery(leagueId),
+      ])
+        void queryClient.invalidateQueries({ queryKey })
+    },
+  })
+}
+
+export function useSetLineup(leagueId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (change: {
+      changeId: string
+      period: number
+      revision: string
+      landsOn: number
+      moves: Array<SlotMove>
+    }) => setLineup({ data: { leagueId, ...change } }),
+    onSettled: () => {
+      for (const { queryKey } of [
+        fantasyQuery(),
+        fantasyLeagueQuery(leagueId),
+        moveOptionsQuery(leagueId),
       ])
         void queryClient.invalidateQueries({ queryKey })
     },
