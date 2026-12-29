@@ -61,6 +61,25 @@ export const arrowOf = (n: number) => (n > 0.004 ? '▲' : n < -0.004 ? '▼' : 
 export const isLivePrediction = (p: Pick<PredictionView, 'legs' | 'status'>) =>
   p.status === 'open' && p.legs.some((l) => l.game && isLiveGame(l.game))
 
+/** Kalshi's prices are read about once a minute: past this, they're old. */
+const OLD_PRICE_MS = 5 * 60_000
+
+/** "8m ago" once a price is old, for a price that reads as now; else null. */
+export function priceAge(
+  p: Pick<PredictionView, 'pricedAt'>,
+  now: number | null,
+): string | null {
+  if (!p.pricedAt || now === null) return null
+  const age = now - Date.parse(p.pricedAt)
+  if (!(age >= OLD_PRICE_MS)) return null
+  const hours = Math.floor(age / 3_600_000)
+  return hours >= 48
+    ? `${Math.floor(hours / 24)}d ago`
+    : hours >= 1
+      ? `${hours}h ago`
+      : `${Math.floor(age / 60_000)}m ago`
+}
+
 type LegStanding = Pick<LegView, 'status' | 'settled'>
 
 /** Still to play: no result yet, of any kind. */

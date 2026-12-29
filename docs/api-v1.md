@@ -226,6 +226,8 @@ The Predictions screen's main view: the Viewer's Kalshi link and their Predictio
 
 A Leg's `status` is `pending`, `won` or `lost`. One that settled in between (a Player who never played) is over but neither: it stays `pending`, with `settled: "between"`, and its `chance` is what it settled at for the Viewer's side (0.73 pays 73% of the Combo). Don't show it as still to play.
 
+An open, priced Prediction has `pricedAt`: when its `chance` and `value` were read from Kalshi. They're read about once a minute while someone is connected. When Kalshi can't be read the last ones stay, and `history` gains no points, so past five minutes say how old they are ("Odds 8m ago") rather than "now".
+
 `linked` is false (and `connection` null, `predictions` empty) until the Viewer links a read-only Kalshi key in the web app: say so and point them there. `connection.status` is `error` (with `lastError`) when the key stopped working.
 
 ### `GET /api/v1/predictions/record`
