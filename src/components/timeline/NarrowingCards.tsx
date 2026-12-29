@@ -34,6 +34,7 @@ import { periodLabel, startersInPlay } from '@/components/fantasy/MatchupHero'
 import { scoreText } from '@/components/fantasy/format'
 import {
   legGlyph,
+  legWords,
   money,
   mostOf,
   movement,
@@ -536,9 +537,11 @@ function ComboLeg({ leg: l, className }: { leg: LegView; className?: string }) {
       ? 'Hit'
       : l.status === 'lost'
         ? 'Miss'
-        : l.chance !== null
-          ? pct(l.chance)
-          : ''
+        : l.settled
+          ? `Settled${l.chance === null ? '' : ` ${pct(l.chance)}`}`
+          : l.chance !== null
+            ? pct(l.chance)
+            : ''
   const pr = l.progress
   return (
     <li
@@ -547,13 +550,7 @@ function ComboLeg({ leg: l, className }: { leg: LegView; className?: string }) {
       className={cn('flex min-w-0 items-start gap-1.5', className)}
     >
       <span
-        aria-label={
-          l.status === 'won'
-            ? 'Hit'
-            : l.status === 'lost'
-              ? 'Missed'
-              : 'To play'
-        }
+        aria-label={legWords(l)}
         role="img"
         className={cn(
           'w-2.5 shrink-0 text-center text-xs leading-tight',
@@ -564,7 +561,7 @@ function ComboLeg({ leg: l, className }: { leg: LegView; className?: string }) {
               : 'text-foreground',
         )}
       >
-        {legGlyph(l.status)}
+        {legGlyph(l)}
       </span>
       {team ? (
         <TeamLogo team={team} size={14} />

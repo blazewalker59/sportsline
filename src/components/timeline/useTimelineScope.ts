@@ -60,7 +60,13 @@ function stakesKey(
       .map(([side, p]) => [side, p.playerId ?? null, p.teamId ?? null]),
   )
   const legs = open.flatMap((p) =>
-    p.legs.map((l) => [p.id, l.playerId, l.game?.id ?? null, l.status]),
+    p.legs.map((l) => [
+      p.id,
+      l.playerId,
+      l.game?.id ?? null,
+      l.status,
+      l.settled,
+    ]),
   )
   return JSON.stringify([starters, legs])
 }

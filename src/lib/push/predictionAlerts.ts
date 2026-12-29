@@ -16,6 +16,7 @@ import { alertSenders, forgetDevices, sendAlert } from './send'
 import type { AlertMessage } from './alerts'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { OpsEnv } from '@/lib/ops/errors'
+import { legState } from '@/lib/kalshi/legState'
 import { bookChance, predictionYesChance } from '@/lib/kalshi/pricing'
 import { dbFromD1 } from '@/lib/db'
 import { chunk } from '@/lib/live/identity'
@@ -188,18 +189,11 @@ export async function sendPredictionAlerts(
     // A Combo's Legs as they resolve.
     if (p.kind === 'combo') {
       const status = (l: (typeof pLegs)[number]) => {
-        const r = markets.get(l.marketTicker)?.result
-        return r === 'yes' || r === 'no'
-          ? r === l.side
-            ? 'won'
-            : 'lost'
-          : null
+        return legState(l.side, markets.get(l.marketTicker)?.result)
       }
       const hit = pLegs.filter((l) => status(l) === 'won').length
       // A Leg that settled in between takes the full amount off the table.
-      const between = pLegs.some(
-        (l) => markets.get(l.marketTicker)?.result === 'scalar',
-      )
+      const between = pLegs.some((l) => status(l) === 'between')
       const pays = between ? '' : ` · pays $${p.contracts.toFixed(2)}`
       // Lost with its first miss, which is told once. After that its other
       // Legs aren't news, nor its odds. (Settled in between isn't a miss.)
@@ -214,7 +208,7 @@ export async function sendPredictionAlerts(
       for (const l of pLegs) {
         const s = status(l)
         const key = `leg:${p.id}:${l.position}`
-        if (!s || marked.has(key)) continue
+        if ((s !== 'won' && s !== 'lost') || marked.has(key)) continue
         if (lost && !firstSight) {
           if (s === 'won' || told) {
             silent.push(key)

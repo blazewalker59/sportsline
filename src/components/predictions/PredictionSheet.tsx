@@ -9,6 +9,8 @@ import {
   PropProgress,
   isLivePrediction,
   legGlyph,
+  legPending,
+  legWords,
   money,
   mostOf,
   movement,
@@ -71,10 +73,18 @@ function LegRow({
         <span className="flex min-w-0 items-center gap-1.5 truncate">
           {live && <span className="led led-pulse" aria-hidden="true" />}
           {index !== null && `Leg ${index}`}
-          {leg.status === 'pending' && leg.chance !== null && (
+          {leg.settled ? (
             <span>
-              {index !== null && '· '}Odds {pct(leg.chance)}
+              {index !== null && '· '}Settled in between
+              {leg.chance !== null && ` at ${pct(leg.chance)}`}
             </span>
+          ) : (
+            leg.status === 'pending' &&
+            leg.chance !== null && (
+              <span>
+                {index !== null && '· '}Odds {pct(leg.chance)}
+              </span>
+            )
           )}
         </span>
         <span className="flex shrink-0 items-center gap-2">
@@ -90,13 +100,13 @@ function LegRow({
             </a>
           )}
           <span
-            aria-label={leg.status}
+            aria-label={legWords(leg)}
             className={cn(
               'text-xs',
               leg.status === 'lost' ? 'text-muted' : 'text-foreground',
             )}
           >
-            {legGlyph(leg.status)}
+            {legGlyph(leg)}
           </span>
         </span>
       </span>
@@ -126,7 +136,7 @@ function LegRow({
       {leg.progress ? (
         <PropProgress progress={leg.progress} side={leg.side} />
       ) : (
-        leg.status === 'pending' &&
+        legPending(leg) &&
         leg.chance !== null && (
           <Meter
             value={leg.chance}
@@ -322,7 +332,7 @@ export function PredictionDetail({
             title={combo ? `${p.legs.length} legs` : 'Market'}
           >
             {combo &&
-              `${p.legs.filter((l) => l.status !== 'pending').length} of ${p.legs.length} settled`}
+              `${p.legs.filter((l) => !legPending(l)).length} of ${p.legs.length} settled`}
           </SectionLabel>
           <ul className="flex flex-col gap-2">
             {p.legs.map((leg, i) => (

@@ -443,6 +443,12 @@
             "lost"
           ]
         },
+        "settled": {
+          "type": "string",
+          "enum": [
+            "between"
+          ]
+        },
         "game": {
           "anyOf": [
             {
