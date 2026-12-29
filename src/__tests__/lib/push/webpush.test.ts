@@ -5,6 +5,7 @@ import {
   deriveKeys,
   encryptPayload,
   sendPush,
+  topicHeader,
   vapidAuthorization,
 } from '@/lib/push/webpush'
 
@@ -180,5 +181,27 @@ describe('sendPush answers', () => {
       })
       expect(JSON.stringify(warn.mock.calls)).not.toContain('/abc')
     }
+  })
+
+  it.each(['sharp', 'ops', `prediction-${'v'.repeat(32)}~KXNBAPTS-A`, 'é ✓'])(
+    'names “%s” in a Topic every push service takes',
+    async (topic) => {
+      const { sub } = await browser()
+      const fetch = vi.fn((_url: string, _init: RequestInit) =>
+        Promise.resolve(new Response(null, { status: 201 })),
+      )
+      vi.stubGlobal('fetch', fetch)
+      await sendPush(sub, '{}', await vapid(), { topic })
+      const sent = new Headers(fetch.mock.calls[0][1].headers).get('Topic')
+      expect(sent).toMatch(/^[A-Za-z0-9_-]{32}$/)
+      expect(sent).toBe(await topicHeader(topic))
+    },
+  )
+
+  it('tells two Predictions of one Viewer apart', async () => {
+    const tag = (ticker: string) => `prediction-${'v'.repeat(32)}~${ticker}`
+    expect(await topicHeader(tag('KXNBAPTS-A'))).not.toBe(
+      await topicHeader(tag('KXNBAPTS-B')),
+    )
   })
 })
