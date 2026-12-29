@@ -52,6 +52,7 @@ import type { LeagueMatchup } from '@/lib/fantasy/matchup'
 import type { TimelineScopeState } from './useTimelineScope'
 import type { PaneDetail } from '@/lib/timeline/gameLink'
 import type { RowItem } from '@/lib/model/leagues'
+import { BigNights } from '@/components/fantasy/BigNights'
 import { isCollege } from '@/lib/model/types'
 import { detailParam, parseDetail } from '@/lib/timeline/gameLink'
 import { PredictionDetail } from '@/components/predictions/PredictionSheet'
@@ -666,6 +667,7 @@ function Timeline({
         boardRef={setBoard}
         games={timeline.games}
       />
+      {scope === 'fantasy' && <BigNights />}
       {narrowedTo && narrowedTo.kind !== 'all' ? (
         <NarrowedBar
           page={narrowedTo}

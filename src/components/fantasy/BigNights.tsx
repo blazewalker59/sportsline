@@ -8,16 +8,21 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { MoveSheet } from './MoveSheet'
-import { SectionHead } from './Picker'
 import { POSITIONS, headshotOf } from './format'
 import type { BigNightView } from '@/lib/fantasy/bigNightRead'
 import { PlayerAvatar } from '@/components/brand/PlayerAvatar'
+import { SectionLabel } from '@/components/signal/Section'
 import { PlayerButton } from '@/components/players/playerSheet'
 import { bigNightsQuery, moveOptionsQuery } from '@/lib/fantasy/queries'
-import { useDismissBigNight, useFantasy } from '@/lib/fantasy/useFantasy'
+import {
+  useDismissBigNight,
+  useFantasy,
+  useFantasyConnected,
+} from '@/lib/fantasy/useFantasy'
 
 export function BigNights() {
-  const nights = useQuery(bigNightsQuery())
+  const { connected } = useFantasyConnected()
+  const nights = useQuery({ ...bigNightsQuery(), enabled: connected })
   const leagues = useFantasy().data ?? []
   const dismiss = useDismissBigNight()
   const [adding, setAdding] = useState<BigNightView | null>(null)
@@ -27,8 +32,8 @@ export function BigNights() {
   return (
     <>
       {cards.length > 0 && (
-        <section>
-          <SectionHead title="Big night, available" index="G0" />
+        <section aria-label="Big night, available" className="mb-4">
+          <SectionLabel title="Big night, available" />
           <ul className="flex flex-col gap-2">
             {cards.map((c) => (
               <BigNightCard

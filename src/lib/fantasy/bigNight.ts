@@ -34,7 +34,7 @@ export const BARS = {
     times: 2,
     points: 18,
     /** Carries and targets. */
-    touches: 8,
+    touches: 10,
     quarterback: { times: 1.6, points: 25 },
   },
 } as const

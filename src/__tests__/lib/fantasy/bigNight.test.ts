@@ -162,10 +162,10 @@ describe('couldBeBig', () => {
 
   it('wants touches in football, but not of a passer', () => {
     expect(
-      couldBeBig('football', { 42: 120, 43: 1, 53: 4, 58: 6 }, close),
+      couldBeBig('football', { 42: 120, 43: 1, 53: 4, 58: 9 }, close),
     ).toBe(false)
     expect(
-      couldBeBig('football', { 42: 120, 43: 1, 53: 4, 58: 8 }, close),
+      couldBeBig('football', { 42: 120, 43: 1, 53: 4, 58: 10 }, close),
     ).toBe(true)
     expect(couldBeBig('football', { 3: 330, 4: 4 }, close)).toBe(true)
   })
