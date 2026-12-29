@@ -580,7 +580,7 @@ fn every_wide_table_scrolls_sideways_by_touch() {
         for id in games {
             open(rt, Page::Game(id.clone()));
             tap_state(rt, |s| {
-                s.phone.games.entry(id.clone()).or_default().box_score = true;
+                s.phone.games.entry(id.clone()).or_default().tab = Some(sportsline::phone::outlook::Tab::Box);
                 s.game_ui_mut(&id).box_view = Some(BoxView::Away);
             });
             let tables: Vec<String> =

@@ -10,6 +10,6 @@ A Viewer can share a won Prediction as an image. It carries what they staked and
 
 **Without amounts means without.** The two images with no money are laid out on their own, not covered over, so nothing in the file says an amount.
 
-**Only a certain profit.** It's offered for a settled win whose every Leg won and which paid $1 a contract, with nothing sold early. The profit is the Record's own, after fees. A count that doesn't bear the result out is left off the image rather than printed.
+**Only a certain profit.** It's offered for a settled win whose every Leg won and which paid $1 a contract, with nothing sold early, and that known: a count not read yet is no. The profit is the Record's own, after fees. A count that doesn't bear the result out is left off the image rather than printed.
 
 **No Kalshi.** No name, logo, account or id is on it, and no Team's logo.

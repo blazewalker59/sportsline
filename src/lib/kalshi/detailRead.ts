@@ -164,12 +164,16 @@ export async function readPredictionDetail(
   }
 }
 
-/** Its image to share (./poster): only for one that won, with nothing sold. */
+/**
+ * Its image to share (./poster): only for one that won, with nothing sold.
+ * `sold` is Kalshi's own count, null until it's been read; a cash out from here
+ * may be newer than that.
+ */
 async function readPosters(
   { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
   p: typeof predictions.$inferSelect,
 ): Promise<Posters | null> {
-  if (!winnings(p)) return null
+  if (p.sold !== 0 || !winnings(p)) return null
   const [sold, [view]] = await Promise.all([
     db
       .select({ id: cashOuts.id })

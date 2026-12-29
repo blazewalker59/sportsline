@@ -19,6 +19,8 @@ mod follows;
 mod lineup;
 #[path = "phone_moves.rs"]
 mod moves;
+#[path = "phone_outlook.rs"]
+mod outlook;
 #[path = "phone_standings.rs"]
 mod standings;
 
@@ -33,6 +35,7 @@ use sportsline::app::{Load, State};
 use sportsline::backend::Response;
 use sportsline::config::{Config, Dev};
 use sportsline::phone::nav::{self, Page};
+use sportsline::phone::outlook::Tab;
 
 /// The narrowest an iPhone on iOS 17.4 lays out (an SE with Display Zoom), the SE and mini, a 15,
 /// a 17 and a Pro Max. With what the top and bottom of the screen take.
@@ -163,8 +166,18 @@ fn slide(rt: &mut Runtime<State>) {
 /// Nothing on the top screen is past the edge (what scrolls sideways aside), and its Teams'
 /// names, scores and words have room.
 fn fits(rt: &Runtime<State>, what: &str) {
-    const SIDEWAYS: [&str; 9] =
-        ["segments", "figures", "cards", "positions", "league-tabs", "box-stats-view", "day-pills", "roster-days", "conference-row"];
+    const SIDEWAYS: [&str; 10] = [
+        "segments",
+        "figures",
+        "cards",
+        "positions",
+        "league-tabs",
+        "box-stats-view",
+        "day-pills",
+        "roster-days",
+        "conference-row",
+        "stakes",
+    ];
     let width = rect(rt, "root").expect("the app")[2];
     let mut seen = 0;
     for e in rt.elements() {
@@ -186,6 +199,8 @@ fn fits(rt: &Runtime<State>, what: &str) {
                 "settings",
                 "picker",
                 "standings",
+                "outlook",
+                "conflict-sheet",
             ]
             .contains(&p)
         });
@@ -248,7 +263,7 @@ fn games_and_plays_fit_every_phone() {
         for id in games {
             open(rt, Page::Game(id.clone()));
             fits(rt, &format!("{what}, {id}"));
-            rt.update(|s, _| s.phone.games.entry(id.clone()).or_default().box_score = true);
+            rt.update(|s, _| s.phone.games.entry(id.clone()).or_default().tab = Some(Tab::Box));
             for v in [BoxView::Teams, BoxView::Away, BoxView::Home] {
                 rt.update(|s, _| s.game_ui_mut(&id).box_view = Some(v));
                 settle(rt);
@@ -384,7 +399,7 @@ fn delayed_and_postponed_games_fit_every_phone() {
                 assert!(has("DELAYED") && has("Delayed: Rain"), "{what}: {said:?}");
                 assert!(rect(rt, "score-home").is_some() && rect(rt, "game-tabs").is_some() && rect(rt, "situation").is_none(), "{what}");
                 assert!(rect(rt, &format!("typing-{id}")).is_none(), "{what}: a Play in progress");
-                rt.update(|s, _| s.phone.games.entry(id.into()).or_default().box_score = true);
+                rt.update(|s, _| s.phone.games.entry(id.into()).or_default().tab = Some(Tab::Box));
                 settle(rt);
                 fits(rt, &format!("{what} box"));
             } else {
@@ -561,7 +576,7 @@ fn names_open_their_players_and_teams() {
         assert_eq!(depth(&rt), (left, left - 1));
     }
     // From the box score, the Play's players, the scoreboard and an avatar.
-    rt.update(|s, _| s.phone.games.entry("gm_nyy_bos".into()).or_default().box_score = true);
+    rt.update(|s, _| s.phone.games.entry("gm_nyy_bos".into()).or_default().tab = Some(Tab::Box));
     open(&mut rt, Page::Game("gm_nyy_bos".into()));
     rt.update(|s, _| s.game_ui_mut("gm_nyy_bos").box_view = Some(BoxView::Away));
     settle(&mut rt);
@@ -1100,6 +1115,15 @@ fn no_tap_leads_nowhere() {
         ("the days", with(|s| s.view.day_picker = true)),
         ("the account", with(|s| s.phone.account = true)),
         ("what's live", with(|s| s.phone.live_list = true)),
+        ("Need", with(outlook::need)),
+        ("a conflict", with(outlook::conflict)),
+        (
+            "a Game's Need",
+            Box::new(|rt| {
+                tap_state(rt, outlook::need);
+                open(rt, Page::Game("gm_phi_dal".into()));
+            }),
+        ),
         ("a Game", page(Page::Game(ids.0.clone()))),
         (
             "a box score",
@@ -1107,7 +1131,7 @@ fn no_tap_leads_nowhere() {
                 let game = ids.0.clone();
                 move |rt| {
                     open(rt, Page::Game(game.clone()));
-                    tap_state(rt, |s| s.phone.games.entry(game.clone()).or_default().box_score = true);
+                    tap_state(rt, |s| s.phone.games.entry(game.clone()).or_default().tab = Some(sportsline::phone::outlook::Tab::Box));
                 }
             }),
         ),
