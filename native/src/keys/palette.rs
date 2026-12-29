@@ -251,7 +251,12 @@ fn entities(s: &State, q: &str, out: &mut Vec<Item>) {
     }
     if let Load::Ready((p, _)) = &s.preds {
         for pr in &p.predictions {
-            let detail = if pr.status == "open" { "Open".to_string() } else { "Settled".to_string() };
+            let detail = match pr.status.as_str() {
+                "open" => "Open",
+                "closed" => "Sold",
+                _ => "Settled",
+            }
+            .to_string();
             push(out, q, (Kind::Prediction, pr.title.clone(), detail), None, Target::Prediction(pr.id.clone()), 1);
         }
     }

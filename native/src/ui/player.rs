@@ -332,6 +332,7 @@ pub fn predictions_section(key: &'static str, preds: &[crate::api::accounts::Pre
         .map(|p| {
             let chance = p.chance.map(pct).unwrap_or_else(|| "–".into());
             let worth = p.value.map(money).unwrap_or_default();
+            let old = p.price_age(chrono::Utc::now()).map(|a| format!(" {}", a.to_uppercase())).unwrap_or_default();
             control(
                 col()
                     .key(format!("{key}-{}", p.id))
@@ -351,7 +352,7 @@ pub fn predictions_section(key: &'static str, preds: &[crate::api::accounts::Pre
                     )
                     .child(meter(p.chance.unwrap_or(0.0), k))
                     .child(
-                        text(format!("{} · {} · WORTH {worth}", p.side.to_uppercase(), p.kind.to_uppercase()))
+                        text(format!("{} · {} · WORTH {worth}{old}", p.side.to_uppercase(), p.kind.to_uppercase()))
                             .font(LABEL_LIGHT)
                             .color(k.muted),
                     ),

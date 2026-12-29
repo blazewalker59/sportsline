@@ -276,3 +276,28 @@ fn approving_a_trade_asks_first() {
     settle(&mut rt);
     assert!(rt.find("trade-outcome").is_some());
 }
+
+/// Old prices say so, a sold Prediction says what it made (or nothing, until that's known), and a
+/// Leg settled in between isn't still to play.
+#[test]
+fn old_prices_sales_and_split_legs_read_true() {
+    let mut rt = demo((1280.0, 800.0));
+    let said = |rt: &Runtime<State>| rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join("\n");
+    act(&mut rt, |s| {
+        sportsline::app::mixed(s);
+        s.go(Tab::Predictions);
+    });
+    let list = said(&rt);
+    assert!(list.contains("WORTH 8M AGO") && !list.contains("WORTH NOW"), "{list}");
+    assert!(list.contains("SOLD") && list.contains("+$3.40"), "{list}");
+    assert!(!list.contains("$0.00"), "what a sale made isn't known yet: {list}");
+    act(&mut rt, |s| s.select_prediction("pr_3".into()));
+    let pane = said(&rt);
+    assert!(pane.contains("ODDS 8M AGO") && !pane.contains("ODDS NOW") && !pane.contains("CASH OUT NOW"), "{pane}");
+    assert!(pane.contains("SETTLED IN BETWEEN") && pane.contains("SETTLED 73%"), "{pane}");
+    act(&mut rt, |s| s.select_prediction("pr_4".into()));
+    let pane = said(&rt);
+    assert!(pane.contains("Sold") && !pane.contains("Closed out"), "{pane}");
+    act(&mut rt, |s| s.select_prediction("pr_6".into()));
+    assert!(said(&rt).contains("5 sold early"));
+}
