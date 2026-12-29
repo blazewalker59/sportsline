@@ -645,8 +645,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 fn read_for_screen(s: &mut State) -> bool {
     match s.phone.nav.top().clone() {
         Page::Home => {
+            // Every one of them is asked for, not only up to the first.
             let ids = super::big_night::leagues(s);
-            ids.iter().fold(false, |any, id| read(s, id) || any)
+            ids.iter().filter(|id| read(s, id)).count() > 0
         }
         Page::League(id) => {
             let tab = league::tab(s, &id);

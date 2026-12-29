@@ -13,11 +13,12 @@ use super::{Frame, TOUCH, icons};
 use crate::api::accounts::BigNight;
 use crate::api::actions::{ActionError, new_key};
 use crate::app::{Load, State};
-use crate::ui::format::game_status;
+use crate::media::source::fantasy_headshot;
+use crate::ui::format::{game_status, num};
+use crate::ui::images;
 use crate::ui::matchup::position;
 use crate::ui::signal::*;
 use crate::ui::theme::*;
-use crate::ui::{images, num};
 
 /// The cards up now: what was last read, without any hidden here since. A read that failed says
 /// nothing about who's still there, so none.
@@ -68,7 +69,7 @@ fn card(s: &State, n: &BigNight, name_league: bool, k: Sig) -> El {
     let p = &n.player;
     let g = &n.game;
     let live = matches!(g.status.as_str(), "live" | "delayed");
-    let url = images::fantasy_headshot(&n.sport, Some(p.espn_id), p.source_player_id.as_deref(), p.headshot.as_deref(), p.team_logo.as_deref());
+    let url = fantasy_headshot(&n.sport, Some(p.espn_id), p.source_player_id.as_deref(), p.headshot.as_deref(), p.team_logo.as_deref());
     let score = format!("{} {}–{} {}", g.away_team.abbreviation, num(g.score.away), num(g.score.home), g.home_team.abbreviation);
     let at = position(&n.sport, p.position_id).map_or(score.clone(), |pos| format!("{pos} · {score}"));
     let clock = if live { game_status(g) } else { "Final".into() };
@@ -131,8 +132,8 @@ fn card(s: &State, n: &BigNight, name_league: bool, k: Sig) -> El {
     panel(k).key(format!("big-night-{}", n.id)).clip_rounded(18.0).child(head).child(figures)
 }
 
-/// + once the league's moves are read; none where they can't be made from here (the name still
-/// opens the Player).
+/// The + is there once the league's moves are read, and not where they can't be made from here:
+/// the name still opens the Player.
 fn add_key(s: &State, n: &BigNight, k: Sig) -> Option<El> {
     let can = moves::options(s, &n.league_id).is_some();
     if !can && !matches!(s.moves.get(&n.league_id), None | Some(Load::Idle | Load::Loading)) {

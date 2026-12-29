@@ -5,6 +5,8 @@
 mod alerts;
 #[path = "phone_ask.rs"]
 mod ask;
+#[path = "phone_big_night.rs"]
+mod big_night;
 #[path = "phone_card.rs"]
 mod card;
 #[cfg(feature = "cash-out")]
