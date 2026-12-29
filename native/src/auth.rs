@@ -80,7 +80,7 @@ impl SignInError {
     }
 }
 
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -155,11 +155,16 @@ pub fn begin() -> std::io::Result<Pending> {
     Ok(Pending { listener, port, state: random_state()?, cancel: Arc::new(AtomicBool::new(false)) })
 }
 
-fn query_param(query: &str, key: &str) -> Option<String> {
-    query.split('&').find_map(|kv| {
+/// Every value `key` has in `query`, decoded.
+pub(crate) fn query_params<'a>(query: &'a str, key: &'a str) -> impl Iterator<Item = String> + 'a {
+    query.split('&').filter_map(move |kv| {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
         (k == key).then(|| decode(v))
     })
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query_params(query, key).next()
 }
 
 fn respond(mut stream: TcpStream, status: &str, body: &str) {

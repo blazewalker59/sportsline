@@ -117,11 +117,11 @@ fn conflicts_and_refusals_are_final() {
 fn move_drafts_build_the_servers_body() {
     let p = MovePlayer { espn_id: 42, name: "Josh Allen".into() };
     assert_eq!(
-        MoveDraft::Drop { player: p.clone() }.body("m1"),
+        MoveDraft::Drop { player: p.clone() }.body("m1", None),
         json!({ "moveId": "m1", "kind": "drop", "add": null, "dropId": 42, "bid": null })
     );
     assert_eq!(
-        MoveDraft::Claim { add: p.clone(), drop: None, bid: Some(7) }.body("m2"),
+        MoveDraft::Claim { add: p.clone(), drop: None, bid: Some(7) }.body("m2", None),
         json!({ "moveId": "m2", "kind": "claim", "add": { "espnId": 42, "name": "Josh Allen" }, "dropId": null, "bid": 7 })
     );
 }
@@ -192,4 +192,37 @@ fn types_match_the_action_schemas() {
     }))
     .expect("moves decode");
     check(&read("roster-moves.response"), "RosterPlayer", serde_json::to_value(&moves.roster[0]).expect("json"));
+}
+
+#[test]
+fn a_move_says_the_day_it_was_shown_and_hears_of_another() {
+    let p = MovePlayer { espn_id: 42, name: "Josh Allen".into() };
+    let add = MoveDraft::Add { add: p.clone(), drop: None };
+    assert_eq!(add.body("m", Some(68))["landsOn"], json!(68));
+    // Today's server isn't told, and a claim has no day.
+    assert_eq!(add.body("m", None).get("landsOn"), None);
+    assert_eq!(MoveDraft::Claim { add: p, drop: None, bid: None }.body("m", Some(68)).get("landsOn"), None);
+
+    let lands_on = LandsOn { period: 68, date: "2026-12-26".parse().ok(), is_now: false };
+    let t = Fake::new(vec![err(409, "landing_changed", json!({ "landsOn": { "period": 68, "date": "2026-12-26", "isNow": false } }))]);
+    assert!(matches!(post(&t, "/x", "k", &json!({})), Err(ActionError::Landing { lands_on: l, .. }) if l == lands_on));
+    assert_eq!(t.keys.borrow().len(), 1, "never sent again by itself");
+}
+
+#[test]
+fn a_landing_day_in_words() {
+    let l = |date: Option<&str>, is_now| LandsOn { period: 17, date: date.and_then(|d| d.parse().ok()), is_now };
+    let days = |now| Counts { weeks: false, now };
+    let weeks = Counts { weeks: true, now: Some(16) };
+    assert_eq!(l(Some("2026-12-26"), false).effect(days(Some(16))), "Takes effect Saturday, December 26");
+    assert_eq!(l(None, false).effect(weeks), "Takes effect Week 17");
+    assert_eq!(l(Some("2026-12-25"), true).effect(days(None)), "Takes effect today");
+    assert_eq!(l(Some("2026-12-25"), true).later(days(None)), None);
+    // The schedule's down: never a period's number.
+    assert_eq!(l(None, true).effect(days(Some(17))), "Takes effect today");
+    assert_eq!(l(None, false).effect(days(Some(16))), "Takes effect tomorrow");
+    for now in [None, Some(15), Some(17)] {
+        assert_eq!(l(None, false).effect(days(now)), "Takes effect later");
+    }
+    assert_eq!(l(None, false).now_effect(days(None)), "This now takes effect later");
 }

@@ -145,7 +145,7 @@ fn long_team_and_league_names_wrap_rather_than_cut() {
 fn prediction_cards_show_odds_worth_progress_and_their_games() {
     let rt = rt_at((1440.0, 900.0), sportsline::app::narrow_predictions);
     let combo = whole_texts(&rt, "narrow-pr_burrow_combo");
-    for want in ["Joe Burrow: 225+ passing yards", "Ja'Marr Chase: 75+ receiving yards", "41%", "Worth $32.80", "+$8.80", "Pays $80.00"] {
+    for want in ["Joe Burrow: 225+ passing yards", "Ja'Marr Chase: 75+ receiving yards", "41%", "$32.80", "of $80.00", "+$8.80"] {
         assert!(combo.iter().any(|t| t == want || t == &want.to_uppercase()), "combo: {want}: {combo:?}");
     }
     assert!(combo.iter().any(|t| t == "180/225 PASS YDS"), "the stat's progress: {combo:?}");

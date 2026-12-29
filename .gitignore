@@ -21,3 +21,6 @@ coverage/*
 .ci.log
 node_modules/.cache/
 .model-*.log
+
+# The leagues' logos, for the iPhone's live card (native/ios/logos.sh fetches them)
+native/ios/Card/Logos.xcassets/

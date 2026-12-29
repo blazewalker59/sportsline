@@ -207,6 +207,30 @@ fn a_failed_answer_can_be_retried_with_the_same_key() {
     assert!(matches!(&s.fx.who_has.state, WhoHasState::Asking { error: Some(_) }));
 }
 
+/// Whatever happens and whatever was allowed before, the iPhone doesn't ask, hold or send.
+#[cfg(feature = "phone")]
+#[test]
+fn the_iphone_neither_asks_to_notify_nor_does() {
+    let now = chrono::Utc::now();
+    let mut item = crate::demo::live_pool(1);
+    let ctx = state().notify_context();
+    item.occurred_at = now.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    (item.game_id, item.league) = (ctx.predictions[0].game_id.clone(), crate::api::League::Nfl);
+    let events = [crate::api::TimelineEvent::Upsert { item: Box::new(item) }];
+    let all = |s: &State| AlertLevels { predictions: notify::PredictionLevel::Scores, ..s.more.alerts.ready().copied().expect("read") };
+    let mut mac = Notify::default();
+    (mac.levels, mac.permission) = (Some(all(&state())), Permission::Allowed);
+    assert!(!mac.collect(&events, &ctx, now.timestamp_millis()).is_empty(), "the Mac would");
+    for permission in [Permission::NotDetermined, Permission::Allowed, Permission::Denied] {
+        let mut s = state();
+        s.more.alerts = Load::Ready(all(&s));
+        s.fx.notify.permission = permission;
+        s.alert_on(&events);
+        assert!(s.fx.notify.permission == permission && s.fx.notify.pending.is_empty());
+    }
+}
+
+#[cfg(not(feature = "phone"))]
 #[test]
 fn notifications_follow_the_alert_levels_the_alerts_screen_shows() {
     let mut s = state();

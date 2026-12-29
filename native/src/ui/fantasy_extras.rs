@@ -144,7 +144,7 @@ fn step_day(s: &mut State, forward: bool) -> bool {
 
 // ---------------------------------------------------------------- Shared bits
 
-fn find_league<'a>(s: &'a State, id: &str) -> Option<&'a FantasyLeague> {
+pub(crate) fn find_league<'a>(s: &'a State, id: &str) -> Option<&'a FantasyLeague> {
     if let Some(l) = s.fantasy.ready().and_then(|f| f.leagues.iter().find(|l| l.id == id)) {
         return Some(l);
     }
@@ -318,7 +318,7 @@ fn note(t: &str, k: Sig) -> El {
 const KIND: [(&str, &str); 5] =
     [("add", "Added"), ("drop", "Dropped"), ("add_drop", "Added & dropped"), ("waiver", "Waiver claim"), ("trade", "Trade")];
 
-fn kind_label(kind: &str) -> &str {
+pub(crate) fn kind_label(kind: &str) -> &str {
     KIND.iter().find(|(k, _)| *k == kind).map(|(_, v)| *v).unwrap_or(kind)
 }
 
@@ -452,7 +452,7 @@ fn item_line(sport: &str, i: &ActivityItem, marked: bool, k: Sig) -> El {
     let add = i.action == "add";
     let mut r = row().gap(8.0).center_y().min_w(0.0);
     if marked {
-        r = r.child(text(if add { "+" } else { "−" }).font(BODY_BOLD).color(if add { k.fg } else { k.muted }).w(12.0));
+        r = r.child(super::signal::move_sign(add, BODY_BOLD, k));
     }
     r.child(fantasy_avatar(sport, &i.player, false, 24.0, k))
         .child(text(i.player.name.clone()).font(SMALL).color(k.fg).truncate().shrink().min_w(0.0))
@@ -850,34 +850,59 @@ pub fn race_axis(times: &[i64]) -> (Vec<(i64, f64)>, Vec<f64>) {
 /// The race (points leagues, the web's MatchupRace): both sides' scores over the period as
 /// step lines in their colors, each side's projection a faint dashed rule, now lit orange; how
 /// often the lead changed hands, and when.
-pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Sig) -> Option<El> {
-    use super::signal::{LABEL_3XS, TEXT_XS, TEXT_XS_SEMI, label, panel, section_label};
+/// `narrow`: a phone at large text, whose axis names only its ends.
+pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), narrow: bool, k: Sig) -> Option<El> {
+    let card = race_panel(s, id, m, colors, narrow, k)?;
+    Some(col().key("race").w_full().child(super::signal::section_label("The race", None, None, k)).child(card))
+}
+
+/// The race so far, to the score shown now.
+fn race_points(s: &State, id: &str, m: &Matchup) -> Option<Vec<RacePoint>> {
+    let o = m.opponent.as_ref()?;
+    let mut points = s.fx.leagues.get(id)?.race.ready()?.clone();
+    if points.last().is_none_or(|l| l.mine != m.mine.score || l.opponent != o.score) {
+        points.push(RacePoint { at: chrono::Utc::now().to_rfc3339(), mine: m.mine.score, opponent: o.score });
+    }
+    Some(points)
+}
+
+/// The race as two small lines, for the row it opens from (the phone's), and what it says.
+#[cfg(feature = "phone")]
+pub fn race_spark(s: &State, id: &str, m: &Matchup, colors: (Color, Color)) -> Option<(El, String)> {
+    let points = race_points(s, id, m).filter(|p| p.len() >= 2)?;
+    let (mine, theirs) = (race_steps(&points, true), race_steps(&points, false));
+    let times: Vec<i64> = mine.iter().chain(theirs.iter()).map(|p| p.0).collect();
+    let axis: HashMap<i64, f64> = race_axis(&times).0.into_iter().collect();
+    // From the lowest to the highest: a race that's hardly moved still shows who's ahead.
+    let most = points.iter().map(|p| p.mine.max(p.opponent)).fold(f64::MIN, f64::max);
+    let least = points.iter().map(|p| p.mine.min(p.opponent)).fold(f64::MAX, f64::min);
+    let span = (most - least).max(1.0);
+    let line = canvas_with(move |[w, h], _| {
+        let at = |v: &[(i64, f64)]| {
+            let to = |(t, s): &(i64, f64)| {
+                [(axis.get(t).copied().unwrap_or(1.0) * w as f64) as f32, 1.0 + ((most - s) / span * (h - 2.0) as f64) as f32]
+            };
+            v.iter().map(to).collect::<Vec<[f32; 2]>>()
+        };
+        Shape::new().stroke(at(&theirs), 1.5, colors.1).stroke(at(&mine), 1.5, colors.0)
+    });
+    let changes = lead_changes(&points);
+    Some((line, format!("the lead changed {changes} {}", if changes == 1 { "time" } else { "times" })))
+}
+
+/// `race_card` without its name.
+pub fn race_panel(s: &State, id: &str, m: &Matchup, colors: (Color, Color), narrow: bool, k: Sig) -> Option<El> {
+    use super::signal::{LABEL_3XS, TEXT_XS, TEXT_XS_SEMI, label, panel};
     let o = m.opponent.as_ref()?;
     if !points_league(&m.scoring_type) {
         return None;
     }
     let load = &s.fx.leagues.get(id)?.race;
-    let mut points: Vec<RacePoint> = match load {
-        Load::Ready(p) => p.clone(),
-        Load::Loading => {
-            return Some(
-                col()
-                    .key("race")
-                    .w_full()
-                    .child(section_label("The race", None, None, k))
-                    .child(panel(k).padding(12.0).child(text("Loading…").font(TEXT_XS).color(k.muted))),
-            );
-        }
-        _ => return None,
-    };
-    // The race so far ends at the score the sheet shows now.
-    if points.last().is_none_or(|l| l.mine != m.mine.score || l.opponent != o.score) {
-        points.push(RacePoint { at: chrono::Utc::now().to_rfc3339(), mine: m.mine.score, opponent: o.score });
+    if matches!(load, Load::Loading) {
+        return Some(panel(k).padding(12.0).child(text("Loading…").font(TEXT_XS).color(k.muted)));
     }
     // No race to draw until the score has moved.
-    if points.len() < 2 {
-        return None;
-    }
+    let points = race_points(s, id, m).filter(|p| p.len() >= 2)?;
     let (me_c, them_c) = colors;
     let swatch = |c: Color, name: &str, dot: bool| {
         row()
@@ -901,9 +926,11 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
         1 => "Lead changed 1 time".to_string(),
         n => format!("Lead changed {n} times"),
     };
-    let card = panel(k).padding(12.0).gap(10.0).child(
-        row().w_full().gap(8.0).center_y().justify_between().child(legend).child(text(headline.clone()).font(TEXT_XS_SEMI).color(k.fg)),
-    );
+    let head = row().w_full().gap(8.0).center_y().justify_between().flex_wrap();
+    let card = panel(k)
+        .padding(12.0)
+        .gap(10.0)
+        .child(head.child(legend.flex_wrap().shrink().min_w(0.0)).child(text(headline.clone()).font(TEXT_XS_SEMI).color(k.fg)));
     let mine = race_steps(&points, true);
     let theirs = race_steps(&points, false);
     let times: Vec<i64> = mine.iter().chain(theirs.iter()).map(|p| p.0).collect();
@@ -925,7 +952,8 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
         v.sort_by(|a, b| a.1.total_cmp(&b.1));
         v
     };
-    let tick_times: Vec<String> = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+    let ticks: &[f64] = if narrow { &[0.0, 1.0] } else { &[0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0] };
+    let tick_times: Vec<String> = ticks
         .iter()
         .filter_map(|f| at.iter().min_by(|a, b| (a.1 - f).abs().total_cmp(&(b.1 - f).abs())).map(|p| p.0))
         .map(|t| {
@@ -974,35 +1002,33 @@ pub fn race_card(s: &State, id: &str, m: &Matchup, colors: (Color, Color), k: Si
         _ => String::new(),
     };
     Some(
-        col().key("race").w_full().child(section_label("The race", None, None, k)).child(
-            card.role("img")
-                .label(format!("{} {:.1} to {} {:.1}; the lead changed {changes} times", m.mine.abbrev, m.mine.score, o.abbrev, o.score))
-                .focusable(true)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(
-                            col()
-                                .w(28.0)
-                                .h(150.0)
-                                .justify_between()
-                                .items_end()
-                                .child(text(num(top)).font(LABEL_3XS).color(k.muted).mt(-6.0))
-                                .child(text(num(top / 2.0)).font(LABEL_3XS).color(k.muted))
-                                .child(text("0").font(LABEL_3XS).color(k.muted).mb(-6.0)),
-                        )
-                        .child(chart.w(0.0).grow(1.0).h(150.0)),
-                )
-                .child({
-                    let mut r = row().w_full().pl(34.0).justify_between();
-                    for t in tick_times {
-                        r = r.child(text(t).font(LABEL_3XS).color(k.muted));
-                    }
-                    r
-                })
-                .child(text(span).font(LABEL_3XS).color(k.muted)),
-        ),
+        card.role("img")
+            .label(format!("{} {:.1} to {} {:.1}; the lead changed {changes} times", m.mine.abbrev, m.mine.score, o.abbrev, o.score))
+            .focusable(true)
+            .child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .child(
+                        col()
+                            .w(28.0)
+                            .h(150.0)
+                            .justify_between()
+                            .items_end()
+                            .child(text(num(top)).font(LABEL_3XS).color(k.muted).mt(-6.0))
+                            .child(text(num(top / 2.0)).font(LABEL_3XS).color(k.muted))
+                            .child(text("0").font(LABEL_3XS).color(k.muted).mb(-6.0)),
+                    )
+                    .child(chart.w(0.0).grow(1.0).h(150.0)),
+            )
+            .child({
+                let mut r = row().w_full().pl(34.0).justify_between();
+                for t in tick_times {
+                    r = r.child(text(t).font(LABEL_3XS).color(k.muted));
+                }
+                r
+            })
+            .child(text(span).font(LABEL_3XS).color(k.muted)),
     )
 }
 

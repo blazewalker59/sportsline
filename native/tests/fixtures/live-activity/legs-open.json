@@ -1,0 +1,113 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_1",
+      "league": "NBA",
+      "state": "live",
+      "period": "Q1",
+      "clock": "4:30",
+      "away": {
+        "abbr": "POR",
+        "logo": "nba/por",
+        "color": "#E03A3E",
+        "score": 15
+      },
+      "home": {
+        "abbr": "WAS",
+        "logo": "nba/wsh",
+        "color": "#002B5C",
+        "score": 22
+      },
+      "url": "/?game=gm_1&day=2026-12-26",
+      "winChance": 41
+    }
+  ],
+  "more": 0,
+  "line": {
+    "text": "Owen Clements vs. Lee Sayles (Tom Camden gains possession)",
+    "moment": false,
+    "scored": null
+  },
+  "stakes": [
+    {
+      "kind": "fantasy",
+      "name": "Team Alpha",
+      "versus": "Rivals",
+      "mine": "98.4",
+      "theirs": "87.1",
+      "value": null,
+      "url": "/?scope=fantasy&matchup=lg_1",
+      "starters": [
+        {
+          "name": "Adler",
+          "line": "2 PTS 4 REB",
+          "points": "8.5"
+        },
+        {
+          "name": "Dunmore",
+          "line": "7 PTS 1 AST",
+          "points": "10.0"
+        },
+        {
+          "name": "Sayles",
+          "line": "6 PTS 7 REB",
+          "points": "17.0"
+        }
+      ]
+    },
+    {
+      "kind": "prediction",
+      "name": "Dan Adler: 20+ points · Jo…",
+      "versus": null,
+      "mine": null,
+      "theirs": null,
+      "value": "17%",
+      "url": "/?scope=predictions&prediction=pr_1",
+      "legs": [
+        {
+          "name": "Adler",
+          "stat": "pts",
+          "now": 2,
+          "target": 20,
+          "chance": 58,
+          "state": "open"
+        },
+        {
+          "name": "Marlow",
+          "stat": "pts",
+          "now": 8,
+          "target": 15,
+          "chance": 94,
+          "state": "open"
+        },
+        {
+          "name": "Dawes",
+          "stat": "pts",
+          "now": 3,
+          "target": 20,
+          "chance": 41,
+          "state": "open"
+        },
+        {
+          "name": "Dunmore",
+          "stat": "pts",
+          "now": 7,
+          "target": 15,
+          "chance": 91,
+          "state": "open"
+        },
+        {
+          "name": "York",
+          "stat": "pts",
+          "now": 0,
+          "target": 10,
+          "chance": 80,
+          "state": "open"
+        }
+      ],
+      "moreLegs": 0
+    }
+  ]
+}
