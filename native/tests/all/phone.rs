@@ -146,7 +146,7 @@ fn a_score_moves_and_then_everything_rests() {
     }
     assert_eq!(shown(&rt, "score-away"), "104");
     // Home again: eight live Games, and none of them needs a frame.
-    rt.update(|s, tx| nav::back(s, tx));
+    rt.update(nav::back);
     slide(&mut rt);
     for _ in 0..120 {
         rt.frame(1.0 / 60.0);

@@ -268,6 +268,27 @@ pub fn draw(mut shape: Shape, o: &Look) -> (Shape, [f32; 2]) {
     (shape, [far, y_at(&tip, 1.0)])
 }
 
+/// The lead as it stands and nothing of how it came: a line as far as the Game has gone, and a stem as tall as the lead.
+pub fn stem(mut shape: Shape, o: &Look) -> (Shape, [f32; 2]) {
+    let [x0, y0, w, h] = o.rect;
+    let level = y0 + h * o.dom.mid;
+    let x = x0 + (o.t - o.dom.a) / (o.dom.b - o.dom.a).max(0.01) * w;
+    let lead = o.series.lead(o.series.now, 1e-3);
+    let y = level - lead * h * 0.5 / o.dom.m.max(0.1);
+    let hair = rule(o.dark);
+    shape = shape.rect([x0, level - 0.5, (x - x0).max(0.0), 1.0], hair);
+    let mut dots = x + 6.0;
+    while dots < x0 + w {
+        shape = shape.rect([dots, level - 0.5, 2.0, 1.0], hair);
+        dots += 6.0;
+    }
+    if lead != 0.0 {
+        let kit = o.kits[usize::from(lead < 0.0)];
+        shape = shape.rect([x - 2.0, level.min(y), 4.0, (level - y).abs()], kit.hi);
+    }
+    (shape, [x, y])
+}
+
 /// Where the Game stands: orange while it's on, and nothing else is. `beat` is how far its ring has gone, 0 to 1.
 pub fn dot(mut shape: Shape, at: [f32; 2], r: f32, colour: Color, hole: Color, beat: Option<f32>) -> Shape {
     let [x, y] = at;

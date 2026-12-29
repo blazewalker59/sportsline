@@ -445,7 +445,8 @@ impl Stage {
                 book.last = Some(score);
             }
         }
-        if s.is_demo() {
+        // A development build can see how little the feed alone says.
+        if s.is_demo() && !(cfg!(debug_assertions) && std::env::var_os("SPORTSLINE_FEED_ONLY").is_some()) {
             for g in s.tl.games.values() {
                 let book = self.books.entry(g.id.clone()).or_default();
                 if book.made.is_empty() {
@@ -771,7 +772,11 @@ impl Slot {
                     let (up, down) = series.reach(0.0, series.now);
                     let m = (up.max(down) * 1.2).max(least(league));
                     let dom = Dom { a: 0.0, b: series.axis.end(), m, mid: 0.5 };
-                    (s, end) = ribbon::draw(s, &look([0.0, h - line_h - 6.0, w, line_h], dom, head));
+                    let look = look([0.0, h - line_h - 6.0, w, line_h], dom, head);
+                    // Opened with only its last few Plays to go by: how far it's got and the lead, not a scrap of a line.
+                    let far = series.axis.end();
+                    let scrap = series.from() > far * 0.03 && head - series.from() < far * 0.12;
+                    (s, end) = if scrap { ribbon::stem(s, &look) } else { ribbon::draw(s, &look) };
                     let at = [end[0].clamp(9.0, w - 9.0), end[1]];
                     if live {
                         s = ribbon::dot(s, at, 3.5, lit, self.ground, None);

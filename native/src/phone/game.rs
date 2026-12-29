@@ -264,7 +264,7 @@ fn situation(g: &GameSummary, read: Option<&GameDetail>, k: Sig) -> Option<El> {
             if let Some(p) = d.possession {
                 cells.push(reading("Ball", words(p, k), k));
             }
-            cells.push(reading("Down", words(d.down_distance?, k).color(k.live), k));
+            cells.push(reading("Down", words(d.down_distance?, k), k));
             readings("situation", cells, k)
         }
         SituationDetail::Nhl(h) => {
