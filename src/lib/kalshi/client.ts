@@ -11,7 +11,7 @@
 
 import { signMessage } from './keys'
 import type { SigningKey } from './keys'
-import { fetchWithRetry } from '@/lib/sources/pool'
+import { fetchWithRetry, withDeadline } from '@/lib/sources/pool'
 
 export const KALSHI_HOST = 'https://api.elections.kalshi.com'
 const PREFIX = '/trade-api/v2'
@@ -41,6 +41,9 @@ async function read<T>(res: Response, path: string): Promise<T> {
   }
   return (await res.json()) as T
 }
+
+/** Kalshi is given this long to answer a write. */
+export const WRITE_TIMEOUT_MS = 15_000
 
 /** At least this long between Kalshi requests from one isolate. */
 const MIN_GAP_MS = 120
@@ -79,7 +82,8 @@ export async function signedGet<T>(
 /**
  * A signed write: placing an order (an Agent's approved one, docs/adr/0008,
  * or a Viewer's cash out, docs/adr/0012), or a cash out's quote request.
- * Never retried: a lost reply could mean it went through.
+ * Never retried: a lost reply could mean it went through. Given up on after
+ * WRITE_TIMEOUT_MS, which is a lost reply too, not a refusal (KalshiError).
  */
 async function signedWrite<T>(
   account: KalshiAccount,
@@ -94,27 +98,30 @@ async function signedWrite<T>(
     account.signer,
     `${timestamp}${method}${PREFIX}${path.split('?')[0]}`,
   )
-  const res = await fetch(`${KALSHI_HOST}${PREFIX}${path}`, {
-    method,
-    headers: {
-      accept: 'application/json',
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      'KALSHI-ACCESS-KEY': account.keyId,
-      'KALSHI-ACCESS-TIMESTAMP': timestamp,
-      'KALSHI-ACCESS-SIGNATURE': signature,
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  return withDeadline(WRITE_TIMEOUT_MS, async (signal) => {
+    const res = await fetch(`${KALSHI_HOST}${PREFIX}${path}`, {
+      method,
+      headers: {
+        accept: 'application/json',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        'KALSHI-ACCESS-KEY': account.keyId,
+        'KALSHI-ACCESS-TIMESTAMP': timestamp,
+        'KALSHI-ACCESS-SIGNATURE': signature,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal,
+    })
+    if (!res.ok) {
+      // Kalshi explains a refusal in its body (e.g. insufficient balance).
+      const detail = await res.text().catch(() => '')
+      throw new KalshiError(
+        res.status,
+        `Kalshi ${res.status} for ${path}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
+      )
+    }
+    const text = await res.text()
+    return (text ? JSON.parse(text) : {}) as T
   })
-  if (!res.ok) {
-    // Kalshi explains a refusal in its body (e.g. insufficient balance).
-    const detail = await res.text().catch(() => '')
-    throw new KalshiError(
-      res.status,
-      `Kalshi ${res.status} for ${path}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
-    )
-  }
-  const text = await res.text()
-  return (text ? JSON.parse(text) : {}) as T
 }
 
 export function signedPost<T>(

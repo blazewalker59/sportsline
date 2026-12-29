@@ -169,6 +169,14 @@ export async function readPredictions(
         result: marketBy.get(leg.marketTicker)?.result,
       })),
     )
+    const pricedAt =
+      p.status === 'open' && yes !== null
+        ? pricedAtOf(
+            p.kind === 'combo'
+              ? own.map(({ leg }) => marketBy.get(leg.marketTicker))
+              : [m],
+          )
+        : undefined
     return {
       id: p.id,
       kind: p.kind,
@@ -183,6 +191,7 @@ export async function readPredictions(
       openedAt: p.openedAt,
       settledAt: p.settledAt,
       chance: p.status === 'open' ? forSide(yes, p.side) : null,
+      ...(pricedAt && { pricedAt }),
       entryChance: p.contracts > 0 ? p.cost / p.contracts : null,
       value:
         p.status === 'open'
@@ -238,6 +247,16 @@ export async function readPredictions(
       }),
     }
   })
+}
+
+/** When the oldest of these markets was read; a decided one doesn't age. */
+function pricedAtOf(
+  markets: ReadonlyArray<typeof kalshiMarkets.$inferSelect | undefined>,
+): string | undefined {
+  return markets
+    .flatMap((m) => (m && !m.result ? [m.updatedAt] : []))
+    .sort()
+    .at(0)
 }
 
 /** Rows by key, each group in the rows' order. */

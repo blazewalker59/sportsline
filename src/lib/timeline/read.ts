@@ -10,7 +10,7 @@ import { coverageWhere } from './coverage'
 import { resolveScope } from './scopes'
 import { currentCursor } from './cursor'
 import { viewerReads } from './viewerReads'
-import { hasStakes } from './stakes'
+import { hasOutlook, hasStakes } from './stakes'
 import {
   readStakeIndex,
   withItemStakes,
@@ -91,6 +91,7 @@ export async function readTimeline(
     setup,
     cursor,
     hasStakes: hasStakes(stakes),
+    hasOutlook: hasOutlook(stakes),
   }
   const covered = coverageWhere(follows, {
     includeRoutine: data.includeRoutine,

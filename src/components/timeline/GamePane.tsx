@@ -7,14 +7,20 @@
  */
 
 import { Link } from '@tanstack/react-router'
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { FeedFooter, TimelineFeed } from './TimelineFeed'
+import { ViewTabs } from './LiveBoard'
 import { gameStatusLabel } from './gameStatus'
 import type { FeedEntry, Typing } from '@/lib/timeline/chat'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { GameBox } from '@/lib/model/types'
 import type { GamePreview as Preview } from '@/lib/games/preview'
 import type { GameKalshi } from '@/lib/kalshi/gameLines'
+import type { OutlookOpens } from '@/components/outlook/Outlook'
+import type { GamesView } from '@/components/outlook/view'
+import type { OutlookGame } from '@/lib/outlook/server'
+import { OutlookGameDetail } from '@/components/outlook/Outlook'
+import { GAME_TABS } from '@/components/outlook/view'
 import { BoxBody } from '@/components/games/GameView'
 import { GamePreview } from '@/components/games/GamePreview'
 import { KalshiLines } from '@/components/games/KalshiLines'
@@ -35,6 +41,9 @@ export function GamePane({
   box,
   preview,
   kalshi,
+  outlook,
+  outlookOpens,
+  startOn,
   entries,
   typing,
   wide,
@@ -56,6 +65,11 @@ export function GamePane({
   preview: Preview | null
   /** Until it's over, when Kalshi has it. */
   kalshi: GameKalshi | null
+  /** What the Viewer's stakes still need of it, when they have any here. */
+  outlook: OutlookGame | null
+  outlookOpens: OutlookOpens
+  /** Which it opens on, when there's an Outlook. */
+  startOn: GamesView
   entries: ReadonlyArray<FeedEntry>
   typing: Array<{ typing: Typing; game: GameSummary }>
   /** The two-pane Timeline is showing (useWideTimeline). */
@@ -72,6 +86,8 @@ export function GamePane({
   feedError: boolean
   onFeedRetry: () => void
 }) {
+  const [view, setView] = useState(startOn)
+  const need = game && outlook && view === 'need' ? outlook : null
   const upcoming = game?.status === 'scheduled' && preview !== null
   return (
     <section
@@ -119,40 +135,51 @@ export function GamePane({
       {upcoming && (
         <GamePreview game={game} preview={preview} kalshi={kalshi} />
       )}
-      {game && kalshi && !upcoming && game.status !== 'final' && (
-        <div className="mb-4">
-          <KalshiLines game={game} kalshi={kalshi} />
+      {game && outlook && (
+        <div className="mb-3 flex">
+          <ViewTabs view={view} onView={setView} tabs={GAME_TABS} />
         </div>
       )}
-      {/*
+      {need && game ? (
+        <OutlookGameDetail outlook={need} game={game} opens={outlookOpens} />
+      ) : (
+        <>
+          {game && kalshi && !upcoming && game.status !== 'final' && (
+            <div className="mb-4">
+              <KalshiLines game={game} kalshi={kalshi} />
+            </div>
+          )}
+          {/*
         Beside the feed, the same Play can be on screen twice: only the
         feed names its messages (the pane is one layer of its own).
       */}
-      <FeedNames.Provider value={!wide}>
-        <TimelineFeed
-          entries={entries}
-          typing={typing}
-          gameId={gameId}
-          dimmed={!wide && dimmed}
-          loading={loading}
-          recap={null}
-          readAt={null}
-          dividerAt={-1}
-          newCount={0}
-          onRecap={noop}
-          onLive={noop}
-        />
-      </FeedNames.Provider>
-      <FeedFooter
-        error={feedError}
-        onRetry={onFeedRetry}
-        empty={entries.length === 0 && typing.length === 0 && !upcoming}
-        loading={loading}
-        emptyText="No plays in this game yet."
-        hasMore={false}
-        loadingMore={false}
-        onMore={noop}
-      />
+          <FeedNames.Provider value={!wide}>
+            <TimelineFeed
+              entries={entries}
+              typing={typing}
+              gameId={gameId}
+              dimmed={!wide && dimmed}
+              loading={loading}
+              recap={null}
+              readAt={null}
+              dividerAt={-1}
+              newCount={0}
+              onRecap={noop}
+              onLive={noop}
+            />
+          </FeedNames.Provider>
+          <FeedFooter
+            error={feedError}
+            onRetry={onFeedRetry}
+            empty={entries.length === 0 && typing.length === 0 && !upcoming}
+            loading={loading}
+            emptyText="No plays in this game yet."
+            hasMore={false}
+            loadingMore={false}
+            onMore={noop}
+          />
+        </>
+      )}
     </section>
   )
 }

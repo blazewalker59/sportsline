@@ -121,8 +121,16 @@ A college team in the AP Top 25 when a Game is played. The rank belongs to the G
 _Avoid_: top team, rated
 
 **Stakes**:
-What a Viewer has riding on the night: their Fantasy Matchups' Starters (and their opponents'), the Players and Games in their open Predictions, and their Follows. Each Play is tagged with the Stakes it moved ("★ Your starter · Brunson", a Leg's count so far), and the Timeline can show only the Plays that move the Viewer's own ("Affects me").
+What a Viewer has riding on the night: their Fantasy Matchups' Starters (and their opponents'), the Players and Games in their open Predictions, and their Follows. Each Play is tagged with the Stakes it moved ("★ Your starter · Brunson", a Leg's count so far), and the feed can show **All** of its Plays or only **Mine**: those that move the Viewer's own.
 _Avoid_: bets, exposure
+
+**Feed** and **Need**:
+Games' two views, under the Home board. Feed is the Plays, with All or Mine at the end of its row. Need is what the Viewer still needs, a block for each live Game: the Legs still to be decided, each with what's left ("6 more", "181 left", "Up 3"); in a category league, the count that would take a category; and what each side's Starters have in it. A Leg leaves once it's hit or can't be, and a Combo with a Leg lost needs nothing at all. With nothing at stake live, it says so and lists what's next. Both keep to the filter chosen on Games. The first visit opens on Feed; after that, on the one last chosen on the device. A Viewer with no Stakes is offered neither. A Game with something at stake has the same two on its own page (Need, Plays), where Need has every Leg and Starter.
+_Avoid_: I need, Affects me, Everything (their old names). In code and the API, Need is the **Outlook**.
+
+**Conflict**:
+One Player the Viewer needs opposite things of: a Leg needs more of a stat while their opponent starts them, or less of it while the Viewer does. Marked in Need; the mark opens both sides.
+_Avoid_: hedge, clash
 
 **Home board**:
 Over the feed at every width (on a wide screen, over the feed's column, beside the pane), and the one place the Viewer picks what the Timeline shows. Every tab opens on the same shape: its hero (one card in the tab's own color with its headline: live Games, the portfolio's worth, the Matchup's score; under Games, its filters in it), then what the tab can be narrowed to (its Games, or under Predictions the open Predictions, under Fantasy the Matchups) as a grid or collapsed to one row, the Viewer's choice on the device. Once it scrolls away, the tab's headline and its scores stay pinned under the header. The main navigation's tabs (the tab bar, or the rail) stay the only way between tabs.

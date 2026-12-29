@@ -12,6 +12,7 @@ import { ENTITY_INPUTS, ENTITY_SCHEMAS } from './entityInputs'
 import { gamesInput, timelineInput } from '@/lib/timeline/read'
 import { timelineChangesInput } from '@/lib/timeline/changes'
 import { timelineStakesInput } from '@/lib/timeline/stakesRead'
+import { outlookInput } from '@/lib/outlook/read'
 import { gameDetailInput } from '@/lib/games/read'
 import {
   followInput,
@@ -35,6 +36,7 @@ const API_INPUTS = {
   'timeline.input': timelineInput,
   'timeline-changes.input': timelineChangesInput,
   'timeline-stakes.input': timelineStakesInput,
+  'outlook.input': outlookInput,
   'games.input': gamesInput,
   'game-detail.input': gameDetailInput,
   'follow.input': followInput,
