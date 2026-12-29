@@ -4,6 +4,8 @@ import { RouteErrorPanel } from '@/components/layout/RouteStates'
 import { TimelineScreen } from '@/components/timeline/TimelineScreen'
 import { readStoredScope } from '@/components/timeline/timelineScope'
 import { gameDetailQuery } from '@/lib/games/queries'
+import { nightMorning } from '@/lib/lastNight/morning'
+import { lastNightQuery } from '@/lib/lastNight/server'
 import { parseScope } from '@/lib/model/scope'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import { warm } from '@/lib/routeLoad'
@@ -66,6 +68,8 @@ export const Route = createFileRoute('/')({
     return warm(
       Promise.all([
         prefetchTimeline(queryClient, sportsDay, source),
+        nightMorning(Date.now()) &&
+          queryClient.prefetchQuery(lastNightQuery(today)),
         deps.game && queryClient.prefetchQuery(gameDetailQuery(deps.game)),
       ]),
     )

@@ -13,6 +13,7 @@ import type { PredictionView } from './read'
 import type { TeamRef } from '@/lib/model/timeline'
 import { washColor } from '@/lib/brand/subject'
 import { legTeam } from '@/lib/kalshi/legTeam'
+import { SPREAD, TOTAL, WINNER, WINS, cleanTitle } from '@/lib/kalshi/legTitle'
 import { formatNumber } from '@/lib/time/format'
 import { contrast } from '@/lib/timeline/chat'
 
@@ -107,16 +108,11 @@ export function posterLeg(leg: Leg): PosterLeg {
       ? String(p.current)
       : null
 
-  const title = leg.title
-    .replace(/\s*\(Protected\)/i, '')
-    .replace(/^Full Game: /i, '')
-    .replace(/\?$/, '')
-    .trim()
+  const title = cleanTitle(leg.title)
 
   // "Washington vs Texas Winner", "Arizona vs Los Angeles C … game: Arizona wins"
   const winner =
-    /(?:^|: )([^:]+?) wins$/i.exec(title)?.[1] ??
-    (/ winner$/i.test(title) && team ? fullName : null)
+    WINS.exec(title)?.[1] ?? (WINNER.test(title) && team ? fullName : null)
   if (winner) {
     const right = score !== null && own !== theirs && own > theirs !== no
     const over = other ? `over ${other.abbreviation}` : 'to win'
@@ -127,7 +123,7 @@ export function posterLeg(leg: Leg): PosterLeg {
       team,
     }
   }
-  const spread = /^(.+?) wins by (?:over|more than) ([\d.]+)/i.exec(title)
+  const spread = SPREAD.exec(title)
   if (spread) {
     const covered = own - theirs > Number(spread[2])
     return {
@@ -138,8 +134,7 @@ export function posterLeg(leg: Leg): PosterLeg {
     }
   }
   // "Over 45.5 points scored", "Will there be over 57.5 points scored", "Buffalo over 35.5 points scored"
-  const total =
-    /^(?:will there be )?(.*?)\s*\bover ([\d.]+ .+?)(?: scored)?$/i.exec(title)
+  const total = TOTAL.exec(title)
   if (total) {
     const line = `${no ? 'under' : 'over'} ${total[2]}`
     const whose = total[1].replace(/:$/, '')

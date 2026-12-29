@@ -242,6 +242,92 @@ export const predictionDetailSchema = z
   })
   .meta({ id: 'PredictionDetail' })
 
+const nightSideSchema = z.object({
+  name: z.string(),
+  score: z.number(),
+})
+
+/** `GET /api/v1/last-night`: what the last finished Sports Day came to. */
+export const lastNightSchema = z
+  .object({
+    /** The Sports Day it's about (YYYY-MM-DD). */
+    sportsDay: z.string(),
+    /** Something settled or a Matchup moved: worth a card. */
+    eventful: z.boolean(),
+    /** The Viewer put its card away, on any device. */
+    dismissed: z.boolean(),
+    /** When its card goes by itself: today's first Game, or noon Eastern. */
+    cardUntil: z.string(),
+    /** Null without a Kalshi link. */
+    predictions: z
+      .object({
+        /** The rows' sum; null when one sold isn't priced yet. */
+        total: z.number().nullable(),
+        won: int(),
+        lost: int(),
+        staked: z.number(),
+        /** The largest first, either way. */
+        rows: z.array(
+          z.object({
+            id: z.string(),
+            title: z.string(),
+            /** "$10.00 in · 11.7×". */
+            note: z.string(),
+            /** "Won", "Lost", "Sold" or "Void". */
+            outcome: z.string(),
+            pnl: z.number(),
+          }),
+        ),
+      })
+      .nullable(),
+    /** Null without a Fantasy league. Only those whose scores were kept. */
+    matchups: z
+      .array(
+        z.object({
+          leagueId: z.string(),
+          league: z.string(),
+          mine: nightSideSchema,
+          opponent: nightSideSchema,
+          /** Where the night began; null when that isn't known. */
+          was: z.object({ mine: z.number(), opponent: z.number() }).nullable(),
+          /** Its score changed; null when that isn't known. */
+          moved: z.boolean().nullable(),
+          /** Category leagues: scores are categories won. */
+          categories: z
+            .array(
+              z.object({
+                label: z.string(),
+                mine: z.string(),
+                opponent: z.string(),
+                leader: z.enum(['mine', 'opponent', 'tie']).nullable(),
+              }),
+            )
+            .nullable(),
+        }),
+      )
+      .nullable(),
+    /** The plays that settled Predictions, in the order they came. */
+    moments: z.array(
+      z.object({
+        /** The Timeline item. */
+        id: z.string(),
+        team: z.string(),
+        color: z.string().nullable(),
+        /** "Q4 1:12". */
+        when: z.string(),
+        headline: z.string(),
+        /** The Prediction, and what it came to. */
+        line: z.string(),
+      }),
+    ),
+  })
+  .meta({ id: 'LastNight' })
+
+/** `POST /api/v1/last-night/dismiss`, sent and answered. */
+export const lastNightDismissedSchema = z
+  .object({ sportsDay: z.string() })
+  .meta({ id: 'LastNightDismissed' })
+
 const lineSchema = z.object({
   label: z.string(),
   count: int(),
@@ -568,6 +654,8 @@ export const API_EXTRA_SCHEMAS = {
   'prediction-detail.response': predictionDetailSchema,
   'prediction-record-summary.response': recordSummarySchema,
   'prediction-links.response': kalshiLinksSchema,
+  'last-night.response': lastNightSchema,
+  'last-night-dismiss.response': lastNightDismissedSchema,
   'fantasy-race.response': matchupRaceSchema,
   'fantasy-day.response': matchupDaySchema,
   'fantasy-matchup.response': matchupViewSchema,

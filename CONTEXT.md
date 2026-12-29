@@ -144,6 +144,10 @@ _Avoid_: bookmark, last seen
 What happened while the Viewer was away, offered at the top of the Timeline when they return past their Read Marker: the Finals and the key Plays since then. Dismissing it does not move the Read Marker.
 _Avoid_: recap, digest, summary
 
+**Last night**:
+What the Sports Day before today came to for one Viewer: the Predictions it settled, where it left each Matchup, and the Plays that decided them. Its card is on Games in the morning, until it's dismissed or the day's first Game (noon Eastern if that's earlier); Settings always opens it. A Prediction belongs to the night of the last of its Games to have begun when it settled, one sold early to the night it was sold.
+_Avoid_: recap, daily digest, summary (Catch-up is what happened since the Viewer last looked)
+
 **Reaction**:
 A Viewer's one-emoji response to a Play. Each Viewer has at most one Reaction per Play; reacting again replaces it.
 _Avoid_: like, emote

@@ -60,6 +60,7 @@ import { rowItemName } from '@/components/brand/RowItemMark'
 import { useSwipe } from '@/components/layout/useSwipe'
 import { withoutCourt } from '@/components/fantasy/gameState'
 import { MatchupDetail } from '@/components/fantasy/FantasyParts'
+import { LastNightCard } from '@/components/lastNight/LastNightCard'
 import { StakesProvider } from '@/components/chat/StakeTags'
 import { boardOrder } from '@/lib/timeline/stakes'
 import { ReactionsProvider } from '@/components/chat/Reactions'
@@ -573,6 +574,9 @@ function Timeline({
   // Game's thread.
   const homeTop = home && (
     <div className="flex flex-col">
+      {heroTab === 'all' && isToday && !gameId && viewer && (
+        <LastNightCard today={today} />
+      )}
       {heroTab === 'all' ? (
         <ScopeHero
           tab={heroScope}

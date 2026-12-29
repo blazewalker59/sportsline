@@ -272,6 +272,21 @@ Every pick so far, compactly (`id`, `day`, `kind`, `grade`, `price`, `fair`, `cl
 
 On-demand trend picks (docs/adr/0009) are an Agent's `find_bet` over `/mcp`, not a web screen: there's no endpoint for them here.
 
+### `GET /api/v1/last-night`
+
+Last night: the Sports Day before today, `sportsDay`, for this Viewer.
+
+- `eventful`: something happened in it. `dismissed`: its card was put away, on any device. `cardUntil`: when the card goes by itself, the day's first Game or noon Eastern. Show the card when it's eventful, not dismissed and not yet `cardUntil`, from 6am Eastern.
+- `predictions`: null without a Kalshi link. `rows` are the ones that settled, each with its `title`, `note`, `outcome` and `pnl` after fees; `total` is null while one sold isn't priced yet.
+- `matchups`: null without a Fantasy league. `was` is the score before the night's first Game and `moved` whether it changed, both null when it wasn't read then: say nothing of it, don't guess. `categories` is null in a points league.
+- `moments`: up to four Plays certain to have decided one of its `predictions`, by the score alone.
+
+Schema: `last-night.response.json`.
+
+### `POST /api/v1/last-night/dismiss` (`account`)
+
+`{ "sportsDay": "2026-12-27" }`: put that night's card away on every device. It only moves forward, and no further than last night. Answers with the day it took. Schemas: `last-night-dismiss.input.json`, `last-night-dismiss.response.json`.
+
 ### `GET /api/v1/predictions/{predictionId}`
 
 One Prediction's odds and what moved them, as the web's Prediction sheet draws them: `history` (the Viewer's side's chance, a point a minute, oldest first; a settled one ends at 1 or 0), `entryChance` (what they paid per contract) and `moves` (up to 60 Scoring Plays in its Games, each with its `headline`, `description` and the scoring team's abbreviation and `color`). A win whose profit is certain also has `share`: its image to share (docs/adr/0018) as `post` (1080×1350) and `story` (1080×1920), and `hiddenPost` and `hiddenStory` with no money on them. Each is a `width`, `height`, `background` and `marks` to draw in order from the top left: a `box`, or `text` whose `y` is its baseline (its capitals' middle with `middle`), shrunk to fit `maxWidth`, `tracking` in ems. Else it's null. 404 if it isn't one of theirs. Schemas: `prediction-detail.input.json`, `prediction-detail.response.json`.

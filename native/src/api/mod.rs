@@ -9,6 +9,7 @@ pub mod detail;
 pub mod entity;
 pub mod fantasy_extras;
 pub mod fantasy_stats;
+pub mod last_night;
 pub mod players;
 pub mod plays;
 pub mod record;

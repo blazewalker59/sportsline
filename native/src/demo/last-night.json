@@ -1,0 +1,131 @@
+{
+  "sportsDay": "2026-12-04",
+  "eventful": true,
+  "dismissed": false,
+  "cardUntil": "",
+  "predictions": {
+    "total": 2.8,
+    "won": 1,
+    "lost": 1,
+    "staked": 27.2,
+    "rows": [
+      {
+        "id": "pr_4",
+        "title": "Los Angeles Lakers to lose",
+        "note": "$16.80 in · 1.7×",
+        "outcome": "Won",
+        "pnl": 13.2
+      },
+      {
+        "id": "pr_5",
+        "title": "Bills by over 3.5",
+        "note": "$10.40 in",
+        "outcome": "Lost",
+        "pnl": -10.4
+      }
+    ]
+  },
+  "matchups": [
+    {
+      "leagueId": "fl_espn_nba_points",
+      "league": "Hardwood Heroes",
+      "mine": {
+        "name": "Splash Bros Inc",
+        "score": 1068.5
+      },
+      "opponent": {
+        "name": "Luka at Me Now",
+        "score": 1049.5
+      },
+      "was": {
+        "mine": 702.5,
+        "opponent": 818
+      },
+      "moved": true,
+      "categories": null
+    },
+    {
+      "leagueId": "fl_espn_nba",
+      "league": "Corner Three Club",
+      "mine": {
+        "name": "Nothing But Nets",
+        "score": 6
+      },
+      "opponent": {
+        "name": "Glass Cleaners",
+        "score": 3
+      },
+      "was": {
+        "mine": 4,
+        "opponent": 5
+      },
+      "moved": true,
+      "categories": [
+        {
+          "label": "FG%",
+          "mine": ".474",
+          "opponent": ".466",
+          "leader": "mine"
+        },
+        {
+          "label": "FT%",
+          "mine": ".809",
+          "opponent": ".815",
+          "leader": "opponent"
+        },
+        {
+          "label": "3PM",
+          "mine": "58",
+          "opponent": "55",
+          "leader": "mine"
+        },
+        {
+          "label": "REB",
+          "mine": "201",
+          "opponent": "196",
+          "leader": "mine"
+        },
+        {
+          "label": "AST",
+          "mine": "104",
+          "opponent": "102",
+          "leader": "mine"
+        },
+        {
+          "label": "STL",
+          "mine": "35",
+          "opponent": "31",
+          "leader": "mine"
+        },
+        {
+          "label": "BLK",
+          "mine": "18",
+          "opponent": "25",
+          "leader": "opponent"
+        },
+        {
+          "label": "TO",
+          "mine": "61",
+          "opponent": "60",
+          "leader": "opponent"
+        },
+        {
+          "label": "PTS",
+          "mine": "561",
+          "opponent": "549",
+          "leader": "mine"
+        }
+      ]
+    }
+  ],
+  "moments": [
+    {
+      "id": "DEMOPLAY",
+      "team": "DEN",
+      "color": "#fec524",
+      "when": "Q4 3:20",
+      "headline": "Murray 26′ three. DEN 104–101",
+      "line": "Los Angeles Lakers to lose +$13.20"
+    }
+  ]
+}

@@ -1,0 +1,267 @@
+{
+  "title": "last-night.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/LastNight",
+  "$defs": {
+    "LastNight": {
+      "type": "object",
+      "properties": {
+        "sportsDay": {
+          "type": "string"
+        },
+        "eventful": {
+          "type": "boolean"
+        },
+        "dismissed": {
+          "type": "boolean"
+        },
+        "cardUntil": {
+          "type": "string"
+        },
+        "predictions": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "won": {
+                  "type": "integer"
+                },
+                "lost": {
+                  "type": "integer"
+                },
+                "staked": {
+                  "type": "number"
+                },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string"
+                      },
+                      "pnl": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "note",
+                      "outcome",
+                      "pnl"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "total",
+                "won",
+                "lost",
+                "staked",
+                "rows"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "matchups": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "leagueId": {
+                    "type": "string"
+                  },
+                  "league": {
+                    "type": "string"
+                  },
+                  "mine": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "score": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "score"
+                    ]
+                  },
+                  "opponent": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "score": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "score"
+                    ]
+                  },
+                  "was": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mine": {
+                            "type": "number"
+                          },
+                          "opponent": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "mine",
+                          "opponent"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "moved": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "categories": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "mine": {
+                              "type": "string"
+                            },
+                            "opponent": {
+                              "type": "string"
+                            },
+                            "leader": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "mine",
+                                    "opponent",
+                                    "tie"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "mine",
+                            "opponent",
+                            "leader"
+                          ]
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "leagueId",
+                  "league",
+                  "mine",
+                  "opponent",
+                  "was",
+                  "moved",
+                  "categories"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "moments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "team": {
+                "type": "string"
+              },
+              "color": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "when": {
+                "type": "string"
+              },
+              "headline": {
+                "type": "string"
+              },
+              "line": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "team",
+              "color",
+              "when",
+              "headline",
+              "line"
+            ]
+          }
+        }
+      },
+      "required": [
+        "sportsDay",
+        "eventful",
+        "dismissed",
+        "cardUntil",
+        "predictions",
+        "matchups",
+        "moments"
+      ]
+    }
+  }
+}
