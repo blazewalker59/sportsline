@@ -1,7 +1,7 @@
 /**
  * What Quick lineup shows for the Lineup as it is now: who moves where and
  * for whom, who's out with no one to replace them, and by when. The choice
- * is best.ts's, the times Lineup guard's (docs/adr/0018). Pure.
+ * is best.ts's, the times Lineup guard's (docs/adr/0019). Pure.
  */
 
 import { bestLineup, hasBegun, isOut } from './best'

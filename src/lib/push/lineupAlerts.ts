@@ -1,5 +1,5 @@
 /**
- * Lineup guard's Alerts (docs/adr/0018): after a Viewer's leagues are read,
+ * Lineup guard's Alerts (docs/adr/0019): after a Viewer's leagues are read,
  * tell them of a Starter who's out while there's time to replace them. What
  * to say is fantasy/guard.ts; what's been said is kept with the league, so a
  * thing is said once. Run by their ViewerSync, and nothing else, so two

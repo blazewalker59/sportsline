@@ -1,5 +1,5 @@
 /**
- * Lineup guard's rules (docs/adr/0018): who counts as out, who can take
+ * Lineup guard's rules (docs/adr/0019): who counts as out, who can take
  * their place and by when, and when that's worth an Alert.
  */
 

@@ -1,5 +1,5 @@
 /**
- * Lineup guard (docs/adr/0018): the Viewer's own Starters who are out with
+ * Lineup guard (docs/adr/0019): the Viewer's own Starters who are out with
  * a Game still to come, who can take each one's place, and by when; and
  * which Alert that's worth, if any. Read from the league data a sync has
  * just read. It only ever looks: nothing here changes a Lineup. Pure.

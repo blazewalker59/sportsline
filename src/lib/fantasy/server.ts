@@ -600,7 +600,7 @@ export const makeMove = createServerFn({ method: 'POST' })
 
 /**
  * The Viewer's Lineup now, read from ESPN; null outside ESPN. Quick lineup
- * picks from it (docs/adr/0018).
+ * picks from it (docs/adr/0019).
  */
 export const getLineup = createServerFn({ method: 'GET' })
   .middleware([viewerMiddleware])
