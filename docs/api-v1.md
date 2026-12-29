@@ -242,6 +242,8 @@ A Leg's `status` is `pending`, `won` or `lost`. One that settled in between (a P
 
 An open, priced Prediction has `pricedAt`: when its `chance` and `value` were read from Kalshi. They're read about once a minute while someone is connected. When Kalshi can't be read the last ones stay, and `history` gains no points, so past five minutes say how old they are ("Odds 8m ago") rather than "now".
 
+`status` is `open`, `settled` or `closed`: sold in full before its market settled. A closed one has no `result` (it neither won nor lost), its `pnl` is what the sale made or lost after fees, and `settledAt` is when the last of it was sold; `pnl` is null for the few minutes until Kalshi lists the sale. `sold` is how many contracts were sold early, when any were, so a `settled` one with it was partly sold. `contracts` and `cost` count everything bought, and `payout` everything that came back: sales and settlement, before fees.
+
 `linked` is false (and `connection` null, `predictions` empty) until the Viewer links a read-only Kalshi key in the web app: say so and point them there. `connection.status` is `error` (with `lastError`) when the key stopped working.
 
 ### `GET /api/v1/predictions/record`
@@ -253,6 +255,8 @@ Every Prediction the Viewer has made, compactly, for their Record (the web app b
 The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, each with its stored Matchup (both Lineups, scores, projections; category leagues' categories). Schema: `fantasy.response.json`.
 
 `linked` is false (`espn` and `sleeper` null) until the Viewer links ESPN or Sleeper in the web app. A league with `enabled: false` is one they've turned off; `matchup.asOf` says how old its scores are.
+
+A league has `guard` when a Starter of the Viewer's is out and can still be replaced (docs/adr/0018): `{period, locksAt, out: [{espnId, name, slot, injury, locksAt, in}]}`, `in` being who can start for them or null. Left out otherwise, and once it's 10 minutes old or locked. Its Alert opens `/?scope=fantasy&matchup=<leagueId>&lineup=<period>`: read the Lineup again before showing anything.
 
 ### `GET /api/v1/fantasy/{leagueId}`
 
@@ -445,7 +449,7 @@ ESPN leagues only, for the Viewer's own team, with moves turned on for ESPN in t
 
 Setting the Viewer's own Lineup in an ESPN league (docs/adr/0010, "Lineups"). Needs the same two switches as roster moves to change it; reading needs only `read`. Any other league is 404.
 
-- `GET /api/v1/fantasy/{leagueId}/lineup?period=` (`read`) → `fantasy-lineup.response.json`: the Lineup in one of ESPN's scoring periods (now's if left out), read from ESPN on every call. `rows` is the screen in order. Each Player has ESPN's `lock`, their `games` (`null` if the schedule couldn't be read) and `moves`: every place they can go, each with its `landsOn`. Only `lock.locked` locks a Player; `lock.at` is to show.
+- `GET /api/v1/fantasy/{leagueId}/lineup?period=` (`read`) → `fantasy-lineup.response.json`: the Lineup in one of ESPN's scoring periods (now's if left out), read from ESPN on every call. `rows` is the screen in order. Each Player has ESPN's `lock`, their `games` (`null` if the schedule couldn't be read) and `moves`: every place they can go, each with its `landsOn`. Only `lock.locked` locks a Player; `lock.at` is to show. `adds` says whether an add made now counts in this period, and until when (`until` is null in football).
 - `POST /api/v1/fantasy/{leagueId}/lineup` `{changeId, period, revision, landsOn, moves:[{espnId, toSlotId}]}` → `fantasy-lineup-change.response.json`. `moves` is only who changes slot, made together or not at all. `revision` is the Lineup's; `landsOn` is the `landsOn.period` shown (the later, if they differ). A 200 can be `refused` or `unknown`: read `status`. The same `changeId` is never sent to ESPN twice. 409 `landing_changed`, `player_locked` and `lineup_changed` mean nothing was sent. At most 60 an hour, one at a time in a league.
 - `GET /api/v1/fantasy/{leagueId}/lineup/changes/{changeId}` (`roster`) → the change as it stands. For `unknown`, ESPN is asked again.
 
@@ -603,7 +607,7 @@ The Viewer's Alert level for each source, defaults until changed: `{ following: 
 The same Alerts, sent to the iPhone app through Apple (APNs, docs/adr/0016) by the levels above. They're this phone's: the one the device token signed in on.
 
 - `GET /api/v1/alerts/phone?environment=production` (`read`): `{ available, on }`. `available` is false until the server has an APNs key for that environment: don't ask for permission, and show Alerts as unavailable. `on`: this phone's push token is kept. `environment` is `production` for TestFlight and the App Store, `sandbox` for a build run from Xcode, as its `aps-environment` says.
-- `POST /api/v1/alerts/phone` (`account`): `{ token, environment }`, the APNs device token in hex (64–200 characters). Answers the same. Send it each time iOS hands the app one, at every launch. One a phone: a new one replaces the last, and one another sign-in held moves to this one. Nothing is kept while `available` is false.
+- `POST /api/v1/alerts/phone` (`account`): `{ token, environment, timeZone? }`, the APNs device token in hex (64–200 characters). Answers the same. Send it each time iOS hands the app one, at every launch. One a phone: a new one replaces the last, and one another sign-in held moves to this one. Nothing is kept while `available` is false. `timeZone` (IANA) is for a time an Alert says; without it, Eastern.
 - `POST /api/v1/alerts/phone/remove` (`account`), no body: 204, whether or not there was one.
 
 The token also goes when the app signs out, is revoked on the Agents page or is retired as the oldest device, and when Apple says it's no longer valid. Schemas: `phone-alerts.input.json`, `phone-alerts-on.input.json`, `phone-alerts.response.json`.

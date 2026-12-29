@@ -1062,6 +1062,11 @@ export const predictionViewSchema = z
     result: z.enum(['won', 'lost', 'void']).nullable(),
     payout: z.number().nullable(),
     pnl: z.number().nullable(),
+    /**
+     * Contracts sold before it settled, when any were. `payout` counts what
+     * they brought. All of them: its `status` is `closed`, with no `result`.
+     */
+    sold: z.number().optional(),
     openedAt: z.string(),
     settledAt: z.string().nullable(),
     /** The chance of the Viewer's side now (0–1), if priced. */
@@ -1100,6 +1105,8 @@ export const recordEntrySchema = z
     status: z.enum(['open', 'settled', 'closed']),
     result: z.enum(['won', 'lost', 'void']).nullable(),
     pnl: z.number().nullable(),
+    /** Contracts sold before it settled, when any were. */
+    sold: z.number().optional(),
     /** When it was made (Kalshi's first fill), else first seen. */
     madeAt: z.string(),
     settledAt: z.string().nullable(),
@@ -1272,6 +1279,30 @@ export const matchupViewSchema = z
   })
   .meta({ id: 'Matchup' })
 
+/**
+ * The Viewer's own Starters who are out with a Game still to come, and who
+ * can take their place (docs/adr/0018).
+ */
+export const lineupGuardSchema = z
+  .object({
+    /** ESPN's scoring period it's about: now's. */
+    period: int(),
+    /** When it's too late: the first lock among those who'd move. */
+    locksAt: z.string(),
+    out: z.array(
+      z.object({
+        espnId: int(),
+        name: z.string(),
+        slot: z.string(),
+        injury: z.string(),
+        locksAt: z.string(),
+        /** Who comes off the bench for them; null when no one can. */
+        in: z.object({ espnId: int(), name: z.string() }).nullable(),
+      }),
+    ),
+  })
+  .meta({ id: 'LineupGuard' })
+
 export const fantasyLeagueViewSchema = z
   .object({
     id: z.string(),
@@ -1285,6 +1316,8 @@ export const fantasyLeagueViewSchema = z
     lastError: z.string().nullable(),
     updatedAt: z.string(),
     matchup: matchupViewSchema.nullable(),
+    /** Left out when there's nothing wrong, or it isn't known. */
+    guard: lineupGuardSchema.optional(),
   })
   .meta({ id: 'FantasyLeague' })
 
@@ -1793,6 +1826,13 @@ export const fantasyLineupSchema = z
         .omit({ count: true })
         .extend({ player: lineupEntrySchema.nullable() }),
     ),
+    /**
+     * Whether an add made now would count in this period, and until when:
+     * by the day, its first Game; null in football, or if it isn't known.
+     */
+    adds: z
+      .object({ open: z.boolean(), until: z.string().nullable() })
+      .optional(),
   })
   .meta({ id: 'FantasyLineup' })
 

@@ -25,6 +25,7 @@ import type { WhatIfMatchup } from '@/lib/fantasy/whatIf'
 import type { HistorySeason } from '@/lib/fantasy/history'
 import type { Standings } from '@/lib/fantasy/standings'
 import type { LineupChange } from '@/lib/fantasy/lineup'
+import type { GuardRead, GuardTold } from '@/lib/fantasy/guard'
 import type {
   LandsOn,
   MoveKind,
@@ -398,6 +399,8 @@ export const pushSubscriptions = sqliteTable(
     tokenId: text('token_id').references(() => apiTokens.id, {
       onDelete: 'cascade',
     }),
+    /** Where the device is (IANA), for a time an Alert says. */
+    timeZone: text('time_zone'),
   },
   (table) => [
     index('push_subscriptions_viewer_idx').on(table.viewerId),
@@ -536,6 +539,10 @@ export const predictions = sqliteTable(
     result: text('result').$type<'won' | 'lost' | 'void'>(),
     payout: real('payout'),
     pnl: real('pnl'),
+    /** Contracts sold before it settled; null until that's known. */
+    sold: real('sold'),
+    /** When its fills were last checked for sales (null: not yet). */
+    reconciledAt: text('reconciled_at'),
     openedAt: text('opened_at').notNull(),
     /** When the Viewer first bought in, from Kalshi's fills (null: unknown). */
     tradedAt: text('traded_at'),
@@ -702,6 +709,23 @@ export const fantasyLeagues = sqliteTable(
   },
   (table) => [index('fantasy_leagues_viewer_idx').on(table.viewerId)],
 )
+
+/**
+ * A league's Starters who are out, as its last sync found them, and what
+ * the Viewer has been told (docs/adr/0018). A row only once there's been one.
+ */
+export const lineupGuards = sqliteTable('lineup_guards', {
+  leagueRowId: text('league_row_id')
+    .primaryKey()
+    .references(() => fantasyLeagues.id, { onDelete: 'cascade' }),
+  read: text('read', { mode: 'json' }).$type<GuardRead>().notNull(),
+  told: text('told', { mode: 'json' }).$type<GuardTold | null>(),
+})
+
+/** Who Lineup guard's Alerts are on for, `*` being everyone; empty is off. */
+export const lineupAlertSwitch = sqliteTable('lineup_alert_switch', {
+  viewerId: text('viewer_id').primaryKey(),
+})
 
 /** Each Matchup's Players, mapped to ours: for the Fantasy feed and Alerts. */
 export const fantasyPlayers = sqliteTable(
