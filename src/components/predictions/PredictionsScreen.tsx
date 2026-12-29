@@ -399,7 +399,7 @@ function SettledPredictions({
               <span className="flex flex-col items-end text-right">
                 <span className="text-3xs text-muted uppercase">
                   {p.status === 'closed'
-                    ? 'Closed'
+                    ? 'Sold'
                     : p.result === 'won'
                       ? 'Won'
                       : p.result === 'lost'

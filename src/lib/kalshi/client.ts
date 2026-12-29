@@ -166,6 +166,29 @@ export interface KalshiMarketPosition {
   last_updated_ts?: string
 }
 
+/** Part of an order matched. */
+export interface KalshiFill {
+  fill_id?: string
+  /** The same id, under its older name. */
+  trade_id?: string
+  ticker?: string
+  market_ticker?: string
+  /** The side it bought: buying NO and selling YES are both `no`. */
+  outcome_side?: string
+  /** What `outcome_side` replaced; Kalshi may stop sending these. */
+  action?: string
+  side?: string
+  count_fp?: string
+  yes_price_dollars?: string
+  no_price_dollars?: string
+  fee_cost?: string
+  created_time?: string
+}
+
+/**
+ * How a market settled for this account. Both sides are counted in full:
+ * contracts sold are there as bought of the other side (kalshi/sold.ts).
+ */
 export interface KalshiSettlement {
   ticker: string
   event_ticker?: string
@@ -277,37 +300,26 @@ export async function openPositions(
 }
 
 /**
- * When each of these markets was first bought into: the earliest buy fill.
- * Pages through the Viewer's fills, recent then archived (Kalshi moves
- * older fills to /historical/fills), until every market is found.
+ * The Viewer's fills in these markets: every buy and sale. Pages through all
+ * their fills, recent then archived (Kalshi moves older ones to
+ * /historical/fills).
  */
-export async function firstBuys(
+export async function fillsIn(
   account: KalshiAccount,
   tickers: ReadonlyArray<string>,
-): Promise<Map<string, string>> {
+): Promise<Array<KalshiFill>> {
   const wanted = new Set(tickers)
-  const out = new Map<string, string>()
+  const out: Array<KalshiFill> = []
   for (const path of ['/portfolio/fills', '/historical/fills']) {
     let cursor = ''
     for (let page = 0; page < 20; page++) {
-      const r = await signedGet<{
-        fills?: Array<{
-          ticker?: string
-          market_ticker?: string
-          action?: string
-          created_time?: string
-        }>
-        cursor?: string
-      }>(
+      const r = await signedGet<{ fills?: Array<KalshiFill>; cursor?: string }>(
         account,
         `${path}?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       )
       for (const f of r.fills ?? []) {
         const t = f.ticker ?? f.market_ticker
-        if (!t || !wanted.has(t) || !f.created_time || f.action === 'sell')
-          continue
-        const seen = out.get(t)
-        if (!seen || f.created_time < seen) out.set(t, f.created_time)
+        if (t && wanted.has(t)) out.push(f)
       }
       cursor = r.cursor ?? ''
       if (!cursor) break
