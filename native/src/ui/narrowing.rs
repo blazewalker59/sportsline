@@ -10,6 +10,7 @@
 //! Space narrows the feed (again: widens it), Esc widens it. ⇧] ⇧[ step from anywhere on the
 //! Timeline and ⌘⌫ widens (`app::timeline::COMMANDS`).
 
+use chrono::Utc;
 use rune::{El, KeyEvent, Tx, col, el, row, text};
 
 use super::format::*;
@@ -444,8 +445,9 @@ fn prediction_label(p: &Prediction) -> String {
             t.push_str(&format!(", from {} at entry", pct(e)));
         }
     }
+    let age = p.price_age(Utc::now());
     if let Some(v) = p.value {
-        t.push_str(&format!(". Worth {} now, of a possible {}", money(v), money(p.most())));
+        t.push_str(&format!(". Worth {} {}, of a possible {}", money(v), age.as_deref().unwrap_or("now"), money(p.most())));
     }
     if let Some(pr) = p.legs.iter().find_map(progress_text) {
         t.push_str(&format!(". {pr}"));
@@ -458,6 +460,7 @@ fn leg_glyph(status: &str, k: Sig) -> (&'static str, rune::Color) {
     match status {
         "won" => ("●", k.gain),
         "lost" => ("×", k.live),
+        "between" => ("–", k.muted),
         _ => ("○", k.muted),
     }
 }
@@ -507,10 +510,11 @@ fn prediction_body(p: &Prediction, phone: bool, k: Sig) -> El {
     if combo {
         let mut legs = col().key(format!("narrow-legs-{}", p.id)).w_full().min_w(0.0).gap(4.0);
         for (i, l) in p.legs.iter().take(legs_shown).enumerate() {
-            let (g, gc) = leg_glyph(&l.status, k);
-            let right = match l.status.as_str() {
+            let (g, gc) = leg_glyph(l.state(), k);
+            let right = match l.state() {
                 "won" => "HIT".into(),
                 "lost" => "MISS".into(),
+                "between" => l.chance.map_or("SETTLED".into(), |c| format!("SETTLED {}", pct(c))),
                 _ => l.chance.map(pct).unwrap_or_default(),
             };
             let mut r = row().key(format!("narrow-leg-{}-{i}", p.id)).w_full().min_w(0.0).gap(6.0).items_start();
@@ -575,7 +579,7 @@ fn prediction_body(p: &Prediction, phone: bool, k: Sig) -> El {
             col()
                 .pb(4.0)
                 .child(text(format!("{arrow} {}", mv.abs())).font(TEXT_XS_BOLD).color(tone(mv, k)))
-                .child(label(format!("from {}", pct(e)), k)),
+                .child(label(p.price_age(Utc::now()).unwrap_or_else(|| format!("from {}", pct(e))), k)),
         );
     }
     let mut money_col = col().gap(1.0).items_end().pb(2.0);

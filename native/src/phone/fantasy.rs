@@ -354,7 +354,10 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
             }
         }));
     }
-    Some(page.child(row().mx(-16.0).child(rail.scroll_x().w(0.0).grow(1.0))))
+    let page = page.child(row().mx(-16.0).child(rail.scroll_x().w(0.0).grow(1.0)));
+    #[cfg(feature = "lineup")]
+    let page = page.children(super::lineup::guard::cards(s, k));
+    Some(page)
 }
 
 /// No fantasy account yet. ESPN takes a signed-in browser's cookies, so linking stays on the web.

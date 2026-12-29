@@ -124,6 +124,13 @@ describe('LiveHub', () => {
     expect(ctx.sockets).toHaveLength(0)
   })
 
+  it('counts its open sockets', () => {
+    expect(hub.openSockets()).toBe(0)
+    connect('/live?follows=league:mlb')
+    connect('/live?follows=league:nba')
+    expect(hub.openSockets()).toBe(2)
+  })
+
   it('forwards each socket only the events its filter covers', () => {
     const yankees = connect('/live?follows=team:tm_away')
     const routine = connect('/live?follows=league:mlb&routine=1')

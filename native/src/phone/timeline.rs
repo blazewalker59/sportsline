@@ -190,6 +190,9 @@ fn headline(s: &State, games: &[&GameSummary], k: Sig) -> Headline {
             let worth: f64 = priced.iter().map(|p| p.0).sum();
             let up = worth - priced.iter().map(|p| p.1).sum::<f64>();
             h.figure = money(worth);
+            if let Some(age) = crate::api::accounts::oldest_price(open.iter().copied(), chrono::Utc::now()) {
+                h.line = h.line.map(|l| format!("{l} · prices {age}"));
+            }
             h.aside = Some((
                 signed(up),
                 if up > 0.0 {

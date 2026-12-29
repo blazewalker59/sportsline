@@ -385,6 +385,8 @@ pub struct Target {
     pub play: Option<String>,
     pub prediction: Option<String>,
     pub matchup: Option<String>,
+    /// A Starter is out: the day or week Quick lineup is wanted for.
+    pub lineup: Option<String>,
 }
 
 fn decode(v: &str) -> Option<String> {
@@ -417,6 +419,7 @@ pub fn target(url: &str) -> Target {
             "play" => &mut t.play,
             "prediction" => &mut t.prediction,
             "matchup" => &mut t.matchup,
+            "lineup" => &mut t.lineup,
             _ => continue,
         };
         *at = decode(v);
@@ -443,7 +446,11 @@ fn go(s: &mut State, url: &str, tx: &mut Tx) {
     if let Some(id) = t.matchup {
         nav::open(s, Page::Fantasy, tx);
         if s.fantasy.ready().is_none_or(|f| f.leagues.iter().any(|l| l.id == id)) {
-            nav::open(s, Page::League(id), tx);
+            nav::open(s, Page::League(id.clone()), tx);
+            #[cfg(feature = "lineup")]
+            if let Some(period) = t.lineup {
+                super::lineup::guard::go(s, &id, period.parse().ok(), tx);
+            }
         }
     } else if let Some(id) = t.prediction {
         nav::open(s, Page::Prediction(id), tx);

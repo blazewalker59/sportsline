@@ -29,6 +29,8 @@ import type { Followable } from './followables'
 import type { FollowEntry, ViewerState } from './read'
 import type { LeagueSettings } from '@/lib/model/leagues'
 import { getCloudflareEnv } from '@/lib/db'
+import { ownerAsking } from '@/lib/ops/owner'
+import { isAdmin } from '@/lib/ops/errors'
 import { DEFAULT_LEAGUE_SETTINGS } from '@/lib/model/leagues'
 import { markFirstRunDone } from '@/lib/viewer/prefs'
 
@@ -38,15 +40,19 @@ export type { FollowEntry, ViewerState } from './read'
 /** The session check itself: signed out is an answer here, not an error. */
 export const getViewerState = createServerFn({ method: 'GET' })
   .middleware([optionalViewerMiddleware])
-  .handler(({ context: { viewer, db } }): Promise<ViewerState> => {
+  .handler(async ({ context: { viewer, db } }): Promise<ViewerState> => {
     if (!viewer)
-      return Promise.resolve({
+      return {
         viewer: null,
         follows: [],
         readAt: null,
         leagues: DEFAULT_LEAGUE_SETTINGS,
-      })
-    return readViewerState({ db, env: getCloudflareEnv(), viewer })
+      }
+    const env = getCloudflareEnv()
+    const state = await readViewerState({ db, env, viewer })
+    // Only for an email on the list is it worth reading the session afresh.
+    if (!isAdmin(env, viewer.email) || !(await ownerAsking())) return state
+    return { ...state, isAdmin: true }
   })
 
 /** Skip the first-run Follow picker; it isn't offered again, on any device. */

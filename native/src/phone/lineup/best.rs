@@ -150,6 +150,47 @@ mod tests {
         b.rows.iter_mut().filter_map(|r| r.player.as_mut()).find(|m| m.id() == id).unwrap()
     }
 
+    /// The server names who can start by the same choice (src/lib/fantasy/best.ts): both are held to these.
+    #[test]
+    fn it_chooses_as_the_server_does() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../tests/fixtures/lineup-best.json")).unwrap();
+        assert!(cases.len() > 100);
+        for (n, c) in cases.iter().enumerate() {
+            let mut b = demo(NBA, 0);
+            let lands = serde_json::json!({ "period": b.period.id, "date": null, "isNow": true });
+            b.rows = c["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    let slot = r["slot"].as_i64().unwrap();
+                    let s = b.slots.iter().find(|s| s.slot_id == slot);
+                    let kind = s.map_or(if slot == 12 { Kind::Bench } else { Kind::Starter }, |s| s.kind);
+                    let player = r["id"].as_i64().map(|id| {
+                        let to = r["to"].as_array().unwrap().iter().filter(|_| r["locked"] != true);
+                        let games: Vec<_> = r["games"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|g| serde_json::json!({ "startsAt": g["startsAt"], "tbd": g["tbd"], "home": true }))
+                            .collect();
+                        serde_json::from_value(serde_json::json!({
+                            "espnId": id, "name": "P", "slot": "", "starter": true, "points": null, "projected": r["projected"],
+                            "average": r["average"], "injury": r["injury"], "lock": { "locked": r["locked"] }, "games": games,
+                            "moves": to.map(|t| serde_json::json!({ "slotId": t, "landsOn": lands })).collect::<Vec<_>>(),
+                        }))
+                        .unwrap()
+                    });
+                    super::super::board::Row { slot_id: slot, slot: String::new(), kind, player }
+                })
+                .collect();
+            let owned = c["owned"].as_array().unwrap().iter().map(|x| (x[0].as_i64().unwrap(), x[1].as_f64().unwrap())).collect();
+            let steps: Vec<Vec<i64>> = best(&b, &owned, c["now"].as_i64().unwrap()).unwrap().iter().map(|s| vec![s.man, s.to]).collect();
+            let wanted: Vec<Vec<i64>> = serde_json::from_value(c["steps"].clone()).unwrap();
+            assert_eq!(steps, wanted, "case {n}");
+        }
+    }
+
     fn slot(b: &Board, id: i64) -> i64 {
         b.rows.iter().find(|r| r.player.as_ref().is_some_and(|m| m.id() == id)).unwrap().slot_id
     }

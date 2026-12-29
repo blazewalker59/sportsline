@@ -1,6 +1,7 @@
 //! What the Predictions screens share (predictions/PredictionParts.tsx, lib/kalshi/legTeam.ts):
 //! money and Odds in words, a Leg's glyph and progress, whose a Prediction is, figures in threes.
 
+use chrono::Utc;
 use rune::tok::TextStyle;
 use rune::{Color, El, Span, Tx, col, el, row, text};
 
@@ -122,15 +123,6 @@ pub fn title(side: &str, title: &str, font: TextStyle, k: Sig) -> El {
     wrapping(format!("{not}{title}")).font(font).color(k.fg).spans(vec![Span { color: Some(k.muted), ..Span::new(0, not.len()) }])
 }
 
-pub fn result(p: &Prediction) -> &'static str {
-    match (p.status.as_str(), p.result.as_deref()) {
-        ("closed", _) => "Closed out",
-        (_, Some("won")) => "Won",
-        (_, Some("lost")) => "Lost",
-        _ => "Voided",
-    }
-}
-
 // ---------------------------------------------------------------- Whose it is
 
 /// A Leg's Team in its Game: its Player's, or the one picked.
@@ -158,11 +150,12 @@ pub fn pip(t: &TeamRef, k: Sig) -> El {
 
 // ---------------------------------------------------------------- Legs
 
-/// ● won, ○ lost, ◐ still to play.
-pub fn glyph(status: &str) -> &'static str {
-    match status {
+/// ● won, ○ lost, – settled in between, ◐ still to play.
+pub fn glyph(state: &str) -> &'static str {
+    match state {
         "won" => "●",
         "lost" => "○",
+        "between" => "–",
         _ => "◐",
     }
 }
@@ -172,7 +165,7 @@ pub fn leg_dots(legs: &[Leg], k: Sig) -> El {
     const SHOWN: usize = 6;
     let mut r = row().gap(5.0).center_y();
     for l in legs.iter().take(SHOWN) {
-        r = r.child(text(glyph(&l.status)).font(TEXT_XS).color(if l.status == "lost" { k.muted } else { k.fg }));
+        r = r.child(text(glyph(l.state())).font(TEXT_XS).color(if l.status == "lost" { k.muted } else { k.fg }));
     }
     if legs.len() > SHOWN { r.child(label(format!("+{}", legs.len() - SHOWN), k)) } else { r }
 }
@@ -214,7 +207,13 @@ pub fn odds_meter(p: &Prediction, f: Frame, k: Sig) -> Option<El> {
     if let Some(e) = p.entry_chance {
         under = under.child(label(format!("Got in at {}", pct(e)), k));
     }
-    under = under.child(label(format!("Cash out {}", p.value.map_or("—".into(), money)), k));
+    under = under.child(label(
+        match p.price_age(Utc::now()) {
+            Some(age) => format!("Worth {} {age}", p.value.map_or("—".into(), money)),
+            None => format!("Cash out {}", p.value.map_or("—".into(), money)),
+        },
+        k,
+    ));
     let segments = if f.width < 340.0 { 18 } else { 24 };
     Some(
         col().w_full().min_w(0.0).gap(6.0).child(segmented_meter(now, segments, false, k).label(format!("Odds {}", pct(now)))).child(under),
