@@ -18,6 +18,8 @@ import {
   unique,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
+import type { BigNight } from '@/lib/fantasy/bigNight'
+import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
 import type { FantasySport } from '@/lib/fantasy/sports'
 import type { MatchupView } from '@/lib/fantasy/matchup'
 import type { ScoringLeaders } from '@/lib/fantasy/leaders'
@@ -826,6 +828,43 @@ export const fantasyMoves = sqliteTable(
   (table) => [
     index('fantasy_moves_viewer_idx').on(table.viewerId, table.createdAt),
     index('fantasy_moves_league_idx').on(table.leagueRowId, table.status),
+  ],
+)
+
+/**
+ * An Available player's Big night in one of a Viewer's leagues
+ * (docs/adr/0020): the card, and a record of what an Alert would have
+ * said, kept to judge the bar by.
+ */
+export const fantasyBigNights = sqliteTable(
+  'fantasy_big_nights',
+  {
+    /** `<league row>:<game>:<espn id>`. */
+    id: text('id').primaryKey(),
+    viewerId: text('viewer_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    leagueRowId: text('league_row_id')
+      .notNull()
+      .references(() => fantasyLeagues.id, { onDelete: 'cascade' }),
+    gameId: text('game_id').notNull(),
+    sportsDay: text('sports_day').notNull(),
+    espnId: integer('espn_id').notNull(),
+    playerId: text('player_id').notNull(),
+    player: text('player', { mode: 'json' }).$type<AvailablePlayer>().notNull(),
+    /** Tonight against their normal, as ESPN last had it. */
+    night: text('night', { mode: 'json' }).$type<BigNight>().notNull(),
+    /** What an Alert would have said when it was found. None is sent. */
+    alert: text('alert').notNull(),
+    foundAt: text('found_at').notNull(),
+    /** When ESPN last said the Player is available. */
+    checkedAt: text('checked_at').notNull(),
+    /** When a team in the league was found to have them. */
+    goneAt: text('gone_at'),
+    dismissedAt: text('dismissed_at'),
+  },
+  (table) => [
+    index('fantasy_big_nights_viewer_idx').on(table.viewerId, table.sportsDay),
   ],
 )
 

@@ -60,6 +60,8 @@ export interface WireSeasonStat {
   seasonId?: number
   statSourceId?: number
   statSplitTypeId?: number
+  /** The day (football: the week) a line is for; 0 for a span's. */
+  scoringPeriodId?: number
   appliedTotal?: number
   appliedAverage?: number
   stats?: Record<string, number | string>

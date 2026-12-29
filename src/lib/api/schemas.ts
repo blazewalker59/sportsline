@@ -1243,20 +1243,6 @@ export const sleeperConnectionSchema = z
   .meta({ id: 'SleeperConnection' })
 
 /**
- * `GET /api/v1/fantasy`: the Viewer's ESPN and Sleeper links and their
- * leagues, each with its Matchup. Neither linked: `linked: false`, both
- * connections null and no leagues.
- */
-export const fantasySchema = z
-  .object({
-    linked: z.boolean(),
-    espn: espnConnectionSchema.nullable(),
-    sleeper: sleeperConnectionSchema.nullable(),
-    leagues: z.array(fantasyLeagueViewSchema),
-  })
-  .meta({ id: 'Fantasy' })
-
-/**
  * `GET /api/v1/fantasy/:leagueId`: one of the Viewer's leagues for its
  * page: the league, its Standings and its Scoring leaders.
  */
@@ -1651,6 +1637,48 @@ export const availablePlayerSchema = activityPlayerSchema
     nextGame: nextGameSchema.nullish(),
   })
   .meta({ id: 'AvailablePlayer' })
+
+/** One number on a Big night card, over the Player's normal. */
+export const bigNightFigureSchema = z.object({
+  /** "Points", "3PM", "Rush yards", "Fantasy". */
+  label: z.string(),
+  value: z.string(),
+  /** "12.4 avg", or football's "9.1 proj". */
+  normal: z.string(),
+})
+
+/**
+ * An Available player having a Big night (CONTEXT.md, "Big night"), in
+ * the league it's for.
+ */
+export const bigNightSchema = z
+  .object({
+    id: z.string(),
+    leagueId: z.string(),
+    leagueName: z.string(),
+    sport: fantasySportSchema,
+    /** Available when ESPN was last asked: `waivers` says add or claim. */
+    player: availablePlayerSchema,
+    game: gameSummarySchema,
+    figures: z.array(bigNightFigureSchema),
+  })
+  .meta({ id: 'BigNight' })
+
+/**
+ * `GET /api/v1/fantasy`: the Viewer's ESPN and Sleeper links and their
+ * leagues, each with its Matchup. Neither linked: `linked: false`, both
+ * connections null and no leagues.
+ */
+export const fantasySchema = z
+  .object({
+    linked: z.boolean(),
+    espn: espnConnectionSchema.nullable(),
+    sleeper: sleeperConnectionSchema.nullable(),
+    leagues: z.array(fantasyLeagueViewSchema),
+    /** Available players having a Big night (three at most). */
+    bigNights: z.array(bigNightSchema).optional(),
+  })
+  .meta({ id: 'Fantasy' })
 
 /** `GET /api/v1/fantasy/{leagueId}/players`: a page of the Players tab. */
 export const fantasyPlayersSchema = z

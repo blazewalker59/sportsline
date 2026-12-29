@@ -199,6 +199,48 @@ export async function availablePlayers(
   return res.players ?? []
 }
 
+/**
+ * A few of the league's Players, on a team or not, with tonight's line in
+ * the league's own points, their season's and last 15 days', and in
+ * football their projection for `period`; and the league's scoring period
+ * now.
+ */
+export async function playersNow(
+  session: EspnSession | null,
+  sport: FantasySport,
+  season: number,
+  leagueId: string,
+  ids: ReadonlyArray<number>,
+  period: number | null,
+): Promise<{ players: Array<WireAvailable>; period: number | null }> {
+  const res = await get<{
+    players?: Array<WireAvailable>
+    scoringPeriodId?: number
+  }>(`${leagueUrl(sport, season, leagueId)}?view=kona_player_info`, session, {
+    players: {
+      filterIds: { value: ids },
+      // ESPN answers 400 without a place, an order and a limit.
+      filterSlotIds: { value: Array.from({ length: 26 }, (_, i) => i) },
+      sortPercOwned: { sortPriority: 1, sortAsc: false },
+      filterStatsForTopScoringPeriodIds: {
+        value: 2,
+        additionalValue: [
+          ...statIds(season),
+          ...(sport === 'football' && period !== null
+            ? [`11${season}${period}`]
+            : []),
+        ],
+      },
+      limit: ids.length,
+      offset: 0,
+    },
+  })
+  return {
+    players: res.players ?? [],
+    period: res.scoringPeriodId ?? null,
+  }
+}
+
 /** The pro schedule changes rarely: read it once an hour per sport. */
 const SCHEDULE_TTL_MS = 60 * 60_000
 const schedules = new Map<string, { at: number; wire: WireProSchedule }>()

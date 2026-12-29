@@ -7,6 +7,7 @@
 import { queryOptions } from '@tanstack/react-query'
 import {
   getAvailablePlayers,
+  getBigNights,
   getEspnConnection,
   getFantasy,
   getLeagueActivity,
@@ -50,6 +51,16 @@ export function fantasyQuery() {
     queryFn: () => getFantasy(),
     refetchInterval: REFRESH_MS,
     staleTime: REFRESH_MS / 2,
+  })
+}
+
+/** Available players having a Big night, read as often as the scores move. */
+export function bigNightsQuery() {
+  return queryOptions({
+    queryKey: ['big-nights'] as const,
+    queryFn: () => getBigNights(),
+    refetchInterval: 30_000,
+    staleTime: 15_000,
   })
 }
 

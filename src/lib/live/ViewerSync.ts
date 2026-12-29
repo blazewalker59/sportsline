@@ -32,11 +32,13 @@ import {
 import { UNSETTLED } from '@/lib/agents/proposal'
 import { reconcileTrades } from '@/lib/agents/reconcile'
 import { REFRESHES_PER_MINUTE, hit, hitAllowance } from '@/lib/agents/rateLimit'
+import { syncBigNights } from '@/lib/fantasy/bigNightSync'
 import { syncAccount as syncSleeper } from '@/lib/fantasy/sleeper/sync'
 import { syncAccount as syncEspn } from '@/lib/fantasy/sync'
 import { SPORTS } from '@/lib/fantasy/sports'
 import { refreshPrices, syncAccount as syncKalshi } from '@/lib/kalshi/sync'
 import { UNSETTLED_CASH_OUTS, reconcileCashOuts } from '@/lib/kalshi/cashOutRun'
+import { reportError } from '@/lib/ops/errors'
 import { runJob } from '@/lib/ops/jobs'
 import { sendPredictionAlerts } from '@/lib/push/predictionAlerts'
 
@@ -213,7 +215,13 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
       case 'kalshiPositions':
         return job(() => syncKalshi(env, viewerId))
       case 'espn':
-        return job(() => syncEspn(env, viewerId))
+        // Then who's having a Big night: its failure isn't the sync's.
+        return job(async () => {
+          await syncEspn(env, viewerId)
+          await syncBigNights(env, viewerId).catch((error: unknown) =>
+            reportError(env, 'espn', error, { viewerId, step: 'big-night' }),
+          )
+        })
       case 'sleeper':
         return job(() => syncSleeper(env, viewerId))
       case 'trades':

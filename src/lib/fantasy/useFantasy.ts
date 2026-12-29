@@ -8,6 +8,7 @@ import {
   connectSleeper,
   disconnectEspn,
   disconnectSleeper,
+  dismissBigNight,
   makeMove,
   reorderFantasyLeagues,
   setEspnMoves,
@@ -17,6 +18,7 @@ import {
 } from './server'
 import {
   availablePlayersQuery,
+  bigNightsQuery,
   espnConnectionQuery,
   fantasyQuery,
   moveOptionsQuery,
@@ -137,9 +139,26 @@ export function useMakeMove(leagueId: string) {
         moveOptionsQuery(leagueId),
         availablePlayersQuery(leagueId),
         fantasyLeagueQuery(leagueId),
+        bigNightsQuery(),
       ])
         void queryClient.invalidateQueries({ queryKey })
     },
+  })
+}
+
+/** Hide a Big night card: gone at once, and saved behind. */
+export function useDismissBigNight() {
+  const queryClient = useQueryClient()
+  const { queryKey } = bigNightsQuery()
+  return useMutation({
+    mutationFn: (id: string) => dismissBigNight({ data: { id } }),
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, (old) =>
+        old?.filter((c) => c.id !== id),
+      )
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
   })
 }
 

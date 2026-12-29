@@ -34,8 +34,14 @@ import {
   whoHasIdInput,
 } from './extrasRead'
 import { moveInput, moveOptions, sendMove } from './rosterMoves'
+import {
+  bigNightIdInput,
+  dismissBigNight as dismissBigNightAs,
+  readBigNights,
+} from './bigNightRead'
 import { readAvailablePlayers } from './availableRead'
 import { saveFantasyLeagueSettings } from './leagueSettings'
+import type { BigNightView } from './bigNightRead'
 import type {
   EspnConnection,
   FantasyLeaguePage,
@@ -569,6 +575,23 @@ export const getMoveOptions = createServerFn({ method: 'GET' })
       const row = await viewerLeague(db, viewerId, data.leagueId)
       return row ? moveOptions(getCloudflareEnv(), viewerId, row) : null
     },
+  )
+
+/** The Viewer's Big night cards, as `GET /api/v1/fantasy` has them. */
+export const getBigNights = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .handler(({ context: { db, viewer } }): Promise<Array<BigNightView>> =>
+    readBigNights({ db, env: getCloudflareEnv(), viewer }),
+  )
+
+/** Hide a Big night card, and its Player in that league for a week. */
+export const dismissBigNight = createServerFn({ method: 'POST' })
+  .middleware([viewerMiddleware])
+  .validator((data: { id: string }) =>
+    z.object({ id: bigNightIdInput }).parse(data),
+  )
+  .handler(({ data, context: { db, viewer } }) =>
+    dismissBigNightAs({ db, viewer }, data.id),
   )
 
 const MOVE = moveInput.extend({ leagueId: z.string().max(300) })
