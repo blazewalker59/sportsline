@@ -1,0 +1,113 @@
+{
+  "v": 1,
+  "at": 1798326000,
+  "games": [
+    {
+      "id": "gm_1",
+      "league": "NBA",
+      "state": "live",
+      "period": "Q3",
+      "clock": "4:30",
+      "away": {
+        "abbr": "POR",
+        "logo": "nba/por",
+        "color": "#E03A3E",
+        "score": 61
+      },
+      "home": {
+        "abbr": "WAS",
+        "logo": "nba/wsh",
+        "color": "#002B5C",
+        "score": 57
+      },
+      "url": "/?game=gm_1&day=2026-12-26",
+      "winChance": 59
+    }
+  ],
+  "more": 0,
+  "line": {
+    "text": "Owen Clements vs. Lee Sayles (Tom Camden gains possession)",
+    "moment": false,
+    "scored": null
+  },
+  "stakes": [
+    {
+      "kind": "fantasy",
+      "name": "Team Alpha",
+      "versus": "Rivals",
+      "mine": "98.4",
+      "theirs": "87.1",
+      "value": null,
+      "url": "/?scope=fantasy&matchup=lg_1",
+      "starters": [
+        {
+          "name": "Adler",
+          "line": "2 PTS 4 REB",
+          "points": "8.5"
+        },
+        {
+          "name": "Dunmore",
+          "line": "7 PTS 1 AST",
+          "points": "10.0"
+        },
+        {
+          "name": "Sayles",
+          "line": "6 PTS 7 REB",
+          "points": "17.0"
+        }
+      ]
+    },
+    {
+      "kind": "prediction",
+      "name": "Dan Adler: 20+ points · Jo…",
+      "versus": null,
+      "mine": null,
+      "theirs": null,
+      "value": "0%",
+      "url": "/?scope=predictions&prediction=pr_1",
+      "legs": [
+        {
+          "name": "Blazers",
+          "stat": "win",
+          "now": null,
+          "target": null,
+          "chance": 59,
+          "state": "open"
+        },
+        {
+          "name": "Blazers",
+          "stat": "spread",
+          "now": 4,
+          "target": 3,
+          "chance": 52,
+          "state": "open"
+        },
+        {
+          "name": "Total",
+          "stat": "pts",
+          "now": 118,
+          "target": 220,
+          "chance": 48,
+          "state": "open"
+        },
+        {
+          "name": "Adler",
+          "stat": "first basket",
+          "now": null,
+          "target": null,
+          "chance": null,
+          "state": "missed"
+        },
+        {
+          "name": "York",
+          "stat": "under 10 pts",
+          "now": 6,
+          "target": null,
+          "chance": 35,
+          "state": "open"
+        }
+      ],
+      "moreLegs": 2
+    }
+  ]
+}

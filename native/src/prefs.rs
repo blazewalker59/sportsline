@@ -37,6 +37,21 @@ pub struct Prefs {
     pub dark: Option<bool>,
     /// The Record's range.
     pub range: RangeKey,
+    /// The slate whose "Sharp picks available" was put away (the phone's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharp_dismissed: Option<String>,
+    /// Who finished or skipped the first-run Follow picker (the phone's): their Viewer id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picker_done: Option<String>,
+    /// The race is open on a Matchup (the phone's, where it's one line until it's asked for).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub race_open: bool,
+    /// Who turned Alerts on, on this phone: their Viewer id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alerts_on: Option<String>,
+    /// The live card is switched off, on this phone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub card_off: bool,
     /// Keycap hints on buttons.
     pub shortcut_hints: bool,
 
@@ -60,7 +75,8 @@ pub fn enable() {
     ENABLED.store(true, Ordering::SeqCst);
 }
 
-fn dir() -> Option<PathBuf> {
+/// Where the app keeps its files; None unless it's running for real.
+pub(crate) fn dir() -> Option<PathBuf> {
     if !ENABLED.load(Ordering::SeqCst) || cfg!(test) || rune::is_headless() {
         return None;
     }
@@ -102,6 +118,10 @@ fn read_in(dir: &Path) -> Prefs {
             let k = if k == "shortcut_hints" { "shortcutHints".to_owned() } else { k };
             keys.entry(k).or_insert(v);
         }
+    }
+    // The phone kept its Games filter apart until it and the Mac shared one.
+    if let Some(v) = keys.remove("gamesFilter") {
+        keys.insert("lastLeague".to_owned(), v);
     }
     let prefs = serde_json::from_value(Value::Object(keys)).unwrap_or_else(|e| {
         log::info("prefs", format!("unreadable, using defaults: {e}"));

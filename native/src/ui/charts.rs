@@ -15,8 +15,8 @@ use crate::api::teams::TeamGame;
 use crate::api::{GameSummary, ItemKind, ItemStatus, League, Side, TimelineItem};
 use crate::app::entity::scoring_plays;
 
-/// The plot box every chart draws into (points).
-const W: f32 = 336.0;
+/// The plot box every chart draws into in the Mac's pane (points).
+pub const W: f32 = 336.0;
 const LEFT: f32 = 30.0;
 const RIGHT: f32 = 8.0;
 const TOP: f32 = 6.0;
@@ -32,7 +32,7 @@ pub fn circle_points(cx: f32, cy: f32, r: f32, n: usize) -> Vec<[f32; 2]> {
 }
 
 /// The smallest round number (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 × 10ⁿ) at least `v`: a y axis's top.
-fn nice_max(v: f64) -> f64 {
+pub(crate) fn nice_max(v: f64) -> f64 {
     if v <= 0.0 {
         return 1.0;
     }
@@ -45,8 +45,9 @@ fn ticks(max: f64) -> usize {
     [4usize, 5, 3, 2].into_iter().find(|n| (max / *n as f64).fract() == 0.0).unwrap_or(1)
 }
 
-fn x_of(v: f64, max: f64) -> f32 {
-    LEFT + (v / if max > 0.0 { max } else { 1.0 }) as f32 * (W - LEFT - RIGHT)
+/// Where `v` of `max` falls across a plot `w` wide.
+fn x_in(v: f64, max: f64, w: f32) -> f32 {
+    LEFT + (v / if max > 0.0 { max } else { 1.0 }) as f32 * (w - LEFT - RIGHT)
 }
 
 fn y_of(v: f64, min: f64, max: f64, h: f32, bottom: f32) -> f32 {
@@ -55,7 +56,7 @@ fn y_of(v: f64, min: f64, max: f64, h: f32, bottom: f32) -> f32 {
 }
 
 /// A polyline as dashes (`on`, `off` long): Rune strokes are solid.
-fn dashed(mut shape: Shape, pts: &[[f32; 2]], on: f32, off: f32, width: f32, color: Color) -> Shape {
+pub(crate) fn dashed(mut shape: Shape, pts: &[[f32; 2]], on: f32, off: f32, width: f32, color: Color) -> Shape {
     let mut drawing = true;
     let mut left = on;
     for w in pts.windows(2) {
@@ -212,29 +213,44 @@ pub fn build_flow(items: &[TimelineItem], league: League) -> Flow {
     Flow { away, home, scores, segments, end }
 }
 
-/// The Game flow chart (the web's GameFlow): each team's score as a stepped line (home ink,
-/// away muted and dashed), a dot on each Scoring Play (not in basketball), segments along the
-/// bottom, the lines' ends lit while live, and a key-play panel stepping through the scoring.
-pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>, k: Sig) -> Option<El> {
-    let flow = build_flow(items, game.league);
-    if flow.end < 2.0 {
-        return None;
-    }
+/// Basketball scores too often for a dot each.
+pub fn flow_dots(league: League) -> bool {
+    !matches!(league, League::Nba | League::Cbb)
+}
+
+/// The scoring play nearest a tap `x` points into a plot `w` wide.
+#[cfg(feature = "phone")]
+pub fn flow_nearest(flow: &Flow, x: f32, w: f32) -> Option<&FlowScore> {
+    let off = |s: &&FlowScore| (x_in(s.x, flow.end, w) - x).abs();
+    flow.scores.iter().min_by(|a, b| off(a).total_cmp(&off(b)))
+}
+
+/// The flow's plot, `w` wide: each team's score as a stepped line (home ink, away muted and
+/// dashed), a dot on each Scoring Play (not in basketball), segments along the bottom, and the
+/// lines' ends lit while live.
+pub fn flow_plot(game: &GameSummary, flow: &Flow, pick: Option<&str>, w: f32, k: Sig) -> El {
     let live = game.status == "live" || game.status == "delayed";
-    let dots = !matches!(game.league, League::Nba | League::Cbb);
-    let (away, home) = (game.away_team.abbreviation.clone(), game.home_team.abbreviation.clone());
+    let dots = flow_dots(game.league);
     let (h, bottom) = (170.0f32, 22.0f32);
     let ymax = nice_max(flow.away.iter().chain(&flow.home).map(|s| s.score).fold(0.0, f64::max));
-    let pt = |x: f64, score: f64| [x_of(x, flow.end), y_of(score, 0.0, ymax, h, bottom)];
+    let x_of = |v: f64| x_in(v, flow.end, w);
+    let pt = |x: f64, score: f64| [x_of(x), y_of(score, 0.0, ymax, h, bottom)];
 
     let n = ticks(ymax);
-    let mut shape = Shape::new().view_box(W, h);
+    let mut shape = Shape::new().view_box(w, h);
     for t in 0..=n {
         let y = y_of(ymax * t as f64 / n as f64, 0.0, ymax, h, bottom);
-        shape = shape.line([LEFT, y], [W - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
+        shape = shape.line([LEFT, y], [w - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
     }
+    // A Play the feed put right late can drop back a segment: each starts once.
+    let mut starts: Vec<&FlowSegment> = vec![];
     for s in &flow.segments {
-        let x = x_of(s.x, flow.end);
+        if !starts.iter().any(|had| had.label == s.label) {
+            starts.push(s);
+        }
+    }
+    for s in &starts {
+        let x = x_of(s.x);
         shape = shape.line([x, TOP], [x, h - bottom], 1.0, LineCap::Butt, k.border.alpha(0.45));
     }
     let line = |steps: &[FlowStep]| steps.iter().map(|s| pt(s.x, s.score)).collect::<Vec<_>>();
@@ -276,21 +292,28 @@ pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>
             }
         }
     }
-    let mut overlay = el().absolute(0.0, 0.0).size(W, h);
+    let mut overlay = el().absolute(0.0, 0.0).size(w, h);
     for t in 0..=n {
         let v = ymax * t as f64 / n as f64;
         let y = y_of(v, 0.0, ymax, h, bottom);
         overlay = overlay.child(text(num(v)).font(LABEL_LIGHT).color(k.muted).absolute(0.0, y - 7.0).w(LEFT - 6.0).align(Align::End));
     }
-    for s in &flow.segments {
-        let x = x_of(s.x, flow.end);
+    // A label that would run into the one before it is left out (a segment two Plays long).
+    let mut last = f32::MIN;
+    for s in &starts {
+        let x = x_of(s.x);
+        if x - last < 20.0 {
+            continue;
+        }
+        last = x;
         overlay = overlay.child(
             text(s.label.clone()).font(LABEL_LIGHT).color(k.muted).absolute(x - 18.0, h - bottom + 5.0).w(36.0).align(Align::Center),
         );
     }
+    let (away, home) = (&game.away_team.abbreviation, &game.home_team.abbreviation);
     let leader = match game.score.away.total_cmp(&game.score.home) {
-        std::cmp::Ordering::Greater => Some(away.as_str()),
-        std::cmp::Ordering::Less => Some(home.as_str()),
+        std::cmp::Ordering::Greater => Some(away),
+        std::cmp::Ordering::Less => Some(home),
         std::cmp::Ordering::Equal => None,
     };
     let aria = format!(
@@ -299,7 +322,20 @@ pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>
         num(game.score.home),
         leader.map(|l| format!(", {l} leading")).unwrap_or_default()
     );
-    let chart = el().key("flow-plot").size(W, h).role("img").label(aria).child(canvas(shape).size(W, h)).child(overlay);
+    el().key("flow-plot").size(w, h).role("img").label(aria).child(canvas(shape).size(w, h)).child(overlay)
+}
+
+/// The Game flow chart (the web's GameFlow): the plot, and a key-play panel stepping through
+/// the scoring.
+pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>, k: Sig) -> Option<El> {
+    let flow = build_flow(items, game.league);
+    if flow.end < 2.0 {
+        return None;
+    }
+    let live = game.status == "live" || game.status == "delayed";
+    let dots = flow_dots(game.league);
+    let (away, home) = (game.away_team.abbreviation.clone(), game.home_team.abbreviation.clone());
+    let chart = flow_plot(game, &flow, pick, W, k);
     let status = if live {
         " · LIVE"
     } else if game.status == "final" {
@@ -314,7 +350,7 @@ pub fn flow_chart(game: &GameSummary, items: &[TimelineItem], pick: Option<&str>
     headline = headline.child(value(format!("{away} {} – {} {home}{status}", num(game.score.away), num(game.score.home)), k));
     let mut card =
         chart_card("flow-chart", vec![(away.clone(), k.muted, Swatch::Dash), (home.clone(), k.fg, Swatch::Line)], Some(headline), chart, k);
-    if leader.is_none() && game.status == "final" {
+    if game.score.away == game.score.home && game.status == "final" {
         card = card.child(text("Tied at the end").font(LABEL_LIGHT).color(k.muted));
     }
     if dots && !flow.scores.is_empty() {
@@ -372,20 +408,20 @@ fn key_play_panel(item: Option<&TimelineItem>, at: Option<usize>, count: usize, 
 
 /// A Player's recent form (the web's PlayerForm): their headline stat per game as bars, oldest to
 /// newest, against their average as a dashed rule; above-average bars ink, the latest lit.
-pub fn player_form(form: &Form, recent: &[RecentGame], k: Sig) -> Option<El> {
+pub fn player_form(form: &Form, recent: &[RecentGame], w: f32, k: Sig) -> Option<El> {
     let bars: Vec<(f64, &RecentGame)> = recent.iter().rev().filter_map(|g| g.value.map(|v| (v, g))).collect();
     if bars.len() < 2 {
         return None;
     }
     let (h, bottom) = (130.0f32, 22.0f32);
     let ymax = nice_max(bars.iter().map(|(v, _)| *v).fold(form.average.unwrap_or(0.0), f64::max));
-    let band = (W - LEFT - RIGHT) / bars.len() as f32;
+    let band = (w - LEFT - RIGHT) / bars.len() as f32;
     let bar_w = (band * 0.6).min(28.0);
     let n = ticks(ymax).min(4);
-    let mut shape = Shape::new().view_box(W, h);
+    let mut shape = Shape::new().view_box(w, h);
     for t in 0..=n {
         let y = y_of(ymax * t as f64 / n as f64, 0.0, ymax, h, bottom);
-        shape = shape.line([LEFT, y], [W - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
+        shape = shape.line([LEFT, y], [w - RIGHT, y], 1.0, LineCap::Butt, if t == 0 { k.border } else { k.border.alpha(0.55) });
     }
     let y0 = y_of(0.0, 0.0, ymax, h, bottom);
     for (i, (v, _)) in bars.iter().enumerate() {
@@ -403,16 +439,18 @@ pub fn player_form(form: &Form, recent: &[RecentGame], k: Sig) -> Option<El> {
     }
     if let Some(avg) = form.average {
         let y = y_of(avg, 0.0, ymax, h, bottom);
-        shape = dashed(shape, &[[LEFT, y], [W - RIGHT, y]], 4.0, 3.0, 1.25, k.fg.alpha(0.7));
+        shape = dashed(shape, &[[LEFT, y], [w - RIGHT, y]], 4.0, 3.0, 1.25, k.fg.alpha(0.7));
     }
-    let mut overlay = el().absolute(0.0, 0.0).size(W, h);
+    let mut overlay = el().absolute(0.0, 0.0).size(w, h);
     for t in 0..=n {
         let v = ymax * t as f64 / n as f64;
         let y = y_of(v, 0.0, ymax, h, bottom);
         overlay = overlay
             .child(text(stat(v, &form.label)).font(LABEL_LIGHT).color(k.muted).absolute(0.0, y - 7.0).w(LEFT - 6.0).align(Align::End));
     }
-    for (i, (_, g)) in bars.iter().enumerate() {
+    // As many opponents under the bars as have room.
+    let every = (bars.len() as f32 * 34.0 / (w - LEFT - RIGHT)).ceil().max(1.0) as usize;
+    for (i, (_, g)) in bars.iter().enumerate().filter(|(i, _)| (bars.len() - 1 - i).is_multiple_of(every)) {
         let cx = LEFT + band * (i as f32 + 0.5);
         let tick = format!("{}{}", if g.home { "" } else { "@" }, g.opponent);
         overlay =
@@ -421,10 +459,10 @@ pub fn player_form(form: &Form, recent: &[RecentGame], k: Sig) -> Option<El> {
     let values: Vec<String> = bars.iter().map(|(v, g)| format!("{} {}", g.opponent, stat(*v, &form.label))).collect();
     let chart = el()
         .key("form-plot")
-        .size(W, h)
+        .size(w, h)
         .role("img")
         .label(format!("{} by game, oldest first: {}", form.label, values.join(", ")))
-        .child(canvas(shape).size(W, h))
+        .child(canvas(shape).size(w, h))
         .child(overlay);
     let mut legend = vec![(form.label.to_uppercase(), k.fg, Swatch::Box)];
     if let Some(avg) = form.average {
@@ -442,7 +480,7 @@ fn stat(v: f64, label: &str) -> String {
 
 /// A Team's season so far (the web's TeamResults): each Final's margin as a bar, up for a win
 /// and down for a loss, oldest to newest (the last 20), the latest lit.
-pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
+pub fn team_results(games: &[TeamGame], w: f32, k: Sig) -> Option<El> {
     let finals: Vec<&TeamGame> = games.iter().filter(|g| g.status == "final" && g.result.is_some()).collect();
     let bars = &finals[finals.len().saturating_sub(20)..];
     if bars.len() < 2 {
@@ -452,15 +490,15 @@ pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
     let margins: Vec<f64> = bars.iter().map(|g| (g.score.team - g.score.opponent) as f64).collect();
     let top = nice_max(margins.iter().fold(1.0f64, |m, v| m.max(v.abs())));
     let (ymin, ymax) = (-top, top);
-    let band = (W - LEFT - RIGHT) / bars.len() as f32;
+    let band = (w - LEFT - RIGHT) / bars.len() as f32;
     let bar_w = (band * 0.6).min(22.0);
     let y0 = y_of(0.0, ymin, ymax, h, bottom);
-    let mut shape = Shape::new().view_box(W, h);
+    let mut shape = Shape::new().view_box(w, h);
     for v in [ymin, ymax] {
         let y = y_of(v, ymin, ymax, h, bottom);
-        shape = shape.line([LEFT, y], [W - RIGHT, y], 1.0, LineCap::Butt, k.border.alpha(0.55));
+        shape = shape.line([LEFT, y], [w - RIGHT, y], 1.0, LineCap::Butt, k.border.alpha(0.55));
     }
-    shape = shape.line([LEFT, y0], [W - RIGHT, y0], 1.0, LineCap::Butt, k.fg.alpha(0.35));
+    shape = shape.line([LEFT, y0], [w - RIGHT, y0], 1.0, LineCap::Butt, k.fg.alpha(0.35));
     for (i, (g, m)) in bars.iter().zip(&margins).enumerate() {
         let cx = LEFT + band * (i as f32 + 0.5);
         let y1 = y_of(*m, ymin, ymax, h, bottom);
@@ -475,8 +513,8 @@ pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
         };
         shape = shape.rounded_rect([cx - bar_w / 2.0, y, bar_w, hh], 2.0, color);
     }
-    let every = bars.len().div_ceil(8);
-    let mut overlay = el().absolute(0.0, 0.0).size(W, h);
+    let every = bars.len().div_ceil((w / 42.0) as usize);
+    let mut overlay = el().absolute(0.0, 0.0).size(w, h);
     for v in [ymax, 0.0, ymin] {
         let y = y_of(v, ymin, ymax, h, bottom);
         overlay = overlay.child(text(signed(v)).font(LABEL_LIGHT).color(k.muted).absolute(0.0, y - 7.0).w(LEFT - 6.0).align(Align::End));
@@ -491,10 +529,10 @@ pub fn team_results(games: &[TeamGame], k: Sig) -> Option<El> {
     let net: f64 = margins.iter().sum();
     let chart = el()
         .key("results-plot")
-        .size(W, h)
+        .size(w, h)
         .role("img")
         .label(format!("Last {} results: {wins} won, {} lost, net {}", bars.len(), bars.len() - wins, signed(net)))
-        .child(canvas(shape).size(W, h))
+        .child(canvas(shape).size(w, h))
         .child(overlay);
     Some(chart_card(
         "results-chart",

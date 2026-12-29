@@ -285,7 +285,12 @@ impl Client {
 }
 
 /// The Mac's IANA zone ("America/New_York"), from /etc/localtime; UTC when it can't be read.
+/// An iPhone's link may not name its zone: the system is asked there.
 pub fn local_zone() -> String {
+    #[cfg(feature = "phone")]
+    if let Ok(z) = iana_time_zone::get_timezone() {
+        return z;
+    }
     std::fs::read_link("/etc/localtime")
         .ok()
         .and_then(|p| {

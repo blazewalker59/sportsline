@@ -83,6 +83,33 @@ pub fn section(s: &State, k: Sig) -> Option<El> {
     Some(col().key("narrow-section").w_full().min_w(0.0).gap(8.0).child(head).child(group))
 }
 
+/// One card, `width` across, for the phone's rail.
+#[cfg(feature = "phone")]
+pub(crate) fn phone_card(s: &State, n: &Narrow, width: f32, k: Sig) -> Option<El> {
+    let on = s.view.narrow.as_ref() == Some(n);
+    let (said, body) = match n {
+        Narrow::Prediction(id) => {
+            let p = s.preds.ready()?.0.predictions.iter().find(|p| &p.id == id)?;
+            (prediction_label(p), prediction_body(p, true, k))
+        }
+        Narrow::Matchup(id) => {
+            let l = s.fantasy.ready()?.leagues.iter().find(|l| &l.id == id)?;
+            let m = l.matchup.as_ref()?;
+            let in_play = starters_in_play(s, m);
+            (matchup_label(l, m, in_play), matchup_body(l, m, in_play, true, k))
+        }
+    };
+    let c = panel_look(card_key(narrow_key(n), said, on, body).w(width), k);
+    Some(if on { c.border(2.0, k.fg) } else { c.border(1.0, k.border) })
+}
+
+/// An open Prediction as its card reads, `width` across, on a Player's or Team's screen.
+#[cfg(feature = "phone")]
+pub(crate) fn prediction_card(p: &Prediction, width: f32, k: Sig) -> El {
+    let c = col().key(format!("prediction-{}", p.id)).role("listitem").label(prediction_label(p));
+    panel_look(c, k).w(width).min_w(0.0).padding(14.0).gap(10.0).radius(16.0).border(1.0, k.border).child(prediction_body(p, true, k))
+}
+
 /// The cards' own keys: ↑ ↓ a row up or down (the group's arrows move one card), Esc widens.
 fn card_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx, keys: &[String], rail: bool) -> bool {
     use rune::Key;
@@ -112,7 +139,7 @@ fn card(s: &State, n: &Narrow, k: Sig) -> Option<El> {
     match n {
         Narrow::Prediction(id) => {
             let p = s.preds.ready()?.0.predictions.iter().find(|p| &p.id == id)?;
-            Some(shell(narrow_key(n), prediction_label(p), on, k, prediction_body(p, k)).on_press({
+            Some(shell(narrow_key(n), prediction_label(p), on, k, prediction_body(p, false, k)).on_press({
                 let n = n.clone();
                 move |s: &mut State| s.narrow(Some(n.clone()))
             }))
@@ -121,7 +148,7 @@ fn card(s: &State, n: &Narrow, k: Sig) -> Option<El> {
             let l = s.fantasy.ready()?.leagues.iter().find(|l| &l.id == id)?;
             let m = l.matchup.as_ref()?;
             let in_play = starters_in_play(s, m);
-            Some(shell(narrow_key(n), matchup_label(l, m, in_play), on, k, matchup_body(l, m, in_play, k)).on_press({
+            Some(shell(narrow_key(n), matchup_label(l, m, in_play), on, k, matchup_body(l, m, in_play, false, k)).on_press({
                 let n = n.clone();
                 move |s: &mut State| s.narrow(Some(n.clone()))
             }))
@@ -131,7 +158,12 @@ fn card(s: &State, n: &Narrow, k: Sig) -> Option<El> {
 
 /// A card: recessed in the hero, raised and ringed in ink when it's what the feed shows.
 fn shell(key: String, label: String, on: bool, k: Sig, body: El) -> El {
-    let c = col()
+    let c = card_key(key, label, on, body);
+    if on { panel_look(c, k).border(2.0, k.fg) } else { well(c, k).border(1.0, k.border).hover_fill(k.well.mix(k.fg, 0.04)) }
+}
+
+fn card_key(key: String, label: String, on: bool, body: El) -> El {
+    col()
         .key(key)
         .role("button")
         .label(label)
@@ -145,8 +177,7 @@ fn shell(key: String, label: String, on: bool, k: Sig, body: El) -> El {
         .gap(10.0)
         .radius(16.0)
         .press_scale(0.98)
-        .child(body);
-    if on { panel_look(c, k).border(2.0, k.fg) } else { well(c, k).border(1.0, k.border).hover_fill(k.well.mix(k.fg, 0.04)) }
+        .child(body)
 }
 
 fn panel_look(e: El, k: Sig) -> El {
@@ -226,7 +257,8 @@ fn team_avatar(side: &MatchupSide, mine: bool, size: f32, k: Sig) -> El {
     .label(side.name.trim().to_string())
 }
 
-fn matchup_body(l: &FantasyLeague, m: &Matchup, in_play: (usize, usize), k: Sig) -> El {
+/// `phone`: as the web's are on one, names without their avatars.
+fn matchup_body(l: &FantasyLeague, m: &Matchup, in_play: (usize, usize), phone: bool, k: Sig) -> El {
     let name = league_name(l, m);
     // The league: its sport's mark and provider, in the label face, apart from the teams.
     let mut league = row().w_full().gap(8.0).center_y().min_w(0.0);
@@ -279,7 +311,7 @@ fn matchup_body(l: &FantasyLeague, m: &Matchup, in_play: (usize, usize), k: Sig)
             .gap(8.0)
             .center_y()
             .min_w(0.0)
-            .child(team_avatar(s, mine, 28.0, k))
+            .children((!phone).then(|| team_avatar(s, mine, 28.0, k)))
             .child(
                 col()
                     .w(0.0)
@@ -413,7 +445,7 @@ fn prediction_label(p: &Prediction) -> String {
         }
     }
     if let Some(v) = p.value {
-        t.push_str(&format!(". Worth {} now, pays {}", money(v), money(p.contracts)));
+        t.push_str(&format!(". Worth {} now, of a possible {}", money(v), money(p.most())));
     }
     if let Some(pr) = p.legs.iter().find_map(progress_text) {
         t.push_str(&format!(". {pr}"));
@@ -440,7 +472,11 @@ fn leg_team(l: &Leg) -> Option<&crate::api::TeamRef> {
 /// Legs shown on a combo's card before "+N more".
 const LEGS_SHOWN: usize = 5;
 
-fn prediction_body(p: &Prediction, k: Sig) -> El {
+/// `phone`: as the web's cards are on one (three Legs, a line each; what it pays is on its own
+/// screen; the figures at the foot, so cards of a height line up).
+fn prediction_body(p: &Prediction, phone: bool, k: Sig) -> El {
+    let tone = |d: f64, k: Sig| if phone && d < 0.0 { k.negative } else { tone(d, k) };
+    let legs_shown = if phone { 3 } else { LEGS_SHOWN };
     let games = leg_games(p);
     let live = games.iter().any(|g| is_live(g));
     let hit = p.legs.iter().filter(|l| l.status == "won").count();
@@ -448,10 +484,11 @@ fn prediction_body(p: &Prediction, k: Sig) -> El {
     // What it is and its Games: a combo's legs and hits, or a single's Game with its marks.
     let mut head = row().w_full().gap(6.0).center_y().min_w(0.0).child(led(live));
     if !combo && let Some(g) = games.first() {
-        head = head
-            .child(images::league_logo(g.league, 14.0))
-            .child(images::team_logo(&g.away_team, 16.0))
-            .child(images::team_logo(&g.home_team, 16.0));
+        // A phone's card has room for the Game's clock or the league's mark.
+        if !phone {
+            head = head.child(images::league_logo(g.league, 14.0));
+        }
+        head = head.child(images::team_logo(&g.away_team, 16.0)).child(images::team_logo(&g.home_team, 16.0));
     }
     if combo {
         head = head.child(label(format!("{} legs · {hit} hit", p.legs.len()), k));
@@ -469,7 +506,7 @@ fn prediction_body(p: &Prediction, k: Sig) -> El {
     let mut c = col().w_full().min_w(0.0).gap(8.0).child(head);
     if combo {
         let mut legs = col().key(format!("narrow-legs-{}", p.id)).w_full().min_w(0.0).gap(4.0);
-        for (i, l) in p.legs.iter().take(LEGS_SHOWN).enumerate() {
+        for (i, l) in p.legs.iter().take(legs_shown).enumerate() {
             let (g, gc) = leg_glyph(&l.status, k);
             let right = match l.status.as_str() {
                 "won" => "HIT".into(),
@@ -483,9 +520,15 @@ fn prediction_body(p: &Prediction, k: Sig) -> El {
             });
             // The leg in full (two lines before it trails off), and a stat's progress under it.
             let mut words = col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(
-                text(l.title.clone()).font(TEXT_XS_SEMI).color(k.fg).wrap().max_lines(2).help_when_truncated(l.title.clone()).min_w(0.0),
+                text(l.title.clone())
+                    .font(TEXT_XS_SEMI)
+                    .color(k.fg)
+                    .wrap()
+                    .max_lines(if phone { 1 } else { 2 })
+                    .help_when_truncated(l.title.clone())
+                    .min_w(0.0),
             );
-            if let (Some(pr), Some(t)) = (l.progress.as_ref(), progress_text(l)) {
+            if let (Some(pr), Some(t)) = (l.progress.as_ref().filter(|_| !phone), progress_text(l)) {
                 let share = if pr.target > 0.0 { pr.current / pr.target } else { 0.0 };
                 words = words.child(
                     row()
@@ -498,8 +541,8 @@ fn prediction_body(p: &Prediction, k: Sig) -> El {
             }
             legs = legs.child(r.child(words).child(text(right).font(LABEL_3XS).color(k.muted)));
         }
-        if p.legs.len() > LEGS_SHOWN {
-            legs = legs.child(label(format!("+{} more legs", p.legs.len() - LEGS_SHOWN), k).pl(16.0));
+        if p.legs.len() > legs_shown {
+            legs = legs.child(label(format!("+{} more legs", p.legs.len() - legs_shown), k).pl(16.0));
         }
         c = c.child(legs);
     } else {
@@ -539,10 +582,15 @@ fn prediction_body(p: &Prediction, k: Sig) -> El {
     if let Some(v) = p.value {
         let d = v - p.cost;
         money_col = money_col
-            .child(text(format!("Worth {}", money(v))).key(format!("narrow-worth-{}", p.id)).font(TEXT_XS_BOLD).color(k.fg))
+            .child(text(money(v)).key(format!("narrow-worth-{}", p.id)).font(TEXT_XS_BOLD).color(k.fg))
+            .child(text(format!("of {}", money(p.most()))).key(format!("narrow-most-{}", p.id)).font(TEXT_XS).color(k.muted))
             .child(text(signed(d)).font(TEXT_XS_SEMI).color(tone(d, k)));
+    } else {
+        money_col = money_col.child(label(format!("Pays {}", money(p.most())), k));
     }
-    money_col = money_col.child(label(format!("Pays {}", money(p.contracts)), k));
+    if phone {
+        c = c.grow(1.0).child(el().h(0.0).grow(1.0));
+    }
     c = c.child(odds.child(el().w(0.0).grow(1.0)).child(money_col));
     if let Some(ch) = p.chance {
         c = c.child(segmented_meter(ch, 20, true, k));

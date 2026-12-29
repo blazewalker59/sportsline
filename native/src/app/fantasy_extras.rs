@@ -98,6 +98,9 @@ pub struct LeagueExtras {
     pub days: HashMap<(Option<i64>, i64), Load<Option<MatchupDay>>>,
     /// Another Matchup open in the pane: its left team, and its read.
     pub other: Option<(i64, Load<MatchupView>)>,
+    /// The league's other Matchups as last read, by left team, and when: the phone's, which swipes between them.
+    #[cfg(feature = "phone")]
+    pub beside: HashMap<i64, (Load<MatchupView>, std::time::Instant)>,
     pub what_if_sort: Option<Sort>,
     pub managers_sort: Option<Sort>,
 }
@@ -118,6 +121,8 @@ impl Default for LeagueExtras {
             open_cell: None,
             days: HashMap::new(),
             other: None,
+            #[cfg(feature = "phone")]
+            beside: HashMap::new(),
             what_if_sort: None,
             managers_sort: None,
         }
@@ -227,6 +232,18 @@ impl State {
             }
             ExtraResponse::Other { league_id, team_id, result } => {
                 let e = self.league_extras(&league_id);
+                #[cfg(feature = "phone")]
+                match &result {
+                    Ok(m) => {
+                        e.beside.insert(team_id, (Load::Ready(m.clone()), std::time::Instant::now()));
+                    }
+                    // One that was read stays.
+                    Err(_) => {
+                        if let Some((load @ Load::Loading, _)) = e.beside.get_mut(&team_id) {
+                            *load = Load::Failed(String::new());
+                        }
+                    }
+                }
                 match &mut e.other {
                     Some((t, load)) if *t == team_id => {
                         if result.is_ok() || !matches!(load, Load::Ready(_)) {
@@ -236,9 +253,9 @@ impl State {
                     _ => return false,
                 }
             }
-            ExtraResponse::Activity(id, r) => self.league_extras(&id).activity = Load::from(r),
-            ExtraResponse::WhatIf(id, r) => self.league_extras(&id).what_if = Load::from(r),
-            ExtraResponse::History(id, r) => self.league_extras(&id).history = Load::from(r),
+            ExtraResponse::Activity(id, r) => self.league_extras(&id).activity.settle(r),
+            ExtraResponse::WhatIf(id, r) => self.league_extras(&id).what_if.settle(r),
+            ExtraResponse::History(id, r) => self.league_extras(&id).history.settle(r),
             ExtraResponse::WhoHas(r) => {
                 let w = &mut self.fx.who_has;
                 w.load = Load::from(r);
@@ -343,6 +360,113 @@ impl State {
             _ => return,
         };
         self.extra(req);
+    }
+
+    /// The phone's Matchup screen: the Viewer's own, its race read. No roster moves with it.
+    #[cfg(feature = "phone")]
+    pub fn show_matchup(&mut self, id: &str) {
+        self.matchup_sel = Some(id.to_string());
+        self.matchup_opened(id);
+    }
+
+    /// The league's Matchups in the order they're swiped through: the Viewer's own (None), then the
+    /// others by their left team, as the league lists them.
+    #[cfg(feature = "phone")]
+    pub fn matchups_of(&self, id: &str) -> Vec<Option<i64>> {
+        let own = crate::ui::fantasy_extras::find_league(self, id).and_then(|l| l.matchup.as_ref());
+        let others = own.and_then(|m| m.others.as_deref()).unwrap_or_default();
+        std::iter::once(None).chain(others.iter().filter_map(|o| o.left.team_id).map(Some)).collect()
+    }
+
+    /// Read the Matchups either side of the one in view, unless they were a moment ago.
+    #[cfg(feature = "phone")]
+    pub fn read_beside(&mut self, id: &str) {
+        const FRESH: std::time::Duration = std::time::Duration::from_secs(120);
+        let all = self.matchups_of(id);
+        let e = self.league_extras(id);
+        let now = e.other_team();
+        let Some(at) = all.iter().position(|t| *t == now) else { return };
+        // They go round: before the first is the last.
+        let mut near: Vec<i64> = [at + all.len() - 1, at + 1].into_iter().filter_map(|i| all[i % all.len()]).collect();
+        near.retain(|t| Some(*t) != now);
+        near.dedup();
+        for team_id in near {
+            let e = self.league_extras(id);
+            let due = match e.beside.get(&team_id) {
+                None | Some((Load::Failed(_), _)) => true,
+                Some((_, read)) => read.elapsed() >= FRESH,
+            };
+            if !due {
+                continue;
+            }
+            // What was read stays while it's read again.
+            let (load, read) = e.beside.entry(team_id).or_insert_with(|| (Load::Loading, std::time::Instant::now()));
+            *read = std::time::Instant::now();
+            if matches!(load, Load::Failed(_)) {
+                *load = Load::Loading;
+            }
+            self.extra(ExtraRequest::Other { league_id: id.into(), team_id });
+        }
+    }
+
+    /// Put another of the league's Matchups in view (None: the Viewer's own), as it was last read.
+    #[cfg(feature = "phone")]
+    pub fn turn_to(&mut self, id: &str, to: Option<i64>) {
+        let e = self.league_extras(id);
+        // The one left is still in view as it goes.
+        if let Some((team, load @ Load::Ready(_))) = e.other.take() {
+            let read = e.beside.get(&team).map_or_else(std::time::Instant::now, |b| b.1);
+            e.beside.insert(team, (load, read));
+        }
+        match to {
+            None => {
+                e.reset_view();
+            }
+            Some(team) => match e.beside.get(&team) {
+                Some((Load::Ready(m), read)) => {
+                    let old = read.elapsed() >= std::time::Duration::from_secs(30);
+                    e.other = Some((team, Load::Ready(m.clone())));
+                    e.reset_view();
+                    if old {
+                        self.extra(ExtraRequest::Other { league_id: id.into(), team_id: team });
+                    }
+                }
+                _ => self.open_other(id, team),
+            },
+        }
+        self.read_beside(id);
+    }
+
+    /// Read what a Matchup shows again, under what's shown: its race or the other Matchup, and a
+    /// day that couldn't be.
+    #[cfg(feature = "phone")]
+    pub fn reread_matchup(&mut self, id: &str) {
+        let points =
+            crate::ui::fantasy_extras::matchup_in_view(self, id).is_some_and(|m| points_league(&m.scoring_type) && m.opponent.is_some());
+        let e = self.league_extras(id);
+        let (other, day) = (e.other_team(), e.day);
+        if let Some((_, load @ Load::Failed(_))) = &mut e.other {
+            *load = Load::Loading;
+        }
+        match other {
+            Some(team_id) => self.extra(ExtraRequest::Other { league_id: id.into(), team_id }),
+            None if points => self.extra(ExtraRequest::Race(id.into())),
+            None => {}
+        }
+        if day.is_some() {
+            self.set_day(id, day);
+        }
+    }
+
+    /// Read a league's section again, under what's shown.
+    #[cfg(feature = "phone")]
+    pub fn reread_league_tab(&mut self, id: &str, tab: LeagueTab) {
+        self.extra(match tab {
+            LeagueTab::Overview => return,
+            LeagueTab::Activity => ExtraRequest::Activity(id.into()),
+            LeagueTab::WhatIf => ExtraRequest::WhatIf(id.into()),
+            LeagueTab::History => ExtraRequest::History(id.into()),
+        });
     }
 
     /// Read the open section again (REFRESH).
@@ -543,7 +667,7 @@ impl State {
     /// capped (`ALERTS_PER_WINDOW` per `ALERT_WINDOW_MS`), as the web's LiveGame. Pages read
     /// (a reset, older pages, a past day) never come here.
     pub(super) fn alert_on(&mut self, events: &[TimelineEvent]) {
-        if !events.iter().any(|e| matches!(e, TimelineEvent::Upsert { .. })) {
+        if !notify::ALERTS || !events.iter().any(|e| matches!(e, TimelineEvent::Upsert { .. })) {
             return;
         }
         // The account's levels as the Alerts screen has them (defaults until read).
