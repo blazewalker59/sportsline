@@ -140,6 +140,7 @@ One page (up to 100 items, newest first) of a Sports Day's Timeline for a Scope.
 - `scope`: the Scope asked for.
 - `setup`: what the Scope needs before it shows anything, with no items until then: `following` (no Follows yet), `predictions` (no Kalshi link; also `prediction:`), `fantasy` (no ESPN or Sleeper link; also `matchup:`), `fantasy-matchups` (linked, no Matchup this week). Null otherwise. Say so and point the Viewer to the web app, as the web's Timeline does.
 - `hasStakes`: the Viewer has a Fantasy Starter (either side) or a pending Leg on a Player, so "Mine" has something to keep. Each item carries its [Stakes](#stakes).
+- `hasOutlook`: the Viewer has a Stake or an open Prediction on a Game, so there's an [Outlook](#get-apiv1outlook) to offer. Wider than `hasStakes`: a Team to win names no Player.
 - `cursor`: the [catch-up](#catch-up-get-apiv1timelinechanges) cursor as the page was read; every change up to it is in the page.
 
 ### Stakes
@@ -153,6 +154,19 @@ What the Viewer has riding on the Timeline (CONTEXT.md, "Stakes"), computed on t
 #### `GET /api/v1/timeline/stakes?items=<id>,<id>…`
 
 Up to 100 item ids. `{ hasStakes, items: [ { id, stakes } ] }`, `stakes` as on a page; ids not found are left out. Schemas: `timeline-stakes.input.json`, `timeline-stakes.response.json`.
+
+### `GET /api/v1/outlook`
+
+What the Viewer still needs of the Games on now (CONTEXT.md, "Need"), from what's stored: their open Predictions' Legs (while Kalshi is linked) and Fantasy Matchups (while ESPN or Sleeper is). Schemas: `outlook.input.json`, `outlook.response.json`. `?scope=` takes what the Games tab stands for: `all` (the default), `following` or `league:<league>`; any other Scope is a 400.
+
+`{ asOf, stakes, games, next }`. Every figure is ready to show ("6 more", "19 of 25 pts", "Up 5–4"): clients work nothing out, so web, Mac and iPhone say the same for the same moment.
+
+- `stakes`: what the Games below are for, each as it stands overall: Combos, then Matchups, then single Predictions.
+- `games`: each live Game (delayed included) with something at stake, in the order they started, which doesn't change as counts move. `lines` are what's still needed, conflicts first (the board shows three); `predictions` and `matchups` are the whole of it, for the Game's own page; `conflicts` are both sides of each, named by a line's or Leg's `conflict`.
+- `next`: up to five things to come, for when nothing is live.
+- `staleSince`, on anything that can be old: when it was last true. A price or Matchup over five minutes old, or a live Game nothing has been heard of for 25. Null while it's fresh. Show the age, not the figure alone.
+
+A Leg that is hit, lost or settled in between isn't listed, and nor is anything of a Combo with a Leg lost, or one held against (No). A count that isn't known yet has a null `figure` and its chance in `detail`, never a 0. `/live` is one socket for everyone and doesn't carry this: ask again, at most every few seconds, when a Game with a `prediction` or `fantasy` stake changes.
 
 ### `GET /api/v1/timeline/scopes`
 
