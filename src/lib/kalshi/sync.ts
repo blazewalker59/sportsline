@@ -9,22 +9,47 @@
  *   point of history a minute for the Predictions themselves.
  */
 
-import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm'
 import { loadAccount } from './account'
 import {
   KalshiError,
   market as fetchMarket,
   markets as fetchMarkets,
-  firstBuys,
+  fillsIn,
   openPositions,
   recentSettlements,
 } from './client'
 import { dollars } from './markets'
 import { predictionId, savePrediction } from './save'
-import { payoutOf, resultOf } from './settlement'
-import type { CloudflareEnv } from '@/lib/db'
+import { payoutOf, resultOf, yesValue } from './settlement'
+import {
+  agrees,
+  ledgers,
+  outcomeOf,
+  settledSides,
+  soldOf,
+  soldOut,
+} from './sold'
+import type { KalshiAccount } from './client'
+import type { CloudflareEnv, Database } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
-import { kalshiAccounts, predictions } from '@/lib/db/schema'
+import {
+  kalshiAccounts,
+  kalshiMarkets,
+  predictionLegs,
+  predictions,
+} from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
 
 export { loadAccount } from './account'
@@ -32,8 +57,10 @@ export { savePrediction } from './save'
 export { payoutOf } from './settlement'
 export { chanceOf, pruneHistory, refreshPrices } from './prices'
 
-/** Predictions dated from Kalshi's fills per sync. */
-const DATED_PER_SYNC = 200
+/** Predictions checked against Kalshi's fills per sync. */
+const PER_SYNC = 200
+/** A sale's fill can take this long to be listed. */
+const FILLS_LAG_MS = 86_400_000
 /** New settled Predictions taken per sync (history fills in over runs). */
 const SETTLED_PER_RUN = 40
 /** Settled Predictions this recent are matched to Games; older aren't. */
@@ -59,10 +86,13 @@ export async function syncAccount(
           .select({
             ticker: predictions.marketTicker,
             status: predictions.status,
+            side: predictions.side,
+            pnl: predictions.pnl,
+            settledAt: predictions.settledAt,
           })
           .from(predictions)
           .where(eq(predictions.viewerId, viewerId))
-      ).map((r) => [r.ticker, r.status]),
+      ).map((r) => [r.ticker, r]),
     )
 
     // A rate limit mid-sync stops it here: what's left waits for the next
@@ -116,7 +146,14 @@ export async function syncAccount(
     // long history fills in over several syncs. Only recent ones are
     // matched to Games: old history just keeps its result.
     const fresh = settlements
-      .filter((s) => known.get(s.ticker) !== 'settled')
+      .filter((s) => {
+        const was = known.get(s.ticker)
+        // One sold in full was over already: its market settling changes
+        // nothing, once what it came to is known.
+        return was?.status === 'closed' && was.pnl !== null
+          ? !soldOut(settledSides(s))
+          : was?.status !== 'settled'
+      })
       .slice(0, SETTLED_PER_RUN)
     const settledMarkets = new Map(
       (
@@ -132,27 +169,49 @@ export async function syncAccount(
         const m =
           settledMarkets.get(s.ticker) ?? (await fetchMarket(account, s.ticker))
         if (!m) return
-        const yes = dollars(s.yes_count_fp)
-        const no = dollars(s.no_count_fp)
-        const side: 'yes' | 'no' = yes >= no ? 'yes' : 'no'
-        const cost =
-          dollars(s.yes_total_cost_dollars) + dollars(s.no_total_cost_dollars)
+        const sides = settledSides(s)
+        const side: 'yes' | 'no' =
+          sides.yes.count >= sides.no.count ? 'yes' : 'no'
         const result = resultOf(s, m, side)
+        const settledAt = s.settled_time ?? new Date().toISOString()
+        const match = Date.now() - Date.parse(settledAt) < MATCH_SETTLED_MS
+        if (soldOf(sides) > 0) {
+          // Some or all sold first. Its fills are read below, to confirm it.
+          const was = known.get(s.ticker)
+          const over = soldOut(sides)
+          const came = outcomeOf(
+            sides,
+            result === 'void'
+              ? yesValue(s, m)
+              : Number(result === 'won' ? side === 'yes' : side === 'no'),
+            was?.side ?? side,
+          )
+          if (came === null) return
+          await savePrediction(env, account, db, viewerId, m, {
+            ...came,
+            status: over ? 'closed' : 'settled',
+            result: over ? null : result,
+            settledAt: over ? (was?.settledAt ?? settledAt) : settledAt,
+            match,
+          })
+          return
+        }
+        const { cost } = sides[side]
         const payout = payoutOf(s, side, result, m)
         // Not known yet: it stays as it was until the next sync, since a
         // settled one isn't read again.
         if (payout === null) return
-        const settledAt = s.settled_time ?? new Date().toISOString()
         await savePrediction(env, account, db, viewerId, m, {
           side,
-          contracts: Math.max(yes, no),
+          contracts: sides[side].count,
           cost,
           status: 'settled',
           result,
           payout,
-          pnl: payout - cost - dollars(s.fee_cost),
+          pnl: payout - cost - sides.fees,
+          sold: 0,
           settledAt,
-          match: Date.now() - Date.parse(settledAt) < MATCH_SETTLED_MS,
+          match,
         })
       })
       if (saved) settledCount++
@@ -180,8 +239,8 @@ export async function syncAccount(
     const settledNow = new Set(settlements.map((s) => s.ticker))
     const gone = [...known]
       .filter(
-        ([ticker, status]) =>
-          status === 'open' &&
+        ([ticker, was]) =>
+          was.status === 'open' &&
           !stillHeld.has(ticker) &&
           !settledNow.has(ticker),
       )
@@ -189,43 +248,15 @@ export async function syncAccount(
     for (let i = 0; i < gone.length; i += 80) {
       await db
         .update(predictions)
-        .set({ status: 'closed', updatedAt: new Date().toISOString() })
+        .set({
+          status: 'closed',
+          reconciledAt: null,
+          updatedAt: new Date().toISOString(),
+        })
         .where(inArray(predictions.id, gone.slice(i, i + 80)))
     }
 
-    // When each Prediction was really made (first sight is just when we
-    // saw it): filled in from Kalshi's fills, a batch a sync.
-    if (!limited) {
-      const undated = await db
-        .select({ id: predictions.id, ticker: predictions.marketTicker })
-        .from(predictions)
-        .where(
-          and(eq(predictions.viewerId, viewerId), isNull(predictions.tradedAt)),
-        )
-        .limit(DATED_PER_SYNC)
-      if (undated.length > 0) {
-        const found = await firstBuys(
-          account,
-          undated.map((u) => u.ticker),
-        ).catch(async (error: unknown) => {
-          await reportError(env, 'kalshi', error, { viewerId, step: 'fills' })
-          return null
-        })
-        // Couldn't read the fills: try again next sync, don't guess.
-        for (const u of found ? undated : []) {
-          // Not in the fills (older than Kalshi keeps): when it settled,
-          // else when we first saw it, so it isn't asked about again.
-          await db
-            .update(predictions)
-            .set({
-              tradedAt:
-                found!.get(u.ticker) ??
-                sql`coalesce(${predictions.settledAt}, ${predictions.openedAt})`,
-            })
-            .where(eq(predictions.id, u.id))
-        }
-      }
-    }
+    if (!limited) await readFills(env, account, db, viewerId)
 
     await db
       .update(kalshiAccounts)
@@ -249,6 +280,144 @@ export async function syncAccount(
       .where(eq(kalshiAccounts.viewerId, viewerId))
     throw error
   }
+}
+
+/**
+ * What only the fills say, a batch a sync: when each Prediction was really
+ * made (first sight is just when we saw it), and what one came to when some
+ * or all of it was sold first (sold.ts).
+ */
+async function readFills(
+  env: CloudflareEnv,
+  account: KalshiAccount,
+  db: Database,
+  viewerId: string,
+): Promise<void> {
+  const own = eq(predictions.viewerId, viewerId)
+  const [undated, unchecked] = await Promise.all([
+    db
+      .select({ id: predictions.id, ticker: predictions.marketTicker })
+      .from(predictions)
+      .where(and(own, isNull(predictions.tradedAt)))
+      .limit(PER_SYNC),
+    db
+      .select({
+        ...getTableColumns(predictions),
+        settlementValue: kalshiMarkets.settlementValue,
+      })
+      .from(predictions)
+      .leftJoin(
+        kalshiMarkets,
+        eq(kalshiMarkets.ticker, predictions.marketTicker),
+      )
+      .where(
+        and(
+          own,
+          isNull(predictions.reconciledAt),
+          or(
+            ne(predictions.status, 'settled'),
+            inArray(predictions.result, ['won', 'lost']),
+            // Settled in between, by its market's own word too.
+            eq(kalshiMarkets.result, 'scalar'),
+          ),
+          ne(predictions.status, 'open'),
+        ),
+      )
+      .orderBy(desc(predictions.settledAt))
+      .limit(PER_SYNC),
+  ])
+  if (undated.length === 0 && unchecked.length === 0) return
+  const fills = await fillsIn(account, [
+    ...undated.map((u) => u.ticker),
+    ...unchecked.map((u) => u.marketTicker),
+  ]).catch(async (error: unknown) => {
+    await reportError(env, 'kalshi', error, { viewerId, step: 'fills' })
+    return null
+  })
+  // Couldn't read them: try again next sync, don't guess.
+  if (!fills) return
+  const by = ledgers(fills)
+  for (const u of undated) {
+    // Not in the fills (older than Kalshi keeps): when it settled, else when
+    // we first saw it, so it isn't asked about again.
+    await db
+      .update(predictions)
+      .set({
+        tradedAt:
+          by.get(u.ticker)?.firstAt ??
+          sql`coalesce(${predictions.settledAt}, ${predictions.openedAt})`,
+      })
+      .where(eq(predictions.id, u.id))
+  }
+
+  const at = new Date().toISOString()
+  const unsold: Array<string> = []
+  /** Whose fills don't account for them: left exactly as they are. */
+  const unexplained: Array<string> = []
+  for (const p of unchecked) {
+    const l = by.get(p.marketTicker)
+    const closed = p.status === 'closed'
+    if (!l || (closed ? !soldOut(l) : !agrees(l, p))) {
+      // A sale just made may not be in the fills yet.
+      if (closed && Date.now() - Date.parse(p.updatedAt) < FILLS_LAG_MS)
+        continue
+      unexplained.push(p.id)
+      continue
+    }
+    if (soldOf(l) === 0) {
+      unsold.push(p.id)
+      continue
+    }
+    const over = soldOut(l)
+    const came = outcomeOf(
+      l,
+      p.result === 'void'
+        ? p.settlementValue
+        : Number((p.result === 'won') === (p.side === 'yes')),
+      l.first,
+    )
+    // Partly sold, and what the rest settled at isn't known.
+    if (!came) {
+      unexplained.push(p.id)
+      continue
+    }
+    const same = and(eq(predictions.id, p.id), isNull(predictions.reconciledAt))
+    await db.batch([
+      db
+        .update(predictionLegs)
+        .set({ side: came.side })
+        .where(
+          and(
+            eq(predictionLegs.predictionId, p.id),
+            // A single's one Leg is its own market, on the side held.
+            eq(predictionLegs.marketTicker, p.marketTicker),
+          ),
+        ),
+      db
+        .update(predictions)
+        .set({
+          ...came,
+          ...(over && {
+            status: 'closed' as const,
+            result: null,
+            settledAt: l.lastAt,
+          }),
+          reconciledAt: at,
+        })
+        .where(same),
+    ])
+  }
+  for (const [ids, set] of [
+    [unsold, { sold: 0, reconciledAt: at }],
+    [unexplained, { reconciledAt: at }],
+  ] as const)
+    for (let i = 0; i < ids.length; i += 80)
+      await db
+        .update(predictions)
+        .set(set)
+        .where(inArray(predictions.id, ids.slice(i, i + 80)))
+  if (unexplained.length > 0)
+    console.warn('[kalshi] fills don’t account for', unexplained.length)
 }
 
 /** Accounts due a sync (not synced in `everyMs`), oldest first. */

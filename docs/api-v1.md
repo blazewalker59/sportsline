@@ -242,6 +242,8 @@ A Leg's `status` is `pending`, `won` or `lost`. One that settled in between (a P
 
 An open, priced Prediction has `pricedAt`: when its `chance` and `value` were read from Kalshi. They're read about once a minute while someone is connected. When Kalshi can't be read the last ones stay, and `history` gains no points, so past five minutes say how old they are ("Odds 8m ago") rather than "now".
 
+`status` is `open`, `settled` or `closed`: sold in full before its market settled. A closed one has no `result` (it neither won nor lost), its `pnl` is what the sale made or lost after fees, and `settledAt` is when the last of it was sold; `pnl` is null for the few minutes until Kalshi lists the sale. `sold` is how many contracts were sold early, when any were, so a `settled` one with it was partly sold. `contracts` and `cost` count everything bought, and `payout` everything that came back: sales and settlement, before fees.
+
 `linked` is false (and `connection` null, `predictions` empty) until the Viewer links a read-only Kalshi key in the web app: say so and point them there. `connection.status` is `error` (with `lastError`) when the key stopped working.
 
 ### `GET /api/v1/predictions/record`

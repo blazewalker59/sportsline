@@ -21,7 +21,7 @@ const state = vi.hoisted(() => ({
   settlements: [] as Array<Record<string, unknown>>,
   markets: {} as Record<string, Record<string, unknown> | null>,
   marketError: null as Error | null,
-  fills: null as Map<string, string> | null,
+  fills: [] as Array<Record<string, string>>,
   fillsError: null as Error | null,
   reports: [] as Array<string>,
 }))
@@ -59,7 +59,7 @@ vi.mock('@/lib/kalshi/client', async (original) => {
       if (state.marketError) return Promise.reject(state.marketError)
       return Promise.resolve(state.markets[ticker] ?? null)
     },
-    firstBuys: () => {
+    fillsIn: () => {
       if (state.fillsError) return Promise.reject(state.fillsError)
       return Promise.resolve(state.fills)
     },
@@ -76,6 +76,26 @@ function market(ticker: string) {
     title: ticker,
     yes_sub_title: ticker,
     status: 'active',
+  }
+}
+
+/** A fill as Kalshi lists it: `side` is what it bought, at `price`. */
+function fill(
+  ticker: string,
+  side: 'yes' | 'no',
+  count: number,
+  price: number,
+  over: Record<string, string> = {},
+) {
+  return {
+    ticker,
+    outcome_side: side,
+    count_fp: count.toFixed(2),
+    yes_price_dollars: (side === 'yes' ? price : 1 - price).toFixed(4),
+    no_price_dollars: (side === 'no' ? price : 1 - price).toFixed(4),
+    fee_cost: '0.0000',
+    created_time: '2026-10-02T00:00:00Z',
+    ...over,
   }
 }
 
@@ -96,7 +116,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     state.settlements = []
     state.markets = {}
     state.marketError = null
-    state.fills = new Map()
+    state.fills = []
     state.fillsError = null
     state.reports = []
     sqlite.run(
@@ -219,9 +239,9 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
         ticker: 'VOID',
         market_result: 'scalar',
         yes_count_fp: '1',
-        no_count_fp: '1',
+        no_count_fp: '0',
         yes_total_cost_dollars: '0.5',
-        no_total_cost_dollars: '0.5',
+        no_total_cost_dollars: '0',
         revenue: 100,
         fee_cost: '0',
         settled_time: settledAt,
@@ -229,7 +249,11 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     ]
     for (const ticker of ['OPEN', 'NO', 'WON', 'LOST', 'VOID'])
       state.markets[ticker] = market(ticker)
-    state.fills = new Map([['OPEN', '2026-10-02T00:00:00.000Z']])
+    state.fills = [
+      fill('OPEN', 'yes', 10, 0.45, {
+        created_time: '2026-10-02T00:00:00.000Z',
+      }),
+    ]
     const result = await sync.syncAccount(env, 'u1')
     expect(result).toEqual({ open: 2, settled: 3 })
     const rows = predictionRows()
@@ -318,6 +342,202 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       .get().pnl
     expect(pnl).toBeCloseTo(4.6)
     expect(state.reports).toEqual([])
+  })
+
+  describe('sold before it settled', () => {
+    const all = () =>
+      (
+        sqlite as unknown as {
+          query: (sql: string) => { all: () => Array<Record<string, unknown>> }
+        }
+      )
+        .query(
+          'SELECT status, side, contracts, cost, result, payout, pnl, sold, settled_at, reconciled_at FROM predictions',
+        )
+        .all()
+    const only = () => all()[0]
+    /** As stored before sales were counted: both sides' costs as its cost. */
+    const stored = (
+      status: string,
+      result: string | null,
+      [contracts, cost, payout, pnl]: Array<number | null>,
+    ) =>
+      sqlite.run(
+        `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,result,payout,pnl,opened_at,traded_at,settled_at,updated_at) VALUES ('u1~S','u1','S','single','yes','S',${contracts},${cost},'${status}',${result ? `'${result}'` : 'NULL'},${payout},${pnl},'x','x',${status === 'settled' ? "'2026-10-03T00:00:00Z'" : 'NULL'},'${new Date().toISOString()}')`,
+      )
+    // 20 YES at 30¢, then 5 of them sold at 40¢ (5 NO at 60¢); fees 10¢.
+    const part = [
+      fill('S', 'yes', 20, 0.3, { fee_cost: '0.0700' }),
+      fill('S', 'no', 5, 0.6, {
+        fee_cost: '0.0300',
+        created_time: '2026-10-02T02:00:00Z',
+      }),
+    ]
+    // The other 15 too, at 50¢.
+    const whole = [
+      ...part,
+      fill('S', 'no', 15, 0.5, { created_time: '2026-10-02T03:00:00Z' }),
+    ]
+    const settlement = (no: number, cost: number, result: string) => ({
+      ticker: 'S',
+      market_result: result,
+      yes_count_fp: '20.00',
+      yes_total_cost_dollars: '6.0000',
+      no_count_fp: no.toFixed(2),
+      no_total_cost_dollars: cost.toFixed(4),
+      revenue: 0,
+      fee_cost: '0.1000',
+      settled_time: '2026-10-03T00:00:00Z',
+    })
+
+    it('counts what the sale brought when the rest loses', async () => {
+      state.settlements = [settlement(5, 3, 'no')]
+      state.markets.S = { ...market('S'), result: 'no' }
+      state.fills = part
+      await sync.syncAccount(env, 'u1')
+      expect(only()).toMatchObject({
+        status: 'settled',
+        side: 'yes',
+        result: 'lost',
+        contracts: 20,
+        cost: 6,
+        payout: 2,
+        pnl: -4.1,
+        sold: 5,
+      })
+      expect(only().reconciled_at).not.toBeNull()
+    })
+
+    it('and when the rest wins', async () => {
+      state.settlements = [settlement(5, 3, 'yes')]
+      state.markets.S = { ...market('S'), result: 'yes' }
+      state.fills = part
+      await sync.syncAccount(env, 'u1')
+      expect(only()).toMatchObject({
+        result: 'won',
+        cost: 6,
+        payout: 17,
+        pnl: 10.9,
+      })
+    })
+
+    it('one sold in full is closed with its profit, before and after its market settles', async () => {
+      stored('open', null, [15, 4.5, null, null])
+      state.fills = whole
+      await sync.syncAccount(env, 'u1')
+      const closed = {
+        status: 'closed',
+        result: null,
+        contracts: 20,
+        cost: 6,
+        payout: 9.5,
+        pnl: 3.4,
+        sold: 20,
+        settled_at: '2026-10-02T03:00:00Z',
+      }
+      expect(only()).toMatchObject(closed)
+      state.settlements = [settlement(20, 10.5, 'no')]
+      state.markets.S = { ...market('S'), result: 'no' }
+      await sync.syncAccount(env, 'u1')
+      expect(only()).toMatchObject(closed)
+    })
+
+    it('waits for a sale’s fill, then takes its profit', async () => {
+      stored('open', null, [15, 4.5, null, null])
+      state.fills = part
+      await sync.syncAccount(env, 'u1')
+      expect(only()).toMatchObject({
+        status: 'closed',
+        pnl: null,
+        reconciled_at: null,
+      })
+      state.fills = whole
+      await sync.syncAccount(env, 'u1')
+      expect(only()).toMatchObject({ pnl: 3.4 })
+    })
+
+    it.each([
+      ['partly', part, [20, 9, 0, -9.1], { result: 'lost', pnl: -4.1 }],
+      ['fully', whole, [20, 16.5, 0, -16.6], { result: null, pnl: 3.4 }],
+    ] as const)(
+      'corrects an old one %s sold, once',
+      async (_name, fills, was, now) => {
+        stored('settled', 'lost', [...was])
+        state.fills = [...fills]
+        await sync.syncAccount(env, 'u1')
+        expect(only()).toMatchObject({ ...now, cost: 6 })
+        const after = only()
+        state.fills = []
+        await sync.syncAccount(env, 'u1')
+        expect(only()).toEqual(after)
+      },
+    )
+
+    it.each([
+      ['a different count', [21, 9, 0, -9.1]],
+      ['a different cost', [20, 8.5, 0, -8.6]],
+      ['different fees', [20, 9, 0, -9.5]],
+    ])('leaves one alone when its fills say %s', async (_name, was) => {
+      stored('settled', 'lost', was)
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      state.fills = part
+      await sync.syncAccount(env, 'u1')
+      expect(only()).toMatchObject({
+        status: 'settled',
+        result: 'lost',
+        contracts: was[0],
+        cost: was[1],
+        pnl: was[3],
+        sold: null,
+      })
+    })
+
+    const between = (result: string, value: number | null) =>
+      sqlite.run(
+        `INSERT INTO kalshi_markets (ticker,event_ticker,title,result,settlement_value,updated_at) VALUES ('S','E','S','${result}',${value},'x')`,
+      )
+
+    it.each([
+      [
+        'fully',
+        whole,
+        [20, 16.5, 0, -16.6],
+        null,
+        { status: 'closed', result: null, pnl: 3.4 },
+      ],
+      [
+        'partly',
+        part,
+        [20, 9, 0, -9.1],
+        0.7,
+        { status: 'settled', result: 'void', pnl: 6.4 },
+      ],
+    ] as const)(
+      'corrects one that settled in between, %s sold',
+      async (_name, fills, was, value, now) => {
+        stored('settled', 'void', [...was])
+        between('scalar', value)
+        state.fills = [...fills]
+        await sync.syncAccount(env, 'u1')
+        expect(only()).toMatchObject(now)
+      },
+    )
+
+    it.each([
+      ['its market says otherwise', 'no', 0],
+      ['what it settled at isn’t known', 'scalar', null],
+    ])(
+      'leaves one settled in between alone when %s',
+      async (_n, result, value) => {
+        stored('settled', 'void', [20, 9, 0, -9.1])
+        between(result, value)
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        state.fills = part
+        const { reconciled_at: _, ...before } = only()
+        await sync.syncAccount(env, 'u1')
+        expect(only()).toMatchObject(before)
+      },
+    )
   })
 
   it('stops the run on a rate limit, reports any other prediction error, and records a failed sync', async () => {
