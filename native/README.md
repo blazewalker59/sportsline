@@ -389,7 +389,7 @@ SPORTSLINE_AUTOSIGNIN=1 SPORTSLINE_OPENER=$PWD/scripts/local-connect.sh cargo ru
 
 Debug builds take Rune's headless flags. Without `SPORTSLINE_TOKEN` they run the demo; with it,
 that server (loading synchronously, as headless time is virtual). Scenes (`--list-scenes`):
-`default`, `dark`, `light`, `nhl`, `following`, `scope-fantasy`, `board-row`, `all-plays`, `day-picker`, `past-day`, `predictions-narrow`, `affects-me`, `catch-up`, `catch-up-pane`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
+`default`, `dark`, `light`, `nhl`, `following`, `scope-fantasy`, `board-row`, `all-plays`, `day-picker`, `past-day`, `predictions-narrow`, `mine`, `catch-up`, `catch-up-pane`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
 frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live` frame),
 `reconnecting`, `ticking`, `predictions`, `predictions-dark`, `predictions-pane`,
 `predictions-pane-combo`, `predictions-pane-dark`, `fantasy`, `fantasy-pane`, `fantasy-league`,

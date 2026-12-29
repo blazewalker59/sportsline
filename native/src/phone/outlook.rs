@@ -11,7 +11,9 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use super::nav::{self, Page};
 use super::{Frame, TOUCH};
-use crate::api::outlook::{Outlook, OutlookConflict, OutlookGame, OutlookLine, OutlookMatchup, OutlookStake, OutlookStarter, OutlookSubject};
+use crate::api::outlook::{
+    Outlook, OutlookConflict, OutlookGame, OutlookLine, OutlookMatchup, OutlookStake, OutlookStarter, OutlookSubject,
+};
 use crate::api::{Error, GameStake, GameSummary, TimelineEvent};
 use crate::app::{Auth, State};
 use crate::backend::{Request, Response};
@@ -42,7 +44,7 @@ pub struct Look {
     /// Games is on Need rather than the feed: the last choice, kept.
     pub need: bool,
     /// The last answer for each filter on Games.
-    held: HashMap<String, Outlook>,
+    pub held: HashMap<String, Outlook>,
     /// The filters whose answer nothing has happened to since.
     fresh: HashSet<String>,
     /// What was last asked for, and when.
@@ -52,6 +54,13 @@ pub struct Look {
     failed: Option<String>,
     /// The conflict whose sheet is up: its Game, and which.
     pub conflict: Option<(String, String)>,
+}
+
+impl Look {
+    /// Something has happened since `scope`'s answer was asked for.
+    pub fn is_old(&self, scope: &str) -> bool {
+        !self.fresh.contains(scope)
+    }
 }
 
 // ---------------------------------------------------------------- Asking
@@ -190,9 +199,11 @@ pub fn bar(s: &State, f: Frame) -> Option<El> {
     if views {
         let mut tray = well(row(), k).key("games-view").role("group").label("View").padding(3.0).gap(2.0).radius(13.0);
         for (need, name) in [(false, FEED), (true, NEED)] {
-            tray = tray.child(tab(if need { "view-need" } else { "view-feed" }, name, need == on_need, k).px(if tight { 12.0 } else { 20.0 }).on_press(
-                move |s: &mut State, tx: &mut Tx| choose(s, need, tx),
-            ));
+            tray = tray.child(
+                tab(if need { "view-need" } else { "view-feed" }, name, need == on_need, k)
+                    .px(if tight { 12.0 } else { 20.0 })
+                    .on_press(move |s: &mut State, tx: &mut Tx| choose(s, need, tx)),
+            );
         }
         r = r.child(tray).child(el().w(0.0).grow(1.0));
     }
@@ -294,13 +305,16 @@ pub fn board(s: &State, f: Frame, page: El) -> El {
     let shown: Vec<(&OutlookGame, &GameSummary)> =
         o.games.iter().filter_map(|g| s.tl.games.get(&g.game_id).filter(|x| is_live(x)).map(|x| (g, x))).collect();
     if shown.is_empty() {
-        let none = well(wrapping("Nothing at stake").key("outlook-none").role("status").font(TEXT_SM_SEMI).color(k.fg).align(rune::Align::Center), k);
+        let none = well(
+            wrapping("Nothing at stake").key("outlook-none").role("status").font(TEXT_SM_SEMI).color(k.fg).align(rune::Align::Center),
+            k,
+        );
         c = c.child(none.w_full().px(16.0).py(24.0).radius(18.0));
         return page.child(c.children(next_up(s, o, k)));
     }
     c = c.child(strip(&o.stakes, k));
     for (g, game) in shown {
-        c = c.child(block(g, game, old, k));
+        c = c.child(block(g, game, old, f));
     }
     page.child(c)
 }
@@ -365,7 +379,8 @@ fn rule(k: Sig) -> El {
 }
 
 /// One live Game: its score, what's still needed, and what each side's Starters have in it.
-fn block(o: &OutlookGame, g: &GameSummary, old: bool, k: Sig) -> El {
+fn block(o: &OutlookGame, g: &GameSummary, old: bool, f: Frame) -> El {
+    let k = f.k;
     let status = game_status(g);
     let now = g.status == "live" && o.stale_since.is_none() && !old;
     let side = |t: &crate::api::TeamRef, mine: f64, theirs: f64| {
@@ -402,10 +417,11 @@ fn block(o: &OutlookGame, g: &GameSummary, old: bool, k: Sig) -> El {
         .gap(12.0)
         .center_y()
         .child(side(&g.away_team, g.score.away, g.score.home))
-        .child(side(&g.home_team, g.score.home, g.score.away))
-        .child(el().w(0.0).grow(1.0))
-        .child(clock);
-    let mut p = panel(k).key(format!("need-{}", g.id)).clip().child(opens(head));
+        .child(side(&g.home_team, g.score.home, g.score.away));
+    // Large text on the smallest phone: no room beside the scores.
+    let tight = f.width < 300.0;
+    let head = if tight { head.flex_wrap().py(8.0).child(clock) } else { head.child(el().w(0.0).grow(1.0)).child(clock) };
+    let mut p = panel(k).key(format!("need-{}", g.id)).clip_x().clip_y().child(opens(head));
     for l in o.lines.iter().take(LINES) {
         p = p.child(rule(k)).child(opens(line(l, g, k)));
     }
@@ -507,7 +523,7 @@ fn next_up(s: &State, o: &Outlook, k: Sig) -> Option<El> {
     if o.next.is_empty() {
         return None;
     }
-    let mut p = panel(k).key("outlook-next").clip();
+    let mut p = panel(k).key("outlook-next").clip_x().clip_y();
     for (i, n) in o.next.iter().enumerate() {
         let at = start_time(&n.starts_at).unwrap_or_default();
         let id = n.game_id.clone();
@@ -557,7 +573,7 @@ pub fn detail(o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
             .children(p.stale_since.as_deref().map(|t| age(t, k)))
             .child(label(odds, k).shrink_by(0.0))
             .on_press(move |s: &mut State, tx: &mut Tx| open_stake(s, true, &id, tx));
-        let mut c = panel(k).clip().child(head);
+        let mut c = panel(k).clip_x().clip_y().child(head);
         for l in &p.legs {
             let title = row()
                 .w_full()
@@ -574,7 +590,8 @@ pub fn detail(o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
                 .gap(1.0)
                 .child(title)
                 .children(l.note.clone().map(|n| wrapping(n).font(TEXT_XS).color(k.muted)));
-            let top = row().w_full().min_w(0.0).gap(10.0).center_y().child(said).child(figures(l.figure.as_deref(), l.detail.as_deref(), k));
+            let top =
+                row().w_full().min_w(0.0).gap(10.0).center_y().child(said).child(figures(l.figure.as_deref(), l.detail.as_deref(), k));
             let mut words = col().w(0.0).grow(1.0).min_w(0.0).gap(8.0).child(top);
             if let Some(share) = l.share {
                 words = words.child(segmented_meter(share, 20, true, k).label(l.title.clone()));
@@ -615,7 +632,7 @@ fn matchup(m: &OutlookMatchup, k: Sig) -> El {
         })
         .child(score(&m.mine, m.opponent.as_deref(), m.stale_since.as_deref(), k))
         .on_press(move |s: &mut State, tx: &mut Tx| open_stake(s, false, &id, tx));
-    let mut p = panel(k).clip().child(head);
+    let mut p = panel(k).clip_x().clip_y().child(head);
     for c in &m.categories {
         let said = col()
             .w(0.0)
@@ -721,18 +738,16 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
         let right = score(&m.mine, m.opponent.as_deref(), None, k);
         rows.push(way(format!("conflict-matchup-{}", m.league_id), &m.name, under, right, false, &m.league_id));
     }
-    let mut list = col().w_full().min_w(0.0).radius(18.0).fill(k.bg).border(1.0, k.border).clip();
+    let mut list = col().w_full().min_w(0.0).radius(18.0).fill(k.bg).border(1.0, k.border).clip_x().clip_y();
     for (i, r) in rows.into_iter().enumerate() {
         if i > 0 {
             list = list.child(rule(k));
         }
         list = list.child(r);
     }
-    let head = col()
-        .w_full()
-        .gap(2.0)
-        .child(wrapping(c.name.clone()).font(TITLE).color(k.fg))
-        .child(text(format!("{} @ {} · {}", g.away_team.abbreviation, g.home_team.abbreviation, game_status(g))).font(TEXT_SM).color(k.muted));
+    let head = col().w_full().gap(2.0).child(wrapping(c.name.clone()).font(TITLE).color(k.fg)).child(
+        text(format!("{} @ {} · {}", g.away_team.abbreviation, g.home_team.abbreviation, game_status(g))).font(TEXT_SM).color(k.muted),
+    );
     let mut keys = row().w_full().min_w(0.0).gap(8.0);
     if let Some(p) = c.predictions.first() {
         let id = p.id.clone();
@@ -753,7 +768,7 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
         );
     }
     let all = col().w_full().min_w(0.0).gap(12.0).child(two).child(list);
-    let all = col().w_full().max_h(f.height * 0.6).child(all).scroll(ScrollSpec::default());
+    let all = col().w_full().max_h(f.height * 0.55).child(all).scroll(ScrollSpec::default());
     let body = col().w_full().min_w(0.0).gap(12.0).child(head).child(all).child(keys);
     Some(super::sheet("conflict-sheet", "Conflict", f, body, |s| s.phone.outlook.conflict = None))
 }

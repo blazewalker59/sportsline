@@ -708,7 +708,7 @@ impl State {
                         self.tl.with_games(games);
                         self.setup = page.setup;
                         self.has_stakes = page.has_stakes;
- self.has_outlook = page.has_outlook;
+                        self.has_outlook = page.has_outlook;
                     }
                     Err(e) => {
                         log::info("day", format!("{day}: {e}"));

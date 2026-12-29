@@ -389,7 +389,7 @@ impl State {
                 self.follows = b.follows();
                 self.scopes = Some(b.scopes);
                 self.has_stakes = b.page.has_stakes;
- self.has_outlook = b.page.has_outlook;
+                self.has_outlook = b.page.has_outlook;
                 self.scope = b.scope;
                 self.query = Some(b.query);
                 self.setup = b.page.setup.clone();
@@ -439,7 +439,7 @@ impl State {
                         self.tl.with_items(page.items);
                         self.setup = page.setup;
                         self.has_stakes = page.has_stakes;
- self.has_outlook = page.has_outlook;
+                        self.has_outlook = page.has_outlook;
                     }
                     Err(e) => self.error = Some(e.user_message()),
                 }

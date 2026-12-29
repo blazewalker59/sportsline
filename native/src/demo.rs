@@ -307,6 +307,15 @@ fn leg_stakes(player_id: &str) -> Vec<LegStake> {
                 status: "pending".into(),
             },
         }],
+        "pl_hurts" => vec![LegStake {
+            prediction: StakePrediction { id: "pr_7".into(), title: "Jalen Hurts under 275 passing yards".into(), kind: "single".into() },
+            leg: StakeLeg {
+                title: "Jalen Hurts: 275+ passing yards".into(),
+                player_name: Some("Jalen Hurts".into()),
+                progress: Some(crate::api::accounts::Progress { current: 241.0, target: 275.0, label: "pass yds".into(), margin: None }),
+                status: "pending".into(),
+            },
+        }],
         _ => vec![],
     }
 }
@@ -1116,6 +1125,12 @@ pub fn predictions() -> std::result::Result<(Predictions, PredictionRecord), Err
                 { "title": "Philadelphia wins", "side": "yes", "chance": 0.83, "status": "pending", "game": game_json("gm_phi_dal"), "playerId": null, "playerName": null, "teamId": null, "progress": null },
                 { "title": "Los Angeles wins", "side": "yes", "chance": 1.0, "status": "won", "game": game_json("gm_lad_sf"), "playerId": null, "playerName": null, "teamId": null, "progress": null }
               ] },
+            { "id": "pr_7", "kind": "single", "side": "no", "title": "Jalen Hurts under 275 passing yards", "contracts": 20, "cost": 11.0,
+              "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(100), "settledAt": null,
+              "chance": 0.58, "entryChance": 0.55, "value": 11.6, "history": history(0.55, 0.58),
+              "legs": [{ "title": "Jalen Hurts: 275+ passing yards", "side": "no", "chance": 0.58, "status": "pending", "game": game_json("gm_phi_dal"),
+                         "playerId": "pl_hurts", "playerName": "Jalen Hurts", "teamId": "tm_phi",
+                         "progress": { "current": 241, "target": 275, "label": "pass yds" } }] },
             { "id": "pr_4", "kind": "single", "side": "no", "title": "Lakers to beat the Nuggets", "contracts": 30, "cost": 16.8,
               "status": "settled", "result": "won", "payout": 30, "pnl": 13.2, "openedAt": iso_ago(2000), "settledAt": iso_ago(900),
               "chance": null, "entryChance": 0.56, "value": null, "history": [], "legs": [] },

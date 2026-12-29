@@ -620,7 +620,7 @@ impl State {
                         self.tl.with_games(games);
                         self.setup = page.setup;
                         self.has_stakes = page.has_stakes;
- self.has_outlook = page.has_outlook;
+                        self.has_outlook = page.has_outlook;
                     }
                     Err(e) => self.error = Some(e.user_message()),
                 }
@@ -676,7 +676,7 @@ impl State {
                     self.tl.with_items(page.items);
                     self.tl.with_games(games);
                     self.has_stakes = page.has_stakes;
- self.has_outlook = page.has_outlook;
+                    self.has_outlook = page.has_outlook;
                     self.loading_older = false;
                     self.view.older_failed = false;
                 }
@@ -769,7 +769,7 @@ pub const COMMANDS: &[Command] = &[
         },
     },
     Command {
-        id: "timeline.affects-me",
+        id: "timeline.mine",
         name: "Only My Plays",
         keys: &["m"],
         run: |s, _| {

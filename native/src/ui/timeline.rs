@@ -259,7 +259,7 @@ fn controls(s: &State, k: Sig) -> El {
     }
     r = r.child(command_pill("timeline.highlights", "✦ HIGHLIGHTS".into(), s.view.highlights, k));
     if s.has_stakes() {
-        r = r.child(command_pill("timeline.affects-me", "MINE".into(), s.view.mine, k));
+        r = r.child(command_pill("timeline.mine", "MINE".into(), s.view.mine, k));
     }
     if s.scope_league().is_some() {
         r = r.child(command_pill("timeline.standings", "STANDINGS".into(), false, k));
