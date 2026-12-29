@@ -116,7 +116,7 @@ describe('stakes', () => {
     expect(itemStakes(by(tatum), index)?.legs).toEqual([])
   })
 
-  it('“Affects me” keeps the Viewer’s own Starters and Legs, not the opponent’s', () => {
+  it('“Mine” keeps the Viewer’s own Starters and Legs, not the opponent’s', () => {
     expect(affectsMe(by(brunson), index)).toBe(true)
     expect(affectsMe(by(both), index)).toBe(true)
     expect(affectsMe(by(tatum), index)).toBe(false)

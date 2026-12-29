@@ -6,6 +6,7 @@ use rune::tok::TextStyle;
 use rune::{Align, El, Tx, col, el, icon, row, text};
 
 use super::nav::{self, Page};
+use super::outlook::{self, Tab};
 use super::{FADE, Frame, TOUCH, icons, timeline};
 use crate::api::detail::{SituationDetail, situation_detail};
 use crate::api::{BoxTable, GameBox, GameDetail, GameSummary, Side, TeamRef, TimelineItem};
@@ -26,13 +27,14 @@ const PLAYS: usize = 80;
 /// A Game's screen, as the Viewer left it.
 #[derive(Clone, Copy)]
 pub struct Look {
-    pub box_score: bool,
+    /// None: not chosen, so where they came from decides.
+    pub tab: Option<Tab>,
     pub plays: usize,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { box_score: false, plays: PLAYS }
+        Look { tab: None, plays: PLAYS }
     }
 }
 
@@ -69,8 +71,17 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
                 body = body.child(ls);
             }
             body = body.children(kalshi(s, g, d, k));
-            body = body.child(tabs(id, look, k));
-            if look.box_score { box_score(s, d, g, f, body) } else { plays(s, d, g, look, f, body) }
+            let need = outlook::of_game(s, id);
+            // Opened from Need, it starts there; with nothing needed (any more), on the Plays.
+            let start = if outlook::showing(s) { Tab::Need } else { Tab::Plays };
+            let on = look.tab.unwrap_or(start);
+            let on = if on == Tab::Need && need.is_none() { Tab::Plays } else { on };
+            body = body.child(outlook::tabs(id, on, need.is_some(), k));
+            match (on, need) {
+                (Tab::Need, Some(o)) => outlook::detail(o, g, f, body),
+                (Tab::Box, _) => box_score(s, d, g, f, body),
+                _ => plays(s, d, g, look, f, body),
+            }
         }
         Some(Load::Ready(d)) => {
             let what = match g.status.as_str() {
@@ -97,7 +108,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     nav::screen("game", crown, title, Some(scoreboard(g, f)), body, f, |feed| {
         feed.on_scroll_offset(timeline::on_pull).on_scroll_tail_gap_if(900.0, move |s: &mut State, far| {
             let look = s.phone.games.entry(more.clone()).or_default();
-            if far || look.box_score || look.plays >= total {
+            if far || look.tab == Some(Tab::Box) || look.plays >= total {
                 return false;
             }
             look.plays += PLAYS;
@@ -326,34 +337,6 @@ pub fn linescore(b: &GameBox, g: &GameSummary, f: Frame) -> Option<El> {
                 ),
         ),
     )
-}
-
-/// Plays, or the box score.
-fn tabs(id: &str, look: Look, k: Sig) -> El {
-    let mut tray = well(row(), k).key("game-tabs").role("tablist").label("Show").w_full().padding(4.0).gap(4.0).radius(13.0);
-    for (boxed, name) in [(false, "Plays"), (true, "Box score")] {
-        let on = look.box_score == boxed;
-        let id = id.to_string();
-        tray = tray.child(
-            segment(row(), on, k)
-                .key(if boxed { "tab-box" } else { "tab-plays" })
-                .role("tab")
-                .label(name)
-                .checked(on)
-                .focusable(true)
-                .h(40.0)
-                .w(0.0)
-                .grow(1.0)
-                .center()
-                .radius(10.0)
-                .child(text(name.to_uppercase()).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted }))
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.phone.games.entry(id.clone()).or_default().box_score = boxed;
-                    tx.haptic(rune::Haptic::Selection);
-                }),
-        );
-    }
-    tray
 }
 
 // ---------------------------------------------------------------- Plays

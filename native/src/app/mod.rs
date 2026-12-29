@@ -124,8 +124,10 @@ pub struct State {
     /// Scope, or the Prediction or Matchup it's narrowed to).
     pub scope: String,
     pub query: Option<TimelineQuery>,
-    /// The Viewer has Stakes for "Affects me" to keep (the page's `hasStakes`).
+    /// The Viewer has Stakes for "Mine" to keep (the page's `hasStakes`).
     pub has_stakes: bool,
+    /// There's something for Need to speak of (the page's `hasOutlook`).
+    pub has_outlook: bool,
     /// What the Scope needs before it shows anything (the server's `setup`).
     pub setup: Option<String>,
     /// A Scope's first page is on its way.
@@ -203,6 +205,7 @@ impl State {
             scope: "all".into(),
             query: None,
             has_stakes: false,
+            has_outlook: false,
             setup: None,
             page_loading: false,
             follows: String::new(),
@@ -276,6 +279,7 @@ impl State {
         self.scope = "all".into();
         self.query = None;
         self.has_stakes = false;
+        self.has_outlook = false;
         self.setup = None;
         self.page_loading = false;
         self.follows.clear();
@@ -364,6 +368,8 @@ impl State {
     /// Fold one answer into state. Returns whether anything on screen changed.
     pub fn apply(&mut self, r: Response) -> bool {
         self.note_reactions(&r);
+        #[cfg(feature = "phone")]
+        crate::phone::outlook::heard(self, &r);
         match r {
             Response::Booted(Ok(b)) => {
                 self.viewer = Some(b.me.viewer.name.clone());
@@ -383,6 +389,7 @@ impl State {
                 self.follows = b.follows();
                 self.scopes = Some(b.scopes);
                 self.has_stakes = b.page.has_stakes;
+                self.has_outlook = b.page.has_outlook;
                 self.scope = b.scope;
                 self.query = Some(b.query);
                 self.setup = b.page.setup.clone();
@@ -432,6 +439,7 @@ impl State {
                         self.tl.with_items(page.items);
                         self.setup = page.setup;
                         self.has_stakes = page.has_stakes;
+                        self.has_outlook = page.has_outlook;
                     }
                     Err(e) => self.error = Some(e.user_message()),
                 }
@@ -487,6 +495,8 @@ impl State {
             }
             #[cfg(feature = "phone")]
             Response::Games(day, r) => self.phone.fantasy.games.entry(day).or_insert(Load::Idle).settle(r),
+            #[cfg(feature = "phone")]
+            Response::Outlook(scope, r) => crate::phone::outlook::answered(self, scope, r),
             Response::Extra(r) => return self.apply_extra(r),
             Response::League(id, r) => {
                 let Some((open, slot)) = self.league.as_mut().filter(|(open, _)| *open == id) else { return false };
