@@ -1107,7 +1107,7 @@ fn game_w(n: &Next) -> f32 {
     let wide = |c| match c {
         ' ' | ':' => 3.2,
         'M' | 'W' => 10.6,
-        _ => 6.9,
+        _ => 7.4,
     };
     words(n).chars().map(wide).sum::<f32>() + if n.counts { 2.0 * PLATE } else { 0.0 }
 }
