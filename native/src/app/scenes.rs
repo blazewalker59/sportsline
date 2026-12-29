@@ -35,7 +35,7 @@ pub const SCENES: &[Scene] = &[
             s.preds.ready().and_then(|(p, _)| p.predictions.iter().find(|p| p.status == "open" && p.legs.len() > 1).map(|p| p.id.clone()));
         s.narrow(id.map(crate::timeline::Narrow::Prediction));
     }),
-    ("affects-me", |s| {
+    ("mine", |s| {
         s.view.highlights = false;
         s.view.mine = true;
     }),

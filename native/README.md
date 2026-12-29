@@ -138,7 +138,7 @@ Narrowing to one Prediction or Matchup reads its own page (`scope=prediction:<id
 `matchup:<leagueId>`): the server decides what it covers. A Scope that needs setting up (no
 Follows yet, no Kalshi or Fantasy link) says so (the page's `setup`) and points to the web app.
 What each play and Game has riding on it (★ your Starter, a Leg and its count, the tiles' marks,
-"Affects me") is the server's `stakes`; `/live` upserts carry none, so new ones naming a Player
+"Mine") is the server's `stakes`; `/live` upserts carry none, so new ones naming a Player
 are asked for on `/timeline/stakes`.
 
 The Timeline also has:
@@ -146,7 +146,7 @@ The Timeline also has:
   and overall; college one conference at a time, and the Top 25. From STANDINGS or S under a
   League, ⌘K, or a Team's place on its page
 - a Sports Day picker (the last 30 days)
-- Highlights, and "Affects me" (the Plays that move a Starter or a Leg)
+- Highlights, and "Mine" (the Plays that move a Starter or a Leg)
 - narrowing to one Prediction or Matchup: cards in the hero (`ui/narrowing.rs`) that wrap to as
   many rows as the width needs (a sideways rail past eight). A Matchup's card names its league
   (sport mark, provider), both teams with avatars, the live score with the leader in ink, the
@@ -184,7 +184,7 @@ ring, each row is one roving group, and the Plays are a list. Timeline keys:
 | ⌘⌫ | Show the whole Scope (Esc too, once nothing else is open) |
 | ← → ↑ ↓ Home End in the cards | Move between cards (↑ ↓ a row); Return or Space narrows, Esc widens |
 | H | Highlights |
-| M | Affects me |
+| M | Mine |
 | D | Sports Day picker (← → move through the days) |
 | T | Today |
 | S | Standings of the League (or open Team's) shown |
@@ -389,7 +389,7 @@ SPORTSLINE_AUTOSIGNIN=1 SPORTSLINE_OPENER=$PWD/scripts/local-connect.sh cargo ru
 
 Debug builds take Rune's headless flags. Without `SPORTSLINE_TOKEN` they run the demo; with it,
 that server (loading synchronously, as headless time is virtual). Scenes (`--list-scenes`):
-`default`, `dark`, `light`, `nhl`, `following`, `scope-fantasy`, `board-row`, `all-plays`, `day-picker`, `past-day`, `predictions-narrow`, `affects-me`, `catch-up`, `catch-up-pane`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
+`default`, `dark`, `light`, `nhl`, `following`, `scope-fantasy`, `board-row`, `all-plays`, `day-picker`, `past-day`, `predictions-narrow`, `mine`, `catch-up`, `catch-up-pane`, `detail`, `detail-dark`, `older`, `live-sim` (a hand-built
 frame: Revision, Overturn, Removal, score), `live-real` (waits for a real `/live` frame),
 `reconnecting`, `ticking`, `predictions`, `predictions-dark`, `predictions-pane`,
 `predictions-pane-combo`, `predictions-pane-dark`, `fantasy`, `fantasy-pane`, `fantasy-league`,

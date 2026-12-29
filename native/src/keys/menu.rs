@@ -13,15 +13,8 @@ use crate::app::{State, Tab};
 const ORDER: [Menu; 8] = [Menu::App, Menu::Edit, Menu::View, Menu::Go, Menu::Timeline, Menu::Predictions, Menu::Fantasy, Menu::Help];
 
 /// Commands whose items carry a check mark.
-pub const CHECKABLE: &[&str] = &[
-    "view.shortcut-hints",
-    "view.price-display",
-    "go.timeline",
-    "go.predictions",
-    "go.fantasy",
-    "timeline.highlights",
-    "timeline.affects-me",
-];
+pub const CHECKABLE: &[&str] =
+    &["view.shortcut-hints", "view.price-display", "go.timeline", "go.predictions", "go.fantasy", "timeline.highlights", "timeline.mine"];
 
 /// Whether toggle `id` is on (None: not a toggle).
 pub fn checked(s: &State, id: &str) -> Option<bool> {
@@ -32,7 +25,7 @@ pub fn checked(s: &State, id: &str) -> Option<bool> {
         "go.predictions" => s.tab == Tab::Predictions,
         "go.fantasy" => s.tab == Tab::Fantasy,
         "timeline.highlights" => s.view.highlights,
-        "timeline.affects-me" => s.view.mine,
+        "timeline.mine" => s.view.mine,
         _ => return None,
     })
 }
