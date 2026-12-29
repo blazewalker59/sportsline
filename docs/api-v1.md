@@ -256,7 +256,7 @@ The Viewer's ESPN and Sleeper links and their Fantasy leagues in their order, ea
 
 `linked` is false (`espn` and `sleeper` null) until the Viewer links ESPN or Sleeper in the web app. A league with `enabled: false` is one they've turned off; `matchup.asOf` says how old its scores are.
 
-A league has `guard` when a Starter of the Viewer's is out and can still be replaced (docs/adr/0018): `{period, locksAt, out: [{espnId, name, slot, injury, locksAt, in}]}`, `in` being who can start for them or null. Left out otherwise, and once it's 10 minutes old or locked. Its Alert opens `/?scope=fantasy&matchup=<leagueId>&lineup=<period>`: read the Lineup again before showing anything.
+A league has `guard` when a Starter of the Viewer's is out and can still be replaced (docs/adr/0019): `{period, locksAt, out: [{espnId, name, slot, injury, locksAt, in}]}`, `in` being who can start for them or null. Left out otherwise, and once it's 10 minutes old or locked. Its Alert opens `/?scope=fantasy&matchup=<leagueId>&lineup=<period>`: read the Lineup again before showing anything.
 
 `bigNights` are the Available players having a Big night (docs/adr/0020), three at most and usually none. Each names the league it's for (`leagueId`, `leagueName`), and has the `player` as the Players tab lists them (`waivers`: claim, not add), their `game` as it stands, and three `figures` ready to show: `{label, value, normal}`. To add one, see [Roster moves](#roster-moves-roster). One that's gone from the list is no longer available, or ESPN hasn't said so lately. Absent from an older server.
 
@@ -309,7 +309,7 @@ Schema: `last-night.response.json`.
 
 ### `GET /api/v1/predictions/{predictionId}`
 
-One Prediction's odds and what moved them, as the web's Prediction sheet draws them: `history` (the Viewer's side's chance, a point a minute, oldest first; a settled one ends at 1 or 0), `entryChance` (what they paid per contract) and `moves` (up to 60 Scoring Plays in its Games, each with its `headline`, `description` and the scoring team's abbreviation and `color`). A win whose profit is certain also has `share`: its image to share (docs/adr/0019) as `post` (1080×1350) and `story` (1080×1920), and `hiddenPost` and `hiddenStory` with no money on them. Each is a `width`, `height`, `background` and `marks` to draw in order from the top left: a `box`, or `text` whose `y` is its baseline (its capitals' middle with `middle`), shrunk to fit `maxWidth`, `tracking` in ems. Else it's null. 404 if it isn't one of theirs. Schemas: `prediction-detail.input.json`, `prediction-detail.response.json`.
+One Prediction's odds and what moved them, as the web's Prediction sheet draws them: `history` (the Viewer's side's chance, a point a minute, oldest first; a settled one ends at 1 or 0), `entryChance` (what they paid per contract) and `moves` (up to 60 Scoring Plays in its Games, each with its `headline`, `description` and the scoring team's abbreviation and `color`). A win whose profit is certain also has `share`: its image to share (docs/adr/0020) as `post` (1080×1350) and `story` (1080×1920), and `hiddenPost` and `hiddenStory` with no money on them. Each is a `width`, `height`, `background` and `marks` to draw in order from the top left: a `box`, or `text` whose `y` is its baseline (its capitals' middle with `middle`), shrunk to fit `maxWidth`, `tracking` in ems. Else it's null. 404 if it isn't one of theirs. Schemas: `prediction-detail.input.json`, `prediction-detail.response.json`.
 
 | Query | |
 | --- | --- |

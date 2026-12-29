@@ -209,7 +209,7 @@ A Viewer selling an open Prediction back on Kalshi from its sheet, all of it or 
 _Avoid_: sell, close, exit (say cash out)
 
 **Winning image**:
-A won Prediction as a picture to share from its sheet, as a post or a story: the profit after fees, what went in and came back, and each Leg with what it came to, or the same with no money on it. Offered only when the profit is certain: settled, every Leg won, none of it sold early. The server says where each thing goes; the Viewer's own device draws it, so no address ever holds it (docs/adr/0019).
+A won Prediction as a picture to share from its sheet, as a post or a story: the profit after fees, what went in and came back, and each Leg with what it came to, or the same with no money on it. Offered only when the profit is certain: settled, every Leg won, none of it sold early. The server says where each thing goes; the Viewer's own device draws it, so no address ever holds it (docs/adr/0020).
 _Avoid_: card, slip, receipt
 
 **Fantasy league**:
@@ -256,7 +256,7 @@ _Avoid_: hot pickup, breakout
 A Viewer moving their own Players between starting places, the bench and IR in an ESPN league, for today or a later day, under the same opt-in as Roster moves (docs/adr/0010). All of it is made or none; a Player whose Game has started, by ESPN's word, can't be moved. Not on Sleeper.
 
 **Lineup guard**:
-The check that finds a Viewer’s own Starters who are out with a Game still to come, who on their bench can take each one’s place, and the time it’s too late. Said once in an Alert that opens Quick lineup filled in, and on the league in the Fantasy tab. Head-to-head leagues only; on Sleeper, or with Roster moves off, it can’t be set from here (docs/adr/0018).
+The check that finds a Viewer’s own Starters who are out with a Game still to come, who on their bench can take each one’s place, and the time it’s too late. Said once in an Alert that opens Quick lineup filled in, and on the league in the Fantasy tab. Head-to-head leagues only; on Sleeper, or with Roster moves off, it can’t be set from here (docs/adr/0019).
 _Avoid_: injury alert, auto-sub (nothing is changed)
 
 **Roster move**:
