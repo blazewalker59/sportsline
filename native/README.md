@@ -541,7 +541,6 @@ Not production-ready yet, and not fixed in this round:
   the first time) makes macOS ask once to allow access to "dev.sportsline.native …" (choose
   Always Allow), or, if denied, the app shows the sign-in screen. Not exercised end to end here,
   to avoid Keychain prompts on the build machine.
-- **Notifications**: none yet.
 - **Past days**: a Sports Day the server never loaded comes back empty (the web asks the
   server to backfill it; `/api/v1` has no way to yet).
 - **Servers**: this build needs a server with narrowing and Stakes (`scope=prediction:`,
@@ -551,18 +550,16 @@ Not production-ready yet, and not fixed in this round:
 - **Live**: the open Game's socket reads its Game Detail again after a drop (no catch-up per
   Game); Reaction counts don't move until the page is read again.
 - **Predictions**: no live Progress updates; the odds chart has no tap-for-the-nearest-play or
-  overview scrubber (the web's); the price display can't be saved to the account from the Mac
-  yet (no endpoint).
+  overview scrubber (the web's).
 - **Keyboard**: shortcuts aren't user-configurable yet (the keymap is data; a settings file
   could override `keys`). The menu's key equivalents are AppKit's, matched by the character
   typed, while in-app keys follow the layout through `Chord::matches_tx`; on unusual layouts a
   symbol key (⌘[ ⌘\ ⇧⌘/) may need its US position. Fantasy has no list walking (↑↓ J K) of its
   own yet.
 - **Fantasy**: other Matchups in a league are scores only (their Lineups aren't served by
-  `/api/v1`); no category day-by-day, Who Has or history. Lineup changes (start/sit) aren't
-  offered: the server's moves are add, claim and drop. No FAAB bid on claims yet.
-- **Reactions**: `/api/v1` sets them but doesn't serve tallies, so the Mac shows only the
-  Reactions it made this session, not counts or ones made elsewhere.
+  `/api/v1`). Lineup changes (start/sit) are on the iPhone only.
+- **Reactions**: the Mac shows the Viewer's own, wherever they were given, but not everyone's counts
+  (the iPhone does).
 - **Actions across a relaunch**: an action's Idempotency-Key lives in memory; if the app quits
   mid-request, its retry after relaunch is a new action (cash outs and moves still can't repeat:
   each carries its own id).

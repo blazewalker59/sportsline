@@ -8,8 +8,8 @@ pub mod extras;
 pub mod fantasy_extras;
 pub mod reactions;
 mod scenes;
-/// The narrowing cards' scenes, for the headless tests.
-pub use scenes::{narrow_fantasy, narrow_following, narrow_predictions};
+/// Scenes the headless tests draw too.
+pub use scenes::{mixed, narrow_fantasy, narrow_following, narrow_predictions};
 pub mod sign_in;
 pub mod standings;
 #[cfg(test)]

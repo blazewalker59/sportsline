@@ -1303,3 +1303,19 @@ fn light_or_dark_can_be_chosen() {
     go(&mut rt, "appearance-0");
     assert_eq!(rt.state.dark, None);
 }
+
+/// Old prices say so, a sold Prediction says what it made (or nothing, until that's known), and a
+/// Leg settled in between isn't still to play.
+#[test]
+fn old_prices_sales_and_split_legs_read_true() {
+    let mut rt = demo((402.0, 2400.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, _| sportsline::app::mixed(s));
+    open(&mut rt, Page::Predictions);
+    let list = said(&rt).to_uppercase();
+    assert!(list.contains("8M AGO") && !list.contains("CASH OUT $"), "{list}");
+    assert!(list.contains("SOLD") && !list.contains("CLOSED") && list.contains("+$3.40"), "{list}");
+    open(&mut rt, Page::Prediction("pr_3".into()));
+    let one = said(&rt).to_uppercase();
+    assert!(one.contains("ODDS 8M AGO") && one.contains("WORTH 8M AGO") && !one.contains("CASH OUT NOW"), "{one}");
+    assert!(one.contains("LEG 1 · SETTLED IN BETWEEN · 73%"), "{one}");
+}

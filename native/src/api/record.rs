@@ -747,6 +747,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_sale_counts_what_it_made() {
+        let mut sold = entry("s", "single", 6.0, None, Some(3.4), "2026-12-04T15:00:00Z", 0.3, &[("KXNBAGAME", "pending")]);
+        (sold.status, sold.settled_at) = ("closed".into(), Some(sold.made_at.clone()));
+        let r = build(&[sold], Range::default(), &Utc);
+        assert_eq!((r.totals.line.pnl, r.totals.line.won, r.totals.line.lost, r.totals.settled), (3.4, 0, 0, 1));
+        assert_eq!(r.totals.roi, Some(3.4 / 6.0));
+    }
+
     fn sample() -> Vec<RecordEntry> {
         vec![
             entry("a", "single", 10.0, Some("won"), Some(8.0), "2026-12-04T15:00:00Z", 0.55, &[("KXNBAGAME", "won")]),

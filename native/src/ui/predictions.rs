@@ -8,6 +8,7 @@
 //! and R approve (asks first) and reject the waiting trade. The list and the pane hear them
 //! before their roving groups do (`keys::plain`).
 
+use chrono::Utc;
 use rune::{Color, El, LineCap, Shape, col, el, row, text};
 
 use super::format::*;
@@ -15,7 +16,7 @@ use super::record::ring;
 use super::theme::*;
 use super::{Ui, list_column, loading_or_error, page, side_pane};
 use crate::api::GameSummary;
-use crate::api::accounts::{Point, Prediction};
+use crate::api::accounts::{Point, Prediction, oldest_price};
 use crate::api::record::{OddsWindow, PredictionMove};
 use crate::app::{Load, State};
 
@@ -83,6 +84,7 @@ pub fn list(s: &State, ui: Ui) -> El {
     let settled: Vec<&Prediction> = p.predictions.iter().filter(|p| p.status != "open").collect();
     let value: f64 = open.iter().filter_map(|p| p.value).sum();
     let cost: f64 = open.iter().map(|p| p.cost).sum();
+    let worth = oldest_price(open.iter().copied(), Utc::now()).map_or("WORTH NOW".into(), |age| format!("WORTH {}", age.to_uppercase()));
     let r = record.summary();
     list = list.child(
         card(k).key("portfolio").child(
@@ -90,7 +92,7 @@ pub fn list(s: &State, ui: Ui) -> El {
                 .w_full()
                 .gap(12.0)
                 .child(stat("OPEN", open.len().to_string(), k.fg, k))
-                .child(stat("WORTH NOW", money(value), k.fg, k))
+                .child(stat(&worth, money(value), k.fg, k))
                 .child(stat("IF CASHED OUT", signed(value - cost), tone(value - cost, k), k))
                 .child(stat("RECORD", format!("{}–{}", r.won, r.lost), k.fg, k))
                 .child(stat("NET", signed(r.pnl), tone(r.pnl, k), k)),
@@ -125,7 +127,6 @@ pub fn list(s: &State, ui: Ui) -> El {
 
 fn settled_row(p: &Prediction, selected: bool, k: Sig) -> El {
     let won = p.result.as_deref() == Some("won");
-    let pnl = p.pnl.unwrap_or(0.0);
     let id = p.id.clone();
     row()
         .key(format!("settled-{}", p.id))
@@ -146,7 +147,7 @@ fn settled_row(p: &Prediction, selected: bool, k: Sig) -> El {
         .focus_ring(2.0, 2.0, signal())
         .on_press(move |s: &mut State| s.select_prediction(id.clone()))
         .child(
-            text(p.result.clone().unwrap_or_else(|| p.status.clone()).to_uppercase())
+            text(if p.status == "closed" { "SOLD".into() } else { p.result.clone().unwrap_or_else(|| p.status.clone()).to_uppercase() })
                 .font(LABEL)
                 .color(if won { k.gain } else { k.muted })
                 .w(52.0),
@@ -162,7 +163,8 @@ fn settled_row(p: &Prediction, selected: bool, k: Sig) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(text(signed(pnl)).font(LABEL).color(tone(pnl, k)))
+        // Just sold, what it made isn't known yet: that isn't $0.
+        .children(p.pnl.map(|d| text(signed(d)).font(LABEL).color(tone(d, k))))
 }
 
 fn lead_game(p: &Prediction) -> Option<&GameSummary> {
@@ -203,6 +205,9 @@ fn prediction_card(p: &Prediction, selected: bool, k: Sig) -> El {
             text(format!("{} {} FROM {}", if mv >= 0.0 { "▲" } else { "▼" }, mv.abs(), pct(e))).font(LABEL_LIGHT).color(k.muted).truncate(),
         );
     }
+    if let Some(age) = p.price_age(Utc::now()) {
+        side = side.child(text(format!("ODDS {}", age.to_uppercase())).font(LABEL_LIGHT).color(k.muted).truncate());
+    }
     side = side.child(text(format!("PAYS {} · COST {}", money(p.most()), money(p.cost))).font(LABEL_LIGHT).color(k.muted).truncate());
     c = c.child(
         row()
@@ -233,12 +238,19 @@ fn leg_glyph(status: &str, k: Sig) -> (&'static str, Color) {
     match status {
         "won" => ("●", k.gain),
         "lost" => ("×", k.live),
+        "between" => ("–", k.muted),
         _ => ("○", k.muted),
     }
 }
 
+/// Its odds, or what one settled in between pays of itself.
+fn leg_chance(l: &crate::api::accounts::Leg) -> String {
+    let c = l.chance.map(pct).unwrap_or_default();
+    if l.state() == "between" { format!("SETTLED {c}").trim_end().into() } else { c }
+}
+
 fn leg_line(l: &crate::api::accounts::Leg, k: Sig) -> El {
-    let (g, gc) = leg_glyph(&l.status, k);
+    let (g, gc) = leg_glyph(l.state(), k);
     row()
         .w_full()
         .min_w(0.0)
@@ -246,7 +258,7 @@ fn leg_line(l: &crate::api::accounts::Leg, k: Sig) -> El {
         .center_y()
         .child(text(g).font(SMALL).color(gc).w(12.0))
         .child(text(l.title.clone()).font(SMALL).color(k.fg).truncate().w(0.0).grow(1.0).min_w(0.0))
-        .child(text(l.chance.map(pct).unwrap_or_default()).font(LABEL_LIGHT).color(k.muted))
+        .child(text(leg_chance(l)).font(LABEL_LIGHT).color(k.muted))
 }
 
 // ---------------------------------------------------------------- Pane
@@ -463,6 +475,7 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     };
     let combo = p.kind == "combo";
     let settled = p.status != "open";
+    let age = p.price_age(Utc::now());
     let live = p.legs.iter().any(|l| l.game.as_ref().is_some_and(|g| g.status == "live"));
     let stake =
         format!("{}{} TO WIN {}", if combo { format!("{} LEGS · ", p.legs.len()) } else { String::new() }, money(p.cost), money(p.most()));
@@ -471,24 +484,24 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         .child(row().gap(8.0).center_y().child(led(live)).child(text(stake).font(LABEL).color(k.muted).truncate().shrink().min_w(0.0)))
         .child(wrapping(format!("{}{}", if p.side == "no" { "Not: " } else { "" }, p.title)).font(HEADLINE).color(k.fg));
     if settled {
-        let what = if p.status == "closed" {
-            "Closed out"
-        } else {
-            match p.result.as_deref() {
-                Some("won") => "Won",
-                Some("lost") => "Lost",
-                _ => "Voided",
-            }
-        };
-        let pnl = p.pnl.unwrap_or(0.0);
         head = head.child(
             row()
                 .gap(8.0)
-                .child(text(format!("{} {what}", if p.result.as_deref() == Some("won") { "●" } else { "○" })).font(BODY_BOLD).color(k.fg))
-                .child(text(signed(pnl)).font(BODY_BOLD).color(tone(pnl, k))),
+                .child(
+                    text(format!("{} {}", if p.result.as_deref() == Some("won") { "●" } else { "○" }, p.outcome()))
+                        .font(BODY_BOLD)
+                        .color(k.fg),
+                )
+                .children(p.pnl.map(|d| text(signed(d)).font(BODY_BOLD).color(tone(d, k))))
+                .children(p.sold_early().map(|t| text(t).font(BODY).color(k.muted))),
         );
     } else {
-        let mut right = col().items_end().gap(2.0).shrink().min_w(0.0).child(text("ODDS NOW").font(LABEL_LIGHT).color(k.muted));
+        let mut right = col()
+            .items_end()
+            .gap(2.0)
+            .shrink()
+            .min_w(0.0)
+            .child(text(format!("ODDS {}", age.as_deref().unwrap_or("NOW")).to_uppercase()).font(LABEL_LIGHT).color(k.muted));
         if let (Some(c), Some(e)) = (p.chance, p.entry_chance) {
             let mv = ((c - e) * 100.0).round();
             let arrow = if mv > 0.0 {
@@ -530,7 +543,8 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
             };
             (format!("{}{pct_s}", signed(d)), tone(d, k))
         });
-        kv("CASH OUT NOW", p.value.map(money).unwrap_or_else(|| "—".into()), profit, k)
+        let label = age.map_or("CASH OUT NOW".into(), |a| format!("WORTH {}", a.to_uppercase()));
+        kv(&label, p.value.map(money).unwrap_or_else(|| "—".into()), profit, k)
     };
     let held = if settled { kv("CONTRACTS", num(p.contracts), None, k) } else { kv("MAX PAYOUT", money(p.most()), None, k) };
     let cost = kv("COST", money(p.cost), None, k);
@@ -539,11 +553,11 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
     } else {
         [third, held, cost]
     })));
-    let done = p.legs.iter().filter(|l| l.status != "pending").count();
+    let done = p.legs.iter().filter(|l| !l.pending()).count();
     body =
         body.child(section(if combo { format!("{} LEGS · {done} OF {} SETTLED", p.legs.len(), p.legs.len()) } else { "MARKET".into() }, k));
     for (i, l) in p.legs.iter().enumerate() {
-        let (glyph, gc) = leg_glyph(&l.status, k);
+        let (glyph, gc) = leg_glyph(l.state(), k);
         let mut leg = card(k).key(format!("leg-{i}")).gap(6.0).child(
             row()
                 .w_full()
@@ -557,10 +571,14 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
                         .w(0.0)
                         .grow(1.0),
                 )
-                .child(text(l.chance.map(pct).unwrap_or_default()).font(LABEL).color(k.fg)),
+                .child(text(leg_chance(l)).font(LABEL).color(k.fg)),
         );
         if combo {
-            leg = leg.child(text(format!("{glyph} {}", l.status.to_uppercase())).font(LABEL_LIGHT).color(gc));
+            leg = leg.child(
+                text(format!("{glyph} {}", if l.state() == "between" { "SETTLED IN BETWEEN".into() } else { l.status.to_uppercase() }))
+                    .font(LABEL_LIGHT)
+                    .color(gc),
+            );
         }
         if let Some(name) = &l.player_name {
             leg = leg.child(text(name.to_uppercase()).font(LABEL_LIGHT).color(k.muted));

@@ -3,6 +3,7 @@
 //! api/schema/{predictions,prediction-record,fantasy,fantasy-league}.response.json; only the
 //! fields the screens use are typed, the rest ignored.
 
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use crate::api::{Client, Error, GameSummary};
@@ -39,6 +40,10 @@ pub struct Leg {
     pub chance: Option<f64>,
     /// pending | won | lost
     pub status: String,
+    /// "between" when its market is over but it neither won nor lost: the combo pays a share, its
+    /// `chance`. Its `status` stays `pending`, for apps that don't know this.
+    #[serde(default)]
+    pub settled: Option<String>,
     pub game: Option<GameSummary>,
     pub player_name: Option<String>,
     pub progress: Option<Progress>,
@@ -50,6 +55,18 @@ pub struct Leg {
     pub player_id: Option<String>,
     #[serde(default)]
     pub team_id: Option<String>,
+}
+
+impl Leg {
+    /// won | lost | between | pending: what to show, rather than `status`.
+    pub fn state(&self) -> &str {
+        if self.settled.is_some() { "between" } else { &self.status }
+    }
+
+    /// Still to play: no result yet, of any kind.
+    pub fn pending(&self) -> bool {
+        self.state() == "pending"
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -85,6 +102,12 @@ pub struct Prediction {
     /// The most an open one can still pay, in dollars. An older server doesn't say.
     #[serde(default)]
     pub max_payout: Option<f64>,
+    /// When `chance` and `value` were read from Kalshi, while it's open and priced.
+    #[serde(default)]
+    pub priced_at: Option<String>,
+    /// Contracts sold before it settled, when any were.
+    #[serde(default)]
+    pub sold: Option<f64>,
     pub history: Vec<Point>,
     pub legs: Vec<Leg>,
 }
@@ -94,6 +117,47 @@ impl Prediction {
     pub fn most(&self) -> f64 {
         self.max_payout.unwrap_or(self.contracts)
     }
+
+    /// "8m ago" once its price is old, for a price that reads as now (the web's `priceAge`).
+    pub fn price_age(&self, now: DateTime<Utc>) -> Option<String> {
+        let age = self.price_minutes(now)?;
+        Some(match age / 60 {
+            0 => format!("{age}m ago"),
+            h @ 1..48 => format!("{h}h ago"),
+            h => format!("{}d ago", h / 24),
+        })
+    }
+
+    /// Minutes since its price was read, once that's too many to call it the price now.
+    fn price_minutes(&self, now: DateTime<Utc>) -> Option<i64> {
+        let read = DateTime::parse_from_rfc3339(self.priced_at.as_deref()?).ok()?;
+        Some((now - read.with_timezone(&Utc)).num_minutes()).filter(|m| *m >= OLD_PRICE_MINUTES)
+    }
+
+    /// How one that's over came out.
+    pub fn outcome(&self) -> &'static str {
+        match (self.status.as_str(), self.result.as_deref()) {
+            ("closed", _) => "Sold",
+            (_, Some("won")) => "Won",
+            (_, Some("lost")) => "Lost",
+            _ => "Voided",
+        }
+    }
+
+    /// "5 sold early", when part of it was and the rest was held to the end.
+    pub fn sold_early(&self) -> Option<String> {
+        let n = self.sold.filter(|_| self.status == "settled")?;
+        let n = format!("{n:.2}");
+        Some(format!("{} sold early", n.trim_end_matches('0').trim_end_matches('.')))
+    }
+}
+
+/// Kalshi's prices are read about once a minute: past this, they're old.
+const OLD_PRICE_MINUTES: i64 = 5;
+
+/// How old the oldest price among these is, once it's old: what they're worth together is no newer.
+pub fn oldest_price<'a>(all: impl IntoIterator<Item = &'a Prediction>, now: DateTime<Utc>) -> Option<String> {
+    all.into_iter().filter(|p| p.value.is_some()).max_by_key(|p| p.price_minutes(now))?.price_age(now)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -133,7 +197,7 @@ pub struct PredictionRecord {
     pub record: Vec<RecordEntry>,
 }
 
-/// The Record's headline: settled wins and losses, and net profit.
+/// The Record's headline: wins and losses, and net profit, sales before the end included.
 pub struct RecordSummary {
     pub won: usize,
     pub lost: usize,
@@ -143,7 +207,7 @@ pub struct RecordSummary {
 
 impl PredictionRecord {
     pub fn summary(&self) -> RecordSummary {
-        let settled = self.record.iter().filter(|r| r.status == "settled");
+        let settled = self.record.iter().filter(|r| r.status != "open");
         let mut s = RecordSummary { won: 0, lost: 0, pnl: 0.0, staked: 0.0 };
         for r in settled {
             match r.result.as_deref() {
@@ -521,6 +585,60 @@ mod tests {
         assert_eq!(p.most(), 12.5);
     }
 
+    fn one(extra: serde_json::Value) -> Prediction {
+        let mut p = serde_json::json!({
+            "id": "p", "kind": "single", "side": "yes", "title": "T", "contracts": 20, "cost": 6, "status": "open", "result": null,
+            "pnl": null, "openedAt": "2026-10-01T00:00:00Z", "chance": 0.5, "entryChance": 0.3, "value": 9, "history": [], "legs": []
+        });
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(p).unwrap()
+    }
+
+    #[test]
+    fn a_price_says_its_age_once_its_old() {
+        let now = "2026-10-17T20:10:00Z".parse().unwrap();
+        let at = |t: &str| one(serde_json::json!({ "pricedAt": t })).price_age(now);
+        assert_eq!(one(serde_json::json!({})).price_age(now), None, "an older server doesn't say");
+        assert_eq!(at("2026-10-17T20:05:01.000Z"), None);
+        assert_eq!(at("2026-10-17T20:02:00.000Z").as_deref(), Some("8m ago"));
+        assert_eq!(at("2026-10-17T18:02:00.000Z").as_deref(), Some("2h ago"));
+        assert_eq!(at("2026-10-14T18:02:00.000Z").as_deref(), Some("3d ago"));
+        let all =
+            ["2026-10-17T20:09:00Z", "2026-10-17T20:01:00Z", "2026-10-17T20:04:00Z"].map(|t| one(serde_json::json!({ "pricedAt": t })));
+        assert_eq!(oldest_price(&all, now).as_deref(), Some("9m ago"));
+        assert_eq!(oldest_price(&all[..1], now), None);
+    }
+
+    #[test]
+    fn what_was_sold_is_said_and_counted() {
+        let sold = one(serde_json::json!({ "status": "closed", "pnl": 3.4, "sold": 20 }));
+        assert_eq!((sold.outcome(), sold.sold_early()), ("Sold", None));
+        let part = one(serde_json::json!({ "status": "settled", "result": "lost", "pnl": -1, "sold": 5 }));
+        assert_eq!((part.outcome(), part.sold_early().as_deref()), ("Lost", Some("5 sold early")));
+        assert_eq!(one(serde_json::json!({ "status": "settled", "result": "won" })).sold_early(), None);
+        let r: PredictionRecord = serde_json::from_value(serde_json::json!({ "linked": true, "record": [
+            { "id": "a", "cost": 50, "status": "settled", "result": "won", "pnl": 50 },
+            { "id": "b", "cost": 6, "status": "closed", "result": null, "pnl": 3.4 },
+            { "id": "c", "cost": 4, "status": "open", "result": null, "pnl": null },
+        ] }))
+        .unwrap();
+        let s = r.summary();
+        assert_eq!((s.won, s.lost, s.pnl, s.staked), (1, 0, 53.4, 56.0));
+    }
+
+    #[test]
+    fn a_leg_settled_in_between_isnt_to_play() {
+        let leg = |extra: &str| -> Leg {
+            serde_json::from_str(&format!(
+                r#"{{"title":"T","side":"yes","status":"pending","chance":0.73,"game":null,"playerName":null,"progress":null{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(leg("").pending());
+        let between = leg(r#","settled":"between""#);
+        assert_eq!((between.state(), between.pending()), ("between", false));
+    }
+
     /// The fields we read are ones the schema has, under the same names.
     #[test]
     fn typed_fields_exist_in_the_schema() {
@@ -553,11 +671,13 @@ mod tests {
                 "entryChance",
                 "value",
                 "maxPayout",
+                "pricedAt",
+                "sold",
                 "history",
                 "legs",
             ],
         );
-        has(&s, "Leg", &["title", "side", "chance", "status", "game", "playerName", "progress"]);
+        has(&s, "Leg", &["title", "side", "chance", "status", "settled", "game", "playerName", "progress"]);
         has(&s, "KalshiConnection", &["status", "lastError", "syncedAt"]);
         let s = read("fantasy-league.response");
         has(&s, "FantasyLeague", &["id", "sport", "provider", "name", "teamName", "enabled", "lastError", "matchup"]);

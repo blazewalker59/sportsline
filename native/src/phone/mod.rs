@@ -663,6 +663,11 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "player" => nav::open(s, nav::Page::Player(id), tx),
         "scope" => s.select_scope(&id),
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
+        // Old prices, sold ones and a Leg settled in between: the list, or one.
+        "mixed" if s.is_demo() => {
+            crate::app::mixed(s);
+            nav::open(s, if id.is_empty() { nav::Page::Predictions } else { nav::Page::Prediction(id) }, tx);
+        }
         "prediction" => nav::open(s, nav::Page::Prediction(id), tx),
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
         "following" => nav::open(s, nav::Page::Following, tx),
