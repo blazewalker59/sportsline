@@ -899,7 +899,7 @@ mod tests {
         let cal = props(&d["Calibration"]);
         assert_eq!(cal, sorted(vec!["buckets", "edge", "count"]));
         let detail = schema("prediction-detail.response");
-        assert_eq!(props(&detail["$defs"]["PredictionDetail"]), sorted(vec!["history", "entryChance", "moves"]));
+        assert_eq!(props(&detail["$defs"]["PredictionDetail"]), sorted(vec!["history", "entryChance", "moves", "share"]));
         assert_eq!(props(&detail["$defs"]["PredictionMove"]), sorted(vec!["at", "headline", "description", "team", "color"]));
     }
 
