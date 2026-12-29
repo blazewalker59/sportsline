@@ -60,6 +60,8 @@ pub struct Look {
     who_has_at: Option<Instant>,
     /// The leagues are being read again, and whether the Viewer asked.
     pub(super) rereading: Option<bool>,
+    /// Big night cards hidden here, until the server leaves them out.
+    pub(super) hidden_nights: HashSet<String>,
     asked: Option<Instant>,
     league_asked: Option<Instant>,
     matchup_asked: Option<Instant>,
@@ -337,7 +339,7 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
     let title = if options.is_empty() { "Matchups".to_string() } else { format!("Matchups · {}", options.len()) };
     let page = page.child(section_label(title, None, Some(leagues), k));
     if options.is_empty() {
-        return Some(page.child(super::game::quiet("no-matchups", "No Matchup this week.", k)));
+        return Some(page.child(super::game::quiet("no-matchups", "No Matchup this week.", k)).children(super::big_night::cards(s, f)));
     }
     let only = options.len() == 1;
     let width = if only { f.width - 32.0 } else { (f.width - 64.0).min(264.0) };
@@ -357,7 +359,7 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
     let page = page.child(row().mx(-16.0).child(rail.scroll_x().w(0.0).grow(1.0)));
     #[cfg(feature = "lineup")]
     let page = page.children(super::lineup::guard::cards(s, k));
-    Some(page)
+    Some(page.children(super::big_night::cards(s, f)))
 }
 
 /// No fantasy account yet. ESPN takes a signed-in browser's cookies, so linking stays on the web.

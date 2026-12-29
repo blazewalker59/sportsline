@@ -1202,12 +1202,25 @@ fn league_json() -> Value {
     })
 }
 
+/// An Available player's Big night, for the demo's league (never live: the demo's Games are its own).
+fn big_nights_json() -> Value {
+    json!([{
+        "id": "fl_mock_1:gm_phi_dal:5001", "leagueId": "fl_mock_1", "leagueName": "Sunday Scaries", "sport": "football",
+        "player": { "espnId": 5001, "name": "Rico Dowdle", "positionId": 2, "proTeamId": null, "teamAbbrev": "DAL", "injury": null,
+                    "owned": 48.0, "ownedChange": 0.4, "waivers": true, "projected": null, "playerId": "pl_dowdle" },
+        "game": game_json("gm_phi_dal"),
+        "figures": [{ "label": "Rush yards", "value": "118", "normal": "41.2 avg" }, { "label": "Rush TD", "value": "2", "normal": "0.3 avg" },
+                    { "label": "Fantasy", "value": "27.4", "normal": "10.9 proj" }]
+    }])
+}
+
 pub fn fantasy() -> std::result::Result<Fantasy, Error> {
     let mut f: Fantasy = decode(json!({
         "linked": true,
         "espn": { "status": "ok", "lastError": null, "syncedAt": iso_ago(2), "movesEnabled": false },
         "sleeper": null,
-        "leagues": [league_json()]
+        "leagues": [league_json()],
+        "bigNights": big_nights_json()
     }))?;
     // The web's ESPN fixtures, read by the web's own code: an NFL and an NBA Matchup.
     f.leagues.extend(crate::api::fantasy_extras::demo::fixture_leagues());
