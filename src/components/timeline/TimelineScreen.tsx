@@ -297,8 +297,14 @@ function Timeline({
     enabled: hasOutlook && gameStaked,
     basis: outlookBasis,
   })
+  // Until it's read, the board's: opened from there, it's there at once.
   const openedOutlook =
-    gameOutlook.data?.games.find((g) => g.gameId === gameId) ?? null
+    (hasOutlook &&
+      gameId &&
+      (gameOutlook.data ?? outlook.data)?.games.find(
+        (g) => g.gameId === gameId,
+      )) ||
+    null
   // Only today's Timeline moves the Read Marker; browsing history must not,
   // nor a phone reading one Game, nor Need, which shows no plays.
   useReadMarkerWriter(
@@ -809,7 +815,7 @@ function Timeline({
                     outlook={outlook.data}
                     games={timeline.games}
                     opens={outlookOpens}
-                    connected={timeline.connection === 'live'}
+                    connected={timeline.connection !== 'offline'}
                     error={outlook.error}
                     onRetry={() => outlook.refetch()}
                   />

@@ -17,8 +17,11 @@ export const VIEW_LABEL: Record<GamesView, string> = {
 /** Which of Feed's plays: every one, or those that move the Viewer's stakes. */
 export const PLAYS_LABEL = { all: 'All', mine: 'Mine' }
 
-/** A Game's own page: its plays, beside Need. */
-export const GAME_PLAYS = 'Plays'
+/** A Game's own page: what it needs, then its plays. */
+export const GAME_TABS: ReadonlyArray<readonly [GamesView, string]> = [
+  ['need', VIEW_LABEL.need],
+  ['feed', 'Plays'],
+]
 
 const KEY = 'sportsline:games-view'
 

@@ -20,7 +20,7 @@ import type { OutlookOpens } from '@/components/outlook/Outlook'
 import type { GamesView } from '@/components/outlook/view'
 import type { OutlookGame } from '@/lib/outlook/server'
 import { OutlookGameDetail } from '@/components/outlook/Outlook'
-import { GAME_PLAYS } from '@/components/outlook/view'
+import { GAME_TABS } from '@/components/outlook/view'
 import { BoxBody } from '@/components/games/GameView'
 import { GamePreview } from '@/components/games/GamePreview'
 import { KalshiLines } from '@/components/games/KalshiLines'
@@ -137,7 +137,7 @@ export function GamePane({
       )}
       {game && outlook && (
         <div className="mb-3 flex">
-          <ViewTabs view={view} onView={setView} feed={GAME_PLAYS} />
+          <ViewTabs view={view} onView={setView} tabs={GAME_TABS} />
         </div>
       )}
       {need && game ? (

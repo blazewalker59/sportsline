@@ -206,6 +206,12 @@
             "null"
           ]
         },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "headshotUrl": {
           "type": [
             "string",
@@ -217,6 +223,7 @@
         "kind",
         "playerId",
         "teamId",
+        "name",
         "headshotUrl"
       ]
     },

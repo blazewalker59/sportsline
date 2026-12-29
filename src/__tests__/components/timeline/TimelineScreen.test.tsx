@@ -54,6 +54,8 @@ vi.mock('@/lib/timeline/useLiveTimeline', () => ({
     setup: (scopeOver.current as { setup?: string }).setup ?? null,
     hasStakes:
       (scopeOver.current as { hasStakes?: boolean }).hasStakes ?? false,
+    hasOutlook:
+      (scopeOver.current as { hasOutlook?: boolean }).hasOutlook ?? false,
     previousItems: [],
     previousGames: [],
     games: fx.games,
@@ -66,6 +68,14 @@ vi.mock('@/lib/timeline/useLiveTimeline', () => ({
     reload: () => Promise.resolve(),
   }),
 }))
+
+// What the Viewer needs, as the server would say it.
+const outlook = vi.hoisted(() => ({
+  read: vi.fn((_: { data: { scope: string } }): Promise<unknown> =>
+    Promise.resolve(null),
+  ),
+}))
+vi.mock('@/lib/outlook/server', () => ({ getOutlook: outlook.read }))
 
 vi.mock('@/lib/games/useLiveGame', () => ({
   useLiveGame: (gameId: string | null) => ({
@@ -1122,7 +1132,7 @@ describe('TimelineScreen, Stakes (read on the server)', () => {
       expect(scopeFeed()!.textContent).toContain('★ Your starter · Brunson'),
     )
     expect(scopeFeed()!.textContent).toContain('Opponent · Tatum')
-    fireEvent.click(screen.getByRole('button', { name: 'Affects me' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mine' }))
     await waitFor(() =>
       expect(scopeFeed()!.textContent).not.toContain('Jayson Tatum'),
     )
@@ -1136,7 +1146,263 @@ describe('TimelineScreen, Stakes (read on the server)', () => {
     await waitFor(() =>
       expect(scopeFeed()!.textContent).toContain('Jalen Brunson'),
     )
-    expect(screen.queryByRole('button', { name: 'Affects me' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mine' })).toBeNull()
+  })
+})
+
+describe('TimelineScreen, Feed and Need', () => {
+  const line = {
+    id: 'l1',
+    subject: {
+      kind: 'player',
+      playerId: 'kelce',
+      teamId: 'tm_kc',
+      name: 'Travis Kelce',
+      headshotUrl: null,
+    },
+    title: 'Kelce',
+    note: 'Prediction and Opp. starter',
+    figure: '12 more',
+    detail: '58 of 70 rec yds',
+    share: 0.83,
+    conflict: 'c1',
+  }
+  const answer = {
+    asOf: new Date().toISOString(),
+    stakes: [
+      {
+        kind: 'prediction',
+        id: 'pred_1',
+        label: 'Prediction',
+        value: '41%',
+        staleSince: null,
+      },
+    ],
+    games: [
+      {
+        gameId: 'g_nfl',
+        staleSince: null,
+        lines: [1, 2, 3, 4].map((n) => ({
+          ...line,
+          id: `l${n}`,
+          title: n === 1 ? 'Kelce' : `Line ${n}`,
+          conflict: n === 1 ? 'c1' : null,
+        })),
+        predictions: [
+          {
+            id: 'pred_1',
+            label: 'Prediction',
+            chance: '41%',
+            pays: 40,
+            staleSince: null,
+            legs: [
+              { ...line, title: 'Kelce 70+ rec yds', note: 'Opp. starter' },
+            ],
+          },
+        ],
+        matchups: [
+          {
+            leagueId: 'fl_1',
+            name: 'Office',
+            scoring: 'points',
+            mine: '76.5',
+            opponent: '38.5',
+            staleSince: null,
+            categories: [],
+            myStarters: [{ playerId: 'allen', name: 'Allen', value: '24.5' }],
+            theirStarters: [
+              { playerId: 'kelce', name: 'Kelce', value: '11.8' },
+            ],
+          },
+        ],
+        conflicts: [
+          {
+            id: 'c1',
+            playerId: 'kelce',
+            name: 'Travis Kelce',
+            need: {
+              label: 'You need',
+              figure: '12 more',
+              detail: '58 of 70 rec yds',
+            },
+            starter: {
+              side: 'opponent',
+              label: 'They get',
+              value: '11.8',
+              detail: 'Gridiron Gang',
+            },
+            predictions: [
+              {
+                id: 'pred_1',
+                title: 'Kelce 70+',
+                cost: 18,
+                chance: '41%',
+                pays: 40,
+              },
+            ],
+            matchups: [
+              {
+                leagueId: 'fl_1',
+                name: 'Office',
+                mine: '88.4',
+                opponent: '71.2',
+                myPlaying: 2,
+                theirPlaying: 1,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    next: [],
+  }
+  const need = () => document.querySelector<HTMLElement>('[data-outlook]')
+  const key = (name: string) => screen.getByRole('button', { name })
+  const staked = { hasStakes: true, hasOutlook: true }
+
+  beforeEach(() => {
+    setWide(false)
+    localStorage.clear()
+    outlook.read.mockClear()
+    outlook.read.mockImplementation(() => Promise.resolve(answer))
+    scopeOver.current = staked
+  })
+  afterEach(() => {
+    cleanup()
+    localStorage.clear()
+    scopeOver.current = {}
+  })
+
+  it('opens on Feed the first time, and asks for nothing', async () => {
+    renderTimeline('/?scope=all')
+    await waitFor(() =>
+      expect(key('Feed').getAttribute('aria-pressed')).toBe('true'),
+    )
+    expect(key('All').getAttribute('aria-pressed')).toBe('true')
+    expect(key('Mine')).toBeTruthy()
+    expect(scopeFeed()!.textContent).toContain('Jalen Brunson')
+    expect(outlook.read).not.toHaveBeenCalled()
+  })
+
+  it('shows Need in the feed’s place, three lines a Game, and comes back to it', async () => {
+    renderTimeline('/?scope=all')
+    await waitFor(() => key('Need'))
+    fireEvent.click(key('Need'))
+    await waitFor(() => expect(need()?.textContent).toContain('12 more'))
+    expect(need()!.textContent).toContain('Line 3')
+    expect(need()!.textContent).not.toContain('Line 4')
+    expect(need()!.textContent).toContain('76.5 – 38.5')
+    expect(scopeFeed()!.textContent).not.toContain('Jalen Brunson makes')
+    // Which plays is Feed's question.
+    expect(screen.queryByRole('button', { name: 'Mine' })).toBeNull()
+    // Nothing read on Need marks the plays read.
+    expect(readMarker.mock.lastCall?.[1]).toBe(false)
+    cleanup()
+    renderTimeline('/?scope=all')
+    await waitFor(() => expect(need()?.textContent).toContain('12 more'))
+  })
+
+  it('keeps to the League filter', async () => {
+    localStorage.setItem('sportsline:games-view', 'need')
+    renderTimeline('/?scope=nfl')
+    await waitFor(() =>
+      expect(outlook.read.mock.lastCall?.[0].data.scope).toBe('league:nfl'),
+    )
+  })
+
+  it('opens both sides of a conflict', async () => {
+    localStorage.setItem('sportsline:games-view', 'need')
+    renderTimeline('/?scope=all')
+    await waitFor(() => key('Conflict'))
+    fireEvent.click(key('Conflict'))
+    const sheet = await screen.findByRole('dialog', { name: 'Travis Kelce' })
+    expect(sheet.textContent).toContain('You need12 more')
+    expect(sheet.textContent).toContain('They get11.8')
+    expect(sheet.textContent).toContain('Pays $40')
+    expect(sheet.textContent).toContain('88.4 – 71.2')
+  })
+
+  it('opens a Game on what it needs, with its plays a tap away', async () => {
+    localStorage.setItem('sportsline:games-view', 'need')
+    const { router } = renderTimeline('/?scope=all')
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^KC 14, BUF 10/ }),
+    )
+    await waitFor(() => expect(search(router).game).toBe('g_nfl'))
+    const detail = () => document.querySelector('[data-outlook-detail]')
+    await waitFor(() =>
+      expect(detail()?.textContent).toContain('Kelce 70+ rec yds'),
+    )
+    expect(detail()!.textContent).toContain('Allen24.5')
+    expect(gamePane()!.textContent).not.toContain('Josh Allen')
+    fireEvent.click(key('Plays'))
+    await waitFor(() => expect(gamePane()!.textContent).toContain('Josh Allen'))
+    expect(detail()).toBeNull()
+  })
+
+  it('stays beside a Game on a wide screen', async () => {
+    setWide(true)
+    localStorage.setItem('sportsline:games-view', 'need')
+    renderTimeline('/?scope=all&game=g_nfl')
+    await waitFor(() => expect(need()?.textContent).toContain('12 more'))
+    expect(document.querySelector('[data-outlook-detail]')).toBeTruthy()
+  })
+
+  it('has a plain word for nothing at stake, and what’s next', async () => {
+    localStorage.setItem('sportsline:games-view', 'need')
+    outlook.read.mockResolvedValue({
+      ...answer,
+      games: [],
+      stakes: [],
+      next: [
+        {
+          gameId: 'g_mlb',
+          subject: { ...line.subject, playerId: 'harper' },
+          title: 'Bryce Harper',
+          note: 'Your starter',
+          startsAt: `${day}T23:00:00Z`,
+        },
+      ],
+    })
+    renderTimeline('/?scope=all')
+    await waitFor(() =>
+      expect(need()?.textContent).toContain('Nothing at stake'),
+    )
+    expect(need()!.textContent).toContain('Bryce Harper')
+  })
+
+  it('says so when it can’t be read', async () => {
+    localStorage.setItem('sportsline:games-view', 'need')
+    outlook.read.mockRejectedValue(new Error('offline'))
+    renderTimeline('/?scope=all')
+    await screen.findByRole('alert')
+    expect(key('Feed')).toBeTruthy()
+  })
+
+  it('is Games’ alone: Predictions keeps just the filter', async () => {
+    localStorage.setItem('sportsline:games-view', 'need')
+    renderTimeline('/?scope=predictions')
+    await waitFor(() => key('Mine'))
+    expect(screen.queryByRole('button', { name: 'Need' })).toBeNull()
+    expect(need()).toBeNull()
+  })
+
+  it('offers neither to a Viewer with nothing linked, even if once chosen', async () => {
+    localStorage.setItem('sportsline:games-view', 'need')
+    scopeOver.current = {}
+    renderTimeline('/?scope=all')
+    await waitFor(() =>
+      expect(scopeFeed()!.textContent).toContain('Jalen Brunson'),
+    )
+    for (const name of ['Feed', 'Need', 'Mine'])
+      expect(screen.queryByRole('button', { name })).toBeNull()
+  })
+
+  it('offers Need without the filter when no play could be theirs', async () => {
+    scopeOver.current = { hasOutlook: true }
+    renderTimeline('/?scope=all')
+    await waitFor(() => key('Need'))
+    expect(screen.queryByRole('button', { name: 'Mine' })).toBeNull()
   })
 })
 

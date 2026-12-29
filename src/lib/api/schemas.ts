@@ -829,6 +829,8 @@ const outlookSubjectSchema = z
     playerId: z.string().nullable(),
     /** The Player's Team, or the Team itself; null for a Game's total. */
     teamId: z.string().nullable(),
+    /** A Player's whole name (a line's title may be only their last). */
+    name: z.string().nullable(),
     headshotUrl: z.string().nullable(),
   })
   .meta({ id: 'OutlookSubject' })

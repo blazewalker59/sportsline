@@ -146,18 +146,26 @@ export function buildOutlook(input: OutlookInput): Outlook {
   const withLines = new Set(
     games.flatMap((g) => g.predictions.map((p) => p.id)),
   )
+  const held = input.predictions
+    .filter((p) => withLines.has(p.id))
+    .map((p) => ({
+      combo: p.kind === 'combo',
+      stake: {
+        kind: 'prediction' as const,
+        id: p.id,
+        // Two singles both called "Prediction" would say nothing.
+        label:
+          p.kind === 'combo' || p.legs.length !== 1
+            ? kindOf(p)
+            : legTitle(p.legs[0], shortNames([p.legs[0].playerName ?? ''])[0]),
+        value: percentText(p.chance),
+        staleSince: old(p.pricedAt, OLD_READ_MS),
+      },
+    }))
   return {
     asOf: now.toISOString(),
     stakes: [
-      ...input.predictions
-        .filter((p) => withLines.has(p.id))
-        .map((p) => ({
-          kind: 'prediction' as const,
-          id: p.id,
-          label: kindOf(p),
-          value: percentText(p.chance),
-          staleSince: old(p.pricedAt, OLD_READ_MS),
-        })),
+      ...held.filter((s) => s.combo).map((s) => s.stake),
       ...leagues
         .filter((l) => onNow.some((s) => s.league === l))
         .map((l) => ({
@@ -167,6 +175,8 @@ export function buildOutlook(input: OutlookInput): Outlook {
           value: matchupValue(l.matchup),
           staleSince: l.staleSince,
         })),
+      // Last: a single Prediction is one line of its Game's already.
+      ...held.filter((s) => !s.combo).map((s) => s.stake),
     ],
     games,
     next: nextUp(input, predictions, starters),
@@ -219,6 +229,7 @@ const subjectOf = (leg: OutlookLeg, headshots: Headshots): Subject => ({
   kind: leg.playerId ? 'player' : leg.teamId ? 'team' : 'game',
   playerId: leg.playerId,
   teamId: subjectTeam(leg),
+  name: leg.playerId ? leg.playerName : null,
   headshotUrl: headshots.get(leg.playerId ?? '') ?? null,
 })
 
@@ -226,6 +237,7 @@ const playerSubject = (p: LineupPlayer, headshots: Headshots): Subject => ({
   kind: 'player',
   playerId: p.playerId ?? null,
   teamId: p.teamId ?? null,
+  name: p.name,
   headshotUrl: headshots.get(p.playerId ?? '') ?? p.headshot ?? null,
 })
 

@@ -80,8 +80,8 @@ describe('the lines', () => {
     ])
     expect(stakes.map((s) => [s.label, s.value])).toEqual([
       ['Combo', '27%'],
-      ['Prediction', '41%'],
       ['Hardwood Heroes', 'Down 13.5'],
+      ['Tatum 25+ pts', '41%'],
     ])
   })
 
@@ -494,7 +494,7 @@ describe('what’s old says so', () => {
       predictions: [prediction('p', [tatum()], { pricedAt: ago(8) })],
       leagues: [league('L', [starter('brunson', 'NYK')], [], { asOf: ago(6) })],
     })
-    expect(built.stakes.map((s) => s.staleSince)).toEqual([ago(8), ago(6)])
+    expect(built.stakes.map((s) => s.staleSince)).toEqual([ago(6), ago(8)])
     expect(built.games[0].staleSince).toBe(ago(40))
     expect(built.games[0].predictions[0].staleSince).toBe(ago(8))
     expect(built.games[0].matchups[0].staleSince).toBe(ago(6))

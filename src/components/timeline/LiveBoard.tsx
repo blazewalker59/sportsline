@@ -939,20 +939,22 @@ export function FeedBar({
   )
 }
 
-/** Feed | Need, and on a Game's own page Plays | Need. */
+/** Feed | Need, or in another order and words (a Game's own page). */
 export function ViewTabs({
   view,
   onView,
-  feed = VIEW_LABEL.feed,
+  tabs = [
+    ['feed', VIEW_LABEL.feed],
+    ['need', VIEW_LABEL.need],
+  ],
 }: {
   view: GamesView
   onView: (view: GamesView) => void
-  /** What the plays are called here. */
-  feed?: string
+  tabs?: ReadonlyArray<readonly [GamesView, string]>
 }) {
   return (
     <div role="group" aria-label="View" className={SEGMENTS}>
-      {(['feed', 'need'] as const).map((value) => (
+      {tabs.map(([value, label]) => (
         <button
           key={value}
           type="button"
@@ -964,7 +966,7 @@ export function ViewTabs({
             view === value && SEGMENT_ON,
           )}
         >
-          {value === 'feed' ? feed : VIEW_LABEL.need}
+          {label}
         </button>
       ))}
     </div>

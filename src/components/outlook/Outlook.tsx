@@ -301,7 +301,11 @@ function SubjectMark({
       className="flex size-8 shrink-0 items-center justify-center"
     >
       {subject.kind === 'player' ? (
-        <PlayerAvatar name={name} headshotUrl={subject.headshotUrl} size={32} />
+        <PlayerAvatar
+          name={subject.name ?? name}
+          headshotUrl={subject.headshotUrl}
+          size={32}
+        />
       ) : team ? (
         <TeamLogo team={team} size={22} />
       ) : (
