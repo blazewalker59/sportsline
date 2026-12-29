@@ -349,6 +349,30 @@ pub struct Fantasy {
     pub espn: Option<EspnConnection>,
     pub sleeper: Option<SleeperConnection>,
     pub leagues: Vec<FantasyLeague>,
+    /// Available players having a Big night (three at most); none from an older server.
+    #[serde(default, rename = "bigNights")]
+    pub big_nights: Vec<BigNight>,
+}
+
+/// One number on a Big night card, over the Player's normal ("12.4 avg").
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct BigNightFigure {
+    pub label: String,
+    pub value: String,
+    pub normal: String,
+}
+
+/// An Available player having a Big night, in the league it's for (CONTEXT.md, "Big night").
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BigNight {
+    pub id: String,
+    pub league_id: String,
+    pub league_name: String,
+    pub sport: String,
+    pub player: super::actions::AvailablePlayer,
+    pub game: super::GameSummary,
+    pub figures: Vec<BigNightFigure>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

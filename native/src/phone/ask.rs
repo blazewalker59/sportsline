@@ -158,6 +158,11 @@ pub enum PhoneAsk {
         key: String,
         patch: Patch,
     },
+    /// Hide a Big night card, and its Player in that league for a week.
+    HideBigNight {
+        key: String,
+        id: String,
+    },
     Links(String),
     Ensure {
         key: String,
@@ -197,6 +202,7 @@ pub enum PhoneAnswer {
     CanSave(Service, Option<bool>),
     DisplaySaved { percent: bool, result: Done<()> },
     LeaguesSaved(Done<()>),
+    BigNightHidden { id: String, result: Done<()> },
     Links(String, Result<Links, Error>),
     Ensured { day: String, result: Done<Ensured> },
     Search(String, Result<Vec<MeFollow>, Error>),
@@ -231,6 +237,10 @@ fn send<T: Transport + ?Sized>(t: &T, a: PhoneAsk) -> Option<PhoneAnswer> {
         }
         PhoneAsk::SaveLeagues { key, patch } => {
             PhoneAnswer::LeaguesSaved(post(t, Service::Fantasy.settings_path(), &key, &patch.body()).map(|_| ()))
+        }
+        PhoneAsk::HideBigNight { key, id } => {
+            let path = format!("/api/v1/fantasy/big-nights/{id}/dismiss");
+            PhoneAnswer::BigNightHidden { result: post(t, &path, &key, &json!({})).map(|_| ()), id }
         }
         PhoneAsk::Ensure { key, day } => {
             let result = post(t, &format!("/api/v1/sports-days/{day}/ensure"), &key, &json!({})).and_then(|v| {
@@ -294,6 +304,7 @@ impl PhoneAsk {
             PhoneAsk::CanSave(service) => PhoneAnswer::CanSave(service, Some(true)),
             PhoneAsk::SaveDisplay { percent, .. } => PhoneAnswer::DisplaySaved { percent, result: Ok(()) },
             PhoneAsk::SaveLeagues { .. } => PhoneAnswer::LeaguesSaved(Ok(())),
+            PhoneAsk::HideBigNight { id, .. } => PhoneAnswer::BigNightHidden { id, result: Ok(()) },
             PhoneAsk::Links(id) => PhoneAnswer::Links(id, Ok(Links { portfolio: PORTFOLIO.into(), ..Links::default() })),
             PhoneAsk::Ensure { day, .. } => PhoneAnswer::Ensured { day, result: Ok(Ensured { games: 0, loading: false }) },
             PhoneAsk::Alerts => PhoneAnswer::Alerts(Ok(PhoneAlerts { available: true, on: false })),
@@ -655,6 +666,7 @@ impl State {
                     }
                 }
             }
+            PhoneAnswer::BigNightHidden { id, result } => super::big_night::hidden(self, &id, result),
             PhoneAnswer::LeaguesSaved(r) => {
                 self.phone.ask.saving.busy = false;
                 if let Err(e) = r {

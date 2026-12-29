@@ -349,6 +349,8 @@ pub struct AvailablePlayer {
     pub espn_id: i64,
     pub name: String,
     #[serde(default)]
+    pub position_id: Option<i64>,
+    #[serde(default)]
     pub team_abbrev: Option<String>,
     pub injury: Option<String>,
     pub owned: Option<f64>,

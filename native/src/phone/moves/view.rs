@@ -480,6 +480,10 @@ fn confirm_sheet(s: &State, x: &super::Sheet, f: Frame) -> (El, El) {
         }
         body = body.child(c);
     }
+    if let Some(p) = x.add.as_ref().filter(|_| crate::phone::big_night::taken(s, x)) {
+        let gone = format!("{} isn’t available any more.", p.who.name);
+        body = body.child(wrapping(gone).key("move-taken").role("alert").font(TEXT_SM).color(k.negative));
+    }
     if let Some(why) = &x.problem {
         body = body.child(wrapping(why.clone()).key("move-problem").role("alert").font(TEXT_SM).color(k.negative));
     }

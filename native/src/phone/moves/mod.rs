@@ -119,6 +119,8 @@ pub struct Sheet {
     /// That changed after Confirm, and the server's words for it: the new day, to confirm again.
     pub moved: Option<String>,
     pub problem: Option<String>,
+    /// The Big night card it was opened from.
+    pub night: Option<String>,
 }
 
 type Finds = HashMap<(String, String), Load<Option<AvailablePlayer>>>;
@@ -284,6 +286,7 @@ pub fn start(s: &mut State, league_id: &str, kind: Kind, who: Option<Face>) {
         lands,
         moved: None,
         problem: None,
+        night: None,
     });
 }
 
@@ -306,7 +309,7 @@ fn step_bid(s: &mut State, by: i64) {
 pub fn ready(s: &State) -> bool {
     s.phone.moves.sheet.as_ref().is_some_and(|x| {
         let bid_ok = x.kind != Kind::Claim || bids(s, &x.league_id).is_none() || bid(s, &x.league_id).is_some();
-        !x.picking && bid_ok && if x.kind == Kind::Drop { x.drop.is_some() } else { x.add.is_some() }
+        !x.picking && bid_ok && !super::big_night::taken(s, x) && if x.kind == Kind::Drop { x.drop.is_some() } else { x.add.is_some() }
     })
 }
 
@@ -641,6 +644,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 /// The leagues whose moves this screen shows.
 fn read_for_screen(s: &mut State) -> bool {
     match s.phone.nav.top().clone() {
+        Page::Home => {
+            let ids = super::big_night::leagues(s);
+            ids.iter().fold(false, |any, id| read(s, id) || any)
+        }
         Page::League(id) => {
             let tab = league::tab(s, &id);
             let shown = tab == league::Tab::Players;

@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod ask;
 #[cfg(target_os = "ios")]
 mod auth_sheet;
+pub mod big_night;
 pub mod card;
 #[cfg(feature = "cash-out")]
 pub mod cash_out;
