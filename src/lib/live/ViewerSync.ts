@@ -38,6 +38,7 @@ import { SPORTS } from '@/lib/fantasy/sports'
 import { refreshPrices, syncAccount as syncKalshi } from '@/lib/kalshi/sync'
 import { UNSETTLED_CASH_OUTS, reconcileCashOuts } from '@/lib/kalshi/cashOutRun'
 import { runJob } from '@/lib/ops/jobs'
+import { sendLineupAlerts } from '@/lib/push/lineupAlerts'
 import { sendPredictionAlerts } from '@/lib/push/predictionAlerts'
 
 const MINUTE = 60_000
@@ -208,7 +209,12 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
       case 'kalshiPositions':
         return job(() => syncKalshi(env, viewerId))
       case 'espn':
-        return job(() => syncEspn(env, viewerId))
+        // The leagues first, then anyone in a Lineup who's out.
+        return job(async () => {
+          const since = Date.now()
+          await syncEspn(env, viewerId)
+          await sendLineupAlerts(env, viewerId, since)
+        })
       case 'sleeper':
         return job(() => syncSleeper(env, viewerId))
       case 'trades':

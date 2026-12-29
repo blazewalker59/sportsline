@@ -14,6 +14,7 @@ import type { phoneAlertsSchema } from '@/lib/api/entitySchemas'
 import type { Database } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { apiTokens, pushSubscriptions } from '@/lib/db/schema'
+import { timeZoneOrNull } from '@/lib/time/format'
 
 export const phoneAlertsInput = z.object({
   environment: z.enum(APNS_ENVIRONMENTS),
@@ -26,6 +27,8 @@ export const phoneTokenInput = phoneAlertsInput.extend({
     .min(64)
     .max(200)
     .regex(/^(?:[0-9A-Fa-f]{2})+$/, 'Not a device token in hex'),
+  /** Where the phone is (IANA), for a time an Alert says. */
+  timeZone: z.string().max(64).optional(),
 })
 
 type PhoneAlerts = z.output<typeof phoneAlertsSchema>
@@ -60,11 +63,12 @@ export async function readPhoneAlerts(
 export async function savePhone(
   ctx: ViewerContext,
   tokenId: string,
-  { token, environment }: z.output<typeof phoneTokenInput>,
+  { token, environment, timeZone }: z.output<typeof phoneTokenInput>,
 ): Promise<PhoneAlerts> {
   if (!available(ctx, environment)) return { available: false, on: false }
   const endpoint = phoneEndpoint(environment, token)
   const createdAt = new Date().toISOString()
+  const zone = timeZoneOrNull(timeZone)
   await ctx.db.batch([
     ctx.db
       .delete(pushSubscriptions)
@@ -86,6 +90,7 @@ export async function savePhone(
             auth: sql<string>`''`.as('auth'),
             createdAt: sql<string>`${createdAt}`.as('created_at'),
             tokenId: apiTokens.id,
+            timeZone: sql<string | null>`${zone}`.as('time_zone'),
           })
           .from(apiTokens)
           .where(
@@ -99,7 +104,7 @@ export async function savePhone(
       )
       .onConflictDoUpdate({
         target: pushSubscriptions.endpoint,
-        set: { viewerId: ctx.viewer.id, tokenId, createdAt },
+        set: { viewerId: ctx.viewer.id, tokenId, createdAt, timeZone: zone },
       }),
   ])
   return readPhoneAlerts(ctx, tokenId, { environment })

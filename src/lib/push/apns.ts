@@ -80,6 +80,8 @@ export interface PushMessage {
   url: string
   /** The same tag: a newer Alert replaces the older one. */
   tag: string
+  /** Puts right what an earlier one said: no sound, and no lit screen. */
+  quiet?: boolean
 }
 
 /** Characters kept, so the payload stays under APNs' 4,096 bytes. */
@@ -98,7 +100,9 @@ export function apnsPayload(message: PushMessage): string {
         title: cut(message.title, MAX_TITLE),
         body: cut(message.body, MAX_BODY),
       },
-      sound: 'default',
+      ...(message.quiet
+        ? { 'interruption-level': 'passive' }
+        : { sound: 'default' }),
       'thread-id': message.tag,
     },
     url: message.url,
@@ -152,7 +156,7 @@ export async function sendApns(
         authorization,
         'apns-topic': config.topic,
         'apns-push-type': 'alert',
-        'apns-priority': '10',
+        'apns-priority': message.quiet ? '5' : '10',
         'apns-expiration': String(
           Math.floor(Date.now() / 1000) + (options.ttlSeconds ?? 600),
         ),

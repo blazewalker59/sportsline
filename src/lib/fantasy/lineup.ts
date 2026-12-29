@@ -327,6 +327,13 @@ export async function lineupView(input: {
         player,
       }))
     }),
+    adds: {
+      open: period === lands,
+      until:
+        sport === 'football' || first === null
+          ? null
+          : new Date(first).toISOString(),
+    },
   }
 }
 
