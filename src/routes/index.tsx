@@ -42,7 +42,7 @@ const search = z.object({
    * (`prediction:<id>`, `matchup:<leagueId>[@<teamId>]`; parseDetail).
    */
   detail: optional(420),
-  /** An Alert's (docs/adr/0018): open Quick lineup for `matchup`. */
+  /** An Alert's (docs/adr/0019): open Quick lineup for `matchup`. */
   lineup: z.catch(z.optional(z.number()), undefined),
 })
 

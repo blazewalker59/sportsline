@@ -1,5 +1,5 @@
 /**
- * Quick lineup (docs/adr/0018): the best Lineup for today, or football's
+ * Quick lineup (docs/adr/0019): the best Lineup for today, or football's
  * week, from ESPN's roster read as it opens; every move shown first, and
  * nothing sent until Set lineup. And Lineup guard's card, which opens it.
  */

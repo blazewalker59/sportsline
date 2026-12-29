@@ -1,5 +1,5 @@
 /**
- * Lineup guard end to end on the real migrations (docs/adr/0018): a sync
+ * Lineup guard end to end on the real migrations (docs/adr/0019): a sync
  * finds a Starter who's out, and the Viewer's devices are told once. ESPN,
  * Apple and Web Push are stand-ins; nothing reaches the network. Bun only.
  */

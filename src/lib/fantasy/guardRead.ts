@@ -1,5 +1,5 @@
 /**
- * Lineup guard's reads and writes (docs/adr/0018): each sync works out who's
+ * Lineup guard's reads and writes (docs/adr/0019): each sync works out who's
  * out from the league data it has just read, so it asks ESPN for nothing
  * more; ESPN's public schedule is read only when someone is. Server only.
  */

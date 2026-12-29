@@ -1281,7 +1281,7 @@ export const matchupViewSchema = z
 
 /**
  * The Viewer's own Starters who are out with a Game still to come, and who
- * can take their place (docs/adr/0018).
+ * can take their place (docs/adr/0019).
  */
 export const lineupGuardSchema = z
   .object({

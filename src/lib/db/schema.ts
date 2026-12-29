@@ -712,7 +712,7 @@ export const fantasyLeagues = sqliteTable(
 
 /**
  * A league's Starters who are out, as its last sync found them, and what
- * the Viewer has been told (docs/adr/0018). A row only once there's been one.
+ * the Viewer has been told (docs/adr/0019). A row only once there's been one.
  */
 export const lineupGuards = sqliteTable('lineup_guards', {
   leagueRowId: text('league_row_id')
