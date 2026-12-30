@@ -561,6 +561,22 @@ export const scopesSchema = z
 /** `GET /api/v1/games` */
 export const gamesSchema = z.array(gameSummarySchema).meta({ id: 'Games' })
 
+/** `GET /api/v1/games/lines` */
+export const gameLinesSchema = z
+  .object({
+    /** Only Games with Plays, in the order asked for. */
+    games: z.array(
+      z.object({
+        gameId: z.string(),
+        /** `[sequence, segmentLabel, away, home, plays]`, in Game order. */
+        scores: z.array(
+          z.tuple([z.number(), z.string(), z.number(), z.number(), z.number()]),
+        ),
+      }),
+    ),
+  })
+  .meta({ id: 'GameLines' })
+
 const previewSideSchema = z.object({
   record: z.string().nullable(),
   /** Their record at home, or on the road, as they'll play this one. */
@@ -2004,6 +2020,7 @@ export const API_SCHEMAS = {
   'timeline-stakes.response': timelineStakesSchema,
   'outlook.response': outlookSchema,
   'games.response': gamesSchema,
+  'game-lines.response': gameLinesSchema,
   'game-detail.response': gameDetailSchema,
   'predictions.response': predictionsSchema,
   'prediction-record.response': predictionRecordSchema,

@@ -21,6 +21,7 @@ import {
   fantasyLeaguePageSchema,
   fantasySchema,
   gameDetailSchema,
+  gameLinesSchema,
   gamesSchema,
   meSchema,
   predictionRecordSchema,
@@ -376,6 +377,107 @@ describe.skipIf(!isBun)('/api/v1', () => {
       const detail = gameDetailSchema.parse(await res.json())
       expect(detail.game.awayTeam.name).toBe('A')
       expect(detail.items.map((i) => i.id)).toEqual(['it_1', 'it_2'])
+    })
+
+    it('answers how Games’ scores went, not their Plays', async () => {
+      const { games: gameRows, timelineItems } = await import('@/lib/db/schema')
+      const day = '2026-10-21'
+      const game = (id: string) => ({
+        id,
+        league: 'nba' as const,
+        sportsDay: day,
+        startsAt: `${day}T23:00:00Z`,
+        status: 'live' as const,
+        awayTeamId: 'tm_a',
+        homeTeamId: 'tm_b',
+        updatedAt: '',
+      })
+      let n = 0
+      const item = (
+        gameId: string,
+        segmentLabel: string,
+        awayScore: number,
+        homeScore: number,
+        more: Partial<typeof timelineItems.$inferInsert> = {},
+      ) => ({
+        id: `ln_${++n}`,
+        gameId,
+        itemKey: `k${n}`,
+        league: 'nba' as const,
+        sportsDay: day,
+        awayTeamId: 'tm_a',
+        homeTeamId: 'tm_b',
+        kind: 'play' as const,
+        sequence: n,
+        occurredAt: `${day}T23:00:00Z`,
+        segmentLabel,
+        awayScore,
+        homeScore,
+        description: 'x',
+        status: 'active' as const,
+        players: [],
+        ...more,
+      })
+      const mile = (milestone: 'segment_end' | 'final') => ({
+        kind: 'milestone' as const,
+        milestone,
+      })
+      const db = state.db as AppDb
+      await db
+        .insert(gameRows)
+        .values([
+          game('gm_l1'),
+          game('gm_l2'),
+          game('gm_l3'),
+          { ...game('gm_l4'), league: 'mlb' as const },
+        ])
+      const rows = [
+        item('gm_l1', 'Q1 12:00', 0, 0),
+        item('gm_l1', 'Q1 11:30', 0, 0),
+        item('gm_l1', 'Q1 11:10', 0, 0),
+        item('gm_l1', 'Q1 11:00', 2, 0),
+        item('gm_l1', 'Q1 10:00', 5, 0, { status: 'overturned' }),
+        item('gm_l1', 'Q1 9:00', 2, 0),
+        item('gm_l1', 'Q1 8:00', 2, 3),
+        item('gm_l1', 'Q1 0.0', 2, 3, mile('segment_end')),
+        item('gm_l1', 'Final', 2, 3, mile('final')),
+        item('gm_l2', 'Q1 11:50', 0, 3),
+        ...['Top 1st', 'Top 1st', 'Top 1st', 'Bot 1st'].map((half) =>
+          item('gm_l4', half, 0, 0, { league: 'mlb' }),
+        ),
+      ]
+      for (const row of rows) await db.insert(timelineItems).values(row)
+      const ask = (query: string) =>
+        serveApiV1(get(`/api/v1/games/lines${query}`, bearer()), env)
+      const res = await ask('?games=gm_l2,gm_l1,gm_l3,gm_nope,gm_l1,gm_l4')
+      expect(res.status).toBe(200)
+      expect(gameLinesSchema.parse(await res.json())).toEqual({
+        games: [
+          { gameId: 'gm_l2', scores: [[10, 'Q1 11:50', 0, 3, 1]] },
+          {
+            gameId: 'gm_l1',
+            scores: [
+              [1, 'Q1 12:00', 0, 0, 2],
+              [3, 'Q1 11:10', 0, 0, 1],
+              [4, 'Q1 11:00', 2, 0, 1],
+              [6, 'Q1 9:00', 2, 0, 1],
+              [7, 'Q1 8:00', 2, 3, 1],
+              [8, 'End of Q1', 2, 3, 1],
+            ],
+          },
+          {
+            gameId: 'gm_l4',
+            scores: [
+              [11, 'Top 1st', 0, 0, 2],
+              [13, 'Top 1st', 0, 0, 1],
+              [14, 'Bot 1st', 0, 0, 1],
+            ],
+          },
+        ],
+      })
+      const many = Array.from({ length: 41 }, (_, i) => `g${i}`).join(',')
+      for (const query of ['', '?games=', `?games=${many}`])
+        expect((await ask(query)).status, query).toBe(400)
     })
 
     it('lists Games by start time, in one form, however they were stored', async () => {
