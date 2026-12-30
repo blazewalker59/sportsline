@@ -196,9 +196,8 @@ pub fn leg_bar(legs: &[Leg], h: f32, k: Sig) -> El {
     r
 }
 
-/// A stat's count against its line; "No" shows the room left instead. Settled, only the count.
-pub fn progress(p: &Progress, side: &str, settled: bool, thin: bool, k: Sig) -> El {
-    let reached = p.current >= p.target;
+/// "1 of 2 pts", "Up 4 · by 7+".
+pub fn count_words(p: &Progress) -> String {
     let lead = if p.current > 0.0 {
         format!("Up {}", num(p.current))
     } else if p.current < 0.0 {
@@ -206,10 +205,16 @@ pub fn progress(p: &Progress, side: &str, settled: bool, thin: bool, k: Sig) -> 
     } else {
         "Tied".into()
     };
-    let figure = match p.margin {
+    match p.margin {
         Some(true) => format!("{lead} · by {}+", num(p.target)),
         _ => format!("{} of {} {}", num(p.current), num(p.target), p.label),
-    };
+    }
+}
+
+/// A stat's count against its line; "No" shows the room left instead. Settled, only the count.
+pub fn progress(p: &Progress, side: &str, settled: bool, thin: bool, k: Sig) -> El {
+    let reached = p.current >= p.target;
+    let figure = count_words(p);
     let left = match (reached || settled, side) {
         (true, _) => None,
         (_, "no") => Some(format!("{} to spare", num(p.target - 1.0 - p.current))),

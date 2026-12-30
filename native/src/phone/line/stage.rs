@@ -976,7 +976,16 @@ impl Slot {
                     let line_h = if strip { h - 10.0 } else { 46.0 };
                     let (up, down) = series.reach(0.0, series.now);
                     let m = (up.max(down) * 1.2).max(least(league));
-                    let dom = Dom { a: 0.0, b: series.axis.end(), m, mid: 0.5 };
+                    let dom = if strip {
+                        // Level wherever leaves the least of it empty.
+                        let edge = least(league) * 0.4;
+                        let (up, down) = (up.max(edge), down.max(edge));
+                        let m = ((up + down) * 1.12).max(least(league) * 1.6);
+                        let mid = ((up + (m - up - down) / 2.0) / m).clamp(0.12, 0.88);
+                        Dom { a: 0.0, b: series.axis.end(), m: m / 2.0, mid }
+                    } else {
+                        Dom { a: 0.0, b: series.axis.end(), m, mid: 0.5 }
+                    };
                     let foot = if strip { 5.0 } else { 6.0 };
                     let look = look([0.0, h - line_h - foot, w, line_h], dom, head);
                     // Opened with only its last few Plays to go by: how far it's got and the lead, not a scrap of a line.

@@ -943,6 +943,17 @@ fn predictions_open_from_their_cards_and_the_portfolio() {
     assert!(rect(&rt, "prediction-result").is_some() && rect(&rt, "prediction-odds").is_none());
 }
 
+/// Side by side, open Predictions are one height whatever kind they are, and none is mostly empty.
+#[test]
+fn prediction_cards_are_one_height() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    tap(&mut rt, "tab-predictions");
+    let heights: Vec<f32> =
+        rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("odds-line")).map(|e| e.rect[1] + e.rect[3]).collect();
+    assert!(heights.len() > 2, "{heights:?}");
+    assert!(heights.iter().all(|h| (h - heights[0]).abs() < 2.0), "their lines end level: {heights:?}");
+}
+
 /// A Leg that's won while its combo is open is news: a stroke, then rest. The same found on opening isn't.
 #[test]
 fn a_leg_won_moves_and_then_rests() {

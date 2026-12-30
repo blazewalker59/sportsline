@@ -279,14 +279,20 @@ fn hero(s: &State, games: &[&GameSummary], f: Frame) -> El {
     let k = f.k;
     let h = headline(s, games, k);
     let light = if h.live { led_lit(8.0) } else { icon(icons::scope(&s.scope), 14.0).color(k.muted) };
-    let mut figure =
-        row().w_full().min_w(0.0).gap(8.0).items_end().child(text(h.figure).key("hero-figure").font(num_style(52.0)).color(k.fg));
+    let mut figure = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_end()
+        .flex_wrap()
+        .child(text(h.figure).key("hero-figure").font(num_style(52.0)).color(k.fg));
     if !h.unit.is_empty() {
         figure = figure
             .child(text(h.unit.to_uppercase()).font(TextStyle::new(14.0, 700.0).mono()).color(if h.live { k.fg } else { k.muted }).mb(9.0));
     }
     if let Some((t, c)) = h.aside {
-        figure = figure.child(text(t).font(TEXT_SM_SEMI).color(c).truncate().shrink().min_w(0.0).ml(4.0).mb(8.0));
+        // Under the figure where there's no room beside it: an amount is never cut short.
+        figure = figure.child(text(t).font(TEXT_SM_SEMI).color(c).truncate().max_w_full().min_w(0.0).ml(4.0).mb(8.0));
     }
     let mut p = panel(k)
         .key("hero")
@@ -314,7 +320,9 @@ fn hero(s: &State, games: &[&GameSummary], f: Frame) -> El {
     {
         p = p.child(r);
     } else if let Some(line) = h.line {
-        p = p.child(label(line, k).truncate().w_full());
+        // It breaks between its parts, not within one.
+        let line = line.replace(' ', "\u{a0}").replace("\u{a0}·\u{a0}", "\u{a0}· ");
+        p = p.child(label(line, k).wrap().min_w(0.0).w_full());
     }
     p
 }

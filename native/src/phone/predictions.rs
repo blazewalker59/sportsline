@@ -516,8 +516,23 @@ fn open_panel(s: &State, p: &Prediction, f: Frame) -> El {
     }
 }
 
-/// An open one as a card `width` across: what it is, its Odds and what cashing out would make, and its line along the foot.
-pub(crate) fn card(p: &Prediction, width: f32, k: Sig) -> El {
+/// Whether its title takes two lines on a card that wide.
+pub(crate) fn wraps(p: &Prediction, width: f32) -> bool {
+    // Inter's semibold at 14, near enough; a title it's wrong about still shows whole.
+    let wide = |c: char| match c {
+        ' ' | 'i' | 'l' | 'j' | 'I' | '.' | ',' | ':' | '\'' | '’' => 3.9,
+        'f' | 't' | 'r' | '-' | '(' | ')' => 5.4,
+        'm' | 'w' | 'M' | 'W' | '%' => 12.0,
+        c if c.is_uppercase() => 9.9,
+        _ => 8.4,
+    };
+    let not = if p.side == "no" { "Not: " } else { "" };
+    not.chars().chain(p.title.chars()).map(wide).sum::<f32>() * 0.97 > width - 28.0
+}
+
+/// An open one as a card `width` across: what it is, where it stands, its Odds and what cashing out would make, and its
+/// line along the foot. Every kind has the same rows; `long` is whether one beside it has a title of two lines.
+pub(crate) fn card(p: &Prediction, width: f32, long: bool, k: Sig) -> El {
     let combo = p.kind == "combo";
     let game = lead_game(p).filter(|_| !combo);
     let what = match game {
@@ -539,33 +554,51 @@ pub(crate) fn card(p: &Prediction, width: f32, k: Sig) -> El {
         Some(age) => format!("Worth {} {age}", p.value.map_or("—".into(), money)),
         None => format!("Cash out {}", p.value.map_or("—".into(), money)),
     };
-    let figures = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_end()
-        .justify_between()
-        .child(text(p.chance.map_or("—".into(), pct)).font(num_style(30.0)).color(k.fg))
-        .child(
-            col()
-                .items_end()
-                .min_w(0.0)
-                .gap(2.0)
-                .pb(2.0)
-                .children(up.map(|d| text(change(d.dollars)).font(TEXT_SM_SEMI).color(money_ink(d.dollars, k))))
-                .child(label(worth, k)),
-        );
-    let mut c = col().w_full().min_w(0.0).grow(1.0).gap(10.0).child(head).child(title(&p.side, &p.title, TEXT_SM_SEMI, k).max_lines(2));
-    c = c.child(el().h(0.0).grow(1.0));
-    if combo {
-        c = c.child(leg_bar(&p.legs, 6.0, k));
-    } else if let Some(pr) = p.legs.first().and_then(|l| l.progress.as_ref()) {
-        c = c.child(progress(pr, &p.side, false, true, k));
-    }
-    c = c.child(figures);
+    // On a narrow phone with large text the two don't fit side by side, and an amount is never cut short.
+    let narrow = width < 230.0;
+    let chance = text(p.chance.map_or("—".into(), pct)).font(num_style(30.0)).color(k.fg);
+    let made = up.map(|d| text(change(d.dollars)).font(TEXT_SM_SEMI).color(money_ink(d.dollars, k)));
+    let worth = label(worth, k);
+    let side = row().w_full().min_w(0.0).gap(8.0).items_end().justify_between().child(chance);
+    let figures = if narrow {
+        col().w_full().min_w(0.0).gap(4.0).child(side.children(made.map(|m| m.mb(4.0)))).child(worth.wrap().min_w(0.0))
+    } else {
+        side.child(col().items_end().min_w(0.0).gap(2.0).pb(2.0).children(made).child(worth))
+    };
+    // Where it stands: a combo's Legs, a Player's count, else the Game's score.
+    let bar = |said: String, bar: El| {
+        row()
+            .w_full()
+            .min_w(0.0)
+            .h(15.0)
+            .gap(10.0)
+            .center_y()
+            .child(label(said, k).shrink_by(0.0))
+            .child(col().w(0.0).grow(1.0).min_w(0.0).child(bar))
+    };
+    let count = p.legs.first().and_then(|l| l.progress.as_ref()).filter(|_| !combo);
+    let stands = match (count, game) {
+        (Some(pr), _) => {
+            let share = pr.current.max(0.0) / pr.target.max(1.0);
+            let parts = if pr.target.fract() == 0.0 && (2.0..=12.0).contains(&pr.target) { pr.target as usize } else { 12 };
+            Some(bar(count_words(pr), segmented_meter(share, parts, true, k)))
+        }
+        _ if combo => {
+            let won = p.legs.iter().filter(|l| l.state() == "won").count();
+            Some(bar(format!("{won} of {} in", p.legs.len()), leg_bar(&p.legs, 6.0, k)))
+        }
+        (_, Some(g)) if g.status != "scheduled" && g.status != "postponed" => {
+            let said = format!("{} {} – {} {}", g.away_team.abbreviation, num(g.score.away), num(g.score.home), g.home_team.abbreviation);
+            Some(row().h(15.0).center_y().child(label(said, k)))
+        }
+        _ => Some(row().h(15.0).center_y().child(label(format!("{} to win {}", money(p.cost), money(p.most())), k))),
+    };
+    let (lines, room) = if wraps(p, width) { (2, 0.0) } else { (1, if long { 20.0 } else { 0.0 }) };
+    let name = title(&p.side, &p.title, TEXT_SM_SEMI.lh(20.0), k).max_lines(2).min_h(20.0 * lines as f32);
+    let c = col().w_full().min_w(0.0).child(head).child(name.mt(8.0)).children(stands.map(|e| e.mt(4.0))).child(figures.mt(8.0));
     let ground = k.glass.map_or(k.surface, |g| g.bottom);
-    match super::line::odds::line(p, [width, 46.0], ground, live(p), k) {
-        Some(l) => c.child(row().mx(-14.0).mb(-8.0).child(l)),
+    match super::line::odds::line(p, [width, 48.0 + room], ground, live(p), k) {
+        Some(l) => c.child(row().mx(-14.0).mt(6.0).mb(-12.0).child(l)),
         None => c,
     }
 }

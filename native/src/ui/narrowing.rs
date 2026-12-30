@@ -91,7 +91,13 @@ pub(crate) fn phone_card(s: &State, n: &Narrow, width: f32, k: Sig) -> Option<El
     let (said, body) = match n {
         Narrow::Prediction(id) => {
             let p = s.preds.ready()?.0.predictions.iter().find(|p| &p.id == id)?;
-            let body = crate::phone::prediction_card(p, width, k);
+            // Side by side they're one height: with a long title among them, a short one's line has the room.
+            let long = s.narrow_options().iter().any(|n| {
+                let Narrow::Prediction(id) = n else { return false };
+                let p = s.preds.ready().and_then(|(all, _)| all.predictions.iter().find(|p| &p.id == id));
+                p.is_some_and(|p| crate::phone::wraps(p, width))
+            });
+            let body = crate::phone::prediction_card(p, width, long, k);
             return Some(phone_panel(card_key(narrow_key(n), prediction_label(p), on, body).w(width), on, k));
         }
         Narrow::Matchup(id) => {
@@ -108,7 +114,12 @@ pub(crate) fn phone_card(s: &State, n: &Narrow, width: f32, k: Sig) -> Option<El
 #[cfg(feature = "phone")]
 pub(crate) fn prediction_card(p: &Prediction, width: f32, k: Sig) -> El {
     let c = col().key(format!("prediction-{}", p.id)).role("listitem").label(prediction_label(p));
-    phone_panel(c.w(width).min_w(0.0).padding(14.0), false, k).child(crate::phone::prediction_card(p, width, k))
+    phone_panel(c.w(width).min_w(0.0).padding(14.0), false, k).child(crate::phone::prediction_card(
+        p,
+        width,
+        crate::phone::wraps(p, width),
+        k,
+    ))
 }
 
 /// A card in the phone's glass, ringed when it's what the feed shows.

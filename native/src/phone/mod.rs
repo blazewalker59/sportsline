@@ -849,7 +849,7 @@ pub fn run() {
     app.run();
 }
 
-pub(crate) use predictions::card as prediction_card;
+pub(crate) use predictions::{card as prediction_card, wraps};
 
 /// The demo's Predictions come out as its Games do: a Leg on the winner of a Game that's now Final, and what it pays.
 pub(crate) fn demo_result(s: &mut State) {
