@@ -12,11 +12,18 @@ import { isFailing, isStale } from './jobs'
 import { redactDetails, redactMessage } from './redact'
 import { readAccounts, readTotals } from './usage'
 import type { Database } from '@/lib/db'
+import {
+  addToSignUpList,
+  listEmailInput,
+  readSignUpList,
+  removeFromSignUpList,
+} from '@/lib/auth/signUpList'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
 import { errorEvents, jobRuns } from '@/lib/db/schema'
 import { requestTimeZone } from '@/lib/time/requestTimeZone'
 
+export type { ListedFriend } from '@/lib/auth/signUpList'
 export type { AccountUsage, AccountsPage, UsageTotals } from './usage'
 
 export interface JobView {
@@ -123,6 +130,22 @@ export const getAccounts = createServerFn({ method: 'GET' })
   .handler(({ data, context: { db } }) =>
     readAccounts(db, { before: data.before, timeZone: timeZone() }),
   )
+
+// ─── The sign-up list (docs/adr/0023): all the screen can change ────────────
+
+export const getSignUpList = createServerFn({ method: 'GET' })
+  .middleware([ownerMiddleware])
+  .handler(({ context: { db } }) => readSignUpList(db))
+
+export const addSignUp = createServerFn({ method: 'POST' })
+  .middleware([ownerMiddleware])
+  .validator((data: { email: string }) => listEmailInput.parse(data))
+  .handler(({ data, context: { db } }) => addToSignUpList(db, data))
+
+export const removeSignUp = createServerFn({ method: 'POST' })
+  .middleware([ownerMiddleware])
+  .validator((data: { email: string }) => listEmailInput.parse(data))
+  .handler(({ data, context: { db } }) => removeFromSignUpList(db, data))
 
 export const getOpsHealth = createServerFn({ method: 'GET' })
   .middleware([ownerMiddleware])

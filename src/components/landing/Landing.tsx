@@ -12,7 +12,7 @@
 
 import { HeroStage } from './HeroStage'
 import type { IconName } from '@/components/layout/NavIcon'
-import { signIn } from '@/lib/auth/client'
+import { signInWithGoogle } from '@/lib/auth/client'
 import { NavGlyph } from '@/components/layout/NavIcon'
 import { ThemeButton } from '@/components/layout/ThemeButton'
 import { Mark, Wordmark } from '@/components/signal/Logo'
@@ -78,14 +78,25 @@ const STEPS = [
   },
 ]
 
-const signInWithGoogle = () =>
-  void signIn.social({ provider: 'google', callbackURL: '/' })
-
 /** A key's cap, in the label face (styles.css `.key`). */
 const KEY =
   'key inline-flex items-center justify-center gap-2 rounded-control font-bold uppercase'
 
-export function Landing() {
+/** Why a sign-in came back without one, in words (docs/adr/0023). */
+function whyNot(error: string): { title: string; text: string } | null {
+  if (error === 'not_invited')
+    return {
+      title: 'You’re not on the list yet',
+      text: 'Sportsline is just for friends right now. Ask whoever told you about it to add the Google email you signed in with, then try again.',
+    }
+  // They closed Google's page: nothing to explain.
+  if (error === 'access_denied') return null
+  return { title: 'That sign-in didn’t finish', text: 'Try it again.' }
+}
+
+/** `signInError`: what `/?error=` said, on the way back from Google. */
+export function Landing({ signInError }: { signInError?: string }) {
+  const why = signInError ? whyNot(signInError) : null
   return (
     <div className="landing flex min-h-dvh flex-col overflow-x-clip bg-background text-foreground">
       <header className="mx-auto flex w-full max-w-6xl items-center gap-3 px-5 pt-[max(env(safe-area-inset-top),1.25rem)]">
@@ -112,6 +123,17 @@ export function Landing() {
 
       <main className="flex flex-1 flex-col">
         <section>
+          {why && (
+            <div className="mx-auto max-w-xl px-5 pt-5">
+              <div
+                role="alert"
+                className="rounded-card border border-border bg-surface px-4 py-3"
+              >
+                <p className="font-semibold">{why.title}</p>
+                <p className="mt-0.5 text-sm text-muted">{why.text}</p>
+              </div>
+            </div>
+          )}
           <HeroStage />
           <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-4 text-center lg:flex-row lg:text-left">
             <div>

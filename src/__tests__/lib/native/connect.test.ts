@@ -297,6 +297,16 @@ describe.skipIf(!isBun)('/native/connect', () => {
       expect(back.searchParams.has('token')).toBe(false)
     })
 
+    it('tells the app when they aren’t on the sign-up list', async () => {
+      const { complete } = await signIn()
+      const back = new URL(
+        (await complete('?error=not_invited')).headers.get('location')!,
+      )
+      expect(back.searchParams.get('error')).toBe('not_invited')
+      expect(back.searchParams.get('state')).toBe(STATE)
+      expect(back.searchParams.has('token')).toBe(false)
+    })
+
     it('passes a cancelled Google sign-in back to the app', async () => {
       const { complete } = await signIn()
       const back = new URL(

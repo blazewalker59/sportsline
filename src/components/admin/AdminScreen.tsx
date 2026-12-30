@@ -1,11 +1,13 @@
 /**
  * The admin screen (docs/adr/0018), for the owner: who has an account and
  * how each uses Sportsline, then its health (docs/adr/0005): the background
- * jobs' heartbeats and errors grouped by kind. Usage only, and view only.
+ * jobs' heartbeats and errors grouped by kind. Usage only, and view only but
+ * for the sign-up list (docs/adr/0023).
  */
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { SignUpList } from './SignUpList'
 import type {
   AccountUsage,
   ErrorView,
@@ -57,6 +59,7 @@ export function AdminScreen() {
           <Totals totals={totals.data} />
         )}
         <Accounts />
+        <SignUpList />
         {health.isPending ? (
           <TilesSkeleton />
         ) : health.data === undefined ? (
@@ -274,7 +277,7 @@ function Health({ health }: { health: OpsHealth }) {
   return (
     <>
       <section>
-        <SectionLabel title="Health" index="A2" />
+        <SectionLabel title="Health" index="A3" />
         <div className="grid grid-cols-3 gap-x-3 gap-y-4 rounded-card bg-surface p-4 sm:grid-cols-5">
           <Figure label="Jobs down" value={troubled(jobs)} bad />
           <Figure label="Syncs down" value={troubled(syncs)} bad />
@@ -285,7 +288,7 @@ function Health({ health }: { health: OpsHealth }) {
       </section>
       <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
         <section className="min-w-0">
-          <SectionLabel title="Jobs" index="A3" />
+          <SectionLabel title="Jobs" index="A4" />
           <ul className="divide-y divide-border rounded-card bg-surface">
             {health.jobs.map((j) => (
               <JobRow key={j.name} job={j} now={now} />
@@ -293,7 +296,7 @@ function Health({ health }: { health: OpsHealth }) {
           </ul>
         </section>
         <section className="min-w-0">
-          <SectionLabel title="Errors" index="A4" />
+          <SectionLabel title="Errors" index="A5" />
           {health.errors.length === 0 ? (
             <p className="well rounded-card px-4 py-3 text-sm text-muted">
               None

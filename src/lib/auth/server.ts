@@ -9,15 +9,17 @@
 import { betterAuth } from 'better-auth/minimal'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
+import { checkMayJoin } from './signUpList'
 import type { CloudflareEnv } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import * as schema from '@/lib/db/schema'
 
 export function getAuth(env: CloudflareEnv, baseURL?: string) {
+  const db = dbFromD1(env.DB)
   return betterAuth({
     baseURL: baseURL ?? env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
-    database: drizzleAdapter(dbFromD1(env.DB), { provider: 'sqlite', schema }),
+    database: drizzleAdapter(db, { provider: 'sqlite', schema }),
     socialProviders: {
       google: {
         clientId: env.GOOGLE_CLIENT_ID ?? '',
@@ -40,6 +42,11 @@ export function getAuth(env: CloudflareEnv, baseURL?: string) {
     // short while sparing the reads a page's several server functions make.
     session: {
       cookieCache: { enabled: true, maxAge: 5 * 60 },
+    },
+    // Every way of making an account ends here, whichever client began it
+    // (docs/adr/0023). Signing in to one that exists doesn't.
+    databaseHooks: {
+      user: { create: { before: (user) => checkMayJoin(env, db, user) } },
     },
     // Lets a session check inside a server function set the refreshed
     // cookie on its response. Must stay the last plugin.

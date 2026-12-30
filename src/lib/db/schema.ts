@@ -141,6 +141,18 @@ export const verification = sqliteTable(
   (table) => [index('verification_identifier_idx').on(table.identifier)],
 )
 
+/**
+ * Who may make an account (docs/adr/0023): the owner's list, edited on the
+ * admin screen. It's read only when a new account would be made.
+ */
+export const signUpList = sqliteTable('sign_up_list', {
+  /** As `listedEmail` writes it, so case, spaces and Gmail's dots don't matter. */
+  key: text('key').primaryKey(),
+  /** As the owner typed it, less the spaces: what the admin screen shows. */
+  email: text('email').notNull(),
+  addedAt: text('added_at').notNull(),
+})
+
 // ─── Identity (docs/adr/0002) ───────────────────────────────────────────────
 
 export const teams = sqliteTable('teams', {

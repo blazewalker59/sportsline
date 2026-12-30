@@ -14,6 +14,9 @@ const server = vi.hoisted(() => ({
   getUsageTotals: vi.fn(),
   getAccounts: vi.fn(),
   getOpsHealth: vi.fn(),
+  getSignUpList: vi.fn(),
+  addSignUp: vi.fn(),
+  removeSignUp: vi.fn(),
 }))
 vi.mock('@/lib/ops/server', () => server)
 vi.mock('@/lib/ops/useClientErrors', () => ({ sendClientError: vi.fn() }))
@@ -74,6 +77,7 @@ function answer() {
     next: null,
   })
   server.getOpsHealth.mockResolvedValue(health)
+  server.getSignUpList.mockResolvedValue([])
 }
 
 afterEach(() => {
@@ -87,7 +91,7 @@ describe('AdminScreen', () => {
     renderScreen(AdminScreen)
     expect(
       await screen.findAllByRole('status', { name: 'Loading' }),
-    ).toHaveLength(3)
+    ).toHaveLength(4)
   })
 
   it('shows an account’s days, clients, connections and Alerts', async () => {
@@ -120,7 +124,33 @@ describe('AdminScreen', () => {
     expect(screen.getByText('1 of 4 down')).toBeTruthy()
   })
 
-  it('is view only: nothing on it but More and an error’s details', async () => {
+  it('adds to the sign-up list and takes off it', async () => {
+    answer()
+    const sam = { email: 'sam@example.com', joined: true }
+    server.getSignUpList.mockResolvedValue([sam])
+    const lee = { email: 'lee@example.com', joined: false }
+    server.addSignUp.mockResolvedValue([sam, lee])
+    server.removeSignUp.mockResolvedValue([lee])
+    renderScreen(AdminScreen)
+    const field = await screen.findByLabelText('Friend’s email')
+    fireEvent.change(field, { target: { value: 'lee@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('lee@example.com')).toBeTruthy()
+    expect((field as HTMLInputElement).value).toBe('')
+    expect(server.addSignUp).toHaveBeenCalledWith({
+      data: { email: 'lee@example.com' },
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove sam@example.com' }),
+    )
+    await vi.waitFor(() =>
+      expect(server.removeSignUp).toHaveBeenCalledWith({
+        data: { email: 'sam@example.com' },
+      }),
+    )
+  })
+
+  it('is otherwise view only: nothing on it but More and an error’s details', async () => {
     answer()
     server.getAccounts
       .mockResolvedValueOnce({
@@ -135,12 +165,13 @@ describe('AdminScreen', () => {
       })
     renderScreen(AdminScreen)
     await screen.findByText('ESPN sync')
-    const more = await screen.findByRole('button')
-    expect(more.textContent).toBe('More')
+    const more = await screen.findByRole('button', { name: 'More' })
     fireEvent.click(more)
     expect(await screen.findByText('Priya Nair')).toBeTruthy()
     expect(server.getAccounts).toHaveBeenLastCalledWith({ data: { before: 7 } })
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Add',
+    ])
   })
 
   it('offers a failed part again, and keeps the rest', async () => {

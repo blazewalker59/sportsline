@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 // The Landing's sign-in button carries the Better Auth client, which has no
 // place in a render test (and makes no request until it's clicked).
-vi.mock('@/lib/auth/client', () => ({ signIn: { social: vi.fn() } }))
+vi.mock('@/lib/auth/client', () => ({ signInWithGoogle: () => undefined }))
 
 const FALLBACK = 'min-h-dvh bg-background'
 
