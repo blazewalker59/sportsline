@@ -328,7 +328,7 @@ pub fn view(s: &State, f: Frame) -> El {
     let title = text("Predictions").font(TITLE).color(k.fg);
     let mut body = col().gap(24.0);
     body = body.children(reading_again(s, k));
-    let done = |body: El| nav::screen("predictions", None, title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
+    let done = |body: El| nav::screen("predictions", title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
     let all = match &s.preds {
         Load::Ready((p, _)) => p,
         Load::Failed(why) => {

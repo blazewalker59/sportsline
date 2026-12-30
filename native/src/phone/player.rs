@@ -36,12 +36,11 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             Some(Load::Failed(why)) => nav::problem("player", why, f.k),
             _ => nav::waiting("player", &[88.0, 180.0, 120.0, 56.0], f.k),
         };
-        return nav::screen("player", None, title, None, col().child(body), f, |e| e);
+        return nav::screen("player", title, None, col().child(body), f, |e| e);
     };
     let who = &screen.player;
     // Their Team's color, on the page and its cards.
     let k = nav::tinted(who.team.as_ref(), f.k);
-    let color = who.team.as_ref().and_then(|t| nav::wash(t.colors.as_ref(), f.k));
     let mut body = col().gap(20.0);
     if p.rereading || s.phone.refreshing {
         body = body.child(timeline::reading_again(k));
@@ -53,7 +52,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         _ => body.child(nav::waiting("their season", &[180.0, 120.0], k)),
     };
     body = body.children(fantasy(s, screen, k)).children(predictions(&screen.predictions, f, k)).child(plays(s, p, screen, f));
-    nav::screen("player", nav::crown(color, color, f), title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
+    nav::screen("player", title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
 }
 
 /// Follow, as a key (follows/FollowButton.tsx): pressed in while following. Never lit.

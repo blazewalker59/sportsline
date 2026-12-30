@@ -421,7 +421,8 @@ pub fn player_form(form: &Form, recent: &[RecentGame], w: f32, k: Sig) -> Option
         let cx = LEFT + band * (i as f32 + 0.5);
         let y1 = y_of(*v, 0.0, ymax, h, bottom);
         let above = form.average.is_none_or(|a| *v >= a);
-        let color = if i + 1 == bars.len() {
+        // These are finished Games: on the phone orange is only for a live one.
+        let color = if i + 1 == bars.len() && k.glass.is_none() {
             signal()
         } else if above {
             k.fg
@@ -497,7 +498,8 @@ pub fn team_results(games: &[TeamGame], w: f32, k: Sig) -> Option<El> {
         let y1 = y_of(*m, ymin, ymax, h, bottom);
         let (y, hh) = if *m >= 0.0 { (y1, (y0 - y1).max(2.0)) } else { (y0, (y1 - y0).max(2.0)) };
         let won = g.result.as_deref() == Some("W");
-        let color = if i + 1 == bars.len() {
+        // These are finished Games: on the phone orange is only for a live one.
+        let color = if i + 1 == bars.len() && k.glass.is_none() {
             signal()
         } else if won {
             k.fg

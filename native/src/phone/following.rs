@@ -195,7 +195,7 @@ pub fn view(s: &State, f: Frame) -> El {
         Some((q, r)) => results(s, q, r, l.asking.is_some(), k),
         None => everyone(s, k),
     };
-    nav::screen("following", None, title, Some(pinned), body, f, |e| e.keyboard_dismiss_mode(KeyboardDismissMode::OnDrag))
+    nav::screen("following", title, Some(pinned), body, f, |e| e.keyboard_dismiss_mode(KeyboardDismissMode::OnDrag))
 }
 
 fn search_field(of: &TextEdit, key: &'static str, name: &'static str, at: fn(&mut State) -> &mut TextEdit, k: Sig) -> El {

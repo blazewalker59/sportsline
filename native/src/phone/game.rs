@@ -53,7 +53,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             Some(Load::Failed(why)) => nav::problem("game", why, k),
             _ => nav::waiting("game", &[120.0, 56.0, 56.0], k),
         };
-        return nav::screen("game", None, label("Game", k), None, col().child(body), f, |e| e);
+        return nav::screen("game", label("Game", k), None, col().child(body), f, |e| e);
     };
     let mut title = row().gap(8.0).center_y().min_w(0.0);
     if is_live(g) && stage::past(id).is_none() {
@@ -113,7 +113,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     };
     let more = id.to_string();
     let total = read.map_or(0, |d| d.items.len());
-    nav::screen("game", None, title, Some(scoreboard(g, past.map(|p| p.0), f)), body, f, |feed| {
+    nav::screen("game", title, Some(scoreboard(g, past.map(|p| p.0), f)), body, f, |feed| {
         feed.on_scroll_offset(timeline::on_pull).on_scroll_tail_gap_if(900.0, move |s: &mut State, far| {
             let look = s.phone.games.entry(more.clone()).or_default();
             if far || look.tab == Some(Tab::Box) || look.plays >= total {

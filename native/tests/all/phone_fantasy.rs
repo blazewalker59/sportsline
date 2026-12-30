@@ -535,8 +535,7 @@ fn sideways(rt: &mut Runtime<State>, page: &str, table: &str, view: &str, what: 
     assert!(max > 4.0, "{what}: {table} has nothing past its edge");
     assert_eq!(x, 0.0);
     // On its first rows in sight, clear of what's pinned over the page and of the dock.
-    let crown = rt.elements().iter().rfind(|e| !e.exiting && e.key.as_deref() == Some("crown")).map_or(0.0, |e| e.rect[1] + e.rect[3]);
-    let y = v[1].max(rect(rt, page).expect("the page")[1]).max(crown) + 24.0;
+    let y = v[1].max(rect(rt, page).expect("the page")[1]) + 24.0;
     assert!(y < rect(rt, "dock").map_or(screen[3], |d| d[1]), "{what}: {table} is at {v:?}");
     let down = rt.scroll_offset_f64(page).expect("the page").1;
     drag(rt, (v[0] + v[2] - 12.0, y), ((v[0] + v[2] - 12.0 - 90.0), (y + 3.0)));
@@ -978,6 +977,24 @@ fn the_race_is_one_line_edge_to_edge() {
     home(&mut rt);
     open(&mut rt, Page::League("fl_espn_nba".into()));
     assert!(rect(&rt, "race-line").is_none());
+}
+
+/// The tabs clear of the header over them and the score under them (docs/design/iphone.md, "Headers and tabs"), and the
+/// score says each thing once.
+#[test]
+fn tabs_have_room() {
+    every(|rt, _, what| {
+        for id in [LEAGUE, demo::NBA] {
+            open(rt, Page::League(id.into()));
+            let at = |key: &str| rect(rt, key).unwrap_or_else(|| panic!("{what}, {id}: no {key}"));
+            let (back, tabs, score) = (at("back"), at("league-tabs"), at("scoreboard"));
+            // The Back key's cap is 4 inside what's pressed.
+            let (over, under) = (tabs[1] - (back[1] + back[3] - 4.0), score[1] - (tabs[1] + tabs[3]));
+            assert!(over >= 15.5 && under >= 15.5, "{what}, {id}: {over} over the tabs, {under} under");
+            assert_eq!(rect(rt, "matchup-split").is_some(), id == demo::NBA, "{what}, {id}");
+            home(rt);
+        }
+    });
 }
 
 /// How far the row of Matchups stands from where the one in view belongs, a frame at a time.

@@ -38,11 +38,10 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             Some(Load::Failed(why)) => nav::problem("play", why, f.k),
             _ => nav::waiting("play", &[48.0, 200.0, 80.0], f.k),
         };
-        return nav::screen("play", None, title, None, col().child(body), f, |e| e);
+        return nav::screen("play", title, None, col().child(body), f, |e| e);
     };
     let acting = it.side.map(|side| if side == Side::Home { &it.home_team } else { &it.away_team });
     let k = nav::tinted(acting, f.k);
-    let color = acting.and_then(|t| nav::wash(t.colors.as_ref(), f.k));
     let game = nav::fresh(s, &it.game_id, read.map(|p| &p.game));
     let live = game.is_some_and(is_live);
     let mut body = col()
@@ -65,7 +64,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         Some(Load::Failed(why)) => body.child(nav::problem("play", why, k)),
         _ => body.child(nav::waiting("players", &[68.0, 68.0], k)),
     };
-    nav::screen("play", nav::crown(color, color, f), title, None, body, f, |e| e.on_scroll_offset(super::timeline::on_pull))
+    nav::screen("play", title, None, body, f, |e| e.on_scroll_offset(super::timeline::on_pull))
 }
 
 /// Its Game: a tap opens it, or goes back to it.

@@ -28,8 +28,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let found = find(s, id);
     let combo = found.is_some_and(|p| p.kind == "combo");
     let title = text(if combo { "Combo" } else { "Prediction" }).font(TITLE).color(f.k.fg);
-    let finish =
-        |crown: Option<El>, body: El| nav::screen("prediction", crown, title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
+    let finish = |body: El| nav::screen("prediction", title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
     let mut body = col().gap(16.0);
     body = body.children(predictions::reading_again(s, f.k));
     #[cfg(feature = "cash-out")]
@@ -37,21 +36,14 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         body = body.children(super::cash_out::rows(s, Some(id), f.k));
     }
     let Some(p) = found else {
-        return finish(
-            None,
-            body.child(match &s.preds {
-                Load::Ready(_) => nav::problem("Prediction", "That's no longer there.", f.k),
-                Load::Failed(why) => nav::problem("Prediction", why, f.k),
-                _ => nav::waiting("Prediction", &[180.0, 220.0, 90.0, 120.0], f.k),
-            }),
-        );
+        return finish(body.child(match &s.preds {
+            Load::Ready(_) => nav::problem("Prediction", "That's no longer there.", f.k),
+            Load::Failed(why) => nav::problem("Prediction", why, f.k),
+            _ => nav::waiting("Prediction", &[180.0, 220.0, 90.0, 120.0], f.k),
+        }));
     };
     let whose = teams(&p.legs);
     let k = nav::tinted(whose.filter(|(_, other)| other.is_none()).map(|(t, _)| t), f.k);
-    let crown = whose.and_then(|(a, b)| {
-        let ink = |t: &crate::api::TeamRef| nav::wash(t.colors.as_ref(), f.k);
-        nav::crown(ink(a), b.map_or(ink(a), ink), f)
-    });
     body = body.child(head(p, f, k)).child(on_kalshi(s, p, f, k));
     // A combo is its Legs; a single is its Odds.
     body = if combo {
@@ -59,7 +51,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     } else {
         body.child(odds::chart(s, p, f, k)).child(legs::list(s, p, f, k)).children(games(s, p, f, k))
     };
-    finish(crown, body)
+    finish(body)
 }
 
 /// What it is, and its Odds now, or how it came out.

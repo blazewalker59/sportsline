@@ -23,7 +23,7 @@ use crate::backend::Request;
 use crate::live::Conn;
 use crate::timeline::Narrow;
 use crate::ui::fantasy_extras as fx;
-use crate::ui::matchup::{matchup_window, period_label, score_text, scoreboard, sport_league, sports_today, starters_in_play};
+use crate::ui::matchup::{matchup_window, period_label, score_text, sport_league, sports_today, starters_in_play};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 use crate::ui::{images, narrowing};
@@ -394,7 +394,7 @@ pub fn view(s: &State, f: Frame) -> El {
     let k = f.k;
     let title = text("Fantasy").font(TITLE).color(k.fg);
     let mut body = col().gap(24.0).children(reading_again(s, k));
-    let done = |body: El| nav::screen("fantasy", None, title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
+    let done = |body: El| nav::screen("fantasy", title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull));
     let all = match &s.fantasy {
         Load::Ready(all) => all,
         Load::Failed(why) => return done(body.child(nav::trouble("fantasy-error", "Couldn’t load your leagues.", why, try_again, k))),
@@ -444,7 +444,7 @@ pub fn hero(s: &State, l: &FantasyLeague, m: &Matchup, name_league: bool, f: Fra
         .padding(16.0)
         .gap(14.0)
         .child(row().w_full().min_w(0.0).gap(8.0).justify_between().center_y().child(lead).child(label(period_label(m), k)))
-        .child(scoreboard(m, true, Some(in_play), f.width < 350.0, None, k))
+        .child(super::matchup::scores(m, true, in_play, super::matchup::colors(m, true, k), None, true, true, f.width - 66.0, k))
         .on_press(move |s: &mut State, tx: &mut Tx| league::show_own(s, &id, tx))
 }
 

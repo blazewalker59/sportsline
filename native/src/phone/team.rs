@@ -42,11 +42,10 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             Some(Load::Failed(why)) => nav::problem("team", why, f.k),
             _ => nav::waiting("team", &[88.0, 180.0, 48.0, 56.0, 56.0], f.k),
         };
-        return nav::screen("team", None, title, None, col().child(body), f, |e| e);
+        return nav::screen("team", title, None, col().child(body), f, |e| e);
     };
     let team = as_ref(&page.team);
     let k = nav::tinted(Some(&team), f.k);
-    let color = nav::wash(team.colors.as_ref(), f.k);
     let mut body = col().gap(18.0);
     if t.rereading || s.phone.refreshing {
         body = body.child(timeline::reading_again(k));
@@ -61,7 +60,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         TeamTab::Schedule => schedule(t, page, f, k, body),
         TeamTab::Roster => roster(&page.roster, page.team.league, k, body),
     };
-    nav::screen("team", nav::crown(color, color, f), title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
+    nav::screen("team", title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
 }
 
 fn header(s: &State, page: &TeamPage, team: &TeamRef, f: Frame, k: Sig) -> El {

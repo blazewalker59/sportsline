@@ -416,8 +416,8 @@ pub fn view(s: &State, f: Frame) -> El {
 // ---------------------------------------------------------------- A pushed screen
 
 /// A pushed screen: Back and its title, what stays put under them, and a body that scrolls out
-/// of sight beneath, on the Teams' color. `feed_with` finishes the scroller.
-pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body: El, f: Frame, feed_with: impl FnOnce(El) -> El) -> El {
+/// of sight beneath. Nothing is drawn on the header's edge. `feed_with` finishes the scroller.
+pub fn screen(key: &str, title: El, pinned: Option<El>, body: El, f: Frame, feed_with: impl FnOnce(El) -> El) -> El {
     let back_key = el()
         .key("back")
         .role("button")
@@ -453,10 +453,7 @@ pub fn screen(key: &str, crown: Option<El>, title: El, pinned: Option<El>, body:
             .scroll_edge_fade(24.0),
     );
     let feed = super::timeline::under_pull(feed, f.k);
-    let mut page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
-    if let Some(c) = crown {
-        page = page.child(c);
-    }
+    let page = col().key(key.to_string()).w_full().h_full().min_h(0.0);
     page.child(head).child(feed)
 }
 
@@ -468,13 +465,6 @@ pub fn hex(c: &str) -> Option<rune::Color> {
 /// A Team's color on an edge: the one its line has, which is never the orange that means live.
 pub fn wash(colors: Option<&Colors>, k: Sig) -> Option<rune::Color> {
     colors.map(|c| super::line::colour::team(c, k.dark).hi)
-}
-
-/// A pushed screen's Teams, as a line under the status bar: solid, away then home, and nothing washes the page.
-pub fn crown(away: Option<rune::Color>, home: Option<rune::Color>, f: Frame) -> Option<El> {
-    let (a, b) = (away.or(home)?, home.or(away)?);
-    let half = |c| el().h(2.0).w(0.0).grow(1.0).fill(readable(c, f.k.bg));
-    Some(row().key("crown").absolute(0.0, f.top + 50.0).w_full().h(2.0).child(half(a)).child(half(b)))
 }
 
 /// Cards in a Team's color, as the web's `.subject-cards` tints them.

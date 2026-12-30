@@ -113,7 +113,7 @@ pub fn view(s: &State, league: League, team: Option<&str>, f: Frame) -> El {
         Some(Load::Failed(why)) => body.child(nav::trouble("standings-error", "Couldn’t load the standings.", why, again, k)),
         _ => body.child(nav::waiting("standings", &[44.0, 480.0, 480.0], k)),
     };
-    nav::screen("standings", None, title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
+    nav::screen("standings", title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
 }
 
 fn again(s: &mut State) {

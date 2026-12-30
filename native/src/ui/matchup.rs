@@ -528,7 +528,7 @@ fn category_row(c: &CategoryResult, shown: Option<&CategoryResult>, loading: boo
 
 /// The categories in a panel: a legend, the Matchup's record (or the toggle between the
 /// Matchup's totals and the day's), a row per category.
-/// `phone`: keys a finger can hit, under the legend where they don't fit beside it.
+/// `phone`: keys a finger can hit, and nothing the score over it has said.
 pub(crate) fn category_bars(
     s: &State,
     id: &str,
@@ -571,13 +571,14 @@ pub(crate) fn category_bars(
                         .press_on_return()
                         .gap(5.0)
                         .child(label(title, k).color(segment_ink(on, k)))
-                        .child(text(rec).font(LABEL_3XS_BOLD).color(segment_ink(on, k)))
+                        // The phone has the Matchup's own as its score, just above.
+                        .children((!phone || to_day).then(|| text(rec).font(LABEL_3XS_BOLD).color(segment_ink(on, k))))
                         .on_press(move |s: &mut State| s.set_day_view(&id, to_day)),
                     on,
                     k,
                 );
                 // At large text a long day's name goes over its record.
-                if phone { e.min_h(38.0).px(7.0).flex_wrap().justify_center().shrink().min_w(0.0) } else { e }
+                if phone { e.min_h(38.0).radius(19.0).px(7.0).flex_wrap().justify_center().w(0.0).grow(1.0).min_w(0.0) } else { e }
             };
             let day_rec = cats_day.map(|c| {
                 let (w, l, t) = tally(c);
@@ -589,7 +590,7 @@ pub(crate) fn category_bars(
             )
             .child(opt("category-view-matchup", !show_day, "Matchup".into(), record_text(w, l, t), false))
             .child(opt("category-view-day", show_day, name.clone(), day_rec.unwrap_or_else(|| "…".into()), true));
-            if phone { tray.shrink().min_w(0.0) } else { tray }
+            if phone { tray.w_full().min_w(0.0).radius(22.0) } else { tray }
         }
         None => text(record_text(w, l, t)).font(TEXT_XS_SEMI).color(k.fg),
     };
@@ -617,9 +618,11 @@ pub(crate) fn category_bars(
                 .px(12.0)
                 .py(12.0)
                 .gap(6.0)
-                .child({
-                    let head = row().w_full().justify_between().center_y().gap(8.0).child(legend).child(headline);
-                    if phone { head.flex_wrap() } else { head }
+                .children(match (phone, &day_cats) {
+                    // Whose each color is, and the record, are the score's to say on the phone.
+                    (true, None) => None,
+                    (true, Some(_)) => Some(headline),
+                    _ => Some(row().w_full().justify_between().center_y().gap(8.0).child(legend).child(headline)),
                 })
                 .child(list),
         ),

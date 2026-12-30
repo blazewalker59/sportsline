@@ -135,7 +135,7 @@ pub fn view(s: &State, f: Frame) -> El {
         Load::Failed(why) => nav::trouble("night-error", "Can’t read last night.", why, retry, k),
         _ => nav::waiting("Last night", &[120.0, 180.0, 110.0], k),
     };
-    nav::screen("last-night", None, text("Last night").font(TITLE).color(k.fg), None, body, f, |e| e)
+    nav::screen("last-night", text("Last night").font(TITLE).color(k.fg), None, body, f, |e| e)
 }
 
 pub fn retry(s: &mut State) {

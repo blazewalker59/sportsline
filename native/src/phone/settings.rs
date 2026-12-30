@@ -45,7 +45,7 @@ pub fn view(s: &State, f: Frame) -> El {
         .child(part("Leagues", leagues))
         .child(part("Kalshi prices", prices))
         .child(part("Appearance", look));
-    nav::screen("settings", None, title, None, body, f, |e| e)
+    nav::screen("settings", title, None, body, f, |e| e)
 }
 
 fn leagues(s: &State, l: &LeagueSettings, f: Frame) -> El {

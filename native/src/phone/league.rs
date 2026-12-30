@@ -28,7 +28,7 @@ use crate::ui::boxscore::cut_columns;
 use crate::ui::fantasy_extras as fx;
 use crate::ui::format::*;
 use crate::ui::images;
-use crate::ui::matchup::{injury_abbrev, injury_color, injury_label, position, pts, score_text};
+use crate::ui::matchup::{injury_abbrev, injury_color, injury_label, period_label, position, pts, score_text};
 use crate::ui::signal::*;
 use crate::ui::theme::*;
 use crate::ui::wide::{Names, last_w};
@@ -321,7 +321,14 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let l = known(s, id);
     let title = match l {
         Some(l) => {
-            let under = [Some(source(l).to_string()), l.team_name.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            // On the Matchup the Viewer's own name is by the score, and what isn't said there is which week.
+            let more = match (&l.matchup, tab(s, id)) {
+                (Some(m), Tab::Matchup) => Some(period_label(m)),
+                _ => l.team_name.clone(),
+            };
+            // Whose league it is gives way first.
+            let from = (f.width >= 320.0 || more.is_none()).then(|| source(l).to_string());
+            let under = [from, more].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             row().min_w(0.0).shrink().gap(8.0).center_y().child(league_mark(&l.sport, 22.0)).child(
                 col()
                     .min_w(0.0)
@@ -335,9 +342,9 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     };
     let look = s.phone.fantasy.leagues.get(id).cloned().unwrap_or_default();
     let now = tab(s, id);
-    let shell = |crown, pinned, body: El| {
+    let shell = |pinned, body: El| {
         let at = (id.to_string(), now);
-        nav::screen("league", crown, title, pinned, body, f, |e| {
+        nav::screen("league", title, pinned, body, f, |e| {
             // What's brought into view stops clear of the dock.
             let e = e.scroll_margin(f.bottom + 104.0);
             e.key(scroller(now)).on_scroll_offset(move |p| {
@@ -350,11 +357,11 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let Some(l) = l else {
         // Neither the list nor its own page has it yet.
         return match (load, &s.fantasy) {
-            (Some(Load::Failed(why)), _) if why == GONE => shell(None, None, nav::problem("league", why, k)),
+            (Some(Load::Failed(why)), _) if why == GONE => shell(None, nav::problem("league", why, k)),
             (Some(Load::Failed(why)), _) | (_, Load::Failed(why)) => {
-                shell(None, None, body.child(nav::trouble("league-error", "Couldn’t load this league.", why, again, k)))
+                shell(None, body.child(nav::trouble("league-error", "Couldn’t load this league.", why, again, k)))
             }
-            _ => shell(None, None, body.child(nav::waiting("the league", &[80.0, 160.0, 420.0], k))),
+            _ => shell(None, body.child(nav::waiting("the league", &[80.0, 160.0, 420.0], k))),
         };
     };
     if let Some(e) = &l.last_error {
@@ -380,7 +387,6 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     } else {
         (Some(col().w_full().child(strip).children(under)), body)
     };
-    let crown = own.filter(|_| now == Tab::Matchup).and_then(|m| super::matchup::crown(s, id, m, f));
     // These need the league's own page.
     let page = |body: El, show: &dyn Fn(&FantasyLeaguePage, El) -> El| match load {
         Some(Load::Ready(p)) => show(p, body),
@@ -398,7 +404,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         (Tab::Activity, _) => body.child(activity(s, l, k)),
         (Tab::History, _) => body.child(history(s, l, f)),
     };
-    shell(crown, pinned, body)
+    shell(pinned, body)
 }
 
 const GONE: &str = "That's no longer there.";
@@ -452,7 +458,8 @@ fn tabs(id: &str, now: Tab, matchup: bool, f: Frame) -> El {
     } else {
         tray.clip_rounded(24.0).child(keys.scroll_x().scroll_edge_fade(FADE).scroll_margin(28.0).w(0.0).grow(1.0))
     };
-    row().w_full().px(16.0).pb(8.0).child(tray)
+    // Clear of the header, and nearer to it than to what's under them.
+    row().w_full().px(16.0).pt(8.0).pb(8.0).child(tray)
 }
 
 fn list(key: &'static str, name: &str, k: Sig) -> El {

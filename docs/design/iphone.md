@@ -529,6 +529,21 @@ A Player's name keeps its Team's ink unless that is under 4.5:1 on what it's dra
 tint, either Team's). Then it's mixed toward white (dark) or black (light) by as little as reaches it,
 which keeps the hue. A tackler's quieter name is held to the same.
 
+## Headers and tabs
+
+- **Nothing is drawn on a header's edge**: no Team or side colors, no rule. The colors are on what they belong to, a
+  name, a line or a bar, where they say something.
+- **A tab control has room on both sides**: 16 points or more between it and the Back key or whatever is over it, and as
+  much to what's under it. That holds scrolled too: what goes under the header fades out before it, never against it.
+- **Space groups.** What belongs together (names, scores and how they split) is 4 points apart; one group from the next, 20.
+- **Each thing is said once.** On a Matchup the header has the league, its source and the week; the score has the names,
+  records and figures. One bar says how it splits, and a points Matchup with a line has no bar: the line says it. The
+  categories have no legend and don't repeat the score. An abbreviation is the league's own, used only where a name won't fit.
+- A record is beside its name if both sides have the room, else under it on both; on a card, always under it, so every league's is as tall. On a narrow screen the header drops the
+  source before the week.
+
+`tabs_have_room` (`tests/all/phone_fantasy.rs`) holds the distances at every phone and text size.
+
 ## The orange dot
 
 It means live, or a score. A selected tab, chip or segment has its raised or filled cap and nothing

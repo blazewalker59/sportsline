@@ -7,12 +7,12 @@ use rune::{Color, Drag, El, Live, Phase, Spring, Tx, col, el, row, text};
 
 use super::nav::{self, Page};
 use super::{Frame, TOUCH, fantasy};
-use crate::api::accounts::{FantasyLeague, LineupPlayer, Matchup};
+use crate::api::accounts::{FantasyLeague, LineupPlayer, Matchup, MatchupSide};
 use crate::app::fantasy_extras::LeagueExtras;
 use crate::app::{Load, State};
 use crate::ui::fantasy_extras as fx;
 use crate::ui::matchup::{
-    Rows, box_score, category_bars, day_date, day_label, day_nav, lineup_rows, pinned_header, score_text, sports_today, starters_in_play,
+    Rows, box_score, category_bars, day_date, day_label, day_nav, lineup_rows, score_text, sports_today, starters_in_play, tally,
 };
 use crate::ui::signal::*;
 use crate::ui::theme::*;
@@ -25,15 +25,8 @@ fn in_view<'a>(s: &'a State, id: &str, own: &'a Matchup) -> (Option<&'a Matchup>
     }
 }
 
-fn colors(m: &Matchup, own: bool, k: Sig) -> (Color, Color) {
+pub fn colors(m: &Matchup, own: bool, k: Sig) -> (Color, Color) {
     matchup_colors(m.mine.team_id, m.opponent.as_ref().and_then(|o| o.team_id), own, k)
-}
-
-/// Its two colors, for the top of the screen.
-pub fn crown(s: &State, id: &str, own_m: &Matchup, f: Frame) -> Option<El> {
-    let (m, own) = in_view(s, id, own_m);
-    let (a, b) = colors(m?, own, f.k);
-    nav::crown(Some(a), Some(b), f)
 }
 
 /// What stays under the tabs once the score's card has scrolled away: the score, and from another's
@@ -383,7 +376,10 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
         });
     };
     let colors = colors(m, own, k);
-    let mut score = pinned_header(s, l, m, own, colors, (back, marks), k);
+    let raced = own && m.categories.is_none() && known.is_some_and(|e| raced(&e.race, m));
+    let in_play = if own { starters_in_play(s, m) } else { (0, 0) };
+    let mut score = col().key("matchup-score").w_full().min_w(0.0).gap(8.0);
+    score = score.child(scores(m, own, in_play, colors, marks, !raced, false, f.width - 32.0, k)).children(back.map(|b| row().child(b)));
     if now {
         let of = id.to_string();
         score = score.on_visible(move |s: &mut State, on, _: &mut Tx| {
@@ -404,7 +400,7 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
     body = match category_bars(s, id, m, e, colors, true, k) {
         Some(bars) => body.child(bars),
         // Nothing to draw until the score has moved.
-        None if own && known.is_some_and(|e| raced(&e.race, m)) => body.children(race(s, id, m, colors, f)),
+        None if raced => body.children(race(s, id, m, colors, f)),
         None => body,
     };
     let rows = Rows {
@@ -453,6 +449,145 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
         }
     };
     body
+}
+
+/// How it stands, each thing once: whose sides these are, their scores, and how it splits. `middle` goes between the
+/// scores; `split`: the bar too, where no line under this says who leads. On a
+/// `card` it's as tall for every league, since which one is shown can change.
+#[allow(clippy::too_many_arguments)]
+pub fn scores(
+    m: &Matchup,
+    own: bool,
+    (live, to_go): (usize, usize),
+    colors: (Color, Color),
+    middle: Option<El>,
+    split: bool,
+    card: bool,
+    width: f32,
+    k: Sig,
+) -> El {
+    let theirs = m.opponent.as_ref();
+    let small = TEXT_XS.features("\"tnum\"");
+    // A record goes beside its name where both sides have the room, and under it on both where one hasn't.
+    let chars = |t: &str| t.trim().chars().count() as f32;
+    let beside = |t: &MatchupSide| chars(&t.name) * 8.4 + 7.0 + t.record.as_ref().map_or(0.0, |r| chars(r) * 7.0) <= (width - 16.0) / 2.0;
+    let beside = !card && beside(&m.mine) && theirs.is_none_or(beside);
+    let name = |t: &MatchupSide, ink: Color, right: bool| {
+        let called =
+            text(t.name.trim().to_string()).font(TextStyle::new(15.0, 650.0).lh(20.0)).color(ink).truncate().max_w_full().min_w(0.0);
+        let rec = t.record.as_ref().map(|r| text(r.clone()).font(small).color(k.muted).shrink_by(0.0));
+        if !beside {
+            let c = col().w(0.0).grow(1.0).min_w(0.0).child(called).children(rec);
+            return if right { c.items_end() } else { c.items_start() };
+        }
+        // The name's at the screen's edge on both sides, its record inside it.
+        let r = row().w(0.0).grow(1.0).min_w(0.0).gap(7.0).center_y();
+        if right { r.justify_end().children(rec).child(called) } else { r.child(called).children(rec) }
+    };
+    let mut names = row()
+        .w_full()
+        .min_w(0.0)
+        .h(if beside { 20.0 } else { 36.0 })
+        .min_h(0.0)
+        .gap(16.0)
+        .items_start()
+        .child(name(&m.mine, colors.0, false));
+    names = match theirs {
+        Some(o) => names.child(name(o, colors.1, true)),
+        None => names.child(text("Bye week").font(TEXT_SM).color(k.muted)),
+    };
+    // As large as they go side by side with what's between them, and one size.
+    let long = [Some(&m.mine), theirs].into_iter().flatten().map(|t| score_text(m, t.score).chars().count()).max().unwrap_or(1) as f32;
+    let size = ((width - 90.0) / 2.0 / (long * 0.6)).min(if width < 250.0 { 39.0 } else { 51.0 }).floor();
+    let figure = |t: &MatchupSide, other: Option<f64>, mine: bool| {
+        let (ahead, behind) = (other.is_some_and(|o| t.score > o), other.is_some_and(|o| t.score < o));
+        // Orange is a score that's still being made.
+        let ink = if mine && own && ahead && live > 0 {
+            k.live
+        } else if behind {
+            k.muted
+        } else {
+            k.fg
+        };
+        text(score_text(m, t.score)).font(num_style(size).lh(size * 1.06)).color(ink).shrink_by(0.0)
+    };
+    // As tall whatever the scores are, so passing 100 doesn't move the page.
+    let tall = if width < 250.0 { 42.0 } else { 54.0 };
+    let mut line = row().w_full().min_w(0.0).h(tall).min_h(0.0).gap(8.0).center_y().justify_between().child(figure(
+        &m.mine,
+        theirs.map(|o| o.score),
+        true,
+    ));
+    line = line.children(middle).children(theirs.map(|o| figure(o, Some(m.mine.score), false)));
+
+    let cats = m.categories.as_deref().filter(|c| !c.is_empty());
+    let part = |w: f32, ink| el().h(6.0).w(0.0).grow(w).min_w(0.0).radius(2.0).fill(ink);
+    let (won, lost, tied) = cats.map(tally).unwrap_or_default();
+    let bar = match (cats, theirs) {
+        // A part for each category: the Viewer's, the level ones, the other's.
+        (Some(c), Some(_)) => {
+            let none = c.len().saturating_sub(won + lost + tied);
+            let mut all = vec![];
+            for (n, ink) in [(won, colors.0), (tied, k.muted), (none, k.glass.map_or(k.border, |g| g.cell)), (lost, colors.1)] {
+                all.extend((0..n).map(|_| part(1.0, ink)));
+            }
+            Some(all)
+        }
+        (None, Some(o)) if split && m.mine.score + o.score > 0.0 => {
+            let share = (m.mine.score / (m.mine.score + o.score)).clamp(0.02, 0.98) as f32;
+            Some(vec![part(share, colors.0), part(1.0 - share, colors.1)])
+        }
+        _ => None,
+    };
+    let bar = bar.map(|all| row().key("matchup-split").w_full().min_w(0.0).gap(3.0).mt(4.0).a11y_hidden().children(all));
+
+    let mut words = vec![];
+    if live > 0 {
+        words.push(format!("{live} in play"));
+    }
+    if to_go > 0 {
+        words.push(format!("{to_go} to go"));
+    }
+    if tied > 0 {
+        words.push(format!("{tied} tied"));
+    }
+    let word = words.join(" · ");
+    let playing = (!word.is_empty()).then(|| {
+        let r = row().key("in-play-count").gap(6.0).center_y().shrink_by(0.0);
+        r.children((live > 0).then(|| led_lit(6.0))).child(text(word.clone()).font(small).color(k.muted))
+    });
+    let proj = |t: &MatchupSide| {
+        let said = t.projected.filter(|p| cats.is_none() && *p > 0.0).map(|p| format!("Proj {}", crate::ui::matchup::pts(Some(p))));
+        text(said.unwrap_or_default()).font(small).color(k.muted).shrink_by(0.0)
+    };
+    let foot = match (cats, theirs) {
+        (None, Some(o)) => Some(row().justify_between().child(proj(&m.mine)).children(playing).child(proj(o))),
+        _ => playing.map(|p| row().child(p)),
+    };
+    let foot = foot.filter(|_| !word.is_empty() || m.mine.projected.is_some_and(|p| p > 0.0));
+
+    let whose = |t: &MatchupSide, you: bool| format!("{}{} {}", t.name.trim(), if you { " (you)" } else { "" }, score_text(m, t.score));
+    let mut said = match theirs {
+        Some(o) => format!("{}, {}", whose(&m.mine, own), whose(o, false)),
+        None => format!("{}, bye week", whose(&m.mine, own)),
+    };
+    if cats.is_some() {
+        said += " categories";
+    }
+    if !word.is_empty() {
+        said += &format!(". {word}");
+    }
+    col()
+        .key("scoreboard")
+        .role("group")
+        .label(said)
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .child(names)
+        .child(line)
+        .children(bar)
+        .children(foot.map(|r| r.w_full().min_w(0.0).gap(8.0).mt(4.0).center_y().flex_wrap()))
 }
 
 /// The race: the Viewer's lead over the Matchup, from edge to edge.
