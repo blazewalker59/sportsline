@@ -29,7 +29,9 @@ export type GameLines = z.output<typeof gameLinesSchema>
 
 /**
  * Each Game's scores in Game order: the first and last Play that had each,
- * so a client can tell a quiet stretch from Plays that are missing. Plays
+ * so a client can tell a quiet stretch from Plays that are missing, and how
+ * many Plays each stands for, so it can tell a Source's slip from a score
+ * many Plays agree on. Plays
  * taken back say nothing, nor do Milestones that aren't at a moment of play.
  */
 export async function readGameLines(
@@ -52,6 +54,10 @@ export async function readGameLines(
       id: t.id,
       label: t.segmentLabel,
       milestone: t.milestone,
+      place:
+        sql<number>`row_number() over (partition by ${t.gameId} order by ${t.sequence}, ${t.id})`.as(
+          'place',
+        ),
       away: t.awayScore,
       home: t.homeScore,
       awayBefore: beside('lag', t.awayScore).as('away_before'),
@@ -80,14 +86,20 @@ export async function readGameLines(
     )
     .orderBy(asc(read.gameId), asc(read.sequence), asc(read.id))
   const lines = new Map<string, GameLines['games'][number]['scores']>()
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
     // A segment's end keeps its segment's label; it's at the end of it.
     const label =
       r.milestone === 'segment_end' && r.league !== 'mlb'
         ? `End of ${r.label.split(' ')[0]}`
         : r.label
     const scores = lines.get(r.gameId) ?? []
-    scores.push([r.sequence, label, r.away, r.home])
+    // The first of a stretch stands for all of it but the last.
+    const next = rows[i + 1]
+    const plays =
+      next?.gameId === r.gameId && next.away === r.away && next.home === r.home
+        ? next.place - r.place
+        : 1
+    scores.push([r.sequence, label, r.away, r.home, plays])
     lines.set(r.gameId, scores)
   }
   return {

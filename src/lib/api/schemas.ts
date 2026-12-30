@@ -568,9 +568,9 @@ export const gameLinesSchema = z
     games: z.array(
       z.object({
         gameId: z.string(),
-        /** `[sequence, segmentLabel, away, home]`, in Game order. */
+        /** `[sequence, segmentLabel, away, home, plays]`, in Game order. */
         scores: z.array(
-          z.tuple([z.number(), z.string(), z.number(), z.number()]),
+          z.tuple([z.number(), z.string(), z.number(), z.number(), z.number()]),
         ),
       }),
     ),

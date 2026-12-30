@@ -218,7 +218,7 @@ A `TimelineItem` (on `/timeline`, `/games/{id}` and `/live`) is a Play, a Game M
 
 ### `GET /api/v1/games/lines?games=<id>,<id>…`
 
-How these Games' scores went (1 to 40 of them), to draw who led and by how much without reading their Plays: `{ games: [{ gameId, scores }] }`. `scores` are `[sequence, segmentLabel, away, home]` in Game order: the first and last Play at each score, so a quiet stretch can be told from Plays that are missing. Overturned Plays are left out, and a Game with no Plays yet isn't in the answer. The same for every Viewer. Ask once for what's on screen, then keep up from `/live`; an older server answers 404. Schemas: `game-lines.input.json`, `game-lines.response.json`.
+How these Games' scores went (1 to 40 of them), to draw who led and by how much without reading their Plays: `{ games: [{ gameId, scores }] }`. `scores` are `[sequence, segmentLabel, away, home, plays]` in Game order: the first and last Play at each score, so a quiet stretch can be told from Plays that are missing. `plays` is how many Plays the entry stands for (the first of a stretch, all but its last; else 1), so a Source's slip can be told from a score many Plays agree on. Overturned Plays are left out, and a Game with no Plays yet isn't in the answer. The same for every Viewer. Ask once for what's on screen, then keep up from `/live`; an older server answers 404. Schemas: `game-lines.input.json`, `game-lines.response.json`.
 
 ### `GET /api/v1/games/{gameId}`
 

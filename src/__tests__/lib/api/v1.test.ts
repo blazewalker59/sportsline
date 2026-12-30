@@ -445,16 +445,16 @@ describe.skipIf(!isBun)('/api/v1', () => {
       expect(res.status).toBe(200)
       expect(gameLinesSchema.parse(await res.json())).toEqual({
         games: [
-          { gameId: 'gm_l2', scores: [[10, 'Q1 11:50', 0, 3]] },
+          { gameId: 'gm_l2', scores: [[10, 'Q1 11:50', 0, 3, 1]] },
           {
             gameId: 'gm_l1',
             scores: [
-              [1, 'Q1 12:00', 0, 0],
-              [3, 'Q1 11:10', 0, 0],
-              [4, 'Q1 11:00', 2, 0],
-              [6, 'Q1 9:00', 2, 0],
-              [7, 'Q1 8:00', 2, 3],
-              [8, 'End of Q1', 2, 3],
+              [1, 'Q1 12:00', 0, 0, 2],
+              [3, 'Q1 11:10', 0, 0, 1],
+              [4, 'Q1 11:00', 2, 0, 1],
+              [6, 'Q1 9:00', 2, 0, 1],
+              [7, 'Q1 8:00', 2, 3, 1],
+              [8, 'End of Q1', 2, 3, 1],
             ],
           },
         ],

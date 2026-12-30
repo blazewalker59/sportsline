@@ -30,11 +30,14 @@
                     },
                     {
                       "type": "number"
+                    },
+                    {
+                      "type": "number"
                     }
                   ],
                   "items": false,
-                  "minItems": 4,
-                  "maxItems": 4
+                  "minItems": 5,
+                  "maxItems": 5
                 }
               }
             },
