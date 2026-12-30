@@ -131,7 +131,7 @@ pub fn way_in(s: &State, k: Sig) -> Option<El> {
 pub fn view(s: &State, f: Frame) -> El {
     let k = f.k;
     let body = match &s.more.night {
-        Load::Ready(n) => recap(n, k),
+        Load::Ready(n) => recap(n, f),
         Load::Failed(why) => nav::trouble("night-error", "Can’t read last night.", why, retry, k),
         _ => nav::waiting("Last night", &[120.0, 180.0, 110.0], k),
     };
@@ -154,11 +154,12 @@ fn list(rows: Vec<El>, k: Sig) -> El {
     p
 }
 
-fn recap(n: &LastNight, k: Sig) -> El {
+fn recap(n: &LastNight, f: Frame) -> El {
+    let k = f.k;
     let part = |name: &str, body: El| col().w_full().min_w(0.0).gap(6.0).child(section_label(name, None, None, k)).child(body);
     let mut page = col().w_full().min_w(0.0).gap(12.0);
     if let Some(p) = &n.predictions {
-        page = page.child(settled(p, k));
+        page = page.child(settled(p, f));
         if !p.rows.is_empty() {
             page = page.child(list(p.rows.iter().map(|r| prediction(r, k)).collect(), k));
         }
@@ -168,7 +169,7 @@ fn recap(n: &LastNight, k: Sig) -> El {
         let still = |m: &&NightMatchup| m.moved == Some(false);
         let mut all = col().w_full().min_w(0.0).gap(12.0);
         for m in matchups.iter().filter(|m| !still(m)) {
-            all = all.child(matchup(m, k));
+            all = all.child(matchup(m, f));
         }
         let quiet: Vec<El> = matchups.iter().filter(still).map(|m| unmoved(m, k)).collect();
         if !quiet.is_empty() {
@@ -206,39 +207,45 @@ fn recap(n: &LastNight, k: Sig) -> El {
     page
 }
 
-fn settled(p: &NightPredictions, k: Sig) -> El {
-    let card = panel(k).key("night-money").px(16.0).py(14.0).gap(4.0).child(label("Predictions", k));
+fn settled(p: &NightPredictions, f: Frame) -> El {
+    let k = f.k;
+    let card = panel(k).key("night-money").px(16.0).py(14.0).gap(4.0);
+    let head = |c: El| row().w_full().min_w(0.0).gap(10.0).justify_between().flex_wrap().child(label("Predictions", k)).child(c);
+    let card = card.child(head(if p.rows.is_empty() { el() } else { label(format!("Staked {}", money(p.staked)), k) }));
     if p.rows.is_empty() {
         return card.child(text("None settled").font(TextStyle::new(17.0, 600.0)).color(k.fg));
     }
-    let mut parts = vec![];
-    if p.won > 0 {
-        parts.push(format!("{} won", p.won));
-    }
-    if p.lost > 0 {
-        parts.push(format!("{} lost", p.lost));
-    }
-    parts.push(format!("Staked {}", money(p.staked)));
+    let sum = |up: bool| p.rows.iter().map(|r| r.pnl).filter(|x| (*x > 0.0) == up).sum::<f64>();
+    let (made, lost) = (sum(true), -sum(false));
     let figure = p.total.map(|t| {
-        // Seven figures wide at its full size; a longer one is smaller, never cut.
+        // Smaller where it's longer or there's less room, never cut.
         let said = signed(t);
-        let size = (58.0 * 8.0 / said.chars().count().max(8) as f32).floor();
-        text(said).font(TextStyle::new(size, 700.0).tracking(-1.5).features("\"tnum\"")).color(money_ink(t, k)).truncate().w_full()
+        let size = ((f.width - 66.0) / (said.chars().count() as f32 * 0.63)).min(58.0).floor();
+        text(said).font(TextStyle::new(size, 700.0).tracking(-1.5).features("\"tnum\"")).color(money_ink(t, k))
     });
-    card.children(figure).child(label(parts.join(" · "), k).truncate().w_full())
+    // What was made beside what was lost: the figure over it is the one less the other.
+    let both = made + lost;
+    let bar = (p.total.is_some() && both > 0.0).then(|| {
+        let part = |w: f64, ink| el().h(6.0).w(0.0).grow((w / both) as f32).min_w(0.0).radius(2.0).fill(ink);
+        let parts = [(made, k.gain), (lost, k.negative)].into_iter().filter(|(w, _)| *w > 0.0).map(|(w, ink)| part(w, ink));
+        row().w_full().gap(2.0).mt(4.0).a11y_hidden().children(parts.collect::<Vec<_>>())
+    });
+    let side = |n: u32, what: &str, sum: f64| {
+        let sum = if p.total.is_some() { format!(" {}", signed(sum)) } else { String::new() };
+        (n > 0).then(|| label(format!("{n} {what}{sum}"), k).shrink_by(0.0))
+    };
+    let foot = row().w_full().min_w(0.0).gap(10.0).justify_between().flex_wrap().mt(2.0);
+    card.children(figure).children(bar).child(foot.children(side(p.won, "won", made)).children(side(p.lost, "lost", -lost)))
 }
 
 fn prediction(r: &NightRow, k: Sig) -> El {
     let id = r.id.clone();
-    let won = r.outcome == "Won";
-    let dot = el().size(10.0, 10.0).radius(5.0).shrink_by(0.0);
-    let dot = if won { dot.fill(k.fg) } else { dot.border(1.0, k.muted) };
     let words = col()
         .w(0.0)
         .grow(1.0)
         .min_w(0.0)
         .gap(1.0)
-        .child(text(r.title.clone()).font(TextStyle::new(16.0, 600.0)).color(k.fg).truncate().w_full())
+        .child(wrapping(r.title.clone()).font(TextStyle::new(16.0, 600.0)).color(k.fg).max_lines(3).w_full())
         .child(text(r.note.clone()).font(TEXT_XS).color(k.muted).truncate().w_full());
     let came = col()
         .items_end()
@@ -257,7 +264,6 @@ fn prediction(r: &NightRow, k: Sig) -> El {
         .py(9.0)
         .gap(10.0)
         .center_y()
-        .child(dot)
         .child(words)
         .child(came)
         .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Prediction(id.clone()), tx))
@@ -283,13 +289,17 @@ fn unmoved(m: &NightMatchup, k: Sig) -> El {
     to_league(r.child(score(m, TextStyle::new(16.0, 700.0), k)), m)
 }
 
-fn matchup(m: &NightMatchup, k: Sig) -> El {
+fn matchup(m: &NightMatchup, f: Frame) -> El {
+    let k = f.k;
     let (mine, theirs) = ahead(m);
+    // Both scores whole, and one size.
+    let long = [m.mine.score, m.opponent.score].map(|n| m.figure(n).chars().count()).into_iter().max().unwrap_or(1) as f32;
+    let size = ((f.width - 76.0) / 2.0 / (long * 0.6)).min(32.0).floor();
     let side = |name: &str, n: f64, behind: bool, right: bool| {
         let ink = if behind { k.muted } else { k.fg };
         let c = col().w(0.0).grow(1.0).min_w(0.0);
         let c = if right { c.items_end() } else { c };
-        c.child(text(m.figure(n)).font(TextStyle::new(32.0, 700.0).tracking(-0.8).features("\"tnum\"")).color(ink))
+        c.child(text(m.figure(n)).font(TextStyle::new(size, 700.0).tracking(-0.8).features("\"tnum\"")).color(ink))
             .child(text(name.to_string()).font(TEXT_SM).color(ink).truncate())
     };
     let mut head = row().w_full().min_w(0.0).gap(12.0).child(label(m.league.clone(), k).truncate().w(0.0).grow(1.0));
@@ -302,8 +312,19 @@ fn matchup(m: &NightMatchup, k: Sig) -> El {
         mine,
         true,
     ));
-    let mut p =
-        panel(k).clip_rounded(18.0).press_scale(0.98).child(col().w_full().min_w(0.0).px(16.0).py(14.0).gap(4.0).child(head).child(scores));
+    // As the Fantasy tab's cards have it.
+    let all = m.mine.score + m.opponent.score;
+    let bar = (all > 0.0).then(|| {
+        let part = |n: f64, on: bool| {
+            let ink = if on { k.fg } else { k.muted.alpha(if mine || theirs { 0.3 } else { 0.65 }) };
+            el().h(6.0).w(0.0).grow((n / all).max(0.02) as f32).min_w(0.0).radius(2.0).fill(ink)
+        };
+        row().w_full().gap(3.0).mt(6.0).a11y_hidden().child(part(m.mine.score, mine)).child(part(m.opponent.score, theirs))
+    });
+    let mut p = panel(k)
+        .clip_rounded(18.0)
+        .press_scale(0.98)
+        .child(col().w_full().min_w(0.0).px(16.0).py(14.0).gap(4.0).child(head).child(scores).children(bar));
     if let Some(c) = m.categories.as_deref().filter(|c| !c.is_empty()) {
         let mut line = row().px(8.0).py(10.0);
         for c in c {

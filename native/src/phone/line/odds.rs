@@ -5,7 +5,7 @@ use rune::{Color, El, Shape, canvas, el};
 use super::colour::{Kit, on};
 use super::ribbon::{self, Dom, Look};
 use super::series::Series;
-use crate::api::accounts::Prediction;
+use crate::api::accounts::{Point, Prediction};
 use crate::ui::format::pct;
 use crate::ui::theme::{Sig, rgb, signal};
 
@@ -20,12 +20,18 @@ fn seconds(at: &str) -> Option<f64> {
     chrono::DateTime::parse_from_rfc3339(&full).ok().map(|t| t.timestamp() as f64)
 }
 
+/// When, and the chance then; in order.
+pub fn points(history: &[Point]) -> Vec<(f64, f64)> {
+    let mut all: Vec<(f64, f64)> = history.iter().filter_map(|h| Some((seconds(&h.at)?, h.chance))).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all.dedup_by_key(|p| p.0);
+    all
+}
+
 /// Its line, `size` big; None without a price to start from or with too little history to be one.
 pub fn line(p: &Prediction, size: [f32; 2], ground: Color, live: bool, k: Sig) -> Option<El> {
     let entry = p.entry_chance?;
-    let mut points: Vec<(f64, f64)> = p.history.iter().filter_map(|h| Some((seconds(&h.at)?, h.chance))).collect();
-    points.sort_by(|a, b| a.0.total_cmp(&b.0));
-    points.dedup_by_key(|p| p.0);
+    let mut points = points(&p.history);
     if points.len() < 3 {
         return None;
     }

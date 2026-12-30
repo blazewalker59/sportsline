@@ -10,7 +10,12 @@ private struct Poster: Decodable {
     let kind: String, x: Double, y: Double, color: String
     let width: Double?, height: Double?, radius: Double?
     let text: String?, face: String?, weight: Double?, size: Double?, align: String?, middle: Bool?, tracking: Double?, maxWidth: Double?
+    /// A shape by its corners (src/phone/poster.rs): filled, or a line this wide along them.
+    let points: [[Double]]?, line: Double?
+    /// Words straight after these, in another weight and color.
+    let then: Then?
   }
+  struct Then: Decodable { let text: String, weight: Double, color: String }
   let width: Int, height: Int, background: String, marks: [Mark]
 }
 
@@ -23,7 +28,7 @@ public func posterFace(_ data: UnsafePointer<UInt8>, _ count: Int) {
   faces.append(all?.first ?? CTFontDescriptorCreateWithNameAndSize("Helvetica-Bold" as CFString, 0))
 }
 
-private func font(_ m: Poster.Mark, _ size: Double) -> CTFont {
+private func font(_ m: Poster.Mark, _ size: Double, weight own: Double? = nil) -> CTFont {
   func at(_ d: CTFontDescriptor, _ weight: Double) -> CTFontDescriptor {
     let wght = 0x7767_6874
     return CTFontDescriptorCreateCopyWithAttributes(d, [kCTFontVariationAttribute: [wght: weight]] as CFDictionary)
@@ -33,7 +38,7 @@ private func font(_ m: Poster.Mark, _ size: Double) -> CTFont {
   case "mono": d = faces[2]
   case "dots": d = faces[3]
   default:
-    let weight = m.weight ?? 700
+    let weight = own ?? m.weight ?? 700
     // Neither file has the arrow: the system's bold does.
     let rest = [at(faces[1], weight), CTFontCopyFontDescriptor(UIFont.systemFont(ofSize: size, weight: .bold) as CTFont)]
     d = CTFontDescriptorCreateCopyWithAttributes(at(faces[0], weight), [kCTFontCascadeListAttribute: rest] as CFDictionary)
@@ -52,11 +57,15 @@ private func write(_ m: Poster.Mark, _ c: CGContext) {
   guard let text = m.text, !text.isEmpty, let full = m.size else { return }
   let spaced = m.tracking ?? 0
   func line(_ size: Double) -> (CTLine, Double) {
-    let l = CTLineCreateWithAttributedString(
-      NSAttributedString(string: text, attributes: [
-        .init(kCTFontAttributeName as String): font(m, size), .init(kCTForegroundColorAttributeName as String): color(m.color),
+    func run(_ t: String, _ f: CTFont, _ hex: String) -> NSAttributedString {
+      NSAttributedString(string: t, attributes: [
+        .init(kCTFontAttributeName as String): f, .init(kCTForegroundColorAttributeName as String): color(hex),
         .init(kCTKernAttributeName as String): spaced * size,
-      ]))
+      ])
+    }
+    let all = NSMutableAttributedString(attributedString: run(text, font(m, size), m.color))
+    if let t = m.then { all.append(run(t.text, font(m, size, weight: t.weight), t.color)) }
+    let l = CTLineCreateWithAttributedString(all)
     // The space after the last letter isn't part of it.
     return (l, CTLineGetTypographicBounds(l, nil, nil, nil) - spaced * size)
   }
@@ -72,6 +81,22 @@ private func write(_ m: Poster.Mark, _ c: CGContext) {
   CTLineDraw(l, c)
 }
 
+private func trace(_ m: Poster.Mark, _ c: CGContext) {
+  guard let points = m.points, points.count > 1 else { return }
+  c.addLines(between: points.map { CGPoint(x: $0[0], y: $0[1]) })
+  if let wide = m.line {
+    c.setStrokeColor(color(m.color))
+    c.setLineWidth(wide)
+    c.setLineCap(.round)
+    c.setLineJoin(.round)
+    c.strokePath()
+  } else {
+    c.setFillColor(color(m.color))
+    c.closePath()
+    c.fillPath()
+  }
+}
+
 private func draw(_ p: Poster) -> CGImage? {
   guard faces.count == 4, let space = CGColorSpace(name: CGColorSpace.sRGB),
     let c = CGContext(data: nil, width: p.width, height: p.height, bitsPerComponent: 8, bytesPerRow: p.width * 4, space: space,
@@ -84,6 +109,7 @@ private func draw(_ p: Poster) -> CGImage? {
   c.setFillColor(color(p.background))
   c.fill(CGRect(x: 0, y: 0, width: p.width, height: p.height))
   for m in p.marks {
+    if m.kind == "path" { trace(m, c); continue }
     guard m.kind == "box" else { write(m, c); continue }
     let r = CGRect(x: m.x, y: m.y, width: m.width ?? 0, height: m.height ?? 0)
     c.setFillColor(color(m.color))

@@ -1203,6 +1203,11 @@ pub fn fill(key: &str, w: f32, share: f32) -> rune::live::Binding<[f32; 2]> {
     })
 }
 
+/// A Game's line, when all of it is known.
+pub fn whole(g: &GameSummary) -> Option<Series> {
+    with(|st| st.series_of(g)).filter(|l| l.from() == 0.0 && l.gaps().is_empty())
+}
+
 /// How many drawings have been made so far, to tell what moves from what rests.
 pub fn drawn() -> u64 {
     DRAWN.get()

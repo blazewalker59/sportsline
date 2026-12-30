@@ -97,6 +97,8 @@ pub fn draw(s: &mut State) {
         return;
     }
     let Some(p) = posters(s, &want.prediction).map(|p| poster(p, &want).clone()) else { return };
+    // With its line, where there is one.
+    let p = super::poster::Field::of(s, &want.prediction).and_then(|f| super::poster::with_line(&p, &f)).unwrap_or(p);
     let n = l.asked.as_ref().map_or(1, |(n, _)| n + 1);
     s.phone.share.asked = Some((n, want));
     if let Some(image) = bridge::draw(&p, n) {

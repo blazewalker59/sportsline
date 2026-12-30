@@ -37,6 +37,7 @@ pub mod outlook;
 mod play;
 mod play_text;
 mod player;
+mod poster;
 mod prediction;
 pub mod predictions;
 mod preview;
@@ -710,6 +711,19 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             legs::scene(s, id == "props");
             s.phone.predictions.open_leg = id.parse().ok().map(|i| ("pr_3".into(), i));
             nav::open(s, nav::Page::Prediction("pr_3".into()), tx);
+        }
+        // The sign-in screen: as it opens, after an error, or waiting.
+        #[cfg(debug_assertions)]
+        "sign-in" => {
+            s.signed_out((id == "error").then(|| "That sign-in didn't finish. Start again.".into()));
+            if id == "waiting" {
+                s.auth = Auth::Waiting;
+            }
+        }
+        #[cfg(all(debug_assertions, feature = "cash-out"))]
+        "cash-out" if s.is_demo() => {
+            nav::open(s, nav::Page::Prediction(id.clone()), tx);
+            cash_out::open(s, &id);
         }
         "big-night" if s.is_demo() => big_night::scene(s, id == "claim"),
         // Old prices, sold ones and a Leg settled in between: the list, or one.

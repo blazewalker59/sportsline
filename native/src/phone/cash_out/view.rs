@@ -396,7 +396,7 @@ fn hold_key(s: &State, unlocking: bool, name: &str, asks: String, f: Frame) -> E
         .px(16.0)
         .gap(12.0)
         .center()
-        .radius(14.0)
+        .radius(27.0)
         .fill(k.fg)
         .a11y_actions(&[rune::a11y::Action::Click])
         .child(ring)

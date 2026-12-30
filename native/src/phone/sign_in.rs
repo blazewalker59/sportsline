@@ -220,7 +220,11 @@ pub fn view(s: &State, f: Frame) -> El {
             .color(k.fg)
             .spans(vec![Span { color: Some(k.live), ..Span::new(lead.len() - 5, lead.len()).weight(800.0) }]),
     );
-    let page = page.child(brand).child(el().h(0.0).grow(1.0)).child(pitch).child(el().h(28.0));
+    // The line, in the room there is over the words.
+    let room = (f.height - f.top - f.bottom - 440.0).min(330.0);
+    let line = (room > 90.0).then(|| super::line::art::line([f.width, room], k.bg, k.dark)).flatten();
+    let line = line.map(|l| row().mx(-20.0).child(l));
+    let page = page.child(brand).child(col().w_full().h(0.0).grow(1.0).justify_center().children(line)).child(pitch).child(el().h(28.0));
     let mut foot = col().w_full().gap(12.0);
     match &s.auth {
         Auth::Checking => foot = foot.child(label("Signing you in…", k).key("checking").role("status")),
