@@ -559,7 +559,7 @@ pub fn were_read(s: &mut State, r: Result<Connections, Error>) {
             }
         }
     }
-    if s.phone.accounts.begin && s.phone.accounts.yes().is_some() {
+    if s.phone.accounts.begin && s.phone.accounts.step == Step::Start && s.phone.accounts.yes().is_some() {
         begin(s);
     }
 }

@@ -118,7 +118,7 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     // Not linked: there's no portfolio to head the page with.
     // And Fantasy's Matchups say it themselves, over their cards.
     let said = s.scope == "fantasy" && s.fantasy.ready().is_some_and(|f| f.leagues.iter().any(|l| l.matchup.is_some()));
-    if !said && !matches!(s.setup.as_deref(), Some("predictions" | "fantasy")) {
+    if !said && !matches!(s.setup.as_deref(), Some("predictions" | "fantasy" | "fantasy-matchups")) {
         page = page.child(hero(s, &games, f));
     }
     if let Some(setup) = &s.setup {

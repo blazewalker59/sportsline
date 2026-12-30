@@ -152,3 +152,19 @@ pub fn account(s: &mut State, what: &str, tx: &mut Tx) {
         super::begin(s);
     }
 }
+
+/// What tapping through it does, for a simulator with nobody to tap.
+pub fn connect(s: &mut State, what: &str, tx: &mut Tx) {
+    let (a, typed) = what.split_once('/').unwrap_or((what, ""));
+    let Some(a) = Account::ALL.into_iter().find(|x| x.slug() == a) else { return };
+    super::connect(s, a, tx);
+    if a == Account::Sleeper && !typed.is_empty() {
+        s.phone.accounts.username = TextEdit::new(typed);
+        super::finish_sleeper(s);
+    }
+    if a == Account::Kalshi && typed == "page" {
+        super::use_key(s);
+        s.phone.accounts.begin = false;
+        super::open_key_page(s);
+    }
+}

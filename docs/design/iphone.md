@@ -110,7 +110,7 @@ its navigation stack; the Mac app doesn't build it.
     is locked.
   - A wide stat table's names close up to a photo and a last name as the figures scroll, by just as much as they move, and
     open out again on the way back.
-  - Who Has? comes up over the Timeline as on the web. Connecting leagues stays on the web. A
+  - Who Has? comes up over the Timeline as on the web. Connecting is in "Setting up". A
     Lineup reads the Games of its other days itself, so a Player's Game shows whatever Sports Day the
     Timeline is on.
 - **Predictions** (build 3, read-only): the Scope has its cards, the portfolio in a sheet, and the day's Sharp picks. A
@@ -543,6 +543,28 @@ which keeps the hue. A tackler's quieter name is held to the same.
   source before the week.
 
 `tabs_have_room` (`tests/all/phone_fantasy.rs`) holds the distances at every phone and text size.
+
+## Setting up
+
+Games, Predictions and Fantasy are always on the dock, for everyone. One with nothing in it yet shows what it would be:
+
+- **An example of the tab**, the demo's own card drawn as the Viewer's would be, marked EXAMPLE. Then a line, one main key
+  (Connect Kalshi; Connect ESPN, with Sleeper second), and what Sportsline can and can't do with it. On a small phone the
+  key comes before the example, so it's never under the dock (`an_empty_tab_has_its_key_in_reach`).
+- **The key goes straight to their sign-in.** Kalshi's is in the system's sheet; closed or refused, "Use a key instead" is
+  offered: our server makes the pair, the Viewer pastes the public half into Kalshi and brings back the Key ID. No private
+  key is ever on the phone. ESPN's is its own page in a web view that keeps nothing (`ios/Bridge/EspnSignIn.swift`): the two
+  cookies ESPN sets go to the server once. Sleeper takes a username.
+- **The same screen** says it worked and what came over, switches leagues on and off, signs in again when a service has
+  ended it, and disconnects, which is asked twice. It opens from its tab, Settings, and the Predictions and Fantasy screens.
+- **What went wrong is said in words, with a key that goes on.** A service's own error text is never shown: how it stands
+  comes from `/connections` (docs/adr/0022).
+- **Cash out and roster moves aren't part of it.** They stay off until switched on, on the web.
+- A server from before `/connections` answers 404: the example still shows, with the web's address for its key.
+
+`src/phone/accounts/scenes.rs` has every state with made-up accounts: `SPORTSLINE_OPEN=setup:fantasy`, `account:espn/none`.
+
+The web's own navigation still hides the tabs until they're set up; showing them always goes with its redesign.
 
 ## The orange dot
 

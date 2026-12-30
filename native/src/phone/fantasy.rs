@@ -367,13 +367,22 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
     Some(page.children(super::big_night::cards(s, f)))
 }
 
-/// Linked, with no Matchup for the feed to follow: the leagues are still there to look at.
-pub fn no_matchups(k: Sig) -> El {
-    panel(k).key("scope-setup").padding(16.0).gap(8.0).child(wrapping("No Matchup this week").font(TITLE).color(k.fg)).child(
-        row().child(
-            nav::small_key("setup-leagues", "Your leagues ›", k).on_press(|s: &mut State, tx: &mut Tx| nav::open(s, Page::Fantasy, tx)),
-        ),
-    )
+/// Linked, with no Matchup for the feed to follow: the leagues are still there to look at, and with none, where they'd
+/// come from.
+pub fn no_matchups(s: &State, k: Sig) -> El {
+    let none = s.fantasy.ready().is_some_and(|f| f.leagues.is_empty());
+    let (title, line, key) = if none {
+        ("No leagues yet", "A new one shows up here by itself.", "Your accounts ›")
+    } else {
+        ("No Matchup this week", "Your leagues are still here to look at.", "Your leagues ›")
+    };
+    panel(k)
+        .key("scope-setup")
+        .padding(16.0)
+        .gap(8.0)
+        .child(wrapping(title).font(TITLE).color(k.fg))
+        .child(wrapping(line).font(TEXT_SM).color(k.muted))
+        .child(row().child(nav::small_key("setup-leagues", key, k).on_press(|s: &mut State, tx: &mut Tx| nav::open(s, Page::Fantasy, tx))))
 }
 
 // ---------------------------------------------------------------- The leagues

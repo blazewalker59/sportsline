@@ -296,7 +296,7 @@ pub fn setup(s: &State, what: &str, f: Frame) -> Option<El> {
     let k = f.k;
     match what {
         "predictions" | "fantasy" => Some(accounts::view::invite(s, "scope-setup", what, f)),
-        "fantasy-matchups" => Some(super::fantasy::no_matchups(k)),
+        "fantasy-matchups" => Some(super::fantasy::no_matchups(s, k)),
         "following" => Some(
             panel(k).key("scope-setup").padding(16.0).gap(6.0).child(wrapping("Nothing followed yet").font(TITLE).color(k.fg)).child(
                 row()

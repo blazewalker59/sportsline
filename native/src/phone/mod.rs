@@ -741,6 +741,9 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "setup" if s.is_demo() => accounts::scenes::tab(s, &id),
         #[cfg(debug_assertions)]
         "account" if s.is_demo() => accounts::scenes::account(s, &id, tx),
+        // `connect:espn`, or `connect:sleeper/NAME`: for real, on a local server.
+        #[cfg(debug_assertions)]
+        "connect" => accounts::scenes::connect(s, &id, tx),
         "last-night" => nav::open(s, nav::Page::LastNight, tx),
         "picker" => following::open_picker(s),
         // `table:nba`, or `table:nba/TEAM`.
