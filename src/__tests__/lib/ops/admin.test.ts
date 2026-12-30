@@ -76,11 +76,19 @@ type ServerFn = (opts: { data?: unknown }) => Promise<{
   error?: unknown
 }>
 const fns = provider as unknown as Record<string, ServerFn>
-const READS = ['getUsageTotals', 'getAccounts', 'getOpsHealth'] as const
+const READS = [
+  'getUsageTotals',
+  'getAccounts',
+  'getOpsHealth',
+  'getSignUpList',
+] as const
+/** All the screen can change (docs/adr/0023). */
+const WRITES = ['addSignUp', 'removeSignUp'] as const
 
 async function call(
   name: string,
   headers: Record<string, string> = { cookie: 'session' },
+  data: unknown = {},
 ) {
   const { serverRequestContext } = await import('@/lib/db')
   return runWithStartContext(
@@ -95,7 +103,7 @@ async function call(
     () =>
       serverRequestContext.run(
         { headers: new Headers(headers), env: state.env },
-        () => fns[`${name}_createServerFn_handler`]({ data: {} }),
+        () => fns[`${name}_createServerFn_handler`]({ data }),
       ),
   )
 }
@@ -258,6 +266,11 @@ describe.skipIf(!isBun)('the admin screen’s reads', () => {
       expect(JSON.stringify(error), name).toBe('{"isNotFound":true}')
       expect(status.set, name).toBe(404)
     }
+    for (const name of WRITES) {
+      const { error } = await call(name, headers, { email: 'x@example.com' })
+      expect(isNotFound(error), name).toBe(true)
+    }
+    expect(await db.select().from(schema.signUpList)).toEqual([])
   }
 
   it('answers the owner, uncached and unindexed', async () => {
@@ -272,6 +285,16 @@ describe.skipIf(!isBun)('the admin screen’s reads', () => {
     expect(status.headers.get('x-robots-tag')).toBe('noindex')
     // An ended session is out at once: never by the cookie cache.
     expect(state.asked.every((a) => a.query?.disableCookieCache)).toBe(true)
+  })
+
+  it('lets the owner add to the sign-up list and take off it', async () => {
+    state.user = owner
+    const cookie = { cookie: 'session' }
+    const email = 'Friend@example.com'
+    expect((await call('addSignUp', cookie, { email })).result).toEqual([
+      { email, joined: false },
+    ])
+    expect((await call('removeSignUp', cookie, { email })).result).toEqual([])
   })
 
   it('knows the owner’s email in any case', async () => {

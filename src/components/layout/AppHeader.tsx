@@ -5,7 +5,7 @@ import { ThemeButton } from './ThemeButton'
 import { ICON_TONES, NavGlyph } from './NavIcon'
 import type { IconName } from './NavIcon'
 import { Wordmark } from '@/components/signal/Logo'
-import { signIn, signOutClient } from '@/lib/auth/client'
+import { signInWithGoogle, signOutClient } from '@/lib/auth/client'
 import { VIEWER_KEY, useViewer } from '@/lib/viewer/useViewer'
 import {
   HINTS_KEY,
@@ -76,9 +76,7 @@ function AccountButton() {
     return (
       <button
         type="button"
-        onClick={() =>
-          void signIn.social({ provider: 'google', callbackURL: '/' })
-        }
+        onClick={signInWithGoogle}
         className="key inline-flex h-10 items-center rounded-control px-3.5 text-3xs font-bold uppercase"
       >
         Sign in

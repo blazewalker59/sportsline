@@ -130,9 +130,15 @@ function Gate() {
   const viewer = useViewer()
   useClientErrors(Boolean(viewer.data?.viewer))
   const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const search = useRouterState({ select: (s) => s.location.searchStr })
   if (import.meta.env.DEV && pathname.startsWith('/zz-dev')) return <Outlet />
   if (viewer.isPending) return <Splash />
-  if (!viewer.data?.viewer) return <Landing />
+  if (!viewer.data?.viewer)
+    return (
+      <Landing
+        signInError={new URLSearchParams(search).get('error') ?? undefined}
+      />
+    )
   return (
     <PlayerSheetProvider>
       <KeyboardProvider>

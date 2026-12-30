@@ -12,11 +12,12 @@
  */
 
 import { Suspense, lazy } from 'react'
-import type { ComponentType } from 'react'
+import type { ComponentProps, ComponentType } from 'react'
 import type * as LandingExports from './Landing'
 
 type LandingModule = typeof LandingExports
-type LazyModule = { default: ComponentType }
+type LandingProps = ComponentProps<LandingModule['Landing']>
+type LazyModule = { default: ComponentType<LandingProps> }
 
 let loaded: LandingModule | undefined
 let loading: Promise<LandingModule> | undefined
@@ -59,10 +60,10 @@ if (import.meta.env.SSR) loadLanding().catch(() => {})
 
 const Page = lazy(landingModule as () => Promise<LazyModule>)
 
-export function Landing() {
+export function Landing(props: LandingProps) {
   return (
     <Suspense fallback={<div className="min-h-dvh bg-background" />}>
-      <Page />
+      <Page {...props} />
     </Suspense>
   )
 }

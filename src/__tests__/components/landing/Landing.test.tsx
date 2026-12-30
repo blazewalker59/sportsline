@@ -8,12 +8,12 @@ import {
   within,
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { signIn } from '@/lib/auth/client'
+import { signInWithGoogle } from '@/lib/auth/client'
 import { Landing, MAC_APP_URL } from '@/components/landing/Landing'
 import { PLAYS } from '@/components/landing/plays'
 
 // The sign-in client makes no request until it's called; here it's a spy.
-vi.mock('@/lib/auth/client', () => ({ signIn: { social: vi.fn() } }))
+vi.mock('@/lib/auth/client', () => ({ signInWithGoogle: vi.fn() }))
 
 /** The visitor's motion setting, as matchMedia reports it. */
 function prefersReducedMotion(reduce: boolean) {
@@ -40,7 +40,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  vi.mocked(signIn.social).mockClear()
+  vi.mocked(signInWithGoogle).mockClear()
 })
 
 const stage = () =>
@@ -64,11 +64,22 @@ describe('Landing', () => {
     ]
     expect(keys).toHaveLength(3)
     for (const key of keys) fireEvent.click(key)
-    expect(signIn.social).toHaveBeenCalledTimes(3)
-    expect(signIn.social).toHaveBeenCalledWith({
-      provider: 'google',
-      callbackURL: '/',
-    })
+    expect(signInWithGoogle).toHaveBeenCalledTimes(3)
+  })
+
+  it('says kindly why someone who isn’t on the list can’t come in', () => {
+    render(<Landing signInError="not_invited" />)
+    const said = screen.getByRole('alert').textContent
+    expect(said).toContain('You’re not on the list yet')
+    expect(said).toContain('just for friends')
+  })
+
+  it('says a sign-in didn’t finish, but not to someone who closed it', () => {
+    const { unmount } = render(<Landing signInError="state_mismatch" />)
+    expect(screen.getByRole('alert').textContent).toContain('Try it again')
+    unmount()
+    render(<Landing signInError="access_denied" />)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('offers the Mac app', () => {

@@ -32,6 +32,7 @@ How a native app signs in, in the shape of RFC 8252: over loopback for the Mac a
    ```
    http://127.0.0.1:<port>/callback?token=sl_…&state=<state>        signed in
    http://127.0.0.1:<port>/callback?error=access_denied&state=<state>   cancelled or failed
+   http://127.0.0.1:<port>/callback?error=not_invited&state=<state>     no account, and not on the sign-up list (docs/adr/0023)
    ```
 
    Keep the token in the Keychain and send it as `Authorization: Bearer`. The app's listener should answer the browser with a small "You're signed in, return to the app" page.
@@ -54,7 +55,7 @@ An iPhone app can't keep a listener while Google is on screen. It opens the syst
    - `https://sportsline.dev/native/connect/done`: iOS hands it only to the app that `/.well-known/apple-app-site-association` names. That file is served once `IOS_APP_IDS` is set (wrangler.jsonc), and is a 404 until then.
    - `sportsline://native/callback`: for when iOS can't confirm the first.
 
-2. Google as above, then a 302 to `<redirect>?code=<code>&state=<state>&end=1`, or `?error=access_denied&state=<state>&end=1`. Read them by name and ignore the rest. The address may arrive with a `#` on its end, which WebKit carries over from Google's redirect: drop any fragment before reading it. `end` is there so that an app that doesn't still reads `state` whole.
+2. Google as above, then a 302 to `<redirect>?code=<code>&state=<state>&end=1`, or `?error=access_denied&state=<state>&end=1` (`error=not_invited` as above). Read them by name and ignore the rest. The address may arrive with a `#` on its end, which WebKit carries over from Google's redirect: drop any fragment before reading it. `end` is there so that an app that doesn't still reads `state` whole.
 3. The app checks `state`, then redeems the code from its own network stack within **60 seconds**:
 
    ```

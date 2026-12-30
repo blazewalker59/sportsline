@@ -55,6 +55,9 @@ const HIDDEN = new Set([
   'ops/server.ts#getUsageTotals',
   'ops/server.ts#getAccounts',
   'ops/server.ts#getOpsHealth',
+  'ops/server.ts#getSignUpList',
+  'ops/server.ts#addSignUp',
+  'ops/server.ts#removeSignUp',
 ])
 
 const LIB = join(process.cwd(), 'src/lib')

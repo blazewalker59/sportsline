@@ -1,6 +1,6 @@
 # An admin screen for the owner: usage, never what anyone holds
 
-The health page (docs/adr/0005) said whether Sportsline was working, not who was using it. `/admin` now answers both, on the web only and for one person: how many accounts there are and whose, when each joined and was last seen, on which clients, what each has connected, whether Alerts are on, and the health page's jobs and errors. It's view only.
+The health page (docs/adr/0005) said whether Sportsline was working, not who was using it. `/admin` now answers both, on the web only and for one person: how many accounts there are and whose, when each joined and was last seen, on which clients, what each has connected, whether Alerts are on, and the health page's jobs and errors. It's view only, but for the sign-up list (docs/adr/0023).
 
 **Usage, not contents.** The people in it are people the owner knows. So a read names the columns it needs (`src/lib/ops/usage.ts`) and nothing else leaves the server: no Predictions, stakes, balances, Fantasy leagues, Follows, keys, tokens, device names, addresses or user agents, and times only as calendar days. Errors are a way in by the side door (Kalshi's words quote a ticker, a failed query lists its values, a browser's report says which page), so they're cut to their shape first (`src/lib/ops/redact.ts`): the whole error is in Workers Logs. Jobs run for a Viewer are summed by task, not listed by Viewer.
 

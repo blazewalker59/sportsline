@@ -33,6 +33,7 @@ import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { createToken, hashToken } from '@/lib/agents/tokens'
 import { getAuth } from '@/lib/auth/server'
+import { NOT_INVITED } from '@/lib/auth/signUpList'
 import { dbFromD1 } from '@/lib/db'
 import { apiTokens, user, verification } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
@@ -245,7 +246,12 @@ async function complete(
   }
 
   // Better Auth sends a failed or cancelled Google sign-in here as ?error=.
-  if (url.searchParams.has('error')) return back({ error: 'access_denied' })
+  // One refusal is worth telling apart: they aren't on the sign-up list.
+  const failed = url.searchParams.get('error')
+  if (failed !== null)
+    return back({
+      error: failed === NOT_INVITED ? NOT_INVITED : 'access_denied',
+    })
 
   const session = await getAuth(env, url.origin).api.getSession({
     headers: request.headers,
