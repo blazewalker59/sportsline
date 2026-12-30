@@ -515,11 +515,16 @@ pub fn open_settings(key: &'static str, k: Sig, first: fn(&mut State)) -> El {
     })
 }
 
+/// Every switch's: ink with the knob over when it's on; off, a track and a knob that still show on the panel.
+pub fn switch_cap(on: bool, k: Sig) -> El {
+    let (track, edge) = if on { (k.fg, k.fg) } else { (k.glass.map_or(k.well, |g| g.cell), k.muted.alpha(0.6)) };
+    let knob = el().size(26.0, 26.0).radius(13.0).fill(if on { k.bg } else { k.muted });
+    let body = row().w(52.0).h(32.0).px(2.0).center_y().radius(16.0).border(1.0, edge).fill(track);
+    if on { body.child(el().grow(1.0)).child(knob) } else { body.child(knob) }
+}
+
 pub fn toggle(key: &'static str, name: &'static str, on: bool, busy: bool, k: Sig) -> El {
-    let track = if on { k.fg } else { k.well };
-    let knob = el().size(27.0, 27.0).radius(14.0).fill(if on { k.bg } else { k.surface }).shadow(1.0, 3.0, rune::Color::BLACK.alpha(0.25));
-    let body = row().w(52.0).h(32.0).px(2.5).center_y().radius(16.0).border(1.0, k.border).fill(track);
-    let body = if on { body.child(el().grow(1.0)).child(knob) } else { body.child(knob) };
+    let body = switch_cap(on, k);
     el().key(key)
         .role("switch")
         .label(name)

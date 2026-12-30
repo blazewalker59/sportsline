@@ -398,11 +398,15 @@ pub fn scoreboard(m: &Matchup, own: bool, in_play: Option<(usize, usize)>, compa
         .w_full()
         .child(top);
     let Some(o) = theirs else { return c };
+    // On a small phone every figure is whole: a shorter word, and a second line if it takes one.
+    let whole = compact && k.glass.is_some();
     // The meter and what its ends say (MatchupHero.tsx `meterReading`).
     let (value, left, right) = match (m.categories.is_some(), m.mine.projected) {
-        (false, Some(p)) if p > 0.0 => {
-            (m.mine.score / p, format!("Projected {}", pts(Some(p))), o.projected.map(|p| pts(Some(p))).unwrap_or_default())
-        }
+        (false, Some(p)) if p > 0.0 => (
+            m.mine.score / p,
+            format!("{} {}", if whole { "Proj" } else { "Projected" }, pts(Some(p))),
+            o.projected.map(|p| pts(Some(p))).unwrap_or_default(),
+        ),
         _ => {
             let total = m.mine.score + o.score + if m.categories.is_some() { m.ties.unwrap_or(0) as f64 } else { 0.0 };
             (if total > 0.0 { m.mine.score / total } else { 0.5 }, m.mine.abbrev.clone(), o.abbrev.clone())
@@ -425,12 +429,14 @@ pub fn scoreboard(m: &Matchup, own: bool, in_play: Option<(usize, usize)>, compa
             _ => String::new(),
         }
     };
-    c = c.child(segmented_meter(value, 24, compact, k).mt(if compact { 10.0 } else { 14.0 }));
-    let mut labels = row().w_full().gap(8.0).justify_between().mt(6.0).child(label(left, k).truncate().shrink().min_w(0.0));
+    c = c.child(segmented_meter(value, 24, compact || k.glass.is_some(), k).mt(if compact { 10.0 } else { 14.0 }));
+    let fit = |e: El| if whole { e.shrink_by(0.0) } else { e.truncate().shrink().min_w(0.0) };
+    let labels = row().w_full().gap(8.0).justify_between().mt(6.0);
+    let mut labels = if whole { labels.flex_wrap() } else { labels }.child(fit(label(left, k)));
     if !middle.is_empty() {
-        labels = labels.child(label(middle, k).key("in-play-count").truncate().shrink().min_w(0.0));
+        labels = labels.child(fit(label(middle, k).key("in-play-count")));
     }
-    c.child(labels.child(label(right, k).truncate().shrink().min_w(0.0)))
+    c.child(labels.child(fit(label(right, k))))
 }
 
 /// The pinned header: a light while the Viewer has Starters in play, the provider, the period,
@@ -858,7 +864,7 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
         NAME
     };
     // Their own team's ink, from their Game.
-    let ink = state.as_ref().and_then(|g| {
+    let ink = state.as_ref().filter(|_| k.glass.is_none()).and_then(|g| {
         let team = if g.home { &g.game.home_team } else { &g.game.away_team };
         // On the wash where it's strongest, when their unit is on the field.
         let on = if k.glass.is_some() && g.on_field {

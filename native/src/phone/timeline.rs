@@ -116,7 +116,9 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
     page = page.children(super::last_night::card(s, k));
     let games = s.board_games();
     // Not linked: there's no portfolio to head the page with.
-    if !matches!(s.setup.as_deref(), Some("predictions" | "fantasy")) {
+    // And Fantasy's Matchups say it themselves, over their cards.
+    let said = s.scope == "fantasy" && s.fantasy.ready().is_some_and(|f| f.leagues.iter().any(|l| l.matchup.is_some()));
+    if !said && !matches!(s.setup.as_deref(), Some("predictions" | "fantasy")) {
         page = page.child(hero(s, &games, f));
     }
     if let Some(setup) = &s.setup {

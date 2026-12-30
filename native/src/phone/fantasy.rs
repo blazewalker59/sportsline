@@ -334,7 +334,14 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
     let leagues = nav::small_key("leagues-open", "Leagues ›", k)
         .label("Your leagues")
         .on_press(|s: &mut State, tx: &mut Tx| nav::open(s, Page::Fantasy, tx));
-    let title = if options.is_empty() { "Matchups".to_string() } else { format!("Matchups · {}", options.len()) };
+    let versus: Vec<_> = all.leagues.iter().filter(|l| l.enabled).filter_map(|l| l.matchup.as_ref()).collect();
+    let ahead = versus.iter().filter(|m| m.opponent.as_ref().is_some_and(|o| m.mine.score > o.score)).count();
+    let title = match options.len() {
+        0 => "Matchups".to_string(),
+        1 => "Matchup".to_string(),
+        n if f.width < 340.0 => format!("{ahead} of {n} leading"),
+        n => format!("Matchups · {ahead} of {n} leading"),
+    };
     let page = page.child(section_label(title, None, Some(leagues), k));
     if options.is_empty() {
         return Some(page.child(super::game::quiet("no-matchups", "No Matchup this week.", k)).children(super::big_night::cards(s, f)));
@@ -542,11 +549,11 @@ fn league_row(l: &FantasyLeague, k: Sig) -> El {
     }
 }
 
-/// "98.4 – 87.2", the leader's bold (the Viewer's lit), with ● ahead, ◐ level, ○ behind.
+/// "98.4 – 87.2", the leader's bold (the Viewer's lit).
 fn league_score(m: &Matchup, k: Sig) -> El {
     let theirs = m.opponent.as_ref();
     let ahead = theirs.map(|o| m.mine.score.total_cmp(&o.score));
-    use std::cmp::Ordering::{Equal, Greater, Less};
+    use std::cmp::Ordering::{Greater, Less};
     let (sm, bold) = (TEXT_SM.features("\"tnum\""), TEXT_SM_BOLD.features("\"tnum\""));
     let won = ahead == Some(Greater);
     let mut line = row().center_y().child(text(score_text(m, m.mine.score)).font(if won { bold } else { sm }).color(k.fg.alpha(if won {
@@ -561,16 +568,7 @@ fn league_score(m: &Matchup, k: Sig) -> El {
             .child(text(score_text(m, o.score)).font(if lost { bold } else { sm }).color(if lost { k.fg } else { k.fg.alpha(0.75) }));
     }
     let versus = theirs.map_or("Bye".to_string(), |o| format!("vs {}", o.abbrev));
-    let mut r = row().min_h(TOUCH).gap(8.0).center_y().child(col().items_end().gap(1.0).child(line).child(label(versus, k)));
-    if let Some(o) = ahead {
-        let glyph = match o {
-            Greater => "●",
-            Less => "○",
-            Equal => "◐",
-        };
-        r = r.child(text(glyph).font(TEXT_XS).color(if o == Equal { k.muted } else { k.fg }));
-    }
-    r
+    row().min_h(TOUCH).center_y().child(col().items_end().gap(1.0).child(line).child(label(versus, k)))
 }
 
 /// What the leagues are read from. Connecting and leaving are the web's.

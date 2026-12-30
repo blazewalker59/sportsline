@@ -140,10 +140,18 @@ fn card(s: &State, n: &BigNight, name_league: bool, k: Sig) -> El {
                 .label(format!("{} {}, {}", x.label, x.value, x.normal))
                 .child(label(x.label.clone(), k).truncate())
                 .child(text(x.value.clone()).font(TextStyle::new(18.0, 700.0).lh(24.0)).color(k.fg))
+                .children(beyond(&x.value, &x.normal).map(|of| slim_bar(1.0, Some(of), 4.0, k).mt(3.0).mb(4.0)))
                 .child(text(x.normal.clone()).font(TEXT_XS).color(k.muted).truncate()),
         );
     }
     panel(k).key(format!("big-night-{}", n.id)).clip_rounded(18.0).child(head).child(figures)
+}
+
+/// How much of the night their normal is: "118" on "41.2 avg" is a third. None when it's no more than usual, or not a count.
+fn beyond(value: &str, normal: &str) -> Option<f64> {
+    let v: f64 = value.parse().ok()?;
+    let n: f64 = normal.split(' ').next()?.parse().ok()?;
+    (v > n && n >= 0.0).then(|| n / v)
 }
 
 /// The + is there once the league's moves are read, and not where they can't be made from here:
@@ -173,4 +181,17 @@ fn add_key(s: &State, n: &BigNight, k: Sig) -> Option<El> {
             x.night = Some(id.clone());
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::beyond;
+
+    /// The bar has a mark only where there's a count that's past its normal.
+    #[test]
+    fn a_figures_bar_marks_its_normal() {
+        assert_eq!(beyond("20", "10 avg"), Some(0.5));
+        assert_eq!(beyond("2", "0 avg"), Some(0.0));
+        assert_eq!([beyond("9", "10 avg"), beyond("10", "10 avg"), beyond("—", "10 avg"), beyond("9", "")], [None; 4]);
+    }
 }

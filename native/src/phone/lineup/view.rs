@@ -57,7 +57,7 @@ pub fn view(s: &State, l: &FantasyLeague, body: El, f: Frame) -> El {
     if !b.weekly() || quick.is_some() {
         page = page.child(row().w_full().min_w(0.0).gap(10.0).center_y().child(day.w(0.0).grow(1.0)).children(quick));
     }
-    page = page.children(figures(&b, k));
+    page = page.children(figures(&b, f));
     page = page.children(r.sent.and_then(|h| checking(h, t, l, k)));
     let off = (!absent).then(|| super::super::moves::switched_off(s, &l.id, k)).flatten();
     page = match (off, b.read_only_reason.as_deref().filter(|_| !b.editable)) {
@@ -147,15 +147,31 @@ fn total(name: &str, t: String, k: Sig) -> El {
 
 /// What the Starters have and should score; and by the day, how many on the roster have a Game, beside
 /// how many starting places have someone who plays. The day itself is the heading over it.
-fn figures(b: &Board, k: Sig) -> Option<El> {
+fn figures(b: &Board, f: Frame) -> Option<El> {
+    let k = f.k;
     let (have, should) = b.totals();
     let pair = || row().w_full().min_w(0.0).gap(12.0);
-    let scores = should.map(|x| pair().child(total("Points", pts(Some(have)), k)).child(total("Projected", pts(Some(x)), k)));
+    let with = |e: El, bar: El| col().w_full().min_w(0.0).gap(8.0).child(e).child(bar);
+    let of = |share: f64, parts: Option<usize>| match parts {
+        Some(n) => ink_meter(share, n, k),
+        None => slim_bar(share, None, 4.0, k),
+    };
+    let scores = should.map(|x| {
+        with(pair().child(total("Points", pts(Some(have)), k)).child(total("Projected", pts(Some(x)), k)), of(have / x.max(1.0), None))
+    });
     // Nothing's said of who plays without the schedule.
     let games = b.with_a_game().filter(|_| !b.weekly() || should.is_none()).map(|n| {
         let men = format!("{n} player{}", if n == 1 { "" } else { "s" });
         let starts = format!("{} of {}", b.playing(), b.of(Kind::Starter).len());
-        pair().child(total("With a game", men, k)).child(total("Starters playing", starts, k))
+        let all = b.of(Kind::Starter).len();
+        with(
+            pair().child(total(if f.width < 340.0 { "Playing" } else { "Starters playing" }, starts, k)).child(total(
+                "With a game",
+                men,
+                k,
+            )),
+            of(b.playing() as f64 / all.max(1) as f64, Some(all)),
+        )
     });
     let rows: Vec<El> = scores.into_iter().chain(games).collect();
     let well = well(col(), k).key("roster-figures").w_full().min_w(0.0).gap(10.0).px(14.0).py(10.0).radius(18.0);

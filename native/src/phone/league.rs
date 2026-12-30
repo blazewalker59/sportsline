@@ -554,6 +554,15 @@ fn other(id: &str, own: &Matchup, left: &OtherSide, right: Option<&OtherSide>, t
             Some(r) => side(r, r.score > left.score),
             None => label("Bye week", k),
         });
+    if let Some(r) = right.filter(|r| left.score + r.score > 0.0) {
+        // As the Fantasy tab's cards have it: how much of the points are whose.
+        let share = left.score / (left.score + r.score);
+        let level = left.score == r.score;
+        let ink = |leads: bool| if leads { k.fg } else { k.muted.alpha(if level { 0.65 } else { 0.3 }) };
+        let bar = |w: f64, ink| el().h(4.0).w(0.0).grow(w.max(0.02) as f32).min_w(0.0).radius(1.5).fill(ink);
+        let bars = row().w_full().gap(2.0).mt(4.0).a11y_hidden();
+        c = c.child(bars.child(bar(share, ink(left.score > r.score))).child(bar(1.0 - share, ink(r.score > left.score))));
+    }
     if ties > 0 {
         c = c.child(label(format!("{ties} tied"), k));
     }
@@ -719,19 +728,22 @@ fn points_leaders(l: &FantasyLeague, x: &ScoringLeaders, look: &Look, k: Sig) ->
     if !x.teams.is_empty() {
         c = c.child(choice("leaders-among", "Leaders among", &[(false, "Players"), (true, "Teams")], look.teams, set_teams, k));
     }
-    let ranked = |i: usize, mine: bool, e: El| {
-        row()
+    // Each as far along as their points are of the best.
+    let ranked = |i: usize, mine: bool, of: f64, e: El| {
+        let line = row()
             .w_full()
             .min_w(0.0)
             .min_h(56.0)
             .px(12.0)
             .gap(10.0)
             .center_y()
-            .fill(if mine { k.well } else { Color::TRANSPARENT })
             .child(text(format!("{:02}", i + 1)).font(LABEL_3XS).color(k.muted).w(20.0))
-            .child(e.w(0.0).grow(1.0))
+            .child(e.w(0.0).grow(1.0));
+        let fill = if mine { k.well } else { Color::TRANSPARENT };
+        col().w_full().min_w(0.0).fill(fill).child(line).child(row().w_full().px(12.0).pb(7.0).child(slim_bar(of, None, 3.0, k)))
     };
     if look.teams && !x.teams.is_empty() {
+        let best = x.teams.iter().filter_map(|t| t.score).fold(1.0, f64::max);
         let all = x.teams.iter().enumerate().map(|(i, t)| {
             let e = row()
                 .min_w(0.0)
@@ -746,7 +758,7 @@ fn points_leaders(l: &FantasyLeague, x: &ScoringLeaders, look: &Look, k: Sig) ->
                         .min_w(0.0),
                 )
                 .child(text(pts(t.score)).font(TEXT_SM_BOLD.features("\"tnum\"")).color(k.fg));
-            ranked(i, t.mine, e)
+            ranked(i, t.mine, t.score.unwrap_or(0.0) / best, e)
         });
         return c.child(rows(list("leader-list", &title, k), all.collect(), k));
     }
@@ -777,7 +789,8 @@ fn points_leaders(l: &FantasyLeague, x: &ScoringLeaders, look: &Look, k: Sig) ->
         None => x.players.iter().collect(),
     };
     shown.sort_by(|a, b| b.points.total_cmp(&a.points));
-    let all = shown.iter().enumerate().map(|(i, p)| ranked(i, p.mine, leader(&l.sport, p, k)));
+    let best = shown.first().map_or(1.0, |p| p.points.max(1.0));
+    let all = shown.iter().enumerate().map(|(i, p)| ranked(i, p.mine, p.points / best, leader(&l.sport, p, k)));
     c.child(rows(list("leader-list", &title, k), all.collect(), k))
 }
 
@@ -908,7 +921,12 @@ fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
         return super::game::quiet("no-what-if", "No finished weeks yet.", k);
     }
     let bench = f.width >= 360.0;
-    let mut cols = vec![("What if", 62.0), ("Actual", 48.0)];
+    // Their real record too stands under the name where there's no room for it.
+    let actual = f.width >= 310.0;
+    let mut cols = vec![("What if", 62.0)];
+    if actual {
+        cols.push(("Actual", 48.0));
+    }
     if bench {
         cols.push(("Bench", 46.0));
     }
@@ -918,6 +936,9 @@ fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
         let me = mine == Some(r.team_id);
         let gained = r.what_if_wins - r.wins;
         let mut under = vec![];
+        if !actual {
+            under.push(format!("{} actual", record(r.wins, r.losses, r.ties)));
+        }
         if gained > 0 {
             under.push(format!("+{gained} {}", plural(gained as f64, "win", "wins")));
         }
@@ -929,9 +950,9 @@ fn what_if(w: &LeagueWhatIf, mine: Option<i64>, f: Frame) -> El {
         }
         let mut e = line(row())
             .role("listitem")
-            .child(named(Some((i + 1).to_string()), &r.name, me, (!under.is_empty()).then(|| under.join(" · ")), k))
+            .child(named(Some((i + 1).to_string()), &r.name, me, (!under.is_empty()).then(|| under.join("\n")), k))
             .child(cell(record(r.what_if_wins, r.what_if_losses, r.what_if_ties), 62.0, true, k.fg))
-            .child(cell(record(r.wins, r.losses, r.ties), 48.0, false, k.muted));
+            .children(actual.then(|| cell(record(r.wins, r.losses, r.ties), 48.0, false, k.muted)));
         if bench {
             e = e.child(cell(format!("{:.1}", r.bench_left), 46.0, me, k.fg));
         }
@@ -1531,7 +1552,6 @@ fn champions(h: &LeagueHistory, k: Sig) -> El {
                 .child(name)
                 .child(wrapping(format!("{}{beat}", w.team)).font(TEXT_XS).color(k.muted)),
         )
-        .child(text("●").font(TEXT_XS).color(k.fg))
     });
     let p = rows(panel(k).key("champions").role("list").label("Champions").px(16.0).py(4.0), all.collect(), k);
     col().w_full().min_w(0.0).child(section_label("Champions", None, Some(count), k)).child(p)

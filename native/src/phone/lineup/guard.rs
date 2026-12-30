@@ -282,18 +282,25 @@ pub fn cards(s: &State, k: Sig) -> Option<El> {
             .key(format!("guard-open-{}", l.id))
             .shrink_by(0.0)
             .on_press(move |s: &mut State, tx: &mut Tx| go(s, &id, Some(period), tx));
-        panel(k).key(format!("guard-{}", l.id)).role("listitem").border(1.0, k.fg).child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(10.0)
-                .px(12.0)
-                .py(8.0)
-                .center_y()
-                .children(face.map(|p| lineup_avatar(&l.sport, p, 36.0, k)))
-                .child(words)
-                .child(key),
-        )
+        // The last hour, going.
+        let going = (at - t < HOUR).then(|| row().w_full().px(12.0).pb(10.0).child(slim_bar((at - t) as f64 / HOUR as f64, None, 4.0, k)));
+        panel(k)
+            .key(format!("guard-{}", l.id))
+            .role("listitem")
+            .border(1.0, k.fg)
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(10.0)
+                    .px(12.0)
+                    .py(8.0)
+                    .center_y()
+                    .children(face.map(|p| lineup_avatar(&l.sport, p, 36.0, k)))
+                    .child(words)
+                    .child(key),
+            )
+            .children(going)
     };
     let all: Vec<El> = guarded(s).into_iter().filter(|(.., at)| *at > t).map(one).collect();
     (!all.is_empty()).then(|| col().key("guards").role("list").label("Out").w_full().min_w(0.0).gap(8.0).mt(4.0).children(all))

@@ -84,6 +84,7 @@ fn fantasy_leagues_fit_every_phone() {
             }
             tap_state(rt, |s| s.setup = None);
             assert!(rect(rt, "board").is_some(), "{what}{names}");
+            assert!(rect(rt, "hero").is_none(), "{what}{names}: its cards say it already");
             open(rt, Page::Fantasy);
             for part in ["matchup-hero", "leagues", "connections"] {
                 assert!(rect(rt, part).is_some(), "{what}{names}: no {part}");

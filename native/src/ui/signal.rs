@@ -207,6 +207,23 @@ pub fn ink_meter(share: f64, segments: usize, k: Sig) -> El {
     r.children((0..segments).map(|i| meter_seg(6.0, u8::from(i < filled), k)).collect::<Vec<_>>())
 }
 
+/// One bar, `share` of it filled; past its `mark`, brighter.
+#[cfg(feature = "phone")]
+pub fn slim_bar(share: f64, mark: Option<f64>, h: f32, k: Sig) -> El {
+    let share = share.clamp(0.0, 1.0);
+    let mark = mark.map(|m| m.clamp(0.0, share));
+    let part = |w: f64, ink| el().h(h).w(0.0).grow(w as f32).min_w(0.0).radius(1.5).fill(ink);
+    let mut r = row().w_full().min_w(0.0).gap(2.0).a11y_hidden();
+    let rest = k.glass.map_or(k.well, |g| g.cell);
+    let parts = [(mark.unwrap_or(0.0), k.muted.alpha(0.6)), (share - mark.unwrap_or(0.0), k.fg), (1.0 - share, rest)];
+    for (w, ink) in parts {
+        if w > 0.004 {
+            r = r.child(part(w, ink));
+        }
+    }
+    r
+}
+
 /// The web's `LeanMeter`: ten segments each side of a hairline, lit from the middle out toward
 /// whoever leads, as far as the lead is decisive (`lean` 1 left … −1 right).
 pub fn lean_meter(lean: f64, left: Color, right: Color, k: Sig) -> El {
