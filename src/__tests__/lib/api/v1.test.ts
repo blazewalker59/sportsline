@@ -425,7 +425,12 @@ describe.skipIf(!isBun)('/api/v1', () => {
       const db = state.db as AppDb
       await db
         .insert(gameRows)
-        .values([game('gm_l1'), game('gm_l2'), game('gm_l3')])
+        .values([
+          game('gm_l1'),
+          game('gm_l2'),
+          game('gm_l3'),
+          { ...game('gm_l4'), league: 'mlb' as const },
+        ])
       const rows = [
         item('gm_l1', 'Q1 12:00', 0, 0),
         item('gm_l1', 'Q1 11:30', 0, 0),
@@ -437,11 +442,14 @@ describe.skipIf(!isBun)('/api/v1', () => {
         item('gm_l1', 'Q1 0.0', 2, 3, mile('segment_end')),
         item('gm_l1', 'Final', 2, 3, mile('final')),
         item('gm_l2', 'Q1 11:50', 0, 3),
+        ...['Top 1st', 'Top 1st', 'Top 1st', 'Bot 1st'].map((half) =>
+          item('gm_l4', half, 0, 0, { league: 'mlb' }),
+        ),
       ]
       for (const row of rows) await db.insert(timelineItems).values(row)
       const ask = (query: string) =>
         serveApiV1(get(`/api/v1/games/lines${query}`, bearer()), env)
-      const res = await ask('?games=gm_l2,gm_l1,gm_l3,gm_nope,gm_l1')
+      const res = await ask('?games=gm_l2,gm_l1,gm_l3,gm_nope,gm_l1,gm_l4')
       expect(res.status).toBe(200)
       expect(gameLinesSchema.parse(await res.json())).toEqual({
         games: [
@@ -455,6 +463,14 @@ describe.skipIf(!isBun)('/api/v1', () => {
               [6, 'Q1 9:00', 2, 0, 1],
               [7, 'Q1 8:00', 2, 3, 1],
               [8, 'End of Q1', 2, 3, 1],
+            ],
+          },
+          {
+            gameId: 'gm_l4',
+            scores: [
+              [11, 'Top 1st', 0, 0, 2],
+              [13, 'Top 1st', 0, 0, 1],
+              [14, 'Bot 1st', 0, 0, 1],
             ],
           },
         ],

@@ -46,6 +46,10 @@ export async function readGameLines(
     sql<
       number | null
     >`${sql.raw(way)}(${score}) over (partition by ${t.gameId} order by ${t.sequence}, ${t.id})`
+  const half = (way: 'lag' | 'lead') =>
+    sql<
+      string | null
+    >`case when ${t.league} = 'mlb' then ${sql.raw(way)}(${t.segmentLabel}) over (partition by ${t.gameId} order by ${t.sequence}, ${t.id}) else ${t.segmentLabel} end`
   const read = db
     .select({
       gameId: t.gameId,
@@ -64,6 +68,9 @@ export async function readGameLines(
       homeBefore: beside('lag', t.homeScore).as('home_before'),
       awayAfter: beside('lead', t.awayScore).as('away_after'),
       homeAfter: beside('lead', t.homeScore).as('home_after'),
+      // Baseball has no clock: its Plays are placed by their half-inning.
+      halfBefore: half('lag').as('half_before'),
+      halfAfter: half('lead').as('half_after'),
     })
     .from(t)
     .where(
@@ -82,7 +89,7 @@ export async function readGameLines(
     .select()
     .from(read)
     .where(
-      sql`${read.awayBefore} is not ${read.away} or ${read.homeBefore} is not ${read.home} or ${read.awayAfter} is not ${read.away} or ${read.homeAfter} is not ${read.home}`,
+      sql`${read.awayBefore} is not ${read.away} or ${read.homeBefore} is not ${read.home} or ${read.awayAfter} is not ${read.away} or ${read.homeAfter} is not ${read.home} or ${read.halfBefore} is not ${read.label} or ${read.halfAfter} is not ${read.label}`,
     )
     .orderBy(asc(read.gameId), asc(read.sequence), asc(read.id))
   const lines = new Map<string, GameLines['games'][number]['scores']>()
@@ -96,7 +103,10 @@ export async function readGameLines(
     // The first of a stretch stands for all of it but the last.
     const next = rows[i + 1]
     const plays =
-      next?.gameId === r.gameId && next.away === r.away && next.home === r.home
+      next?.gameId === r.gameId &&
+      next.away === r.away &&
+      next.home === r.home &&
+      (r.league !== 'mlb' || next.label === r.label)
         ? next.place - r.place
         : 1
     scores.push([r.sequence, label, r.away, r.home, plays])
