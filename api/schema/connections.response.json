@@ -1,0 +1,178 @@
+{
+  "title": "connections.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Connections",
+  "$defs": {
+    "Connections": {
+      "type": "object",
+      "properties": {
+        "kalshi": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "$ref": "#/$defs/ConnectionState"
+                },
+                "syncedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "way": {
+                  "type": "string",
+                  "enum": [
+                    "sign-in",
+                    "key"
+                  ]
+                },
+                "tradeKey": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "state",
+                "syncedAt",
+                "way",
+                "tradeKey"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "espn": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "$ref": "#/$defs/ConnectionState"
+                },
+                "syncedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "movesEnabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "state",
+                "syncedAt",
+                "movesEnabled"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sleeper": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "$ref": "#/$defs/ConnectionState"
+                },
+                "syncedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "username": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state",
+                "syncedAt",
+                "username"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leagues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "espn",
+                  "sleeper"
+                ]
+              },
+              "sport": {
+                "type": "string",
+                "enum": [
+                  "football",
+                  "basketball",
+                  "baseball"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "teamName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "provider",
+              "sport",
+              "name",
+              "teamName",
+              "enabled"
+            ]
+          }
+        },
+        "kalshiWays": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "sign-in",
+              "key"
+            ]
+          }
+        }
+      },
+      "required": [
+        "kalshi",
+        "espn",
+        "sleeper",
+        "leagues",
+        "kalshiWays"
+      ]
+    },
+    "ConnectionState": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "reconnect",
+        "trouble"
+      ]
+    }
+  }
+}

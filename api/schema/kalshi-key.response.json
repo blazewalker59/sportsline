@@ -1,0 +1,18 @@
+{
+  "title": "kalshi-key.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/KalshiPublicKey",
+  "$defs": {
+    "KalshiPublicKey": {
+      "type": "object",
+      "properties": {
+        "publicKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "publicKey"
+      ]
+    }
+  }
+}

@@ -11,7 +11,12 @@
 
 /** What a sealed value is: each opens only as the same purpose. */
 export type VaultPurpose =
-  'kalshi-read' | 'kalshi-trade' | 'espn-swid' | 'espn-s2'
+  | 'kalshi-read'
+  | 'kalshi-trade'
+  | 'kalshi-sign-in'
+  | 'kalshi-connecting'
+  | 'espn-swid'
+  | 'espn-s2'
 
 /** A sealed value's place: its purpose and the Viewer it belongs to. */
 export interface VaultContext {

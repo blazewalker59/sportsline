@@ -19,8 +19,8 @@ const state = vi.hoisted(() => ({
   account: null as { keyId: string } | null,
   readWith: [] as Array<unknown>,
 }))
-vi.mock('@/lib/kalshi/account', () => ({
-  loadAccount: (_env: unknown, viewerId: string) => {
+vi.mock('@/lib/kalshi/portfolio', () => ({
+  loadMarketReader: (_env: unknown, viewerId: string) => {
     state.keyOf.push(viewerId)
     return Promise.resolve(state.account)
   },

@@ -9,8 +9,8 @@
  * leagues. Actions ("Actions from native"): POSTs from a device token, each
  * gated by a scope (`account`; `trade` and `roster` only once the Viewer
  * switches them on for that Mac) and run once per `Idempotency-Key`.
- * Linking Kalshi, ESPN or Sleeper stays in the web app: an unlinked account
- * reads as `linked: false`.
+ * An account that isn't connected reads as `linked: false`; connecting one
+ * is ./connectionRoutes.
  */
 
 import { ZodError } from 'zod'
@@ -23,6 +23,7 @@ import {
   releaseKey,
   sha256,
 } from './idempotency'
+import { CONNECTION_ROUTES } from './connectionRoutes'
 import { EXTRA_ROUTES } from './v1Extras'
 import { ENTITY_ROUTES } from './entityRoutes'
 import type { Authenticated } from './auth'
@@ -490,6 +491,8 @@ const ROUTES: Array<Route> = [
     'roster',
   ),
 
+  // Connecting Kalshi, ESPN and Sleeper from the app (docs/adr/0022).
+  ...CONNECTION_ROUTES,
   // Sharp, a Prediction's odds, the Record, Fantasy extras, Who Has?.
   ...EXTRA_ROUTES,
   // ─── Entity screens: Plays, Players, Teams, Follows search, Alerts ──────

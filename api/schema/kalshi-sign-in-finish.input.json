@@ -1,0 +1,25 @@
+{
+  "title": "kalshi-sign-in-finish.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "state": {
+      "type": "string",
+      "minLength": 43,
+      "maxLength": 43
+    },
+    "iss": {
+      "type": "string",
+      "maxLength": 300
+    }
+  },
+  "required": [
+    "code",
+    "state"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "title": "espn-connect.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "swid": {
+      "type": "string",
+      "pattern": "^\\{?[0-9A-Fa-f-]{36}\\}?$"
+    },
+    "espnS2": {
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 2000
+    }
+  },
+  "required": [
+    "swid",
+    "espnS2"
+  ]
+}

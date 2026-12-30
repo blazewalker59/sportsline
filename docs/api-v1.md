@@ -420,6 +420,24 @@ Every POST needs an `Idempotency-Key` header: 8–200 of `A–Z a–z 0–9 _ . 
 
 A Reaction's answer stays 204 by default, so clients built against it keep working; send `Prefer: return=representation` to get the counts back and skip a refetch. A retry must send the same `Prefer` as the first request (a different one is a 422 `idempotency_mismatch`, since the answer's shape differs). 404 if the item isn't on the Timeline.
 
+### Connecting accounts (`account`)
+
+Kalshi, ESPN and Sleeper, from the app (docs/adr/0022). `GET /api/v1/connections` (`read`) says how each stands: null when not connected, else `state`: `ok`; `reconnect`, which only the Viewer can put right, by connecting again; or `trouble`, the service not answering, which is tried again by itself. It also has every Fantasy league found (`enabled` or not) and `kalshiWays`, the ways to connect Kalshi here, best first. Every POST below that finishes answers the same. None ever answers with a key, a cookie or a token.
+
+| Request | Body | What it does |
+| --- | --- | --- |
+| `POST /connections/kalshi/sign-in` | `{}` | `{ url }`: Kalshi's sign-in page, for the system's sign-in sheet. Good for 15 minutes. 404 when `kalshiWays` doesn't have it. |
+| `POST /connections/kalshi/sign-in/finish` | `{ code, state, iss? }` | What the sheet came back to `sportsline://native/kalshi` with. Only the Viewer who began it can finish it, once. 410: Kalshi signed them in but wouldn't show positions; use a key. |
+| `POST /connections/kalshi/key` | `{}` | `{ publicKey }` to paste into a new read-only key on Kalshi. The same one for a day. |
+| `POST /connections/kalshi/key/finish` | `{ keyId }` | The ID Kalshi gave that key. A wrong one can be sent again; 410 once the day is up. A key that can trade is refused. |
+| `POST /connections/espn` | `{ swid, espnS2 }` | The two cookies of an ESPN sign-in. ESPN has to accept them. Another ESPN account starts afresh; the same one keeps its leagues' settings. |
+| `POST /connections/sleeper` | `{ username }` | Public, so nothing secret is kept. |
+| `POST /connections/{kalshi,espn,sleeper}/disconnect` | `{}` | Forgets it and everything read with it. Kalshi's takes the key that can sell too. |
+
+Connecting only adds reading. Cash out needs its own key and this device's `trade` scope; roster moves need their own switch and `roster`: both stay on the web's Agents and Fantasy pages.
+
+A server from before this answers 404: say it's set up on the web.
+
 ### Refreshing
 
 Kalshi, ESPN and Sleeper are read in the background anyway (prices every minute, positions every 5, Fantasy every 2, sooner while Games are live). `/predictions/sync` and `/fantasy/sync` are for a Viewer who asks: a pull to refresh, or after a cash out. Don't call them on a timer or when a screen opens. They can take several seconds.
