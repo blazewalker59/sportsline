@@ -365,3 +365,19 @@ fn a_short_answer_draws_the_same_line() {
     }
     println!("{bad} to look at");
 }
+
+/// A real feed (Oklahoma State at Clemson): a whole drive has the clock the one before it ended at, touchdown and all.
+#[test]
+fn a_touchdown_at_the_last_ones_clock_is_its_own() {
+    let g = game(League::Cfb, "live", (24.0, 7.0), Some("Q2 0:20"));
+    let said = [("Q1 15:00", 0.0, 0.0), ("Q1 7:25", 7.0, 0.0), ("Q2 15:00", 7.0, 0.0), ("Q2 12:39", 14.0, 0.0), ("Q2 12:39", 14.0, 0.0)];
+    let more = [("Q2 12:39", 14.0, 7.0), ("Q2 9:12", 14.0, 7.0), ("Q2 4:55", 21.0, 7.0), ("Q2 0:56", 24.0, 7.0)];
+    let all: Vec<Reading> = said.iter().chain(&more).enumerate().map(|(i, (l, a, h))| r(l, *a, *h, i as f64)).collect();
+    let s = Series::new(&g, &all).unwrap();
+    let scores: Vec<(f64, f64)> = s.marks.iter().map(|m| (m.away, m.home)).collect();
+    assert_eq!(scores, [(0.0, 0.0), (7.0, 0.0), (14.0, 0.0), (14.0, 7.0), (21.0, 7.0), (24.0, 7.0)]);
+    assert!(s.gaps().is_empty() && s.when(14.0, 7.0) > s.when(14.0, 0.0), "{:?}", s.marks);
+    // The extra point is the same moment.
+    let s = Series::new(&g, &[r("Q1 15:00", 0.0, 0.0, 0.0), r("Q1 7:25", 6.0, 0.0, 1.0), r("Q1 7:25", 7.0, 0.0, 2.0)]).unwrap();
+    assert_eq!(s.when(6.0, 0.0), None);
+}

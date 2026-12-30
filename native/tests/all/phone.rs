@@ -154,6 +154,38 @@ fn a_score_moves_and_then_everything_rests() {
     assert!(!rt.animating(), "at rest with eight live Games");
 }
 
+/// The keys under the line take it to each key play, the score with it, and past the last one is now.
+#[test]
+fn key_plays_step_along_the_line() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    let shown = |rt: &Runtime<State>, key: &str| -> String {
+        rt.elements().iter().filter(|e| !e.exiting && e.path.contains(key)).filter_map(|e| e.text.clone()).collect()
+    };
+    let wait = |rt: &mut Runtime<State>| {
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    open(&mut rt, Page::Game("gm_kc_buf".into()));
+    wait(&mut rt);
+    let now = (shown(&rt, "score-away"), shown(&rt, "score-home"));
+    let latest = shown(&rt, "key-play");
+    assert!(latest.contains("7/7") && now == ("17".into(), "20".into()), "{latest} {now:?}");
+    for (key, play, score) in [("flow-back", "7/7", ("17", "20")), ("flow-back", "6/7", ("17", "17")), ("flow-back", "5/7", ("10", "17"))] {
+        rt.click(key);
+        wait(&mut rt);
+        assert!(shown(&rt, "key-play").contains(play), "{key}: {}", shown(&rt, "key-play"));
+        assert_eq!((shown(&rt, "score-away").as_str(), shown(&rt, "score-home").as_str()), score, "{play}");
+    }
+    assert!(rect(&rt, "live-dot").is_none(), "it isn't now");
+    for _ in 0..3 {
+        rt.click("flow-on");
+        wait(&mut rt);
+    }
+    assert_eq!((shown(&rt, "score-away"), shown(&rt, "score-home")), now);
+    assert!(rect(&rt, "live-dot").is_some());
+}
+
 #[test]
 fn the_last_play_clears_the_dock() {
     every(|rt, _, what| {

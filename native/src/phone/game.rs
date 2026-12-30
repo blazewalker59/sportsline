@@ -15,7 +15,6 @@ use crate::app::entity::{BoxView, scoring_plays};
 use crate::app::{Load, State};
 use crate::timeline::{game_stakes, is_live};
 use crate::ui::boxscore::{Leader, category_name, cut_columns, stat_leader, stat_lean, team_stats_of};
-use crate::ui::charts::{build_flow, flow_dots, flow_nearest, flow_plot};
 use crate::ui::format::*;
 use crate::ui::signal::*;
 use crate::ui::theme::*;
@@ -66,7 +65,9 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     title = title.child(label(format!("{} · {clock}", g.league.label()), k).key("clock").truncate().shrink().min_w(0.0));
     let mut body = col().gap(14.0).children(s.phone.refreshing.then(|| timeline::reading_again(k)));
     if started(g) {
-        body = body.child(row().mx(-16.0).mt(-6.0).child(stage::hero(s, g, [f.width, LEAD_H], k)));
+        let keys = read.map(|d| scoring_plays(&d.items)).unwrap_or_default();
+        body = body.child(row().mx(-16.0).mt(-6.0).child(stage::hero(s, g, &keys, [f.width, LEAD_H], k)));
+        body = body.children(key_plays(&keys, g, k));
     }
     body = body.children(super::card::show(s, Some(g), k));
     if let Some(now) = situation(g, read, k) {
@@ -378,93 +379,47 @@ fn plays(s: &State, d: &GameDetail, g: &GameSummary, look: Look, f: Frame, body:
 
 // ---------------------------------------------------------------- Box score
 
-fn box_score(s: &State, d: &GameDetail, g: &GameSummary, f: Frame, mut body: El) -> El {
+fn box_score(s: &State, d: &GameDetail, g: &GameSummary, f: Frame, body: El) -> El {
     let k = f.k;
-    if let Some(c) = flow(s, d, g, f) {
-        body = body.child(col().w_full().gap(4.0).child(section_label("Game flow", None, None, k)).child(c));
-    }
     match &d.box_score {
         Some(b) if !b.tables.is_empty() => body.child(box_card(s, b, g, f)),
         _ => body.child(quiet("no-box", "No box score yet.", k)),
     }
 }
 
-/// Each Team's score over the Game; a tap finds the nearest scoring play, which reads under it
-/// (GameFlow.tsx, KeyPlays.tsx).
-fn flow(s: &State, d: &GameDetail, g: &GameSummary, f: Frame) -> Option<El> {
-    let k = f.k;
-    let flow = build_flow(&d.items, g.league);
-    if flow.end < 2.0 {
-        return None;
-    }
-    // The latest scoring play until another is picked.
-    let latest = || scoring_plays(&d.items).last().map(|i| i.id.clone());
-    let pick = s.game_ui(&g.id).flow_pick.or_else(latest);
-    let w = f.width - 32.0 - 2.0 - 20.0;
-    let (a, h) = (&g.away_team.abbreviation, &g.home_team.abbreviation);
-    let key = |name: &str, dashed: bool| {
-        let bar = |w: f32| el().size(w, 2.0).fill(if dashed { k.muted } else { k.fg });
-        let mark = if dashed { row().gap(2.0).child(bar(5.0)).child(bar(5.0)) } else { bar(12.0) };
-        row().gap(5.0).center_y().child(mark).child(text(name.to_string()).font(LABEL_3XS).color(k.muted))
-    };
-    let mut now = row().gap(6.0).center_y();
-    if is_live(g) {
-        now = now.child(led_lit(8.0));
-    }
-    let word = if is_live(g) { " · live" } else { " · Final" };
-    now = now.child(text(format!("{a} {} – {} {h}{word}", num(g.score.away), num(g.score.home))).font(TEXT_XS_SEMI).color(k.fg));
-    let mut plot = flow_plot(g, &flow, pick.as_deref(), w, k);
-    let dots = flow_dots(g.league) && !flow.scores.is_empty();
-    if dots {
-        let id = g.id.clone();
-        plot = plot.on_press(move |s: &mut State, tx: &mut Tx| {
-            let Some(x) = tx.press_point().map(|p| p.x) else { return };
-            let near = nav::game(s, &id)
-                .and_then(Load::ready)
-                .and_then(|d| flow_nearest(&build_flow(&d.items, d.game.league), x, w).map(|s| s.id.clone()));
-            if near.is_some() {
-                s.game_ui_mut(&id).flow_pick = near;
-                tx.haptic(rune::Haptic::Selection);
-            }
-        });
-    }
-    let mut card = panel(k).key("flow").padding(10.0).gap(8.0).child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(6.0)
-            .justify_between()
-            .flex_wrap()
-            .child(row().gap(12.0).child(key(a, true)).child(key(h, false)))
-            .child(now),
-    );
-    card = card.child(plot);
-    if dots {
-        card = card.child(key_play(d, g, pick.as_deref(), k));
-    }
-    Some(card)
-}
-
-/// Under the flow: the scoring play picked, with a key either side to step through them.
-fn key_play(d: &GameDetail, g: &GameSummary, pick: Option<&str>, k: Sig) -> El {
-    let all = scoring_plays(&d.items);
-    let at = pick.and_then(|p| all.iter().position(|i| i.id == p));
-    let step = |key: &'static str, name: &'static str, glyph, to: Option<usize>| {
+/// Under the line: the key play it stands at, with a key either side that takes the line to the next one. While a finger
+/// is on the line it's whichever was last before it; past the last one is now.
+fn key_plays(all: &[&TimelineItem], g: &GameSummary, k: Sig) -> Option<El> {
+    let (id, away) = stage::key_play(&g.id).unwrap_or_default();
+    let last = all.len().checked_sub(1)?;
+    let at = all.iter().position(|i| i.id == id);
+    let step = |key: &'static str, name: &'static str, glyph, to: Option<Option<usize>>| {
         let cap = key_cap(el().size(TOUCH, TOUCH).radius(22.0).center(), false, k).key(key).role("button").label(name);
         let cap = cap.child(icon(glyph, 18.0).color(k.fg));
-        match to.and_then(|i| all.get(i)) {
-            Some(it) => {
-                let (game, id) = (g.id.clone(), it.id.clone());
-                cap.focusable(true).on_press(move |s: &mut State| s.game_ui_mut(&game).flow_pick = Some(id.clone()))
-            }
-            None => cap.disabled(true).opacity(0.3),
-        }
+        let Some(to) = to else { return cap.disabled(true).opacity(0.3) };
+        let (game, play) = (g.id.clone(), to.map(|i| all[i].id.clone()));
+        cap.focusable(true).on_press(move |_: &mut State, tx: &mut Tx| {
+            stage::go(&game, play.as_deref());
+            tx.haptic(rune::Haptic::Selection);
+            tx.request_poll();
+        })
     };
-    let last = all.len() - 1;
-    let middle = match at {
-        None => el(),
-        Some(i) => {
-            let it = all[i];
+    // From now, back is to the latest; from the latest, on is to now.
+    let back = match at {
+        Some(i) if away => i.checked_sub(1).map(Some),
+        Some(i) => Some(Some(i)),
+        None => None,
+    };
+    let on = match at {
+        _ if !away => None,
+        Some(i) if i == last => Some(None),
+        Some(i) => Some(Some(i + 1)),
+        None => Some(Some(0)),
+    };
+    let on_name = if on == Some(None) { "Back to now" } else { "Next key play" };
+    let middle = match at.map(|i| (i, all[i])) {
+        None => el().child(label("Before the first score", k)),
+        Some((i, it)) => {
             let what = it.headline.clone().or_else(|| it.play_type.as_deref().map(humanize)).unwrap_or_else(|| "Score".into());
             let id = it.id.clone();
             col()
@@ -474,42 +429,35 @@ fn key_play(d: &GameDetail, g: &GameSummary, pick: Option<&str>, k: Sig) -> El {
                 .label(it.description.clone())
                 .w_full()
                 .min_w(0.0)
-                .gap(3.0)
+                .min_h(TOUCH)
+                .justify_center()
+                .gap(2.0)
                 .child(
                     row()
                         .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
                         .justify_between()
-                        .child(label(format!("{} of {}", i + 1, all.len()), k))
-                        .child(label(it.segment_label.clone(), k)),
+                        .child(text(what).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0))
+                        .child(label(format!("{} · {}/{}", it.segment_label, i + 1, all.len()), k)),
                 )
-                .child(wrapping(what).font(TEXT_XS_SEMI).color(k.fg))
                 .child(wrapping(super::play_text::clean(&it.description, it.league)).font(TEXT_XS).color(k.muted).max_lines(2))
-                .child(
-                    text(format!(
-                        "{} {} – {} {}",
-                        g.away_team.abbreviation,
-                        num(it.score.away),
-                        num(it.score.home),
-                        g.home_team.abbreviation
-                    ))
-                    .font(TEXT_XS_SEMI)
-                    .color(k.fg),
-                )
                 .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Play(id.clone()), tx))
         }
     };
-    well(row(), k)
-        .key("key-plays")
-        .w_full()
-        .min_w(0.0)
-        .min_h(76.0)
-        .padding(6.0)
-        .gap(8.0)
-        .center_y()
-        .radius(12.0)
-        .child(step("flow-back", "Previous scoring play", &icons::CHEVRON_LEFT, at.map_or(Some(last), |i| i.checked_sub(1))))
-        .child(row().w(0.0).grow(1.0).min_w(0.0).justify_center().child(middle))
-        .child(step("flow-on", "Next scoring play", &icons::CHEVRON_RIGHT, at.map_or(Some(0), |i| Some(i + 1).filter(|i| *i <= last))))
+    Some(
+        row()
+            .key("key-plays")
+            .w_full()
+            .min_w(0.0)
+            // The same height for every play, so what's under it stays put.
+            .min_h(56.0)
+            .gap(10.0)
+            .center_y()
+            .child(step("flow-back", "Previous key play", &icons::CHEVRON_LEFT, back))
+            .child(row().w(0.0).grow(1.0).min_w(0.0).child(middle))
+            .child(step("flow-on", on_name, &icons::CHEVRON_RIGHT, on)),
+    )
 }
 
 fn box_card(s: &State, b: &GameBox, g: &GameSummary, f: Frame) -> El {

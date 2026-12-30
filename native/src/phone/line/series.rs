@@ -353,7 +353,9 @@ impl Series {
         let kept = agreeing(all, g.score);
         let mut marks: Vec<Mark> = vec![];
         let mut seen: Option<(f32, f64, f64)> = None;
-        let lapse = regulation(g.league).1 * if matches!(g.league, League::Nba | League::Cbb) { 0.16 } else { 0.34 };
+        // Basketball doesn't go this long without a basket. A drive or a scoreless period can.
+        let basketball = matches!(g.league, League::Nba | League::Cbb);
+        let lapse = if basketball { regulation(g.league).1 * 0.16 } else { f32::MAX };
         for r in kept.into_iter().chain([(t, g.score.away, g.score.home)]) {
             match seen {
                 None => {
@@ -371,10 +373,20 @@ impl Series {
                 Some((was, a, h)) if (a, h) != (r.1, r.2) => {
                     let (da, dh) = (r.1 - a, r.2 - h);
                     // The Game's own score comes a moment before the Play that made it, so one Play's worth isn't a gap.
-                    let gap = da.max(dh) > most(g.league) || (da > 0.0 && dh > 0.0) || (r.0 - was > lapse && g.league != League::Mlb);
-                    match marks.last_mut() {
-                        Some(m) if m.t == r.0 && marks_len_ok(m, a, h) => (m.away, m.home) = (r.1, r.2),
-                        _ => marks.push(Mark { t: r.0, away: r.1, home: r.2, gap }),
+                    let gap = da.max(dh) > most(g.league) || (da > 0.0 && dh > 0.0) || r.0 - was > lapse;
+                    // Football's feeds can give a whole drive the clock it began at: a second score there isn't the
+                    // extra point, it's another drive's, so it stands a little after.
+                    let football = matches!(g.league, League::Nfl | League::Cfb);
+                    let last = marks.last().copied().filter(|m| m.t > 0.0);
+                    let t = match last {
+                        Some(m) if football && m.t >= r.0 && da.max(dh) >= 3.0 => (m.t + regulation(g.league).1 * 0.06).min(t).max(m.t),
+                        Some(m) if football => r.0.max(m.t),
+                        _ => r.0,
+                    };
+                    let one = last.is_some_and(|m| m.t == t && marks_len_ok(&m, a, h));
+                    match marks.last_mut().filter(|_| one) {
+                        Some(m) => (m.away, m.home) = (r.1, r.2),
+                        None => marks.push(Mark { t, away: r.1, home: r.2, gap }),
                     }
                 }
                 _ => {}
@@ -416,6 +428,11 @@ impl Series {
     /// The stretches nothing is known of, inside what is: from when to when.
     pub fn gaps(&self) -> Vec<(f32, f32)> {
         self.marks.windows(2).filter(|w| w[1].gap).map(|w| (w[0].t, w[1].t)).collect()
+    }
+
+    /// When the score became this; None if it's not on the line.
+    pub fn when(&self, away: f64, home: f64) -> Option<f32> {
+        self.marks.iter().find(|m| (m.away, m.home) == (away, home)).map(|m| m.t)
     }
 
     /// The most either Team has led by over `a..b`: up, and down.

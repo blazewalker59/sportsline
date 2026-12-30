@@ -218,13 +218,6 @@ pub fn flow_dots(league: League) -> bool {
     !matches!(league, League::Nba | League::Cbb)
 }
 
-/// The scoring play nearest a tap `x` points into a plot `w` wide.
-#[cfg(feature = "phone")]
-pub fn flow_nearest(flow: &Flow, x: f32, w: f32) -> Option<&FlowScore> {
-    let off = |s: &&FlowScore| (x_in(s.x, flow.end, w) - x).abs();
-    flow.scores.iter().min_by(|a, b| off(a).total_cmp(&off(b)))
-}
-
 /// The flow's plot, `w` wide: each team's score as a stepped line (home ink, away muted and
 /// dashed), a dot on each Scoring Play (not in basketball), segments along the bottom, and the
 /// lines' ends lit while live.

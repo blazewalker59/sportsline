@@ -17,13 +17,14 @@ use rune::{Color, Drag, El, Live, LiveShape, Shape, Tx, canvas_live, el, row, te
 
 use super::colour::{Kit, kits};
 use super::ribbon::{self, Dom, Going, Look, Track, ease_out};
-use super::series::{Reading, Series, readings};
+use super::series::{Reading, Series, moment, readings};
 use crate::api::{Error, GameSummary, League, TimelineItem};
 use crate::app::{Load, State};
 use crate::live::Conn;
 use crate::phone::ask::{GameLines, PhoneAsk};
 use crate::phone::nav::{self, Page};
 use crate::timeline::is_live;
+use crate::ui::charts::circle_points;
 use crate::ui::format::num;
 use crate::ui::theme::{Sig, rgb, signal};
 
@@ -120,10 +121,13 @@ fn least(league: League) -> f32 {
 }
 
 /// The open Game's view of itself.
-fn goal(s: &Series, league: League) -> Dom {
+fn goal(s: &Series, league: League, at: Option<f32>) -> Dom {
     let end = s.axis.end();
     let n = s.now;
-    let late = s.live && n > end * 0.925;
+    // Stood back for a play from before the finish it's in on.
+    // Only basketball has enough of a finish to come in for: a two-goal lead up close is a block.
+    let close = matches!(league, League::Nba | League::Cbb);
+    let late = close && s.live && n > end * 0.925 && at.is_none_or(|t| t > end * 0.86);
     let a = if late { end * 0.845 } else { 0.0 };
     let a = if late && s.from() > a { s.from().min(end * 0.9) } else { a };
     // Room past the end for its dot.
@@ -133,7 +137,7 @@ fn goal(s: &Series, league: League) -> Dom {
     let edge = floor * 0.33;
     let (up, down) = (up.max(edge), down.max(edge));
     let m = ((up + down) * 1.08).max(floor * 2.0);
-    Dom { a, b, m: m / 2.0, mid: ((up + (m - up - down) / 2.0) / m).clamp(0.2, 0.8) }
+    Dom { a, b, m: m / 2.0, mid: ((up + (m - up - down) / 2.0) / m).clamp(0.12, 0.88) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -181,6 +185,17 @@ struct Slot {
     /// A finger on the line, and letting go of it.
     scrub: Option<f32>,
     back: Option<(f64, f32)>,
+    /// The plays to step through, by when they were; and the one stepped to, which the line stays at.
+    plays: Vec<Stop>,
+    pick: Option<String>,
+    glide: Option<(f64, f32, f32)>,
+}
+
+/// A key play's place on the line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stop {
+    pub id: String,
+    pub t: f32,
 }
 
 /// A figure whose digits roll.
@@ -730,7 +745,7 @@ impl Slot {
     fn settle(&mut self) {
         self.head = self.series.as_ref().map_or(0.0, |s| s.now);
         if let Some(s) = &self.series {
-            self.cam.set(goal(s, self.league));
+            self.cam.set(goal(s, self.league, self.pick.as_ref().and(self.scrub)));
         }
         self.moving = true;
     }
@@ -759,7 +774,8 @@ impl Slot {
             }
         }
         if self.kind == Kind::Hero {
-            let to = goal(&series, self.league);
+            let at = self.pick.as_ref().and(self.glide.map(|g| g.2).or(self.scrub));
+            let to = goal(&series, self.league, at);
             if still {
                 let moved = self.cam.dom() != to;
                 self.cam.set(to);
@@ -777,6 +793,12 @@ impl Slot {
                 self.scrub = Some(from + (series.now - from) * k);
                 more = true;
             }
+        }
+        if let Some((at, from, to)) = self.glide {
+            let k = if still { 1.0 } else { ribbon::ease(since(at) / BACK) };
+            self.scrub = Some(from + (to - from) * k);
+            (self.glide, self.moving) = if k >= 1.0 { (None, true) } else { (self.glide, self.moving) };
+            more |= k < 1.0;
         }
         let wave = !still && !saving && (0.0..1.5).contains(&since(self.wave));
         let on = |at: f64, long: f32| (0.0..long).contains(&since(at));
@@ -904,17 +926,34 @@ impl Slot {
                             s = s.rect([x - 0.5, 10.0, 1.0, h - 34.0], rgb(if self.dark { 0x2a2a2f } else { 0xcfcec6 }));
                         }
                     }
+                    // Basketball's are the changes of lead, which have their knots.
+                    let stops: Vec<[f32; 2]> = if close {
+                        vec![]
+                    } else {
+                        let (level, per) = (rect[1] + rect[3] * cam.mid, rect[3] * 0.5 / cam.m.max(0.1));
+                        let at = |p: &Stop| {
+                            let (a, h) = series.score(p.t);
+                            [(p.t - cam.a) / (cam.b - cam.a) * w, level - (a - h) as f32 * per]
+                        };
+                        self.plays.iter().filter(|p| p.t < head).map(at).collect()
+                    };
+                    let mark = |mut s: Shape| {
+                        for [x, y] in &stops {
+                            s = s.fill(circle_points(*x, *y, 4.5, 18), hole).fill(circle_points(*x, *y, 2.6, 14), ink);
+                        }
+                        s
+                    };
                     match scrub {
                         Some(t) => {
                             let t = t.min(head);
                             (s, _) = ribbon::draw(s, &Look { shown: 0.32, wave: None, flash: None, ..full });
                             (s, end) = ribbon::draw(s, &Look { t, wave: None, flash: None, ..full });
-                            s = s.rect([end[0] - 0.75, 6.0, 1.5, h - 30.0], ink);
+                            s = mark(s).rect([end[0] - 0.75, 6.0, 1.5, h - 30.0], ink);
                             s = ribbon::dot(s, end, 4.0, ink, hole, None);
                         }
                         None => {
                             (s, end) = ribbon::draw(s, &full);
-                            s = ribbon::dot(s, end, 5.5, if live { lit } else { ink }, hole, ring.filter(|_| live));
+                            s = ribbon::dot(mark(s), end, 5.5, if live { lit } else { ink }, hole, ring.filter(|_| live));
                         }
                     }
                 }
@@ -959,6 +998,9 @@ fn place(st: &mut Stage, s: &State, (kind, key): (Kind, &str), g: &GameSummary, 
         moving: true,
         scrub: None,
         back: None,
+        plays: vec![],
+        pick: None,
+        glide: None,
     });
     slot.seen = seen;
     if (slot.size, slot.dark, slot.ground, slot.kits) != (size, k.dark, ground, colours) {
@@ -998,11 +1040,21 @@ pub fn tile_words(g: &GameSummary) -> String {
 }
 
 /// The open Game's line, `size` big: a finger along it reads the Game as it was.
-pub fn hero(s: &State, g: &GameSummary, size: [f32; 2], k: Sig) -> El {
+pub fn hero(s: &State, g: &GameSummary, keys: &[&TimelineItem], size: [f32; 2], k: Sig) -> El {
     let key = format!("hero-{}", g.id);
     let (drawing, words, ticks) = with(|st| {
         place(st, s, (Kind::Hero, &key), g, size, k.bg, k);
-        let slot = &st.slots[&key];
+        let slot = st.slots.get_mut(&key).expect("just placed");
+        // Each where the line has its score, or by its clock where it doesn't.
+        let when = |i: &TimelineItem| {
+            let l = slot.series.as_ref()?;
+            l.when(i.score.away, i.score.home).or_else(|| moment(&i.segment_label, i.league)).map(|t| t.min(l.now))
+        };
+        let stops: Vec<Stop> = keys.iter().filter_map(|i| Some(Stop { id: i.id.clone(), t: when(i)? })).collect();
+        if slot.plays != stops {
+            (slot.plays, slot.moving) = (stops, true);
+        }
+        let slot = &*slot;
         let name = |t: &crate::api::TeamRef| t.name.clone().unwrap_or_else(|| t.abbreviation.clone());
         let words = slot.series.as_ref().map(|s| s.words(&name(&g.away_team), &name(&g.home_team))).unwrap_or_default();
         let ticks: Vec<Tick> = slot.ticks.clone();
@@ -1064,12 +1116,44 @@ impl Stage {
         match d.phase {
             Phase::Up => slot.back = Some((now, slot.scrub.unwrap_or(series.now))),
             _ => {
-                slot.back = None;
+                (slot.back, slot.glide, slot.pick) = (None, None, None);
                 slot.scrub = Some(t);
                 self.strokes.clear();
             }
         }
     }
+}
+
+/// The key play the line stands at: the one stepped to, or the last before the finger; with none, the latest. And whether
+/// the line is anywhere but now.
+pub fn key_play(game: &str) -> Option<(String, bool)> {
+    with(|st| {
+        let slot = st.slots.get(&format!("hero-{game}"))?;
+        let away = slot.scrub.is_some() && slot.back.is_none();
+        let id = match (&slot.pick, slot.scrub.filter(|_| away)) {
+            (Some(id), _) => id.clone(),
+            (None, Some(t)) => slot.plays.iter().rev().find(|p| p.t <= t + 1e-3)?.id.clone(),
+            _ => slot.plays.last()?.id.clone(),
+        };
+        Some((id, away))
+    })
+}
+
+/// Take the line to a key play, and stay there; to None, back to now.
+pub fn go(game: &str, play: Option<&str>) {
+    with(|st| {
+        let now = st.now;
+        let Some(slot) = st.slots.get_mut(&format!("hero-{game}")) else { return };
+        let Some(live) = slot.series.as_ref().map(|s| s.now) else { return };
+        let from = slot.scrub.unwrap_or(live);
+        let to = play.and_then(|id| slot.plays.iter().find(|p| p.id == id)).cloned();
+        slot.moving = true;
+        match to {
+            Some(p) => (slot.pick, slot.glide, slot.back) = (Some(p.id), Some((now, from, p.t)), None),
+            None => (slot.pick, slot.glide, slot.back) = (None, None, Some((now, from))),
+        }
+        st.strokes.clear();
+    });
 }
 
 /// The score and clock under a finger on this Game's line.
@@ -1240,10 +1324,11 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 }
             }
             let held = slot.scrub.is_some();
+            let gliding = slot.glide.is_some();
             if slot.step(now, dt, still, saving) && (*shown || slot.kind == Kind::Hero) {
                 soon(now);
             }
-            again |= held && slot.scrub.is_none() || slot.back.is_some();
+            again |= held && slot.scrub.is_none() || slot.back.is_some() || gliding;
         }
         for f in st.figures.values_mut().filter(|f| f.hot) {
             let age = f.age(now);
