@@ -18,5 +18,13 @@ export async function connectLive(
       status: 401,
       headers: UNAUTHORIZED_HEADERS,
     })
-  return env.LIVE_HUB.get(env.LIVE_HUB.idFromName('global')).fetch(request)
+  // Whose socket it is, so it can be closed when they sign out; anything
+  // the client said about that is replaced.
+  const url = new URL(request.url)
+  url.searchParams.set('viewer', auth.viewer.id)
+  url.searchParams.delete('token')
+  if (auth.via === 'token') url.searchParams.set('token', auth.caller.tokenId)
+  return env.LIVE_HUB.get(env.LIVE_HUB.idFromName('global')).fetch(
+    new Request(url, request),
+  )
 }

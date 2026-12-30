@@ -1031,4 +1031,20 @@ describe.skipIf(!isBun)('LiveCard', () => {
       canShow: [],
     })
   })
+
+  it('takes the card down and keeps nothing once the account is deleted', async () => {
+    await up()
+    // The account's rows go first.
+    sqlite.run('DELETE FROM push_subscriptions')
+    sqlite.run('DELETE FROM live_activity_phones')
+    await card.forget()
+    expect(last().aps).toMatchObject({ event: 'end', 'dismissal-date': 1 })
+    expect(ctx.data.size).toBe(0)
+    const before = sent.length
+    // A Game heard of, or an Alert handed over, a moment too late.
+    await game()
+    await pass(HOUR)
+    expect(sent).toHaveLength(before)
+    expect(ctx.data.size).toBe(0)
+  })
 })

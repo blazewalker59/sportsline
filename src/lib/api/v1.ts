@@ -73,6 +73,8 @@ import {
   TryAgain,
   UserError,
 } from '@/lib/userError'
+import { deleteAccount, deleteAccountInput } from '@/lib/viewer/deleteAccount'
+import { hangUp } from '@/lib/live/liveSockets'
 import { readViewerState, viewerView } from '@/lib/viewer/read'
 import { apiScopes, revokeDevice } from '@/lib/agents/tokens'
 import {
@@ -348,6 +350,16 @@ const ROUTES: Array<Route> = [
         viewerId: ctx.viewer.id,
       })
       await tellCard(ctx.env, ctx.viewer.id)
+      await hangUp(ctx.env, { tokenId: device.tokenId })
+    }),
+    unlimited: true,
+  },
+  // Everything about the Viewer, and every sign-in, this one too: so as for
+  // signing out, a retry's 401 means the first try worked (docs/adr/0024).
+  {
+    ...post(/^\/account\/delete$/, 'account', async ({ ctx, body }) => {
+      deleteAccountInput.parse(body)
+      await deleteAccount(ctx)
     }),
     unlimited: true,
   },

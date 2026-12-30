@@ -296,4 +296,15 @@ describe('LiveHub', () => {
       { code: 1001, reason: 'closing' },
     ])
   })
+
+  it('hangs up on one sign-in, or on all of a Viewer’s', () => {
+    const phone = connect('/live?viewer=ana&token=t1')
+    const web = connect('/live?viewer=ana')
+    const other = connect('/live?viewer=ben&token=t2')
+    const over = [{ code: 4401, reason: 'signed out' }]
+    hub.hangUp({ tokenId: 't1' })
+    expect([phone.closed, web.closed, other.closed]).toEqual([over, [], []])
+    hub.hangUp({ viewerId: 'ana' })
+    expect([web.closed, other.closed]).toEqual([over, []])
+  })
 })

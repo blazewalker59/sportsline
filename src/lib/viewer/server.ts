@@ -19,6 +19,7 @@ import {
   setPriceDisplay as savePriceDisplay,
   markRead as saveReadMarker,
 } from './actions'
+import { deleteAccount, deleteAccountInput } from './deleteAccount'
 import {
   followablesSearchInput,
   leagueFollowablesInput,
@@ -54,6 +55,14 @@ export const getViewerState = createServerFn({ method: 'GET' })
     if (!isAdmin(env, viewer.email) || !(await ownerAsking())) return state
     return { ...state, isAdmin: true }
   })
+
+/** Delete the account, and everything kept about them (./deleteAccount). */
+export const deleteMyAccount = createServerFn({ method: 'POST' })
+  .middleware([viewerMiddleware])
+  .validator((data: { confirm: string }) => deleteAccountInput.parse(data))
+  .handler(({ context: { db, viewer } }) =>
+    deleteAccount({ db, env: getCloudflareEnv(), viewer }),
+  )
 
 /** Skip the first-run Follow picker; it isn't offered again, on any device. */
 export const dismissFirstRun = createServerFn({ method: 'POST' })

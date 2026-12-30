@@ -226,11 +226,14 @@ const isBasketball = (league: string) => /^(?:nba|cbb)$/i.test(league)
 export class LiveCard extends DurableObject<CloudflareEnv> {
   private saved: Promise<Saved> | null = null
   private running: Promise<unknown> = Promise.resolve()
+  /** Their account was deleted: nothing is sent or kept again. */
+  private forgotten = false
 
   // ── What others tell it ────────────────────────────────────────────────
 
   /** A Game's facts. Kept and answered at once; the alarm sends. */
   async game(viewerId: string, signal: GameSignal): Promise<void> {
+    if (this.forgotten) return
     const s = await this.load(viewerId)
     const { game, rev, stake } = signal
     const before = s.games[game.id] as KeptGame | undefined
@@ -267,6 +270,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
    */
   moment(viewerId: string, m: CardMoment): Promise<PushResult> {
     return this.exclusive(async () => {
+      if (this.forgotten) return 'sent'
       const s = await this.load(viewerId)
       const now = Date.now()
       const key = `${m.id}|${await digest(m.endpoint)}`
@@ -386,6 +390,26 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     })
   }
 
+  /**
+   * Their account was deleted (docs/adr/0024): take their cards down while
+   * the tokens to do it with are still here, then keep nothing.
+   */
+  forget(): Promise<void> {
+    this.forgotten = true
+    return this.exclusive(async () => {
+      const s = await this.ctx.storage.get<Saved>(STATE_KEY)
+      try {
+        for (const p of Object.values(s?.phones ?? {}))
+          for (const card of [p.next, p.card])
+            if (card) await this.end(p, card, 'off', Date.now())
+      } finally {
+        await this.ctx.storage.deleteAlarm()
+        await this.ctx.storage.deleteAll()
+        this.saved = null
+      }
+    })
+  }
+
   /** The card a phone should have up, for the app to put itself right. */
   async current(viewerId: string, tokenId: string): Promise<CurrentCard> {
     const s = await this.load(viewerId)
@@ -469,6 +493,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     const viewerId = await this.ctx.storage.get<string>(VIEWER_KEY)
     if (!viewerId) return
     await this.exclusive(async () => {
+      if (this.forgotten) return
       const s = await this.load(viewerId)
       try {
         await this.flush(s, viewerId)
@@ -504,6 +529,12 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
       if (!p.registered) delete s.phones[tokenId]
     }
     this.tidy(s)
+    // No phone left, so nothing to remember; nor who it was for.
+    if (Object.keys(s.phones).length === 0) {
+      await this.ctx.storage.deleteAll()
+      this.saved = null
+      return
+    }
     await this.save(s)
     const now = Date.now()
     const busy = Object.values(s.phones).some((p) => p.card || p.next)
