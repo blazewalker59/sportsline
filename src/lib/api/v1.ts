@@ -46,6 +46,7 @@ import {
 } from '@/lib/agents/rateLimit'
 import { dbFromD1 } from '@/lib/db'
 import { gameDetailInput, readGameDetail } from '@/lib/games/read'
+import { gameLinesInput, readGameLines } from '@/lib/games/linesRead'
 import { reportError } from '@/lib/ops/errors'
 import {
   gamesInput,
@@ -261,6 +262,9 @@ const ROUTES: Array<Route> = [
   ),
   get(/^\/games$/, ({ ctx, url }) =>
     readGames(ctx, gamesInput.parse({ sportsDay: param(url, 'sportsDay') })),
+  ),
+  get(/^\/games\/lines$/, ({ ctx, url }) =>
+    readGameLines(ctx, gameLinesInput.parse({ games: param(url, 'games') })),
   ),
   get(/^\/games\/([^/]+)$/, async ({ ctx, params: [gameId] }) => {
     const detail = await readGameDetail(ctx, gameDetailInput.parse({ gameId }))

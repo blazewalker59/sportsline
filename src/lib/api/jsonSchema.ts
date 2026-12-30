@@ -14,6 +14,7 @@ import { timelineChangesInput } from '@/lib/timeline/changes'
 import { timelineStakesInput } from '@/lib/timeline/stakesRead'
 import { outlookInput } from '@/lib/outlook/read'
 import { gameDetailInput } from '@/lib/games/read'
+import { gameLinesInput } from '@/lib/games/linesRead'
 import {
   followInput,
   leagueSettingsInput,
@@ -38,6 +39,7 @@ const API_INPUTS = {
   'timeline-stakes.input': timelineStakesInput,
   'outlook.input': outlookInput,
   'games.input': gamesInput,
+  'game-lines.input': gameLinesInput,
   'game-detail.input': gameDetailInput,
   'follow.input': followInput,
   'reaction.input': reactionInput,

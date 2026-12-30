@@ -1,0 +1,19 @@
+{
+  "title": "game-lines.input",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/GameLinesInput",
+  "$defs": {
+    "GameLinesInput": {
+      "type": "object",
+      "properties": {
+        "games": {
+          "type": "string",
+          "maxLength": 6000
+        }
+      },
+      "required": [
+        "games"
+      ]
+    }
+  }
+}

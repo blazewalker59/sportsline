@@ -216,6 +216,10 @@ A `TimelineItem` (on `/timeline`, `/games/{id}` and `/live`) is a Play, a Game M
 - `revisedAt` and `revisedFacts`: `revisedAt` is when a Revision last changed anything at all, which is most Plays, so don't show it. `revisedFacts` lists what changed that's worth a mark: `score` (its points), `result` (its result or type), `yards`, `players` (who made it). Each is against what was first reported; a fact filled in late doesn't count, nor does an added tackler or assist, wording or the clock, and a fact changed back leaves the list. Empty when none, and for Plays from before this field; absent from older servers. Ignore values you don't know: more may come.
 - `stakes`: what it did for this Viewer ([Stakes](#stakes)): on `/timeline` pages, `/timeline/changes` and `/timeline/stakes`; absent on `/live` and elsewhere.
 
+### `GET /api/v1/games/lines?games=<id>,<id>…`
+
+How these Games' scores went (1 to 40 of them), to draw who led and by how much without reading their Plays: `{ games: [{ gameId, scores }] }`. `scores` are `[sequence, segmentLabel, away, home]` in Game order: the first and last Play at each score, so a quiet stretch can be told from Plays that are missing. Overturned Plays are left out, and a Game with no Plays yet isn't in the answer. The same for every Viewer. Ask once for what's on screen, then keep up from `/live`; an older server answers 404. Schemas: `game-lines.input.json`, `game-lines.response.json`.
+
 ### `GET /api/v1/games/{gameId}`
 
 Game Detail: the scoreboard, the box score (or null) and every Play and Game Milestone in Game order, each with its [Reactions](#reactions-on-items). 404 if there's no such Game. Schema: `game-detail.response.json`.
