@@ -135,6 +135,9 @@
         "ADMIN_EMAILS": "blazewalker59@gmail.com",
         // Sports with Big night cards (docs/adr/0021). Empty: off.
         "BIG_NIGHT_SPORTS": "basketball,football",
+        // Kalshi's own sign-in, offered to apps (docs/adr/0022). "off": they
+        // connect with a key instead.
+        "KALSHI_SIGN_IN": "on",
       },
       "ratelimits": [
         {

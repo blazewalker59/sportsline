@@ -31,6 +31,11 @@ import { recordSummaryInput } from '@/lib/kalshi/recordSummary'
 import { matchupDayInput, whoHasAnswerInput } from '@/lib/fantasy/extrasRead'
 import { changeDisplayInput } from '@/lib/kalshi/changeDisplay'
 import { fantasyLeagueSettingsInput } from '@/lib/fantasy/leagueSettings'
+import { espnConnectInput, sleeperConnectInput } from '@/lib/fantasy/connect'
+import {
+  kalshiKeyFinishInput,
+  kalshiSignInFinishInput,
+} from '@/lib/kalshi/connect'
 
 /** The handlers' own input schemas, as the routes parse them. */
 const API_INPUTS = {
@@ -62,6 +67,10 @@ const API_EXTRA_INPUTS = {
   'who-has-answer.input': whoHasAnswerInput,
   'change-display.input': changeDisplayInput,
   'fantasy-leagues.input': fantasyLeagueSettingsInput,
+  'kalshi-sign-in-finish.input': kalshiSignInFinishInput,
+  'kalshi-key-finish.input': kalshiKeyFinishInput,
+  'espn-connect.input': espnConnectInput,
+  'sleeper-connect.input': sleeperConnectInput,
 } as const
 
 /** File name (without `.json`) → its contents. */

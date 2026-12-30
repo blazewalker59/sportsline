@@ -21,14 +21,11 @@ import {
   or,
   sql,
 } from 'drizzle-orm'
-import { loadAccount } from './account'
+import { loadReader } from './portfolio'
 import {
   KalshiError,
   market as fetchMarket,
   markets as fetchMarkets,
-  fillsIn,
-  openPositions,
-  recentSettlements,
 } from './client'
 import { dollars } from './markets'
 import { predictionId, savePrediction } from './save'
@@ -41,7 +38,7 @@ import {
   soldOf,
   soldOut,
 } from './sold'
-import type { KalshiAccount } from './client'
+import type { Portfolio } from './portfolio'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import {
@@ -72,12 +69,14 @@ export async function syncAccount(
   viewerId: string,
 ): Promise<{ open: number; settled: number }> {
   const db = dbFromD1(env.DB)
-  const account = await loadAccount(env, viewerId)
-  if (!account) return { open: 0, settled: 0 }
   try {
-    const [positions, settlements] = await Promise.all([
-      openPositions(account),
-      recentSettlements(account),
+    const reader = await loadReader(env, viewerId)
+    if (!reader) return { open: 0, settled: 0 }
+    // What they hold comes only from `portfolio`; `account` reads markets.
+    const { portfolio, market: account } = reader
+    const [{ rows: positions, complete }, settlements] = await Promise.all([
+      portfolio.positions(),
+      portfolio.settlements(),
     ])
     const held = positions.filter((p) => dollars(p.position_fp) !== 0)
     const known = new Map(
@@ -237,9 +236,11 @@ export async function syncAccount(
     // Open Predictions no longer held and not settled were sold: closed.
     const stillHeld = new Set(held.map((p) => p.ticker))
     const settledNow = new Set(settlements.map((s) => s.ticker))
+    // Part of the list says nothing about what isn't on it.
     const gone = [...known]
       .filter(
         ([ticker, was]) =>
+          complete &&
           was.status === 'open' &&
           !stillHeld.has(ticker) &&
           !settledNow.has(ticker),
@@ -256,7 +257,7 @@ export async function syncAccount(
         .where(inArray(predictions.id, gone.slice(i, i + 80)))
     }
 
-    if (!limited) await readFills(env, account, db, viewerId)
+    if (!limited) await readFills(env, portfolio, db, viewerId)
 
     await db
       .update(kalshiAccounts)
@@ -289,7 +290,7 @@ export async function syncAccount(
  */
 async function readFills(
   env: CloudflareEnv,
-  account: KalshiAccount,
+  portfolio: Portfolio,
   db: Database,
   viewerId: string,
 ): Promise<void> {
@@ -327,17 +328,20 @@ async function readFills(
       .limit(PER_SYNC),
   ])
   if (undated.length === 0 && unchecked.length === 0) return
-  const fills = await fillsIn(account, [
-    ...undated.map((u) => u.ticker),
-    ...unchecked.map((u) => u.marketTicker),
-  ]).catch(async (error: unknown) => {
-    await reportError(env, 'kalshi', error, { viewerId, step: 'fills' })
-    return null
-  })
+  const read = await portfolio
+    .fills([
+      ...undated.map((u) => u.ticker),
+      ...unchecked.map((u) => u.marketTicker),
+    ])
+    .catch(async (error: unknown) => {
+      await reportError(env, 'kalshi', error, { viewerId, step: 'fills' })
+      return null
+    })
   // Couldn't read them: try again next sync, don't guess.
-  if (!fills) return
+  if (!read) return
+  const { fills, asked } = read
   const by = ledgers(fills)
-  for (const u of undated) {
+  for (const u of undated.filter((p) => asked.has(p.ticker))) {
     // Not in the fills (older than Kalshi keeps): when it settled, else when
     // we first saw it, so it isn't asked about again.
     await db
@@ -354,7 +358,7 @@ async function readFills(
   const unsold: Array<string> = []
   /** Whose fills don't account for them: left exactly as they are. */
   const unexplained: Array<string> = []
-  for (const p of unchecked) {
+  for (const p of unchecked.filter((u) => asked.has(u.marketTicker))) {
     const l = by.get(p.marketTicker)
     const closed = p.status === 'closed'
     if (!l || (closed ? !soldOut(l) : !agrees(l, p))) {

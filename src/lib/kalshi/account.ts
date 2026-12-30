@@ -11,7 +11,10 @@ import type { CloudflareEnv } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import { kalshiAccounts } from '@/lib/db/schema'
 
-/** A Viewer's connection, decrypted for signing; null if not connected. */
+/**
+ * A Viewer's own key, decrypted for signing; null if not connected, or
+ * connected by Kalshi's sign-in, which has no key (./portfolio reads those).
+ */
 export async function loadAccount(
   env: Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>,
   viewerId: string,
@@ -22,7 +25,7 @@ export async function loadAccount(
     .from(kalshiAccounts)
     .where(eq(kalshiAccounts.viewerId, viewerId))
     .get()
-  if (!row) return null
+  if (!row || row.keyType === 'sign-in') return null
   const context = { purpose: 'kalshi-read', viewerId } as const
   const sealed = { ciphertext: row.keyCiphertext, iv: row.keyIv }
   const pem = await unseal(env.KALSHI_ENCRYPTION_KEY, sealed, context)

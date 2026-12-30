@@ -41,6 +41,7 @@ import {
   signedPut,
 } from './client'
 import { loadAccount } from './account'
+import { loadMarketReader } from './portfolio'
 import { placeOrder } from './orders'
 import type { cashOutViewSchema } from '@/lib/api/schemas'
 import type { kalshiLinksSchema } from '@/lib/api/schemasExtras'
@@ -152,7 +153,7 @@ export async function previewCashOut(
   if (p.kind === 'combo') return { ...base, single: null }
   const reader = key
     ? await tradeAccount(env as CloudflareEnv, key)
-    : await loadAccount(env as CloudflareEnv, viewerId)
+    : await loadMarketReader(env as CloudflareEnv, viewerId)
   if (!reader)
     return { ...base, single: { open: false, cents: null, limitCents: null } }
   const m = await fetchMarket(reader, p.marketTicker)
@@ -941,7 +942,7 @@ export async function kalshiLinks(
   if (missing.length > 0) {
     const key = await tradeKeyRow(db, viewerId)
     const account =
-      (await loadAccount(env as CloudflareEnv, viewerId)) ??
+      (await loadMarketReader(env as CloudflareEnv, viewerId)) ??
       (key ? await tradeAccount(env as CloudflareEnv, key) : null)
     for (const t of account ? missing : []) {
       const e = await fetchEvent(account!, t).catch(() => null)

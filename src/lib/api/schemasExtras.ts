@@ -646,6 +646,72 @@ export const fantasyLeagueSettingsSchema = z
   )
   .meta({ id: 'FantasyLeagueSettings' })
 
+/**
+ * How a connection stands. `reconnect`: only the Viewer can put it right,
+ * by connecting again. `trouble`: the service isn't answering; it's tried
+ * again by itself.
+ */
+const connectionStateSchema = z
+  .enum(['ok', 'reconnect', 'trouble'])
+  .meta({ id: 'ConnectionState' })
+
+/**
+ * `GET /api/v1/connections`, and every POST under it that finishes: the
+ * Viewer's Kalshi, ESPN and Sleeper, null where not connected.
+ */
+export const connectionsSchema = z
+  .object({
+    kalshi: z
+      .object({
+        state: connectionStateSchema,
+        syncedAt: z.string().nullable(),
+        /** By Kalshi's own sign-in, or with a read-only key. */
+        way: z.enum(['sign-in', 'key']),
+        /** There's also a separate key that can sell (docs/adr/0008). */
+        tradeKey: z.boolean(),
+      })
+      .nullable(),
+    espn: z
+      .object({
+        state: connectionStateSchema,
+        syncedAt: z.string().nullable(),
+        /** Roster moves are switched on (docs/adr/0010). */
+        movesEnabled: z.boolean(),
+      })
+      .nullable(),
+    sleeper: z
+      .object({
+        state: connectionStateSchema,
+        syncedAt: z.string().nullable(),
+        username: z.string(),
+      })
+      .nullable(),
+    /** Every league found, on or off (`POST /fantasy/leagues` switches). */
+    leagues: z.array(
+      z.object({
+        id: z.string(),
+        provider: z.enum(['espn', 'sleeper']),
+        sport: z.enum(['football', 'basketball', 'baseball']),
+        name: z.string(),
+        teamName: z.string().nullable(),
+        enabled: z.boolean(),
+      }),
+    ),
+    /** The ways to connect Kalshi here, best first. */
+    kalshiWays: z.array(z.enum(['sign-in', 'key'])),
+  })
+  .meta({ id: 'Connections' })
+
+/** `POST /api/v1/connections/kalshi/sign-in`: the page to open. */
+export const kalshiSignInSchema = z
+  .object({ url: z.string() })
+  .meta({ id: 'KalshiSignIn' })
+
+/** `POST /api/v1/connections/kalshi/key`: what to paste into Kalshi. */
+export const kalshiPublicKeySchema = z
+  .object({ publicKey: z.string() })
+  .meta({ id: 'KalshiPublicKey' })
+
 /** Everything these add to api/schema/, by file name. */
 export const API_EXTRA_SCHEMAS = {
   'sports-day.response': ensuredDaySchema,
@@ -666,6 +732,9 @@ export const API_EXTRA_SCHEMAS = {
   'who-has-answer.response': whoHasAnswerSchema,
   'change-display.response': changeDisplaySchema,
   'fantasy-leagues.response': fantasyLeagueSettingsSchema,
+  'connections.response': connectionsSchema,
+  'kalshi-sign-in.response': kalshiSignInSchema,
+  'kalshi-key.response': kalshiPublicKeySchema,
 } as const
 
 // The shapes with another source, checked against it both ways: a pick is

@@ -147,6 +147,15 @@ async function route(
     return serveNativeConnect(request, env)
   }
 
+  // Kalshi's sign-in (docs/adr/0022): who we are, and the way back to the
+  // app. The app finishes it over /api/v1, with its own token.
+  if (url.pathname.startsWith('/native/kalshi/') && request.method === 'GET') {
+    const { CLIENT_PATH, RETURN_PATH, serveKalshiReturn } =
+      await import('@/lib/kalshi/oauth')
+    if (url.pathname === CLIENT_PATH || url.pathname === RETURN_PATH)
+      return serveKalshiReturn(url, env)
+  }
+
   if (url.pathname.startsWith('/api/auth')) {
     return getAuth(env, url.origin).handler(request)
   }

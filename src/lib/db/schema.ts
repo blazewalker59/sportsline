@@ -505,8 +505,12 @@ export const kalshiAccounts = sqliteTable('kalshi_accounts', {
     .primaryKey()
     .references(() => user.id, { onDelete: 'cascade' }),
   keyId: text('key_id').notNull(),
-  keyType: text('key_type').$type<'rsa' | 'ed25519'>().notNull(),
-  /** AES-GCM ciphertext and IV of the PEM private key (base64). */
+  /** `sign-in`: Kalshi's own sign-in, not a key (docs/adr/0022). */
+  keyType: text('key_type').$type<'rsa' | 'ed25519' | 'sign-in'>().notNull(),
+  /**
+   * AES-GCM ciphertext and IV of the PEM private key, or of the sign-in's
+   * tokens (base64).
+   */
   keyCiphertext: text('key_ciphertext').notNull(),
   keyIv: text('key_iv').notNull(),
   scopes: text('scopes', { mode: 'json' }).$type<Array<string>>().notNull(),

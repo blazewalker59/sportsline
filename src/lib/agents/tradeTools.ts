@@ -12,7 +12,7 @@ import type { McpTool } from './mcp'
 import type { Caller } from './tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { PriceDisplay } from '@/lib/model/price'
-import { loadAccount } from '@/lib/kalshi/account'
+import { loadMarketReader } from '@/lib/kalshi/portfolio'
 import { market as fetchMarket } from '@/lib/kalshi/client'
 import { maxCentsFor } from '@/lib/model/price'
 import { UserError } from '@/lib/userError'
@@ -42,7 +42,7 @@ export function tradeTools(
       }),
       call: async ({ marketTicker }) => {
         // Market data is read with the Viewer's read-only key.
-        const account = await loadAccount(env, caller.viewerId)
+        const account = await loadMarketReader(env, caller.viewerId)
         if (!account) {
           throw new UserError(
             'The Viewer needs a read-only Kalshi key connected (Predictions page) to read markets.',

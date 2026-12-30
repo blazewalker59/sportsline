@@ -5,9 +5,9 @@
  */
 
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import { loadAccount } from './account'
 import { markets as fetchMarkets } from './client'
 import { dollars, rememberMarkets, settlementOf } from './markets'
+import { loadMarketReader } from './portfolio'
 import { bookChance, predictionYesChance } from './pricing'
 import type { KalshiMarket } from './client'
 import type { CloudflareEnv } from '@/lib/db'
@@ -22,12 +22,16 @@ import {
 /**
  * Latest prices for every market an open Prediction depends on, plus a
  * point of history a minute for each Prediction's own market. Each
- * Viewer's markets are read with their own key (see client.ts). A Viewer
+ * Viewer's markets are read with their own key where they gave one (see
+ * portfolio.ts). A Viewer
  * whose markets couldn't be read gets no point (the stored prices are old,
  * not what it's worth now), and it throws once the others are done.
  */
 export async function refreshPrices(
-  env: Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>,
+  env: Pick<
+    CloudflareEnv,
+    'DB' | 'KALSHI_ENCRYPTION_KEY' | 'CANONICAL_HOST' | 'ADMIN_EMAILS'
+  >,
   /** Only this Viewer's (their ViewerSync); every Viewer's when unset. */
   viewerId?: string,
 ): Promise<number> {
@@ -91,7 +95,7 @@ export async function refreshPrices(
       fresh.add(owner)
       continue
     }
-    const account = await loadAccount(env, owner).catch(() => null)
+    const account = await loadMarketReader(env, owner).catch(() => null)
     if (!account) continue
     let latest: Array<KalshiMarket>
     try {

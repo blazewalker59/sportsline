@@ -22,7 +22,7 @@ import type { Slate } from './lookup'
 import type { GameRef } from './sources'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { League } from '@/lib/model/types'
-import { loadAccount } from '@/lib/kalshi/account'
+import { loadMarketReader } from '@/lib/kalshi/portfolio'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 
 export interface BetAsk {
@@ -124,7 +124,7 @@ export async function findBets(
   }
 
   // Prices are read with the Kalshi key the Viewer linked.
-  const account = await loadAccount(env, viewerId)
+  const account = await loadMarketReader(env, viewerId)
   if (!account) return none(CONNECT_KALSHI)
   const offers = await kalshiOffers(env, account, db, games, new Set([day]))
   if (offers.length === 0) return none('Kalshi has no open markets on it yet.')
