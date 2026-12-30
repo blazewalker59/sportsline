@@ -211,6 +211,14 @@ pub fn seen(s: &mut State, id: &str) {
     }
 }
 
+/// Their account is gone, and so is what was kept for it.
+pub fn forget(s: &mut State, viewer: &str) {
+    s.phone.sales.list.retain(|h| h.sale.viewer != viewer);
+    if let Err(e) = s.phone.sales.save() {
+        log::warn("cash-out", format!("couldn't forget the kept sales: {e}"));
+    }
+}
+
 /// Signed out. What's unsettled stays written down under its Viewer, so signing in again unlocks nothing.
 pub fn signed_out(s: &mut State) {
     let sales = &mut s.phone.sales;

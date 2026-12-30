@@ -533,7 +533,7 @@ impl ActionError {
             ActionError::Conflict { message, .. } | ActionError::Landing { message, .. } | ActionError::Refused { message, .. } => {
                 message.clone()
             }
-            ActionError::Unauthorized => "Your sign-in has expired or was revoked.".into(),
+            ActionError::Unauthorized => super::SIGNED_OUT.into(),
             ActionError::RateLimited { .. } => "Too many requests just now. Try again in a minute.".into(),
             ActionError::Uncertain(_) => "No answer from Sportsline. Checking whether it went through…".into(),
         }

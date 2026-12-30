@@ -14,6 +14,8 @@ mod card;
 #[cfg(feature = "cash-out")]
 #[path = "phone_cash_out.rs"]
 mod cash_out;
+#[path = "phone_door.rs"]
+mod door;
 #[path = "phone_fantasy.rs"]
 mod fantasy;
 #[path = "phone_following.rs"]

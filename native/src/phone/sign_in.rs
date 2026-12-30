@@ -8,6 +8,7 @@ use rune::tok::TextStyle;
 use rune::{El, Span, col, el, icon, row, text};
 
 use super::connect::{Attempt, Closed, Way};
+use super::door::view as door;
 use super::{Frame, icons, wide_key, wide_key_with};
 use crate::api::Client;
 use crate::api::actions::{ActionError, Transport, new_key, post};
@@ -60,6 +61,7 @@ fn cancelled(s: &mut State) {
 /// how iOS says it can't confirm the link isn't documented, and one that never finishes looks like a
 /// cancel.
 fn attempt(s: &mut State, way: Way) {
+    super::door::start_over(s);
     s.phone.skip_link |= way == Way::Link;
     let try_ = Attempt::new(way).and_then(|a| show(&a.url(&s.config.base, "iPhone"), a.way, a.id).map(|()| a));
     match try_ {
@@ -115,7 +117,7 @@ fn closed(s: &mut State, id: u64, how: Closed) {
 
 /// Keep the new token, then open the app as a launch does: a first load that's slow or fails is
 /// tried again there, and doesn't cost the sign-in. Blocks.
-fn keep(base: String, token: String) {
+pub(super) fn keep(base: String, token: String) {
     if let Err(e) = auth::save(&base, &token) {
         log::warn("auth", format!("couldn't keep the sign-in: {e}"));
     }
@@ -146,6 +148,7 @@ fn answer(s: &mut State, id: u64, how: Closed) -> Option<(Attempt, String)> {
         Closed::Url(url) => match tried.code(&url) {
             Ok(code) => return Some((tried, code)),
             Err(SignInError::Denied) => s.signed_out(Some("Signing in with Google was cancelled.".into())),
+            Err(SignInError::Server(e)) if e == "not_invited" => super::door::not_invited(s, None, false),
             Err(e) => {
                 if matches!(e, SignInError::Server(_)) {
                     log::warn("auth", "sign-in came back with the server's error");
@@ -184,15 +187,29 @@ pub fn sign_out(s: &mut State) {
             }
         });
     }
+    clear_here(s);
+    s.signed_out(None);
+}
+
+/// What signing out takes off the phone besides the sign-in.
+pub(super) fn clear_here(s: &mut State) {
     super::alerts::signed_out(s);
     #[cfg(feature = "cash-out")]
     super::cash_out::signed_out(s);
-    s.signed_out(None);
+}
+
+/// The server no longer takes this sign-in: forget it, and ask for another.
+pub(super) fn ended(s: &mut State) {
+    if s.auth == (Auth::SignedIn { from_env: false }) {
+        let base = s.config.base.clone();
+        std::thread::spawn(move || auth::forget(&base));
+    }
+    s.signed_out(Some(crate::api::SIGNED_OUT.into()));
 }
 
 /// End the token on the server. It isn't kept, so if this can't be sent (offline) it stays on the
 /// web's Agents page, to end there.
-fn revoke(client: &impl Transport) {
+pub(super) fn revoke(client: &impl Transport) {
     match post(client, "/api/v1/sign-out", &new_key(), &serde_json::json!({})) {
         // 401: an earlier try did it.
         Ok(_) | Err(ActionError::Unauthorized) => log::info("auth", "token ended"),
@@ -220,16 +237,46 @@ pub fn view(s: &State, f: Frame) -> El {
             .color(k.fg)
             .spans(vec![Span { color: Some(k.live), ..Span::new(lead.len() - 5, lead.len()).weight(800.0) }]),
     );
-    // The line, in the room there is over the words.
-    let room = (f.height - f.top - f.bottom - 440.0).min(330.0);
-    let line = (room > 90.0).then(|| super::line::art::line([f.width, room], k.bg, k.dark)).flatten();
-    let line = line.map(|l| row().mx(-20.0).child(l));
-    let page = page.child(brand).child(col().w_full().h(0.0).grow(1.0).justify_center().children(line)).child(pitch).child(el().h(28.0));
+    let door = &s.phone.door;
+    // Its other faces are read, or typed in, so they start at the top, clear of the keyboard.
+    let signed_out = matches!(s.auth, Auth::SignedOut(_));
+    let face = if door.demo_open && signed_out {
+        Some(door::demo_form(s, k))
+    } else if let Some(r) = door.refused.as_ref().filter(|_| signed_out) {
+        let again = match (r.apple, door.options.apple) {
+            (true, true) => door::apple_key(k),
+            _ => wide_key_with("sign-in-google", "Try again", true, Some(google()), k).on_press(start),
+        };
+        let other = wide_key("not-invited-back", "Back", false, k).on_press(super::door::start_over);
+        Some(door::not_invited(r, k).child(col().w_full().gap(10.0).child(again).child(other)))
+    } else {
+        None
+    };
+    if let Some(face) = face {
+        return page.child(brand).child(
+            col()
+                .key("sign-in-scroll")
+                .w_full()
+                .h(0.0)
+                .grow(1.0)
+                .scroll(rune::ScrollSpec::default())
+                .pt(32.0)
+                .pb((f.keyboard - f.bottom).max(0.0) + 20.0)
+                .child(face),
+        );
+    }
     let mut foot = col().w_full().gap(12.0);
+    let mut tall = 0.0;
     match &s.auth {
         Auth::Checking => foot = foot.child(label("Signing you in…", k).key("checking").role("status")),
         Auth::Waiting => {
-            let doing = if s.phone.attempt.is_some() { "Waiting for Google…" } else { "Signing you in…" };
+            let doing = if s.phone.attempt.is_some() {
+                "Waiting for Google…"
+            } else if door.waits_for_apple() {
+                "Waiting for Apple…"
+            } else {
+                "Signing you in…"
+            };
             foot = foot
                 .child(wrapping(doing).key("waiting").role("status").font(TEXT_SM).color(k.muted))
                 .child(wide_key("sign-in-cancel", "Cancel", false, k).on_press(|s: &mut State| s.signed_out(None)));
@@ -243,14 +290,38 @@ pub fn view(s: &State, f: Frame) -> El {
                         .py(10.0)
                         .radius(12.0),
                 );
+                tall += 60.0;
             }
-            foot = foot
-                .child(wide_key_with("sign-in-google", "Continue with Google", true, Some(google()), k).on_press(start))
-                .child(wide_key("try-demo", "Try the demo", false, k).on_press(|s: &mut State| s.start_demo()));
+            foot = foot.child(wide_key_with("sign-in-google", "Continue with Google", true, Some(google()), k).on_press(start));
+            if door.options.apple {
+                let which = wrapping("Already have an account? Use the one you signed up with.").font(TEXT_XS).color(k.muted);
+                foot = foot.child(door::apple_key(k)).child(row().w_full().center().child(which));
+                tall += 100.0;
+            }
+            foot = foot.child(wide_key("try-demo", "Try the demo", false, k).on_press(|s: &mut State| s.start_demo()));
+            if let Some(words) = door::foot(s, k) {
+                foot = foot.child(words);
+                tall += 56.0;
+            }
         }
         Auth::Demo | Auth::SignedIn { .. } => {}
     }
-    page.child(foot)
+    // The line, in the room there is over the words.
+    let room = (f.height - f.top - f.bottom - 440.0 - tall).min(330.0);
+    let line = (room > 90.0).then(|| super::line::art::line([f.width, room], k.bg, k.dark)).flatten();
+    let Some(line) = line.map(|l| row().mx(-20.0).child(l)) else {
+        // No room for it: with large text on a small phone the keys may not fit either, so they scroll.
+        return page.child(brand).child(
+            col()
+                .key("sign-in-scroll")
+                .w_full()
+                .h(0.0)
+                .grow(1.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(col().w_full().pt(32.0).child(pitch).child(el().h(28.0)).child(foot)),
+        );
+    };
+    page.child(brand).child(col().w_full().h(0.0).grow(1.0).justify_center().child(line)).child(pitch).child(el().h(28.0)).child(foot)
 }
 
 #[cfg(test)]

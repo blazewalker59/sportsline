@@ -15,6 +15,8 @@ pub mod cash_out;
 // Only a phone's sheet answers; a Mac just draws and tests this.
 #[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
 mod connect;
+#[cfg_attr(any(not(target_os = "ios"), feature = "loopback"), allow(dead_code))]
+pub mod door;
 pub mod fantasy;
 pub mod following;
 mod game;
@@ -118,6 +120,8 @@ pub struct Phone {
     pub settings: settings::Look,
     /// Kalshi, ESPN and Sleeper: how they stand, and one being connected.
     pub accounts: accounts::Look,
+    /// The other ways in, and deleting the account.
+    pub door: door::Look,
     /// The tab tapped before the first load, to open once it's in.
     wanted_tab: Option<String>,
     /// Alerts on this phone, and one just tapped.
@@ -716,6 +720,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         #[cfg(debug_assertions)]
         "sign-in" => {
             s.signed_out((id == "error").then(|| "That sign-in didn't finish. Start again.".into()));
+            door::scene(s, &id);
             if id == "waiting" {
                 s.auth = Auth::Waiting;
             }
@@ -735,6 +740,12 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
         "following" => nav::open(s, nav::Page::Following, tx),
         "settings" => nav::open(s, nav::Page::Settings, tx),
+        // `delete:`, or `delete:failed`, `delete:going`.
+        #[cfg(debug_assertions)]
+        "delete" if s.is_demo() => {
+            nav::open(s, nav::Page::DeleteAccount, tx);
+            door::scene(s, &id);
+        }
         // `setup:predictions` or `setup:fantasy`, the tab as a new person finds it; `account:espn/none`, one of
         // the states connecting goes through (accounts/scenes.rs).
         #[cfg(debug_assertions)]
@@ -802,7 +813,7 @@ fn go_to_wanted(s: &mut State, tx: &mut rune::Tx) -> bool {
 
 fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = app::poll_data(s, now, tx);
-    changed |= go_to_wanted(s, tx);
+    changed |= go_to_wanted(s, tx) | door::poll(s, tx);
     match_status_bar(s, tx);
     changed |= keep_booting(s, tx) | settle_notice(s, tx) | settle_sheet(s, tx) | open_first(s, tx);
     changed |= nav::poll(s, tx);

@@ -47,14 +47,14 @@ pub fn invite(s: &State, key: &'static str, scope: &str, f: Frame) -> El {
             "Watch your bets play out",
             "Every position you hold on Kalshi, with the game it rides on.",
             Account::Kalshi,
-            "Sportsline can see your positions. It can’t bet or move money.",
+            "Sportsline can see your positions. It can’t bet or move money. You can disconnect any time.",
         )
     } else {
         (
             "Your matchup, live",
             "See every play that moves your fantasy score.",
             Account::Espn,
-            "You sign in on ESPN’s own page. Sportsline never sees your password.",
+            "Use either, or both. ESPN: you sign in on its own page, and Sportsline keeps that sign-in, never your password. Sleeper: just your username.",
         )
     };
     let web = s.phone.accounts.known == Known::Web;
@@ -85,7 +85,7 @@ pub fn invite(s: &State, key: &'static str, scope: &str, f: Frame) -> El {
         let name = format!("Connect {}", main.name());
         let key = wide_key("connect-main", &name, true, k).on_press(move |s: &mut State, tx: &mut Tx| super::connect(s, main, tx));
         let second = (!kalshi).then(|| {
-            wide_key("connect-second", "Use Sleeper instead", false, k)
+            wide_key("connect-second", "Connect Sleeper", true, k)
                 .on_press(|s: &mut State, tx: &mut Tx| super::connect(s, Account::Sleeper, tx))
         });
         (keys.child(key).children(second), note)
@@ -154,16 +154,17 @@ fn facts(a: Account, k: Sig) -> El {
         Account::Kalshi => &[
             (true, "Sees your positions, what they cost and what they’re worth"),
             (false, "Can’t bet, sell or move money"),
-            (false, "Never gets your Kalshi password"),
+            (false, "Never sees your Kalshi password. It keeps the permission to look, until you disconnect"),
         ],
         Account::Espn => &[
             (true, "Reads your leagues, rosters and scores"),
             (false, "Doesn’t touch your roster. That’s a separate switch, and it’s off"),
-            (false, "Never sees your ESPN password"),
+            (false, "Never sees your ESPN password. It keeps the sign-in, locked away, until you disconnect"),
         ],
-        Account::Sleeper => {
-            &[(true, "Reads your leagues, rosters and scores"), (false, "Can’t change anything. There’s no password to give")]
-        }
+        Account::Sleeper => &[
+            (true, "Reads your leagues, rosters and scores"),
+            (false, "Can’t change anything. It keeps your username, and there’s no password to give"),
+        ],
     };
     let mut list = panel(k).key("account-facts").role("list");
     for (i, (can, said)) in all.iter().enumerate() {
@@ -235,7 +236,7 @@ fn way_in(l: &Look, a: Account, again: bool, k: Sig) -> El {
     body.child(keys).child(facts(a, k))
 }
 
-fn field(of: &TextEdit, key: &'static str, name: &'static str, at: fn(&mut State) -> &mut TextEdit, go: fn(&mut State), k: Sig) -> El {
+pub fn field(of: &TextEdit, key: &'static str, name: &'static str, at: fn(&mut State) -> &mut TextEdit, go: fn(&mut State), k: Sig) -> El {
     rune::text_input(of, TextStyle::new(17.0, 500.0))
         .key(key)
         .label(name)
@@ -421,7 +422,7 @@ fn other(c: &Connections, a: Account, k: Sig) -> Option<El> {
         Account::Kalshi => return None,
     };
     c.of(other).is_none().then(|| {
-        wide_key("account-other", &format!("Add {} leagues too", other.name()), false, k)
+        wide_key("account-other", &format!("Connect {} too", other.name()), false, k)
             .on_press(move |s: &mut State, tx: &mut Tx| super::switch_to(s, other, tx))
     })
 }

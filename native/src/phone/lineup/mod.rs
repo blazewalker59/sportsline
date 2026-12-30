@@ -221,6 +221,14 @@ impl Lineups {
     }
 }
 
+/// Their account is gone, and so is what was kept for it.
+pub fn forget(s: &mut State, viewer: &str) {
+    s.phone.lineups.held.retain(|h| h.kept.viewer != viewer);
+    if let Err(e) = s.phone.lineups.save(None) {
+        log::warn("lineup", format!("couldn't forget the kept changes: {e}"));
+    }
+}
+
 fn ask(s: &mut State, a: Ask) {
     s.request(Request::Act(Act::Lineup(a)));
 }

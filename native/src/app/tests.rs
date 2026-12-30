@@ -180,7 +180,7 @@ fn a_refused_token_signs_out_with_a_reason() {
     let mut s = State::new(Config { token: Some("sl_x".into()), ..config() });
     assert_eq!(s.auth, Auth::SignedIn { from_env: true });
     s.apply(Response::Booted(Err(api_error(401))));
-    assert_eq!(s.auth, Auth::SignedOut(Some("Your sign-in has expired or was revoked.".into())));
+    assert_eq!(s.auth, Auth::SignedOut(Some(crate::api::SIGNED_OUT.into())));
 }
 
 #[test]

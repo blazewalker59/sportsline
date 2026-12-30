@@ -376,6 +376,7 @@ impl State {
                 #[cfg(feature = "phone")]
                 {
                     self.phone.moves.viewer = Some(b.me.viewer.id.clone());
+                    self.phone.door.is_demo = b.me.demo;
                 }
                 #[cfg(feature = "cash-out")]
                 {

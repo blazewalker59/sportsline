@@ -48,7 +48,13 @@ if strings -a "$exe" | grep -q 'you can close this tab'; then no "the loopback s
 # and it stops at a curly apostrophe.)
 strings -a "$exe" | sed 's#/v1/trades/api/v1/#/v1/trades /api/v1/#g' > "$tmp/strings"
 if grep -q '/v1/trades/' "$tmp/strings"; then no "it can approve a trade"; else ok "can't approve a trade"; fi
-grep -q '/cash-out' "$tmp/strings" && grep -q 't save the sale, so it wasn' "$tmp/strings" && ok "cashes out" || no "cash out is missing"
+if [ -n "${EXTERNAL:-}" ]; then
+  # Real money changing hands is the owner's own, never a tester's (docs/ios-release.md, "Friends").
+  if grep -q 't save the sale, so it wasn' "$tmp/strings" || grep -q '/cash-out/quote' "$tmp/strings"; then no "cash out is in a build for outside testers"; else ok "no cash out, for outside testers"; fi
+else
+  grep -q '/cash-out' "$tmp/strings" && grep -q 't save the sale, so it wasn' "$tmp/strings" && ok "cashes out" || no "cash out is missing"
+fi
+grep -q 'account/delete' "$tmp/strings" && grep -q 'connect/options' "$tmp/strings" && ok "can delete the account" || no "deleting the account is missing"
 grep -q 'lineup-changes\.json' "$tmp/strings" && ok "sets a Lineup" || no "ROSTER is missing"
 # Only a development build stops itself mid-sale, or keeps moves to a server on this Mac.
 if grep -Eq 'SPORTSLINE_STOP_AT|SPORTSLINE_CARD|card stand-in|A development build only' "$tmp/strings"; then no "development switches are in it"; else ok "no development switches"; fi
@@ -82,6 +88,7 @@ strings -a "$exe" | grep -q '/native/connect/done' && ok "signs in through sport
 codesign -d --entitlements - --xml "$app" 2>/dev/null > "$tmp/ent"
 ent() { plutil -extract "$1" raw -o - "$tmp/ent" 2>/dev/null || true; }
 [ "$(ent aps-environment)" = production ] && ok "Alerts through Apple's production service" || no "aps-environment is '$(ent aps-environment)', want production"
+[ "$(ent 'com\.apple\.developer\.applesignin.0')" = Default ] && ok "Sign in with Apple" || no "no Sign in with Apple entitlement"
 [ "$(ent 'com\.apple\.developer\.associated-domains.0')" = webcredentials:sportsline.dev ] && ok "associated domain" || no "associated domain missing: sign-in would use the fallback"
 
 # Every "required reason" API the binary calls must be declared.

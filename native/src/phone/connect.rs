@@ -49,7 +49,7 @@ pub struct Attempt {
 }
 
 /// 32 random bytes, base64url: 43 characters.
-fn secret() -> Result<String, String> {
+pub(super) fn secret() -> Result<String, String> {
     let mut b = [0u8; 32];
     getrandom::getrandom(&mut b).map_err(|e| e.to_string())?;
     Ok(URL_SAFE_NO_PAD.encode(b))

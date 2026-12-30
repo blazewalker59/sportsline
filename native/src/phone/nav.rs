@@ -41,6 +41,7 @@ pub enum Page {
     Settings,
     /// Connecting Kalshi, ESPN or Sleeper, and how it stands.
     Account(super::accounts::Account),
+    DeleteAccount,
     LastNight,
     /// A League's Standings, from one of its Teams or not.
     Standings(League, Option<String>),
@@ -58,6 +59,7 @@ impl Page {
             | Page::Following
             | Page::Settings
             | Page::Account(_)
+            | Page::DeleteAccount
             | Page::LastNight
             | Page::Standings(..) => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
@@ -274,7 +276,7 @@ fn failed(s: &State, page: &Page) -> bool {
         },
         Page::Fantasy | Page::League(_) => super::fantasy::failed(s, page),
         Page::Following => super::following::failed(s),
-        Page::Settings | Page::Account(_) => false,
+        Page::Settings | Page::Account(_) | Page::DeleteAccount => false,
         Page::LastNight => matches!(s.more.night, Load::Failed(_)),
         Page::Standings(league, _) => matches!(super::standings::of(s, *league), Some(Load::Failed(_))),
         Page::Predictions => {
@@ -328,7 +330,7 @@ pub fn retry_failed(s: &mut State) -> bool {
             Page::Home | Page::Predictions | Page::Prediction(_) => super::predictions::retry(s, p),
             Page::Fantasy | Page::League(_) => super::fantasy::retry(s, p),
             Page::Following => super::following::retry(s),
-            Page::Settings | Page::Account(_) => {}
+            Page::Settings | Page::Account(_) | Page::DeleteAccount => {}
             Page::LastNight => super::last_night::retry(s),
             Page::Standings(league, _) => super::standings::read(s, *league),
         }
@@ -407,6 +409,7 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Following => ("page-following".into(), super::following::view(s, f)),
                 Page::Settings => ("page-settings".into(), super::settings::view(s, f)),
                 Page::Account(a) => (format!("page-account-{}", a.slug()), super::accounts::view::page(s, *a, f)),
+                Page::DeleteAccount => ("page-delete-account".into(), super::door::view::page(s, f)),
                 Page::LastNight => ("page-last-night".into(), super::last_night::view(s, f)),
                 Page::Standings(l, team) => {
                     let key = format!("page-standings-{}-{}", l.slug(), team.as_deref().unwrap_or_default());

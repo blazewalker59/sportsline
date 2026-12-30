@@ -7,14 +7,19 @@
 # All but --check need SPORTSLINE_TEAM_ID in App.xcconfig, and in the environment:
 #   ASC_KEY_ID, ASC_ISSUER_ID    the App Store Connect API key's ids
 #   ASC_KEY_PATH                 the key's .p8 file, outside the repo
+# With EXTERNAL=1 it's one for testers outside the team: without cash out, and not marked for the team alone, which
+# Apple never lets go further (docs/ios-release.md, "Friends").
 # Apple makes and keeps the distribution certificate (cloud signing); none is stored here.
 set -eu
 cd "$(dirname "$0")/.."
 mode="${1:-}"
 sent="${2:-}"
 case "$sent" in ""|/*) ;; *) sent="$OLDPWD/$sent" ;; esac
-case "$mode" in --check|--package|--upload) ;; --send) [ -f "$sent" ] || { echo "no such ipa: $sent" >&2; exit 2; } ;; *) sed -n '2,12p' "$0"; exit 2 ;; esac
+case "$mode" in --check|--package|--upload) ;; --send) [ -f "$sent" ] || { echo "no such ipa: $sent" >&2; exit 2; } ;; *) sed -n '2,14p' "$0"; exit 2 ;; esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+external="${EXTERNAL:-}"
+[ -n "$external" ] && no_cash_out=YES team_only=false || no_cash_out=NO team_only=true
+export EXTERNAL="$external"
 fail() { echo "testflight.sh: $*" >&2; exit 1; }
 team="$(sed -n 's/^SPORTSLINE_TEAM_ID *= *//p' ios/App.xcconfig)"
 if [ "$mode" != --check ]; then
@@ -53,7 +58,7 @@ ios/test-card.sh
 # the archive carries its entitlements. The export signs it properly.
 xcodebuild -quiet -project ios/Sportsline.xcodeproj -scheme Sportsline -configuration Release \
   -destination generic/platform=iOS -derivedDataPath target/xcode -archivePath "$out/Sportsline.xcarchive" archive \
-  CURRENT_PROJECT_VERSION="$build" CODE_SIGNING_ALLOWED=NO
+  CURRENT_PROJECT_VERSION="$build" SPORTSLINE_NO_CASH_OUT="$no_cash_out" CODE_SIGNING_ALLOWED=NO
 codesign --force --sign - "$out/Sportsline.xcarchive/Products/Applications/Sportsline.app/PlugIns/Card.appex"
 codesign --force --sign - --generate-entitlement-der --entitlements ios/Sportsline.entitlements \
   "$out/Sportsline.xcarchive/Products/Applications/Sportsline.app"
@@ -69,7 +74,7 @@ cat > "$out/export.plist" <<EOP
   <key>signingStyle</key><string>automatic</string>
   <key>teamID</key><string>$team</string>
   <key>manageAppVersionAndBuildNumber</key><false/>
-  <key>testFlightInternalTestingOnly</key><${INTERNAL_ONLY:-true}/>
+  <key>testFlightInternalTestingOnly</key><$team_only/>
   <key>uploadSymbols</key><true/>
 </dict></plist>
 EOP

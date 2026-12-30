@@ -580,6 +580,9 @@ pub struct ViewerState {
     #[serde(default)]
     pub price_display: sharp::PriceDisplay,
     pub scopes: TimelineScopes,
+    /// The server's made-up account, for Apple's reviewers.
+    #[serde(default)]
+    pub demo: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -698,7 +701,7 @@ impl Error {
     /// What to tell the Viewer (the log gets `Display`).
     pub fn user_message(&self) -> String {
         match self {
-            Error::Api { status: 401, .. } => "Your sign-in has expired or was revoked.".into(),
+            Error::Api { status: 401, .. } => SIGNED_OUT.into(),
             Error::Api { status: 403, code, .. } if code == "missing_scope" => {
                 format!("This {DEVICE} isn't allowed to do that yet: switch it on on the web's Agents page.")
             }
@@ -710,6 +713,10 @@ impl Error {
         }
     }
 }
+
+/// A sign-in the server no longer takes. The phone isn't told why, so it doesn't guess.
+pub const SIGNED_OUT: &str =
+    if cfg!(feature = "phone") { "You’ve been signed out. Sign in again." } else { "Your sign-in has expired or was revoked." };
 
 /// What this runs on, as messages to the Viewer call it.
 pub const DEVICE: &str = if cfg!(target_os = "ios") { "iPhone" } else { "Mac" };

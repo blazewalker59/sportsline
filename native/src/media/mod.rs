@@ -58,6 +58,20 @@ pub fn loader() -> Option<Loader> {
     LOADER.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Take the images off this device: an account was deleted, and they say who it followed. Blocks.
+#[cfg(feature = "phone")]
+pub fn forget_all() {
+    if rune::is_headless() || cfg!(test) {
+        return;
+    }
+    if let Some(dir) = disk::default_dir()
+        && let Err(e) = std::fs::remove_dir_all(dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        crate::log::warn("media", format!("couldn't clear the images: {e}"));
+    }
+}
+
 /// The app's loader: worker threads, `~/Library/Caches/Sportsline/images`, the server's `/logo`
 /// copy at `base`. Headless tooling reads only the cache in `SPORTSLINE_IMAGE_CACHE` (offline, on
 /// the view's thread, so screenshots are deterministic) and shows no images without it.

@@ -192,6 +192,12 @@ impl Moves {
         book.write(&self.list.iter().filter(|h| h.locks()).map(|h| h.mv.clone()).collect::<Vec<_>>())
     }
 
+    /// Their account is gone, and so is what was kept for it.
+    fn forget(&mut self, viewer: &str) {
+        self.list.retain(|h| h.mv.viewer != viewer);
+        self.keep();
+    }
+
     fn keep(&self) {
         if let Err(e) = self.save() {
             log::warn("moves", format!("couldn't keep the moves: {e}"));
@@ -220,6 +226,10 @@ pub(super) fn stop_at(step: &str) {
         // SAFETY: sends this process a signal; nothing of ours runs after it.
         unsafe { libc::raise(libc::SIGKILL) };
     }
+}
+
+pub fn forget(s: &mut State, viewer: &str) {
+    s.phone.moves.forget(viewer);
 }
 
 /// The moves this phone was in the middle of when the app last stopped.

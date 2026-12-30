@@ -131,6 +131,9 @@ pub fn connect_game(client: &Client, game_id: &str) -> Result<Ws, String> {
     connect_url(client, &client.live_game_url(game_id))
 }
 
+/// How a refused sign-in reads.
+const REFUSED: &str = "sign-in refused (401)";
+
 /// Open a `/live` URL with the token on the upgrade request.
 fn connect_url(client: &Client, url: &str) -> Result<Ws, String> {
     let mut req = url.into_client_request().map_err(|e| e.to_string())?;
@@ -141,7 +144,7 @@ fn connect_url(client: &Client, url: &str) -> Result<Ws, String> {
         req.headers_mut().insert("User-Agent", agent);
     }
     let (ws, _) = tungstenite::connect(req).map_err(|e| match e {
-        tungstenite::Error::Http(res) if res.status() == 401 => "sign-in refused (401)".to_string(),
+        tungstenite::Error::Http(res) if res.status() == 401 => REFUSED.to_string(),
         tungstenite::Error::Http(res) => format!("upgrade refused: HTTP {}", res.status()),
         e => log::redact(&e.to_string()),
     })?;
@@ -271,12 +274,18 @@ enum Read {
     Heard,
     Idle,
     Closed(String),
+    /// The sign-in behind it ended.
+    Ended,
 }
+
+/// What the server closes `/live` with when the sign-in behind it ends.
+const SIGN_IN_ENDED: u16 = 4401;
 
 fn read(ws: &mut Ws) -> Read {
     match ws.read() {
         Ok(Message::Text(t)) if t.as_str() == "pong" => Read::Heard,
         Ok(Message::Text(t)) => Read::Frame(parse_changes(t.as_str())),
+        Ok(Message::Close(Some(c))) if u16::from(c.code) == SIGN_IN_ENDED => Read::Ended,
         Ok(Message::Close(c)) => Read::Closed(format!("closed {c:?}")),
         Ok(_) => Read::Heard,
         Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Read::Idle,
@@ -519,6 +528,8 @@ enum End {
     Stale(&'static str),
     /// It closed or failed.
     Lost(String),
+    /// The server no longer takes the sign-in, or says so.
+    SignInEnded,
 }
 
 fn own_address(ws: &Ws) -> Option<IpAddr> {
@@ -572,6 +583,7 @@ fn hold(ws: &mut Ws, session: u64, watch: &mut Watch, mut tend: impl FnMut(), on
             Read::Heard => keepalive.heard(Instant::now()),
             Read::Idle => tend(),
             Read::Closed(why) => break End::Lost(why),
+            Read::Ended => break End::SignInEnded,
         }
     };
     let _ = ws.close(None);
@@ -584,6 +596,17 @@ pub type GameTarget = Arc<Mutex<Option<String>>>;
 
 fn current_game(game: &GameTarget) -> Option<String> {
     game.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// `/live` says the sign-in is over: one read of who's signed in settles it, and signs out here if so.
+fn asked_and_ended(session: u64, client: &Client) -> bool {
+    match client.viewer() {
+        Err(e) if e.is_unauthorized() => {
+            backend::deliver(session, Response::Booted(Err(e)));
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Hold `/live` open for `session` until it ends, whatever Scope or Game is shown.
@@ -653,11 +676,20 @@ pub fn run(session: u64, client: Client, target: backend::Target, game: GameTarg
                         continue;
                     }
                     End::Stale(_) => (Some(opened.elapsed()), true),
+                    End::SignInEnded => {
+                        if asked_and_ended(session, &client) {
+                            return;
+                        }
+                        (Some(opened.elapsed()), false)
+                    }
                     End::Lost(_) => (Some(opened.elapsed()), false),
                 }
             }
             Err(e) => {
                 log::warn("live", &e);
+                if e == REFUSED && asked_and_ended(session, &client) {
+                    return;
+                }
                 backend::deliver(session, Response::Conn(Conn::Offline(e)));
                 (None, false)
             }
@@ -680,6 +712,7 @@ pub fn first_frame(client: &Client, follows: &str, wait: Duration) -> Result<Vec
                 return Ok(ev.into_iter().map(|c| c.event).collect());
             }
             Read::Closed(why) => return Err(why),
+            Read::Ended => return Err(REFUSED.into()),
             _ => {}
         }
     }

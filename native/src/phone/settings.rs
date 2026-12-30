@@ -40,12 +40,15 @@ pub fn view(s: &State, f: Frame) -> El {
         .w_full()
         .min_w(0.0)
         .gap(24.0)
+        .children(super::door::view::demo_note(s, k))
         .children(super::last_night::way_in(s, k))
         .child(part("Accounts", super::accounts::view::rows(s, k)))
         .children(alerts::settings(s, f).map(|a| part("Alerts", a)))
         .child(part("Leagues", leagues))
         .child(part("Kalshi prices", prices))
-        .child(part("Appearance", look));
+        .child(part("Appearance", look))
+        .children(super::door::view::pages(s, k).map(|p| part("About", p)))
+        .children(super::door::view::way_out(s, k));
     nav::screen("settings", title, None, body, f, |e| e)
 }
 
