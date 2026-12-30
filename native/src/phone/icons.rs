@@ -32,6 +32,7 @@ pub static CHEVRON_UP: Icon = line!("phone-chevron-up", r#"<path stroke-width="2
 pub static SETTINGS: Icon =
     line!("phone-settings", r#"<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>"#);
 pub static CHECK: Icon = line!("phone-check", r#"<path stroke-width="3" d="M5 12.5l4.5 4.5L19 7"/>"#);
+pub static CROSS: Icon = line!("phone-cross", r#"<path stroke-width="3" d="M6 6l12 12M18 6L6 18"/>"#);
 pub static PERSON: Icon = line!(
     "phone-person",
     r#"<circle cx="12" cy="8" r="4" stroke-width="2.2"/><path stroke-width="2.2" d="M5 20c0-3.9 3.1-6 7-6s7 2.1 7 6"/>"#

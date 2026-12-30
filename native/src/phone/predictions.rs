@@ -13,7 +13,7 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use super::ask::{self, Service};
 use super::kalshi::*;
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, icons, odds, record, sharp, timeline};
+use super::{Frame, TOUCH, accounts, icons, odds, record, sharp, timeline};
 use crate::api::accounts::{Prediction, oldest_price};
 use crate::api::entity::EntityRead;
 use crate::api::sharp::PriceDisplay;
@@ -292,10 +292,10 @@ pub fn narrowed(s: &State, k: Sig) -> Option<El> {
 }
 
 /// Where a Scope would be, before it's set up (timeline/ScopePrompt.tsx).
-pub fn setup(s: &State, what: &str, k: Sig) -> Option<El> {
+pub fn setup(s: &State, what: &str, f: Frame) -> Option<El> {
+    let k = f.k;
     match what {
-        "predictions" => Some(link(s, "scope-setup", k)),
-        "fantasy" => Some(super::fantasy::link(s, "scope-setup", k)),
+        "predictions" | "fantasy" => Some(accounts::view::invite(s, "scope-setup", what, f)),
         "fantasy-matchups" => Some(super::fantasy::no_matchups(k)),
         "following" => Some(
             panel(k).key("scope-setup").padding(16.0).gap(6.0).child(wrapping("Nothing followed yet").font(TITLE).color(k.fg)).child(
@@ -307,18 +307,6 @@ pub fn setup(s: &State, what: &str, k: Sig) -> Option<El> {
         ),
         _ => None,
     }
-}
-
-/// No Kalshi account yet. Linking takes a key made on Kalshi's site, so it stays on the web.
-fn link(s: &State, key: &'static str, k: Sig) -> El {
-    let site = format!("{}/predictions", s.config.base);
-    panel(k)
-        .key(key)
-        .padding(16.0)
-        .gap(8.0)
-        .child(row().gap(8.0).center_y().child(icon(&icons::PREDICTIONS, 16.0).color(k.muted)).child(label("Not linked", k)))
-        .child(wrapping("Link Kalshi").font(TITLE).color(k.fg))
-        .child(row().child(link_key("link-kalshi", "Link on the web", "Open Predictions on the web", site, k)))
 }
 
 // ---------------------------------------------------------------- Everything
@@ -345,11 +333,20 @@ pub fn view(s: &State, f: Frame) -> El {
         _ => return done(body.child(nav::waiting("your Predictions", &[220.0, 120.0, 120.0, 120.0], k))),
     };
     if !all.linked {
-        return done(body.child(link(s, "not-linked", k)));
+        return done(body.child(accounts::view::invite(s, "not-linked", "predictions", f)));
     }
     let (open, past): (Vec<&Prediction>, Vec<&Prediction>) = all.predictions.iter().partition(|p| p.status == "open");
-    if let Some(c) = all.connection.as_ref().filter(|c| c.status == "error") {
+    let lapsed = accounts::view::lapsed(s, "predictions", k);
+    if let Some(c) = all.connection.as_ref().filter(|c| lapsed.is_empty() && c.status == "error") {
+        // Only a server that can connect it from here says whether it passes by itself.
+        let web = s.phone.accounts.known == accounts::Known::Web;
+        let why = c
+            .last_error
+            .clone()
+            .filter(|_| web)
+            .unwrap_or_else(|| "These are from the last time it did. It’s tried again by itself.".into());
         let site = format!("{}/predictions", s.config.base);
+        let fix = web.then(|| row().pt(6.0).child(link_key("kalshi-fix", "Check the key", "Check the Kalshi key on the web", site, k)));
         body = body.child(
             well(col(), k)
                 .key("kalshi-error")
@@ -359,10 +356,11 @@ pub fn view(s: &State, f: Frame) -> El {
                 .gap(3.0)
                 .radius(18.0)
                 .child(wrapping("Kalshi isn’t answering").font(TEXT_SM_SEMI).color(k.fg))
-                .children(c.last_error.clone().map(|why| wrapping(why).font(TEXT_XS).color(k.muted)))
-                .child(row().pt(6.0).child(link_key("kalshi-fix", "Check the key", "Check the Kalshi key on the web", site, k))),
+                .child(wrapping(why).font(TEXT_XS).color(k.muted))
+                .children(fix),
         );
     }
+    body = body.children(lapsed);
     #[cfg(feature = "cash-out")]
     {
         body = body.children(super::cash_out::rows(s, None, k));
@@ -655,31 +653,12 @@ fn connection(s: &State, f: Frame) -> El {
     let c = s.preds.ready().and_then(|(p, _)| p.connection.as_ref());
     let ok = c.is_some_and(|c| c.status == "ok");
     let said = match c {
-        Some(c) if !ok => c.last_error.clone().unwrap_or_else(|| "Last read failed".into()),
-        Some(c) if c.synced_at.is_none() => "Reading…".into(),
-        Some(_) => "Connected".into(),
-        None => String::new(),
+        Some(_) if !ok => "Not answering",
+        Some(c) if c.synced_at.is_none() => "Reading…",
+        Some(_) => "Connected",
+        None => "",
     };
-    let words = col()
-        .w(0.0)
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(2.0)
-        .child(wrapping("Kalshi").font(TEXT_SM_SEMI).color(k.fg))
-        .child(wrapping(said).font(TEXT_XS).color(k.muted));
-    let site = format!("{}/predictions", s.config.base);
-    let account = panel(k).key("kalshi-account").child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .px(16.0)
-            .py(8.0)
-            .gap(12.0)
-            .center_y()
-            .child(el().size(8.0, 8.0).radius(4.0).fill(if ok { k.gain } else { k.negative }))
-            .child(words)
-            .child(link_key("kalshi-manage", "Manage", "Manage the connection on the web", site, k)),
-    );
+    let account = panel(k).key("kalshi-account").child(accounts::view::row_of(accounts::Account::Kalshi, said, k));
     let shown = s.more.price_display;
     let prices = col().w_full().gap(8.0).child(text("Show prices as").font(TEXT_SM).color(k.fg)).child(choice(
         "price-display",

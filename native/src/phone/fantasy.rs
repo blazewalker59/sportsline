@@ -9,8 +9,8 @@ use chrono::NaiveDate;
 use rune::tok::TextStyle;
 use rune::{El, Tx, col, el, icon, row, text};
 
+use super::accounts::{self, Account};
 use super::ask::{self, Patch, Service};
-use super::kalshi::link_key;
 use super::nav::{self, Page};
 use super::order::{self, Item, Moving};
 use super::{Frame, TOUCH, icons, league, timeline};
@@ -367,18 +367,6 @@ pub fn board(s: &State, f: Frame) -> Option<El> {
     Some(page.children(super::big_night::cards(s, f)))
 }
 
-/// No fantasy account yet. ESPN takes a signed-in browser's cookies, so linking stays on the web.
-pub fn link(s: &State, key: &'static str, k: Sig) -> El {
-    let site = format!("{}/fantasy", s.config.base);
-    panel(k)
-        .key(key)
-        .padding(16.0)
-        .gap(8.0)
-        .child(row().gap(8.0).center_y().child(icon(&icons::FANTASY, 16.0).color(k.muted)).child(label("Not linked", k)))
-        .child(wrapping("Link ESPN or Sleeper").font(TITLE).color(k.fg))
-        .child(row().child(link_key("link-fantasy", "Link on the web", "Open Fantasy on the web", site, k)))
-}
-
 /// Linked, with no Matchup for the feed to follow: the leagues are still there to look at.
 pub fn no_matchups(k: Sig) -> El {
     panel(k).key("scope-setup").padding(16.0).gap(8.0).child(wrapping("No Matchup this week").font(TITLE).color(k.fg)).child(
@@ -401,8 +389,9 @@ pub fn view(s: &State, f: Frame) -> El {
         _ => return done(body.child(nav::waiting("your leagues", &[190.0, 240.0, 120.0], k))),
     };
     if !all.linked {
-        return done(body.child(link(s, "not-linked", k)));
+        return done(body.child(accounts::view::invite(s, "not-linked", "fantasy", f)));
     }
+    body = body.children(accounts::view::lapsed(s, "fantasy", k));
     if let Some((l, m)) = all.leagues.iter().filter(|l| l.enabled).find_map(|l| Some((l, l.matchup.as_ref()?))) {
         body = body.child(hero(s, l, m, true, f));
     }
@@ -572,42 +561,21 @@ fn league_score(m: &Matchup, k: Sig) -> El {
 }
 
 /// What the leagues are read from. Connecting and leaving are the web's.
+/// Where the leagues come from: each opens its own screen.
 fn connections(s: &State, all: &Fantasy, k: Sig) -> El {
-    let status = |status: &str, error: Option<&String>, at: Option<&String>| match (status, at) {
-        ("error", _) => error.cloned().unwrap_or_else(|| "Last sync failed".into()),
-        (_, Some(_)) => "Connected".into(),
-        _ => "Syncing…".into(),
+    let said = |is: Option<(&str, bool)>, a: Account| match is {
+        Some(("error", _)) if accounts::lapsed(s, "fantasy").contains(&a) => "Sign in again",
+        Some(("error", _)) => "Not answering",
+        Some((_, true)) => "Connected",
+        Some(_) => "Reading…",
+        None => "Not connected",
     };
-    let espn = all.espn.as_ref().map(|c| (c.status == "ok", status(&c.status, c.last_error.as_ref(), c.synced_at.as_ref())));
-    let sleeper = all
-        .sleeper
-        .as_ref()
-        .map(|c| (c.status == "ok", format!("@{} · {}", c.username, status(&c.status, c.last_error.as_ref(), c.synced_at.as_ref()))));
-    let one = |name: &str, c: Option<(bool, String)>| {
-        let (light, said) = match c {
-            Some((true, t)) => (el().size(8.0, 8.0).radius(4.0).fill(k.gain), t),
-            Some((false, t)) => (el().size(8.0, 8.0).radius(4.0).fill(k.negative), t),
-            None => (led_off(k), "Not connected".into()),
-        };
-        row().w_full().min_w(0.0).min_h(56.0).px(16.0).py(8.0).gap(12.0).center_y().child(light).child(
-            col()
-                .w(0.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text(name.to_string()).font(TEXT_SM_SEMI).color(k.fg))
-                .child(wrapping(said).font(TEXT_XS).color(k.muted)),
-        )
-    };
-    let site = format!("{}/fantasy", s.config.base);
-    let manage = link_key("fantasy-manage", "Manage", "Manage your leagues and connections on the web", site, k);
-    col()
-        .key("connections")
-        .w_full()
-        .min_w(0.0)
-        .gap(6.0)
-        .child(section_label("Connections", None, Some(manage), k))
-        .child(panel(k).child(super::player::ruled(one("ESPN", espn), false, k)).child(one("Sleeper", sleeper)))
+    let espn = all.espn.as_ref().map(|c| (c.status.as_str(), c.synced_at.is_some()));
+    let sleeper = all.sleeper.as_ref().map(|c| (c.status.as_str(), c.synced_at.is_some()));
+    let list = panel(k)
+        .child(super::player::ruled(accounts::view::row_of(Account::Espn, said(espn, Account::Espn), k), false, k))
+        .child(accounts::view::row_of(Account::Sleeper, said(sleeper, Account::Sleeper), k));
+    col().key("connections").w_full().min_w(0.0).gap(6.0).child(section_label("Connections", None, None, k)).child(list)
 }
 
 // ---------------------------------------------------------------- Who Has?

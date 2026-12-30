@@ -346,9 +346,9 @@ pub fn choice<T: Copy + PartialEq + 'static>(
 }
 
 /// On or off.
-pub fn switch(key: &'static str, name: &str, on: bool, flip: impl Fn(&mut State) + 'static, k: Sig) -> El {
+pub fn switch(key: impl Into<String>, name: &str, on: bool, flip: impl Fn(&mut State) + 'static, k: Sig) -> El {
     row()
-        .key(key)
+        .key(key.into())
         .role("switch")
         .label(name.to_string())
         .checked(on)

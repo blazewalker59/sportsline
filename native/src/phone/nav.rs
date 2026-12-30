@@ -39,6 +39,8 @@ pub enum Page {
     /// Who the Viewer follows (the web's `/follows`).
     Following,
     Settings,
+    /// Connecting Kalshi, ESPN or Sleeper, and how it stands.
+    Account(super::accounts::Account),
     LastNight,
     /// A League's Standings, from one of its Teams or not.
     Standings(League, Option<String>),
@@ -55,6 +57,7 @@ impl Page {
             | Page::League(_)
             | Page::Following
             | Page::Settings
+            | Page::Account(_)
             | Page::LastNight
             | Page::Standings(..) => None,
             Page::Game(id) => Some(Open::Game(id.clone())),
@@ -205,6 +208,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.backend.watch_game(None);
             changed = true;
         }
+        changed |= super::accounts::poll(s, tx);
+        s.phone.wanted_tab = None;
         s.phone.predictions.signed_out();
         s.phone.fantasy.signed_out();
         s.phone.following = Default::default();
@@ -242,6 +247,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= super::fantasy::poll(s, tx);
     changed |= super::ask::poll(s, tx);
     changed |= super::following::poll(s, tx);
+    changed |= super::accounts::poll(s, tx);
     super::standings::poll(s);
     let Page::Game(id) = s.phone.nav.top().clone() else { return changed };
     if s.conn != Conn::Live || !game(s, &id).and_then(Load::ready).is_some_and(|d| is_live(&d.game)) {
@@ -268,7 +274,7 @@ fn failed(s: &State, page: &Page) -> bool {
         },
         Page::Fantasy | Page::League(_) => super::fantasy::failed(s, page),
         Page::Following => super::following::failed(s),
-        Page::Settings => false,
+        Page::Settings | Page::Account(_) => false,
         Page::LastNight => matches!(s.more.night, Load::Failed(_)),
         Page::Standings(league, _) => matches!(super::standings::of(s, *league), Some(Load::Failed(_))),
         Page::Predictions => {
@@ -322,7 +328,7 @@ pub fn retry_failed(s: &mut State) -> bool {
             Page::Home | Page::Predictions | Page::Prediction(_) => super::predictions::retry(s, p),
             Page::Fantasy | Page::League(_) => super::fantasy::retry(s, p),
             Page::Following => super::following::retry(s),
-            Page::Settings => {}
+            Page::Settings | Page::Account(_) => {}
             Page::LastNight => super::last_night::retry(s),
             Page::Standings(league, _) => super::standings::read(s, *league),
         }
@@ -400,6 +406,7 @@ pub fn view(s: &State, f: Frame) -> El {
                 Page::Prediction(id) => (format!("page-{id}"), super::prediction::view(s, id, f)),
                 Page::Following => ("page-following".into(), super::following::view(s, f)),
                 Page::Settings => ("page-settings".into(), super::settings::view(s, f)),
+                Page::Account(a) => (format!("page-account-{}", a.slug()), super::accounts::view::page(s, *a, f)),
                 Page::LastNight => ("page-last-night".into(), super::last_night::view(s, f)),
                 Page::Standings(l, team) => {
                     let key = format!("page-standings-{}-{}", l.slug(), team.as_deref().unwrap_or_default());

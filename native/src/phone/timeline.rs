@@ -122,8 +122,9 @@ fn content(s: &State, f: Frame, mut page: El) -> El {
         page = page.child(hero(s, &games, f));
     }
     if let Some(setup) = &s.setup {
-        return page.child(predictions::setup(s, setup, k).unwrap_or_else(|| shared::setup_card(s, setup, k)));
+        return page.child(predictions::setup(s, setup, f).unwrap_or_else(|| shared::setup_card(s, setup, k)));
     }
+    page = page.children(super::accounts::view::lapsed(s, &s.scope, k));
     page = page.children(super::following::prompt(s, k));
     page = page.child(board(s, &games, f).on_visible(|s: &mut State, on, _: &mut rune::Tx| {
         // Under another screen nothing is visible; the header stays as it was.

@@ -3,6 +3,7 @@
 //! `phone` feature, so none of it is in the Mac app. The binary is `bin/sportsline-phone.rs`; on
 //! a Mac it runs headless (`--snap`), which is how most of its screens are drawn and tested.
 
+pub mod accounts;
 pub mod alerts;
 pub mod ask;
 #[cfg(target_os = "ios")]
@@ -75,7 +76,7 @@ pub const FADE: f32 = 24.0;
 pub const TOUCH: f32 = 44.0;
 
 /// The dock's tabs, of the server's. Following isn't one here: it's a filter on Games (`all`).
-const TABS: [&str; 3] = ["all", "predictions", "fantasy"];
+const TABS: [(&str, &str); 3] = [("all", "Games"), ("predictions", "Predictions"), ("fantasy", "Fantasy")];
 /// The widest a key on the dock gets, so a few of them don't stretch across the screen.
 const KEY_MAX: f32 = 112.0;
 
@@ -115,6 +116,10 @@ pub struct Phone {
     /// Who's followed, the search, and the first-run picker.
     pub following: following::Look,
     pub settings: settings::Look,
+    /// Kalshi, ESPN and Sleeper: how they stand, and one being connected.
+    pub accounts: accounts::Look,
+    /// The tab tapped before the first load, to open once it's in.
+    wanted_tab: Option<String>,
     /// Alerts on this phone, and one just tapped.
     pub alerts: alerts::Look,
     pub card: card::Look,
@@ -249,31 +254,21 @@ fn notice(s: &State, f: Frame) -> Option<El> {
 // ---------------------------------------------------------------- The dock
 
 /// The tab a Scope belongs to: Following's and a League's (or any other) are Games'.
-fn tab_of<'a>(s: &'a State, tabs: &[&'a str]) -> usize {
-    tabs.iter().position(|t| *t == s.scope).or_else(|| tabs.iter().position(|t| *t == "all")).unwrap_or(0)
+fn tab_of(s: &State) -> usize {
+    let scope = s.phone.wanted_tab.as_deref().unwrap_or(&s.scope);
+    TABS.iter().position(|t| t.0 == scope).unwrap_or(0)
 }
 
 /// The Scopes (layout/AppNav.tsx) this build has: an aluminium tray, the current key a raised cap that
 /// slides between them.
 fn dock(s: &State, f: Frame) -> El {
     let k = f.k;
-    let all: Vec<(&str, &str)> = match &s.scopes {
-        Some(sc) => sc
-            .tabs
-            .iter()
-            .filter(|t| TABS.contains(&t.scope.as_str()))
-            .map(|t| (t.scope.as_str(), if t.scope == "all" { "Games" } else { t.label.as_str() }))
-            .collect(),
-        None => vec![],
-    };
-    if all.is_empty() {
-        return el();
-    }
+    // The same three for everyone, whatever the server or the first load says: one with nothing in it yet says how to fill it.
+    let all = TABS;
     let width = (f.width - 32.0).min(448.0).min(KEY_MAX * all.len() as f32 + 12.0);
     let inner = width - 12.0;
     let cell = inner / all.len() as f32;
-    let scopes: Vec<&str> = all.iter().map(|t| t.0).collect();
-    let active = tab_of(s, &scopes);
+    let active = tab_of(s);
     let g = k.glass.expect("the phone's own colours");
     let quiet = k.muted;
     let ink = k.fg;
@@ -327,6 +322,10 @@ fn dock(s: &State, f: Frame) -> El {
 /// Game or Play. The current one again goes back to the Timeline, then to its top.
 fn pick_tab(s: &mut State, scope: &str, tx: &mut rune::Tx) {
     let over = nav::home(s, tx);
+    if s.scopes.is_none() {
+        s.phone.wanted_tab = Some(scope.to_string());
+        return;
+    }
     let on_all = crate::timeline::is_games(&s.scope);
     if scope == s.scope || (scope == "all" && on_all) {
         if !over && !s.clear_narrowing() {
@@ -556,6 +555,7 @@ fn on_visibility(s: &mut State, visible: bool, _: &mut rune::Tx) {
         s.phone.predictions.look_again();
         s.phone.fantasy.look_again();
         s.phone.ask.look_again();
+        s.phone.accounts.look_again();
         s.phone.refresh.came_back();
         s.check_clock(chrono::Utc::now());
     }
@@ -735,6 +735,12 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         "fantasy" => nav::open(s, nav::Page::Fantasy, tx),
         "following" => nav::open(s, nav::Page::Following, tx),
         "settings" => nav::open(s, nav::Page::Settings, tx),
+        // `setup:predictions` or `setup:fantasy`, the tab as a new person finds it; `account:espn/none`, one of
+        // the states connecting goes through (accounts/scenes.rs).
+        #[cfg(debug_assertions)]
+        "setup" if s.is_demo() => accounts::scenes::tab(s, &id),
+        #[cfg(debug_assertions)]
+        "account" if s.is_demo() => accounts::scenes::account(s, &id, tx),
         "last-night" => nav::open(s, nav::Page::LastNight, tx),
         "picker" => following::open_picker(s),
         // `table:nba`, or `table:nba/TEAM`.
@@ -779,8 +785,21 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// The tab tapped while the first load was on its way.
+fn go_to_wanted(s: &mut State, tx: &mut rune::Tx) -> bool {
+    if s.scopes.is_none() {
+        return false;
+    }
+    let Some(tab) = s.phone.wanted_tab.take() else { return false };
+    if tab != "all" {
+        pick_tab(s, &tab, tx);
+    }
+    true
+}
+
 fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = app::poll_data(s, now, tx);
+    changed |= go_to_wanted(s, tx);
     match_status_bar(s, tx);
     changed |= keep_booting(s, tx) | settle_notice(s, tx) | settle_sheet(s, tx) | open_first(s, tx);
     changed |= nav::poll(s, tx);
@@ -807,7 +826,9 @@ fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     #[cfg(target_os = "ios")]
     if s.auth != Auth::Waiting {
         s.phone.attempt = None;
-        auth_sheet::close();
+        if !s.phone.accounts.uses_sheet() {
+            auth_sheet::close();
+        }
     }
     changed
 }

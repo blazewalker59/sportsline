@@ -1,6 +1,8 @@
 //! The iPhone's screens, headless on demo data: every supported width and text size, with nothing
 //! past the edge or cut short, and the feed's end clear of the dock.
 
+#[path = "phone_accounts.rs"]
+mod accounts;
 #[path = "phone_alerts.rs"]
 mod alerts;
 #[path = "phone_ask.rs"]
@@ -1129,7 +1131,7 @@ fn predictions_that_cant_be_shown_say_why() {
         s.setup = Some("predictions".into());
     });
     slide(&mut rt);
-    assert!(rect(&rt, "scope-setup").is_some() && rect(&rt, "link-kalshi").expect("the key")[3] >= 44.0);
+    assert!(rect(&rt, "scope-setup").is_some() && rect(&rt, "connect-main").expect("the key")[3] >= 44.0);
     // One that's gone, and one whose odds didn't come.
     rt.update(|s, _| s.load_predictions());
     slide(&mut rt);

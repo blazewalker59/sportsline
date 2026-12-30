@@ -11,6 +11,7 @@ use rune::Tx;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::accounts::{self, Call, Connections};
 use super::alerts::{self, PhoneAlerts};
 use super::nav::Page;
 use super::{fantasy, predictions};
@@ -194,6 +195,14 @@ pub enum PhoneAsk {
     },
     /// How these Games' scores went, for tiles whose Plays aren't all here.
     Lines(Vec<String>),
+    /// How Kalshi, ESPN and Sleeper stand.
+    Accounts,
+    /// Connect or let go of one; `turn` comes back with the answer.
+    Account {
+        key: String,
+        turn: u64,
+        call: Call,
+    },
 }
 
 type Done<T> = Result<T, ActionError>;
@@ -215,6 +224,8 @@ pub enum PhoneAnswer {
     Again { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>), Error> },
     Shown { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>, Vec<TimelineStakes>), Error> },
     Lines(Result<GameLines, Error>),
+    Accounts(Result<Connections, Error>),
+    Account { turn: u64, call: Call, result: Done<Value> },
 }
 
 /// `GET /games/lines?games=`: `[sequence, segment label, away, home, plays]`, the first and last Play at each score.
@@ -271,7 +282,9 @@ fn send<T: Transport + ?Sized>(t: &T, a: PhoneAsk) -> Option<PhoneAnswer> {
             }))
         }
         PhoneAsk::AlertsOff { key } => PhoneAnswer::AlertsOff(post(t, "/api/v1/alerts/phone/remove", &key, &json!({})).map(|_| ())),
+        PhoneAsk::Account { key, turn, call } => PhoneAnswer::Account { result: call.send(t, &key), turn, call },
         PhoneAsk::Alerts
+        | PhoneAsk::Accounts
         | PhoneAsk::Links(_)
         | PhoneAsk::Search(_)
         | PhoneAsk::Teams(_)
@@ -311,6 +324,7 @@ impl PhoneAsk {
                 PhoneAnswer::Shown { query, day, result }
             }
             PhoneAsk::Lines(ids) => PhoneAnswer::Lines(c.get("/api/v1/games/lines", &[("games", ids.join(",").as_str())])),
+            PhoneAsk::Accounts => PhoneAnswer::Accounts(c.get("/api/v1/connections", &[])),
             a => send(c, a).expect("every other ask is a POST"),
         }
     }
@@ -338,6 +352,8 @@ impl PhoneAsk {
             }
             PhoneAsk::Again { query, day } => PhoneAnswer::Again { query, day, result: Err(Error::Transport("the demo".into())) },
             PhoneAsk::Lines(_) => PhoneAnswer::Lines(Ok(GameLines::default())),
+            PhoneAsk::Accounts => PhoneAnswer::Accounts(Ok(accounts::demo())),
+            PhoneAsk::Account { turn, call, .. } => PhoneAnswer::Account { result: call.demo(), turn, call },
             // The demo's own, as they are.
             PhoneAsk::Shown { query, .. } => {
                 PhoneAnswer::Shown { query, day: String::new(), result: Err(Error::Transport("the demo".into())) }
@@ -467,7 +483,7 @@ pub(super) fn ask(s: &mut State, a: PhoneAsk) {
 }
 
 /// A page on Kalshi's own site, and nowhere else.
-fn on_kalshi(url: &str) -> bool {
+pub(super) fn on_kalshi(url: &str) -> bool {
     let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next());
     host.is_some_and(|h| h == "kalshi.com" || (h.ends_with(".kalshi.com") && !h.contains(['@', ':', '\\'])))
 }
@@ -709,6 +725,8 @@ impl State {
             PhoneAnswer::Search(q, r) => return super::following::found(self, &q, r),
             PhoneAnswer::Teams(leagues, r) => return super::following::teams(self, &leagues, r),
             PhoneAnswer::Lines(r) => return super::line::stage::told(r),
+            PhoneAnswer::Accounts(r) => accounts::were_read(self, r),
+            PhoneAnswer::Account { turn, call, result } => accounts::answered(self, turn, call, result),
             PhoneAnswer::Links(id, r) => {
                 if let Err(e) = &r {
                     log::info("kalshi", format!("no links for {id}: {e}"));

@@ -336,7 +336,7 @@ fn fantasy_that_cant_be_shown_says_why() {
         s.setup = Some("fantasy".into());
     });
     assert!(rect(&rt, "scope-setup").is_some());
-    finger(&rt, "link-fantasy");
+    finger(&rt, "connect-main");
     rt.update(|s, _| {
         s.setup = None;
         s.load_fantasy();
