@@ -848,3 +848,28 @@ pub fn run() {
     crate::media::start(&Config::from_env().base);
     app.run();
 }
+
+pub(crate) use predictions::card as prediction_card;
+
+/// The demo's Predictions come out as its Games do: a Leg on the winner of a Game that's now Final, and what it pays.
+pub(crate) fn demo_result(s: &mut State) {
+    let games = &s.tl.games;
+    let app::Load::Ready((all, _)) = &mut s.preds else { return };
+    for p in all.predictions.iter_mut().filter(|p| p.status == "open") {
+        let mut new = false;
+        for l in p.legs.iter_mut().filter(|l| l.pending() && l.progress.is_none()) {
+            let Some(g) = l.game.as_ref().and_then(|g| games.get(&g.id)).filter(|g| g.status == "final") else { continue };
+            let home = g.score.home > g.score.away;
+            let winner = if home { &g.home_team } else { &g.away_team };
+            let won = l.team_id.as_deref() == Some(&winner.id);
+            (l.status, l.chance, new) = (if won { "won" } else { "lost" }.into(), None, true);
+        }
+        if new && p.legs.iter().all(|l| !l.pending()) {
+            let won = p.legs.iter().all(|l| l.status == "won");
+            let pays = if won { p.contracts } else { 0.0 };
+            p.status = "settled".into();
+            p.result = Some(if won { "won" } else { "lost" }.into());
+            (p.payout, p.pnl) = (Some(pays), Some(pays - p.cost));
+        }
+    }
+}

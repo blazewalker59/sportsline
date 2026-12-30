@@ -52,6 +52,8 @@ pub struct Look {
     pub odds: HashMap<String, odds::View>,
     asked: Option<Instant>,
     record_asked: Option<Instant>,
+    #[cfg(debug_assertions)]
+    land: Option<f64>,
     game_asked: Option<(String, Instant)>,
 }
 
@@ -83,6 +85,24 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     let mut changed = false;
+    // A development build's demo can win a Leg, then all of it, to look at how it moves.
+    #[cfg(debug_assertions)]
+    if s.is_demo() && std::env::var_os("SPORTSLINE_LAND").is_some() {
+        let now = super::line::stage::clock();
+        let secs = now - *s.phone.predictions.land.get_or_insert(now);
+        tx.wake_after(Duration::from_millis(100));
+        if let Load::Ready((p, _)) = &mut s.preds
+            && let Some(p) = p.predictions.iter_mut().find(|p| p.id == "pr_3" && p.status == "open")
+        {
+            if secs > 3.0 && p.legs[1].status == "pending" {
+                (p.legs[1].status, p.legs[1].chance, changed) = ("won".into(), None, true);
+            }
+            if secs > 6.0 {
+                (p.legs[0].status, p.legs[0].chance, changed) = ("won".into(), None, true);
+                (p.status, p.result, p.payout, p.pnl) = ("settled".into(), Some("won".into()), Some(60.0), Some(52.5));
+            }
+        }
+    }
     if matches!(s.preds, Load::Idle) {
         s.load_predictions();
         changed = true;
@@ -476,7 +496,8 @@ fn open_panel(s: &State, p: &Prediction, f: Frame) -> El {
         .child(head)
         .child(row().w_full().min_w(0.0).gap(12.0).child(name).child(worth));
     if combo {
-        c = c.child(
+        let won = p.legs.iter().filter(|l| l.state() == "won").count();
+        c = c.child(leg_bar(&p.legs, 8.0, k)).child(
             row()
                 .w_full()
                 .min_w(0.0)
@@ -484,13 +505,67 @@ fn open_panel(s: &State, p: &Prediction, f: Frame) -> El {
                 .justify_between()
                 .center_y()
                 .flex_wrap()
-                .child(leg_dots(&p.legs, k))
+                .child(label(format!("{won} of {} in", p.legs.len()), k))
                 .child(label(format!("{} to win {}", money(p.cost), money(p.most())), k)),
         );
     }
     c = c.children(odds_meter(p, f, k));
     match p.legs.first().and_then(|l| l.progress.as_ref()).filter(|_| !combo) {
         Some(pr) => c.child(progress(pr, &p.side, false, false, k)),
+        None => c,
+    }
+}
+
+/// An open one as a card `width` across: what it is, its Odds and what cashing out would make, and its line along the foot.
+pub(crate) fn card(p: &Prediction, width: f32, k: Sig) -> El {
+    let combo = p.kind == "combo";
+    let game = lead_game(p).filter(|_| !combo);
+    let what = match game {
+        _ if combo => format!("Combo · {} legs", p.legs.len()),
+        Some(g) => format!("{} @ {}", g.away_team.abbreviation, g.home_team.abbreviation),
+        None => "Single".into(),
+    };
+    let at = game.map(|g| match g.situation.as_ref().filter(|_| is_live(g)) {
+        Some(x) => x.segment_label.clone(),
+        None => game_status(g),
+    });
+    let mut head = row().w_full().min_w(0.0).h(15.0).gap(7.0).center_y();
+    if live(p) {
+        head = head.child(led_lit(8.0));
+    }
+    head = head.child(label(what, k)).child(el().w(0.0).grow(1.0)).children(at.map(|t| label(t, k).truncate().shrink().min_w(0.0)));
+    let up = profit(p.value, p.cost);
+    let worth = match p.price_age(Utc::now()) {
+        Some(age) => format!("Worth {} {age}", p.value.map_or("—".into(), money)),
+        None => format!("Cash out {}", p.value.map_or("—".into(), money)),
+    };
+    let figures = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_end()
+        .justify_between()
+        .child(text(p.chance.map_or("—".into(), pct)).font(num_style(30.0)).color(k.fg))
+        .child(
+            col()
+                .items_end()
+                .min_w(0.0)
+                .gap(2.0)
+                .pb(2.0)
+                .children(up.map(|d| text(change(d.dollars)).font(TEXT_SM_SEMI).color(money_ink(d.dollars, k))))
+                .child(label(worth, k)),
+        );
+    let mut c = col().w_full().min_w(0.0).grow(1.0).gap(10.0).child(head).child(title(&p.side, &p.title, TEXT_SM_SEMI, k).max_lines(2));
+    c = c.child(el().h(0.0).grow(1.0));
+    if combo {
+        c = c.child(leg_bar(&p.legs, 6.0, k));
+    } else if let Some(pr) = p.legs.first().and_then(|l| l.progress.as_ref()) {
+        c = c.child(progress(pr, &p.side, false, true, k));
+    }
+    c = c.child(figures);
+    let ground = k.glass.map_or(k.surface, |g| g.bottom);
+    match super::line::odds::line(p, [width, 46.0], ground, live(p), k) {
+        Some(l) => c.child(row().mx(-14.0).mb(-8.0).child(l)),
         None => c,
     }
 }

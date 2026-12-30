@@ -745,6 +745,8 @@ fn demo_tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     events.push(TimelineEvent::Upsert { item: Box::new(item) });
     s.apply_events(events);
+    #[cfg(feature = "phone")]
+    crate::phone::demo_result(s);
     tx.animated();
     s.ticker.next = now + 4.0;
     tx.wake_after(Duration::from_secs(4));

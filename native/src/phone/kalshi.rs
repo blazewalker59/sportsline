@@ -170,6 +170,32 @@ pub fn leg_dots(legs: &[Leg], k: Sig) -> El {
     if legs.len() > SHOWN { r.child(label(format!("+{}", legs.len() - SHOWN), k)) } else { r }
 }
 
+/// A combo as a bar with a part for each Leg: green once it's won, red where it's lost, and one still to play as full as
+/// its Odds.
+pub fn leg_bar(legs: &[Leg], h: f32, k: Sig) -> El {
+    let count = |state: &str| legs.iter().filter(|l| l.state() == state).count();
+    let said = format!("{} legs: {} won, {} lost, {} to play", legs.len(), count("won"), count("lost"), count("pending"));
+    let mut r = row().key("leg-bar").role("img").label(said).w_full().min_w(0.0).gap(4.0);
+    let cell = k.glass.map_or(k.well, |g| g.cell);
+    for l in legs {
+        let part = row().w(0.0).grow(1.0).min_w(0.0).h(h).radius(h / 3.0);
+        r = r.child(match l.state() {
+            "won" => part.fill(k.gain),
+            "lost" => part.fill(k.negative),
+            state => {
+                let share = if state == "between" { 1.0 } else { l.chance.unwrap_or(0.0).clamp(0.0, 1.0) as f32 };
+                let ink = if state == "between" { k.muted } else { k.fg };
+                let mut p = part.fill(cell).clip_rounded(h / 3.0);
+                if share > 0.0 {
+                    p = p.child(el().w(0.0).grow(share).h(h).radius(h / 3.0).fill(ink));
+                }
+                p.child(el().w(0.0).grow(1.0 - share).h(h))
+            }
+        });
+    }
+    r
+}
+
 /// A stat's count against its line; "No" shows the room left instead. Settled, only the count.
 pub fn progress(p: &Progress, side: &str, settled: bool, thin: bool, k: Sig) -> El {
     let reached = p.current >= p.target;
@@ -197,13 +223,21 @@ pub fn progress(p: &Progress, side: &str, settled: bool, thin: bool, k: Sig) -> 
         under = under.child(label(t, k));
     }
     let share = p.current.max(0.0) / p.target.max(1.0);
-    col().w_full().min_w(0.0).gap(5.0).child(segmented_meter(share, if thin { 16 } else { 20 }, thin, k).label(figure)).child(under)
+    // One part for each to get, where they can be counted.
+    let each = p.margin != Some(true) && p.target.fract() == 0.0 && (2.0..=20.0).contains(&p.target);
+    let parts = if each { p.target as usize } else { 20 };
+    col().w_full().min_w(0.0).gap(6.0).child(segmented_meter(share, parts, thin, k).label(figure)).child(under)
 }
 
-/// The Odds as a meter, and under it: now, when they got in, and what cashing out would bring.
+/// The Odds as a line from when they got in, and under it: when that was, and what cashing out would bring.
 pub fn odds_meter(p: &Prediction, f: Frame, k: Sig) -> Option<El> {
     let now = p.chance?;
-    let mut under = row().w_full().min_w(0.0).gap(8.0).justify_between().flex_wrap().child(label(format!("Odds {}", pct(now)), k));
+    let ground = k.glass.map_or(k.surface, |g| g.bottom);
+    let line = super::line::odds::line(p, [f.width - 34.0, 58.0], ground, live(p), k);
+    let mut under = row().w_full().min_w(0.0).gap(8.0).justify_between().flex_wrap();
+    if line.is_none() {
+        under = under.child(label(format!("Odds {}", pct(now)), k));
+    }
     if let Some(e) = p.entry_chance {
         under = under.child(label(format!("Got in at {}", pct(e)), k));
     }
@@ -215,9 +249,12 @@ pub fn odds_meter(p: &Prediction, f: Frame, k: Sig) -> Option<El> {
         k,
     ));
     let segments = if f.width < 340.0 { 18 } else { 24 };
-    Some(
-        col().w_full().min_w(0.0).gap(6.0).child(segmented_meter(now, segments, false, k).label(format!("Odds {}", pct(now)))).child(under),
-    )
+    // The line runs to the panel's edges.
+    let drawn = match line {
+        Some(l) => row().mx(-16.0).child(l),
+        None => segmented_meter(now, segments, false, k).label(format!("Odds {}", pct(now))),
+    };
+    Some(col().w_full().min_w(0.0).gap(6.0).child(drawn).child(under))
 }
 
 // ---------------------------------------------------------------- Figures

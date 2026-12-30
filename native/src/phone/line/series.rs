@@ -396,6 +396,22 @@ impl Series {
         Some(Series { axis, marks, now: t, live })
     }
 
+    /// The same line for a Prediction: its Odds over time, with what they got in at as level. In points of a percent;
+    /// `points` are (when, chance), in order.
+    pub fn of_odds(points: &[(f64, f64)], entry: f64, live: bool) -> Option<Series> {
+        const LONG: f32 = 48.0;
+        let (first, last) = (points.first()?, points.last()?);
+        if last.0 <= first.0 {
+            return None;
+        }
+        let at = |t: f64| ((t - first.0) / (last.0 - first.0)) as f32 * LONG;
+        let mark = |(t, c): &(f64, f64)| {
+            let d = (c - entry) * 100.0;
+            Mark { t: at(*t), away: d.max(0.0), home: (-d).max(0.0), gap: false }
+        };
+        Some(Series { axis: Axis { league: League::Nba, lengths: vec![LONG] }, marks: points.iter().map(mark).collect(), now: LONG, live })
+    }
+
     /// Where what's known begins.
     pub fn from(&self) -> f32 {
         self.marks.first().map_or(0.0, |m| m.t)

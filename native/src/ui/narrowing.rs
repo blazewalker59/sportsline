@@ -91,7 +91,8 @@ pub(crate) fn phone_card(s: &State, n: &Narrow, width: f32, k: Sig) -> Option<El
     let (said, body) = match n {
         Narrow::Prediction(id) => {
             let p = s.preds.ready()?.0.predictions.iter().find(|p| &p.id == id)?;
-            (prediction_label(p), prediction_body(p, true, k))
+            let body = crate::phone::prediction_card(p, width, k);
+            return Some(phone_panel(card_key(narrow_key(n), prediction_label(p), on, body).w(width), on, k));
         }
         Narrow::Matchup(id) => {
             let l = s.fantasy.ready()?.leagues.iter().find(|l| &l.id == id)?;
@@ -100,15 +101,22 @@ pub(crate) fn phone_card(s: &State, n: &Narrow, width: f32, k: Sig) -> Option<El
             (matchup_label(l, m, in_play), matchup_body(l, m, in_play, true, k))
         }
     };
-    let c = panel_look(card_key(narrow_key(n), said, on, body).w(width), k);
-    Some(if on { c.border(2.0, k.fg) } else { c.border(1.0, k.border) })
+    Some(phone_panel(card_key(narrow_key(n), said, on, body).w(width), on, k))
 }
 
 /// An open Prediction as its card reads, `width` across, on a Player's or Team's screen.
 #[cfg(feature = "phone")]
 pub(crate) fn prediction_card(p: &Prediction, width: f32, k: Sig) -> El {
     let c = col().key(format!("prediction-{}", p.id)).role("listitem").label(prediction_label(p));
-    panel_look(c, k).w(width).min_w(0.0).padding(14.0).gap(10.0).radius(16.0).border(1.0, k.border).child(prediction_body(p, true, k))
+    phone_panel(c.w(width).min_w(0.0).padding(14.0), false, k).child(crate::phone::prediction_card(p, width, k))
+}
+
+/// A card in the phone's glass, ringed when it's what the feed shows.
+#[cfg(feature = "phone")]
+fn phone_panel(e: El, on: bool, k: Sig) -> El {
+    let Some(g) = k.glass else { return panel_look(e, k) };
+    let e = e.radius(18.0).fill(g.top).gradient(g.top, g.bottom).clip_rounded(18.0);
+    if on { e.border(2.0, k.fg) } else { e.border_gradient(1.0, g.rim_top, g.rim_bottom) }
 }
 
 /// The cards' own keys: ↑ ↓ a row up or down (the group's arrows move one card), Esc widens.

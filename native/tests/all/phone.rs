@@ -151,7 +151,17 @@ fn a_score_moves_and_then_everything_rests() {
     for _ in 0..120 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(!rt.animating(), "at rest with eight live Games");
+    let n = drawings(&mut rt, 60);
+    assert!(!rt.animating() && n == 0, "at rest with eight live Games: {n} drawings in 60 frames");
+}
+
+/// How many of the lines' drawings the next `n` frames take.
+fn drawings(rt: &mut Runtime<State>, n: usize) -> u64 {
+    let was = sportsline::phone::line::stage::drawn();
+    for _ in 0..n {
+        rt.frame(1.0 / 60.0);
+    }
+    sportsline::phone::line::stage::drawn() - was
 }
 
 /// The keys under the line take it to each key play, the score with it, and past the last one is now.
@@ -905,7 +915,7 @@ fn predictions_open_from_their_cards_and_the_portfolio() {
     assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (2, 0), "it isn't one of the shared history's");
     // Its Game, under it, then on; back to it.
     assert!(rect(&rt, "latest-plays").is_some(), "the Game's Plays were read");
-    go(&mut rt, "leg-game-0");
+    go(&mut rt, "open-game");
     assert_eq!(*rt.state.phone.nav.top(), Page::Game("gm_bos_nyk".into()));
     assert_eq!((rt.state.phone.nav.depth(), rt.state.pane.stack.len()), (3, 1));
     rt.update(nav::back);
@@ -931,6 +941,26 @@ fn predictions_open_from_their_cards_and_the_portfolio() {
     assert_eq!(*rt.state.phone.nav.top(), Page::Predictions);
     go(&mut rt, "settled-pr_4");
     assert!(rect(&rt, "prediction-result").is_some() && rect(&rt, "prediction-odds").is_none());
+}
+
+/// A Leg that's won while its combo is open is news: a stroke, then rest. The same found on opening isn't.
+#[test]
+fn a_leg_won_moves_and_then_rests() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    open(&mut rt, Page::Prediction("pr_3".into()));
+    let run = drawings;
+    run(&mut rt, 120);
+    let idle = run(&mut rt, 60);
+    rt.update(|s, tx| {
+        let Load::Ready((all, _)) = &mut s.preds else { panic!("Predictions") };
+        let p = all.predictions.iter_mut().find(|p| p.id == "pr_3").unwrap();
+        (p.legs[1].status, p.legs[1].chance) = ("won".into(), None);
+        tx.request_poll();
+    });
+    let moving = run(&mut rt, 60);
+    run(&mut rt, 120);
+    let after = run(&mut rt, 60);
+    assert!(idle < 5 && moving > 30 && after < 5, "at rest {idle}, the stroke {moving}, after {after}, of 60 frames");
 }
 
 #[test]
@@ -1542,5 +1572,5 @@ fn old_prices_sales_and_split_legs_read_true() {
     open(&mut rt, Page::Prediction("pr_3".into()));
     let one = said(&rt).to_uppercase();
     assert!(one.contains("ODDS 8M AGO") && one.contains("WORTH 8M AGO") && !one.contains("CASH OUT NOW"), "{one}");
-    assert!(one.contains("LEG 1 · SETTLED IN BETWEEN · 73%"), "{one}");
+    assert!(one.contains("SETTLED IN BETWEEN") && one.contains("73%"), "{one}");
 }

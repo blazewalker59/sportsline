@@ -8,8 +8,9 @@ use rune::{El, Tx, col, el, icon, row, text};
 
 use super::game::{cell, linescore};
 use super::kalshi::*;
+use super::line::stage;
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, ask, icons, odds, play_text, predictions, timeline};
+use super::{Frame, TOUCH, ask, icons, kalshi, odds, play_text, predictions, timeline};
 use crate::api::accounts::{Leg, Prediction};
 use crate::api::{GameBox, GameDetail, GameSummary, ItemKind};
 use crate::app::{Load, State};
@@ -50,12 +51,13 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
         let ink = |t: &crate::api::TeamRef| nav::wash(t.colors.as_ref(), f.k);
         nav::crown(ink(a), b.map_or(ink(a), ink), f)
     });
-    body = body
-        .child(head(p, f, k))
-        .child(money_card(p, f, k))
-        .child(on_kalshi(s, p, f, k))
-        .child(odds::chart(s, p, f, k))
-        .child(legs(s, p, f, k));
+    body = body.child(head(p, f, k)).child(on_kalshi(s, p, f, k));
+    // A combo is its Legs; a single is its Odds.
+    body = if combo {
+        body.child(legs(s, p, f, k)).child(odds::chart(s, p, f, k))
+    } else {
+        body.child(odds::chart(s, p, f, k)).child(legs(s, p, f, k))
+    };
     body = body.children(games(s, p, f, k));
     finish(crown, body)
 }
@@ -72,22 +74,24 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
     stake = stake.child(wrapping(said).font(LABEL_3XS.lh(15.0)).color(k.muted).w(0.0).grow(1.0));
     let c = panel(k)
         .key("prediction-head")
+        .drawn_rect_into(&stage::spot("bet"))
         .padding(16.0)
         .gap(10.0)
         .child(stake)
         .child(title(&p.side, &p.title, TextStyle::new(18.0, 700.0).lh(24.0), k).key("prediction-title").role("heading"));
     if p.status != "open" {
-        let won = if p.result.as_deref() == Some("won") { "●" } else { "○" };
-        let mut r = row()
-            .key("prediction-result")
-            .gap(6.0)
-            .flex_wrap()
-            .child(text(format!("{won} {}", p.outcome())).font(TEXT_SM_SEMI).color(k.fg));
+        // How it came out, as large as its Odds were.
+        let mut r = col().key("prediction-result").w_full().min_w(0.0).gap(4.0);
         if let Some(d) = p.pnl {
-            r = r.child(text(format!("· {}", change(d))).font(TEXT_SM_SEMI).color(money_ink(d, k)));
+            r = r.child(kalshi::figure(change(d), 56.0, f.width - 66.0).color(money_ink(d, k)));
         }
-        r = r.children(p.sold_early().map(|t| text(format!("· {t}")).font(TEXT_SM).color(k.muted)));
-        return c.child(r);
+        let mut said = p.outcome().to_string();
+        if let Some(t) = p.sold_early() {
+            said += &format!(" · {t}");
+        }
+        let c = c.child(r.child(wrapping(said).font(TEXT_SM_SEMI).color(k.fg)));
+        let c = if combo && !p.legs.is_empty() { c.child(leg_bar(&p.legs, 10.0, k)) } else { c };
+        return c.child(el().w_full().h(1.0).fill(k.border)).child(money_row(p, f, k));
     }
     let size = if f.width < 330.0 { 56.0 } else { 76.0 };
     let mut now = row().items_end().child(
@@ -102,7 +106,9 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
         let mv = ((c - e) * 100.0).round();
         since = since.child(label(format!("{} {} pts from {}", arrow(mv), mv.abs(), pct(e)), k)).child(label("when you got in", k));
     }
-    c.child(row().w_full().min_w(0.0).gap(12.0).justify_between().items_end().flex_wrap().child(now).child(since))
+    let c = c.child(row().w_full().min_w(0.0).gap(12.0).justify_between().items_end().flex_wrap().child(now).child(since));
+    let c = if combo && !p.legs.is_empty() { c.child(leg_bar(&p.legs, 10.0, k)) } else { c };
+    c.child(el().w_full().h(1.0).fill(k.border)).child(money_row(p, f, k))
 }
 
 /// What can be done with it on Kalshi.
@@ -112,25 +118,25 @@ fn on_kalshi(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
         let cash = super::cash_out::key(s, p, k);
         // Side by side where there's room for both names.
         return if f.width < 360.0 {
-            col().w_full().gap(8.0).child(cash).child(kalshi(&p.id, k))
+            col().w_full().gap(8.0).child(cash).child(open_kalshi(&p.id, k))
         } else {
             let half = |e: El| col().w(0.0).grow(1.0).min_w(0.0).child(e);
-            row().w_full().min_w(0.0).gap(8.0).child(half(kalshi(&p.id, k))).child(half(cash))
+            row().w_full().min_w(0.0).gap(8.0).child(half(open_kalshi(&p.id, k))).child(half(cash))
         };
     }
     // Side by side where there's room for both names.
     match super::share::key(s, p, k) {
-        Some(share) if f.width < 360.0 => col().w_full().gap(8.0).child(share).child(kalshi(&p.id, k)),
+        Some(share) if f.width < 360.0 => col().w_full().gap(8.0).child(share).child(open_kalshi(&p.id, k)),
         Some(share) => {
             let half = |e: El| col().w(0.0).grow(1.0).min_w(0.0).child(e);
-            row().w_full().min_w(0.0).gap(8.0).child(half(kalshi(&p.id, k))).child(half(share))
+            row().w_full().min_w(0.0).gap(8.0).child(half(open_kalshi(&p.id, k))).child(half(share))
         }
-        None => kalshi(&p.id, k),
+        None => open_kalshi(&p.id, k),
     }
 }
 
 /// Its own page on Kalshi; the Viewer's portfolio there for a combo.
-fn kalshi(id: &str, k: Sig) -> El {
+fn open_kalshi(id: &str, k: Sig) -> El {
     let id = id.to_string();
     row()
         .key("open-kalshi")
@@ -145,10 +151,11 @@ fn kalshi(id: &str, k: Sig) -> El {
         )
 }
 
-fn money_card(p: &Prediction, f: Frame, k: Sig) -> El {
+/// What it cost, pays, and is worth now.
+fn money_row(p: &Prediction, f: Frame, k: Sig) -> El {
     let value = |t: String| text(t).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg);
     let first = if p.status == "open" {
-        ("Max payout", value(money(p.most())), None)
+        ("Max payout", row().child(value(money(p.most())).drawn_rect_into(&stage::spot("pays"))), None)
     } else {
         let held = if p.contracts.fract() == 0.0 { num(p.contracts) } else { format!("{:.2}", p.contracts) };
         ("Contracts", value(held), None)
@@ -164,11 +171,8 @@ fn money_card(p: &Prediction, f: Frame, k: Sig) -> El {
         (worth.as_str(), value(p.value.map_or("—".into(), money)), up)
     };
     let cost = ("Cost", value(money(p.cost)), None);
-    panel(k).key("prediction-money").padding(16.0).child(facts(
-        if p.status == "open" { vec![last, first, cost] } else { vec![first, cost, last] },
-        f,
-        k,
-    ))
+    let cells = if p.status == "open" { vec![last, first, cost] } else { vec![first, cost, last] };
+    row().key("prediction-money").w_full().min_w(0.0).child(facts(cells, f, k))
 }
 
 // ---------------------------------------------------------------- Legs
@@ -179,39 +183,39 @@ fn legs(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
     let count = combo.then(|| label(format!("{done} of {} settled", p.legs.len()), k));
     let head = if combo { format!("{} legs", p.legs.len()) } else { "Market".into() };
     let mut c = col().key("legs").w_full().min_w(0.0).gap(8.0);
-    if p.legs.is_empty() {
-        return c; // an old one, kept without them
+    // An old one was kept without them; and one on a Game, with nothing to count, is that Game, under this.
+    if p.legs.is_empty() || !combo && p.legs.iter().all(|l| l.progress.is_none() && l.player_id.is_none() && l.game.is_some()) {
+        return c;
     }
     c = c.child(section_label(head, None, count, k));
     // Each Leg's own Team, unless the whole screen is one Team's.
     let pips = !matches!(teams(&p.legs), Some((_, None)));
+    let mut all = panel(k).key("leg-list");
     for (i, l) in p.legs.iter().enumerate() {
-        c = c.child(leg(s, p, l, i, pips, f, k));
+        if i > 0 {
+            all = all.child(el().w_full().h(1.0).fill(k.border));
+        }
+        all = all.child(leg(s, p, l, i, pips, f, k));
     }
-    c
+    c.child(all)
 }
 
 fn leg(s: &State, p: &Prediction, l: &Leg, i: usize, pips: bool, f: Frame, k: Sig) -> El {
     let combo = p.kind == "combo";
     let g = l.game.as_ref().and_then(|g| nav::fresh(s, &g.id, Some(g)));
-    let mut top = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).center_y();
-    if g.is_some_and(is_live) {
-        top = top.child(led_lit(8.0));
-    }
     let odds = l.chance.filter(|_| l.pending());
-    let state = match l.state() {
-        "won" => "Won",
-        "lost" => "Lost",
-        "between" => "Settled in between",
-        _ => "To play",
+    let figure = |t: String, ink| text(t).font(TextStyle::new(16.0, 700.0).features("\"tnum\"")).color(ink).shrink_by(0.0);
+    // How it came out, or its Odds; a single's are at the top already.
+    let now = match (l.state(), odds) {
+        ("won", _) => Some(figure("✓ Won".into(), k.gain)),
+        ("lost", _) => Some(figure("Lost".into(), k.muted)),
+        ("between", _) => {
+            let share = l.chance.map(|c| figure(pct(c), k.fg));
+            Some(col().items_end().gap(1.0).children(share).child(label("Settled in between", k)))
+        }
+        (_, Some(o)) if combo => Some(figure(pct(o), k.fg).label(format!("Odds {}", pct(o)))),
+        _ => None,
     };
-    // "Leg 2 · Odds 60%", "Leg 1 · Won"
-    let now = odds.map(|c| format!("Odds {}", pct(c))).unwrap_or_else(|| match l.chance.filter(|_| l.state() == "between") {
-        Some(c) => format!("{state} · {}", pct(c)),
-        None => state.into(),
-    });
-    top = top.child(label(if combo { format!("Leg {} · {now}", i + 1) } else { now }, k));
-    let mark = text(glyph(l.state())).font(TEXT_XS).color(if l.status == "lost" { k.muted } else { k.fg }).role("img").label(state);
     let lost = l.status == "lost";
     let mut words = title(&l.side, &l.title, TextStyle::new(15.0, 600.0).lh(20.0), k).w(0.0).grow(1.0);
     if lost {
@@ -235,15 +239,23 @@ fn leg(s: &State, p: &Prediction, l: &Leg, i: usize, pips: bool, f: Frame, k: Si
             .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(k.muted))
             .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Player(id.clone()), tx));
     }
-    let mut c = panel(k)
+    let mut c = col()
         .key(format!("leg-{i}"))
+        .drawn_rect_into(&stage::spot(&format!("leg-{i}")))
+        .w_full()
+        .min_w(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(row().w_full().min_w(0.0).gap(8.0).center_y().child(top).child(mark))
-        .child(name);
-    c = match (&l.progress, odds) {
-        (Some(pr), _) => c.child(progress(pr, &l.side, !l.pending(), false, k)),
-        (None, Some(o)) => c.child(segmented_meter(o, 20, true, k).label(format!("Odds {}", pct(o)))),
+        .child(row().w_full().min_w(0.0).gap(12.0).child(col().w(0.0).grow(1.0).min_w(0.0).child(name)).children(now));
+    // A Player's count; else its Game's line, once there is one.
+    let begun = g.filter(|g| super::game::started(g));
+    c = match (&l.progress, begun, odds) {
+        (Some(pr), ..) => c.child(progress(pr, &l.side, !l.pending(), false, k)),
+        (None, Some(g), _) => {
+            let ground = k.glass.map_or(k.surface, |g| g.bottom);
+            c.child(row().mx(-16.0).child(stage::strip(s, &i.to_string(), g, [f.width - 34.0, 62.0], ground, k)))
+        }
+        (None, None, Some(o)) => c.child(segmented_meter(o, 20, true, k).label(format!("Odds {}", pct(o)))),
         _ => c,
     };
     // A single's is the key at the top.
@@ -284,6 +296,7 @@ fn leg(s: &State, p: &Prediction, l: &Leg, i: usize, pips: bool, f: Frame, k: Si
                             .radius(10.0)
                             .child(images::league_logo(g.league, 13.0))
                             .child(predictions::game_line(g, 12.0, k))
+                            .children(on.then(|| led_lit(8.0)))
                             .child(text(standing(g)).font(TEXT_XS_SEMI).color(if on { k.live } else { k.muted })),
                     ),
             )
@@ -368,6 +381,10 @@ fn game_panel(s: &State, p: &Prediction, g: &GameSummary, f: Frame, k: Sig) -> E
         _ => return c.child(nav::waiting("the game", &[60.0, 14.0, 14.0], k)),
     };
     let mut c = c;
+    if p.kind != "combo" && super::game::started(g) {
+        let ground = k.glass.map_or(k.surface, |g| g.bottom);
+        c = c.child(row().mx(-16.0).mt(-8.0).child(stage::strip(s, "game", g, [f.width - 34.0, 72.0], ground, k)));
+    }
     if let Some((_, said)) = timeline::typing(g) {
         c = c.child(wrapping(said).font(TEXT_SM_SEMI).color(k.live));
     }

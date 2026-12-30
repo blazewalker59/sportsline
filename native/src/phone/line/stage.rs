@@ -143,6 +143,8 @@ fn goal(s: &Series, league: League, at: Option<f32>) -> Dom {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Kind {
     Tile,
+    /// A Leg's Game, within its Prediction.
+    Strip,
     Hero,
 }
 
@@ -349,6 +351,25 @@ struct Stage {
     read: (u64, u64),
     pill: Pill,
     ask: Asking,
+    /// The Prediction on screen as last seen: what's won since is news.
+    bet: Option<Bet>,
+    lands: Vec<Land>,
+    spots: HashMap<String, Live<[f32; 4]>>,
+    spots_kit: Option<Kit>,
+    dark: bool,
+}
+
+#[derive(PartialEq)]
+struct Bet {
+    id: String,
+    won: Vec<bool>,
+    all: bool,
+}
+
+/// A stroke in green: from a Leg that has just been won to what it all pays, or round the whole of it once that's won.
+struct Land {
+    at: f64,
+    leg: Option<usize>,
 }
 
 /// Asking how the scores went of tiles whose Plays aren't all here: one request for all that show.
@@ -366,6 +387,71 @@ const LINES_AT_ONCE: usize = 40;
 /// A Game still not whole is asked for again after this long, seconds.
 const ASK_AGAIN: f64 = 120.0;
 
+impl Stage {
+    /// The Prediction that's open, as it is now.
+    fn bet(&mut self, s: &State, news: bool) {
+        let bet = match s.phone.nav.top() {
+            Page::Prediction(id) => crate::phone::kalshi::find(s, id).map(|p| Bet {
+                id: id.clone(),
+                won: p.legs.iter().map(|l| l.state() == "won").collect(),
+                all: p.result.as_deref() == Some("won"),
+            }),
+            _ => None,
+        };
+        if bet == self.bet {
+            return;
+        }
+        if let (Some(was), Some(is)) = (&self.bet, &bet)
+            && news
+            && !self.still
+            && was.id == is.id
+        {
+            if is.all && !was.all {
+                self.lands = vec![Land { at: self.now, leg: None }];
+            } else if is.won.len() > 1 {
+                let new = (0..is.won.len()).filter(|i| is.won[*i] && was.won.get(*i) == Some(&false));
+                self.lands.extend(new.enumerate().map(|(n, i)| Land { at: self.now + n as f64 * 0.7, leg: Some(i) }));
+            }
+        }
+        self.bet = bet;
+    }
+
+    fn land(&self, mut shape: Shape, l: &Land, off: [f32; 4]) -> Shape {
+        let age = (self.now - l.at) as f32;
+        let rect = |name: &str| self.spots.get(name).map(Live::get).filter(|r| r[2] > 0.0);
+        let dark = self.dark;
+        let kit = match self.spots_kit {
+            Some(k) => k,
+            None => return shape,
+        };
+        let round = |[x, y, w, h]: [f32; 4]| {
+            let (l, t, r, b) = (x - off[0] + 1.5, y - off[1] + 1.5, x + w - off[0] - 1.5, y + h - off[1] - 1.5);
+            Track::new(&[[r, b - 30.0], [r, t], [l, t], [l, b], [r, b], [r, b - 30.0]], 17.0)
+        };
+        let going = Going { time: ROUND, tail: 190.0, hold: 0.0, width: 3.0 };
+        let (track, going) = match l.leg {
+            None => (rect("bet").map(round), going),
+            Some(i) => {
+                let (Some(leg), pays) = (rect(&format!("leg-{i}")), rect("pays")) else { return shape };
+                match pays.filter(|p| p[1] > 110.0 && p[1] < leg[1]) {
+                    Some(p) => {
+                        let (r, y) = (leg[0] + leg[2] - off[0] - 2.0, leg[1] + 24.0 - off[1]);
+                        let foot = p[1] + p[3] + 3.0 - off[1];
+                        let track = Track::new(&[[r - 40.0, y], [r, y], [r, foot], [p[0] - off[0], foot]], 12.0);
+                        (Some(track), Going { time: 0.75, tail: 120.0, hold: p[2], width: 3.5 })
+                    }
+                    // What it pays has gone by: round the Leg.
+                    None => (Some(round(leg)), going),
+                }
+            }
+        };
+        if let Some(t) = track.filter(|_| age >= 0.0) {
+            shape = ribbon::stroke(shape, &t, kit, age, going, dark);
+        }
+        shape
+    }
+}
+
 impl Asking {
     /// Which of these to ask for now.
     fn next(&mut self, partial: impl Iterator<Item = String>, now: f64) -> Vec<String> {
@@ -382,6 +468,8 @@ impl Asking {
 }
 
 thread_local! {
+    /// How many times anything here was drawn.
+    static DRAWN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static STAGE: RefCell<Stage> = RefCell::new(Stage::new());
 }
 
@@ -416,6 +504,11 @@ impl Stage {
                 moving: false,
             },
             ask: Asking::default(),
+            bet: None,
+            lands: vec![],
+            spots: HashMap::new(),
+            spots_kit: None,
+            dark: true,
         }
     }
 }
@@ -451,14 +544,14 @@ pub fn told(r: Result<GameLines, Error>) -> bool {
 
 /// Ask for the tiles that show with only part of their Game.
 fn ask_for_lines(s: &mut State) {
-    if !matches!(s.conn, Conn::Live) || s.page_loading || *s.phone.nav.top() != Page::Home {
+    if !matches!(s.conn, Conn::Live) || s.page_loading || !matches!(s.phone.nav.top(), Page::Home | Page::Prediction(_)) {
         return;
     }
     let ids = with(|st| {
         let now = st.now;
         let partial = |v: &Slot| {
             let started = v.series.as_ref().is_some_and(|l| l.from() > 0.0 || !l.gaps().is_empty());
-            v.kind == Kind::Tile && started
+            v.kind != Kind::Hero && started
         };
         let ids: Vec<String> = st.slots.values().filter(|v| partial(v)).map(|v| v.game.clone()).collect();
         st.ask.next(ids.into_iter(), now)
@@ -619,7 +712,7 @@ impl Stage {
         let home = dh > da;
         let on_screen = slot.on_screen(self.height);
         let figures = match slot.kind {
-            Kind::Tile => vec![(format!("{key}-0"), num(is.0)), (format!("{key}-1"), num(is.1))],
+            Kind::Tile | Kind::Strip => vec![(format!("{key}-0"), num(is.0)), (format!("{key}-1"), num(is.1))],
             Kind::Hero => vec![("score-away".into(), num(is.0)), ("score-home".into(), num(is.1))],
         };
         if !news || fresh > 2 || !on_screen {
@@ -682,6 +775,7 @@ impl Stage {
                 slot.round = (now, ev.home);
                 self.busy = now + ROUND as f64 + 0.15;
             }
+            Kind::Strip => {}
             Kind::Hero => self.strokes.push(Stroke {
                 at: now,
                 slot: ev.slot.clone(),
@@ -761,7 +855,7 @@ impl Slot {
         let since = |t: f64| (now - t) as f32;
         let mut more = false;
         if self.head != series.now {
-            if still || self.kind == Kind::Tile && since(self.round.0) > ROUND && since(self.wave) > 1.5 {
+            if still || self.kind != Kind::Hero && since(self.round.0) > ROUND && since(self.wave) > 1.5 {
                 self.head = series.now;
             } else {
                 // Half the way every 90 ms or so: there before the stroke is.
@@ -816,7 +910,7 @@ impl Slot {
     fn unstarted(&self) -> Shape {
         let [w, h] = self.size;
         let hair = rgb(if self.dark { 0x3b3b41 } else { 0xb4b3ab });
-        let y = if self.kind == Kind::Tile { h - 12.0 } else { h * 0.5 };
+        let y = if self.kind != Kind::Hero { h - 12.0 } else { h * 0.5 };
         let mut s = Shape::new();
         let mut x = 12.0;
         while x < w - 12.0 {
@@ -857,6 +951,7 @@ impl Slot {
             ground: self.ground,
             dark: self.dark,
         };
+        DRAWN.set(DRAWN.get() + 1);
         let mut end = self.end;
         let live = self.live;
         let (head, kind) = (self.head, self.kind);
@@ -876,12 +971,14 @@ impl Slot {
         }
         self.drawing.update(|mut s| {
             match kind {
-                Kind::Tile => {
-                    let line_h = 46.0;
+                Kind::Tile | Kind::Strip => {
+                    let strip = kind == Kind::Strip;
+                    let line_h = if strip { h - 10.0 } else { 46.0 };
                     let (up, down) = series.reach(0.0, series.now);
                     let m = (up.max(down) * 1.2).max(least(league));
                     let dom = Dom { a: 0.0, b: series.axis.end(), m, mid: 0.5 };
-                    let look = look([0.0, h - line_h - 6.0, w, line_h], dom, head);
+                    let foot = if strip { 5.0 } else { 6.0 };
+                    let look = look([0.0, h - line_h - foot, w, line_h], dom, head);
                     // Opened with only its last few Plays to go by: how far it's got and the lead, not a scrap of a line.
                     let far = series.axis.end();
                     let scrap = series.from() > far * 0.03 && head - series.from() < far * 0.12;
@@ -1022,6 +1119,38 @@ pub fn tile(s: &State, g: &GameSummary, size: [f32; 2], ground: Color, k: Sig) -
         let slot = &st.slots[&key];
         canvas_live(&slot.drawing).key("the-line").absolute(0.0, 0.0).size(size[0], size[1]).a11y_hidden().drawn_rect_into(&slot.rect)
     })
+}
+
+/// A Leg's Game as its line, `size` big; `name` tells it from another Leg's in the same Game.
+pub fn strip(s: &State, name: &str, g: &GameSummary, size: [f32; 2], ground: Color, k: Sig) -> El {
+    with(|st| {
+        let key = format!("strip-{name}-{}", g.id);
+        place(st, s, (Kind::Strip, &key), g, size, ground, k);
+        let slot = &st.slots[&key];
+        let name = |t: &crate::api::TeamRef| t.name.clone().unwrap_or_else(|| t.abbreviation.clone());
+        let words = slot.series.as_ref().map(|s| s.words(&name(&g.away_team), &name(&g.home_team))).unwrap_or_default();
+        el().key(key.clone())
+            .role("img")
+            .label(words)
+            .size(size[0], size[1])
+            .child(canvas_live(&slot.drawing).absolute(0.0, 0.0).size(size[0], size[1]).drawn_rect_into(&slot.rect))
+    })
+}
+
+/// How many drawings have been made so far, to tell what moves from what rests.
+pub fn drawn() -> u64 {
+    DRAWN.get()
+}
+
+/// The poll's own clock.
+#[cfg(debug_assertions)]
+pub fn clock() -> f64 {
+    with(|st| st.now)
+}
+
+/// Where something a stroke runs to or from is, by name.
+pub fn spot(name: &str) -> Live<[f32; 4]> {
+    with(|st| st.spots.entry(name.to_string()).or_insert_with(|| Live::new([0.0; 4])).clone())
 }
 
 /// What a tile's line says, beyond the score.
@@ -1226,6 +1355,8 @@ pub fn begin(f: crate::phone::Frame) {
         st.seen += 1;
         st.height = f.height;
         st.still = f.still;
+        st.dark = f.k.dark;
+        st.spots_kit = Some(super::odds::kits(f.k)[0]);
     });
 }
 
@@ -1245,6 +1376,7 @@ pub fn on_visibility(visible: bool) {
     with(|st| {
         st.queue.clear();
         st.strokes.clear();
+        st.lands.clear();
         if visible {
             st.settled = NEVER;
             st.was_on = false;
@@ -1269,7 +1401,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 tx.wake_after(Duration::ZERO);
             }
         }
-        if st.slots.is_empty() && st.figures.is_empty() {
+        if st.slots.is_empty() && st.figures.is_empty() && !matches!(s.phone.nav.top(), Page::Prediction(_)) {
+            st.bet = None;
             return false;
         }
         // Connected, in front and settled: only then is a score news.
@@ -1281,9 +1414,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         st.was_on = on;
         let news = on && now - st.settled > if s.is_demo() { 0.5 } else { SETTLING };
         st.learn(s);
+        st.bet(s, news);
         let top = s.phone.nav.top().clone();
         let shown = |slot: &Slot| match (&top, slot.kind) {
-            (Page::Home, Kind::Tile) => true,
+            (Page::Home, Kind::Tile) | (Page::Prediction(_), Kind::Strip) => true,
             (Page::Game(id), Kind::Hero) => *id == slot.game,
             _ => false,
         };
@@ -1345,13 +1479,19 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
         }
         let long = |hold| ribbon::stroke_time(TO_SCORE, hold);
-        let had = !st.strokes.is_empty();
+        let had = !st.strokes.is_empty() || !st.lands.is_empty();
+        st.lands.retain(|l| ((now - l.at) as f32) < long(1.0).max(ROUND * 1.6));
         st.strokes.retain(|s| ((now - s.at) as f32) < long(1.0));
         if had {
             let off = st.over_rect.get();
             let dark = st.slots.values().next().is_none_or(|s| s.dark);
             let (strokes, slots, figures) = (&st.strokes, &st.slots, &st.figures);
+            let st = &*st;
+            DRAWN.set(DRAWN.get() + 1);
             st.over.update(|mut shape| {
+                for l in &st.lands {
+                    shape = st.land(shape, l, off);
+                }
                 for s in strokes {
                     let (Some(slot), Some(f)) = (slots.get(&s.slot), figures.get(&s.figure)) else { continue };
                     let (r, h) = (f.rect.get(), slot.rect.get());

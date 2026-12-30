@@ -217,7 +217,11 @@ pub fn chart(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
     let live = p.status == "open";
     let said = text(pct(now)).font(TEXT_XS_SEMI).color(k.fg);
     let name = |t: &str, mark: El| row().gap(5.0).center_y().child(mark).child(label(t, k));
-    let mut names = row().max_w_full().min_w(0.0).gap(12.0).flex_wrap().child(name("Your odds", el().size(12.0, 2.0).fill(k.fg)));
+    let ink = |up: bool| if up { k.gain } else { k.negative };
+    let over = all.entry.is_none_or(|e| now >= e);
+    let line = if all.entry.is_some() { ink(over) } else { k.fg };
+    let mut names =
+        row().max_w_full().min_w(0.0).gap(12.0).flex_wrap().child(name("Your odds", el().size(12.0, 3.0).radius(1.5).fill(line)));
     if all.entry.is_some() {
         let dash = || el().size(5.0, 1.5).fill(k.muted);
         names = names.child(name("Got in", row().gap(2.0).child(dash()).child(dash())));
@@ -276,7 +280,16 @@ fn plot(p: &Prediction, d: &PredictionDetail, all: &Series, (a, b): (f64, f64), 
         line.push([x(to), y(on(to))]);
     }
     let last = line.last().copied();
-    sh = sh.stroke(line, 1.75, k.fg);
+    sh = match all.entry {
+        // Green over what they got in at, red under it.
+        Some(e) => {
+            let rect = [LEFT, TOP, right - LEFT, floor - TOP];
+            let of = |v: f32| ((1.0 - (v - TOP) / (floor - TOP)) as f64) * top;
+            let points: Vec<(f64, f64)> = line.iter().map(|q| (f64::from(q[0]), of(q[1]))).collect();
+            super::line::odds::fill(sh, &points, e, rect, top, k.glass.map_or(k.surface, |g| g.bottom), k)
+        }
+        None => sh.stroke(line, 1.75, k.fg),
+    };
     let plays: Vec<&Swing> = all.plays.iter().filter(|q| q.t >= a && q.t <= b).collect();
     for q in &plays {
         let ink = hex(d.moves[q.of].color.as_deref()).unwrap_or(k.muted);
@@ -371,15 +384,14 @@ fn reader(p: &Prediction, d: &PredictionDetail, plays: &[Swing], look: &View, k:
                 .child(text(moved).font(TEXT_XS_SEMI).color(k.fg))
         }
     };
-    well(row(), k)
+    // As the key plays under a Game's line.
+    row()
         .key("odds-reader")
         .w_full()
         .min_w(0.0)
         .min_h(76.0)
-        .padding(6.0)
-        .gap(8.0)
+        .gap(10.0)
         .center_y()
-        .radius(12.0)
         .child(step("odds-back", "Previous scoring play", &icons::CHEVRON_LEFT, at.map_or(Some(last), |i| i.checked_sub(1))))
         .child(row().w(0.0).grow(1.0).min_w(0.0).justify_center().child(middle))
         .child(step("odds-on", "Next scoring play", &icons::CHEVRON_RIGHT, at.map_or(Some(0), |i| Some(i + 1).filter(|i| *i <= last))))
