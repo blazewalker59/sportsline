@@ -276,3 +276,52 @@ fn runs_and_words() {
     assert!(words.starts_with("Knicks won by 1. ") && words.contains("the last at Q4 0:09"), "{words}");
     assert_eq!(line(&named("nhl-live")).words("Kings", "Ducks"), "Kings lead by 4. No lead changes");
 }
+
+/// Any number of recorded Games, in the fixtures' form: `GAMES=dir cargo test … real_games -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs a folder of recorded Games"]
+fn real_games() {
+    let mut bad = 0;
+    for f in std::fs::read_dir(std::env::var("GAMES").expect("GAMES")).unwrap() {
+        let f = f.unwrap().path();
+        let name = f.file_stem().unwrap().to_string_lossy().to_string();
+        let rec = recorded(&std::fs::read_to_string(&f).unwrap());
+        let Some(s) = Series::new(&rec.game, &rec.readings) else {
+            println!("{name}: no line ({})", rec.game.status);
+            continue;
+        };
+        // What's drawn is what some Play said, when it said it (two free throws at one moment are one step).
+        let made_up =
+            s.marks.iter().filter(|m| m.away + m.home > 0.0 && !rec.readings.iter().any(|r| (r.away, r.home) == (m.away, m.home))).count();
+        // Where several Plays in a row, at different moments, agree on a score, the line has it too.
+        let mut odd = vec![];
+        for w in rec.readings.windows(3).filter(|w| w.iter().all(|r| (r.away, r.home) == (w[0].away, w[0].home))) {
+            let Some(t) = place(&w[1].label, rec.game.league).map(|p| match p {
+                Place::After(n) => s.axis.start(n),
+                Place::In(x, left) => s.axis.start(x) + s.axis.length(x) - left.unwrap_or(s.axis.length(x)),
+            }) else {
+                continue;
+            };
+            let has = s.score(t);
+            let near = s.score(t - 0.02) == (w[1].away, w[1].home);
+            // Two free throws share a clock: the line stands at the second.
+            let same_moment = rec.readings.iter().any(|r| r.label == w[1].label && (r.away, r.home) == has);
+            if has != (w[1].away, w[1].home) && !near && !same_moment && rec.game.league != League::Mlb {
+                odd.push(format!("{} {}-{} drawn {}-{}", w[1].label, w[1].away, w[1].home, has.0, has.1));
+            }
+        }
+        odd.dedup();
+        let end = s.score(s.now) == (rec.game.score.away, rec.game.score.home);
+        if !end || !s.gaps().is_empty() || s.from() != 0.0 || made_up > 0 || !odd.is_empty() {
+            bad += 1;
+            println!(
+                "{name}: end {end}, from {}, gaps {:?}, {made_up} made up, {} odd: {:?}",
+                s.from(),
+                s.gaps(),
+                odd.len(),
+                &odd[..odd.len().min(3)]
+            );
+        }
+    }
+    println!("{bad} to look at");
+}
