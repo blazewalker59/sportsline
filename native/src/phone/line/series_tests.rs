@@ -46,6 +46,7 @@ fn recorded(text: &str) -> Recorded {
             away: i[2].as_f64().unwrap(),
             home: i[3].as_f64().unwrap(),
             order: i[4].as_f64().unwrap(),
+            plays: 1,
         })
         .collect();
     Recorded { game: g, readings }
@@ -71,7 +72,7 @@ fn line(r: &Recorded) -> Series {
 }
 
 fn r(label: &str, away: f64, home: f64, order: f64) -> Reading {
-    Reading { label: label.into(), away, home, order }
+    Reading { label: label.into(), away, home, order, plays: 1 }
 }
 
 #[test]
@@ -321,6 +322,45 @@ fn real_games() {
                 odd.len(),
                 &odd[..odd.len().min(3)]
             );
+        }
+    }
+    println!("{bad} to look at");
+}
+
+/// What `/games/lines` says of these readings: the first and last at each score.
+fn short(all: &[Reading], league: League) -> Vec<Reading> {
+    let mut all = all.to_vec();
+    all.sort_by(|a, b| a.order.total_cmp(&b.order));
+    let same = |a: Option<&Reading>, b: &Reading| {
+        a.is_some_and(|a| (a.away, a.home) == (b.away, b.home) && (league != League::Mlb || a.label == b.label))
+    };
+    let ends = |i: usize| !same(i.checked_sub(1).map(|j| &all[j]), &all[i]) || !same(all.get(i + 1), &all[i]);
+    let kept: Vec<usize> = (0..all.len()).filter(|i| ends(*i)).collect();
+    let stands = |n: usize| match kept.get(n + 1) {
+        Some(j) if same(Some(&all[kept[n]]), &all[*j]) => j - kept[n],
+        _ => 1,
+    };
+    (0..kept.len()).map(|n| Reading { plays: stands(n), ..all[kept[n]].clone() }).collect()
+}
+
+/// `GAMES=dir`, as above: a tile's line from the server's short answer is the one all the Plays draw.
+#[test]
+#[ignore = "needs a folder of recorded Games"]
+fn a_short_answer_draws_the_same_line() {
+    let mut bad = 0;
+    for f in std::fs::read_dir(std::env::var("GAMES").expect("GAMES")).unwrap() {
+        let f = f.unwrap().path();
+        let rec = recorded(&std::fs::read_to_string(&f).unwrap());
+        let (Some(whole), Some(quick)) =
+            (Series::new(&rec.game, &rec.readings), Series::new(&rec.game, &short(&rec.readings, rec.game.league)))
+        else {
+            continue;
+        };
+        let end = whole.axis.end();
+        let off = (0..=400).map(|i| end * i as f32 / 400.0).filter(|t| whole.score(*t) != quick.score(*t)).count();
+        if off > 0 || quick.from() > 0.0 || !quick.gaps().is_empty() || quick.axis != whole.axis {
+            bad += 1;
+            println!("{:?}: {off} of 400 moments differ, from {}, gaps {:?}", f.file_stem(), quick.from(), quick.gaps());
         }
     }
     println!("{bad} to look at");

@@ -18,9 +18,10 @@ use rune::{Color, Drag, El, Live, LiveShape, Shape, Tx, canvas_live, el, row, te
 use super::colour::{Kit, kits};
 use super::ribbon::{self, Dom, Going, Look, Track, ease_out};
 use super::series::{Reading, Series, readings};
-use crate::api::{GameSummary, League, TimelineItem};
+use crate::api::{Error, GameSummary, League, TimelineItem};
 use crate::app::{Load, State};
 use crate::live::Conn;
+use crate::phone::ask::{GameLines, PhoneAsk};
 use crate::phone::nav::{self, Page};
 use crate::timeline::is_live;
 use crate::ui::format::num;
@@ -305,6 +306,8 @@ struct Book {
     /// Another each time it changes.
     rev: u64,
     last: Option<(f64, f64)>,
+    /// How its scores went up to a Play, as the server told it: what's read of the same stretch adds nothing.
+    told: Vec<Reading>,
     /// The demo's own.
     made: Vec<Reading>,
 }
@@ -330,6 +333,37 @@ struct Stage {
     /// The Timeline and open Game last read.
     read: (u64, u64),
     pill: Pill,
+    ask: Asking,
+}
+
+/// Asking how the scores went of tiles whose Plays aren't all here: one request for all that show.
+#[derive(Default)]
+struct Asking {
+    busy: bool,
+    /// The server has no such address.
+    missing: bool,
+    /// When each Game was last asked for.
+    at: HashMap<String, f64>,
+}
+
+/// As many Games as one answer has.
+const LINES_AT_ONCE: usize = 40;
+/// A Game still not whole is asked for again after this long, seconds.
+const ASK_AGAIN: f64 = 120.0;
+
+impl Asking {
+    /// Which of these to ask for now.
+    fn next(&mut self, partial: impl Iterator<Item = String>, now: f64) -> Vec<String> {
+        if self.busy || self.missing {
+            return vec![];
+        }
+        let mut ids: Vec<String> = partial.filter(|id| self.at.get(id).is_none_or(|t| now - t > ASK_AGAIN)).collect();
+        ids.sort();
+        ids.truncate(LINES_AT_ONCE);
+        self.busy = !ids.is_empty();
+        self.at.extend(ids.iter().map(|id| (id.clone(), now)));
+        ids
+    }
 }
 
 thread_local! {
@@ -366,7 +400,56 @@ impl Stage {
                 k: None,
                 moving: false,
             },
+            ask: Asking::default(),
         }
+    }
+}
+
+/// How the Games' scores went, answered. A server without it is asked no more until the app starts again.
+pub fn told(r: Result<GameLines, Error>) -> bool {
+    with(|st| {
+        st.ask.busy = false;
+        match r {
+            Ok(lines) => {
+                for g in lines.games {
+                    let book = st.books.entry(g.game_id).or_default();
+                    let one = |(order, label, away, home, plays): (f64, String, f64, f64, usize)| Reading {
+                        label,
+                        away,
+                        home,
+                        order,
+                        plays: plays.max(1),
+                    };
+                    book.told = g.scores.into_iter().map(one).collect();
+                    book.rev += 1;
+                }
+                true
+            }
+            Err(e) => {
+                st.ask.missing = e.is_unsupported();
+                crate::log::info("lines", format!("not read: {e}"));
+                false
+            }
+        }
+    })
+}
+
+/// Ask for the tiles that show with only part of their Game.
+fn ask_for_lines(s: &mut State) {
+    if !matches!(s.conn, Conn::Live) || s.page_loading || *s.phone.nav.top() != Page::Home {
+        return;
+    }
+    let ids = with(|st| {
+        let now = st.now;
+        let partial = |v: &Slot| {
+            let started = v.series.as_ref().is_some_and(|l| l.from() > 0.0 || !l.gaps().is_empty());
+            v.kind == Kind::Tile && started
+        };
+        let ids: Vec<String> = st.slots.values().filter(|v| partial(v)).map(|v| v.game.clone()).collect();
+        st.ask.next(ids.into_iter(), now)
+    });
+    if !ids.is_empty() {
+        crate::phone::ask::ask(s, PhoneAsk::Lines(ids));
     }
 }
 
@@ -415,6 +498,7 @@ impl Stage {
             if self.read.1 != p {
                 self.read.1 = p;
                 let book = self.books.entry(id.clone()).or_default();
+                book.told.clear();
                 book.read = d.items.iter().map(|i| (i.id.clone(), readings([i]).pop())).collect();
                 book.rev += 1;
                 self.read.0 = 0; // and what the Timeline has since
@@ -438,7 +522,7 @@ impl Stage {
                     && let Some(sit) = &g.situation
                 {
                     let order = book.read.values().flatten().map(|r| r.order).fold(0.0, f64::max) + 0.001;
-                    let r = Reading { label: sit.segment_label.clone(), away: score.0, home: score.1, order };
+                    let r = Reading { label: sit.segment_label.clone(), away: score.0, home: score.1, order, plays: 1 };
                     book.read.insert(format!("at {} {}", num(score.0), num(score.1)), Some(r));
                     book.rev += 1;
                 }
@@ -472,8 +556,11 @@ impl Stage {
     }
 
     fn series_of(&self, g: &GameSummary) -> Option<Series> {
-        let read: Vec<Reading> =
-            self.books.get(&g.id).map(|b| b.read.values().flatten().chain(&b.made).cloned().collect()).unwrap_or_default();
+        let all = |b: &Book| {
+            let upto = b.told.last().map_or(f64::MIN, |r| r.order);
+            b.told.iter().chain(b.read.values().flatten().filter(|r| r.order > upto)).chain(&b.made).cloned().collect()
+        };
+        let read: Vec<Reading> = self.books.get(&g.id).map(all).unwrap_or_default();
         Series::new(g, &read)
     }
 
@@ -1085,6 +1172,9 @@ pub fn on_visibility(visible: bool) {
 /// again (a figure has cooled, a plate is due or done).
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let visible = tx.window_visible();
+    if visible {
+        ask_for_lines(s);
+    }
     with(|st| {
         let dt = ((now - st.now) as f32).clamp(0.0, 0.05);
         let was = st.now;
@@ -1206,4 +1296,25 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         again
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_ask_together_and_not_again_at_once() {
+        let mut a = Asking::default();
+        let ids = || (0..50).map(|i| format!("gm_{i:02}"));
+        assert_eq!(a.next(ids(), 0.0).len(), LINES_AT_ONCE);
+        assert!(a.next(ids(), 1.0).is_empty(), "one on its way");
+        a.busy = false;
+        assert_eq!(a.next(ids(), 1.0).len(), 10, "the rest");
+        a.busy = false;
+        assert!(a.next(ids(), 2.0).is_empty() && !a.busy);
+        assert_eq!(a.next(ids(), ASK_AGAIN + 0.5).len(), LINES_AT_ONCE);
+        a.busy = false;
+        a.missing = true;
+        assert!(a.next(ids(), 1.0e6).is_empty(), "a server without it isn't asked again");
+    }
 }

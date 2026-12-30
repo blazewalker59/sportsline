@@ -192,6 +192,8 @@ pub enum PhoneAsk {
         day: String,
         ids: Vec<String>,
     },
+    /// How these Games' scores went, for tiles whose Plays aren't all here.
+    Lines(Vec<String>),
 }
 
 type Done<T> = Result<T, ActionError>;
@@ -212,6 +214,20 @@ pub enum PhoneAnswer {
     AlertsOff(Done<()>),
     Again { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>), Error> },
     Shown { query: TimelineQuery, day: String, result: Result<(TimelinePage, Vec<GameSummary>, Vec<TimelineStakes>), Error> },
+    Lines(Result<GameLines, Error>),
+}
+
+/// `GET /games/lines?games=`: `[sequence, segment label, away, home, plays]`, the first and last Play at each score.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct GameLines {
+    pub games: Vec<GameLine>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameLine {
+    pub game_id: String,
+    pub scores: Vec<(f64, String, f64, f64, usize)>,
 }
 
 /// The server answered, and has no such address.
@@ -260,6 +276,7 @@ fn send<T: Transport + ?Sized>(t: &T, a: PhoneAsk) -> Option<PhoneAnswer> {
         | PhoneAsk::Search(_)
         | PhoneAsk::Teams(_)
         | PhoneAsk::Again { .. }
+        | PhoneAsk::Lines(_)
         | PhoneAsk::Shown { .. } => return None,
     })
 }
@@ -293,6 +310,7 @@ impl PhoneAsk {
                 });
                 PhoneAnswer::Shown { query, day, result }
             }
+            PhoneAsk::Lines(ids) => PhoneAnswer::Lines(c.get("/api/v1/games/lines", &[("games", ids.join(",").as_str())])),
             a => send(c, a).expect("every other ask is a POST"),
         }
     }
@@ -319,6 +337,7 @@ impl PhoneAsk {
                 PhoneAnswer::Teams(leagues, Ok(teams))
             }
             PhoneAsk::Again { query, day } => PhoneAnswer::Again { query, day, result: Err(Error::Transport("the demo".into())) },
+            PhoneAsk::Lines(_) => PhoneAnswer::Lines(Ok(GameLines::default())),
             // The demo's own, as they are.
             PhoneAsk::Shown { query, .. } => {
                 PhoneAnswer::Shown { query, day: String::new(), result: Err(Error::Transport("the demo".into())) }
@@ -689,6 +708,7 @@ impl State {
             PhoneAnswer::AlertsOff(r) => alerts::turned_off(self, r),
             PhoneAnswer::Search(q, r) => return super::following::found(self, &q, r),
             PhoneAnswer::Teams(leagues, r) => return super::following::teams(self, &leagues, r),
+            PhoneAnswer::Lines(r) => return super::line::stage::told(r),
             PhoneAnswer::Links(id, r) => {
                 if let Err(e) = &r {
                     log::info("kalshi", format!("no links for {id}: {e}"));
@@ -841,6 +861,13 @@ mod tests {
             );
             assert!(t.0.borrow().iter().all(|(p, _, b)| p == "/api/v1/fantasy/leagues" && *b == json!({})), "nothing to save is sent");
         }
+    }
+
+    #[test]
+    fn game_lines_read_as_the_server_writes_them() {
+        let l: GameLines =
+            serde_json::from_value(json!({ "games": [{ "gameId": "gm_1", "scores": [[12, "Q1 11:50", 0, 3, 2]] }] })).unwrap();
+        assert_eq!(l.games[0].scores, [(12.0, "Q1 11:50".to_string(), 0.0, 3.0, 2)]);
     }
 
     #[test]

@@ -14,6 +14,8 @@ pub struct Reading {
     pub home: f64,
     /// Its place among the others.
     pub order: f64,
+    /// How many Plays it stands for: itself, and those straight after that say the same.
+    pub plays: usize,
 }
 
 /// Where a segment's label puts a moment.
@@ -253,10 +255,10 @@ pub struct Series {
 
 /// Each reading keeps its place only if it agrees with the rest: neither Team's score ever falls. What a Source gets
 /// wrong for a moment, high or low, is outvoted by the readings round it, and nothing beats the Game's own score.
-fn agreeing(all: Vec<(f32, f64, f64)>, now: Score) -> Vec<(f32, f64, f64)> {
+fn agreeing(all: Vec<(f32, f64, f64, usize)>, now: Score) -> Vec<(f32, f64, f64)> {
     // Runs of one score, so a whole Game is a couple of hundred.
     let mut runs: Vec<(f64, f64, usize, usize)> = vec![];
-    for (i, (_, a, h)) in all.iter().enumerate() {
+    for (i, (_, a, h, _)) in all.iter().enumerate() {
         if *a > now.away || *h > now.home {
             continue;
         }
@@ -268,7 +270,8 @@ fn agreeing(all: Vec<(f32, f64, f64)>, now: Score) -> Vec<(f32, f64, f64)> {
     let mut best: Vec<(usize, Option<usize>)> = Vec::with_capacity(runs.len());
     for (i, r) in runs.iter().enumerate() {
         let from = (0..i).filter(|j| runs[*j].0 <= r.0 && runs[*j].1 <= r.1).max_by_key(|j| best[*j].0);
-        best.push((r.3 - r.2 + from.map_or(0, |j| best[j].0), from));
+        let plays: usize = all[r.2..r.3].iter().map(|x| x.3).sum();
+        best.push((plays + from.map_or(0, |j| best[j].0), from));
     }
     let mut at = (0..runs.len()).max_by_key(|i| best[*i].0);
     let mut kept = vec![];
@@ -276,7 +279,7 @@ fn agreeing(all: Vec<(f32, f64, f64)>, now: Score) -> Vec<(f32, f64, f64)> {
         kept.push(i);
         at = best[i].1;
     }
-    kept.into_iter().rev().flat_map(|i| all[runs[i].2..runs[i].3].to_vec()).collect()
+    kept.into_iter().rev().flat_map(|i| all[runs[i].2..runs[i].3].iter().map(|x| (x.0, x.1, x.2)).collect::<Vec<_>>()).collect()
 }
 
 impl Series {
@@ -307,22 +310,31 @@ impl Series {
         });
         // Without a clock (an inning, college overtime), a segment's readings share it out in the order they came, up
         // to now in the one being played.
-        let mut all: Vec<(f32, f64, f64)> = Vec::with_capacity(placed.len());
+        let mut all: Vec<(f32, f64, f64, usize)> = Vec::with_capacity(placed.len());
         let mut i = 0;
         while i < placed.len() {
-            let untimed = |p: Place| matches!(p, Place::In(s, left) if left.is_none() || (g.league == League::Cfb && s >= 4));
+            let untimed = |p: Place| match (g.league, p) {
+                (League::Mlb, Place::In(..)) => true,
+                (League::Cfb, Place::In(s, _)) => s >= 4,
+                // A shootout. Any other segment without its clock is one starting.
+                (League::Nhl, Place::In(s, None)) => s >= 4,
+                _ => false,
+            };
             if let (Place::In(seg, _), true) = (placed[i].0, untimed(placed[i].0)) {
                 let n = placed[i..].iter().take_while(|p| matches!(p.0, Place::In(s, _) if s == seg) && untimed(p.0)).count();
                 let to = match now {
                     Some(t) if t >= axis.start(seg) && t < axis.start(seg) + axis.length(seg) => t - axis.start(seg),
                     _ => axis.length(seg),
                 };
-                for (k, (_, r)) in placed[i..i + n].iter().enumerate() {
-                    all.push((axis.start(seg) + to * (k as f32 + 0.5) / n as f32, r.away, r.home));
+                let plays: usize = placed[i..i + n].iter().map(|p| p.1.plays).sum();
+                let mut k = 0;
+                for (_, r) in &placed[i..i + n] {
+                    all.push((axis.start(seg) + to * (k as f32 + 0.5) / plays as f32, r.away, r.home, r.plays));
+                    k += r.plays;
                 }
                 i += n;
             } else {
-                all.push((at(placed[i].0), placed[i].1.away, placed[i].1.home));
+                all.push((at(placed[i].0), placed[i].1.away, placed[i].1.home, placed[i].1.plays));
                 i += 1;
             }
         }
@@ -504,6 +516,7 @@ pub fn readings<'a>(items: impl IntoIterator<Item = &'a TimelineItem>) -> Vec<Re
             away: i.score.away,
             home: i.score.home,
             order: i.sequence,
+            plays: 1,
         })
         .collect()
 }

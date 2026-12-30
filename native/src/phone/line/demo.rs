@@ -61,7 +61,7 @@ pub fn history(g: &GameSummary, known: &[Reading]) -> Vec<Reading> {
     let mut out = vec![];
     let mut say = |t: f32, a: f64, h: f64| {
         let order = f64::from(t) / 1000.0 - 1.0 + out.len() as f64 * 1e-6;
-        out.push(Reading { label: tell(t, g.league), away: a, home: h, order });
+        out.push(Reading { label: tell(t, g.league), away: a, home: h, order, plays: 1 });
     };
     for w in stops.windows(2) {
         let ((t0, mut a, mut h), (t1, a1, h1)) = (w[0], w[1]);
@@ -89,7 +89,7 @@ pub fn history(g: &GameSummary, known: &[Reading]) -> Vec<Reading> {
     while t < end {
         let last = scored.iter().rev().find(|r| moment(&r.label, g.league).is_some_and(|x| x <= t));
         let (a, h) = last.map_or((0.0, 0.0), |r| (r.away, r.home));
-        out.push(Reading { label: tell(t, g.league), away: a, home: h, order: f64::from(t) / 1000.0 - 1.0 });
+        out.push(Reading { label: tell(t, g.league), away: a, home: h, order: f64::from(t) / 1000.0 - 1.0, plays: 1 });
         t += 0.5;
     }
     out
