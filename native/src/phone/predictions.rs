@@ -48,6 +48,8 @@ pub struct Look {
     pub games: HashMap<String, Load<Box<GameDetail>>>,
     /// Which of a Prediction's Games is open, once the Viewer has chosen (None: all shut).
     pub open_game: HashMap<String, Option<String>>,
+    /// The combo's Leg that's open: whose, and which.
+    pub open_leg: Option<(String, usize)>,
     /// Each odds chart's window and the play picked on it.
     pub odds: HashMap<String, odds::View>,
     asked: Option<Instant>,
@@ -171,6 +173,11 @@ pub fn games(p: &Prediction) -> Vec<&GameSummary> {
 
 /// The one that's open: the Viewer's choice, else one being played, else the first.
 pub fn open_game(s: &State, p: &Prediction) -> Option<String> {
+    // A combo's is only read for the Leg that's open, for its Player's line.
+    if p.kind == "combo" {
+        let l = p.legs.get(super::legs::open_leg(s, p)?)?;
+        return l.game.as_ref().filter(|_| l.player_id.is_some()).map(|g| g.id.clone());
+    }
     if let Some(chosen) = s.phone.predictions.open_game.get(&p.id) {
         return chosen.clone();
     }
@@ -518,16 +525,9 @@ fn open_panel(s: &State, p: &Prediction, f: Frame) -> El {
 
 /// Whether its title takes two lines on a card that wide.
 pub(crate) fn wraps(p: &Prediction, width: f32) -> bool {
-    // Inter's semibold at 14, near enough; a title it's wrong about still shows whole.
-    let wide = |c: char| match c {
-        ' ' | 'i' | 'l' | 'j' | 'I' | '.' | ',' | ':' | '\'' | '’' => 3.9,
-        'f' | 't' | 'r' | '-' | '(' | ')' => 5.4,
-        'm' | 'w' | 'M' | 'W' | '%' => 12.0,
-        c if c.is_uppercase() => 9.9,
-        _ => 8.4,
-    };
+    // Near enough; a title it's wrong about still shows whole.
     let not = if p.side == "no" { "Not: " } else { "" };
-    not.chars().chain(p.title.chars()).map(wide).sum::<f32>() * 0.97 > width - 28.0
+    super::legs::width_of(&format!("{not}{}", p.title)) > width - 28.0
 }
 
 /// An open one as a card `width` across: what it is, where it stands, its Odds and what cashing out would make, and its

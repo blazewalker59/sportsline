@@ -866,28 +866,32 @@ fn race_points(s: &State, id: &str, m: &Matchup) -> Option<Vec<RacePoint>> {
     Some(points)
 }
 
-/// The race as two small lines, for the row it opens from (the phone's), and what it says.
+/// How far along from 0 to 1, the Viewer's score, the other's.
 #[cfg(feature = "phone")]
-pub fn race_spark(s: &State, id: &str, m: &Matchup, colors: (Color, Color)) -> Option<(El, String)> {
+type RaceLine = Vec<(f64, f64, f64)>;
+
+/// The race as one line's points: how far along (quiet stretches squeezed), the Viewer's score and the other's; and what
+/// it says (the phone's).
+#[cfg(feature = "phone")]
+pub fn race_lead(s: &State, id: &str, m: &Matchup) -> Option<(RaceLine, String)> {
     let points = race_points(s, id, m).filter(|p| p.len() >= 2)?;
-    let (mine, theirs) = (race_steps(&points, true), race_steps(&points, false));
-    let times: Vec<i64> = mine.iter().chain(theirs.iter()).map(|p| p.0).collect();
-    let axis: HashMap<i64, f64> = race_axis(&times).0.into_iter().collect();
-    // From the lowest to the highest: a race that's hardly moved still shows who's ahead.
-    let most = points.iter().map(|p| p.mine.max(p.opponent)).fold(f64::MIN, f64::max);
-    let least = points.iter().map(|p| p.mine.min(p.opponent)).fold(f64::MAX, f64::min);
-    let span = (most - least).max(1.0);
-    let line = canvas_with(move |[w, h], _| {
-        let at = |v: &[(i64, f64)]| {
-            let to = |(t, s): &(i64, f64)| {
-                [(axis.get(t).copied().unwrap_or(1.0) * w as f64) as f32, 1.0 + ((most - s) / span * (h - 2.0) as f64) as f32]
-            };
-            v.iter().map(to).collect::<Vec<[f32; 2]>>()
-        };
-        Shape::new().stroke(at(&theirs), 1.5, colors.1).stroke(at(&mine), 1.5, colors.0)
-    });
+    let at = |p: &RacePoint| crate::notify::epoch_ms(&p.at);
+    let axis: HashMap<i64, f64> = race_axis(&points.iter().map(at).collect::<Vec<_>>()).0.into_iter().collect();
     let changes = lead_changes(&points);
-    Some((line, format!("the lead changed {changes} {}", if changes == 1 { "time" } else { "times" })))
+    let said = match changes {
+        0 => "No lead changes".to_string(),
+        1 => "1 lead change".into(),
+        n => format!("{n} lead changes"),
+    };
+    let line = points.iter().map(|p| (axis.get(&at(p)).copied().unwrap_or(1.0), p.mine, p.opponent)).collect();
+    Some((line, said))
+}
+
+/// When a race began, to stand under its line.
+#[cfg(feature = "phone")]
+pub fn race_from(s: &State, id: &str) -> Option<String> {
+    let first = s.fx.leagues.get(id)?.race.ready()?.first()?;
+    Some(local(&first.at)?.format("%a %-I:%M %p").to_string())
 }
 
 /// `race_card` without its name.

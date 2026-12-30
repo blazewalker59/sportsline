@@ -412,6 +412,17 @@ impl Series {
         Some(Series { axis: Axis { league: League::Nba, lengths: vec![LONG] }, marks: points.iter().map(mark).collect(), now: LONG, live })
     }
 
+    /// The same line for a Matchup: the Viewer's score less the other's, `points` as (how far along from 0 to 1, theirs, the
+    /// other's), in order.
+    pub fn of_race(points: &[(f64, f64, f64)], live: bool) -> Option<Series> {
+        const LONG: f32 = 48.0;
+        if points.len() < 2 {
+            return None;
+        }
+        let marks = points.iter().map(|(x, mine, other)| Mark { t: *x as f32 * LONG, away: *mine, home: *other, gap: false }).collect();
+        Some(Series { axis: Axis { league: League::Nba, lengths: vec![LONG] }, marks, now: LONG, live })
+    }
+
     /// Where what's known begins.
     pub fn from(&self) -> f32 {
         self.marks.first().map_or(0.0, |m| m.t)

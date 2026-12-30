@@ -10,7 +10,7 @@ use rune::tok::TextStyle;
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH};
+use super::{Frame, TOUCH, legs};
 use crate::api::outlook::{
     Outlook, OutlookConflict, OutlookGame, OutlookLine, OutlookMatchup, OutlookStake, OutlookStarter, OutlookSubject,
 };
@@ -578,7 +578,8 @@ pub fn detail(o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
             .children(p.stale_since.as_deref().map(|t| age(t, k)))
             .child(label(odds, k).shrink_by(0.0))
             .on_press(move |s: &mut State, tx: &mut Tx| open_stake(s, true, &id, tx));
-        let mut c = panel(k).clip_x().clip_y().child(head);
+        let c = panel(k).clip_x().clip_y().child(head);
+        let mut bars = col().w_full().min_w(0.0).px(6.0).pb(6.0).gap(4.0);
         for l in &p.legs {
             let title = row()
                 .w_full()
@@ -597,14 +598,14 @@ pub fn detail(o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
                 .children(l.note.clone().map(|n| wrapping(n).font(TEXT_XS).color(k.muted)));
             let top =
                 row().w_full().min_w(0.0).gap(10.0).center_y().child(said).child(figures(l.figure.as_deref(), l.detail.as_deref(), k));
-            let mut words = col().w(0.0).grow(1.0).min_w(0.0).gap(8.0).child(top);
-            if let Some(share) = l.share {
-                words = words.child(segmented_meter(share, 20, true, k).label(l.title.clone()));
-            }
-            let leg = row().key(format!("leg-{}", l.id)).role("listitem").w_full().min_w(0.0).px(12.0).py(10.0).gap(10.0);
-            c = c.child(rule(k)).child(leg.center_y().child(mark(&l.subject, &l.title, Some(g), k)).child(words));
+            let words = col().w(0.0).grow(1.0).min_w(0.0).child(top);
+            let leg = row().w_full().min_w(0.0).min_h(TOUCH).px(11.0).pt(8.0).pb(11.0).gap(10.0);
+            let leg = leg.center_y().child(mark(&l.subject, &l.title, Some(g), k)).child(words);
+            let tone = if l.share.is_some_and(|s| s >= 1.0) { legs::Tone::Made } else { legs::Tone::Toward };
+            let bar = legs::trough(&format!("need-{}-{}", p.id, l.id), f.width - 32.0 - 12.0, l.share.map(|s| s as f32), tone, leg, k);
+            bars = bars.child(legs::outline(col(), k).key(format!("leg-{}", l.id)).role("listitem").child(bar));
         }
-        body = body.child(c);
+        body = body.child(c.child(bars));
     }
     for m in &o.matchups {
         body = body.child(matchup(m, k));

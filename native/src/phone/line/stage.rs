@@ -357,7 +357,26 @@ struct Stage {
     spots: HashMap<String, Live<[f32; 4]>>,
     spots_kit: Option<Kit>,
     dark: bool,
+    fills: HashMap<String, Fill>,
+    /// When the next bar may fill, and whether what changes now is news.
+    filling: f64,
+    news: bool,
 }
+
+/// How full a bar is: its fill, moved along from the left.
+struct Fill {
+    at: Live<[f32; 2]>,
+    /// Where it's to be and where it's going.
+    want: f32,
+    going: f32,
+    width: f32,
+    seen: u64,
+}
+
+/// A bar fills as quickly as it's read, and never past its mark.
+const FILLS: rune::Spring = rune::Spring::new(0.45, 0.0);
+/// One bar at a time, seconds apart.
+const FILL_EVERY: f64 = 0.4;
 
 #[derive(PartialEq)]
 struct Bet {
@@ -388,12 +407,32 @@ const LINES_AT_ONCE: usize = 40;
 const ASK_AGAIN: f64 = 120.0;
 
 impl Stage {
+    /// The bars whose count has changed fill to it, one after another; what isn't news is just there. True while some wait.
+    fn fill(&mut self) -> bool {
+        let mut due: Vec<&String> = self.fills.iter().filter(|(_, f)| f.want != f.going).map(|(k, _)| k).collect();
+        due.sort();
+        let due: Vec<String> = due.into_iter().cloned().collect();
+        for key in due {
+            let Some(f) = self.fills.get_mut(&key) else { continue };
+            if !self.news || self.still {
+                f.at.snap([f.want, 0.0]);
+            } else if self.now < self.filling {
+                return true;
+            } else {
+                f.at.set([f.want, 0.0]);
+                self.filling = self.now + FILL_EVERY;
+            }
+            f.going = f.want;
+        }
+        false
+    }
+
     /// The Prediction that's open, as it is now.
     fn bet(&mut self, s: &State, news: bool) {
         let bet = match s.phone.nav.top() {
             Page::Prediction(id) => crate::phone::kalshi::find(s, id).map(|p| Bet {
                 id: id.clone(),
-                won: p.legs.iter().map(|l| l.state() == "won").collect(),
+                won: p.legs.iter().map(crate::phone::legs::landed).collect(),
                 all: p.result.as_deref() == Some("won"),
             }),
             _ => None,
@@ -509,6 +548,9 @@ impl Stage {
             spots: HashMap::new(),
             spots_kit: None,
             dark: true,
+            fills: HashMap::new(),
+            filling: NEVER,
+            news: false,
         }
     }
 }
@@ -1146,6 +1188,21 @@ pub fn strip(s: &State, name: &str, g: &GameSummary, size: [f32; 2], ground: Col
     })
 }
 
+/// Where the fill of a bar `w` wide is, for one `share` full. A change that's news moves it there.
+pub fn fill(key: &str, w: f32, share: f32) -> rune::live::Binding<[f32; 2]> {
+    with(|st| {
+        let seen = st.seen;
+        let want = -w * (1.0 - share.clamp(0.0, 1.0));
+        let f = st.fills.entry(key.to_string()).or_insert_with(|| Fill { at: Live::new([want, 0.0]), want, going: want, width: w, seen });
+        if f.width != w {
+            f.at.snap([want, 0.0]);
+            (f.width, f.going) = (w, want);
+        }
+        (f.want, f.seen) = (want, seen);
+        f.at.smooth(FILLS)
+    })
+}
+
 /// How many drawings have been made so far, to tell what moves from what rests.
 pub fn drawn() -> u64 {
     DRAWN.get()
@@ -1375,6 +1432,8 @@ pub fn end() {
         let seen = st.seen;
         st.slots.retain(|_, s| s.seen == seen);
         st.figures.retain(|_, f| f.seen == seen);
+        st.fills.retain(|_, f| f.seen == seen);
+        st.fill();
         let slots = &st.slots;
         st.queue.retain(|e| slots.contains_key(&e.slot));
     });
@@ -1410,7 +1469,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 tx.wake_after(Duration::ZERO);
             }
         }
-        if st.slots.is_empty() && st.figures.is_empty() && !matches!(s.phone.nav.top(), Page::Prediction(_)) {
+        if st.slots.is_empty() && st.figures.is_empty() && st.fills.is_empty() && !matches!(s.phone.nav.top(), Page::Prediction(_)) {
             st.bet = None;
             return false;
         }
@@ -1422,6 +1481,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         st.was_on = on;
         let news = on && now - st.settled > if s.is_demo() { 0.5 } else { SETTLING };
+        st.news = news;
         st.learn(s);
         st.bet(s, news);
         let top = s.phone.nav.top().clone();
@@ -1450,6 +1510,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let mut soon = |at: f64| next = Some(next.map_or(at, |n: f64| n.min(at)));
         if !st.queue.is_empty() {
             soon(st.busy);
+        }
+        if st.fill() {
+            soon(st.filling);
         }
         let (still, saving, height) = (st.still, st.saving, st.height);
         for (key, _, shown) in &keys {

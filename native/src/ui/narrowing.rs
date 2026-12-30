@@ -104,7 +104,7 @@ pub(crate) fn phone_card(s: &State, n: &Narrow, width: f32, k: Sig) -> Option<El
             let l = s.fantasy.ready()?.leagues.iter().find(|l| &l.id == id)?;
             let m = l.matchup.as_ref()?;
             let in_play = starters_in_play(s, m);
-            (matchup_label(l, m, in_play), matchup_body(l, m, in_play, true, k))
+            (matchup_label(l, m, in_play), phone_matchup(l, m, in_play, k))
         }
     };
     Some(phone_panel(card_key(narrow_key(n), said, on, body).w(width), on, k))
@@ -275,6 +275,86 @@ fn team_avatar(side: &MatchupSide, mine: bool, size: f32, k: Sig) -> El {
     }
     .role("img")
     .label(side.name.trim().to_string())
+}
+
+/// The phone's: the league, both sides and where it stands, the same rows for every kind.
+#[cfg(feature = "phone")]
+fn phone_matchup(l: &FantasyLeague, m: &Matchup, in_play: (usize, usize), k: Sig) -> El {
+    let mut head = row().w_full().min_w(0.0).h(18.0).gap(7.0).center_y();
+    if in_play.0 > 0 {
+        head = head.child(led_lit(8.0).key(format!("narrow-led-{}", l.id)).role("img").label("Starters in play"));
+    }
+    if let Some(lg) = sport_league(&m.sport) {
+        head = head.child(images::league_logo(lg, 16.0));
+    }
+    head = head
+        .child(label(league_name(l, m), k).key(format!("narrow-league-{}", l.id)).truncate().w(0.0).grow(1.0).min_w(0.0))
+        .child(label(super::matchup::period_label(m), k).shrink_by(0.0));
+    let theirs = m.opponent.as_ref();
+    let side = |s: &MatchupSide, mine: bool| {
+        let behind = theirs.is_some_and(|o| if mine { m.mine.score < o.score } else { o.score < m.mine.score });
+        let ink = if behind { k.muted } else { k.fg };
+        row()
+            .key(format!("narrow-{}-{}", l.id, if mine { "mine" } else { "theirs" }))
+            .w_full()
+            .min_w(0.0)
+            .h(32.0)
+            .gap(10.0)
+            .center_y()
+            .child(text(s.name.trim().to_string()).font(TEXT_SM_SEMI).color(ink).truncate().w(0.0).grow(1.0).min_w(0.0))
+            .child(text(score_text(m, s.score)).font(num_style(26.0)).color(ink).shrink_by(0.0))
+    };
+    let c = col().w_full().min_w(0.0).child(head).child(side(&m.mine, true).mt(8.0));
+    let foot = |said: String, bar: El| {
+        row()
+            .key(format!("narrow-meta-{}", l.id))
+            .w_full()
+            .min_w(0.0)
+            .h(15.0)
+            .mt(8.0)
+            .gap(10.0)
+            .center_y()
+            .child(label(said, k).shrink_by(0.0))
+            .child(bar)
+    };
+    let Some(o) = theirs else {
+        return c
+            .child(row().h(32.0).center_y().child(text("Bye week").font(TEXT_SM).color(k.muted)))
+            .child(foot(in_play_text(in_play), el()));
+    };
+    let c = c.child(side(o, false));
+    let across = |e: El| e.w(0.0).grow(1.0).min_w(0.0);
+    match m.categories.as_ref().filter(|c| !c.is_empty()) {
+        Some(cats) => {
+            let (w, lo, t) = tally(cats);
+            let mut strip = row().gap(3.0).role("img").label(format!("{} categories", record_text(w, lo, t)));
+            // Won first, then level, then lost: how it stands reads as one bar.
+            let rank = |c: &str| ["mine", "tie", "opponent"].iter().position(|x| *x == c).unwrap_or(1);
+            let mut all: Vec<&str> = cats.iter().map(|c| c.leader.as_deref().unwrap_or("")).collect();
+            all.sort_by_key(|c| rank(c));
+            for leader in all {
+                let cell = el().h(6.0).w(0.0).grow(1.0).min_w(0.0).radius(2.0);
+                strip = strip.child(match leader {
+                    "mine" => cell.fill(k.fg),
+                    "opponent" => cell.fill(k.muted.alpha(0.3)),
+                    _ => cell.fill(k.muted.alpha(0.65)),
+                });
+            }
+            c.child(foot(in_play_text(in_play), across(strip)))
+        }
+        None => {
+            let total = m.mine.score + o.score;
+            let share = if total > 0.0 { m.mine.score / total } else { 0.5 };
+            let bar = |w: f64, ink| el().h(6.0).w(0.0).grow(w.max(0.02) as f32).min_w(0.0).radius(2.0).fill(ink);
+            let both = row()
+                .gap(3.0)
+                .role("img")
+                .label(format!("{} of the points are yours", crate::ui::format::pct(share)))
+                .child(bar(share, k.fg))
+                .child(bar(1.0 - share, k.muted.alpha(0.3)));
+            c.child(foot(in_play_text(in_play), across(both)))
+        }
+    }
 }
 
 /// `phone`: as the web's are on one, names without their avatars.

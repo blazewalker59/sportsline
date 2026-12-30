@@ -280,7 +280,9 @@ fn fits(rt: &Runtime<State>, what: &str) {
             ]
             .contains(&p)
         });
-        if !on_screen || e.exiting || e.rect[2] <= 0.0 || e.path.split('/').any(|p| SIDEWAYS.contains(&p)) {
+        // A bar's fill is moved along behind its edge.
+        let hidden = e.key.as_deref() == Some("fill") || e.path.contains("/fill/");
+        if !on_screen || hidden || e.exiting || e.rect[2] <= 0.0 || e.path.split('/').any(|p| SIDEWAYS.contains(&p)) {
             continue;
         }
         let right = e.rect[0] + e.rect[2];
@@ -974,22 +976,97 @@ fn a_leg_won_moves_and_then_rests() {
     assert!(idle < 5 && moving > 30 && after < 5, "at rest {idle}, the stroke {moving}, after {after}, of 60 frames");
 }
 
+/// A combo's Legs are under their Game's score, said once, in the order the Games start; one opens at a time.
 #[test]
-fn one_open_game_at_a_time_inside_a_combo() {
+fn a_combos_legs_are_by_game_and_open_one_at_a_time() {
     let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, _| sportsline::phone::legs::scene(s, false));
     open(&mut rt, Page::Prediction("pr_3".into()));
-    let ids: Vec<String> =
-        rt.elements().into_iter().filter_map(|e| e.key).filter_map(|k| Some(k.strip_prefix("in-game-")?.to_string())).collect();
-    assert_eq!(ids.len(), 3);
-    let shown = |rt: &Runtime<State>| rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref() == Some("open-game")).count();
-    assert_eq!(shown(&rt), 1);
+    let of = |rt: &Runtime<State>, p: &str| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| e.key)
+            .filter_map(|k| Some(k.strip_prefix(p)?.to_string()))
+            .collect()
+    };
+    let games = of(&rt, "leg-game-");
+    assert_eq!(games.len(), 5, "each once: {games:?}");
+    let starts: Vec<String> = games.iter().map(|g| rt.state.tl.games[g].starts_at.clone()).collect();
+    assert!(starts.windows(2).all(|w| w[0] <= w[1]), "{starts:?}");
+    let legs: Vec<usize> = of(&rt, "leg-open-").iter().map(|i| i.parse().unwrap()).collect();
+    let mut every = legs.clone();
+    every.sort_unstable();
+    assert_eq!(every, (0..12).collect::<Vec<_>>());
+    // Under its own Game's score, and in the combo's order there.
     let Load::Ready((p, _)) = &rt.state.preds else { panic!("Predictions") };
-    let now = sportsline::phone::predictions::open_game(&rt.state, &p.predictions[2]);
-    let other = ids.iter().find(|id| Some(*id) != now.as_ref()).expect("another");
-    go(&mut rt, &format!("game-{other}"));
-    assert_eq!(shown(&rt), 1);
-    go(&mut rt, &format!("game-{other}"));
-    assert_eq!(shown(&rt), 0, "a second tap shuts it");
+    let game = |i: usize| p.predictions[2].legs[i].game.as_ref().unwrap().id.clone();
+    for w in legs.windows(2) {
+        assert!(w[0] < w[1] || game(w[0]) != game(w[1]), "{legs:?}");
+    }
+    assert!(rect(&rt, "leg-more-3").is_none() && rect(&rt, "prediction-games").is_none());
+    go(&mut rt, "leg-open-3");
+    assert!(rect(&rt, "leg-more-3").is_some());
+    let name =
+        |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label).unwrap();
+    assert_eq!(name(&rt, "leg-open-3"), "Jayson Tatum: 25+ points, 21 of 25 pts, 4 to go, odds 94%");
+    assert_eq!(name(&rt, "leg-open-7"), "Not: Jalen Hurts: 275+ passing yards, 241 · under 275 pass yds, 33 to spare, odds 58%");
+    go(&mut rt, "leg-open-4");
+    assert!(rect(&rt, "leg-more-3").is_none() && rect(&rt, "leg-more-4").is_some());
+    go(&mut rt, "leg-open-4");
+    assert!(rect(&rt, "leg-more-4").is_none(), "a second tap shuts it");
+    go(&mut rt, "leg-game-gm_bos_nyk");
+    assert_eq!(*rt.state.phone.nav.top(), Page::Game("gm_bos_nyk".into()));
+}
+
+/// Legs of every kind, whole on every phone at every text size, each as tall as a finger.
+#[test]
+fn legs_fit_every_phone() {
+    every(|rt, _, what| {
+        rt.update(|s, _| sportsline::phone::legs::scene(s, false));
+        open(rt, Page::Prediction("pr_3".into()));
+        for i in [3, 7, 9] {
+            tap_state(rt, |s| s.phone.predictions.open_leg = Some(("pr_3".into(), i)));
+            fits(rt, &format!("{what}, Leg {i} open"));
+        }
+        let words: Vec<String> = rt.elements().iter().filter(|e| e.path.contains("leg-list")).filter_map(|e| e.text.clone()).collect();
+        assert!(!words.iter().any(|w| w.contains('…')), "{what}: {words:?}");
+        for i in 0..12 {
+            assert!(rect(rt, &format!("leg-open-{i}")).unwrap()[3] > 43.9, "{what}: Leg {i}");
+            assert!(rect(rt, &format!("leg-{i}")).is_some());
+        }
+    });
+}
+
+/// Two counts that go up at once fill one after the other, and then all is at rest.
+#[test]
+fn bars_fill_one_at_a_time_and_rest() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, _| sportsline::phone::legs::scene(s, true));
+    open(&mut rt, Page::Prediction("pr_3".into()));
+    let fills = |rt: &Runtime<State>| -> Vec<f32> {
+        rt.elements().iter().filter(|e| e.path.contains("leg-open-") && e.key.as_deref() == Some("fill")).map(|e| e.rect[0]).collect()
+    };
+    drawings(&mut rt, 120);
+    let was = fills(&rt);
+    drawings(&mut rt, 30);
+    assert_eq!(fills(&rt), was, "at rest");
+    rt.update(|s, tx| {
+        let Load::Ready((all, _)) = &mut s.preds else { panic!("Predictions") };
+        let p = all.predictions.iter_mut().find(|p| p.id == "pr_3").unwrap();
+        p.legs[0].progress.as_mut().unwrap().current = 23.0;
+        p.legs[2].progress.as_mut().unwrap().current = 4.0;
+        tx.request_poll();
+    });
+    drawings(&mut rt, 12);
+    let soon = fills(&rt);
+    println!("{was:?} {soon:?}");
+    assert!((soon[0] != was[0]) != (soon[2] != was[2]), "one of them: {was:?} {soon:?}");
+    drawings(&mut rt, 120);
+    let then = fills(&rt);
+    assert!(then[0] > was[0] && then[2] > was[2] && then[1] == was[1], "{was:?} {then:?}");
+    drawings(&mut rt, 30);
+    assert_eq!(fills(&rt), then, "at rest again");
 }
 
 #[test]

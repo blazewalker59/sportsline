@@ -78,6 +78,7 @@ fn fantasy_leagues_fit_every_phone() {
             }
             rt.update(|s, _| s.select_scope("fantasy"));
             slide(rt);
+            tap_state(rt, |s| s.setup = Some("fantasy-matchups".into()));
             if names.is_empty() {
                 assert!(rect(rt, "setup-leagues").is_some(), "{what}: the demo's page has no Matchup");
             }
@@ -178,10 +179,11 @@ fn fantasy_opens_from_its_cards_and_the_leagues() {
     let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
     tap(&mut rt, "tab-fantasy");
     assert_eq!(rt.state.scope, "fantasy");
+    tap_state(&mut rt, |s| s.setup = Some("fantasy-matchups".into()));
     tap(&mut rt, "setup-leagues");
     assert_eq!(*rt.state.phone.nav.top(), Page::Fantasy);
     home(&mut rt);
-    tap_state(&mut rt, |s| s.setup = None); // the demo's Fantasy page predates its fixture leagues
+    tap_state(&mut rt, |s| s.setup = None);
     let card = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.contains(LEAGUE) && k.starts_with("narrow")).expect("a card");
     tap(&mut rt, &card);
     assert!(rt.state.view.narrow.is_some() && rt.state.phone.nav.depth() == 1, "the first tap narrows");
@@ -964,22 +966,17 @@ fn the_player_search_opens_and_closes() {
     assert!(rt.state.players.as_ref().unwrap().query.q.is_empty() && rect(&rt, "players-searched").is_none());
 }
 
-/// The race is a line until it's opened, and stays as it was left.
+/// A points Matchup's race is one line, from edge to edge; a category one has none.
 #[test]
-fn the_race_is_a_line_until_its_opened() {
+fn the_race_is_one_line_edge_to_edge() {
     let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
     open(&mut rt, Page::League(LEAGUE.into()));
-    let starters = rect(&rt, "lineup-starters").unwrap()[1];
-    let line = rect(&rt, "race").unwrap();
-    assert!(line[3] <= 46.0 && starters < PHONE.0.1 / 2.0, "{line:?}, {starters}");
-    finger(&rt, "race-toggle");
-    tap(&mut rt, "race-toggle");
-    assert!(rect(&rt, "race").unwrap()[3] > 200.0);
+    let line = rect(&rt, "race-line").unwrap();
+    assert!(line[0].abs() < 1.0 && (line[2] - PHONE.0.0).abs() < 1.0, "{line:?}");
+    assert!(rect(&rt, "race-toggle").is_none() && rect(&rt, "lineup-starters").unwrap()[1] < PHONE.0.1);
     home(&mut rt);
-    open(&mut rt, Page::League(LEAGUE.into()));
-    assert!(rect(&rt, "race").unwrap()[3] > 200.0, "still open");
-    tap(&mut rt, "race-toggle");
-    assert_eq!(rect(&rt, "race").unwrap()[3], line[3]);
+    open(&mut rt, Page::League("fl_espn_nba".into()));
+    assert!(rect(&rt, "race-line").is_none());
 }
 
 /// How far the row of Matchups stands from where the one in view belongs, a frame at a time.

@@ -425,7 +425,21 @@ fn page(query: &TimelineQuery) -> std::result::Result<TimelinePage, Error> {
                 games.map(|g| format!("game:{g}")).join(","),
             )
         }
+        #[cfg(not(feature = "phone"))]
         "fantasy" => (vec![], Some("fantasy-matchups"), String::new()),
+        #[cfg(feature = "phone")]
+        "fantasy" => {
+            let covers: Vec<_> = ["fl_mock_1", "fl_espn_nfl", "fl_espn_nba", "fl_espn_nba_points"]
+                .iter()
+                .map(|id| narrowed_cover(&format!("matchup:{id}")))
+                .collect();
+            let on = |id: &str| covers.iter().any(|c| c.0.iter().any(|p| p == id));
+            let shown: Vec<_> = items().into_iter().filter(|i| i.players.iter().any(|p| on(&p.id))).collect();
+            let mut follows: Vec<_> = covers.iter().flat_map(|c| &c.0).map(|p| format!("player:{p}")).collect();
+            follows.sort();
+            follows.dedup();
+            (shown, None, follows.join(","))
+        }
         // Narrowed to one of the demo's Predictions or Matchups, as the server covers them.
         s if s.starts_with("prediction:") || s.starts_with("matchup:") => {
             let (players, games) = narrowed_cover(s);

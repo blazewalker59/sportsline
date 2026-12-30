@@ -3,10 +3,10 @@
 //! or another of the league's in its place. Drawn from the Mac's parts.
 
 use rune::tok::TextStyle;
-use rune::{Color, Drag, El, Live, Phase, Spring, Tx, col, el, icon, row, text};
+use rune::{Color, Drag, El, Live, Phase, Spring, Tx, col, el, row, text};
 
 use super::nav::{self, Page};
-use super::{Frame, TOUCH, fantasy, icons};
+use super::{Frame, TOUCH, fantasy};
 use crate::api::accounts::{FantasyLeague, LineupPlayer, Matchup};
 use crate::app::fantasy_extras::LeagueExtras;
 use crate::app::{Load, State};
@@ -455,36 +455,22 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
     body
 }
 
-/// The race: a line with its shape, which opens to the whole of it and stays as it was left.
+/// The race: the Viewer's lead over the Matchup, from edge to edge.
 fn race(s: &State, id: &str, m: &Matchup, colors: (Color, Color), f: Frame) -> Option<El> {
     let k = f.k;
-    let open = s.phone.fantasy.race_open;
-    let (spark, said) = fx::race_spark(s, id, m, colors)?;
-    let mut line = row()
-        .key("race-toggle")
-        .role("button")
-        .label(format!("The race: {said}"))
-        .expanded(open)
-        .focusable(true)
+    let o = m.opponent.as_ref()?;
+    let (points, changes) = fx::race_lead(s, id, m)?;
+    let live = starters_in_play(s, m).0 > 0;
+    let said = format!("{} {}, {} {}; {changes}", m.mine.name, score_text(m, m.mine.score), o.name, score_text(m, o.score));
+    let line = super::line::race::line(&points, colors.1, [f.width, 168.0], live, said, k)?;
+    let foot = row()
         .w_full()
-        .h(TOUCH)
-        .px(14.0)
-        .gap(14.0)
-        .center_y()
-        .child(text("THE RACE").font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)));
-    // Open, the whole of it is under this.
-    line = line.child(if open { el().w(0.0).grow(1.0) } else { spark.w(0.0).grow(1.0).h(22.0) });
-    let line =
-        line.child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 14.0).color(k.muted)).on_press(|s: &mut State| {
-            let open = !s.phone.fantasy.race_open;
-            s.phone.fantasy.race_open = open;
-            crate::prefs::update(|p| p.race_open = open);
-        });
-    let c = col().key("race").w_full().min_w(0.0);
-    if !open {
-        return Some(c.child(panel(k).clip_rounded(14.0).radius(14.0).child(line)));
-    }
-    Some(c.child(line).children(fx::race_panel(s, id, m, colors, f.width < 350.0, k)))
+        .min_w(0.0)
+        .gap(8.0)
+        .justify_between()
+        .children(fx::race_from(s, id).map(|t| label(t, k)))
+        .child(label(changes, k).truncate().shrink().min_w(0.0));
+    Some(col().key("race").w_full().min_w(0.0).gap(2.0).child(row().mx(-16.0).child(line)).child(foot))
 }
 
 /// Whether the race has two scores to draw a line between (`race_card` adds the one shown now).

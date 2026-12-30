@@ -306,6 +306,9 @@ pub fn slot_chip(slot: &str, k: Sig) -> El {
 
 /// The slot groups' colors (styles.css `--slot-1…8`).
 pub fn slot_tone(slot: &str, k: Sig) -> Option<Color> {
+    if k.glass.is_some() {
+        return None; // the phone's colors are its Teams'
+    }
     let n = match slot {
         "QB" | "SP" | "RP" | "P" => 1,
         "RB" | "OF" | "SF" | "PF" | "F" | "SG/SF" | "G/F" => 2,
@@ -324,6 +327,9 @@ pub fn slot_tone(slot: &str, k: Sig) -> Option<Color> {
 
 /// Sleeper's position colors, so a position reads without reading it (format.ts `POSITION_COLOR`).
 pub fn position_color(position: &str, k: Sig) -> Option<Color> {
+    if k.glass.is_some() {
+        return None;
+    }
     let (light, dark) = match position {
         "QB" => (0xe0245e, 0xff2a6d),
         "RB" => (0x00a594, 0x00ceb8),

@@ -8,10 +8,11 @@ use rune::{El, Tx, col, el, icon, row, text};
 
 use super::game::{cell, linescore};
 use super::kalshi::*;
+use super::legs::{self, standing};
 use super::line::stage;
 use super::nav::{self, Page};
 use super::{Frame, TOUCH, ask, icons, kalshi, odds, play_text, predictions, timeline};
-use crate::api::accounts::{Leg, Prediction};
+use crate::api::accounts::Prediction;
 use crate::api::{GameBox, GameDetail, GameSummary, ItemKind};
 use crate::app::{Load, State};
 use crate::timeline::is_live;
@@ -54,11 +55,10 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     body = body.child(head(p, f, k)).child(on_kalshi(s, p, f, k));
     // A combo is its Legs; a single is its Odds.
     body = if combo {
-        body.child(legs(s, p, f, k)).child(odds::chart(s, p, f, k))
+        body.child(legs::list(s, p, f, k)).child(odds::chart(s, p, f, k))
     } else {
-        body.child(odds::chart(s, p, f, k)).child(legs(s, p, f, k))
+        body.child(odds::chart(s, p, f, k)).child(legs::list(s, p, f, k)).children(games(s, p, f, k))
     };
-    body = body.children(games(s, p, f, k));
     finish(crown, body)
 }
 
@@ -175,148 +175,9 @@ fn money_row(p: &Prediction, f: Frame, k: Sig) -> El {
     row().key("prediction-money").w_full().min_w(0.0).child(facts(cells, f, k))
 }
 
-// ---------------------------------------------------------------- Legs
-
-fn legs(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
-    let combo = p.kind == "combo";
-    let done = p.legs.iter().filter(|l| !l.pending()).count();
-    let count = combo.then(|| label(format!("{done} of {} settled", p.legs.len()), k));
-    let head = if combo { format!("{} legs", p.legs.len()) } else { "Market".into() };
-    let mut c = col().key("legs").w_full().min_w(0.0).gap(8.0);
-    // An old one was kept without them; and one on a Game, with nothing to count, is that Game, under this.
-    if p.legs.is_empty() || !combo && p.legs.iter().all(|l| l.progress.is_none() && l.player_id.is_none() && l.game.is_some()) {
-        return c;
-    }
-    c = c.child(section_label(head, None, count, k));
-    // Each Leg's own Team, unless the whole screen is one Team's.
-    let pips = !matches!(teams(&p.legs), Some((_, None)));
-    let mut all = panel(k).key("leg-list");
-    for (i, l) in p.legs.iter().enumerate() {
-        if i > 0 {
-            all = all.child(el().w_full().h(1.0).fill(k.border));
-        }
-        all = all.child(leg(s, p, l, i, pips, f, k));
-    }
-    c.child(all)
-}
-
-fn leg(s: &State, p: &Prediction, l: &Leg, i: usize, pips: bool, f: Frame, k: Sig) -> El {
-    let combo = p.kind == "combo";
-    let g = l.game.as_ref().and_then(|g| nav::fresh(s, &g.id, Some(g)));
-    let odds = l.chance.filter(|_| l.pending());
-    let figure = |t: String, ink| text(t).font(TextStyle::new(16.0, 700.0).features("\"tnum\"")).color(ink).shrink_by(0.0);
-    // How it came out, or its Odds; a single's are at the top already.
-    let now = match (l.state(), odds) {
-        ("won", _) => Some(figure("✓ Won".into(), k.gain)),
-        ("lost", _) => Some(figure("Lost".into(), k.muted)),
-        ("between", _) => {
-            let share = l.chance.map(|c| figure(pct(c), k.fg));
-            Some(col().items_end().gap(1.0).children(share).child(label("Settled in between", k)))
-        }
-        (_, Some(o)) if combo => Some(figure(pct(o), k.fg).label(format!("Odds {}", pct(o)))),
-        _ => None,
-    };
-    let lost = l.status == "lost";
-    let mut words = title(&l.side, &l.title, TextStyle::new(15.0, 600.0).lh(20.0), k).w(0.0).grow(1.0);
-    if lost {
-        let len = l.title.len() + if l.side == "no" { "Not: ".len() } else { 0 };
-        words = words.color(k.muted).strikes([(0, len, None)]);
-    }
-    let mut name = row().w_full().min_w(0.0).gap(8.0);
-    if pips && let Some(t) = leg_team(l) {
-        name = name.child(pip(t, k));
-    }
-    name = name.child(words);
-    if let Some(id) = l.player_id.clone() {
-        name = name
-            .key(format!("leg-player-{i}"))
-            .role("button")
-            .label(l.player_name.clone().unwrap_or_else(|| l.title.clone()))
-            .focusable(true)
-            .min_h(TOUCH)
-            .my(-8.0)
-            .center_y()
-            .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(k.muted))
-            .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Player(id.clone()), tx));
-    }
-    let mut c = col()
-        .key(format!("leg-{i}"))
-        .drawn_rect_into(&stage::spot(&format!("leg-{i}")))
-        .w_full()
-        .min_w(0.0)
-        .padding(16.0)
-        .gap(10.0)
-        .child(row().w_full().min_w(0.0).gap(12.0).child(col().w(0.0).grow(1.0).min_w(0.0).child(name)).children(now));
-    // A Player's count; else its Game's line, once there is one.
-    let begun = g.filter(|g| super::game::started(g));
-    c = match (&l.progress, begun, odds) {
-        (Some(pr), ..) => c.child(progress(pr, &l.side, !l.pending(), false, k)),
-        (None, Some(g), _) => {
-            let ground = k.glass.map_or(k.surface, |g| g.bottom);
-            c.child(row().mx(-16.0).child(stage::strip(s, &i.to_string(), g, [f.width - 34.0, 62.0], ground, k)))
-        }
-        (None, None, Some(o)) => c.child(segmented_meter(o, 20, true, k).label(format!("Odds {}", pct(o)))),
-        _ => c,
-    };
-    // A single's is the key at the top.
-    let page = ask::leg(s, &p.id, l.event_ticker.as_ref())
-        .filter(|_| combo)
-        .map(|url| link_key(format!("leg-kalshi-{i}"), "Kalshi", &format!("Open {} in Kalshi", l.title), url.clone(), k).my(-4.0));
-    let Some(g) = g else { return c.children(page.map(|key| row().child(key))) };
-    let id = g.id.clone();
-    let on = is_live(g);
-    c.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .justify_between()
-            .center_y()
-            .flex_wrap()
-            .child(
-                row()
-                    .key(format!("leg-game-{i}"))
-                    .role("button")
-                    .label(format!("{} at {}", g.away_team.abbreviation, g.home_team.abbreviation))
-                    .focusable(true)
-                    .max_w_full()
-                    .min_h(TOUCH)
-                    .my(-4.0)
-                    .center_y()
-                    .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Game(id.clone()), tx))
-                    .child(
-                        well(row(), k)
-                            .min_w(0.0)
-                            .max_w(f.width - 66.0)
-                            .px(10.0)
-                            .py(7.0)
-                            .gap(8.0)
-                            .center_y()
-                            .flex_wrap()
-                            .radius(10.0)
-                            .child(images::league_logo(g.league, 13.0))
-                            .child(predictions::game_line(g, 12.0, k))
-                            .children(on.then(|| led_lit(8.0)))
-                            .child(text(standing(g)).font(TEXT_XS_SEMI).color(if on { k.live } else { k.muted })),
-                    ),
-            )
-            .children(page),
-    )
-}
-
-/// Where a Game stands: its clock, "Final", or when it starts.
-fn standing(g: &GameSummary) -> String {
-    match g.status.as_str() {
-        _ if is_live(g) => g.situation.as_ref().map_or("Live".into(), |x| x.segment_label.clone()),
-        "final" => "Final".into(),
-        "postponed" => "Postponed".into(),
-        _ => start_time(&g.starts_at).unwrap_or_else(|| game_status(g)),
-    }
-}
-
 // ---------------------------------------------------------------- Its Games
 
-/// Each of its Games; one open at a time, kept up to date.
+/// A single's Game, open and kept up to date. A combo's are the scores over its Legs.
 fn games(s: &State, p: &Prediction, f: Frame, k: Sig) -> Option<El> {
     let all = predictions::games(p);
     if all.is_empty() {
@@ -416,32 +277,38 @@ fn your_players(p: &Prediction, g: &GameSummary, b: Option<&GameBox>, k: Sig) ->
     }
     let mut out = vec![];
     for id in ids {
-        for t in b.into_iter().flat_map(|b| &b.tables) {
-            for r in t.rows.iter().filter(|r| r.player.id.as_deref() == Some(id)) {
-                // "NYK Receiving" → "Receiving"
-                let table = t.title.split_once(' ').map_or(t.title.as_str(), |(_, rest)| rest);
-                let stats: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("{} {c}", cell(r.values.get(i)))).collect();
-                let id = id.to_string();
-                out.push(
-                    col()
-                        .key(format!("your-player-{}", out.len()))
-                        .role("button")
-                        .label(r.player.name.clone())
-                        .focusable(true)
-                        .w_full()
-                        .min_w(0.0)
-                        .min_h(TOUCH)
-                        .justify_center()
-                        .gap(1.0)
-                        .child(wrapping(r.player.name.clone()).font(TEXT_SM_SEMI).color(k.fg))
-                        .child(
-                            wrapping(if table == "Players" { stats.join(" · ") } else { format!("{table}: {}", stats.join(" · ")) })
-                                .font(TEXT_XS)
-                                .color(k.muted),
-                        )
-                        .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Player(id.clone()), tx)),
-                );
-            }
+        for (name, line) in b.map(|b| player_lines(b, id)).unwrap_or_default() {
+            let id = id.to_string();
+            out.push(
+                col()
+                    .key(format!("your-player-{}", out.len()))
+                    .role("button")
+                    .label(name.clone())
+                    .focusable(true)
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(TOUCH)
+                    .justify_center()
+                    .gap(1.0)
+                    .child(wrapping(name).font(TEXT_SM_SEMI).color(k.fg))
+                    .child(wrapping(line).font(TEXT_XS).color(k.muted))
+                    .on_press(move |s: &mut State, tx: &mut Tx| nav::open(s, Page::Player(id.clone()), tx)),
+            );
+        }
+    }
+    out
+}
+
+/// A Player's name and line in each table of a box score.
+pub fn player_lines(b: &GameBox, id: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for t in &b.tables {
+        for r in t.rows.iter().filter(|r| r.player.id.as_deref() == Some(id)) {
+            // "NYK Receiving" → "Receiving"
+            let table = t.title.split_once(' ').map_or(t.title.as_str(), |(_, rest)| rest);
+            let stats: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("{} {c}", cell(r.values.get(i)))).collect();
+            let line = if table == "Players" { stats.join(" · ") } else { format!("{table}: {}", stats.join(" · ")) };
+            out.push((r.player.name.clone(), line));
         }
     }
     out

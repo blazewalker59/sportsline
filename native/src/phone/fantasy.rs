@@ -48,8 +48,6 @@ pub struct Look {
     pub leagues: HashMap<String, league::Look>,
     /// What was read of the leagues that aren't on screen, shown at once when one is again.
     pub kept: HashMap<String, league::Kept>,
-    /// The race is open under the score, wherever it's a line until then.
-    pub race_open: bool,
     /// Waivers whose every claim is shown.
     pub claims: HashSet<String>,
     /// The list of leagues is being put in order, and the one under the finger.
@@ -75,7 +73,7 @@ impl Look {
     /// Nothing of one Viewer's is left for the next.
     pub fn signed_out(&mut self) {
         if self.asked.is_some() || self.who_has_at.is_some() || !self.leagues.is_empty() {
-            *self = Look { race_open: self.race_open, ..Look::default() };
+            *self = Look::default();
         }
     }
 
@@ -551,11 +549,11 @@ fn league_score(m: &Matchup, k: Sig) -> El {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let (sm, bold) = (TEXT_SM.features("\"tnum\""), TEXT_SM_BOLD.features("\"tnum\""));
     let won = ahead == Some(Greater);
-    let mut line = row().center_y().child(text(score_text(m, m.mine.score)).font(if won { bold } else { sm }).color(if won {
-        k.live
+    let mut line = row().center_y().child(text(score_text(m, m.mine.score)).font(if won { bold } else { sm }).color(k.fg.alpha(if won {
+        1.0
     } else {
-        k.fg.alpha(0.75)
-    }));
+        0.75
+    })));
     if let Some(o) = theirs {
         let lost = ahead == Some(Less);
         line = line

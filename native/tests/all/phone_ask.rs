@@ -238,7 +238,10 @@ fn a_prediction_opens_its_own_page_on_kalshi() {
     open(&mut rt, Page::Prediction(combo.id.clone()));
     answer(&mut rt, PhoneAnswer::Links(combo.id.clone(), Ok(links(None))));
     assert_eq!(ask::market(&rt.state, &combo.id), ask::PORTFOLIO);
-    assert!(rect(&rt, "leg-kalshi-0").is_some() && rect(&rt, "leg-kalshi-1").is_none(), "only Kalshi's own pages");
+    for i in [1, 0] {
+        tap_state(&mut rt, |s| s.phone.predictions.open_leg = Some((combo.id.clone(), i)));
+        assert_eq!(rect(&rt, &format!("leg-kalshi-{i}")).is_some(), i == 0, "only Kalshi's own pages");
+    }
     fits(&rt, "a combo's Legs");
     // A server that can't say: the portfolio, and nothing said.
     let gone = Error::Api { status: 404, code: "not_found".into(), message: "No such endpoint".into() };

@@ -1520,7 +1520,7 @@ fn champions(h: &LeagueHistory, k: Sig) -> El {
         let beat = c.runner_up.as_ref().map(|r| format!(" · beat {}", r.manager)).unwrap_or_default();
         let mut name = row().gap(8.0).center_y().min_w(0.0).child(wrapping(w.manager.clone()).font(TEXT_SM_SEMI).color(k.fg));
         if c.mine {
-            name = name.child(label("You", k).color(k.live));
+            name = name.child(label("You", k).color(k.fg));
         }
         r.child(
             col()

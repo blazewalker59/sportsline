@@ -419,6 +419,8 @@ fn switching_scope_reads_its_page_from_the_server() {
     assert!(s.follows.starts_with("game:"), "/live follows what the server resolved");
 }
 
+/// The Mac's demo; the phone's shows its Matchups.
+#[cfg(not(feature = "phone"))]
 #[test]
 fn a_scope_that_needs_setting_up_says_so() {
     let mut s = demo();

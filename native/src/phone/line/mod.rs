@@ -4,6 +4,7 @@
 pub mod colour;
 mod demo;
 pub mod odds;
+pub mod race;
 pub mod ribbon;
 pub mod series;
 pub mod stage;

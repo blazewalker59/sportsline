@@ -379,7 +379,8 @@ pub fn scoreboard(m: &Matchup, own: bool, in_play: Option<(usize, usize)>, compa
         m.mine.record.as_ref(),
         score_text(m, m.mine.score),
         mine_ink,
-        own && leading,
+        // The phone's is orange only while it's being played.
+        own && leading && (k.glass.is_none() || in_play.is_some_and(|(live, _)| live > 0)),
         false,
     ));
     top = top.child(label("vs", k).px(6.0).pb(8.0));
@@ -563,8 +564,8 @@ pub(crate) fn category_bars(
                         .focusable(true)
                         .press_on_return()
                         .gap(5.0)
-                        .child(label(title, k).color(if on { k.fg } else { k.muted }))
-                        .child(text(rec).font(LABEL_3XS_BOLD).color(if on { k.fg } else { k.muted }))
+                        .child(label(title, k).color(segment_ink(on, k)))
+                        .child(text(rec).font(LABEL_3XS_BOLD).color(segment_ink(on, k)))
                         .on_press(move |s: &mut State| s.set_day_view(&id, to_day)),
                     on,
                     k,
@@ -860,7 +861,9 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     let ink = state.as_ref().and_then(|g| {
         let team = if g.home { &g.game.home_team } else { &g.game.away_team };
         // On the wash where it's strongest, when their unit is on the field.
-        let on = if g.on_court() {
+        let on = if k.glass.is_some() && g.on_field {
+            srgb_mix(k.surface, k.fg, 0.07)
+        } else if g.on_court() {
             srgb_mix(k.surface, signal(), floor_share(k))
         } else if g.on_field {
             let (c, a) = field_wash(g.red_zone, k);
@@ -969,6 +972,9 @@ fn floor_share(k: Sig) -> f32 {
 
 /// A Player on the court: their row lit, flat across so a table's two halves meet unseen.
 pub(crate) fn floor_tint(e: El, k: Sig) -> El {
+    if k.glass.is_some() {
+        return e.fill(k.fg.alpha(0.07));
+    }
     e.fill(signal().alpha(floor_share(k)))
 }
 
@@ -987,6 +993,11 @@ fn on_field(cell: El, state: Option<&GameState>, right: bool, k: Sig) -> El {
     let Some(g) = state.filter(|g| g.on_field) else { return cell };
     if g.on_court() {
         return floor_bar(floor_tint(cell, k), right);
+    }
+    if k.glass.is_some() {
+        // Flat, as on a court: an edge, and no glow.
+        let c = if g.red_zone { signal() } else { k.fg };
+        return cell.fill(k.fg.alpha(0.07)).box_shadow(edge(c, right));
     }
     let (c, a) = field_wash(g.red_zone, k);
     let angle = if right { 3.0 * std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
@@ -1377,13 +1388,8 @@ pub(crate) fn box_score(
                 .gap(6.0)
                 .w(0.0)
                 .grow(1.0)
-                .child(el().size(8.0, 8.0).radius(2.0).fill(c))
-                .child(
-                    text(abbrev.to_uppercase())
-                        .font(if on { LABEL_3XS_BOLD } else { LABEL_3XS })
-                        .color(if on { k.fg } else { k.muted })
-                        .truncate(),
-                )
+                .child(el().size(8.0, 8.0).radius(2.0).fill(if on && c == k.fg { segment_ink(on, k) } else { c }))
+                .child(text(abbrev.to_uppercase()).font(if on { LABEL_3XS_BOLD } else { LABEL_3XS }).color(segment_ink(on, k)).truncate())
                 .on_press(move |s: &mut State| s.set_box_side(&id, to_opp)),
             on,
             k,
