@@ -1,6 +1,6 @@
 /**
- * The image of a won Prediction a Viewer can share (CONTEXT.md, "Winning
- * image"). What it says and where each thing goes are worked out here, once;
+ * The image of a Prediction that made money, won or cashed out, a Viewer can
+ * share (CONTEXT.md, "Winning image"). What it says and where each thing goes are worked out here, once;
  * a browser and an iPhone only carry out the marks, so the image itself is
  * made on the Viewer's own device and never by the server. Pure.
  *
@@ -24,7 +24,14 @@ export type Poster = Posters['post']
 type Leg = PredictionView['legs'][number]
 type Won = Pick<
   PredictionView,
-  'status' | 'result' | 'contracts' | 'payout' | 'pnl' | 'entryChance' | 'legs'
+  | 'status'
+  | 'result'
+  | 'contracts'
+  | 'payout'
+  | 'pnl'
+  | 'sold'
+  | 'entryChance'
+  | 'legs'
 >
 
 // ---------------------------------------------------------------- The money
@@ -39,7 +46,7 @@ const EVEN = 0.005
  * the payout something else.
  */
 export function winnings(
-  p: Omit<Won, 'entryChance' | 'legs'>,
+  p: Omit<Won, 'entryChance' | 'legs' | 'sold'>,
 ): { paid: number; payout: number; profit: number } | null {
   if (p.status !== 'settled' || p.result !== 'won') return null
   if (p.payout === null || p.pnl === null || p.pnl < 0.01) return null
@@ -47,6 +54,28 @@ export function winnings(
   const paid = p.payout - p.pnl
   if (paid < 0.01) return null
   return { paid, payout: p.payout, profit: p.pnl }
+}
+
+/**
+ * The same for one cashed out, from the profit its own page shows (sold.ts:
+ * every sale, any settlement and every fee). All of it sold is over then,
+ * whatever its Legs do next; with only part of it sold, the rest has to have
+ * settled, however that went. Null while any is held, or when it isn't known
+ * or made nothing.
+ */
+export function cashedOut(
+  p: Omit<Won, 'entryChance' | 'legs' | 'sold'> & { sold?: number | null },
+): { paid: number; payout: number; profit: number; all: boolean } | null {
+  if (p.status === 'open' || !p.sold) return null
+  if (p.payout === null || p.pnl === null || !(p.pnl >= 0.01)) return null
+  const paid = p.payout - p.pnl
+  if (!(paid >= 0.01)) return null
+  return {
+    paid,
+    payout: p.payout,
+    profit: p.pnl,
+    all: p.status === 'closed',
+  }
 }
 
 const whole = (n: number) => Math.abs(n - Math.round(n)) < EVEN
@@ -156,6 +185,29 @@ export function posterLeg(leg: Leg): PosterLeg {
   return { name: no ? `Not ${title}` : title, detail: at, figure: count, team }
 }
 
+/**
+ * A Leg of one cashed out, which may not have won or even be over: where it
+ * stood when the image was made, so nothing on it reads as a win that wasn't.
+ */
+export function standingLeg(leg: Leg): PosterLeg {
+  const said = posterLeg(leg)
+  const game = leg.game?.status
+  const figure = leg.settled
+    ? 'Settled'
+    : leg.status === 'won'
+      ? (said.figure ?? 'Won')
+      : leg.status === 'lost'
+        ? 'Lost'
+        : game === 'live' || game === 'delayed'
+          ? 'Live'
+          : game === 'final'
+            ? 'Final'
+            : game === 'postponed'
+              ? 'Postponed'
+              : 'To play'
+  return { ...said, figure }
+}
+
 /** Kalshi tells a city's two Teams apart by a letter ("Los Angeles L"). */
 const named = (name: string, full: string | undefined) =>
   full && / [A-Z]$/.test(name) && full.startsWith(name.slice(0, -1))
@@ -216,6 +268,9 @@ const box = (
 const roughly = (t: string, size: number) =>
   [...t].reduce((w, c) => w + (/[\d$+×]/.test(c) ? 0.68 : 0.5), 0) * size
 
+/** A state in words ("Live") rather than a score or a count. */
+const isWord = (figure: string) => !/\d/.test(figure)
+
 const inkOn = (color: string) =>
   contrast('#ffffff', color) >= 4.5 ||
   contrast('#ffffff', color) >= contrast(PAPER, color)
@@ -226,6 +281,8 @@ interface Said {
   date: string
   /** Over the big number, the number, and the line under it. */
   label: string
+  /** Small, across from the label. */
+  note: string
   hero: string
   left: string
   right: string
@@ -290,6 +347,20 @@ function draw(
       maxWidth: 700,
     }),
   )
+  if (said.note)
+    marks.push(
+      words({
+        text: said.note.toUpperCase(),
+        x: WIDTH - EDGE,
+        y: top + 220,
+        size: 36,
+        face: 'mono',
+        align: 'right',
+        color: MUTED,
+        tracking: 0,
+        maxWidth: 620,
+      }),
+    )
   if (said.right)
     marks.push(
       words({
@@ -348,7 +419,7 @@ function alone(
         text: leg.figure,
         x: WIDTH - EDGE,
         y: to - 72,
-        size: 330,
+        size: isWord(leg.figure) ? 150 : 330,
         weight: 800,
         color: ink,
         align: 'right',
@@ -412,7 +483,9 @@ function rows(
     const ink = inkOn(color)
     const middle = one(i, color, before)
     before = color
-    const figure = Math.round(104 * scale)
+    const figure = Math.round(
+      (leg.figure && isWord(leg.figure) ? 60 : 104) * scale,
+    )
     const wide = leg.figure ? Math.min(460, roughly(leg.figure, figure)) : 0
     const room = INNER - (wide ? wide + 36 : 0)
     const two = leg.detail !== ''
@@ -471,20 +544,24 @@ function rows(
 }
 
 /**
- * A won Prediction's image: as a post and as a story, with its amounts and
- * without. Null when there's nothing to share. `date` is the day it was won.
+ * A Prediction's image: as a post and as a story, with its amounts and
+ * without. Null when there's nothing to share. `date` is the day it was won
+ * or cashed out.
  */
 export function postersOf(p: Won, date: string): Posters | null {
-  const w = winnings(p)
+  const sale = cashedOut(p)
+  const w = sale ?? winnings(p)
   if (!w || p.legs.length === 0) return null
-  if (p.legs.some((l) => l.status !== 'won')) return null
-  const legs = p.legs.map(posterLeg)
+  if (!sale && p.legs.some((l) => l.status !== 'won')) return null
+  const legs = p.legs.map(sale ? standingLeg : posterLeg)
+  const out = sale && (sale.all ? 'Cashed out' : 'Partly cashed out')
   const money = amounts(w)
   const x = multiplier(w)
   const chance = p.entryChance === null ? null : Math.round(p.entryChance * 100)
   const shown: Said = {
     date,
     label: 'Profit',
+    note: out ?? '',
     hero: money.profit,
     left: `${money.paid} → ${money.payout}`,
     right: x,
@@ -492,7 +569,10 @@ export function postersOf(p: Won, date: string): Posters | null {
   }
   const hidden: Said = {
     date,
-    label: legs.length > 1 ? `Won ${legs.length} for ${legs.length}` : 'Won',
+    label:
+      out ??
+      (legs.length > 1 ? `Won ${legs.length} for ${legs.length}` : 'Won'),
+    note: '',
     hero: x,
     left:
       chance === null ? '' : `Got in at ${chance < 1 ? 'under 1' : chance}%`,

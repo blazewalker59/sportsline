@@ -210,7 +210,7 @@ const posterSchema = z
   })
   .meta({ id: 'Poster' })
 
-/** A won Prediction to share: 1080 by 1350 and 1080 by 1920. */
+/** A Prediction that made money, to share: 1080 by 1350 and 1080 by 1920. */
 export const postersSchema = z
   .object({
     post: posterSchema,
@@ -235,8 +235,9 @@ export const predictionDetailSchema = z
     /** At most 60, oldest first, within the window. */
     moves: z.array(predictionMoveSchema),
     /**
-     * Its image to share, for the device to draw. Null unless it won and
-     * its profit is certain (part of it sold, and it isn't).
+     * Its image to share, for the device to draw: one that won, or was
+     * cashed out at a profit. Null unless none of it is left and its profit
+     * is certain.
      */
     share: postersSchema.nullable().optional(),
   })

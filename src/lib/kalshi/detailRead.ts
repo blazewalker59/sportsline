@@ -17,7 +17,7 @@ import {
 } from 'drizzle-orm'
 import { z } from 'zod'
 import { inChunks } from './inChunks'
-import { postersOf, winnings } from './poster'
+import { cashedOut, postersOf, winnings } from './poster'
 import { readPredictions } from './read'
 import type { Posters } from './poster'
 import type {
@@ -165,18 +165,19 @@ export async function readPredictionDetail(
 }
 
 /**
- * Its image to share (./poster): only for one that won, with nothing sold.
- * `sold` is Kalshi's own count, null until it's been read; a cash out from here
- * may be newer than that.
+ * Its image to share (./poster): for one that won with nothing sold, or that
+ * was cashed out at a profit with none of it left. `sold` is Kalshi's own
+ * count, null until it's been read; a cash out from here may be newer than
+ * that, and then what it all came to isn't known yet.
  */
 async function readPosters(
   { db, viewer }: Pick<ViewerContext, 'db' | 'viewer'>,
   p: typeof predictions.$inferSelect,
 ): Promise<Posters | null> {
-  if (p.sold !== 0 || !winnings(p)) return null
-  const [sold, [view]] = await Promise.all([
+  if (p.sold === null || !(cashedOut(p) ?? winnings(p))) return null
+  const [sales, [view]] = await Promise.all([
     db
-      .select({ id: cashOuts.id })
+      .select({ filled: cashOuts.filledCount })
       .from(cashOuts)
       .where(
         and(
@@ -190,23 +191,34 @@ async function readPosters(
             'expired',
           ]),
         ),
-      )
-      .limit(1)
-      .get(),
+      ),
     readPredictions({ db, viewer }, { id: p.id }),
   ])
-  if (sold || !view) return null
-  // The day its last Game belongs to; else when Kalshi settled it.
-  const day =
-    view.legs
-      .flatMap((l) => (l.game ? [l.game.sportsDay] : []))
-      .sort()
-      .at(-1) ?? sportsDayOf(new Date(p.settledAt ?? p.updatedAt))
+  if (!view) return null
+  const { sold } = p
+  if (sold === 0 ? sales.length > 0 : filled(sales) > sold + SAME_COUNT)
+    return null
+  // The day it was sold, or was over with some sold before. Else the day its
+  // last Game belongs to, or when Kalshi settled it.
+  const over = sportsDayOf(new Date(p.settledAt ?? p.updatedAt))
+  const day = sold
+    ? over
+    : (view.legs
+        .flatMap((l) => (l.game ? [l.game.sportsDay] : []))
+        .sort()
+        .at(-1) ?? over)
   return postersOf(
     view,
     formatDay(day, { month: 'short', day: 'numeric', year: 'numeric' }),
   )
 }
+
+/** Counts are to the hundredth of a contract. */
+const SAME_COUNT = 0.005
+
+/** What cash outs from here are known to have sold. */
+const filled = (all: ReadonlyArray<{ filled: number | null }>) =>
+  all.reduce((n, c) => n + (c.filled ?? 0), 0)
 
 const maxIso = (a: string, b: string) =>
   Date.parse(a) >= Date.parse(b) ? a : b
