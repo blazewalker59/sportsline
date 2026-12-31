@@ -64,6 +64,10 @@
               "type": "null"
             }
           ]
+        },
+        "demo": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

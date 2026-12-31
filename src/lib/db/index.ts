@@ -32,10 +32,16 @@ import type { LiveCard } from '@/lib/liveCard/LiveCard'
  * placeholders in .env.example, copied to .dev.vars): BETTER_AUTH_SECRET,
  * BETTER_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
  * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK,
- * OWNER_EMAILS, APPLE_SIGN_IN_KEY_ID, APPLE_SIGN_IN_PRIVATE_KEY, APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
+ * OWNER_EMAILS, DEMO_SIGN_IN, APPLE_SIGN_IN_KEY_ID, APPLE_SIGN_IN_PRIVATE_KEY, APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
  */
 export interface CloudflareEnv {
   DB: D1Database
+  /** The reviewer's demo, apart from everyone's (docs/adr/0027). */
+  DEMO_DB?: D1Database
+  /** Every demo sign-in's requests together. */
+  DEMO_LIMIT?: RateLimit
+  /** `<user name>:<SHA-256 of the password>`. Unset: no demo. */
+  DEMO_SIGN_IN?: string
   LIVE_GAME: DurableObjectNamespace<LiveGame>
   LIVE_HUB: DurableObjectNamespace<LiveHub>
   SCHEDULER: DurableObjectNamespace<Scheduler>

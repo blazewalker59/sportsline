@@ -32,6 +32,7 @@
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm'
 import { appleOffered } from './appleApps'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import { demoOffered } from '@/lib/demo/env'
 import { createToken, hashToken } from '@/lib/agents/tokens'
 import { getAuth } from '@/lib/auth/server'
 import { NOT_INVITED } from '@/lib/auth/signUpList'
@@ -170,7 +171,7 @@ function options(request: Request, env: CloudflareEnv, url: URL): Response {
       allow: 'GET',
     })
   return json(200, {
-    demo: false,
+    demo: demoOffered(env),
     apple: appleOffered(env),
     deleteAccount: true,
     ...legalUrls(url.origin),

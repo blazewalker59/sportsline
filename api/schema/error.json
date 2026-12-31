@@ -26,7 +26,8 @@
                 "player_locked",
                 "lineup_changed",
                 "rate_limited",
-                "internal"
+                "internal",
+                "demo"
               ]
             },
             "message": {

@@ -754,6 +754,8 @@ export const viewerSchema = z
       .object({ name: z.string(), scopes: z.array(tokenScopeSchema) })
       .nullable()
       .optional(),
+    /** The demo sign-in: everything here is made up (docs/adr/0027). */
+    demo: z.literal(true).optional(),
   })
   .meta({ id: 'Viewer' })
 
@@ -1993,6 +1995,8 @@ export const API_ERROR_CODES = [
   'lineup_changed',
   'rate_limited',
   'internal',
+  // The reviewer's demo (docs/adr/0027): switched off there.
+  'demo',
 ] as const
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number]
 
