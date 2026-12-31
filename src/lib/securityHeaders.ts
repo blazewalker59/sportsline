@@ -119,9 +119,25 @@ const MAX_REPORT_CHARS = 4_000
 const MAX_REPORT_BYTES = 64 * 1024
 
 /**
+ * What was blocked, by which rule: each one's directive and host. A report
+ * also holds the page someone was on and the last one, which aren't kept.
+ */
+function blockedIn(body: string): Array<string> {
+  const found = body.matchAll(
+    /"(effective-?directive|blocked-?ur[il])"\s*:\s*"([^"]{1,300})"/gi,
+  )
+  return [...found].map(([, key, value]) =>
+    key.toLowerCase().startsWith('effective')
+      ? value.slice(0, 60)
+      : (/^https?:\/\/[^/?#]+/.exec(value)?.[0] ??
+        value.replace(/[^a-z-].*$/i, '')),
+  )
+}
+
+/**
  * Log a report-only CSP violation (as a warning in Workers Logs) and
  * answer 204. Reports come unauthenticated from any browser, so only a
- * bounded slice of the body is logged and nothing is stored.
+ * few words of the body are logged and nothing is stored.
  */
 export async function receiveCspReport(request: Request): Promise<Response> {
   if (request.method !== 'POST') {
@@ -131,7 +147,7 @@ export async function receiveCspReport(request: Request): Promise<Response> {
   if (length > MAX_REPORT_BYTES) return new Response(null, { status: 413 })
   try {
     const body = await request.text()
-    console.warn('csp-report', body.slice(0, MAX_REPORT_CHARS))
+    console.warn('csp-report', blockedIn(body.slice(0, MAX_REPORT_CHARS)))
   } catch {
     // An unreadable report is not worth an error.
   }

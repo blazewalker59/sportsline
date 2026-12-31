@@ -7,9 +7,9 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, count, desc, eq, gte } from 'drizzle-orm'
 import { z } from 'zod'
 import { ownerMiddleware } from './access'
-import { fingerprintOf, messageOf, reportError } from './errors'
+import { fingerprintOf, reportError } from './errors'
 import { isFailing, isStale } from './jobs'
-import { redactDetails, redactMessage } from './redact'
+import { redactDetails, redactMessage, safeMessage } from './redact'
 import { readAccounts, readTotals } from './usage'
 import type { Database } from '@/lib/db'
 import {
@@ -243,7 +243,7 @@ export const reportClientError = createServerFn({ method: 'POST' })
     const error = new Error(data.message)
     if (data.stack) error.stack = data.stack
     // As reportError groups it.
-    const kind = fingerprintOf('client', messageOf(error).slice(0, 500))
+    const kind = fingerprintOf('client', safeMessage(error))
     if (!(await worthRecording(db, kind, now))) return
     await reportError(getCloudflareEnv(), 'client', error, {
       viewerId: viewer.id,

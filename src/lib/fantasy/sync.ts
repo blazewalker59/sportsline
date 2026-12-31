@@ -155,7 +155,7 @@ export async function discover(
 ): Promise<number> {
   const profile = await fanProfile(session)
   // No fan profile under this SWID: leagues come from pasted URLs instead.
-  if (profile === null) console.warn('ESPN has no fan profile', { viewerId })
+  if (profile === null) console.warn('ESPN has no fan profile')
   const found = discoverLeagues(profile)
   const now = new Date()
   for (const l of found) {

@@ -22,6 +22,7 @@ import type { Database } from '@/lib/db'
 import type { TimelineItem } from '@/lib/model/timeline'
 import type { AlertSenders } from './send'
 import type { PushFailures } from './failures'
+import { safeMessage } from '@/lib/ops/redact'
 import {
   alertSettings,
   fantasyLeagues,
@@ -315,7 +316,7 @@ export async function deliverAlerts(
       if (res.status === 'fulfilled' && res.value === 'gone')
         gone.add(to[i].endpoint)
       if (res.status === 'rejected') {
-        console.error('Alert push failed', String(res.reason))
+        console.error('Alert push failed', safeMessage(res.reason))
         failures?.noteThrown(pushService(to[i].endpoint))
       }
     })

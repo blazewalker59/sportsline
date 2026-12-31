@@ -6,6 +6,7 @@
  */
 
 import type { Database } from '@/lib/db'
+import { safeMessage } from '@/lib/ops/redact'
 import { liveActivitySwitch } from '@/lib/db/schema'
 
 /** The row that turns it on for everyone. */
@@ -25,7 +26,7 @@ export async function cardsOn(
       .then(
         (rows) => new Set(rows.map((r) => r.viewerId)),
         (error: unknown) => {
-          console.warn('[live-card] switch unreadable: off', String(error))
+          console.warn('[live-card] switch unreadable: off', safeMessage(error))
           return new Set<string>()
         },
       )

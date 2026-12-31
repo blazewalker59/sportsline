@@ -18,6 +18,7 @@ import type {
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { ViewerContext } from '@/lib/viewer/context'
 import type { ApnsEnvironment } from '@/lib/push/apns'
+import { safeMessage } from '@/lib/ops/redact'
 import { TooSoon } from '@/lib/userError'
 import { apnsConfig } from '@/lib/push/apns'
 import { chunk } from '@/lib/live/identity'
@@ -245,7 +246,7 @@ export async function tellCard(
   try {
     await cardOf(env, viewerId)?.phonesChanged(viewerId, tokenId, revision)
   } catch (error) {
-    console.warn('[live-card] not told of a phone', String(error))
+    console.warn('[live-card] not told of a phone', safeMessage(error))
   }
 }
 
