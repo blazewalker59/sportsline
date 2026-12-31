@@ -11,10 +11,9 @@ case "$PLATFORM_NAME" in
   iphonesimulator) target=aarch64-apple-ios-sim ;;
   *) echo "error: unknown platform $PLATFORM_NAME" >&2; exit 1 ;;
 esac
-# Every iPhone build has ROSTER, and all but one for outside testers has cash out (ios/testflight.sh); ios/check-app.sh looks for them.
-features=phone,lineup profile=dev dir=debug
+# Every iPhone build has cash out and ROSTER; ios/check-app.sh looks for them.
+features=phone,lineup,cash-out profile=dev dir=debug
 [ "$CONFIGURATION" = Release ] && profile=release dir=release
-[ "$SPORTSLINE_NO_CASH_OUT" = YES ] || features="$features,cash-out"
 [ -n "$SPORTSLINE_FEATURES" ] && features="$features,$SPORTSLINE_FEATURES"
 # The simulator reads an app's identity, which its Keychain needs, from a section Xcode's own linker adds.
 set --

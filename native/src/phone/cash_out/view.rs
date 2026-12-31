@@ -264,6 +264,10 @@ fn quote_sheet(s: &State, f: Frame) -> Option<(El, Vec<El>)> {
         Phase::Problem(why) if why.contains("trade key") => {
             (body.child(agents_page(s, "Cash out needs a Kalshi trade key".into(), "Connect", k)), vec![])
         }
+        // The demo account Apple's reviewers use sells nothing, however often it's asked.
+        Phase::Problem(why) if s.phone.door.is_demo => {
+            (body.child(card("cash-out-demo", "Not in the demo", None, k).child(says(why.clone(), k))), vec![])
+        }
         Phase::Problem(why) => (
             body.child(card("cash-out-problem", "Can’t cash out now", Some(false), k).child(says(why.clone(), k))),
             vec![again("Try again", k)],

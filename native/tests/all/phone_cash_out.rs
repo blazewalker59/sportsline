@@ -186,6 +186,51 @@ fn phone() -> Runtime<State> {
     demo(PHONE.0, PHONE.1, 1.0, false)
 }
 
+/// A phone nobody has switched it on for, one with no key of theirs that can sell, and the demo account Apple's reviewers
+/// use: each says why, with nothing to hold and nothing kept.
+#[test]
+fn a_phone_that_may_not_sell_only_says_why() {
+    let refused = |why: &str| Phase::Problem(why.into());
+    let no_key = "Cashing out sells with a Kalshi trade key. Connect one on the Agents page.";
+    let demo = "This is the demo account, so that’s switched off here.";
+    for (phase, reviewer, says, key) in [
+        (Phase::MissingScope(String::new()), false, "Cash out is off for this", Some("Turn on on the web")),
+        (refused(no_key), false, "Cash out needs a Kalshi trade key", Some("Connect on the web")),
+        (refused(demo), true, demo, None),
+    ] {
+        for id in [ONE, COMBO] {
+            let mut rt = phone();
+            let dir = tempfile::tempdir().unwrap();
+            at(&mut rt, id);
+            rt.state.phone.sales.book = Book::Dir(dir.path().into());
+            go(&mut rt, "cash-out");
+            tap_state(&mut rt, |s| {
+                if reviewer {
+                    // Theirs is a real sign-in, to made-up data.
+                    s.auth = sportsline::app::Auth::SignedIn { from_env: true };
+                    s.phone.door.is_demo = true;
+                }
+                s.cash.as_mut().expect("the sheet").flow.phase = phase.clone();
+            });
+            assert!(said(&rt).contains(says), "{}", said(&rt));
+            let way_on = rt
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("agents-page"))
+                .map(|e| e.label.unwrap_or_default());
+            assert_eq!(way_on.as_deref(), key);
+            assert!(!reviewer || !said(&rt).contains("Try again"), "{}", said(&rt));
+            assert!(rect(&rt, "hold-confirm").is_none() && rect(&rt, "cash-out-price").is_none());
+            sheet_fits(&rt, says);
+            // What was offered a moment ago can't be held either.
+            rt.update(cash_out::press);
+            wait(&mut rt, 1200);
+            assert!(rt.state.cash.is_some() && rt.state.phone.sales.list.is_empty());
+            assert!(!dir.path().join("sales.json").exists());
+        }
+    }
+}
+
 #[test]
 fn only_a_whole_hold_sells() {
     let mut rt = phone();

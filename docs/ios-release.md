@@ -22,8 +22,25 @@ Or on GitHub: Actions → "iPhone TestFlight" → Run workflow, with **upload** 
   version being prepared in App Store Connect; submitting to the App Store does, so both are 1.0.
 - **Refused before upload:** uncommitted changes, a key inside the repo, or anything `check-app.sh` finds.
 - **Internal only:** builds are marked for TestFlight's internal testers (people on the App Store Connect team), which
-  needs no review by Apple. For outside testers, set `INTERNAL_ONLY=false`; the first such build is reviewed.
+  needs no review by Apple. For outside testers, see "Friends".
 - A TestFlight build works for 90 days.
+
+## Friends
+
+People outside the App Store Connect team test through an **external** group, and Apple reviews the first build they're given.
+
+```sh
+EXTERNAL=1 native/ios/testflight.sh --package   # signed, not sent
+```
+
+- **It's the same app**, cash out and roster moves included. All `EXTERNAL=1` changes is that the build isn't marked for the
+  team alone. That can't be changed later, so an internal build can never be given to them.
+- **Selling is off for everyone until they turn it on.** The phone needs its Cash out switch, the person needs their own Kalshi
+  key that can sell, and every sale is held to confirm (docs/design/iphone-cash-out.md). The server checks the first two
+  for each price and each sale, whatever the app does.
+- **Neither demo can sell.** "Try the demo" is all on the phone. The demo account's server refuses it.
+- **Apple's notes have to match the build:** it can sell a position the person already holds, and can't open one.
+- Sending it to App Store Connect, the group, the review and the invitations are each the owner's to start.
 
 ## What the owner creates once
 

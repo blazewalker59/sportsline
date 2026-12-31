@@ -1173,8 +1173,7 @@ fn a_failed_reread_keeps_what_is_shown() {
     }
 }
 
-/// This build can't sell: no screen offers it.
-/// Not in a build without the `cash-out` feature, which is every one that can be installed.
+/// Without the `cash-out` feature no screen offers it. Every build that can be installed has it (ios/build-rust.sh).
 #[cfg(not(feature = "cash-out"))]
 #[test]
 fn nothing_offers_to_cash_out() {

@@ -150,7 +150,18 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
   func webView(_: WKWebView, decidePolicyFor a: WKNavigationAction) async -> WKNavigationActionPolicy {
     // Web pages only: nothing here opens ESPN's app or the App Store in place of the sign-in.
     guard let u = a.request.url, let s = u.scheme?.lowercased() else { return .cancel }
-    return ["https", "about", "blob", "data"].contains(s) || (s == "http" && u.host == "127.0.0.1") ? .allow : .cancel
+    guard ["https", "about", "blob", "data"].contains(s) || (s == "http" && u.host == "127.0.0.1") else { return .cancel }
+    // This is for signing in, not a browser: a link that leaves ESPN and Disney opens in Safari. What the page does by itself
+    // is left alone, as signing in may go by way of another site.
+    if a.navigationType == .linkActivated, a.targetFrame?.isMainFrame != false, let host = u.host?.lowercased(), !Self.theirs(host) {
+      await UIApplication.shared.open(u)
+      return .cancel
+    }
+    return .allow
+  }
+
+  private static func theirs(_ host: String) -> Bool {
+    host == "127.0.0.1" || ["espn.com", "go.com", "disney.com"].contains { host == $0 || host.hasSuffix("." + $0) }
   }
 
   /// A page that would open another window opens it here.
