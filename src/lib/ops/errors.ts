@@ -19,9 +19,12 @@ import { sendPush } from '@/lib/push/webpush'
 /** Push the admins about one kind of error at most this often. */
 const NOTIFY_EVERY_MS = 6 * 3_600_000
 
+export type OwnerEnv = Pick<CloudflareEnv, 'OWNER_EMAILS' | 'ADMIN_EMAILS'>
+
 export type OpsEnv = Pick<
   CloudflareEnv,
   | 'DB'
+  | 'OWNER_EMAILS'
   | 'ADMIN_EMAILS'
   | 'VAPID_PUBLIC_KEY'
   | 'VAPID_PRIVATE_JWK'
@@ -165,16 +168,20 @@ async function notifyAdmins(
   )
 }
 
-/** The admins' emails, lower-cased. */
-export function adminEmails(env: Pick<CloudflareEnv, 'ADMIN_EMAILS'>) {
-  return (env.ADMIN_EMAILS ?? '')
+/**
+ * The admins' emails, lower-cased: the OWNER_EMAILS secret, so nobody's
+ * address is in this public repo. ADMIN_EMAILS is what it was before, read
+ * only while there's no secret.
+ */
+export function adminEmails(env: OwnerEnv) {
+  return (env.OWNER_EMAILS || env.ADMIN_EMAILS || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean)
 }
 
 export function isAdmin(
-  env: Pick<CloudflareEnv, 'ADMIN_EMAILS'>,
+  env: OwnerEnv,
   email: string | null | undefined,
 ): boolean {
   // Plain ASCII only: other letters can lower-case into it (the Kelvin sign

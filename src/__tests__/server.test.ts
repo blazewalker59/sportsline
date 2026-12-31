@@ -67,6 +67,7 @@ vi.mock('@/lib/logoProxy', () => ({
 }))
 
 vi.mock('@/lib/ops/errors', () => ({
+  adminEmails: () => ['owner@example.com'],
   reportError: (_env: unknown, scope: string) => {
     state.errors.push(scope)
     return Promise.resolve()
@@ -230,6 +231,7 @@ describe('worker routing', () => {
     expect(await ok.json()).toEqual({
       ok: true,
       ...(__SPORTSLINE_VERSION__ ? { version: __SPORTSLINE_VERSION__ } : {}),
+      owner: true,
     })
     expect(state.ensure).toBe(1)
 

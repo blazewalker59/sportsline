@@ -30,7 +30,11 @@ import {
 export async function refreshPrices(
   env: Pick<
     CloudflareEnv,
-    'DB' | 'KALSHI_ENCRYPTION_KEY' | 'CANONICAL_HOST' | 'ADMIN_EMAILS'
+    | 'DB'
+    | 'KALSHI_ENCRYPTION_KEY'
+    | 'CANONICAL_HOST'
+    | 'OWNER_EMAILS'
+    | 'ADMIN_EMAILS'
   >,
   /** Only this Viewer's (their ViewerSync); every Viewer's when unset. */
   viewerId?: string,

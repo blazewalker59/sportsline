@@ -26,13 +26,13 @@ import type { LiveCard } from '@/lib/liveCard/LiveCard'
  * LIVE_CARD.
  *
  * Public vars (wrangler.jsonc env.production.vars, not secrets):
- * CANONICAL_HOST, VAPID_PUBLIC_KEY, VAPID_SUBJECT, ADMIN_EMAILS.
+ * CANONICAL_HOST, VAPID_PUBLIC_KEY, VAPID_SUBJECT.
  *
  * Secrets (`wrangler secret put <NAME> --env production`; names and local
  * placeholders in .env.example, copied to .dev.vars): BETTER_AUTH_SECRET,
  * BETTER_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
  * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK,
- * APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
+ * OWNER_EMAILS, APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
  */
 export interface CloudflareEnv {
   DB: D1Database
@@ -74,7 +74,9 @@ export interface CloudflareEnv {
   ESPN_ENCRYPTION_KEY?: string
   /** The Odds API key: sharp books' prices for Sharp picks (docs/adr/0006). */
   ODDS_API_KEY?: string
-  /** Emails (comma-separated) who see the health page and get error pushes. */
+  /** Emails (comma-separated) who see the admin screen and get error pushes. */
+  OWNER_EMAILS?: string
+  /** The same, from before it was a secret (ops/errors.ts, adminEmails). */
   ADMIN_EMAILS?: string
 }
 

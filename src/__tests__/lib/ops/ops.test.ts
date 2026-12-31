@@ -84,10 +84,20 @@ describe('failing jobs', () => {
 
 describe('admins', () => {
   it('match by email, ignoring case', () => {
-    const env = { ADMIN_EMAILS: 'blazewalker59@gmail.com' }
-    expect(isAdmin(env, 'BlazeWalker59@gmail.com')).toBe(true)
+    const env = { OWNER_EMAILS: 'sam.owner@example.com' }
+    expect(isAdmin(env, 'Sam.Owner@example.com')).toBe(true)
     expect(isAdmin(env, 'someone@else.com')).toBe(false)
-    expect(isAdmin({}, 'blazewalker59@gmail.com')).toBe(false)
+    expect(isAdmin({}, 'sam.owner@example.com')).toBe(false)
+  })
+
+  it('are the secret’s, and the old variable’s only without one', () => {
+    const both = {
+      OWNER_EMAILS: 'new@example.com',
+      ADMIN_EMAILS: 'old@example.com',
+    }
+    expect(isAdmin(both, 'new@example.com')).toBe(true)
+    expect(isAdmin(both, 'old@example.com')).toBe(false)
+    expect(isAdmin({ ...both, OWNER_EMAILS: '' }, 'old@example.com')).toBe(true)
   })
 
   it('never match a letter that only lower-cases into theirs', () => {

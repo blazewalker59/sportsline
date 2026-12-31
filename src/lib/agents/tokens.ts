@@ -3,7 +3,7 @@
  * once, and gives it to their Agent; we keep only its SHA-256 hash.
  */
 
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, lt, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { tokenScopeSchema } from '@/lib/api/schemas'
 import type { Database } from '@/lib/db'
@@ -17,6 +17,15 @@ const TOKEN_PREFIX = 'sl_'
 const SHOWN_CHARS = 10
 /** Don't rewrite last_used_at more often than this. */
 const TOUCH_EVERY_MS = 60_000
+/**
+ * A native app nobody has opened in this long is signed out: a phone lost
+ * or given away doesn't stay signed in for good. Every use starts it again,
+ * so it never happens to anyone using the app.
+ */
+export const UNUSED_DEVICE_MS = 180 * 86_400_000
+
+const unusedSince = (now: Date) =>
+  new Date(now.getTime() - UNUSED_DEVICE_MS).toISOString()
 
 /**
  * What a token may do. `read` always. An Agent's `trade` lets it propose
@@ -139,6 +148,11 @@ export async function verifyToken(
     )
     .get()
   if (!row) return null
+  if (
+    row.kind === 'device' &&
+    (row.lastUsedAt ?? row.createdAt) < unusedSince(now)
+  )
+    return null
   const lastUsed = row.lastUsedAt ? Date.parse(row.lastUsedAt) : 0
   if (now.getTime() - lastUsed > TOUCH_EVERY_MS) {
     await db
@@ -179,6 +193,32 @@ export async function revokeDevice(
     forgetPhone(db, tokenId),
     forgetCardPhone(db, tokenId),
   ])
+}
+
+/**
+ * Sign out the devices nobody has used in UNUSED_DEVICE_MS (daily). Their
+ * token is refused by then anyway; this stops their Alerts too. Whose they
+ * were, so their cards can be told.
+ */
+export async function endUnusedDevices(
+  db: Database,
+  now = new Date(),
+): Promise<Array<string>> {
+  const unused = await db
+    .select({ tokenId: apiTokens.id, viewerId: apiTokens.viewerId })
+    .from(apiTokens)
+    .where(
+      and(
+        eq(apiTokens.kind, 'device'),
+        isNull(apiTokens.revokedAt),
+        lt(
+          sql`coalesce(${apiTokens.lastUsedAt}, ${apiTokens.createdAt})`,
+          unusedSince(now),
+        ),
+      ),
+    )
+  for (const device of unused) await revokeDevice(db, device, now)
+  return [...new Set(unused.map((d) => d.viewerId))]
 }
 
 /**

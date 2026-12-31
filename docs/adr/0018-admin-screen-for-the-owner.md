@@ -12,7 +12,7 @@ The health page (docs/adr/0005) said whether Sportsline was working, not who was
 - Only each account's latest day is known, so activity over time can't be drawn; sign-ups can.
 - Alerts refused by a push service are recorded, Alerts sent aren't.
 
-**Who gets in.** A session whose user has a verified email in `ADMIN_EMAILS` (`src/lib/ops/owner.ts`), read from D1 rather than the five-minute cookie cache. Each server function checks it for itself (`ownerMiddleware`). Anyone else gets a 404: the page answers byte for byte as an unknown address does (`hideAdmin`, `src/server.ts`), and a server function says only that it wasn't found. API tokens are never looked at, there's no `/api/v1` route, and `/me` no longer says `isAdmin`. Answers are `no-store` and `noindex`.
+**Who gets in.** A session whose user has a verified email in the `OWNER_EMAILS` secret (`src/lib/ops/owner.ts`), read from D1 rather than the cookie cache. Each server function checks it for itself (`ownerMiddleware`). Anyone else gets a 404: the page answers byte for byte as an unknown address does (`hideAdmin`, `src/server.ts`), and a server function says only that it wasn't found. API tokens are never looked at, there's no `/api/v1` route, and `/me` no longer says `isAdmin`. Answers are `no-store` and `noindex`.
 
 ## Considered Options
 

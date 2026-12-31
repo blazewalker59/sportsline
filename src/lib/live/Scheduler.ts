@@ -23,6 +23,8 @@ import type { ProviderToken } from '@/lib/push/apnsToken'
 import type { CloudflareEnv } from '@/lib/db'
 import { apnsConfig } from '@/lib/push/apns'
 import { currentProviderToken } from '@/lib/push/apnsToken'
+import { endUnusedDevices } from '@/lib/agents/tokens'
+import { tellCard } from '@/lib/liveCard/phones'
 import { dbFromD1 } from '@/lib/db'
 import {
   espnAccounts,
@@ -121,6 +123,11 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
         const deleted = await trimRoutinePlays(env, new Date(now))
         console.log('Retention trimmed Routine Plays', { deleted })
         await pruneHistory(env)
+        for (const viewerId of await endUnusedDevices(
+          dbFromD1(env.DB),
+          new Date(now),
+        ))
+          await tellCard(env, viewerId)
       }),
     )
     // The change log (catch-up, docs/adr/0013), hourly and on its own, so a
