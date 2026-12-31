@@ -1302,3 +1302,28 @@ fn a_player_page_says_who_has_them_everywhere() {
         home(rt);
     });
 }
+
+/// "Rostered" and the team are each whole beside one another, or on lines of their own.
+#[test]
+fn whose_they_are_is_never_run_together() {
+    every(|rt, _, what| {
+        who_is_available(rt, 1);
+        tap_state(rt, roster_three);
+        let all = rt.elements();
+        for team in ["Dunk Dynasty", "Rim Reapers of the Eastern Seaboard"] {
+            let t = all.iter().rfind(|e| !e.exiting && e.text.as_deref() == Some(team)).unwrap_or_else(|| panic!("{what}: {team}"));
+            let owner = t.path.rfind("rostered-by").map(|i| &t.path[..i]).unwrap();
+            let word = all
+                .iter()
+                .rfind(|e| {
+                    !e.exiting
+                        && e.path.starts_with(owner)
+                        && e.text.as_deref().is_some_and(|x| x.starts_with("Rostered") || x.starts_with("Yours"))
+                })
+                .unwrap();
+            let (w, t) = (word.rect, t.rect);
+            assert!(w[0] + w[2] <= t[0] + 0.6 || w[1] + w[3] <= t[1] + 0.6, "{what}: {w:?} runs into {t:?}");
+        }
+        home(rt);
+    });
+}

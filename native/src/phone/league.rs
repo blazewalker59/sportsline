@@ -1201,7 +1201,13 @@ fn table(
     let owner = t.players.iter().filter_map(|x| x.rostered_by.as_ref()).map(owner_w).fold(0.0, f32::max);
     let wide = wide.max((ROUND + owner).min(room * 0.6)).floor();
     let everyone = t.players.iter().any(|x| x.rostered_by.is_some());
-    let height = |x: &AvailablePlayer| if x.rostered_by.is_some() { ROW + OWNER } else { ROW };
+    // One that doesn't fit after the word goes under it, whole or nearly.
+    let stacked = |r: &RosteredBy| r.team.is_some() && ROUND + owner_w(r) > wide;
+    let height = |x: &AvailablePlayer| match &x.rostered_by {
+        None => ROW,
+        Some(r) if stacked(r) => ROW + 2.0 * OWNER,
+        Some(_) => ROW + OWNER,
+    };
     let last = t.players.iter().map(|x| last_w(&x.name, 13.0)).fold(0.0, f32::max);
     let narrow = (ROUND + last.clamp(58.0, 76.0)).max(game_room).floor();
     let held = Names::new(format!("available/{}/{i}", l.id), wide, narrow);
@@ -1286,12 +1292,16 @@ fn table(
         // The team stays as the names close up.
         let owner = x.rostered_by.as_ref().map(|r| {
             let ink = if r.mine { k.fg } else { k.muted };
-            let line = row().key("rostered-by").w_full().min_w(0.0).h(OWNER).center_y();
-            let team = |t: &String| text(t.clone()).font(META_BOLD).color(ink).truncate().shrink().min_w(0.0);
-            match &r.team {
-                Some(t) => line.child(held.goes(text(format!("{} · ", r.word())).font(META).color(ink))).child(team(t)).child(held.press()),
-                None => line.child(text(r.word()).font(META_BOLD).color(ink)),
+            let line = || row().w_full().min_w(0.0).h(OWNER).center_y();
+            let word = || text(r.word()).font(META).color(ink);
+            let c = col().key("rostered-by").w_full().min_w(0.0);
+            let Some(team) = &r.team else { return c.child(line().child(word().font(META_BOLD))) };
+            let team = text(team.clone()).font(META_BOLD).color(ink).truncate().shrink().min_w(0.0);
+            if stacked(r) {
+                return c.child(line().child(word())).child(line().child(team));
             }
+            let word = held.goes(text(format!("{} · ", r.word())).font(META).color(ink));
+            c.child(line().child(word).child(team).child(held.press()))
         });
         // What closes up brings its own space with it.
         let hurt = x.injury.as_deref().map(|i| text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).pl(4.0).shrink_by(0.0));

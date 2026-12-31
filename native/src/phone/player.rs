@@ -1,6 +1,6 @@
 //! A Player, pushed from their name (players/PlayerScreen.tsx, PlayerProfile.tsx, PlayerStats.tsx):
-//! who they are and their Team, their recent games, their Game now or next, their season, news,
-//! the Viewer's Fantasy teams and Predictions they're in, then every Play naming them by Sports Day.
+//! who they are and their Team, who has them in the Viewer's Fantasy leagues, their recent games,
+//! their Game now or next, their season, news, the Viewer's Predictions on them, then every Play naming them by Sports Day.
 
 use std::sync::OnceLock;
 
@@ -45,13 +45,14 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     if p.rereading || s.phone.refreshing {
         body = body.child(timeline::reading_again(k));
     }
-    body = body.child(header(s, who, k));
+    // Whose they are is the first thing asked of a Fantasy Player.
+    body = body.child(header(s, who, k)).children(fantasy(s, screen, k));
     body = match &p.detail {
         Load::Ready(d) => detail(s, d, who, f, k, body),
         Load::Failed(why) => body.child(nav::problem("player’s season", why, k)),
         _ => body.child(nav::waiting("their season", &[180.0, 120.0], k)),
     };
-    body = body.children(fantasy(s, screen, k)).children(predictions(&screen.predictions, f, k)).child(plays(s, p, screen, f));
+    body = body.children(predictions(&screen.predictions, f, k)).child(plays(s, p, screen, f));
     nav::screen("player", title, None, body, f, |e| e.on_scroll_offset(timeline::on_pull))
 }
 
