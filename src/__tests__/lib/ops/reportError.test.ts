@@ -10,7 +10,11 @@ import type * as Db from '@/lib/db'
 import type { CloudflareEnv } from '@/lib/db'
 import type * as Errors from '@/lib/ops/errors'
 
-const state = vi.hoisted(() => ({ db: null as unknown, pushes: 0 }))
+const state = vi.hoisted(() => ({
+  db: null as unknown,
+  pushes: 0,
+  pushed: '',
+}))
 
 vi.mock('@/lib/db', async (original) => ({
   ...(await original<typeof Db>()),
@@ -18,8 +22,9 @@ vi.mock('@/lib/db', async (original) => ({
 }))
 
 vi.mock('@/lib/push/webpush', () => ({
-  sendPush: () => {
+  sendPush: (_to: unknown, payload: string) => {
     state.pushes++
+    state.pushed = payload
     return Promise.resolve()
   },
 }))
@@ -111,5 +116,27 @@ describe.skipIf(!isBun)('reportError', () => {
     )
     expect(state.pushes).toBe(1)
     expect(logged()).toMatchObject({ count: 5 })
+  })
+
+  it('says nothing of whose it was or what they hold, anywhere', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await reportError(
+      env,
+      'kalshi',
+      new Error(
+        'Kalshi 404 for /markets/KXNBAGAME-26DEC28NYKBOS: Knicks to win, espn_s2=AEBxyz123',
+      ),
+      { viewerId: 'viewer-1', what: 'KXNBAGAME-26DEC28NYKBOS', step: 'fills' },
+    )
+    const written = [
+      JSON.stringify(sqlite.query('SELECT * FROM error_events').get()),
+      JSON.stringify(log.mock.calls),
+      state.pushed,
+    ]
+    for (const text of written) {
+      expect(text).toContain('Kalshi 404')
+      expect(text).not.toMatch(/KXNBA|Knicks|AEBxyz|viewer-1/)
+    }
+    expect(written[0]).toContain('fills')
   })
 })

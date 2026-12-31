@@ -4,10 +4,12 @@
  * wrong in `error_events` (counts, first and last seen, the latest
  * details) for the health page, and a new or returning kind pushes the
  * admins. Reporting never throws: a broken reporter must not break the
- * work it reports on. Server only.
+ * work it reports on. What's logged, kept and pushed is only an error's
+ * shape (./redact). Server only.
  */
 
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { safeContext, safeMessage } from './redact'
 import type { CloudflareEnv } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import { errorEvents, pushSubscriptions, user } from '@/lib/db/schema'
@@ -26,10 +28,7 @@ export type OpsEnv = Pick<
   | 'VAPID_SUBJECT'
 >
 
-export function messageOf(error: unknown): string {
-  if (error instanceof Error) return error.message || error.name
-  return typeof error === 'string' ? error : JSON.stringify(error)
-}
+export { messageOf } from './redact'
 
 /**
  * What kind of error this is: its scope and message with the parts that
@@ -73,9 +72,13 @@ export async function reportError(
     notifyAfter = 1,
   }: { notify?: boolean; notifyAfter?: number } = {},
 ): Promise<void> {
-  const message = messageOf(error).slice(0, 500)
-  const stack = error instanceof Error ? error.stack?.slice(0, 2000) : undefined
-  console.error(`[${scope}] ${message}`, { scope, ...context, stack })
+  // Before it goes anywhere: an error can quote what somebody holds.
+  const message = safeMessage(error)
+  const kept = safeContext({
+    ...context,
+    stack: error instanceof Error ? error.stack?.slice(0, 2000) : undefined,
+  })
+  console.error(`[${scope}] ${message}`, { ...kept, scope })
   try {
     const db = dbFromD1(env.DB)
     const now = new Date().toISOString()
@@ -89,7 +92,7 @@ export async function reportError(
         count: 1,
         firstAt: now,
         lastAt: now,
-        context: { ...context, stack },
+        context: kept,
       })
       .onConflictDoUpdate({
         target: errorEvents.fingerprint,
@@ -97,7 +100,7 @@ export async function reportError(
           count: sql`${errorEvents.count} + 1`,
           lastAt: now,
           message,
-          context: { ...context, stack },
+          context: kept,
         },
       })
       .returning()
@@ -118,7 +121,7 @@ export async function reportError(
       })
     }
   } catch (failure) {
-    console.error('[ops] reporting failed', { failure: String(failure) })
+    console.error('[ops] reporting failed', { failure: safeMessage(failure) })
   }
 }
 

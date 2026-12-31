@@ -13,6 +13,7 @@ import type { CardGame, CardStakeIn } from './facts'
 import type { TrackRequest } from '@/lib/live/LiveGame'
 import type { CloudflareEnv } from '@/lib/db'
 import type { GameSnapshot } from '@/lib/model/types'
+import { safeMessage } from '@/lib/ops/redact'
 import { dbFromD1 } from '@/lib/db'
 import { canonicalStart } from '@/lib/time/instant'
 
@@ -83,7 +84,11 @@ export class CardWatch {
   tell(game: TrackRequest, snapshot: GameSnapshot): Promise<void> {
     const next = this.last.then(() =>
       this.run(game, snapshot).catch((error: unknown) => {
-        console.warn('[live-card] cards not told', game.gameId, String(error))
+        console.warn(
+          '[live-card] cards not told',
+          game.gameId,
+          safeMessage(error),
+        )
       }),
     )
     this.last = next
@@ -151,7 +156,7 @@ export class CardWatch {
           } catch (error) {
             // Due again on the next poll. After a Final's there may be none:
             // the LiveCard checks its Games against D1 by itself.
-            console.warn('[live-card] card not told', String(error))
+            console.warn('[live-card] card not told', safeMessage(error))
             return
           }
           if (!v.stake) delete w.viewers[viewerId]

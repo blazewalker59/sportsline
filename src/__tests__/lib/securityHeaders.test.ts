@@ -164,25 +164,26 @@ describe('receiveCspReport', () => {
     const response = await receiveCspReport(
       new Request('https://sportsline.dev/csp-report', {
         method: 'POST',
-        body: '{"csp-report":{"blocked-uri":"https://evil.example"}}',
+        body: '{"csp-report":{"document-uri":"https://sportsline.dev/predictions?p=KXNBA","effective-directive":"img-src","blocked-uri":"https://evil.example/sam.png"}}',
       }),
     )
     expect(response.status).toBe(204)
-    expect(warn).toHaveBeenCalledWith(
-      'csp-report',
-      expect.stringContaining('evil.example'),
-    )
+    // What was blocked, and not the page they were on.
+    expect(warn).toHaveBeenCalledWith('csp-report', [
+      'img-src',
+      'https://evil.example',
+    ])
   })
 
-  it('logs only the start of a long report', async () => {
+  it('reads only the start of a long report', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await receiveCspReport(
       new Request('https://sportsline.dev/csp-report', {
         method: 'POST',
-        body: 'x'.repeat(10_000),
+        body: `${'x'.repeat(10_000)}"blocked-uri":"https://evil.example"`,
       }),
     )
-    expect((warn.mock.calls[0]?.[1] as string).length).toBe(4_000)
+    expect(warn).toHaveBeenCalledWith('csp-report', [])
   })
 
   it('refuses an oversized report unread', async () => {

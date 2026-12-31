@@ -32,15 +32,18 @@
   "upload_source_maps": true,
   "workers_dev": true,
   "observability": {
+    // Only what the code logs itself (src/lib/ops/redact.ts). An address can
+    // name what someone holds: a Prediction's page and Kalshi's own both
+    // have its market in them, and a Fantasy league's its id. So Cloudflare
+    // keeps no line per request, no query strings, and no traces (which list
+    // every address fetched). Turn traces on to look into something, then off.
+    "redact_query_string": true,
     "logs": {
       "enabled": true,
+      "invocation_logs": false,
     },
-    // Workers traces (fetch, D1, Durable Object RPC and alarm spans). From
-    // 2026-12-01 stored traces bill as Observability usage, so sample 10%:
-    // LiveGame alarms alone run every few seconds per live Game.
     "traces": {
-      "enabled": true,
-      "head_sampling_rate": 0.1,
+      "enabled": false,
     },
   },
   "assets": {

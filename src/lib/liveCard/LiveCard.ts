@@ -41,6 +41,7 @@ import type { CardWords } from './words'
 import type { PushMessage } from '@/lib/push/apns'
 import type { PushResult } from '@/lib/push/webpush'
 import type { CloudflareEnv } from '@/lib/db'
+import { safeMessage } from '@/lib/ops/redact'
 import { dbFromD1 } from '@/lib/db'
 import { games, liveActivityPhones } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
@@ -982,7 +983,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
         teamIds: [large.game.away.id, large.game.home.id],
         league: large.game.league,
       }).catch((error: unknown) => {
-        console.warn('[live-card] stakes unread', String(error))
+        console.warn('[live-card] stakes unread', safeMessage(error))
         // The same Game's last ones, or none.
         return s.stakes?.gameId === large.game.id ? s.stakes.lines : []
       })

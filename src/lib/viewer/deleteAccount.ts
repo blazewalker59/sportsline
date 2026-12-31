@@ -9,6 +9,7 @@
 import { eq, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { ViewerContext } from './context'
+import { safeMessage } from '@/lib/ops/redact'
 import { listedEmail } from '@/lib/auth/signUpList'
 import {
   alertMarks,
@@ -83,5 +84,5 @@ export async function deleteAccount({
   ])
   for (const s of stopped)
     if (s.status === 'rejected')
-      console.warn('[account] deleted, but not all told', String(s.reason))
+      console.warn('[account] deleted, but not all told', safeMessage(s.reason))
 }

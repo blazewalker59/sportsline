@@ -5,6 +5,7 @@
  */
 
 import type { CloudflareEnv } from '@/lib/db'
+import { safeMessage } from '@/lib/ops/redact'
 
 /** Whose sockets: one sign-in's, or everything a Viewer has open. */
 export type Whose = { tokenId: string } | { viewerId: string }
@@ -17,6 +18,6 @@ export async function hangUp(
   try {
     await hub?.get(hub.idFromName('global')).hangUp(whose)
   } catch (error) {
-    console.warn('[live] sockets not closed', String(error))
+    console.warn('[live] sockets not closed', safeMessage(error))
   }
 }

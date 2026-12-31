@@ -18,6 +18,7 @@ import type { MatchupView, WireLeague } from './matchup'
 import type { FantasySport } from './sports'
 import type { Database } from '@/lib/db'
 import type { fantasyLeagues } from '@/lib/db/schema'
+import { safeMessage } from '@/lib/ops/redact'
 import { games, lineupChanges, lineupGuards } from '@/lib/db/schema'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 
@@ -192,7 +193,7 @@ type LeagueRow = Pick<typeof fantasyLeagues.$inferSelect, 'id' | 'sport'>
 /** Only a warning: a league's scores are kept whether or not it's read. */
 const quietly = (work: Promise<void>) =>
   work.catch((error: unknown) =>
-    console.error('Lineup guard failed', String(error)),
+    console.error('Lineup guard failed', safeMessage(error)),
   )
 
 export const guardEspn = (

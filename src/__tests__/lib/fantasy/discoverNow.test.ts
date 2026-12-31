@@ -86,7 +86,7 @@ describe.skipIf(!isBun)('discovering leagues on a manual sync', () => {
       'Sleeper 503',
     ])
     for (const row of rows) {
-      expect(row.context).toMatchObject({ viewerId: 'u1', step: 'discovery' })
+      expect(row.context).toMatchObject({ step: 'discovery' })
     }
   })
 })

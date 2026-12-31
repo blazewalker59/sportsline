@@ -12,6 +12,7 @@ import { PushFailures, pushService } from './failures'
 import { alertSenders, forgetDevices, sendAlert } from './send'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { OpsEnv } from '@/lib/ops/errors'
+import { safeMessage } from '@/lib/ops/redact'
 import { dbFromD1 } from '@/lib/db'
 import {
   fantasyLeagues,
@@ -41,7 +42,7 @@ async function alertsOn(db: Database, viewerId: string): Promise<boolean> {
       .get()
     return row !== undefined
   } catch (error) {
-    console.warn('[lineup-alerts] switch unreadable: off', String(error))
+    console.warn('[lineup-alerts] switch unreadable: off', safeMessage(error))
     return false
   }
 }

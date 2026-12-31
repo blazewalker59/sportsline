@@ -8,6 +8,7 @@
 
 import { sql } from 'drizzle-orm'
 import { reportError } from './errors'
+import { safeMessage } from './redact'
 import type { OpsEnv } from './errors'
 import { dbFromD1 } from '@/lib/db'
 import { jobRuns } from '@/lib/db/schema'
@@ -50,7 +51,7 @@ export async function runJob<T>(
       .update(jobRuns)
       .set({
         lastErrorAt: new Date().toISOString(),
-        lastError: String(error).slice(0, 300),
+        lastError: safeMessage(error),
         lastDurationMs: Date.now() - started,
         failures: sql`${jobRuns.failures} + 1`,
       })

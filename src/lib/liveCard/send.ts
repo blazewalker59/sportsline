@@ -7,6 +7,7 @@ import { cardEndpoints, cardOf } from './phones'
 import type { CardMoment } from './LiveCard'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { PushResult } from '@/lib/push/webpush'
+import { safeMessage } from '@/lib/ops/redact'
 
 /** Longer than a LiveCard takes with Apple at its slowest. */
 const GIVE_UP_MS = 25_000
@@ -32,7 +33,7 @@ export function cardSender(
     let endpoints = asked.get(viewerId)
     if (!endpoints) {
       endpoints = cardEndpoints(db, [viewerId]).catch((error: unknown) => {
-        console.warn('[live-card] phones unread', String(error))
+        console.warn('[live-card] phones unread', safeMessage(error))
         return new Set<string>()
       })
       asked.set(viewerId, endpoints)
@@ -54,7 +55,7 @@ export function cardSender(
       ])
     } catch (error) {
       // Better twice than not at all.
-      console.warn('[live-card] moment unanswered', String(error))
+      console.warn('[live-card] moment unanswered', safeMessage(error))
       return null
     } finally {
       clearTimeout(timer)
