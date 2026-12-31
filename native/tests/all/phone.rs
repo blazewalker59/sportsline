@@ -1656,6 +1656,20 @@ fn a_cash_out_can_be_shared() {
     }
 }
 
+/// The first-run picker is over everything: a press on it, even on a key that's off, goes no further.
+#[test]
+fn nothing_under_the_picker_is_pressed() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, true);
+    tap_state(&mut rt, sportsline::phone::following::open_picker);
+    slide(&mut rt);
+    let [x, y, w, h] = rect(&rt, "tab-predictions").expect("the tabs are under it");
+    rt.touch(1, rune::TouchPhase::Started, x + w / 2.0, y + h / 2.0, 9.0);
+    rt.touch(1, rune::TouchPhase::Ended, x + w / 2.0, y + h / 2.0, 9.1);
+    settle(&mut rt);
+    assert_eq!(rt.state.scope, "all");
+    assert!(rect(&rt, "picker-next").is_some());
+}
+
 #[test]
 fn the_share_sheet_fits_every_phone() {
     every(|rt, _, what| {

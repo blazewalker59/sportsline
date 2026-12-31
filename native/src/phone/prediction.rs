@@ -147,9 +147,9 @@ fn open_kalshi(id: &str, k: Sig) -> El {
 
 /// What it cost, pays, and is worth now.
 fn money_row(p: &Prediction, f: Frame, k: Sig) -> El {
-    let value = |t: String| text(t).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg);
+    let value = |t: String| text(t.clone()).label(t).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg);
     let first = if p.status == "open" {
-        ("Max payout", row().child(value(money(p.most())).drawn_rect_into(&stage::spot("pays"))), None)
+        ("Max payout", value(money(p.most())).self_start().drawn_rect_into(&stage::spot("pays")), None)
     } else {
         let held = if p.contracts.fract() == 0.0 { num(p.contracts) } else { format!("{:.2}", p.contracts) };
         ("Contracts", value(held), None)

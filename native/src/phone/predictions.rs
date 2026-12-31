@@ -426,7 +426,7 @@ fn summary(s: &State, open: &[&Prediction], f: Frame) -> El {
         Some(p) => text(p.text(s)).font(TEXT_SM_SEMI).color(money_ink(p.dollars, k)),
         None => text("—").font(TEXT_SM_SEMI).color(k.fg),
     };
-    let fact = |d: f64| text(money(d)).font(TEXT_SM_SEMI).color(k.fg);
+    let fact = |d: f64| text(money(d)).label(money(d)).font(TEXT_SM_SEMI).color(k.fg);
     panel(k)
         .key("portfolio")
         .role("button")
@@ -710,7 +710,7 @@ fn portfolio(s: &State, f: Frame) -> El {
     let open: Vec<&Prediction> =
         s.preds.ready().map(|(p, _)| p.predictions.iter().filter(|p| p.status == "open").collect()).unwrap_or_default();
     let t = totals(&open);
-    let fact = |d: f64| text(money(d)).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg);
+    let fact = |d: f64| text(money(d)).label(money(d)).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg);
     let worth = if t.profit.is_some() { fact(t.worth) } else { text("—").font(TEXT_SM_SEMI).color(k.fg) };
     let up = t.profit.map(|p| text(p.text(s)).font(TEXT_XS_SEMI).color(money_ink(p.dollars, k)));
     let old = oldest_price(open.iter().copied(), Utc::now()).map_or("Cash out now".into(), |age| format!("Worth {age}"));

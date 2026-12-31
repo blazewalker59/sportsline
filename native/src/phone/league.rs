@@ -357,7 +357,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
     let Some(l) = l else {
         // Neither the list nor its own page has it yet.
         return match (load, &s.fantasy) {
-            (Some(Load::Failed(why)), _) if why == GONE => shell(None, nav::problem("league", why, k)),
+            (Some(Load::Failed(why)), _) if why == GONE => shell(None, col().child(nav::problem("league", why, k))),
             (Some(Load::Failed(why)), _) | (_, Load::Failed(why)) => {
                 shell(None, body.child(nav::trouble("league-error", "Couldn’t load this league.", why, again, k)))
             }

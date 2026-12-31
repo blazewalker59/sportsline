@@ -468,6 +468,8 @@ pub fn picker(s: &State, f: Frame) -> Option<El> {
             .key("picker")
             .role("dialog")
             .label("Pick who to follow")
+            // What's under it isn't pressed or read through it.
+            .modal(false, done)
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()

@@ -324,17 +324,22 @@ pub fn figure(t: String, max: f32, room: f32) -> El {
 
 /// Facts in a row under their labels; one to a line where there's no room for that.
 pub fn facts(cells: Vec<(&str, El, Option<El>)>, f: Frame, k: Sig) -> El {
+    // A figure that says itself is read with its name, "Cost: $7.50", and the name isn't read alone.
+    let cells = cells.into_iter().map(|(name, value, sub)| match value.label_ref().map(|v| format!("{name}: {v}")) {
+        Some(said) => (label(name, k).a11y_hidden(), value.label(said), sub),
+        None => (label(name, k), value, sub),
+    });
     if f.width < 330.0 {
         let mut c = col().w_full().gap(8.0);
         for (name, value, sub) in cells {
             let right = col().items_end().child(value).children(sub);
-            c = c.child(row().w_full().gap(8.0).justify_between().child(label(name, k)).child(right));
+            c = c.child(row().w_full().gap(8.0).justify_between().child(name).child(right));
         }
         return c;
     }
     let mut r = row().w_full().min_w(0.0).gap(8.0);
     for (name, value, sub) in cells {
-        r = r.child(col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(label(name, k)).child(value).children(sub));
+        r = r.child(col().w(0.0).grow(1.0).min_w(0.0).gap(2.0).child(name).child(value).children(sub));
     }
     r
 }

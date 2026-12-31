@@ -265,7 +265,9 @@ pub fn view(s: &State, f: Frame) -> El {
                 .child(face),
         );
     }
-    let mut foot = col().w_full().gap(12.0);
+    // Made anew once what the server offers is known: keys that only move aren't told to VoiceOver again.
+    let mut foot =
+        col().key(if door.options == super::door::Options::default() { "sign-in-keys-first" } else { "sign-in-keys" }).w_full().gap(12.0);
     let mut tall = 0.0;
     match &s.auth {
         Auth::Checking => foot = foot.child(label("Signing you in…", k).key("checking").role("status")),

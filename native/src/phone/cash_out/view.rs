@@ -288,7 +288,7 @@ struct Price<'a> {
 }
 
 fn fact(t: String, k: Sig) -> El {
-    text(t).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg)
+    text(t.clone()).label(t).font(TextStyle::new(16.0, 600.0).features("\"tnum\"")).color(k.fg)
 }
 
 /// What it would bring, large, with the arithmetic under it.
@@ -302,8 +302,8 @@ fn proceeds(p: Price, f: Frame) -> El {
         .padding(16.0)
         .gap(10.0)
         .radius(18.0)
-        .child(label("You get about", k))
-        .child(figure(money(p.net), 52.0, f.width - 66.0).key("cash-out-net").color(k.fg))
+        .child(label("You get about", k).a11y_hidden())
+        .child(figure(money(p.net), 52.0, f.width - 66.0).key("cash-out-net").label(format!("You get about {}", money(p.net))).color(k.fg))
         .child(facts(
             vec![("Sell", fact(sell, k), None), ("At", fact(cents(p.price), k), None), ("Fees", fact(money(p.fees), k), None)],
             f,

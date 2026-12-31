@@ -185,7 +185,7 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
         },
         k,
     );
-    let amounts =
+    let amounts = panel(k).px(16.0).py(4.0).child(
         row().w_full().center_y().child(text("Show amounts").font(TextStyle::new(16.0, 600.0)).color(k.fg).w(0.0).grow(1.0)).child(
             alerts::toggle("share-amounts", "Show amounts", !l.hidden, false, k).on_press(|s: &mut State| {
                 let hidden = !s.phone.share.hidden;
@@ -193,7 +193,8 @@ pub fn sheet(s: &State, f: Frame) -> Option<El> {
                 crate::prefs::update(|p| p.share_hidden = hidden);
                 draw(s);
             }),
-        );
+        ),
+    );
     let can = ready.is_some_and(|d| d.image.is_some());
     let share = share_key("share-send", k).opacity(if can { 1.0 } else { 0.6 }).disabled(!can).on_press(|s: &mut State| {
         let l = &s.phone.share;
