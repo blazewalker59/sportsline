@@ -35,6 +35,7 @@ import { createToken, hashToken } from '@/lib/agents/tokens'
 import { getAuth } from '@/lib/auth/server'
 import { NOT_INVITED } from '@/lib/auth/signUpList'
 import { dbFromD1 } from '@/lib/db'
+import { legalUrls } from '@/lib/legal/pages'
 import { apiTokens, user, verification } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
 import { hangUp } from '@/lib/live/liveSockets'
@@ -45,6 +46,7 @@ export const CONNECT_PATH = '/native/connect'
 export const COMPLETE_PATH = '/native/connect/complete'
 export const TOKEN_PATH = '/native/connect/token'
 export const DONE_PATH = '/native/connect/done'
+export const OPTIONS_PATH = '/native/connect/options'
 
 /** How long a sign-in may take, from the app opening the browser. */
 export const PENDING_MS = 5 * 60_000
@@ -133,6 +135,7 @@ export async function serveNativeConnect(
 ): Promise<Response> {
   const url = new URL(request.url)
   if (url.pathname === TOKEN_PATH) return redeem(request, env)
+  if (url.pathname === OPTIONS_PATH) return options(request, url)
   if (request.method !== 'GET') {
     return page(405, 'This page only opens from the Sportsline app.', {
       allow: 'GET',
@@ -153,6 +156,24 @@ export async function serveNativeConnect(
     await reportError(env, 'native-connect', error, { path: url.pathname })
     return page(500, 'Something went wrong. Try signing in from the app again.')
   }
+}
+
+/**
+ * `GET /native/connect/options`: what an app's sign-in screen and Settings
+ * can offer here, so nothing is shown that this server doesn't have. Read
+ * signed out; says nothing about anyone.
+ */
+function options(request: Request, url: URL): Response {
+  if (request.method !== 'GET')
+    return refusal(405, 'method_not_allowed', 'Only GET is served', {
+      allow: 'GET',
+    })
+  return json(200, {
+    demo: false,
+    apple: false,
+    deleteAccount: true,
+    ...legalUrls(url.origin),
+  })
 }
 
 /** Step 2: check the request, keep it, and go to Google. */

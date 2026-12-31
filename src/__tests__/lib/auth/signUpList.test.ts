@@ -156,6 +156,11 @@ describe.skipIf(!isBun)('who may make an account', () => {
     expect(to.searchParams.has('error')).toBe(false)
     expect(signedIn).toBe(true)
     expect(await counts()).toEqual({ users: 1, accounts: 1, sessions: 1 })
+    // Nothing of Google's is kept but who they are, this time or the next.
+    await signInWithGoogle('samrivera@gmail.com')
+    expect(await opened.db.select().from(schema.account)).toMatchObject([
+      { accessToken: null, refreshToken: null, idToken: null },
+    ])
     expect(await readSignUpList(db())).toEqual([
       { email: 'Sam.Rivera@GMAIL.com', joined: true },
     ])

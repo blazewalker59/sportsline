@@ -225,6 +225,20 @@ describe('worker routing', () => {
     })
   })
 
+  it('serves the privacy, terms and support pages to anyone', async () => {
+    for (const [path, says] of [
+      ['/privacy', 'What’s kept'],
+      ['/terms', 'It isn’t advice'],
+      ['/support', 'Delete my account'],
+    ]) {
+      const res = await get(`https://sportsline.test${path}`)
+      expect(res.status, path).toBe(200)
+      const page = await res.text()
+      expect(page).toContain(says)
+      expect(page).toContain('mailto:support@sportsline.dev')
+    }
+  })
+
   it('answers /health and starts the scheduler', async () => {
     const ok = await get('https://sportsline.test/health')
     expect(ok.status).toBe(200)

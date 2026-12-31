@@ -28,6 +28,7 @@ import {
   APPLE_APP_SITE_PATH,
   serveAppleAppSite,
 } from '@/lib/native/appleAppSite'
+import { isLegalPath, serveLegal } from '@/lib/legal/pages'
 import { adminEmails, reportError } from '@/lib/ops/errors'
 import {
   CSP_REPORT_PATH,
@@ -101,6 +102,9 @@ async function route(
 
   if (url.pathname === APPLE_APP_SITE_PATH) return serveAppleAppSite(env)
 
+  // Privacy, terms and support: for anyone, signed in or not.
+  if (isLegalPath(url.pathname)) return serveLegal(request, url)
+
   if (url.pathname === CSP_REPORT_PATH) return receiveCspReport(request)
 
   if (Date.now() - lastKick > KICK_EVERY_MS) {
@@ -141,7 +145,7 @@ async function route(
   // an iPhone's redirect with a code it redeems at /token.
   if (
     url.pathname === NATIVE_CONNECT_PATH ||
-    ['complete', 'token', 'done'].some(
+    ['complete', 'token', 'done', 'options'].some(
       (step) => url.pathname === `${NATIVE_CONNECT_PATH}/${step}`,
     )
   ) {

@@ -14,6 +14,13 @@ import type { CloudflareEnv } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import * as schema from '@/lib/db/schema'
 
+const noTokens = <T extends object>(account: T) => ({
+  ...account,
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+})
+
 export function getAuth(env: CloudflareEnv, baseURL?: string) {
   const db = dbFromD1(env.DB)
   return betterAuth({
@@ -47,6 +54,11 @@ export function getAuth(env: CloudflareEnv, baseURL?: string) {
     // (docs/adr/0023). Signing in to one that exists doesn't.
     databaseHooks: {
       user: { create: { before: (user) => checkMayJoin(env, db, user) } },
+      // Who they are is all we want from Google: its tokens aren't kept.
+      account: {
+        create: { before: (row) => Promise.resolve({ data: noTokens(row) }) },
+        update: { before: (row) => Promise.resolve({ data: noTokens(row) }) },
+      },
     },
     // Lets a session check inside a server function set the refreshed
     // cookie on its response. Must stay the last plugin.

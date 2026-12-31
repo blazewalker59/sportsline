@@ -5,6 +5,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { AppHeader } from '@/components/layout/AppHeader'
+import { LegalLinks } from '@/components/layout/LegalLinks'
 import { forgetHere } from '@/lib/viewer/leave'
 import { isSignInRequired } from '@/lib/userError'
 import { deleteMyAccount } from '@/lib/viewer/server'
@@ -23,6 +24,7 @@ export function AccountScreen() {
             <p className="text-muted">{viewer.email}</p>
           </div>
           <DeleteAccount />
+          <LegalLinks />
         </div>
       )}
     </div>
@@ -84,7 +86,7 @@ function DeleteAccount() {
           type="button"
           disabled={remove.isPending || remove.isSuccess}
           onClick={() => remove.mutate()}
-          className="key h-11 rounded-control px-4 text-3xs font-bold text-signal uppercase disabled:opacity-60"
+          className="key h-11 rounded-control px-4 text-3xs font-bold text-negative uppercase disabled:opacity-60"
         >
           {remove.isPending ? 'Deleting…' : 'Delete my account'}
         </button>
