@@ -143,6 +143,10 @@ async function route(
   // The native apps' "Sign in with browser" (docs/adr/0013): straight into
   // the Google sign-in, then back to the app: a Mac's loopback listener, or
   // an iPhone's redirect with a code it redeems at /token.
+  if (url.pathname === `${NATIVE_CONNECT_PATH}/apple`) {
+    const { signInWithApple } = await import('@/lib/native/appleSignIn')
+    return signInWithApple(request, env)
+  }
   if (
     url.pathname === NATIVE_CONNECT_PATH ||
     ['complete', 'token', 'done', 'options'].some(

@@ -39,6 +39,15 @@ How a native app signs in, in the shape of RFC 8252: over loopback for the Mac a
 
 The request is kept in a signed, HttpOnly cookie for **5 minutes**, completes **once**, and only with a session made after it started; past those, the browser shows a short "start again from the app" page (no redirect). A Viewer has at most 10 devices signed in, Macs and iPhones together: an eleventh signs out the least recently used. An app signs itself out with [`POST /sign-out`](#account-account); the Viewer can also revoke it on the Agents page. A revoked token is a 401 at once, and its `/live` sockets close with code 4401. An app nobody has used for 180 days is signed out; every request starts that again.
 
+### Sign in with Apple
+
+`POST /native/connect/apple`, `application/json`, when `apple` is true below (docs/adr/0026): `{identityToken, authorizationCode, nonce, firstName?, lastName?, name?}`. `nonce` is the app's own 32 random bytes (base64url); Apple's request gets its SHA-256 in lower-case hex. `name` is the device's.
+
+- 200 `{"token": "sl_…"}`, a device token like any other.
+- 400 `invalid_sign_in`: not Apple's, not for this app, over ten minutes old, or used already.
+- 403 `not_invited`, with the `email` to give the owner: no account, and not on the sign-up list (docs/adr/0023).
+- 404 where it isn't offered; 429 `rate_limited`; 405, 413 (over 12 KB), 415, 500.
+
 ### What this server offers
 
 `GET /native/connect/options`, signed out: `{ demo, apple, deleteAccount, privacyUrl, termsUrl, supportUrl }`. Each of the first three says whether to show that button; a URL is null while its page isn't published. A 404 or no answer means none of them.

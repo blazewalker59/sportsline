@@ -21,7 +21,23 @@ const noTokens = <T extends object>(account: T) => ({
   idToken: null,
 })
 
-export function getAuth(env: CloudflareEnv, baseURL?: string) {
+/** What a native Sign in with Apple needs (native/appleSignIn.ts). */
+interface AppleApps {
+  /** The apps' bundle ids: who Apple may have made the token for. */
+  audience: Array<string>
+  /** An email for an Apple ID we know, when its token has none. */
+  knownEmail: (appleId: string) => Promise<string | null>
+}
+
+/**
+ * `apple` only where the app's own Apple token has been checked for its age,
+ * nonce and first use: without it, /api/auth takes no Apple token at all.
+ */
+export function getAuth(
+  env: CloudflareEnv,
+  baseURL?: string,
+  apple?: AppleApps,
+) {
   const db = dbFromD1(env.DB)
   return betterAuth({
     baseURL: baseURL ?? env.BETTER_AUTH_URL,
@@ -32,6 +48,18 @@ export function getAuth(env: CloudflareEnv, baseURL?: string) {
         clientId: env.GOOGLE_CLIENT_ID ?? '',
         clientSecret: env.GOOGLE_CLIENT_SECRET ?? '',
       },
+      ...(apple && {
+        apple: {
+          clientId: apple.audience[0],
+          clientSecret: '',
+          audience: apple.audience,
+          // Apple says a name once, and an app may never pass one on.
+          mapProfileToUser: async (profile) => ({
+            name: profile.name.trim() || 'Friend',
+            email: profile.email || (await apple.knownEmail(profile.sub)),
+          }),
+        },
+      }),
     },
     account: {
       accountLinking: {

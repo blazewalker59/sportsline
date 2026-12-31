@@ -32,7 +32,7 @@ import type { LiveCard } from '@/lib/liveCard/LiveCard'
  * placeholders in .env.example, copied to .dev.vars): BETTER_AUTH_SECRET,
  * BETTER_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
  * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK,
- * OWNER_EMAILS, APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
+ * OWNER_EMAILS, APPLE_SIGN_IN_KEY_ID, APPLE_SIGN_IN_PRIVATE_KEY, APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
  */
 export interface CloudflareEnv {
   DB: D1Database
@@ -64,6 +64,14 @@ export interface CloudflareEnv {
   IOS_APP_IDS?: string
   /** Limits phone sign-ins per address (src/lib/native/connect.ts). */
   SIGN_IN_LIMIT?: RateLimit
+  /** `on` to take the iPhone app's Sign in with Apple (docs/adr/0026). */
+  APPLE_SIGN_IN?: string
+  /**
+   * A Sign in with Apple key's ID and its .p8 file's text: to tell Apple when
+   * an account is deleted. Unset: signing in works, and Apple isn't told.
+   */
+  APPLE_SIGN_IN_KEY_ID?: string
+  APPLE_SIGN_IN_PRIVATE_KEY?: string
   /** 32 bytes, base64: seals Viewers' Kalshi keys (docs/adr/0003). */
   KALSHI_ENCRYPTION_KEY?: string
   /** `on` to offer Kalshi's own sign-in to apps (docs/adr/0022). */

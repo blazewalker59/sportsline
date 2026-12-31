@@ -139,6 +139,9 @@
         // Kalshi's own sign-in, offered to apps (docs/adr/0022). "off": they
         // connect with a key instead.
         "KALSHI_SIGN_IN": "on",
+        // The iPhone app's Sign in with Apple (docs/adr/0026). "off": Google
+        // only.
+        "APPLE_SIGN_IN": "on",
       },
       "ratelimits": [
         {
