@@ -1176,9 +1176,9 @@ pub fn predictions() -> std::result::Result<(Predictions, PredictionRecord), Err
               "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(500), "settledAt": null,
               "chance": 0.19, "entryChance": 0.125, "value": 11.4, "history": history(0.125, 0.19),
               "legs": [
-                { "title": "Kansas City wins", "side": "yes", "chance": 0.41, "status": "pending", "game": game_json("gm_kc_buf"), "playerId": null, "playerName": null, "teamId": null, "progress": null },
-                { "title": "Philadelphia wins", "side": "yes", "chance": 0.83, "status": "pending", "game": game_json("gm_phi_dal"), "playerId": null, "playerName": null, "teamId": null, "progress": null },
-                { "title": "Los Angeles wins", "side": "yes", "chance": 1.0, "status": "won", "game": game_json("gm_lad_sf"), "playerId": null, "playerName": null, "teamId": null, "progress": null }
+                { "title": "Kansas City wins", "side": "yes", "chance": 0.41, "status": "pending", "game": game_json("gm_kc_buf"), "playerId": null, "playerName": null, "teamId": "tm_kc", "progress": null },
+                { "title": "Philadelphia wins", "side": "yes", "chance": 0.83, "status": "pending", "game": game_json("gm_phi_dal"), "playerId": null, "playerName": null, "teamId": "tm_phi", "progress": null },
+                { "title": "Los Angeles wins", "side": "yes", "chance": 1.0, "status": "won", "game": game_json("gm_lad_sf"), "playerId": null, "playerName": null, "teamId": "tm_lad", "progress": null }
               ] },
             { "id": "pr_7", "kind": "single", "side": "no", "title": "Jalen Hurts under 275 passing yards", "contracts": 20, "cost": 11.0,
               "status": "open", "result": null, "payout": null, "pnl": null, "openedAt": iso_ago(100), "settledAt": null,

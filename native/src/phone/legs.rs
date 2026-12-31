@@ -626,6 +626,13 @@ mod tests {
     }
 
     #[test]
+    fn the_demos_combo_is_in_its_teams_colours() {
+        let all = crate::demo::predictions().unwrap().0.predictions;
+        let p = all.iter().find(|p| p.id == "pr_3").unwrap();
+        assert!(leg_inks(&p.legs, crate::phone::look::sig(true)).iter().all(Option::is_some));
+    }
+
+    #[test]
     fn a_pick_against_a_team_is_for_the_other_and_a_total_is_nobodys() {
         let yes = on_game("A wins", "yes", "g1", "2026-12-31T00:00:00Z", "home");
         let no = on_game("A wins", "no", "g1", "2026-12-31T00:00:00Z", "home");
