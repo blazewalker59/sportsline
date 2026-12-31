@@ -12,6 +12,7 @@
 
 import { HeroStage } from './HeroStage'
 import type { IconName } from '@/components/layout/NavIcon'
+import { LegalLinks } from '@/components/layout/LegalLinks'
 import { signInWithGoogle } from '@/lib/auth/client'
 import { NavGlyph } from '@/components/layout/NavIcon'
 import { ThemeButton } from '@/components/layout/ThemeButton'
@@ -268,6 +269,7 @@ export function Landing({ signInError }: { signInError?: string }) {
         </section>
       </main>
 
+      <LegalLinks className="justify-center pb-3" />
       <footer
         aria-hidden="true"
         className="well overflow-hidden py-2.5 pb-[max(env(safe-area-inset-bottom),0.625rem)]"

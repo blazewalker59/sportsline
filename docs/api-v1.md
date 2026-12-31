@@ -39,6 +39,10 @@ How a native app signs in, in the shape of RFC 8252: over loopback for the Mac a
 
 The request is kept in a signed, HttpOnly cookie for **5 minutes**, completes **once**, and only with a session made after it started; past those, the browser shows a short "start again from the app" page (no redirect). A Viewer has at most 10 devices signed in, Macs and iPhones together: an eleventh signs out the least recently used. An app signs itself out with [`POST /sign-out`](#account-account); the Viewer can also revoke it on the Agents page. A revoked token is a 401 at once, and its `/live` sockets close with code 4401. An app nobody has used for 180 days is signed out; every request starts that again.
 
+### What this server offers
+
+`GET /native/connect/options`, signed out: `{ demo, apple, deleteAccount, privacyUrl, termsUrl, supportUrl }`. Each of the first three says whether to show that button; a URL is null while its page isn't published. A 404 or no answer means none of them.
+
 ### From an iPhone
 
 An iPhone app can't keep a listener while Google is on screen. It opens the system's sign-in sheet (`ASWebAuthenticationSession`, iOS 17.4 or later) and gets back a code only it can use (PKCE, RFC 7636).
