@@ -1,7 +1,7 @@
 /**
- * Which won Predictions have an image to share, against the real migrations
- * on Bun's in-memory SQLite: only when nothing was sold, and that's known.
- * Bun only.
+ * Which Predictions have an image to share, against the real migrations on
+ * Bun's in-memory SQLite: a win with nothing sold, and one cashed out at a
+ * profit with none of it left. Bun only.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,7 +34,28 @@ describe.runIf(isBun)('an image to share', () => {
     } as never)
   })
 
-  const share = async (over: Partial<typeof predictions.$inferInsert>) => {
+  const cashOut = (over: object = {}) =>
+    ctx.db.insert(cashOuts).values({
+      id: 'c1',
+      viewerId: 'u1',
+      predictionId: 'p1',
+      marketTicker: 'KX-1',
+      title: 'x',
+      kind: 'single',
+      side: 'yes',
+      count: 4,
+      method: 'order',
+      status: 'filled',
+      createdAt: AT,
+      updatedAt: AT,
+      ...over,
+    } as never)
+
+  const share = async (
+    over: Partial<typeof predictions.$inferInsert>,
+    /** What its Leg's market came to; null while it's undecided. */
+    leg?: null,
+  ) => {
     const row = {
       id: 'p1',
       viewerId: 'u1',
@@ -67,7 +88,7 @@ describe.runIf(isBun)('an image to share', () => {
       ticker: 'KX-1',
       eventTicker: 'KX',
       title: 'x',
-      result: row.result === 'won' ? 'yes' : 'no',
+      result: leg === null ? null : row.result === 'won' ? 'yes' : 'no',
       updatedAt: AT,
     })
     const d = await readPredictionDetail(ctx, { id: 'p1', window: 'life' })
@@ -79,7 +100,6 @@ describe.runIf(isBun)('an image to share', () => {
   })
 
   it.each([
-    ['some was sold', { sold: 4 }],
     ['it isn’t known whether any was', { sold: null }],
     ['its profit isn’t in', { pnl: null }],
     ['it lost', { result: 'lost', payout: 0, pnl: -10 }],
@@ -87,21 +107,56 @@ describe.runIf(isBun)('an image to share', () => {
     expect(await share(over)).toBeNull()
   })
 
+  const words = (s: Awaited<ReturnType<typeof share>>) =>
+    s!.post.marks.flatMap((m) => (m.kind === 'text' ? [m.text] : []))
+  const closed = {
+    status: 'closed',
+    result: null,
+    payout: 14.5,
+    pnl: 4.2,
+    sold: 20,
+  } as const
+
+  it('is there as soon as all of it is sold at a profit, its Leg undecided', async () => {
+    await cashOut({ count: 20, filledCount: 20 })
+    const s = words(await share(closed, null))
+    expect(s).toEqual(
+      expect.arrayContaining(['CASHED OUT', '+$4.20', '$10.30 → $14.50']),
+    )
+    // The day it was sold.
+    expect(s).toContain('JAN 8, 2027')
+  })
+
+  it('is there for one part sold, once the rest lost and it still made money', async () => {
+    const over = { result: 'lost', payout: 12, pnl: 1.7, sold: 15 } as const
+    expect(words(await share(over))).toEqual(
+      expect.arrayContaining(['PARTLY CASHED OUT', '+$1.70']),
+    )
+  })
+
+  it.each([
+    ['part is still held', { status: 'open', result: null, sold: 4 }],
+    ['all was sold at a loss', { ...closed, payout: 6, pnl: -4.3 }],
+    ['all was sold for what it cost', { ...closed, payout: 10.3, pnl: 0 }],
+    [
+      'the sale isn’t read yet',
+      { ...closed, payout: null, pnl: null, sold: null },
+    ],
+    [
+      'the rest lost more than the sale made',
+      { result: 'lost', payout: 3, pnl: -7.4, sold: 5 },
+    ],
+  ] as const)('isn’t while or when %s', async (_, over) => {
+    expect(await share(over, null)).toBeNull()
+  })
+
+  it('isn’t when more was sold from here than Kalshi’s count has', async () => {
+    await cashOut({ count: 9, filledCount: 9 })
+    expect(await share({ payout: 18, pnl: 7.6, sold: 4 })).toBeNull()
+  })
+
   it('isn’t after a cash out Kalshi’s count hasn’t caught up with', async () => {
-    await ctx.db.insert(cashOuts).values({
-      id: 'c1',
-      viewerId: 'u1',
-      predictionId: 'p1',
-      marketTicker: 'KX-1',
-      title: 'x',
-      kind: 'single',
-      side: 'yes',
-      count: 4,
-      method: 'order',
-      status: 'filled',
-      createdAt: AT,
-      updatedAt: AT,
-    } as never)
+    await cashOut()
     expect(await share({})).toBeNull()
   })
 })

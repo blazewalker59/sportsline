@@ -22,6 +22,8 @@ const server = vi.hoisted(() => ({
   cancelCashOutQuote: vi.fn(() => Promise.resolve({})),
 }))
 vi.mock('@/lib/kalshi/cashOutServer', () => server)
+const detail = vi.hoisted(() => ({ getPredictionDetail: vi.fn() }))
+vi.mock('@/lib/kalshi/predictionDetail', () => detail)
 const kalshi = vi.hoisted(() => ({ syncKalshiNow: vi.fn() }))
 vi.mock('@/lib/kalshi/server', () => kalshi)
 beforeEach(() => {
@@ -113,6 +115,51 @@ describe('KalshiActions', () => {
     ))
     expect(await screen.findByText(/Open in Kalshi/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Cash out/ })).toBeNull()
+  })
+})
+
+describe('Share', () => {
+  const poster = { width: 1, height: 1, background: '#000000', marks: [] }
+  const share = {
+    post: poster,
+    story: poster,
+    hiddenPost: poster,
+    hiddenStory: poster,
+  }
+  const show = (over: Partial<PredictionView>, offered: object | null) => {
+    server.getKalshiLinks.mockResolvedValue(null)
+    detail.getPredictionDetail.mockResolvedValue({
+      history: [],
+      entryChance: null,
+      moves: [],
+      share: offered,
+    })
+    renderScreen(() => <KalshiActions prediction={prediction(over)} />)
+  }
+  const key = () => screen.queryByRole('button', { name: 'Share' })
+
+  it.each([
+    ['a win', { status: 'settled', result: 'won', pnl: 5 }],
+    ['one sold in full', { status: 'closed', result: null, pnl: 5 }],
+    [
+      'one part sold, the rest lost',
+      { status: 'settled', result: 'lost', pnl: 5 },
+    ],
+  ] as const)('is there for %s that made money', async (_, over) => {
+    show(over, share)
+    expect(await screen.findByRole('button', { name: 'Share' })).toBeTruthy()
+  })
+
+  it.each([
+    ['held, whatever was read before', { status: 'open' }, share],
+    ['sold at a loss', { status: 'closed', pnl: -5 }, share],
+    ['sold for a profit not yet known', { status: 'closed', pnl: null }, share],
+    ['without an image from the server', { status: 'closed', pnl: 5 }, null],
+  ] as const)('isn’t there for one %s', async (_, over, offered) => {
+    show(over, offered)
+    await screen.findByText(/Open in Kalshi/)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(key()).toBeNull()
   })
 })
 

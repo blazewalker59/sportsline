@@ -87,7 +87,9 @@ export function KalshiActions({
         >
           Open in Kalshi <span aria-hidden="true">↗</span>
         </a>
-        {p.result === 'won' && <ShareWin predictionId={p.id} />}
+        {!open && p.pnl !== null && p.pnl > 0 && (
+          <ShareWin predictionId={p.id} />
+        )}
         {open && (
           <button
             type="button"
@@ -280,7 +282,11 @@ function useAfterSale() {
     if (v.status !== 'filled' && v.status !== 'partial') return
     void syncKalshiNow({ data: { cashOutId: v.id } })
       .catch(() => undefined)
-      .then(() => queryClient.invalidateQueries({ queryKey: ['predictions'] }))
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ['predictions'] })
+        // Sold in full at a profit, it has an image to share.
+        void queryClient.invalidateQueries({ queryKey: ['prediction-detail'] })
+      })
   }
 }
 

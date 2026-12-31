@@ -1,7 +1,7 @@
 /**
- * Share on a won Prediction: its image first (src/lib/kalshi/poster.ts), as
- * a post or a story, with the amounts or without, then the system's share
- * sheet. The browser draws it, so what's previewed is the file that's shared
+ * Share on a Prediction that made money, won or cashed out: its image first
+ * (src/lib/kalshi/poster.ts), as a post or a story, with the amounts or
+ * without, then the system's share sheet. The browser draws it, so what's previewed is the file that's shared
  * and nothing is uploaded.
  */
 
@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 
 const HIDDEN_KEY = 'share-amounts-hidden'
 
-/** The Share key, for a win with an image to share; else nothing. */
+/** The Share key, for one with an image to share; else nothing. */
 export function ShareWin({ predictionId }: { predictionId: string }) {
   const { data } = useQuery(predictionDetailQuery(predictionId))
   const [open, setOpen] = useState(false)
