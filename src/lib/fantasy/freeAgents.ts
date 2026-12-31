@@ -1,18 +1,50 @@
 /**
  * A Fantasy league's Available players (CONTEXT.md, "Available players"):
- * the Players no team in it rosters, read from its provider while the
- * Viewer looks and never stored. ESPN's come most rostered first, each
+ * the Players no team in it rosters and, when asked for, those one does,
+ * marked with whose they are; read from its provider while the Viewer
+ * looks and never stored. ESPN's come most rostered first, each
  * a free agent or on waivers; Sleeper's by this week's projection. Pure.
  */
 
 import { toStats } from './categories'
-import type { availablePlayerSchema, spanStatsSchema } from '@/lib/api/schemas'
+import type {
+  availablePlayerSchema,
+  rosteredBySchema,
+  spanStatsSchema,
+} from '@/lib/api/schemas'
 import type { z } from 'zod'
 import type { LeagueCategory } from './categories'
 import type { FantasySport } from './sports'
+import type { Standings } from './standings'
+import type { LeagueRosters } from './whoHas'
 
 /** How many Players a read lists: enough for any league's real options. */
 export const AVAILABLE_LIMIT = 300
+
+/** How many rostered Players a read asks for: more than any league holds. */
+export const ROSTERED_LIMIT = 1000
+
+/** The Fantasy team that has a Player. */
+export type RosteredBy = z.output<typeof rosteredBySchema>
+
+/** Says who has a Player, from the id of the Fantasy team. */
+export type TeamOf = (teamId: number) => RosteredBy
+
+/** A league's Fantasy teams as its last sync named them. */
+export function teamsOf(row: {
+  teamId: number | null
+  standings: Standings | null
+  rosters: LeagueRosters | null
+}): TeamOf {
+  const names = new Map<number, string>()
+  for (const t of row.rosters?.teams ?? []) names.set(t.teamId, t.name)
+  for (const t of row.standings?.rows ?? []) names.set(t.teamId, t.name)
+  return (teamId) => ({
+    teamId,
+    team: names.get(teamId) ?? null,
+    mine: teamId === row.teamId,
+  })
+}
 
 export type AvailablePlayer = z.output<typeof availablePlayerSchema>
 
@@ -21,6 +53,8 @@ export type SpanStats = z.output<typeof spanStatsSchema>
 
 export interface AvailablePlayers {
   players: Array<AvailablePlayer>
+  /** Rostered Players were asked for and couldn't be read. */
+  rosteredMissing?: boolean
   /** How they're ordered, as the list says. */
   order: 'owned' | 'projected'
   /** What `recent` stats cover ("Last 15"), when any Player has them. */
@@ -131,8 +165,8 @@ const round = (n: number) => Math.round(n * 10) / 10
 
 /**
  * ESPN's free agents and waiver Players as they came (most rostered
- * first). Anyone ESPN still places on a team is left out, should it
- * ignore the filter.
+ * first). Anyone on a team is left out, unless `teamOf` says whose they
+ * are: then everyone's here, each rostered Player with `rosteredBy`.
  */
 export function readEspnAvailable(
   entries: ReadonlyArray<WireAvailable>,
@@ -142,6 +176,7 @@ export function readEspnAvailable(
     /** A category league's Categories; null in a points league. */
     categories: ReadonlyArray<LeagueCategory> | null
   },
+  teamOf?: TeamOf,
 ): AvailablePlayers {
   const { sport, season, categories } = league
   const lineOf = (e: WireAvailable, split: number) =>
@@ -151,11 +186,13 @@ export function readEspnAvailable(
         l.statSplitTypeId === split &&
         (l.seasonId === undefined || l.seasonId === season),
     )
-  const players = entries.flatMap((e): Array<AvailablePlayer> => {
+  const all = entries.flatMap((e): Array<AvailablePlayer> => {
     const p = e.player
     const espnId = p?.id ?? e.id
-    if (espnId === undefined || (e.onTeamId ?? 0) > 0 || e.status === 'ONTEAM')
-      return []
+    if (espnId === undefined) return []
+    const onTeam = e.onTeamId ?? 0
+    const rostered = onTeam > 0 || e.status === 'ONTEAM'
+    if (rostered && !teamOf) return []
     const owned = p?.ownership?.percentOwned
     const change = p?.ownership?.percentChange
     const position = p?.defaultPositionId ?? null
@@ -171,17 +208,19 @@ export function readEspnAvailable(
             : null,
         owned: owned === undefined ? null : round(owned),
         ownedChange: change === undefined ? null : round(change),
-        waivers: e.status === 'WAIVERS',
+        waivers: !rostered && e.status === 'WAIVERS',
         projected: null,
         stats: {
           season: spanStats(sport, lineOf(e, 0), categories),
           recent: spanStats(sport, lineOf(e, LAST_15), categories),
         },
+        ...(rostered && teamOf ? { rosteredBy: teamOf(onTeam) } : {}),
       },
     ]
   })
+  const players = everyone(all, (p) => p.owned)
   return {
-    players: players.slice(0, AVAILABLE_LIMIT),
+    players,
     order: 'owned',
     ...(players.some((p) => p.stats?.recent) ? { recentLabel: 'Last 15' } : {}),
     ...(categories
@@ -195,6 +234,28 @@ export function readEspnAvailable(
         }
       : {}),
   }
+}
+
+/**
+ * The first `AVAILABLE_LIMIT` Available players with every rostered one,
+ * best first. Someone read as both (picked up between the two reads) is
+ * rostered.
+ */
+export function everyone(
+  players: ReadonlyArray<AvailablePlayer>,
+  by: (p: AvailablePlayer) => number | null,
+): Array<AvailablePlayer> {
+  const rostered = new Map(
+    players.filter((p) => p.rosteredBy).map((p) => [p.espnId, p]),
+  )
+  if (rostered.size === 0) return players.slice(0, AVAILABLE_LIMIT)
+  const free = new Map(
+    players.filter((p) => !rostered.has(p.espnId)).map((p) => [p.espnId, p]),
+  )
+  return [
+    ...rostered.values(),
+    ...[...free.values()].slice(0, AVAILABLE_LIMIT),
+  ].sort((a, b) => (by(b) ?? -1) - (by(a) ?? -1))
 }
 
 /** A name as a search matches it: lower case, accents and dots gone. */

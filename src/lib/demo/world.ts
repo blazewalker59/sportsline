@@ -17,6 +17,7 @@ import type {
   timelineItems,
 } from '@/lib/db/schema'
 import type { MatchupView } from '@/lib/fantasy/matchup'
+import { rostersOf } from '@/lib/fantasy/whoHas'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 
 const MINUTE = 60_000
@@ -36,6 +37,7 @@ type LeagueRow = Pick<
   | 'teamName'
   | 'standings'
   | 'leaders'
+  | 'rosters'
 > & { matchup: MatchupView }
 
 export const GAME = {
@@ -496,6 +498,7 @@ function fantasy(now: number, lines: Lines): Array<LeagueRow> {
         others,
         asOf: iso(now),
       },
+      rosters: rostersOf([mine, opponent], new Date(now)),
       standings: {
         playoffTeams: 4,
         rows: FANTASY_TEAMS.map((_, i) => {

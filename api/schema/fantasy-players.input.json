@@ -15,6 +15,14 @@
           "type": "string",
           "maxLength": 20
         },
+        "who": {
+          "default": "available",
+          "type": "string",
+          "enum": [
+            "available",
+            "all"
+          ]
+        },
         "span": {
           "default": "season",
           "type": "string",

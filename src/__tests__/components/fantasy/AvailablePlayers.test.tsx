@@ -68,11 +68,96 @@ describe('AvailablePlayers', () => {
     expect(screen.getByText('Pitchers')).toBeTruthy()
 
     built.count = 0
-    fireEvent.change(screen.getByLabelText('Search available players'), {
+    fireEvent.change(screen.getByLabelText('Search players'), {
       target: { value: 'Player 1' },
     })
     expect(built.count).toBe(1)
     // "Player 1", "Player 10".."Player 19", …: no page left over.
     expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull()
+  })
+
+  it('says whose a rostered Player is, and only offers an Available one', () => {
+    const mixed = {
+      order: 'owned' as const,
+      players: [
+        {
+          ...player(1, 7),
+          name: 'My Star',
+          rosteredBy: { teamId: 1, team: 'Dunk Dynasty', mine: true },
+        },
+        {
+          ...player(2, 7),
+          name: 'Their Star',
+          rosteredBy: { teamId: 2, team: 'Rim Reapers', mine: false },
+        },
+        {
+          ...player(3, 7),
+          name: 'Unnamed Team',
+          rosteredBy: { teamId: 9, team: null, mine: false },
+        },
+        { ...player(4, 7), name: 'Free Guy' },
+        { ...player(5, 7), name: 'Claim Guy', waivers: true },
+      ],
+    }
+    const onMove = vi.fn()
+    const { rerender } = render(
+      <AvailablePlayers sport="basketball" available={mixed} onMove={onMove} />,
+    )
+    expect(screen.getByText('Yours · Dunk Dynasty')).toBeTruthy()
+    expect(screen.getByText('Rostered · Rim Reapers')).toBeTruthy()
+    expect(screen.getByText('Rostered')).toBeTruthy()
+    expect(
+      screen
+        .getAllByRole('button', { name: /^(Add|Claim) / })
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['Add Free Guy', 'Claim Claim Guy'])
+
+    // Without roster moves, who can be picked up is said in words.
+    rerender(<AvailablePlayers sport="basketball" available={mixed} />)
+    expect(screen.getByText(/· Available$/)).toBeTruthy()
+    expect(screen.getByText(/· Waivers$/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Which players/ }))
+    fireEvent.click(screen.getByRole('option', { name: 'Available' }))
+    expect(screen.queryByText('Their Star')).toBeNull()
+    expect(screen.getByText('2 players')).toBeTruthy()
+  })
+
+  it('starts from who can be picked up when filling a place', () => {
+    render(
+      <AvailablePlayers
+        sport="basketball"
+        position="SG"
+        available={{
+          order: 'owned',
+          players: [
+            {
+              ...player(2, 2),
+              name: 'Their Star',
+              rosteredBy: { teamId: 2, team: 'X', mine: false },
+            },
+            { ...player(4, 2), name: 'Free Guy' },
+          ],
+        }}
+      />,
+    )
+    expect(screen.queryByText('Their Star')).toBeNull()
+    expect(screen.getByText('Free Guy')).toBeTruthy()
+  })
+
+  it('says when who’s rostered couldn’t be read', () => {
+    render(
+      <AvailablePlayers
+        sport="basketball"
+        available={{
+          order: 'owned',
+          rosteredMissing: true,
+          players: [player(1, 7)],
+        }}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toContain(
+      'Couldn’t read who’s rostered',
+    )
   })
 })

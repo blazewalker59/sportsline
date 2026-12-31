@@ -14,6 +14,7 @@ import {
   storeMatchup,
 } from '../sync'
 import { guardSleeper } from '../guardRead'
+import { teamsOf } from '../freeAgents'
 import {
   SleeperError,
   league as fetchLeague,
@@ -34,6 +35,7 @@ import {
   readSleeperAvailable,
   readSleeperLeagueMatchups,
   readSleeperMatchup,
+  readSleeperRosteredSides,
   readSleeperStandings,
   readSleeperTeamSides,
 } from './read'
@@ -174,6 +176,7 @@ async function syncLeague(
   const kept = await keepLeague(db, row, {
     scoringPeriod: week.week,
     sides: readSleeperTeamSides(week),
+    rostered: readSleeperRosteredSides(week),
     mine: mine?.roster_id ?? null,
     categories: null,
   })
@@ -372,6 +375,7 @@ export async function syncAccount(
 export async function readAvailable(
   db: Database,
   row: typeof fantasyLeagues.$inferSelect,
+  who: 'available' | 'all' = 'available',
 ): Promise<AvailablePlayers | null> {
   if (row.provider !== 'sleeper') return null
   const state = await sleeperState()
@@ -387,6 +391,16 @@ export async function readAvailable(
     rosters: rosterList,
     projections,
     season,
+    ...(who === 'all'
+      ? {
+          teamOf: teamsOf(row),
+          names: new Map(
+            (row.rosters?.teams ?? []).flatMap((t) =>
+              t.players.map((p) => [String(p.espnId), p.name] as const),
+            ),
+          ),
+        }
+      : {}),
   })
   await Promise.all([
     attachOurs(db, row, available.players),

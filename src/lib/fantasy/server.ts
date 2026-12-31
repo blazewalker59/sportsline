@@ -54,7 +54,9 @@ import {
   readBigNights,
 } from './bigNightRead'
 import { readAvailablePlayers } from './availableRead'
+import { readPlayerRosters } from './playerRosters'
 import { saveFantasyLeagueSettings } from './leagueSettings'
+import type { PlayerRosters } from './playerRosters'
 import type { BigNightView } from './bigNightRead'
 import type {
   EspnConnection,
@@ -73,6 +75,7 @@ import type { LeagueWhatIf } from './whatIfRead'
 import type { LeagueHistory } from './history'
 import type { WhoHasRecord, WhoHasView } from './extrasRead'
 import type { Database } from '@/lib/db'
+import { playerIdInput } from '@/lib/players/read'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
 import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
@@ -401,9 +404,21 @@ export const getAvailablePlayers = createServerFn({ method: 'GET' })
     }): Promise<AvailablePlayers | null> => {
       const row = await viewerLeague(db, viewer.id, data.leagueId)
       return row
-        ? readAvailablePlayers({ db, env: getCloudflareEnv(), viewer }, row)
+        ? readAvailablePlayers(
+            { db, env: getCloudflareEnv(), viewer },
+            row,
+            'all',
+          )
         : null
     },
+  )
+
+/** Who has a Player in each of the Viewer's own leagues. */
+export const getPlayerRosters = createServerFn({ method: 'GET' })
+  .middleware([viewerMiddleware])
+  .validator((data: { playerId: string }) => playerIdInput.parse(data))
+  .handler(({ data, context: { db, viewer } }): Promise<PlayerRosters> =>
+    readPlayerRosters({ db, viewer }, data),
   )
 
 /** One of the Viewer's leagues, by its row id. */

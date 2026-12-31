@@ -1,7 +1,7 @@
 /**
  * League rosters and Who Has? (CONTEXT.md, "Who Has?"): every team's
- * Players, kept about once an hour from the league data each sync reads,
- * and the Injury Events found between one roster and the next. An Injury
+ * Players, kept about once an hour (and when one changes teams) from the
+ * league data each sync reads, and the Injury Events found between one roster and the next. An Injury
  * Event is a notable Player on another team in the league turning
  * doubtful, out or injured; it becomes a guessing game the next time the
  * Viewer opens the app: which of four teams has them? Pure.
@@ -16,6 +16,8 @@ export interface RosterPlayer {
   starter: boolean
   /** ESPN: the share of its leagues that roster the Player. */
   owned: number | null
+  /** Their real Team, telling apart Players who share a name. */
+  proTeamId?: number | null
 }
 
 export interface RosterTeam {
@@ -43,7 +45,14 @@ export const WHO_HAS_FOR_MS = 48 * 3_600_000
 export function rostersOf(
   sides: ReadonlyArray<MatchupSide>,
   at: Date,
+  /** The rosters before, naming anyone the provider doesn't name now. */
+  before?: LeagueRosters | null,
 ): LeagueRosters {
+  const names = new Map(
+    (before?.teams ?? []).flatMap((t) =>
+      t.players.map((p) => [p.espnId, p.name] as const),
+    ),
+  )
   return {
     at: at.toISOString(),
     teams: sides.map((s) => ({
@@ -52,10 +61,11 @@ export function rostersOf(
       abbrev: s.abbrev,
       players: s.lineup.map((p) => ({
         espnId: p.espnId,
-        name: p.name,
+        name: p.name.startsWith('#') ? (names.get(p.espnId) ?? p.name) : p.name,
         injury: p.injury,
         starter: p.starter,
         owned: p.owned ?? null,
+        proTeamId: p.proTeamId,
       })),
     })),
   }
@@ -67,6 +77,24 @@ export function rostersDue(
   now: Date,
 ): boolean {
   return !kept || now.getTime() - Date.parse(kept.at) >= ROSTERS_EVERY_MS
+}
+
+/** Whether anyone has joined, left or changed teams since they were kept. */
+export function rostersMoved(
+  kept: LeagueRosters | null | undefined,
+  sides: ReadonlyArray<MatchupSide>,
+): boolean {
+  if (!kept || sides.length === 0) return false
+  const key = (teamId: number, ids: ReadonlyArray<{ espnId: number }>) =>
+    `${teamId}:${ids
+      .map((p) => p.espnId)
+      .sort((a, b) => a - b)
+      .join()}`
+  const was = new Set(kept.teams.map((t) => key(t.teamId, t.players)))
+  return (
+    was.size !== sides.length ||
+    sides.some((s) => !was.has(key(s.teamId, s.lineup)))
+  )
 }
 
 /**

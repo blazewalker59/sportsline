@@ -168,8 +168,8 @@ export async function playerPool(
 }
 
 /**
- * The league's free agents and waiver Players, most rostered first: the
- * first `limit` of them.
+ * The league's free agents and waiver Players, or those on its teams, most
+ * rostered first: the first `limit` of them.
  */
 export async function availablePlayers(
   session: EspnSession | null,
@@ -177,13 +177,14 @@ export async function availablePlayers(
   season: number,
   leagueId: string,
   limit: number,
+  status: ReadonlyArray<string> = ['FREEAGENT', 'WAIVERS'],
 ): Promise<Array<WireAvailable>> {
   const res = await get<{ players?: Array<WireAvailable> }>(
     `${leagueUrl(sport, season, leagueId)}?view=kona_player_info`,
     session,
     {
       players: {
-        filterStatus: { value: ['FREEAGENT', 'WAIVERS'] },
+        filterStatus: { value: status },
         filterSlotIds: { value: Array.from({ length: 26 }, (_, i) => i) },
         sortPercOwned: { sortPriority: 1, sortAsc: false },
         // Each Player's lines this season and lately, not every period's.

@@ -16,13 +16,15 @@ import { UserError } from '@/lib/userError'
 export async function readAvailablePlayers(
   { db, env, viewer }: ViewerContext,
   row: typeof fantasyLeagues.$inferSelect,
+  /** `all`: those a team has, too, each marked with whose they are. */
+  who: 'available' | 'all' = 'available',
 ): Promise<AvailablePlayers | null> {
   if (row.viewerId !== viewer.id) return null
   const provider = row.provider === 'sleeper' ? 'Sleeper' : 'ESPN'
   try {
     return row.provider === 'sleeper'
-      ? await readSleeperAvailable(db, row)
-      : await readAvailable(env, viewer.id, row)
+      ? await readSleeperAvailable(db, row, who)
+      : await readAvailable(env, viewer.id, row, who)
   } catch (error) {
     await reportError(env, row.provider, error, {
       viewerId: viewer.id,

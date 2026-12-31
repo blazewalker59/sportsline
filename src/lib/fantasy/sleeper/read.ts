@@ -10,11 +10,13 @@ import { NFL_PRO_TEAMS } from '../sports'
 import { asLeagueMatchup } from '../matchup'
 import { byBid, kindOf, newestFirst } from '../activity'
 import { ranked } from '../standings'
-import { AVAILABLE_LIMIT } from '../freeAgents'
+import { everyone } from '../freeAgents'
 import type {
   AvailablePlayer,
   AvailablePlayers,
+  RosteredBy,
   SpanStats,
+  TeamOf,
 } from '../freeAgents'
 import type {
   ActivityEntry,
@@ -407,7 +409,9 @@ function activityPlayer(
 /**
  * A Sleeper league's Available players: everyone projected this week
  * whom no roster has, the most projected first under the league's
- * scoring. Sleeper doesn't say who's on waivers.
+ * scoring. Sleeper doesn't say who's on waivers. With `teamOf`, everyone
+ * on a roster too (injured reserve and taxi squads included), each with
+ * `rosteredBy`.
  */
 export function readSleeperAvailable(input: {
   league: SleeperLeague
@@ -415,17 +419,19 @@ export function readSleeperAvailable(input: {
   projections: ReadonlyArray<SleeperWeekEntry>
   /** Each player's season so far. */
   season?: ReadonlyArray<SleeperWeekEntry>
+  teamOf?: TeamOf
+  /** Names kept from the last sync, for those the feeds don't carry. */
+  names?: ReadonlyMap<string, string>
 }): AvailablePlayers {
-  const rostered = new Set(
-    input.rosters.flatMap((r) => [
-      ...(r.players ?? []),
-      ...(r.reserve ?? []),
-      ...(r.taxi ?? []),
-    ]),
+  const whose = input.teamOf
+  const rostered = new Map(
+    input.rosters.flatMap((r) =>
+      playersOf(r).map((id) => [id, r.roster_id] as const),
+    ),
   )
   const scoring = input.league.scoring_settings ?? {}
   const info = new Map<string, SleeperPlayerInfo>()
-  for (const e of input.projections)
+  for (const e of [...(input.season ?? []), ...input.projections])
     if (e.player)
       info.set(e.player_id, { ...e.player, team: e.team ?? e.player.team })
   const season = new Map(
@@ -443,22 +449,68 @@ export function readSleeperAvailable(input: {
       average: games > 0 ? round(points / games) : null,
     }
   }
-  const players = input.projections
-    .filter((e) => e.player && !rostered.has(e.player_id))
-    .map((e): AvailablePlayer => {
-      const status = info.get(e.player_id)?.injury_status
+  const playerOf = (
+    e: SleeperWeekEntry,
+    rosteredBy?: RosteredBy,
+  ): AvailablePlayer => {
+    const status = info.get(e.player_id)?.injury_status
+    const known = activityPlayer(e.player_id, info)
+    return {
+      ...known,
+      name: known.name.startsWith('#')
+        ? (input.names?.get(e.player_id) ?? known.name)
+        : known.name,
+      injury: status ? (INJURY[status] ?? status.toUpperCase()) : null,
+      owned: null,
+      ownedChange: null,
+      waivers: false,
+      projected: projectedPoints(e.stats, scoring),
+      stats: { season: seasonLine(e.player_id), recent: null },
+      ...(rosteredBy ? { rosteredBy } : {}),
+    }
+  }
+  const projected = new Map(input.projections.map((e) => [e.player_id, e]))
+  const players = [
+    ...input.projections
+      .filter((e) => e.player && !rostered.has(e.player_id))
+      .map((e) => playerOf(e)),
+    ...(whose
+      ? [...rostered].map(([id, team]) =>
+          playerOf(projected.get(id) ?? { player_id: id }, whose(team)),
+        )
+      : []),
+  ].sort((a, b) => (b.projected ?? -1) - (a.projected ?? -1))
+  return {
+    players: everyone(players, (p) => p.projected),
+    order: 'projected',
+  }
+}
+
+/** Everyone a roster has: starting, benched, on reserve or its taxi squad. */
+const playersOf = (r: SleeperRoster) =>
+  [
+    ...new Set([...(r.players ?? []), ...(r.reserve ?? []), ...(r.taxi ?? [])]),
+  ].filter((id) => id !== '0')
+
+/**
+ * Every roster as it stands now, as sides: a week's matchup keeps whoever
+ * was on a team when it was played, even once they've left it.
+ */
+export function readSleeperRosteredSides(
+  input: Omit<Parameters<typeof readSleeperMatchup>[0], 'mine'>,
+): Array<MatchupSide> {
+  return readSleeperTeamSides({
+    ...input,
+    matchups: [],
+    rosters: input.rosters.map((r) => {
+      const all = playersOf(r)
       return {
-        ...activityPlayer(e.player_id, info),
-        injury: status ? (INJURY[status] ?? status.toUpperCase()) : null,
-        owned: null,
-        ownedChange: null,
-        waivers: false,
-        projected: projectedPoints(e.stats, scoring),
-        stats: { season: seasonLine(e.player_id), recent: null },
+        ...r,
+        players: all,
+        starters: r.starters?.map((id) => (all.includes(id) ? id : '0')),
       }
-    })
-    .sort((a, b) => (b.projected ?? -1) - (a.projected ?? -1))
-  return { players: players.slice(0, AVAILABLE_LIMIT), order: 'projected' }
+    }),
+  })
 }
 
 /**

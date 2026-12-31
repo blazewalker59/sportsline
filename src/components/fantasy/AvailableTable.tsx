@@ -41,6 +41,7 @@ export function AvailableTable({
   columns,
   span,
   limit,
+  everyone = false,
   onMove,
 }: {
   sport: FantasySport
@@ -50,6 +51,8 @@ export function AvailableTable({
   columns: ReadonlyArray<StatColumn>
   span: 'season' | 'recent'
   limit: number
+  /** Rostered Players are here too, so who's Available is said. */
+  everyone?: boolean
   onMove?: (p: AvailablePlayer) => void
 }) {
   const [sort, setSort] = useState<{ key: string; flipped: boolean } | null>(
@@ -62,7 +65,7 @@ export function AvailableTable({
   )
   return (
     <ScrollX
-      label={title ?? 'Available players'}
+      label={title ?? 'Players'}
       className="rounded-card border border-border bg-surface"
     >
       <table className="w-max min-w-full border-separate border-spacing-0 text-xs tabular-nums">
@@ -129,7 +132,13 @@ export function AvailableTable({
                     shade,
                   )}
                 >
-                  <PlayerCell sport={sport} p={p} onMove={onMove} />
+                  <PlayerCell
+                    sport={sport}
+                    p={p}
+                    everyone={everyone}
+                    onMove={p.rosteredBy ? undefined : onMove}
+                    moves={Boolean(onMove)}
+                  />
                 </th>
                 {columns.map((c) => {
                   const cell = c.cell(p, s)
@@ -190,18 +199,45 @@ function NextGamePill({ game }: { game: NextGame }) {
   )
 }
 
+/** "Rostered · Dunk Dynasty", or "Yours · …" for the Viewer's own. */
+function RosteredBy({
+  by,
+}: {
+  by: NonNullable<AvailablePlayer['rosteredBy']>
+}) {
+  const said = [by.mine ? 'Yours' : 'Rostered', by.team]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <span
+      title={said}
+      className={cn(
+        'line-clamp-2 text-3xs leading-tight font-semibold wrap-anywhere',
+        by.mine ? 'text-foreground' : 'text-muted',
+      )}
+    >
+      {said}
+    </span>
+  )
+}
+
 /**
  * The Player column: avatar and name (opening their page), injury and
- * waivers marked, position and Team under it, and Add or Claim (a shade
- * deeper).
+ * waivers marked, position and Team under it, whose they are, and Add or
+ * Claim (a shade deeper).
  */
 function PlayerCell({
   sport,
   p,
+  everyone,
+  moves,
   onMove,
 }: {
   sport: FantasySport
   p: AvailablePlayer
+  everyone: boolean
+  /** Roster moves are on: an Available Player's key says so. */
+  moves: boolean
   onMove?: (p: AvailablePlayer) => void
 }) {
   const position =
@@ -249,10 +285,21 @@ function PlayerCell({
           </span>
           <span className="block text-3xs leading-tight text-muted">
             {/* With moves on, the Claim button says it. */}
-            {[position, p.teamAbbrev, p.waivers && !onMove ? 'Waivers' : null]
+            {[
+              position,
+              p.teamAbbrev,
+              moves || p.rosteredBy
+                ? null
+                : p.waivers
+                  ? 'Waivers'
+                  : everyone
+                    ? 'Available'
+                    : null,
+            ]
               .filter(Boolean)
               .join(' · ')}
           </span>
+          {p.rosteredBy && <RosteredBy by={p.rosteredBy} />}
         </span>
       </PlayerButton>
       {p.nextGame && <NextGamePill game={p.nextGame} />}
