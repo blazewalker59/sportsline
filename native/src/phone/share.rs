@@ -1,4 +1,4 @@
-//! Share on a won Prediction (predictions/ShareWin.tsx): its image first, as a post or a story, with the amounts or
+//! Share on a Prediction that made money, won or cashed out (predictions/ShareWin.tsx): its image first, as a post or a story, with the amounts or
 //! without, then the system's share sheet. The server says what goes where; ios/Bridge/Poster.swift draws it, so it's
 //! only ever on this phone, and what's previewed is the file that's shared.
 
@@ -67,8 +67,11 @@ fn poster<'a>(p: &'a Posters, w: &Which) -> &'a Poster {
     }
 }
 
-/// The Share key, for a win with an image to share.
+/// The Share key, for one with an image to share. What was read before it was bought into again isn't it.
 pub fn key(s: &State, p: &Prediction, k: Sig) -> Option<El> {
+    if p.status == "open" || p.pnl.is_none_or(|d| d <= 0.0) {
+        return None;
+    }
     posters(s, &p.id)?;
     let id = p.id.clone();
     Some(share_key("share-win", k).on_press(move |s: &mut State, _: &mut Tx| open(s, &id)))
@@ -79,6 +82,41 @@ pub fn open(s: &mut State, id: &str) {
     let hidden = crate::prefs::load().share_hidden;
     s.phone.share = Look { open: Some(id.to_string()), hidden, ..Look::default() };
     draw(s);
+}
+
+/// Its sheet, with the amounts off (`-hidden`) or as a story (`-story`), whatever was chosen last.
+#[cfg(debug_assertions)]
+pub fn open_as(s: &mut State, id: &str, which: &str) {
+    open(s, id);
+    (s.phone.share.hidden, s.phone.share.shape) =
+        (which.contains("hidden"), if which.contains("story") { Shape::Story } else { Shape::Post });
+    draw(s);
+}
+
+/// The demo's combo, sold.
+#[cfg(debug_assertions)]
+pub fn scene(s: &mut State, how: &str) {
+    let all: std::collections::HashMap<String, Posters> =
+        serde_json::from_str(include_str!("../demo/posters-sold.json")).expect("the demo's images");
+    let part = how == "partly";
+    let Load::Ready((p, _)) = &mut s.preds else { return };
+    let Some(p) = p.predictions.iter_mut().find(|p| p.id == "pr_3") else { return };
+    let (status, result) = if part { ("settled", Some("lost")) } else { ("closed", None) };
+    (p.status, p.result) = (status.into(), result.map(Into::into));
+    (p.contracts, p.cost, p.sold) = (100.0, 20.0, Some(if part { 60.0 } else { 100.0 }));
+    (p.payout, p.pnl) = if part { (Some(33.4), Some(12.6)) } else { (Some(71.5), Some(50.7)) };
+    (p.chance, p.entry_chance, p.value) = (None, Some(0.2), None);
+    if part {
+        p.legs[0].status = "lost".into();
+    }
+    let at = |i: u32| crate::api::accounts::Point {
+        at: format!("2026-12-30T{:02}:{:02}", 20 + i / 60, i % 60),
+        chance: 0.2 + 0.5 * f64::from(i) / 120.0 + 0.07 * (f64::from(i) / 9.0).sin(),
+    };
+    let share = all.get(if part { "partly" } else { "sold" }).cloned();
+    let detail =
+        crate::api::record::PredictionDetail { history: (0..120).map(at).collect(), entry_chance: Some(0.2), moves: vec![], share };
+    s.more.odds.insert("pr_3".into(), Load::Ready(detail));
 }
 
 fn share_key(key: &'static str, k: Sig) -> El {

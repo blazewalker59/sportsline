@@ -1,4 +1,4 @@
-//! A win's image with its line (docs/design/iphone.md, "The Lead"): the server's words over the Game's own line, or how
+//! A win's or a cash out's image with its line (docs/design/iphone.md, "The Lead"): the server's words over the Game's own line, or how
 //! the Odds went since they got in, and the hills it makes out to the edges. The Legs are rows under it. Where the
 //! line isn't whole, or the server's image isn't laid out as this knows it, the image stays as it came.
 
@@ -44,7 +44,9 @@ impl Field {
     /// The one Game all of it was on, when all of that Game is known; else its Odds.
     pub fn of(s: &State, id: &str) -> Option<Field> {
         let p = kalshi::find(s, id)?;
-        Field::game(p).or_else(|| {
+        // One sold in full was over then, whatever its Game did next: only its Odds go as far as that.
+        let game = if p.status == "closed" { None } else { Field::game(p) };
+        game.or_else(|| {
             let Some(Load::Ready(d)) = s.more.odds.get(id) else { return None };
             Field::odds(&d.history, p.entry_chance?)
         })
@@ -152,7 +154,9 @@ pub fn with_line(p: &Poster, f: &Field) -> Option<Poster> {
         }
         marks.push(name);
         if !l.figure.is_empty() {
-            let mut n = words(&l.figure, WIDE - EDGE, y + tall / 2.0, (tall * 0.56).round(), 800, ink.clone());
+            // Where a Leg stood ("Live") is smaller than a score.
+            let figure = if l.figure.contains(|c: char| c.is_ascii_digit()) { 0.56 } else { 0.34 };
+            let mut n = words(&l.figure, WIDE - EDGE, y + tall / 2.0, (tall * figure).round(), 800, ink.clone());
             n["align"] = json!("right");
             n["middle"] = json!(true);
             n["maxWidth"] = json!(300.0);
@@ -303,6 +307,21 @@ mod tests {
 
     fn posters() -> Posters {
         serde_json::from_str(include_str!("../demo/posters.json")).unwrap()
+    }
+
+    /// One cashed out says so, and where each Leg stood, with its line as without.
+    #[test]
+    fn a_cash_out_says_so() {
+        let all: std::collections::HashMap<String, Posters> = serde_json::from_str(include_str!("../demo/posters-sold.json")).unwrap();
+        for (of, label, stood) in [("sold", "CASHED OUT", "Live"), ("partly", "PARTLY CASHED OUT", "Lost")] {
+            let p = &all[of];
+            for (p, money) in [(&p.post, true), (&p.story, true), (&p.hidden_post, false), (&p.hidden_story, false)] {
+                let words = with_line(p, &field(false)).expect("laid out as it's known").words();
+                let has = |w: &str| words.split(", ").any(|x| x == w);
+                assert!(has(label) && has(stood) && !words.to_lowercase().contains("won"), "{words}");
+                assert_eq!((words.contains('$'), has("PROFIT")), (money, money), "{words}");
+            }
+        }
     }
 
     fn field(knots: bool) -> Field {

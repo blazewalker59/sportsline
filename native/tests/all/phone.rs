@@ -1627,6 +1627,36 @@ fn a_win_can_be_shared() {
     assert!(rect(&rt, "share-sheet").is_none());
 }
 
+/// One cashed out at a profit can be shared though a Leg plays on; one still held, or that made nothing, can't, whatever
+/// was read before.
+#[test]
+fn a_cash_out_can_be_shared() {
+    for (how, label, made) in [("", "CASHED OUT", "+$50.70"), ("partly", "PARTLY CASHED OUT", "+$12.60")] {
+        let mut rt = demo(PHONE.0, PHONE.1, 1.0, true);
+        rt.update(|s, _| sportsline::phone::share::scene(s, how));
+        open(&mut rt, Page::Prediction("pr_3".into()));
+        slide(&mut rt);
+        assert!(said(&rt).contains(made), "the same as its page says");
+        tap(&mut rt, "share-win");
+        let words = |rt: &Runtime<State>| {
+            let e = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("share-image")).expect("the image");
+            e.label.unwrap_or_default()
+        };
+        assert!(words(&rt).contains(made) && words(&rt).contains(label), "{}", words(&rt));
+        tap(&mut rt, "share-amounts");
+        assert!(words(&rt).contains(label) && !words(&rt).contains('$'), "{}", words(&rt));
+        tap(&mut rt, "share-amounts");
+        tap(&mut rt, "share-close");
+        for (status, pnl) in [("open", Some(50.7)), ("closed", None), ("closed", Some(0.0)), ("closed", Some(-3.0))] {
+            tap_state(&mut rt, |s| {
+                let p = preds(s).predictions.iter_mut().find(|p| p.id == "pr_3").unwrap();
+                (p.status, p.pnl) = (status.into(), pnl);
+            });
+            assert!(rect(&rt, "share-win").is_none(), "{status} {pnl:?}");
+        }
+    }
+}
+
 #[test]
 fn the_share_sheet_fits_every_phone() {
     every(|rt, _, what| {

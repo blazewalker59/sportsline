@@ -249,12 +249,12 @@ pub struct PredictionDetail {
     pub entry_chance: Option<f64>,
     /// At most 60, oldest first.
     pub moves: Vec<PredictionMove>,
-    /// Its image to share: only a win's, when its profit is certain. An older server says nothing.
+    /// Its image to share: a win's, or one's cashed out at a profit, when that's certain and none of it is left. An older server says nothing.
     #[serde(default)]
     pub share: Option<Posters>,
 }
 
-/// A won Prediction to share, as a post and a story, with the amounts and without.
+/// A Prediction that made money, to share, as a post and a story, with the amounts and without.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Posters {

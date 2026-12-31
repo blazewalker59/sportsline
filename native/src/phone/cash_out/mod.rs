@@ -448,7 +448,13 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
                         (*at, *tries) = (now() + 20 * SECOND, *tries + 1);
                     }
                 }
-                None => s.phone.sales.resync = None,
+                None => {
+                    s.phone.sales.resync = None;
+                    // Sold in full at a profit, it has an image to share.
+                    if let super::nav::Page::Prediction(id) = s.phone.nav.top().clone() {
+                        s.read_life(&id, true);
+                    }
+                }
             }
         }
     }

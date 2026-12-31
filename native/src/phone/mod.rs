@@ -711,6 +711,17 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.phone.outlook.conflict = id.split_once('/').map(|(g, c)| (g.into(), c.into()));
         }
         "predictions" => nav::open(s, nav::Page::Predictions, tx),
+        // The demo's combo cashed out with a Leg still live (`sold:`), or in part and then lost (`sold:partly`); with
+        // `-share`, its sheet, and `-share-hidden` or `-share-story`, that one.
+        #[cfg(debug_assertions)]
+        "sold" if s.is_demo() => {
+            let (how, sheet) = id.split_once("-share").map_or((id.as_str(), None), |(how, which)| (how, Some(which)));
+            share::scene(s, how);
+            nav::open(s, nav::Page::Prediction("pr_3".into()), tx);
+            if let Some(which) = sheet {
+                share::open_as(s, "pr_3", which);
+            }
+        }
         // A combo of every kind of Leg.
         #[cfg(debug_assertions)]
         "legs" if s.is_demo() => {
