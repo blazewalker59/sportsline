@@ -105,10 +105,10 @@ async function link(
 }
 
 /** A sign-in we no longer use is ended at Kalshi too. */
-async function endSignIn(
+export async function endSignIn(
   env: CloudflareEnv,
   viewerId: string,
-  row: typeof kalshiAccounts.$inferSelect,
+  row: Parameters<typeof openTokens>[2],
 ): Promise<void> {
   if (row.keyType !== 'sign-in') return
   const tokens = await openTokens(env, viewerId, row).catch(() => null)

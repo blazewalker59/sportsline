@@ -37,6 +37,7 @@ import { NOT_INVITED } from '@/lib/auth/signUpList'
 import { dbFromD1 } from '@/lib/db'
 import { apiTokens, user, verification } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { hangUp } from '@/lib/live/liveSockets'
 import { forgetPhone } from '@/lib/push/phones'
 import { forgetCardPhone, tellCard } from '@/lib/liveCard/phones'
 
@@ -532,6 +533,7 @@ async function retireOldDevices(
       forgetCardPhone(db, id),
     ])
     await tellCard(env, viewerId, id)
+    await hangUp(env, { tokenId: id })
   }
 }
 

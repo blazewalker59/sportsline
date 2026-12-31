@@ -33,6 +33,7 @@ import {
 } from '@/lib/db/schema'
 import { viewerTrendRecord } from '@/lib/sharp/trendRecord'
 import { UserError } from '@/lib/userError'
+import { hangUp } from '@/lib/live/liveSockets'
 import { tellCard } from '@/lib/liveCard/phones'
 
 /** Enough for a few Agents; more is likely tokens nobody revoked. */
@@ -147,7 +148,9 @@ export const revokeApiToken = createServerFn({ method: 'POST' })
           ),
         ),
     ])
-    await tellCard(getCloudflareEnv(), viewerId)
+    const env = getCloudflareEnv()
+    await tellCard(env, viewerId)
+    await hangUp(env, { tokenId: data.id })
   })
 
 /**

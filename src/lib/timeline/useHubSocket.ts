@@ -13,6 +13,8 @@ export type Connection = 'connecting' | 'live' | 'offline'
 
 const PING_MS = 25_000
 const MAX_BACKOFF_MS = 30_000
+/** The Hub's word that this sign-in has ended (live/LiveHub.ts). */
+const SIGNED_OUT = 4401
 
 /**
  * The wait before reconnect attempt `attempts`: doubling to a cap, then
@@ -69,10 +71,12 @@ export function useHubSocket(
           // Ignore malformed frames.
         }
       }
-      current.onclose = () => {
+      current.onclose = (event) => {
         clearInterval(ping)
         if (closed || socket !== current) return
         setConnection('offline')
+        // Signed out from elsewhere: reading again says so, once.
+        if (event.code === SIGNED_OUT) return handlers.current.onReconnect()
         missed = true
         attempts++
         retry = setTimeout(connect, backoffMs(attempts))

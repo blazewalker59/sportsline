@@ -6,6 +6,16 @@
 
 import type { CloudflareEnv } from '@/lib/db'
 
+/** What it runs; each one's heartbeat is `<task>:<Viewer's id>`. */
+export const SYNC_TASKS = [
+  'kalshiPrices',
+  'kalshiPositions',
+  'espn',
+  'sleeper',
+  'trades',
+] as const
+export type SyncTask = (typeof SYNC_TASKS)[number]
+
 export function startViewerSync(
   env: Pick<CloudflareEnv, 'VIEWER_SYNC'>,
   viewerId: string,

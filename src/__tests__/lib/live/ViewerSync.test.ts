@@ -224,4 +224,23 @@ describe.skipIf(!isBun)('ViewerSync', () => {
     await loop.alarm()
     expect(state.calls).toEqual(['trades', 'cash outs'])
   })
+
+  it('stops, keeping nothing, once its Viewer has no account', async () => {
+    sqlite.run(
+      "INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at) VALUES ('u1','s','i','s2','i','ok','2026-10-01T00:00:00Z')",
+    )
+    const loop = sync()
+    await loop.start('u1')
+    await loop.alarm()
+    expect(state.calls).toEqual(['espn'])
+    state.calls = []
+    sqlite.run("DELETE FROM user WHERE id = 'u1'")
+    await loop.alarm()
+    expect(state.calls).toEqual([])
+    expect(ctx.data.size).toBe(0)
+    // The app still open somewhere can't start it again.
+    await loop.start('u1')
+    expect(ctx.data.size).toBe(0)
+    expect(await ctx.storage.getAlarm()).toBeNull()
+  })
 })

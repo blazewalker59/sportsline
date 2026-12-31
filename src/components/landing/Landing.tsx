@@ -89,6 +89,12 @@ function whyNot(error: string): { title: string; text: string } | null {
       title: 'You’re not on the list yet',
       text: 'Sportsline is just for friends right now. Ask whoever told you about it to add the Google email you signed in with, then try again.',
     }
+  // Not an error, but said in the same place (components/account).
+  if (error === 'account_deleted')
+    return {
+      title: 'Your account is deleted',
+      text: 'Nothing changed at Kalshi, ESPN or Sleeper.',
+    }
   // They closed Google's page: nothing to explain.
   if (error === 'access_denied') return null
   return { title: 'That sign-in didn’t finish', text: 'Try it again.' }

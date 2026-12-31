@@ -5,7 +5,8 @@ import { ThemeButton } from './ThemeButton'
 import { ICON_TONES, NavGlyph } from './NavIcon'
 import type { IconName } from './NavIcon'
 import { Wordmark } from '@/components/signal/Logo'
-import { signInWithGoogle, signOutClient } from '@/lib/auth/client'
+import { signInWithGoogle } from '@/lib/auth/client'
+import { signOutHere } from '@/lib/viewer/leave'
 import { VIEWER_KEY, useViewer } from '@/lib/viewer/useViewer'
 import {
   HINTS_KEY,
@@ -185,6 +186,12 @@ function AccountButton() {
                 label="Agents"
                 onPick={() => setOpen(false)}
               />
+              <MenuItem
+                to="/account"
+                icon="account"
+                label="Your account"
+                onPick={() => setOpen(false)}
+              />
               <KeyboardSetting />
               {data.isAdmin && (
                 <MenuItem
@@ -199,7 +206,7 @@ function AccountButton() {
               <button
                 type="button"
                 onClick={() =>
-                  void signOutClient().then(() => {
+                  void signOutHere().then(() => {
                     setOpen(false)
                     void queryClient.invalidateQueries({ queryKey: VIEWER_KEY })
                   })
@@ -342,6 +349,7 @@ function MenuItem({
     | '/alerts'
     | '/agents'
     | '/admin'
+    | '/account'
     | '/last-night'
   icon: IconName
   label: string

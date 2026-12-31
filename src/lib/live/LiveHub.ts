@@ -11,9 +11,19 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { CloudflareEnv } from '@/lib/db'
 import type { TimelineEvent, TimelineFilter } from '@/lib/model/timeline'
+import type { Whose } from './liveSockets'
 import { coversEvent, followsFromParam } from '@/lib/model/timeline'
 
 export const LIVE_PATH = '/live'
+/** A socket closes with this when the sign-in behind it ends. */
+export const SIGNED_OUT = 4401
+
+/** How a socket is found again by whose it is (api/live.ts adds both). */
+const tagsOf = (url: URL) =>
+  (['viewer', 'token'] as const).flatMap((kind) => {
+    const id = url.searchParams.get(kind)
+    return id ? [`${kind}:${id}`] : []
+  })
 
 export class LiveHub extends DurableObject<CloudflareEnv> {
   constructor(ctx: DurableObjectState, env: CloudflareEnv) {
@@ -35,7 +45,7 @@ export class LiveHub extends DurableObject<CloudflareEnv> {
       gameId: url.searchParams.get('game') ?? undefined,
     }
     const { 0: client, 1: server } = new WebSocketPair()
-    this.ctx.acceptWebSocket(server)
+    this.ctx.acceptWebSocket(server, tagsOf(url))
     server.serializeAttachment(filter)
     return new Response(null, { status: 101, webSocket: client })
   }
@@ -63,6 +73,14 @@ export class LiveHub extends DurableObject<CloudflareEnv> {
         // Socket already closing; the close handler cleans up.
       }
     }
+  }
+
+  /** Close a sign-in's sockets, or all of a Viewer's. */
+  hangUp(whose: Whose): void {
+    const tag =
+      'tokenId' in whose ? `token:${whose.tokenId}` : `viewer:${whose.viewerId}`
+    for (const ws of this.ctx.getWebSockets(tag))
+      ws.close(SIGNED_OUT, 'signed out')
   }
 
   /** How many sockets are open now (the admin screen); never whose. */

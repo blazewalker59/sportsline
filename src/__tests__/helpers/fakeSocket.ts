@@ -18,7 +18,7 @@ export class FakeSocket {
 
   onopen: (() => void) | null = null
   onmessage: ((message: { data: unknown }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((event: { code: number }) => void) | null = null
   sent: Array<string> = []
   closed = false
 
@@ -33,7 +33,7 @@ export class FakeSocket {
   close(): void {
     if (this.closed) return
     this.closed = true
-    this.onclose?.()
+    this.onclose?.({ code: 1006 })
   }
 
   /** The server accepted the connection. */

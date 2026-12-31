@@ -14,7 +14,9 @@
 
 import { DurableObject } from 'cloudflare:workers'
 import { and, eq, inArray } from 'drizzle-orm'
+import { SYNC_TASKS } from './startViewerSync'
 import type { CloudflareEnv } from '@/lib/db'
+import type { SyncTask } from './startViewerSync'
 import type { Allowance, RateWindow, Refresh } from '@/lib/agents/rateLimit'
 import { dbFromD1 } from '@/lib/db'
 import {
@@ -28,6 +30,7 @@ import {
   predictions,
   sleeperAccounts,
   tradeProposals,
+  user,
 } from '@/lib/db/schema'
 import { UNSETTLED } from '@/lib/agents/proposal'
 import { reconcileTrades } from '@/lib/agents/reconcile'
@@ -47,7 +50,7 @@ const MINUTE = 60_000
 /** A failing task waits this long at most before trying again. */
 const MAX_BACKOFF_MS = 30 * MINUTE
 
-type Task = 'kalshiPrices' | 'kalshiPositions' | 'espn' | 'sleeper' | 'trades'
+type Task = SyncTask
 
 const EVERY: Record<Task, number> = {
   kalshiPrices: MINUTE,
@@ -70,6 +73,8 @@ interface TaskState {
 
 /** What the Viewer has connected: the tasks worth running. */
 interface Connected {
+  /** They still have an account. */
+  known: boolean
   kalshi: boolean
   openPredictions: boolean
   espn: boolean
@@ -82,6 +87,8 @@ interface Connected {
 export class ViewerSync extends DurableObject<CloudflareEnv> {
   /** This Viewer's API tokens' request counts (rateLimit.ts). */
   private rates = new Map<string, RateWindow>()
+  /** Their account was deleted: nothing runs or is kept again. */
+  private forgotten = false
 
   /** Count a request by a token: 0, or the seconds to wait. */
   hitRate(tokenId: string, allowance: Allowance = 'agent'): number {
@@ -120,6 +127,7 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
 
   /** Start (or keep) this Viewer's loop. Idempotent and cheap. */
   async start(viewerId: string): Promise<void> {
+    if (this.forgotten) return
     if ((await this.ctx.storage.get<string>('viewerId')) !== viewerId)
       await this.ctx.storage.put('viewerId', viewerId)
     if ((await this.ctx.storage.getAlarm()) === null)
@@ -128,15 +136,36 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
 
   /** Run every task now (a Viewer connected an account or synced). */
   async syncNow(viewerId: string): Promise<void> {
+    if (this.forgotten) return
     await this.ctx.storage.put('viewerId', viewerId)
     await this.ctx.storage.delete('tasks')
     await this.ctx.storage.setAlarm(Date.now())
+  }
+
+  /**
+   * Their account was deleted (docs/adr/0024): stop, and keep nothing. A
+   * sync under way finds nowhere to write, and clears up after itself.
+   */
+  async forget(viewerId: string): Promise<void> {
+    this.forgotten = true
+    this.rates.clear()
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll()
+    await dbFromD1(this.env.DB)
+      .delete(jobRuns)
+      .where(
+        inArray(
+          jobRuns.name,
+          SYNC_TASKS.map((t) => `${t}:${viewerId}`),
+        ),
+      )
   }
 
   async alarm(): Promise<void> {
     const viewerId = await this.ctx.storage.get<string>('viewerId')
     if (!viewerId) return
     const connected = await this.connected(viewerId)
+    if (!connected.known) return this.forget(viewerId)
     const wanted: Array<Task> = [
       ...(connected.kalshi && connected.openPredictions
         ? (['kalshiPrices'] as const)
@@ -180,6 +209,7 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
       const state = tasks[task] ?? { dueAt: 0, failures: 0 }
       if (state.dueAt > now) continue
       const ok = await this.run(task, viewerId)
+      if (this.isForgotten()) return this.forget(viewerId)
       const failures = ok ? 0 : state.failures + 1
       const wait = ok
         ? every(task)
@@ -198,9 +228,17 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
   private async run(task: Task, viewerId: string): Promise<boolean> {
     const env = this.env
     const job = (work: () => Promise<unknown>) =>
-      runJob(env, `${task}:${viewerId}`, EVERY[task], work, { viewerId }).then(
-        (r) => r.ok,
-      )
+      runJob(
+        env,
+        `${task}:${viewerId}`,
+        EVERY[task],
+        () =>
+          work().catch((error: unknown) => {
+            // Cut short by their account being deleted: not a failure.
+            if (!this.forgotten) throw error
+          }),
+        { viewerId },
+      ).then((r) => r.ok)
     switch (task) {
       case 'kalshiPrices':
         // Odds first, then any Prediction Alerts they reveal. Without new
@@ -241,68 +279,82 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
     }
   }
 
+  /** Asked again after a wait, when `forget` may have run. */
+  private isForgotten(): boolean {
+    return this.forgotten
+  }
+
   private async connected(viewerId: string): Promise<Connected> {
     const db = dbFromD1(this.env.DB)
-    const [kalshi, open, espn, sleeper, unsettled, cashingOut, sports] =
-      await Promise.all([
-        db
-          .select({ id: kalshiAccounts.viewerId })
-          .from(kalshiAccounts)
-          .where(eq(kalshiAccounts.viewerId, viewerId))
-          .get(),
-        db
-          .select({ id: predictions.id })
-          .from(predictions)
-          .where(
-            and(
-              eq(predictions.viewerId, viewerId),
-              eq(predictions.status, 'open'),
-            ),
-          )
-          .limit(1)
-          .get(),
-        db
-          .select({ id: espnAccounts.viewerId })
-          .from(espnAccounts)
-          .where(eq(espnAccounts.viewerId, viewerId))
-          .get(),
-        db
-          .select({ id: sleeperAccounts.viewerId })
-          .from(sleeperAccounts)
-          .where(eq(sleeperAccounts.viewerId, viewerId))
-          .get(),
-        db
-          .select({ id: tradeProposals.id })
-          .from(tradeProposals)
-          .where(
-            and(
-              eq(tradeProposals.viewerId, viewerId),
-              inArray(tradeProposals.status, UNSETTLED),
-            ),
-          )
-          .limit(1)
-          .get(),
-        db
-          .select({ id: cashOuts.id })
-          .from(cashOuts)
-          .where(
-            and(
-              eq(cashOuts.viewerId, viewerId),
-              inArray(cashOuts.status, UNSETTLED_CASH_OUTS),
-            ),
-          )
-          .limit(1)
-          .get(),
-        db
-          .selectDistinct({ sport: fantasyLeagues.sport })
-          .from(fantasyLeagues)
-          .where(
-            and(
-              eq(fantasyLeagues.viewerId, viewerId),
-              eq(fantasyLeagues.enabled, true),
-            ),
+    const [
+      account,
+      kalshi,
+      open,
+      espn,
+      sleeper,
+      unsettled,
+      cashingOut,
+      sports,
+    ] = await Promise.all([
+      db.select({ id: user.id }).from(user).where(eq(user.id, viewerId)).get(),
+      db
+        .select({ id: kalshiAccounts.viewerId })
+        .from(kalshiAccounts)
+        .where(eq(kalshiAccounts.viewerId, viewerId))
+        .get(),
+      db
+        .select({ id: predictions.id })
+        .from(predictions)
+        .where(
+          and(
+            eq(predictions.viewerId, viewerId),
+            eq(predictions.status, 'open'),
           ),
-      ])
+        )
+        .limit(1)
+        .get(),
+      db
+        .select({ id: espnAccounts.viewerId })
+        .from(espnAccounts)
+        .where(eq(espnAccounts.viewerId, viewerId))
+        .get(),
+      db
+        .select({ id: sleeperAccounts.viewerId })
+        .from(sleeperAccounts)
+        .where(eq(sleeperAccounts.viewerId, viewerId))
+        .get(),
+      db
+        .select({ id: tradeProposals.id })
+        .from(tradeProposals)
+        .where(
+          and(
+            eq(tradeProposals.viewerId, viewerId),
+            inArray(tradeProposals.status, UNSETTLED),
+          ),
+        )
+        .limit(1)
+        .get(),
+      db
+        .select({ id: cashOuts.id })
+        .from(cashOuts)
+        .where(
+          and(
+            eq(cashOuts.viewerId, viewerId),
+            inArray(cashOuts.status, UNSETTLED_CASH_OUTS),
+          ),
+        )
+        .limit(1)
+        .get(),
+      db
+        .selectDistinct({ sport: fantasyLeagues.sport })
+        .from(fantasyLeagues)
+        .where(
+          and(
+            eq(fantasyLeagues.viewerId, viewerId),
+            eq(fantasyLeagues.enabled, true),
+          ),
+        ),
+    ])
     const leagues = [...new Set(sports.map((s) => SPORTS[s.sport].league))]
     const live =
       leagues.length > 0 &&
@@ -313,6 +365,7 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
         .limit(1)
         .get())
     return {
+      known: Boolean(account),
       kalshi: Boolean(kalshi),
       openPredictions: Boolean(open),
       espn: Boolean(espn),

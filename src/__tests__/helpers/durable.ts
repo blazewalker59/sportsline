@@ -9,6 +9,7 @@ export class FakeSocket {
   sent: Array<string> = []
   closed: Array<{ code: number; reason: string }> = []
   failSend = false
+  tags: Array<string> = []
 
   serializeAttachment(value: unknown): void {
     this.attachment = value
@@ -97,6 +98,10 @@ export function memoryCtx() {
           if (key.startsWith(options.prefix)) out.set(key, value as T)
         return Promise.resolve(out)
       },
+      deleteAll: (): Promise<void> => {
+        data.clear()
+        return Promise.resolve()
+      },
       getAlarm: (): Promise<number | null> => Promise.resolve(alarm),
       setAlarm: (at: number): Promise<void> => {
         alarm = at
@@ -109,10 +114,12 @@ export function memoryCtx() {
       },
     },
     setWebSocketAutoResponse: (_pair: unknown): void => undefined,
-    acceptWebSocket: (ws: FakeSocket): void => {
+    acceptWebSocket: (ws: FakeSocket, tags: Array<string> = []): void => {
+      ws.tags = tags
       sockets.push(ws)
     },
-    getWebSockets: (): Array<FakeSocket> => sockets,
+    getWebSockets: (tag?: string): Array<FakeSocket> =>
+      tag ? sockets.filter((ws) => ws.tags.includes(tag)) : sockets,
   }
 }
 
