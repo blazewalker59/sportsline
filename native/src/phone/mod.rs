@@ -437,6 +437,7 @@ fn header(s: &State, f: Frame) -> El {
 /// A sheet from the bottom edge, over a dimmed screen; a tap outside closes it.
 fn sheet(key: &'static str, name: &str, f: Frame, body: El, close: fn(&mut State)) -> El {
     let k = f.k;
+    let g = k.glass.expect("the phone's own colours");
     let panel = col()
         .key(key)
         .role("dialog")
@@ -449,7 +450,8 @@ fn sheet(key: &'static str, name: &str, f: Frame, body: El, close: fn(&mut State
         .gap(12.0)
         .corners([24.0, 24.0, 0.0, 0.0])
         .fill(k.surface)
-        .border_sides([1.0, 0.0, 0.0, 0.0], k.border)
+        .gradient(k.surface, g.bottom)
+        .border_gradient(1.0, g.rim_top, k.surface)
         .transition(Transition::offset(0.0, 320.0))
         .transition_motion(Spring::new(0.38, 0.0), Spring::new(0.25, 0.0))
         .child(row().w_full().center().child(el().size(36.0, 5.0).radius(2.5).fill(k.border)))
@@ -662,7 +664,7 @@ fn match_status_bar(s: &mut State, tx: &mut rune::Tx) {
 /// `SPORTSLINE_OPEN=game:ID`, `box:ID`, `play:ID`, `player:ID`, `team:ID`, `roster:ID`,
 /// `scope:NAME`, `feed:NAME`, `need:NAME`, `need-game:ID`, `conflict:GAME/ID`, `predictions:`, `prediction:ID`, `share:ID`, `fantasy:`, `league:ID`, `standings:ID` (and the
 /// league's other tabs) `matchup:ID`, `table:LEAGUE`,
-/// `big-night:` (or `big-night:claim`, its sheet) or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles;
+/// `menu:`, `live-list:`, `big-night:` (or `big-night:claim`, its sheet) or `who-has:` on the demo, for screenshots (`feed` and `need` scroll past the tiles;
 /// `lineup:ID+SCENE` is one of a Lineup's named states).
 fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.query.is_none() {
@@ -756,6 +758,8 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         #[cfg(debug_assertions)]
         "connect" => accounts::scenes::connect(s, &id, tx),
         "last-night" => nav::open(s, nav::Page::LastNight, tx),
+        "menu" => s.phone.account = true,
+        "live-list" => s.phone.live_list = true,
         "picker" => following::open_picker(s),
         // `table:nba`, or `table:nba/TEAM`.
         "table" => {
