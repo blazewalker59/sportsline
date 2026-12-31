@@ -1188,3 +1188,117 @@ fn a_players_next_game_is_never_cut() {
         home(rt);
     });
 }
+
+/// Gives the list's first three Players a team: the Viewer's, another's, and one with no known name.
+fn roster_three(s: &mut State) {
+    let p = s.players.as_mut().unwrap();
+    p.query.everyone = true;
+    let Load::Ready(d) = &mut p.load else { panic!() };
+    d.who = Some("all".into());
+    let owners = [(Some("Dunk Dynasty"), true), (Some("Rim Reapers of the Eastern Seaboard"), false), (None, false)];
+    for (x, (team, mine)) in d.tables[0].players.iter_mut().zip(owners) {
+        let team = team.map(str::to_string);
+        (x.waivers, x.rostered_by) = (false, Some(sportsline::api::actions::RosteredBy { team, mine }));
+    }
+}
+
+/// A rostered Player is in the list with whose they are, in words and to VoiceOver, at every size;
+/// the rows of the names and the figures stay in step.
+#[test]
+fn a_rostered_player_says_whose_they_are() {
+    every(|rt, _, what| {
+        who_is_available(rt, 1);
+        tap_state(rt, roster_three);
+        let all = rt.elements();
+        let rows: Vec<_> = all
+            .iter()
+            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("available-") && !k.contains("table")))
+            .collect();
+        let label = |i: usize| rows[i].label.clone().unwrap_or_default();
+        assert!(label(0).contains("on your team, Dunk Dynasty"), "{what}: {}", label(0));
+        assert!(label(1).contains("rostered by Rim Reapers"), "{what}: {}", label(1));
+        assert!(label(2).contains("rostered") && !label(2).contains("by"), "{what}: {}", label(2));
+        assert!(label(3).contains("available") || label(3).contains("waivers"), "{what}: {}", label(3));
+        let owners: Vec<_> = all.iter().filter(|e| !e.exiting && e.key.as_deref() == Some("rostered-by")).collect();
+        assert_eq!(owners.len(), 3, "{what}");
+        for (o, r) in owners.iter().zip(&rows) {
+            let (o, r) = (o.rect, r.rect);
+            assert!(o[1] >= r[1] && o[1] + o[3] <= r[1] + r[3] + 0.6 && o[0] + o[2] <= r[0] + r[2] + 0.6, "{what}: {o:?} in {r:?}");
+        }
+        home(rt);
+    });
+}
+
+/// The list starts with everyone, and one tap leaves the available ones; a slot to fill starts there.
+/// A server that can't say who's rostered isn't asked to look as if it had.
+#[test]
+fn everyone_or_only_who_is_available() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    show(&mut rt, LEAGUE, |l| l.tab = Tab::Players);
+    who_is_available(&mut rt, 1);
+    assert!(rect(&rt, "only-available").is_none(), "an older server");
+    tap_state(&mut rt, roster_three);
+    tap(&mut rt, "only-available");
+    assert!(!rt.state.players.as_ref().unwrap().query.everyone);
+    who_is_available(&mut rt, 1);
+    tap_state(&mut rt, |s| {
+        roster_three(s);
+        let Load::Ready(d) = &mut s.players.as_mut().unwrap().load else { panic!() };
+        d.rostered_missing = true;
+    });
+    assert!(rect(&rt, "rostered-missing").is_some());
+}
+
+/// The demo's league: rostered Players first, no key to add them, and the search finds one.
+#[test]
+fn a_search_finds_a_rostered_player() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    open(&mut rt, Page::League(LEAGUE.into()));
+    show(&mut rt, LEAGUE, |l| l.tab = Tab::Players);
+    tap_state(&mut rt, |s| s.browse_players(LEAGUE));
+    settle(&mut rt);
+    assert!(rt.state.players.as_ref().unwrap().query.everyone, "everyone, to begin with");
+    tap_state(&mut rt, |s| s.query_players(|q| q.q = "mahomes".into()));
+    settle(&mut rt);
+    let label = rt.elements().into_iter().rfind(|e| e.key.as_deref() == Some("available-4100")).unwrap().label.unwrap();
+    assert!(label.contains("Patrick Mahomes") && label.contains("rostered by Bijan Mustard"), "{label}");
+    assert!(rect(&rt, "move-4100").is_none(), "nobody can add him");
+}
+
+/// A Player's page names every league a team has them in once, theirs and others', and the ones that
+/// couldn't be checked.
+#[test]
+fn a_player_page_says_who_has_them_everywhere() {
+    every(|rt, _, what| {
+        let id = "pl_allen";
+        open(rt, Page::Player(id.into()));
+        tap_state(rt, |s| {
+            let Some(sportsline::app::entity::Entity::Player(p)) = s.pane.stack.last_mut().map(|e| &mut e.entity) else {
+                panic!("the Player")
+            };
+            let Load::Ready(p) = &mut p.screen else { panic!("read") };
+            let league = |id: &str, name: &str| sportsline::api::players::RosterLeague {
+                id: id.into(),
+                sport: "football".into(),
+                name: name.into(),
+            };
+            let on = |l, team: &str, mine| sportsline::api::players::PlayerRoster { league: l, team: team.into(), mine };
+            let first = p.fantasy.first().map(|e| e.league.id.clone()).unwrap_or_default();
+            p.rosters.teams = vec![
+                on(league(&first, "Same league"), "Not twice", true),
+                on(league("fl_a", "Work League"), "Endzone FC", true),
+                on(league("fl_b", "Dynasty of the Unreasonably Long Names"), "The Other Team With A Long Name", false),
+            ];
+            p.rosters.unread = vec!["Old League".into()];
+        });
+        let labels: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.label).collect();
+        let said = format!("{}\n{}", said(rt), labels.join("\n"));
+        assert!(!said.contains("Not twice"), "{what}");
+        assert!(said.contains("Yours, Endzone FC, Work League") && said.contains("Rostered, The Other Team"), "{what}: {said}");
+        assert!(said.contains("Couldn’t check who has them in Old League"), "{what}");
+        let (r, w) = (rect(rt, "rostered-in-fl_b").unwrap(), rect(rt, "root").unwrap()[2]);
+        assert!(r[0] >= 0.0 && r[0] + r[2] <= w + 0.6 && r[3] >= 44.0, "{what}: {r:?}");
+        home(rt);
+    });
+}

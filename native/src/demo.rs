@@ -1344,22 +1344,46 @@ pub fn players(
         json!({ "startsAt": at.timestamp_millis(), "opponent": against, "home": home, "tbd": false })
     };
     let words: Vec<String> = query.q.split_whitespace().map(|w| w.to_lowercase()).collect();
-    let rows: Vec<Value> = all
+    let finds = |name: &str, team: &str| {
+        let hay: Vec<String> = format!("{name} {team}").split([' ', '-']).map(|w| w.to_lowercase()).collect();
+        words.iter().all(|w| hay.iter().any(|h| h.starts_with(w.as_str())))
+    };
+    // Whoever's in the Matchup is on a team.
+    let league = league_json();
+    let mut rostered: Vec<Value> = vec![];
+    for side in ["mine", "opponent"].into_iter().filter(|_| query.everyone) {
+        let team = &league["matchup"][side];
+        for (i, p) in team["lineup"].as_array().into_iter().flatten().enumerate() {
+            let (name, pro) = (p["name"].as_str().unwrap_or_default(), p["teamAbbrev"].as_str().unwrap_or_default());
+            // The one on the bench is a quarterback.
+            let pos = p["slot"].as_str().filter(|s| *s != "BE").unwrap_or("QB");
+            let id = i + if side == "mine" { 4000 } else { 4100 };
+            if !finds(name, pro) || query.position.as_deref().is_some_and(|x| x != pos) {
+                continue;
+            }
+            let own = 99.0 - i as f64 * 1.3;
+            rostered.push(json!({ "espnId": id, "name": name, "positionId": p["positionId"], "proTeamId": null,
+                "teamAbbrev": p["teamAbbrev"], "teamLogo": p["teamLogo"], "headshot": p["headshot"],
+                "playerId": p["playerId"].as_str().filter(|id| entities::player_screen(id).is_ok()),
+                "injury": p["injury"], "owned": own, "ownedChange": 0.0, "waivers": false, "projected": null,
+                "rosteredBy": { "teamId": 1, "team": team["name"], "mine": side == "mine" },
+                "cells": { "pos": pos, "own": format!("{own:.1}%"), "avg": format!("{:.1}", 19.0 - i as f64), "proj": p["projected"].as_f64().map_or("–".into(), |v| format!("{v:.1}")) } }));
+        }
+    }
+    let free: Vec<Value> = all
         .iter()
         .enumerate()
         .filter(|(_, p)| query.position.as_deref().is_none_or(|pos| pos == p.2))
-        .filter(|(_, p)| {
-            let hay: Vec<String> = format!("{} {}", p.0, p.1).split([' ', '-']).map(|w| w.to_lowercase()).collect();
-            words.iter().all(|w| hay.iter().any(|h| h.starts_with(w.as_str())))
-        })
+        .filter(|(_, p)| finds(p.0, p.1))
         .map(|(i, p)| {
             json!({ "espnId": 5000 + i, "name": p.0, "positionId": null, "proTeamId": null, "teamAbbrev": p.1, "injury": null,
                     "owned": p.3, "ownedChange": 0.4, "waivers": p.4, "projected": null, "stats": { "season": null, "recent": null },
                     "nextGame": next(i), "cells": { "pos": p.2, "own": format!("{}%", p.3), "avg": p.5, "proj": p.6 } })
         })
         .collect();
+    let rows: Vec<Value> = rostered.into_iter().chain(free).collect();
     decode(json!({
-        "provider": "espn", "sport": "football", "order": "owned", "recentLabel": "Last 15", "perGame": false,
+        "provider": "espn", "sport": "football", "order": "owned", "who": if query.everyone { "all" } else { "available" }, "recentLabel": "Last 15", "perGame": false,
         "positions": [{ "label": "QB", "ids": [1] }, { "label": "RB", "ids": [2] }, { "label": "WR", "ids": [3] }, { "label": "TE", "ids": [4] }],
         "position": query.position, "span": if query.recent { "recent" } else { "season" }, "found": rows.len(),
         "tables": [{ "title": null, "sort": query.sort, "total": rows.len(),

@@ -45,6 +45,32 @@ pub struct PlayerScreen {
     pub predictions: Vec<Prediction>,
     /// The Viewer's Matchups this week with this Player on either side.
     pub fantasy: Vec<PlayerFantasyEntry>,
+    /// Who has them in every league of the Viewer's; nothing from an older server.
+    #[serde(default)]
+    pub rosters: PlayerRosters,
+}
+
+/// `PlayerRosters`: the Viewer's own Fantasy leagues where a team has the Player.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct PlayerRosters {
+    pub teams: Vec<PlayerRoster>,
+    /// Leagues that couldn't be checked, by name.
+    pub unread: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PlayerRoster {
+    pub league: RosterLeague,
+    /// The Fantasy team that has them.
+    pub team: String,
+    pub mine: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RosterLeague {
+    pub id: String,
+    pub sport: String,
+    pub name: String,
 }
 
 /// `PlayerFantasyEntry`: the Viewer's Fantasy team the Player is on, or the one facing it.

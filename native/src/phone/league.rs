@@ -17,7 +17,7 @@ use super::nav::{self, Page};
 use super::next_game::{Days, Next};
 use super::{FADE, Frame, TOUCH, icons, timeline};
 use crate::api::accounts::{FantasyLeague, FantasyLeaguePage, LeaderPlayer, Matchup, OtherSide, ScoringLeaders, Standings, TeamPlace};
-use crate::api::actions::{AvailablePlayer, FantasyPlayers, PlayerTable, PlayersQuery};
+use crate::api::actions::{AvailablePlayer, FantasyPlayers, PlayerTable, PlayersQuery, RosteredBy};
 use crate::api::fantasy_extras::{ActivityEntry, ActivityItem, LeagueActivity, LeagueHistory, LeagueWhatIf, ScoreRecord};
 use crate::app::act::Players;
 use crate::app::fantasy_extras::LeagueTab;
@@ -234,7 +234,12 @@ fn browse(s: &mut State, id: &str) -> bool {
             (s.players, s.players_search) = (Some(p), search);
             ask(s, |_| {});
         }
-        None => s.browse_players(id),
+        None => {
+            // Everyone, to begin with: a rostered Player is found too, and marked.
+            let query = PlayersQuery { everyone: true, ..PlayersQuery::default() };
+            s.players = Some(Players { league_id: id.to_string(), query, load: Load::Loading, drop: None });
+            s.browse_players(id);
+        }
     }
     true
 }
@@ -991,12 +996,26 @@ fn players(s: &State, l: &FantasyLeague, look: &Look, f: Frame) -> El {
         _ => return c.child(nav::waiting("available Players", &[420.0], k)),
     };
     let done = espn.then(|| super::moves::finished(s, l, k)).flatten().map(|e| e.mt(20.0));
+    let everyone = d.who.as_deref() == Some("all");
+    let missing = (everyone && d.rostered_missing).then(|| {
+        wrapping("Couldn’t read who’s rostered, so only available Players are here.")
+            .key("rostered-missing")
+            .role("status")
+            .font(TEXT_XS)
+            .color(k.muted)
+            .mb(8.0)
+    });
+    let c = c.children(missing);
     if d.found == 0.0 {
-        return c.child(super::game::quiet("no-players", "No available Player matches that.", k)).children(done);
+        let none = if everyone && !d.rostered_missing { "No Player matches that." } else { "No available Player matches that." };
+        return c.child(super::game::quiet("no-players", none, k)).children(done);
     }
     let mut c = c;
     // What's asked for isn't here yet: the rows stay, dimmed, so the columns keep their place.
-    let old = d.position != p.query.position || d.offset as u32 != p.query.offset || (d.span == "recent") != p.query.recent;
+    let old = d.who.as_deref().is_some_and(|w| (w == "all") != p.query.everyone)
+        || d.position != p.query.position
+        || d.offset as u32 != p.query.offset
+        || (d.span == "recent") != p.query.recent;
     let found = format!("{} {}", num(d.found), plural(d.found, "Player", "Players"));
     let days = Days::new(s, &l.id, &l.sport);
     for (i, t) in d.tables.iter().filter(|t| !t.players.is_empty()).enumerate() {
@@ -1035,7 +1054,7 @@ fn bar(s: &State, l: &FantasyLeague, d: Option<&FantasyPlayers>, q: &PlayersQuer
     if look.searching {
         let field = rune::text_input(&s.players_search, TextStyle::new(16.0, 400.0))
             .key("players-search")
-            .label("Search available Players")
+            .label("Search Players")
             .single_line()
             .placeholder("Search Players or Teams", k.muted)
             .color(k.fg)
@@ -1084,7 +1103,7 @@ fn bar(s: &State, l: &FantasyLeague, d: Option<&FantasyPlayers>, q: &PlayersQuer
     let key = el()
         .key("players-search-open")
         .role("button")
-        .label("Search available Players")
+        .label("Search Players")
         .focusable(true)
         .size(TOUCH, TOUCH)
         .ml(6.0)
@@ -1140,6 +1159,11 @@ fn game_w(n: &Next) -> f32 {
     words(n).chars().map(wide).sum::<f32>() + if n.counts { 2.0 * PLATE } else { 0.0 }
 }
 
+/// About how wide "Rostered · Rim Reapers" sets.
+fn owner_w(r: &RosteredBy) -> f32 {
+    (r.word().len() + r.team.as_ref().map_or(0, |t| t.chars().count() + 3)) as f32 * 6.2
+}
+
 fn search_shown(s: &mut State, on: bool) {
     if let Some(l) = look(s) {
         l.searching = on;
@@ -1161,6 +1185,8 @@ fn table(
     const END: f32 = 50.0;
     const ROW: f32 = 46.0;
     const FACE: f32 = 28.0;
+    /// The line under them with the Fantasy team that has them.
+    const OWNER: f32 = 14.0;
     /// Around a name: the row's sides, its photo and what's between.
     const ROUND: f32 = 10.0 + FACE + 7.0 + 5.0;
     let k = f.k;
@@ -1171,6 +1197,11 @@ fn table(
     // Its Team stands before it on a phone that has the room.
     let with_team = game_room + 30.0 <= room * 0.56;
     let wide = (room * 0.48).clamp(118.0, 170.0).max(game_room + if with_team { 30.0 } else { 0.0 }).floor();
+    // Whose they are has a line of its own, and its room.
+    let owner = t.players.iter().filter_map(|x| x.rostered_by.as_ref()).map(owner_w).fold(0.0, f32::max);
+    let wide = wide.max((ROUND + owner).min(room * 0.6)).floor();
+    let everyone = t.players.iter().any(|x| x.rostered_by.is_some());
+    let height = |x: &AvailablePlayer| if x.rostered_by.is_some() { ROW + OWNER } else { ROW };
     let last = t.players.iter().map(|x| last_w(&x.name, 13.0)).fold(0.0, f32::max);
     let narrow = (ROUND + last.clamp(58.0, 76.0)).max(game_room).floor();
     let held = Names::new(format!("available/{}/{i}", l.id), wide, narrow);
@@ -1232,6 +1263,12 @@ fn table(
         said.extend(x.team_abbrev.clone());
         said.extend(x.injury.as_deref().map(|i| injury_label(i).to_string()));
         said.extend(x.waivers.then(|| "on waivers".to_string()));
+        said.extend(x.rostered_by.as_ref().map(|r| match &r.team {
+            Some(t) if r.mine => format!("on your team, {t}"),
+            Some(t) => format!("rostered by {t}"),
+            None => "rostered".into(),
+        }));
+        said.extend((everyone && x.rostered_by.is_none() && !x.waivers).then(|| "available".to_string()));
         said.extend(next.as_ref().map(|n| n.said.clone()));
         // The Team goes as the names close up; the Game never does.
         let under = row().w_full().min_w(0.0).h(15.0).center_y();
@@ -1240,8 +1277,22 @@ fn table(
             Some(n) => under.children(with_team.then(|| held.goes(label(team, k).pr(5.0)))).child(game(n, k)).child(held.press()),
         };
         // Where there's a key beside them, its clock says so.
-        let waits = (x.waivers && end.is_none()).then(|| held.goes(label("Waivers", k).pl(5.0)));
-        let under = under.children(waits);
+        let free = match () {
+            _ if end.is_some() || x.rostered_by.is_some() => None,
+            _ if x.waivers => Some("Waivers"),
+            _ => everyone.then_some("Available"),
+        };
+        let under = under.children(free.map(|t| held.goes(label(t, k).pl(5.0))));
+        // The team stays as the names close up.
+        let owner = x.rostered_by.as_ref().map(|r| {
+            let ink = if r.mine { k.fg } else { k.muted };
+            let line = row().key("rostered-by").w_full().min_w(0.0).h(OWNER).center_y();
+            let team = |t: &String| text(t.clone()).font(META_BOLD).color(ink).truncate().shrink().min_w(0.0);
+            match &r.team {
+                Some(t) => line.child(held.goes(text(format!("{} · ", r.word())).font(META).color(ink))).child(team(t)).child(held.press()),
+                None => line.child(text(r.word()).font(META_BOLD).color(ink)),
+            }
+        });
         // What closes up brings its own space with it.
         let hurt = x.injury.as_deref().map(|i| text(injury_abbrev(i)).font(META_BOLD).color(injury_color(i, k)).pl(4.0).shrink_by(0.0));
         let name = col()
@@ -1261,11 +1312,12 @@ fn table(
                     .children(hurt)
                     .child(held.press()),
             )
-            .child(under);
+            .child(under)
+            .children(owner);
         let who = super::player::ruled(row(), last, k)
             .w_full()
             .min_w(0.0)
-            .h(ROW)
+            .h(height(x))
             .pl(10.0)
             .pr(4.0)
             .gap(7.0)
@@ -1274,7 +1326,7 @@ fn table(
             .child(name);
         let who = player_key(who, format!("available-{}", x.espn_id), &said.join(", "), x.player_id.as_ref());
         people = people.child(if x.player_id.is_some() { who.press_fill(k.well) } else { who });
-        let mut line = super::player::ruled(row(), last, k).h(ROW).pr(8.0).center_y();
+        let mut line = super::player::ruled(row(), last, k).h(height(x)).pr(8.0).center_y();
         for (c, w) in t.columns.iter().zip(&widths) {
             let v = shown(x, &c.key);
             let on = t.sort.as_deref() == Some(&c.key);
@@ -1290,13 +1342,13 @@ fn table(
             t.players
                 .iter()
                 .enumerate()
-                .map(|(n, x)| super::player::ruled(row(), n + 1 == t.players.len(), k).w_full().h(ROW).center().child(end(x))),
+                .map(|(n, x)| super::player::ruled(row(), n + 1 == t.players.len(), k).w_full().h(height(x)).center().child(end(x))),
         )
     });
     panel(k)
         .key(format!("available-table-{i}"))
         .role("table")
-        .label("Available Players")
+        .label(if everyone { "Players" } else { "Available Players" })
         .clip_rounded(18.0)
         .child(row().w_full().min_w(0.0).items_start().child(held.table("figures", people, figures, k)).children(ends))
 }
@@ -1307,7 +1359,11 @@ fn table(
 pub fn find_for(s: &mut State, id: &str, slot: &str, tx: &mut Tx) {
     select(s, id, Tab::Players, tx);
     let known = s.players.as_ref().and_then(|p| p.load.ready()).is_some_and(|d| d.positions.iter().any(|p| p.label == slot));
-    query(s, |q| q.position = known.then(|| slot.to_string()));
+    query(s, |q| {
+        // Only who can be picked up.
+        q.everyone = false;
+        q.position = known.then(|| slot.to_string());
+    });
 }
 
 fn query(s: &mut State, to: impl FnOnce(&mut PlayersQuery)) {
@@ -1329,6 +1385,14 @@ fn ask(s: &mut State, to: impl FnOnce(&mut PlayersQuery)) {
 }
 
 fn filters(mut chips: El, d: &FantasyPlayers, q: &PlayersQuery, k: Sig) -> El {
+    // An older server has only the available ones.
+    if d.who.is_some() {
+        let on = !q.everyone;
+        chips = chips.child(
+            timeline::chip("only-available".into(), "Available".into(), on, None, k)
+                .on_press(move |s: &mut State| query(s, move |q| q.everyone = on)),
+        );
+    }
     if let Some(recent) = &d.recent_label {
         let on = q.recent;
         chips = chips.child(

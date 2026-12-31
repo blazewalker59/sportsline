@@ -929,10 +929,12 @@ pub fn player_screen(id: &str) -> R<PlayerScreen> {
             }));
         }
     }
+    let rosters: Vec<Value> =
+        fantasy.iter().map(|e| json!({ "league": e["league"], "team": e["team"], "mine": e["side"] == "mine" })).collect();
     let items = plays_of(id);
     let next = items.last().map(|i| i.occurred_at.clone());
-    let mut screen: PlayerScreen =
-        decode(json!({ "player": p, "items": items, "nextBefore": next, "predictions": [], "fantasy": fantasy }))?;
+    let mut screen: PlayerScreen = decode(json!({ "player": p, "items": items, "nextBefore": next, "predictions": [], "fantasy": fantasy,
+            "rosters": { "teams": rosters, "unread": [] } }))?;
     screen.predictions = preds;
     Ok(screen)
 }

@@ -54,6 +54,10 @@ fn pressed(s: &State, key: String, league_id: &str, kind: Kind, verb: &str, who:
 /// Beside an available Player in the table, where moves can be made: a green plus for one who's
 /// free, a clock for one a claim has to wait for.
 pub fn table_key(s: &State, league_id: &str, p: &AvailablePlayer, k: Sig) -> El {
+    // Someone's already: there's nothing to add.
+    if p.rostered_by.is_some() {
+        return rune::el();
+    }
     let (kind, verb) = if p.waivers { (Kind::Claim, "Claim") } else { (Kind::Add, "Add") };
     let cap = row().size(30.0, 30.0).radius(15.0).center();
     let cap = match kind {
@@ -81,10 +85,13 @@ pub fn drop_key(s: &State, league_id: &str, espn_id: Option<i64>, k: Sig) -> Opt
     )
 }
 
-/// Leagues whose Matchup this week already has the Player.
+/// Leagues where a team already has the Player.
 pub(super) fn matchups_with(s: &State, player_id: &str) -> Vec<String> {
     let screen = super::super::nav::player(s, player_id).and_then(|p| p.screen.ready());
-    screen.map(|p| p.fantasy.iter().map(|e| e.league.id.clone()).collect()).unwrap_or_default()
+    let on = |p: &crate::api::players::PlayerScreen| {
+        p.fantasy.iter().map(|e| e.league.id.clone()).chain(p.rosters.teams.iter().map(|r| r.league.id.clone())).collect()
+    };
+    screen.map(on).unwrap_or_default()
 }
 
 /// The Viewer's leagues this Player is available in, a row each, for their own page.

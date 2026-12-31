@@ -375,6 +375,25 @@ pub struct AvailablePlayer {
     pub upcoming: Option<Vec<ProGame>>,
     #[serde(default)]
     pub cells: std::collections::BTreeMap<String, String>,
+    /// The Fantasy team that has them in this league; none when they're available.
+    #[serde(default)]
+    pub rostered_by: Option<RosteredBy>,
+}
+
+/// The Fantasy team that has a Player in a league.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct RosteredBy {
+    /// Its name, when it's known.
+    pub team: Option<String>,
+    /// The Viewer's own.
+    pub mine: bool,
+}
+
+impl RosteredBy {
+    /// "Yours" or "Rostered".
+    pub fn word(&self) -> &'static str {
+        if self.mine { "Yours" } else { "Rostered" }
+    }
 }
 
 /// A Game on ESPN's schedule for one of its Teams.
@@ -422,6 +441,12 @@ pub struct FantasyPlayers {
     pub offset: f64,
     pub limit: f64,
     pub more: bool,
+    /// `all` or `available`: whom it lists. An older server doesn't say, and has only the available ones.
+    #[serde(default)]
+    pub who: Option<String>,
+    /// Everyone was asked for, and who's rostered couldn't be read.
+    #[serde(default)]
+    pub rostered_missing: bool,
 }
 
 /// What to ask `/players` for: the web's Players tab controls.
@@ -434,6 +459,8 @@ pub struct PlayersQuery {
     pub sort: Option<String>,
     pub flipped: bool,
     pub offset: u32,
+    /// Rostered Players too, each with whose they are; else only the available ones.
+    pub everyone: bool,
 }
 
 impl PlayersQuery {
@@ -446,6 +473,9 @@ impl PlayersQuery {
         }
         if let Some(p) = &self.position {
             q.push(("position", p.clone()));
+        }
+        if self.everyone {
+            q.push(("who", "all".into()));
         }
         if self.recent {
             q.push(("span", "recent".into()));

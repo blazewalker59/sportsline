@@ -512,10 +512,15 @@ fn against(group: &str, k: Sig) -> El {
 
 // ---------------------------------------------------------------- The Viewer's stake in them
 
-/// The Viewer's Fantasy teams they're on, or are facing them on.
+/// Who has them in the Viewer's leagues: the Matchups they're in this week, every other league
+/// where a team has them, then where they can be picked up.
 fn fantasy(s: &State, screen: &PlayerScreen, k: Sig) -> Option<El> {
     let free = super::moves::found(s, &screen.player.id, k);
-    if screen.fantasy.is_empty() && free.is_empty() {
+    // A Matchup's row already says whose they are there.
+    let others: Vec<_> = screen.rosters.teams.iter().filter(|r| !screen.fantasy.iter().any(|e| e.league.id == r.league.id)).collect();
+    let unread = &screen.rosters.unread;
+    let count = screen.fantasy.len() + others.len() + free.len() + usize::from(!unread.is_empty());
+    if count == 0 {
         return None;
     }
     let mut card = panel(k).role("list").label("Fantasy");
@@ -526,10 +531,11 @@ fn fantasy(s: &State, screen: &PlayerScreen, k: Sig) -> Option<El> {
             name = name.child(if p.starter { led_ink(k) } else { led_off(k) });
         }
         // Orange is the Viewer's own: their starter.
-        let team = if mine { e.league.team_name.clone().unwrap_or_else(|| "Your team".into()) } else { format!("Facing you: {}", e.team) };
+        let team =
+            if mine { format!("Yours · {}", e.league.team_name.as_ref().unwrap_or(&e.team)) } else { format!("Rostered · {}", e.team) };
         name = name.child(wrapping(team).font(TEXT_SM_SEMI).color(if mine && p.starter { k.live } else { k.fg }));
         let slot = if p.starter { p.slot.as_str() } else { "Bench" };
-        let mut under = format!("{} · {slot}", e.league.name);
+        let mut under = format!("{} · {}{slot}", e.league.name, if mine { "" } else { "Facing you · " });
         let mut spans = vec![];
         if let Some(inj) = &p.injury {
             let at = under.len();
@@ -541,7 +547,7 @@ fn fantasy(s: &State, screen: &PlayerScreen, k: Sig) -> Option<El> {
         points = points.children(p.projected.map(|v| text(format!("proj {v:.1}")).font(TextStyle::new(11.0, 400.0)).color(k.muted)));
         let drop = mine.then(|| super::moves::player_key(s, &e.league.id, p.espn_id, k)).flatten();
         card = card.child(
-            ruled(row(), i + 1 == screen.fantasy.len() + free.len(), k)
+            ruled(row(), i + 1 == count, k)
                 .role("listitem")
                 .w_full()
                 .min_w(0.0)
@@ -557,8 +563,44 @@ fn fantasy(s: &State, screen: &PlayerScreen, k: Sig) -> Option<El> {
                 .children(drop),
         );
     }
-    let n = free.len();
-    card = card.children(free.into_iter().enumerate().map(|(i, e)| ruled(e, i + 1 == n, k)));
+    let mut done = screen.fantasy.len();
+    let mut last = || {
+        done += 1;
+        done == count
+    };
+    for r in others {
+        let whose = format!("{} · {}", if r.mine { "Yours" } else { "Rostered" }, r.team);
+        card = card.child(
+            ruled(row(), last(), k)
+                .key(format!("rostered-in-{}", r.league.id))
+                .role("listitem")
+                .label(format!("{}, {}", whose.replace(" · ", ", "), r.league.name))
+                .w_full()
+                .min_w(0.0)
+                .min_h(TOUCH)
+                .gap(12.0)
+                .center_y()
+                .px(14.0)
+                .py(10.0)
+                .children(sport_league(&r.league.sport).map(|l| images::league_logo(l, 20.0)))
+                .child(
+                    col()
+                        .w(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(wrapping(whose).font(TEXT_SM_SEMI).color(k.fg))
+                        .child(wrapping(r.league.name.clone()).font(TEXT_XS).color(k.muted)),
+                ),
+        );
+    }
+    for e in free {
+        card = card.child(ruled(e, last(), k));
+    }
+    if !unread.is_empty() {
+        let said = format!("Couldn’t check who has them in {}.", unread.join(", "));
+        card = card.child(wrapping(said).key("rosters-unread").role("listitem").font(TEXT_XS).color(k.muted).w_full().px(14.0).py(10.0));
+    }
     Some(titled("Fantasy", None, card, k).key("player-fantasy"))
 }
 
