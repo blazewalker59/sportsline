@@ -3,10 +3,9 @@
 
 use chrono::Utc;
 use rune::tok::TextStyle;
-use rune::{Color, El, Span, Tx, col, el, row, text};
+use rune::{Color, El, Span, Tx, col, el, icon, row, text};
 
-use super::nav::wash;
-use super::{Frame, TOUCH};
+use super::{Frame, TOUCH, icons};
 use crate::api::accounts::{Leg, Prediction, Progress};
 use crate::api::{GameSummary, TeamRef};
 use crate::app::{Load, State};
@@ -134,8 +133,8 @@ pub fn leg_team(l: &Leg) -> Option<&TeamRef> {
 /// One Team when every Leg is that Team's; the Game's two when every Leg is in it; else none.
 pub fn teams(legs: &[Leg]) -> Option<(&TeamRef, Option<&TeamRef>)> {
     let first = legs.first()?;
-    if let Some(t) = leg_team(first)
-        && legs.iter().all(|l| leg_team(l).is_some_and(|x| x.id == t.id))
+    if let Some(t) = leg_for(first)
+        && legs.iter().all(|l| leg_for(l).is_some_and(|x| x.id == t.id))
     {
         return Some((t, None));
     }
@@ -143,9 +142,9 @@ pub fn teams(legs: &[Leg]) -> Option<(&TeamRef, Option<&TeamRef>)> {
     legs.iter().all(|l| l.game.as_ref().is_some_and(|x| x.id == g.id)).then_some((&g.away_team, Some(&g.home_team)))
 }
 
-/// A Team's color down the side of a row.
-pub fn pip(t: &TeamRef, k: Sig) -> El {
-    el().size(4.0, 14.0).radius(2.0).fill(wash(t.colors.as_ref(), k).unwrap_or(k.muted)).mt(3.0)
+/// A Leg's colour down the side of its row.
+pub fn pip(ink: Color) -> El {
+    el().size(4.0, 14.0).radius(2.0).fill(ink).mt(3.0)
 }
 
 // ---------------------------------------------------------------- Legs
@@ -170,30 +169,83 @@ pub fn leg_dots(legs: &[Leg], k: Sig) -> El {
     if legs.len() > SHOWN { r.child(label(format!("+{}", legs.len() - SHOWN), k)) } else { r }
 }
 
-/// A combo as a bar with a part for each Leg: green once it's won, red where it's lost, and one still to play as full as
-/// its Odds.
-pub fn leg_bar(legs: &[Leg], h: f32, k: Sig) -> El {
+/// On how many points there are, not on whose they are.
+fn on_the_total(l: &Leg) -> bool {
+    let t = l.title.rsplit(": ").next().unwrap_or(&l.title).to_lowercase();
+    l.player_id.is_none() && (t.starts_with("over ") || t.starts_with("under "))
+}
+
+/// The Team a Leg is for: its Player's, or the one picked, or the other one where the pick is against it.
+pub fn leg_for(l: &Leg) -> Option<&TeamRef> {
+    let t = leg_team(l).filter(|_| !on_the_total(l))?;
+    let g = l.game.as_ref().filter(|_| l.side == "no" && l.player_id.is_none());
+    Some(match g {
+        Some(g) if g.away_team.id == t.id => &g.home_team,
+        Some(g) => &g.away_team,
+        None => t,
+    })
+}
+
+/// Each Leg's own colour, wherever its bar is: its Team's, told from the other Legs' where it can be. None on no Team.
+pub fn leg_inks(legs: &[Leg], k: Sig) -> Vec<Option<Color>> {
+    let all: Vec<_> = legs.iter().map(leg_for).collect();
+    super::line::colour::among(&all, k.dark).into_iter().map(|c| c.map(|c| c.hi)).collect()
+}
+
+/// The space between a combo's parts.
+const PARTS: f32 = 4.0;
+/// The names under them, and about how wide one of their letters is.
+const UNDER: TextStyle = TextStyle::new(10.0, 700.0).mono();
+const LETTER: f32 = 6.1;
+
+/// What to call each Leg in `room`: a Team's letters, a Player's last name (or their Team's letters). None where one of
+/// them doesn't fit: the rows under it, in the same order, say who they are.
+pub fn leg_names(legs: &[Leg], room: f32) -> Option<Vec<String>> {
+    let most = (((room - PARTS * (legs.len().max(1) - 1) as f32) / legs.len().max(1) as f32) / LETTER) as usize;
+    let fits = |t: &str| t.chars().count() <= most;
+    legs.iter()
+        .map(|l| {
+            let last = l.player_name.as_deref().and_then(|n| n.rsplit(' ').next()).map(str::to_uppercase);
+            let total = on_the_total(l).then(|| {
+                let under = l.title.to_lowercase().contains("under ") != (l.side == "no");
+                if under { "UNDER" } else { "OVER" }.to_string()
+            });
+            let all = [last, leg_for(l).map(|t| t.abbreviation.to_uppercase()), total];
+            // Nothing to call it isn't a name too long.
+            if all.iter().all(Option::is_none) { Some(String::new()) } else { all.into_iter().flatten().find(|t| fits(t)) }
+        })
+        .collect()
+}
+
+/// A combo as a bar with a part for each Leg, in its Team's colour and as full as its Odds. One that's settled is whole,
+/// green with a tick or red with a cross, so no Team's own green or red can be taken for either. `room` is how wide it
+/// is, where its parts are to be named.
+pub fn leg_bar(legs: &[Leg], h: f32, room: Option<f32>, k: Sig) -> El {
     let count = |state: &str| legs.iter().filter(|l| l.state() == state).count();
     let said = format!("{} legs: {} won, {} lost, {} to play", legs.len(), count("won"), count("lost"), count("pending"));
-    let mut r = row().key("leg-bar").role("img").label(said).w_full().min_w(0.0).gap(4.0);
     let cell = k.glass.map_or(k.well, |g| g.cell);
-    for l in legs {
+    let mut r = row().w_full().min_w(0.0).gap(PARTS);
+    for (l, ink) in legs.iter().zip(leg_inks(legs, k)) {
         let part = row().w(0.0).grow(1.0).min_w(0.0).h(h).radius(h / 3.0);
+        let settled = |ink: Color, mark| part.clone().fill(ink).center().child(icon(mark, h - 1.0).color(k.bg));
         r = r.child(match l.state() {
-            "won" => part.fill(k.gain),
-            "lost" => part.fill(k.negative),
-            state => {
-                let share = if state == "between" { 1.0 } else { l.chance.unwrap_or(0.0).clamp(0.0, 1.0) as f32 };
-                let ink = if state == "between" { k.muted } else { k.fg };
+            "won" => settled(k.gain, &icons::CHECK),
+            "lost" => settled(k.negative, &icons::CROSS),
+            "between" => settled(k.muted, &icons::MINUS),
+            _ => {
+                let share = l.chance.unwrap_or(0.0).clamp(0.0, 1.0) as f32;
                 let mut p = part.fill(cell).clip_rounded(h / 3.0);
                 if share > 0.0 {
-                    p = p.child(el().w(0.0).grow(share).h(h).radius(h / 3.0).fill(ink));
+                    p = p.child(el().w(0.0).grow(share).h(h).radius(h / 3.0).fill(ink.unwrap_or(k.fg)));
                 }
                 p.child(el().w(0.0).grow(1.0 - share).h(h))
             }
         });
     }
-    r
+    let c = col().key("leg-bar").role("img").label(said).w_full().min_w(0.0).gap(5.0).child(r);
+    let Some(names) = room.and_then(|w| leg_names(legs, w)).filter(|n| n.iter().any(|t| !t.is_empty())) else { return c };
+    let one = |t: String| row().w(0.0).grow(1.0).min_w(0.0).justify_center().child(text(t).font(UNDER).color(k.muted));
+    c.child(row().key("leg-names").w_full().min_w(0.0).gap(PARTS).a11y_hidden().children(names.into_iter().map(one)))
 }
 
 /// "1 of 2 pts", "Up 4 · by 7+".

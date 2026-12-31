@@ -478,6 +478,10 @@ impl State {
                 }
                 self.preds = Load::from(r);
                 #[cfg(feature = "phone")]
+                if let Load::Ready((p, _)) = &mut self.preds {
+                    crate::phone::legs::in_order(&mut p.predictions);
+                }
+                #[cfg(feature = "phone")]
                 if self.preds.ready().is_some() {
                     let percent = crate::phone::kalshi::percent_saved(self);
                     self.phone.ask.agreed(percent);

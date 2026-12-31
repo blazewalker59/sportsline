@@ -567,7 +567,7 @@ fn next_up(s: &State, o: &Outlook, k: Sig) -> Option<El> {
 // ---------------------------------------------------------------- One Game
 
 /// One Game's bets and Fantasy together: every Leg, every Starter.
-pub fn detail(o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
+pub fn detail(s: &State, o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
     let k = f.k;
     for p in &o.predictions {
         let pays = format!("Pays {}", money(p.pays));
@@ -580,6 +580,8 @@ pub fn detail(o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| open_stake(s, true, &id, tx));
         let c = panel(k).clip_x().clip_y().child(head);
         let mut bars = col().w_full().min_w(0.0).px(6.0).pb(6.0).gap(4.0);
+        // Each in the colour it has on the Prediction's own screen.
+        let whole = super::kalshi::find(s, &p.id).map(|p| (&p.legs, super::kalshi::leg_inks(&p.legs, k)));
         for l in &p.legs {
             let title = row()
                 .w_full()
@@ -602,7 +604,14 @@ pub fn detail(o: &OutlookGame, g: &GameSummary, f: Frame, mut body: El) -> El {
             let leg = row().w_full().min_w(0.0).min_h(TOUCH).px(11.0).pt(8.0).pb(11.0).gap(10.0);
             let leg = leg.center_y().child(mark(&l.subject, &l.title, Some(g), k)).child(words);
             let tone = if l.share.is_some_and(|s| s >= 1.0) { legs::Tone::Made } else { legs::Tone::Toward };
-            let bar = legs::trough(&format!("need-{}-{}", p.id, l.id), f.width - 32.0 - 12.0, l.share.map(|s| s as f32), tone, leg, k);
+            let own = whole.as_ref().and_then(|(all, inks)| {
+                let same = |x: &crate::api::accounts::Leg| x.title == l.title && x.game.as_ref().is_none_or(|x| x.id == g.id);
+                inks[all.iter().position(same)?]
+            });
+            let team = [&g.away_team, &g.home_team].into_iter().find(|t| Some(&t.id) == l.subject.team_id.as_ref());
+            let own = own.or_else(|| nav::wash(team?.colors.as_ref(), k));
+            let bar =
+                legs::trough(&format!("need-{}-{}", p.id, l.id), f.width - 32.0 - 12.0, l.share.map(|s| s as f32), (tone, own), leg, k);
             bars = bars.child(legs::outline(col(), k).key(format!("leg-{}", l.id)).role("listitem").child(bar));
         }
         body = body.child(c.child(bars));

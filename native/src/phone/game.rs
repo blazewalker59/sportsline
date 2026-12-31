@@ -84,7 +84,7 @@ pub fn view(s: &State, id: &str, f: Frame) -> El {
             let on = if on == Tab::Need && need.is_none() { Tab::Plays } else { on };
             body = body.child(outlook::tabs(id, on, need.is_some(), k));
             match (on, need) {
-                (Tab::Need, Some(o)) => outlook::detail(o, g, f, body).children(kalshi(s, g, d, k)),
+                (Tab::Need, Some(o)) => outlook::detail(s, o, g, f, body).children(kalshi(s, g, d, k)),
                 (Tab::Box, _) => {
                     let by = d.box_score.as_ref().and_then(|b| linescore(b, g, f));
                     box_score(s, d, g, f, body.children(by))

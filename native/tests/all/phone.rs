@@ -984,7 +984,7 @@ fn a_leg_won_moves_and_then_rests() {
 #[test]
 fn a_combos_legs_are_by_game_and_open_one_at_a_time() {
     let mut rt = demo((402.0, 874.0), [62.0, 0.0, 34.0, 0.0], 1.0, true);
-    rt.update(|s, _| sportsline::phone::legs::scene(s, false));
+    rt.update(|s, _| sportsline::phone::legs::scene(s, ""));
     open(&mut rt, Page::Prediction("pr_3".into()));
     let of = |rt: &Runtime<State>, p: &str| -> Vec<String> {
         rt.elements()
@@ -1008,17 +1008,23 @@ fn a_combos_legs_are_by_game_and_open_one_at_a_time() {
     for w in legs.windows(2) {
         assert!(w[0] < w[1] || game(w[0]) != game(w[1]), "{legs:?}");
     }
-    assert!(rect(&rt, "leg-more-3").is_none() && rect(&rt, "prediction-games").is_none());
-    go(&mut rt, "leg-open-3");
-    assert!(rect(&rt, "leg-more-3").is_some());
+    let at = |who: &str| p.predictions[2].legs.iter().position(|l| l.title.starts_with(who)).unwrap();
+    let (tatum, hurts) = (at("Jayson Tatum"), at("Jalen Hurts"));
+    let (first, next) = (format!("leg-more-{tatum}"), format!("leg-more-{}", tatum + 1));
+    assert!(rect(&rt, &first).is_none() && rect(&rt, "prediction-games").is_none());
+    go(&mut rt, &format!("leg-open-{tatum}"));
+    assert!(rect(&rt, &first).is_some());
     let name =
         |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label).unwrap();
-    assert_eq!(name(&rt, "leg-open-3"), "Jayson Tatum: 25+ points, 21 of 25 pts, 4 to go, odds 94%");
-    assert_eq!(name(&rt, "leg-open-7"), "Not: Jalen Hurts: 275+ passing yards, 241 · under 275 pass yds, 33 to spare, odds 58%");
-    go(&mut rt, "leg-open-4");
-    assert!(rect(&rt, "leg-more-3").is_none() && rect(&rt, "leg-more-4").is_some());
-    go(&mut rt, "leg-open-4");
-    assert!(rect(&rt, "leg-more-4").is_none(), "a second tap shuts it");
+    assert_eq!(name(&rt, &format!("leg-open-{tatum}")), "Jayson Tatum: 25+ points, 21 of 25 pts, 4 to go, odds 94%");
+    assert_eq!(
+        name(&rt, &format!("leg-open-{hurts}")),
+        "Not: Jalen Hurts: 275+ passing yards, 241 · under 275 pass yds, 33 to spare, odds 58%"
+    );
+    go(&mut rt, &format!("leg-open-{}", tatum + 1));
+    assert!(rect(&rt, &first).is_none() && rect(&rt, &next).is_some());
+    go(&mut rt, &format!("leg-open-{}", tatum + 1));
+    assert!(rect(&rt, &next).is_none(), "a second tap shuts it");
     go(&mut rt, "leg-game-gm_bos_nyk");
     assert_eq!(*rt.state.phone.nav.top(), Page::Game("gm_bos_nyk".into()));
 }
@@ -1027,9 +1033,11 @@ fn a_combos_legs_are_by_game_and_open_one_at_a_time() {
 #[test]
 fn legs_fit_every_phone() {
     every(|rt, _, what| {
-        rt.update(|s, _| sportsline::phone::legs::scene(s, false));
+        rt.update(|s, _| sportsline::phone::legs::scene(s, ""));
         open(rt, Page::Prediction("pr_3".into()));
-        for i in [3, 7, 9] {
+        let legs = &sportsline::phone::kalshi::find(&rt.state, "pr_3").unwrap().legs;
+        let open_them = ["Jayson Tatum", "Jalen Hurts", "CeeDee Lamb"].map(|n| legs.iter().position(|l| l.title.starts_with(n)).unwrap());
+        for i in open_them {
             tap_state(rt, |s| s.phone.predictions.open_leg = Some(("pr_3".into(), i)));
             fits(rt, &format!("{what}, Leg {i} open"));
         }
@@ -1046,7 +1054,7 @@ fn legs_fit_every_phone() {
 #[test]
 fn bars_fill_one_at_a_time_and_rest() {
     let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
-    rt.update(|s, _| sportsline::phone::legs::scene(s, true));
+    rt.update(|s, _| sportsline::phone::legs::scene(s, "props"));
     open(&mut rt, Page::Prediction("pr_3".into()));
     let fills = |rt: &Runtime<State>| -> Vec<f32> {
         rt.elements().iter().filter(|e| e.path.contains("leg-open-") && e.key.as_deref() == Some("fill")).map(|e| e.rect[0]).collect()
@@ -1665,4 +1673,34 @@ fn old_prices_sales_and_split_legs_read_true() {
     let one = said(&rt).to_uppercase();
     assert!(one.contains("ODDS 8M AGO") && one.contains("WORTH 8M AGO") && !one.contains("CASH OUT NOW"), "{one}");
     assert!(one.contains("SETTLED IN BETWEEN") && one.contains("73%"), "{one}");
+}
+
+/// The names under a combo's parts are whole, each under its own, and in the order of the rows; where one wouldn't fit
+/// there are none.
+#[test]
+fn a_combos_parts_are_named_as_its_rows_are() {
+    every(|rt, _, what| {
+        for many in ["teams4", "teams5-settled", "teams7", "teams10"] {
+            rt.update(|s, tx| {
+                nav::home(s, tx);
+                sportsline::phone::legs::scene(s, many);
+                nav::open(s, Page::Prediction("pr_3".into()), tx);
+            });
+            slide(rt);
+            let all = rt.elements();
+            let under: Vec<_> = all.iter().filter(|e| !e.exiting && e.path.contains("leg-names") && e.text.is_some()).collect();
+            if under.is_empty() {
+                assert_ne!(many, "teams4", "{what}: four have room anywhere");
+                continue;
+            }
+            for two in under.windows(2) {
+                let (a, b) = (two[0].rect, two[1].rect);
+                assert!(a[0] + a[2] <= b[0] + 0.5, "{what}, {many}: {:?} runs into {:?}", two[0].text, two[1].text);
+            }
+            let legs = &sportsline::phone::kalshi::find(&rt.state, "pr_3").unwrap().legs;
+            let short = |l: &sportsline::api::accounts::Leg| l.game.as_ref().unwrap().home_team.abbreviation.clone();
+            assert_eq!(under.iter().filter_map(|e| e.text.clone()).collect::<Vec<_>>(), legs.iter().map(short).collect::<Vec<_>>());
+            assert!(legs.windows(2).all(|w| w[0].game.as_ref().unwrap().starts_at <= w[1].game.as_ref().unwrap().starts_at));
+        }
+    });
 }

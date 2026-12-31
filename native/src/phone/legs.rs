@@ -59,16 +59,19 @@ pub struct Bar {
     pub rest: Color,
 }
 
-pub fn bar(tone: Tone, k: Sig) -> Bar {
+/// `own` is the Leg's Team's colour, for one on its way.
+pub fn bar(tone: Tone, own: Option<Color>, k: Sig) -> Bar {
     let trough = if k.dark { k.well } else { k.surface };
     let ink = match tone {
-        Tone::Toward => k.fg,
+        Tone::Toward => own.unwrap_or(k.fg),
         Tone::Limit => k.warning,
         Tone::Made => k.gain,
         Tone::Missed => k.negative,
         Tone::Part => k.muted,
     };
-    Bar { trough, fill: on(trough, ink, if k.dark { 0.17 } else { 0.13 }), rail: ink, rest: k.glass.map_or(k.border, |g| g.cell) }
+    // A Team's own colour is its rail's alone: filled with it, a green Team on its way would look like one that's made.
+    let wash = if tone == Tone::Toward { k.fg } else { ink };
+    Bar { trough, fill: on(trough, wash, if k.dark { 0.17 } else { 0.13 }), rail: ink, rest: k.glass.map_or(k.border, |g| g.cell) }
 }
 
 /// Its number is reached and can't be lost by playing on: a count, not a lead.
@@ -178,6 +181,22 @@ pub fn groups(legs: &[Leg]) -> Vec<(Option<&GameSummary>, Vec<usize>)> {
     // Stable: at one time, as the combo has them.
     all.sort_by(|a, b| (a.0.is_none(), a.0.map(|g| &g.starts_at)).cmp(&(b.0.is_none(), b.0.map(|g| &g.starts_at))));
     all
+}
+
+/// Every combo's Legs in the order its rows have them, by their Games' times, and its title in that order too where it's
+/// only their names: so the title, the bar at the top and the rows all go the same way.
+pub fn in_order(all: &mut [Prediction]) {
+    for p in all.iter_mut().filter(|p| p.legs.len() > 1) {
+        let to: Vec<usize> = groups(&p.legs).into_iter().flat_map(|(_, of)| of).collect();
+        if to.iter().enumerate().all(|(i, n)| i == *n) {
+            continue;
+        }
+        let names: Vec<&str> = p.title.split(" · ").collect();
+        if names.len() == p.legs.len() && names.iter().zip(&p.legs).all(|(n, l)| n.ends_with(&l.title)) {
+            p.title = to.iter().map(|i| names[*i]).collect::<Vec<_>>().join(" · ");
+        }
+        p.legs = to.iter().map(|i| p.legs[*i].clone()).collect();
+    }
 }
 
 /// The Leg that's open, by the Viewer's tap; a single's always is.
@@ -307,8 +326,8 @@ pub fn standing(g: &GameSummary) -> String {
 }
 
 /// A bar `w` wide with `body` on it, as full as `share`; without one, only its trough.
-pub fn trough(key: &str, w: f32, share: Option<f32>, tone: Tone, body: El, k: Sig) -> El {
-    let b = bar(tone, k);
+pub fn trough(key: &str, w: f32, share: Option<f32>, (tone, own): (Tone, Option<Color>), body: El, k: Sig) -> El {
+    let b = bar(tone, own, k);
     let mut c = col().w_full().min_w(0.0).justify_center();
     if let Some(share) = share {
         let foot = |ink| el().w_full().h(RAIL).fill(ink);
@@ -323,7 +342,7 @@ pub fn trough(key: &str, w: f32, share: Option<f32>, tone: Tone, body: El, k: Si
 
 /// Its outline.
 pub fn outline(e: El, k: Sig) -> El {
-    e.w_full().min_w(0.0).radius(10.0).clip_rounded(10.0).fill(bar(Tone::Toward, k).trough).border(1.0, k.border)
+    e.w_full().min_w(0.0).radius(10.0).clip_rounded(10.0).fill(bar(Tone::Toward, None, k).trough).border(1.0, k.border)
 }
 
 fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: bool, f: Frame, k: Sig) -> El {
@@ -335,6 +354,8 @@ fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: boo
     let lost = l.state() == "lost";
     let stale = p.price_age(Utc::now()).is_some();
     let count = count(l, begun);
+    // As its part of the bar at the top has it.
+    let own = leg_inks(&p.legs, k)[i];
 
     let end = |t: String, ink| text(t).font(TextStyle::new(15.0, 700.0).lh(19.0).features("\"tnum\"")).color(ink).shrink_by(0.0);
     // How it came out, or its Odds; a single's are at the top already.
@@ -365,9 +386,9 @@ fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: boo
     let mut lead = row().w(0.0).grow(1.0).min_w(0.0).gap(8.0);
     // Each Leg's own Team, unless the whole screen is one Team's.
     if !matches!(teams(&p.legs), Some((_, None)))
-        && let Some(t) = leg_team(l)
+        && let Some(ink) = own
     {
-        lead = lead.child(pip(t, k));
+        lead = lead.child(pip(ink));
     }
     let said = |t: &String| wrapping(t.clone()).font(COUNT.features("\"tnum\"")).color(k.fg);
     let mut line = row().w_full().min_w(0.0).gap(10.0).center_y().px(11.0).pt(7.0).pb(7.0 + RAIL).min_h(TOUCH);
@@ -386,7 +407,7 @@ fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: boo
             .flatten()
             .filter(|t| !t.is_empty())
             .collect();
-    let mut head = trough(&format!("{}-{i}", p.id), w, share(l, begun), tone(l), line, k)
+    let mut head = trough(&format!("{}-{i}", p.id), w, share(l, begun), (tone(l), own), line, k)
         .key(format!("leg-open-{i}"))
         .role("group")
         .label(spoken.join(", "));
@@ -439,10 +460,15 @@ fn more(s: &State, p: &Prediction, i: usize, title: String, left: Option<String>
 
 /// The demo's combo with Legs of every kind and state, to look at.
 #[cfg(debug_assertions)]
-pub fn scene(s: &mut State, props: bool) {
+pub fn scene(s: &mut State, what: &str) {
     let games = s.tl.games.clone();
     let Load::Ready((all, _)) = &mut s.preds else { return };
     let Some(p) = all.predictions.iter_mut().find(|p| p.id == "pr_3") else { return };
+    if let Some(many) = what.strip_prefix("teams") {
+        winners(p, many);
+        return in_order(&mut all.predictions);
+    }
+    let props = what == "props";
     let whole = p.legs[0].clone();
     type Count = Option<(f64, f64, &'static str)>;
     let mut put = |game: &str, who: Option<&str>, title: &str, side: &str, status: &str, chance: f64, count: Count| {
@@ -470,6 +496,43 @@ pub fn scene(s: &mut State, props: bool) {
     if props {
         p.legs.retain(|l| l.progress.is_some() && l.side == "yes" && l.player_id.is_some());
     }
+    in_order(&mut all.predictions);
+}
+
+/// A combo of made-up Teams to win: `teams4`, `teams7`, `teams10`, or `teams5-settled`, some of it over.
+#[cfg(debug_assertions)]
+fn winners(p: &mut Prediction, many: &str) {
+    // Name, letters, its two colours, its Odds, and how far down the night its Game is.
+    const ALL: [(&str, &str, &str, &str, f64, u32); 10] = [
+        ("Harbor City", "HAR", "#1d428a", "#c8102e", 0.81, 0),
+        ("Milltown", "MIL", "#006bb6", "#f58426", 0.68, 2),
+        ("Pinecrest", "PIN", "#1d1160", "#e56020", 0.59, 3),
+        ("Redfield", "RED", "#ce1141", "#000000", 0.72, 1),
+        ("Greenvale", "GRN", "#007a33", "#ba9653", 0.64, 4),
+        ("Gold Coast", "GLD", "#fdb927", "#552583", 0.55, 5),
+        ("Slate Valley", "SLA", "#000000", "#c4ced4", 0.47, 6),
+        ("Tidewater", "TIDE", "#00788c", "#1d1160", 0.77, 7),
+        ("Rosewood", "ROS", "#98002e", "#f9a01b", 0.36, 8),
+        ("Bluewater", "BLU", "#0c2340", "#236192", 0.90, 9),
+    ];
+    let whole = p.legs[0].clone();
+    let n: usize = many.trim_end_matches("-settled").parse().unwrap_or(4);
+    p.legs.clear();
+    for (i, (name, short, one, two, chance, at)) in ALL.iter().take(n).enumerate() {
+        let mut l = whole.clone();
+        let Some(g) = &mut l.game else { return };
+        (g.id, g.status, g.situation) = (format!("gm_{i}"), "scheduled".into(), None);
+        g.starts_at = format!("2026-12-31T{:02}:{:02}:00Z", at / 2, at % 2 * 30);
+        let t = &mut g.home_team;
+        (t.id, t.abbreviation, t.logo_url) = (format!("tm_{i}"), (*short).into(), None);
+        t.colors = Some(crate::api::Colors { primary: (*one).into(), secondary: (*two).into() });
+        (l.team_id, l.title, l.chance) = (Some(t.id.clone()), format!("{name} wins"), Some(*chance));
+        if many.ends_with("settled") && [0, 3].contains(&i) {
+            (l.status, l.chance) = (if i == 3 { "lost" } else { "won" }.into(), None);
+        }
+        p.legs.push(l);
+    }
+    p.title = p.legs.iter().map(|l| l.title.as_str()).collect::<Vec<_>>().join(" · ");
 }
 
 #[cfg(test)]
@@ -491,7 +554,7 @@ mod tests {
         for dark in [true, false] {
             let k = crate::phone::look::sig(dark);
             for t in [Tone::Toward, Tone::Limit, Tone::Made, Tone::Missed, Tone::Part] {
-                let b = bar(t, k);
+                let b = bar(t, None, k);
                 for ground in [b.trough, b.fill] {
                     for ink in [k.fg, k.muted] {
                         assert!(contrast(ink, ground) >= READABLE, "{t:?}, dark {dark}: {}", contrast(ink, ground));
@@ -500,6 +563,82 @@ mod tests {
                 assert!(contrast(b.rail, b.rest) >= 3.0, "{t:?}, dark {dark}: the rail, {}", contrast(b.rail, b.rest));
             }
         }
+    }
+
+    /// Every Team in every League, light and dark: the words read on its fill, and its part of a bar shows beside the rest
+    /// of it.
+    #[test]
+    fn a_teams_colour_reads() {
+        let table = regex_lite::Regex::new(r"'(\w+):([^']+)': \['(#\w{6})', '(#\w{6})'\]").unwrap();
+        let src = include_str!("../../../src/lib/brand/teamColors.ts");
+        let mut n = 0;
+        for c in table.captures_iter(src) {
+            n += 1;
+            let colors = crate::api::Colors { primary: c[3].into(), secondary: c[4].into() };
+            for dark in [true, false] {
+                let k = crate::phone::look::sig(dark);
+                let ink = crate::phone::line::colour::team(&colors, dark).hi;
+                let b = bar(Tone::Toward, Some(ink), k);
+                for word in [k.fg, k.muted] {
+                    assert!(contrast(word, b.fill) >= READABLE, "{} dark {dark}: words, {}", &c[2], contrast(word, b.fill));
+                }
+                assert!(contrast(ink, b.rest) >= 3.0, "{} dark {dark}: the bar, {}", &c[2], contrast(ink, b.rest));
+            }
+        }
+        assert!(n > 200);
+        for dark in [true, false] {
+            let k = crate::phone::look::sig(dark);
+            for ground in [k.gain, k.negative, k.muted] {
+                assert!(contrast(k.bg, ground) >= 3.0, "dark {dark}: a settled part's mark, {}", contrast(k.bg, ground));
+            }
+        }
+    }
+
+    fn on_game(title: &str, side: &str, game: &str, at: &str, team: &str) -> Leg {
+        let mut l = leg(side, "pending", None);
+        let g = crate::demo::game_for_tests(game, at);
+        (l.title, l.player_id, l.player_name) = (title.into(), None, None);
+        l.team_id = Some(if team == "home" { g.home_team.id.clone() } else { g.away_team.id.clone() });
+        l.game = Some(g);
+        l
+    }
+
+    #[test]
+    fn title_bar_and_rows_go_the_same_way() {
+        let (_, mut p) =
+            (0, crate::demo::predictions().unwrap().0.predictions.into_iter().find(|p| p.kind == "combo" && !p.legs.is_empty()).unwrap());
+        p.legs = vec![
+            on_game("A wins", "yes", "g1", "2026-12-31T00:00:00Z", "home"),
+            on_game("B wins", "yes", "g2", "2026-12-31T02:00:00Z", "home"),
+            on_game("C wins", "no", "g3", "2026-12-31T00:30:00Z", "home"),
+        ];
+        p.title = "A wins · B wins · Not: C wins".into();
+        let mut all = vec![p];
+        in_order(&mut all);
+        assert_eq!(all[0].title, "A wins · Not: C wins · B wins");
+        assert_eq!(all[0].legs.iter().map(|l| l.title.as_str()).collect::<Vec<_>>(), ["A wins", "C wins", "B wins"]);
+        // Its rows are in that order already, and a name of its own is left alone.
+        assert_eq!(groups(&all[0].legs).into_iter().flat_map(|g| g.1).collect::<Vec<_>>(), [0, 1, 2]);
+        all[0].title = "My four".into();
+        all[0].legs.swap(0, 2);
+        in_order(&mut all);
+        assert_eq!((all[0].title.as_str(), all[0].legs[0].title.as_str()), ("My four", "A wins"));
+    }
+
+    #[test]
+    fn a_pick_against_a_team_is_for_the_other_and_a_total_is_nobodys() {
+        let yes = on_game("A wins", "yes", "g1", "2026-12-31T00:00:00Z", "home");
+        let no = on_game("A wins", "no", "g1", "2026-12-31T00:00:00Z", "home");
+        let g = yes.game.clone().unwrap();
+        assert_eq!(
+            (leg_for(&yes).unwrap().id.as_str(), leg_for(&no).unwrap().id.as_str()),
+            (g.home_team.id.as_str(), g.away_team.id.as_str())
+        );
+        let over = on_game("Full Game: Over 5.5 goals scored", "yes", "g1", "2026-12-31T00:00:00Z", "home");
+        assert!(leg_for(&over).is_none() && leg_inks(std::slice::from_ref(&over), crate::phone::look::sig(true)) == [None]);
+        assert_eq!(leg_names(&[over], 200.0), Some(vec!["OVER".into()]));
+        // Ten of them on a narrow card: the rows say it.
+        assert_eq!(leg_names(&vec![yes; 10], 180.0), None);
     }
 
     #[test]

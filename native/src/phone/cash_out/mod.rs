@@ -429,7 +429,9 @@ pub fn apply(s: &mut State, a: Answer) -> bool {
             let landed = result.is_ok() && just_read;
             if let Ok(p) = result {
                 let record = crate::api::accounts::PredictionRecord { linked: true, record: vec![] };
-                s.preds = Load::Ready((*p, record));
+                let mut p = *p;
+                super::legs::in_order(&mut p.predictions);
+                s.preds = Load::Ready((p, record));
             }
             match id {
                 Some(id) => {

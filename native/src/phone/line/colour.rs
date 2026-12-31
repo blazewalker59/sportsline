@@ -123,6 +123,33 @@ pub fn team(colors: &Colors, dark: bool) -> Kit {
     kit(light(Some(colors), None), false, dark)
 }
 
+/// The colours of a bet's Teams, side by side: each its own first colour, and its other one where that tells it from a
+/// Team it would be taken for and from all the rest. One Team is one colour throughout.
+pub fn among(teams: &[Option<&TeamRef>], dark: bool) -> Vec<Option<Kit>> {
+    let alike = |a: Light, b: Light| {
+        let d = (a.h - b.h).abs();
+        d.min(360.0 - d) <= 32.0
+    };
+    let mut lights: Vec<Option<Light>> = teams.iter().map(|t| t.and_then(|t| light(t.colors.as_ref(), None))).collect();
+    for i in 0..teams.len() {
+        let (Some(t), Some(now)) = (teams[i], lights[i]) else { continue };
+        // The others, but for its own other Legs.
+        let clear = |of: Light, lights: &[Option<Light>]| {
+            teams.iter().zip(lights).all(|(o, l)| o.is_none_or(|o| o.id == t.id) || l.is_none_or(|l| !alike(l, of)))
+        };
+        if !clear(now, &lights)
+            && let Some(other) = light(t.colors.as_ref(), Some(now)).filter(|o| clear(*o, &lights))
+        {
+            for (o, l) in teams.iter().zip(&mut lights) {
+                if o.is_some_and(|o| o.id == t.id) {
+                    *l = Some(other);
+                }
+            }
+        }
+    }
+    teams.iter().zip(lights).map(|(t, l)| t.map(|_| kit(l, false, dark))).collect()
+}
+
 /// `over` at `amount` on `ground`, as one solid colour.
 pub fn on(ground: Color, over: Color, amount: f32) -> Color {
     srgb_mix(ground, over, amount)
@@ -170,6 +197,25 @@ mod tests {
         assert!((240.0..290.0).contains(&hue(h)), "{}", hue(h));
         let [_, h] = kits(&team("#008348", "#ffffff"), &team("#f58426", "#1d428a"), true);
         assert!((240.0..290.0).contains(&hue(h)), "whichever comes first: {}", hue(h));
+    }
+
+    #[test]
+    fn a_bets_teams_are_told_apart_where_they_can_be() {
+        let (blue, blue_only) = (team("#1d428a", "#c8102e"), team("#006bb6", "#f58426"));
+        let (red, purple) = (team("#ce1141", "#000000"), team("#1d1160", "#e56020"));
+        let of = |t: &[&TeamRef]| {
+            among(&t.iter().map(|t| Some(*t)).collect::<Vec<_>>(), true).into_iter().map(|k| hue(k.unwrap())).collect::<Vec<_>>()
+        };
+        // The blue one with a red takes it, and the one whose other colour is the orange that means live doesn't.
+        let two = of(&[&blue, &blue_only]);
+        assert!(!(200.0..300.0).contains(&two[0]) && (200.0..300.0).contains(&two[1]), "{two:?}");
+        // Not where there's a red already: nothing's gained.
+        let four = of(&[&blue, &red, &blue_only, &purple]);
+        assert!((200.0..300.0).contains(&four[0]) && !(200.0..300.0).contains(&four[1]), "{four:?}");
+        // One Team is one colour, however many of the Legs are its.
+        let same = of(&[&blue, &blue, &blue_only]);
+        assert_eq!(same[0], same[1]);
+        assert!(among(&[None, Some(&blue)], true)[0].is_none());
     }
 
     /// Every pairing in every League: each side's line stands out from the page and from the orange, and the two differ.

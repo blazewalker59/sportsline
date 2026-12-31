@@ -1369,3 +1369,11 @@ pub fn players(
         "offset": query.offset, "limit": 50, "more": false
     }))
 }
+
+/// A Game of the demo's under another id, at another time.
+#[cfg(all(test, feature = "phone"))]
+pub fn game_for_tests(id: &str, at: &str) -> GameSummary {
+    let mut g: GameSummary = serde_json::from_value(game_json("gm_bos_nyk")).unwrap();
+    (g.id, g.starts_at) = (id.into(), at.into());
+    g
+}

@@ -82,7 +82,7 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
             said += &format!(" · {t}");
         }
         let c = c.child(r.child(wrapping(said).font(TEXT_SM_SEMI).color(k.fg)));
-        let c = if combo && !p.legs.is_empty() { c.child(leg_bar(&p.legs, 10.0, k)) } else { c };
+        let c = if combo && !p.legs.is_empty() { c.child(leg_bar(&p.legs, 12.0, Some(f.width - 66.0), k)) } else { c };
         return c.child(el().w_full().h(1.0).fill(k.border)).child(money_row(p, f, k));
     }
     let size = if f.width < 330.0 { 56.0 } else { 76.0 };
@@ -96,10 +96,12 @@ fn head(p: &Prediction, f: Frame, k: Sig) -> El {
         col().items_end().pb(8.0).gap(2.0).child(label(format!("Odds {}", p.price_age(Utc::now()).as_deref().unwrap_or("now")), k));
     if let (Some(c), Some(e)) = (p.chance, p.entry_chance) {
         let mv = ((c - e) * 100.0).round();
-        since = since.child(label(format!("{} {} pts from {}", arrow(mv), mv.abs(), pct(e)), k)).child(label("when you got in", k));
+        since = since
+            .child(label(format!("{} {} {} from {}", arrow(mv), mv.abs(), if mv.abs() == 1.0 { "pt" } else { "pts" }, pct(e)), k))
+            .child(label("when you got in", k));
     }
     let c = c.child(row().w_full().min_w(0.0).gap(12.0).justify_between().items_end().flex_wrap().child(now).child(since));
-    let c = if combo && !p.legs.is_empty() { c.child(leg_bar(&p.legs, 10.0, k)) } else { c };
+    let c = if combo && !p.legs.is_empty() { c.child(leg_bar(&p.legs, 12.0, Some(f.width - 66.0), k)) } else { c };
     c.child(el().w_full().h(1.0).fill(k.border)).child(money_row(p, f, k))
 }
 

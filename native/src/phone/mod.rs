@@ -714,7 +714,7 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
         // A combo of every kind of Leg.
         #[cfg(debug_assertions)]
         "legs" if s.is_demo() => {
-            legs::scene(s, id == "props");
+            legs::scene(s, &id);
             s.phone.predictions.open_leg = id.parse().ok().map(|i| ("pr_3".into(), i));
             nav::open(s, nav::Page::Prediction("pr_3".into()), tx);
         }

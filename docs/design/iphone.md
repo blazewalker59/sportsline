@@ -529,6 +529,21 @@ A Player's name keeps its Team's ink unless that is under 4.5:1 on what it's dra
 tint, either Team's). Then it's mixed toward white (dark) or black (light) by as little as reaches it,
 which keeps the hue. A tackler's quieter name is held to the same.
 
+## A combo's bar
+
+- **One part for each Leg, in the color of the Team it's on** (`leg_inks` in `phone/kalshi.rs`), as full as its Odds. A
+  Player's Leg takes their Team's color; a pick against a Team takes the other one's. An over or under on a game is on
+  nobody, and stays white. The tick on the Leg's row, its bar and its part of the Need tab are the same color.
+- **Two Teams that look alike**: the first takes its second color, if that sets it apart from every other Leg. It's never
+  the orange that means live. Where neither helps, the names do the work.
+- **One order**: title, bar and rows go by when the Games start (`legs::in_order`). A combo with a name of its own keeps it.
+- **Names under the parts** are whole or not there: a Player's last name, else the Team's letters, and if any one of them
+  doesn't fit, none are shown.
+- **Settled is a full part with a mark on it**, a tick, a cross or a dash, so a green or red Team is never read as won or
+  lost.
+- **A Team to win doesn't fill its row.** A row fills toward a count, like 21 of 25 points. Odds aren't a count, and the
+  bar at the top already draws them.
+
 ## Headers and tabs
 
 - **Nothing is drawn on a header's edge**: no Team or side colors, no rule. The colors are on what they belong to, a

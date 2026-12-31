@@ -502,7 +502,7 @@ fn open_panel(s: &State, p: &Prediction, f: Frame) -> El {
         .child(row().w_full().min_w(0.0).gap(12.0).child(name).child(worth));
     if combo {
         let won = p.legs.iter().filter(|l| l.state() == "won").count();
-        c = c.child(leg_bar(&p.legs, 8.0, k)).child(
+        c = c.child(leg_bar(&p.legs, 11.0, Some(f.width - 66.0), k)).child(
             row()
                 .w_full()
                 .min_w(0.0)
@@ -583,7 +583,7 @@ pub(crate) fn card(p: &Prediction, width: f32, long: bool, k: Sig) -> El {
         }
         _ if combo => {
             let won = p.legs.iter().filter(|l| l.state() == "won").count();
-            Some(bar(format!("{won} of {} in", p.legs.len()), leg_bar(&p.legs, 6.0, k)))
+            Some(bar(format!("{won} of {} in", p.legs.len()), leg_bar(&p.legs, 10.0, None, k)))
         }
         (_, Some(g)) if g.status != "scheduled" && g.status != "postponed" => {
             let said = format!("{} {} – {} {}", g.away_team.abbreviation, num(g.score.away), num(g.score.home), g.home_team.abbreviation);
@@ -759,8 +759,8 @@ fn portfolio_row(s: &State, p: &Prediction, k: Sig) -> El {
         right = right.child(text(d.text(s)).font(TEXT_XS_SEMI).color(money_ink(d.dollars, k)));
     }
     let mut r = opens(row(), p, format!("portfolio-{}", p.id)).w_full().min_w(0.0).min_h(60.0).py(10.0).gap(10.0);
-    if let Some((t, None)) = teams(&p.legs) {
-        r = r.child(pip(t, k));
+    if let (Some((_, None)), Some(Some(ink))) = (teams(&p.legs), leg_inks(&p.legs, k).first()) {
+        r = r.child(pip(*ink));
     }
     r.child(words).child(right)
 }
