@@ -6,7 +6,7 @@
 
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import type { LegView, PredictionView } from '@/lib/kalshi/predictionViews'
+import type { LegView } from '@/lib/kalshi/predictionViews'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { GameBox } from '@/lib/model/types'
 import { LeagueLogo } from '@/components/brand/LeagueLogo'
@@ -35,15 +35,16 @@ function statusLabel(game: GameSummary, timeZone: string | null): string {
 }
 
 export function PredictionGames({
-  prediction,
+  legs,
   onNavigate,
 }: {
-  prediction: PredictionView
+  /** Its Legs that aren't folded to a bar: only their Games are here. */
+  legs: ReadonlyArray<LegView>
   onNavigate: () => void
 }) {
   const games = [
     ...new Map(
-      prediction.legs.flatMap((l) => (l.game ? [[l.game.id, l.game]] : [])),
+      legs.flatMap((l) => (l.game ? [[l.game.id, l.game]] : [])),
     ).values(),
   ] as Array<GameSummary>
   // Start on a Game being played, else the first.
@@ -107,7 +108,7 @@ export function PredictionGames({
               {expanded && (
                 <GamePanel
                   gameId={g.id}
-                  legs={prediction.legs.filter((l) => l.game?.id === g.id)}
+                  legs={legs.filter((l) => l.game?.id === g.id)}
                   onNavigate={onNavigate}
                 />
               )}
