@@ -294,11 +294,16 @@ A league's Available players (free agents, and ESPN's waiver Players), browsed a
 | --- | --- |
 | `q` | Search: every word must start a word of the Player's name or Team (`luka don`, `lal`). |
 | `position` | A label from `positions` (`PG`, `OF`); anything else is all positions (`position: null` in the answer). |
+| `who` | `available` (default) or `all`: rostered Players too, each with `rosteredBy`. Ask for `all` only if you show whose they are and offer no add for them. |
 | `span` | `season` (default) or `recent` (ESPN's last 15 days, when `recentLabel` is set): which stats `cells` and sorting use. |
 | `sort`, `flipped` | A column `key` to sort each table by, best first (lowest first for a `reverse` column); `flipped=1` the other way. A table without that column keeps the list's order (`sort: null`). |
 | `offset`, `limit` | Rows to skip and show **per table** (default 0 and 50, `limit` up to 300). `more` says another page has rows. |
 
-Players come most rostered first on ESPN (`order: "owned"`), by this week's projection on Sleeper (`"projected"`). There's one table, or baseball's `Batters` and `Pitchers`, each with its `columns` (`key`, `label`, `reverse`), its `total` before paging, and its page of Players. Each Player carries `cells`, the strings the web shows in each column for that `span`, and `waivers`. To add one, see [Roster moves](#roster-moves-roster): `kind: "claim"` when `waivers` is true, else `"add"`, with `add: {espnId, name}`.
+Players come most rostered first on ESPN (`order: "owned"`), by this week's projection on Sleeper (`"projected"`). There's one table, or baseball's `Batters` and `Pitchers`, each with its `columns` (`key`, `label`, `reverse`), its `total` before paging, and its page of Players. Each Player carries `cells`, the strings the web shows in each column for that `span`, and `waivers`. 
+
+With `who=all`, a Player on a team has `rosteredBy: {teamId, team, mine}`: the Fantasy team that has them, not their real one (`team` is null when its name isn't known). Anyone without it is available. `rosteredMissing: true` says ESPN gave the available Players and not the rostered ones: don't take someone's absence, or the list, as everyone. An older server ignores `who` and answers without a `who` of its own.
+
+To add one, see [Roster moves](#roster-moves-roster): `kind: "claim"` when `waivers` is true, else `"add"`, with `add: {espnId, name}`.
 
 Linking Kalshi, ESPN or Sleeper stays in the web app.
 
@@ -608,12 +613,13 @@ A Play (any Timeline item id) with its Game and each Involved Player: `{ item: T
 
 ### `GET /api/v1/players/{playerId}`
 
-The Player screen's first load: `{ player, items, nextBefore, predictions, fantasy }`. Schemas: `player.input.json`, `player.response.json`.
+The Player screen's first load: `{ player, items, nextBefore, predictions, fantasy, rosters }`. Schemas: `player.input.json`, `player.response.json`.
 
 - `player`: `id`, `name`, `league`, `position`, `headshotUrl`, and `team` (a `TeamRef` with `name`, or null).
 - `items`: up to 50 Plays naming them, newest first (`TimelineItem`s); `nextBefore` is the cursor for `/plays` below, null at the end.
 - `predictions`: the Viewer's open Predictions with a Leg on this Player (`Prediction`, as `/predictions` has them); empty without a Kalshi link.
 - `fantasy`: this week's Matchups with the Player on either side: `{ league: {id, sport, provider, name, teamName}, side: "mine"|"opponent", team, player: LineupPlayer }`. `side: "mine"` is the Viewer's team (`player.starter` says whether they start); `opponent` is the team facing them, named by `team`.
+- `rosters`: `{ teams, unread }`. `teams` is every one of the Viewer's leagues where a Fantasy team has the Player, in the Viewer's order: `{ league: {id, sport, provider, name}, team, mine }`, bench, injured reserve and taxi squads included. It includes leagues already in `fantasy`. `unread` names the leagues that couldn't be checked (never read, not read for three days, or two Players share the name): say so rather than "available". From the rosters the last sync kept, so it asks ESPN and Sleeper nothing. Absent from an older server.
 
 ### `GET /api/v1/players/{playerId}/plays`
 

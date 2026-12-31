@@ -32,6 +32,9 @@
           "items": {
             "$ref": "#/$defs/PlayerFantasyEntry"
           }
+        },
+        "rosters": {
+          "$ref": "#/$defs/PlayerRosters"
         }
       },
       "required": [
@@ -39,7 +42,8 @@
         "items",
         "nextBefore",
         "predictions",
-        "fantasy"
+        "fantasy",
+        "rosters"
       ]
     },
     "PlayerProfile": {
@@ -2135,6 +2139,70 @@
         "proTeamId",
         "injury",
         "breakdown"
+      ]
+    },
+    "PlayerRosters": {
+      "type": "object",
+      "properties": {
+        "teams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlayerRoster"
+          }
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "teams",
+        "unread"
+      ]
+    },
+    "PlayerRoster": {
+      "type": "object",
+      "properties": {
+        "league": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "sport": {
+              "$ref": "#/$defs/FantasySport"
+            },
+            "provider": {
+              "type": "string",
+              "enum": [
+                "espn",
+                "sleeper"
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "sport",
+            "provider",
+            "name"
+          ]
+        },
+        "team": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "league",
+        "team",
+        "mine"
       ]
     }
   }

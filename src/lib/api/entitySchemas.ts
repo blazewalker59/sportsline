@@ -179,6 +179,31 @@ export const playerFantasyEntrySchema = z
   })
   .meta({ id: 'PlayerFantasyEntry' })
 
+/** One of the Viewer's Fantasy leagues where a team has the Player. */
+export const playerRosterSchema = z
+  .object({
+    league: fantasyLeagueViewSchema.pick({
+      id: true,
+      sport: true,
+      provider: true,
+      name: true,
+    }),
+    /** The Fantasy team that has them (not their real one). */
+    team: z.string(),
+    /** It's the Viewer's own. */
+    mine: z.boolean(),
+  })
+  .meta({ id: 'PlayerRoster' })
+
+/** Who has the Player across the Viewer's own Fantasy leagues. */
+export const playerRostersSchema = z
+  .object({
+    teams: z.array(playerRosterSchema),
+    /** The names of leagues that couldn't be checked: say so, not "available". */
+    unread: z.array(z.string()),
+  })
+  .meta({ id: 'PlayerRosters' })
+
 /**
  * `GET /api/v1/players/{playerId}`: the Player screen's first load: who
  * they are, their latest Plays, and the Viewer's stake in them.
@@ -189,6 +214,8 @@ export const playerScreenSchema = playerPageSchema
     predictions: z.array(predictionViewSchema),
     /** The Viewer's Matchups this week with this Player on either side. */
     fantasy: z.array(playerFantasyEntrySchema),
+    /** Every league of the Viewer's where a team has the Player. */
+    rosters: playerRostersSchema,
   })
   .meta({ id: 'PlayerScreen' })
 

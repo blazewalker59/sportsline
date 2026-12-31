@@ -32,6 +32,16 @@
         "perGame": {
           "type": "boolean"
         },
+        "who": {
+          "type": "string",
+          "enum": [
+            "available",
+            "all"
+          ]
+        },
+        "rosteredMissing": {
+          "type": "boolean"
+        },
         "positions": {
           "type": "array",
           "items": {
@@ -256,6 +266,9 @@
                         }
                       ]
                     },
+                    "rosteredBy": {
+                      "$ref": "#/$defs/RosteredBy"
+                    },
                     "cells": {
                       "type": "object",
                       "propertyNames": {
@@ -306,6 +319,8 @@
         "order",
         "recentLabel",
         "perGame",
+        "who",
+        "rosteredMissing",
         "positions",
         "position",
         "span",
@@ -360,6 +375,28 @@
         "stats",
         "points",
         "average"
+      ]
+    },
+    "RosteredBy": {
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "integer"
+        },
+        "team": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mine": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "teamId",
+        "team",
+        "mine"
       ]
     }
   }

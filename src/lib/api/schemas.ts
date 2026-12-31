@@ -1869,6 +1869,17 @@ export const lineupChangeSchema = z
   .meta({ id: 'LineupChange' })
 
 /** One of a league's Available players: what a roster add picks from. */
+/** The Fantasy team that has a Player, in one league. */
+export const rosteredBySchema = z
+  .object({
+    teamId: int(),
+    /** That Fantasy team's name; null when it isn't known. */
+    team: z.string().nullable(),
+    /** The Viewer's own team. */
+    mine: z.boolean(),
+  })
+  .meta({ id: 'RosteredBy' })
+
 export const availablePlayerSchema = activityPlayerSchema
   .extend({
     injury: z.string().nullable(),
@@ -1889,6 +1900,8 @@ export const availablePlayerSchema = activityPlayerSchema
       .optional(),
     /** Their Team's next Game (ESPN's pro schedule), when it's known. */
     nextGame: nextGameSchema.nullish(),
+    /** The Fantasy team that has them here; absent when none does. */
+    rosteredBy: rosteredBySchema.optional(),
   })
   .meta({ id: 'AvailablePlayer' })
 
@@ -1943,6 +1956,10 @@ export const fantasyPlayersSchema = z
     order: z.enum(['owned', 'projected']),
     recentLabel: z.string().nullable(),
     perGame: z.boolean(),
+    /** `all`: rostered Players too, each with `rosteredBy`. */
+    who: z.enum(['available', 'all']),
+    /** Asked for `all`, but who's rostered couldn't be read: they're left out. */
+    rosteredMissing: z.boolean(),
     /** The position filter's choices. */
     positions: z.array(z.object({ label: z.string(), ids: z.array(int()) })),
     /** The position applied (null: all, or one not listed). */

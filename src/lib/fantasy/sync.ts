@@ -51,9 +51,20 @@ import {
 import { MLB_PRO_TEAMS, NFL_PRO_TEAMS, SPORTS, seasonOf } from './sports'
 import { readStandings } from './standings'
 import { scoringLeaders } from './leaders'
-import { AVAILABLE_LIMIT, readEspnAvailable } from './freeAgents'
+import {
+  AVAILABLE_LIMIT,
+  ROSTERED_LIMIT,
+  readEspnAvailable,
+  teamsOf,
+} from './freeAgents'
 import { movePeriods, rosteredBy, settleMove } from './moves'
-import { injuryEvents, rostersDue, rostersOf, whoHasOptions } from './whoHas'
+import {
+  injuryEvents,
+  rostersDue,
+  rostersMoved,
+  rostersOf,
+  whoHasOptions,
+} from './whoHas'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { NextGame } from './proSchedule'
 import type { ActivityPlayer, LeagueActivity } from './activity'
@@ -703,11 +714,16 @@ export async function keepLeague(
     categories: ReadonlyArray<LeagueCategory> | null
     /** ESPN: every team's Matchup, ranking the teams in each Category. */
     teamViews?: ReadonlyArray<MatchupView>
+    /** Each team's Players as rostered, where `sides` can lag (Sleeper). */
+    rostered?: ReadonlyArray<MatchupSide>
   },
   now = new Date(),
 ): Promise<{ leaders: ScoringLeaders; rosters?: LeagueRosters }> {
   const leaders = scoringLeaders({ sport: row.sport, ...input })
-  const due = rostersDue(row.rosters, now)
+  const rostered = input.rostered ?? input.sides
+  // Hourly, and as soon as anyone has changed teams.
+  const due =
+    rostersDue(row.rosters, now) || rostersMoved(row.rosters, rostered)
   const events = due ? injuryEvents(row.rosters, input.sides, input.mine) : []
   await attachOurs(db, row, [
     ...leaders.players,
@@ -748,8 +764,8 @@ export async function keepLeague(
   }
   return {
     leaders,
-    ...(due && input.sides.length > 0
-      ? { rosters: rostersOf(input.sides, now) }
+    ...(due && rostered.length > 0
+      ? { rosters: rostersOf(rostered, now, row.rosters) }
       : {}),
   }
 }
@@ -950,24 +966,40 @@ export async function readAvailable(
   env: Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>,
   viewerId: string,
   row: typeof fantasyLeagues.$inferSelect,
+  who: 'available' | 'all' = 'available',
 ): Promise<AvailablePlayers | null> {
   if (row.viewerId !== viewerId || row.provider !== 'espn') return null
   // A public league reads without cookies.
   const session = await loadSession(env, viewerId)
-  const available = readEspnAvailable(
-    await availablePlayers(
+  const read = (limit: number, status?: ReadonlyArray<string>) =>
+    availablePlayers(
       session,
       row.sport,
       row.season,
       row.leagueId,
-      AVAILABLE_LIMIT,
-    ),
+      limit,
+      status,
+    )
+  const [free, rostered] = await Promise.all([
+    read(AVAILABLE_LIMIT),
+    // The list stands without them, and says they're missing.
+    who === 'all'
+      ? read(ROSTERED_LIMIT, ['ONTEAM']).catch((error: unknown) => {
+          console.warn('ESPN rostered players', String(error).slice(0, 200))
+          return null
+        })
+      : [],
+  ])
+  const available = readEspnAvailable(
+    [...free, ...(rostered ?? [])],
     {
       sport: row.sport,
       season: row.season,
       categories: row.matchup?.categories ?? null,
     },
+    who === 'all' ? teamsOf(row) : undefined,
   )
+  if (rostered === null) available.rosteredMissing = true
   await Promise.all([
     attachOurs(dbFromD1(env.DB), row, available.players),
     attachNextGames(row, available.players),

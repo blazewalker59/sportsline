@@ -235,6 +235,8 @@ export const availableViewInput = z
     q: z.string().max(60).default(''),
     /** A position's label as `positions` lists it ("PG", "OF"); else all. */
     position: z.string().max(20).optional(),
+    /** `all` has rostered Players too, each with `rosteredBy`. */
+    who: z.enum(['available', 'all']).default('available'),
     /** Stats over the season, or lately (`recentLabel`). */
     span: z.enum(['season', 'recent']).default('season'),
     /** A column's `key` to sort each table by (tables without it keep their order). */
@@ -262,9 +264,13 @@ export function availableView(
   available: AvailablePlayers,
   input: z.output<typeof availableViewInput>,
 ): AvailableView {
-  const positions = availablePositions(sport, available.players)
+  const pool =
+    input.who === 'all'
+      ? available.players
+      : available.players.filter((p) => !p.rosteredBy)
+  const positions = availablePositions(sport, pool)
   const chosen = positions.find((g) => g.label === input.position) ?? null
-  const found = searchAvailable(available.players, input.q, chosen?.ids ?? null)
+  const found = searchAvailable(pool, input.q, chosen?.ids ?? null)
   // Lately's stats only where the list has them, as the web's picker.
   const span = available.recentLabel ? input.span : 'season'
   const tables = availableTables(sport, available, found).map((t) => {
@@ -298,6 +304,8 @@ export function availableView(
     order: available.order,
     recentLabel: available.recentLabel ?? null,
     perGame: available.perGame === true,
+    who: input.who,
+    rosteredMissing: available.rosteredMissing === true,
     positions,
     position: chosen?.label ?? null,
     span,

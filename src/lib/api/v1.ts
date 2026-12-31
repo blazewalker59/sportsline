@@ -305,6 +305,7 @@ const ROUTES: Array<Route> = [
     const input = availableViewInput.parse({
       q: param(url, 'q'),
       position: param(url, 'position'),
+      who: param(url, 'who'),
       span: param(url, 'span'),
       sort: param(url, 'sort'),
       flipped: param(url, 'flipped'),
@@ -312,7 +313,9 @@ const ROUTES: Array<Route> = [
       limit: param(url, 'limit'),
     })
     const row = await viewerLeague(ctx, id)
-    const available = row ? await readAvailablePlayers(ctx, row) : null
+    const available = row
+      ? await readAvailablePlayers(ctx, row, input.who)
+      : null
     if (!row || !available) throw new UserError('No such Fantasy league', 404)
     return availableView(row.sport, row.provider, available, input)
   }),

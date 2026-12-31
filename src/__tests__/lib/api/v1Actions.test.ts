@@ -1584,6 +1584,27 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       )
     })
 
+    it('has rostered Players only when asked, with whose they are', async () => {
+      const read = async (query: string) =>
+        fantasyPlayersSchema.parse(await (await players(query)).json())
+      const some = await read('?q=taken')
+      expect([some.who, some.found]).toEqual(['available', 0])
+      const all = await read('?who=all&q=taken')
+      expect(all).toMatchObject({
+        who: 'all',
+        found: 1,
+        rosteredMissing: false,
+      })
+      expect(all.tables[0]!.players[0]).toMatchObject({
+        name: 'Taken',
+        waivers: false,
+        rosteredBy: { teamId: 4, team: null, mine: false },
+      })
+      const free = (await read('?who=all&q=keeg')).tables[0]!.players[0]!
+      expect(free.rosteredBy).toBeUndefined()
+      expect((await players('?who=mine')).status).toBe(400)
+    })
+
     it('searches, filters by position, sorts and pages', async () => {
       const names = async (query: string) => {
         const v = fantasyPlayersSchema.parse(

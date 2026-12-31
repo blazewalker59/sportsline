@@ -1,10 +1,11 @@
 /**
- * A Fantasy league's Available players (CONTEXT.md, "Available players"):
- * searched by name or Team, narrowed to a position, in a stat table
+ * A Fantasy league's Players: everyone, each rostered one marked with the
+ * Fantasy team that has them, or only the Available ones (CONTEXT.md,
+ * "Available players"); searched by name or Team, narrowed to a position, in a stat table
  * (AvailableTable) of their stats this season or ESPN's last 15 days and
  * what says they're worth a look (ESPN: how rostered, and the week's
  * move; Sleeper: this week's projection), waiver Players marked; with
- * roster moves on, each one Add or Claim.
+ * roster moves on, each Available one Add or Claim.
  */
 
 import { useState } from 'react'
@@ -31,7 +32,7 @@ export function AvailablePlayers({
 }: {
   sport: FantasySport
   available: Available
-  /** Shown first, if there are any there. */
+  /** Shown first, if there are any there; only the Available ones. */
   position?: string
   /** Add or claim a Player, when roster moves are on (docs/adr/0010). */
   onMove?: (p: AvailablePlayer) => void
@@ -39,10 +40,18 @@ export function AvailablePlayers({
   const [query, setQuery] = useState('')
   const [position, setPosition] = useState(first)
   const [shown, setShown] = useState(SHOWN)
+  // Filling a place in the Lineup starts from who can be picked up.
+  const [who, setWho] = useState<'all' | 'available'>(
+    first === 'All' ? 'all' : 'available',
+  )
   const [span, setSpan] = useState<'season' | 'recent'>('season')
+  const pool =
+    who === 'all'
+      ? available.players
+      : available.players.filter((p) => !p.rosteredBy)
   const groups = availablePositions(sport, available.players)
   const chosen = groups.find((g) => g.label === position)
-  const found = searchAvailable(available.players, query, chosen?.ids ?? null)
+  const found = searchAvailable(pool, query, chosen?.ids ?? null)
   const tables = availableTables(sport, available, found)
   // Each table shows its first `shown`; what's left across them all.
   const more = tables.reduce(
@@ -60,13 +69,25 @@ export function AvailablePlayers({
             setShown(SHOWN)
           }}
           placeholder="Search players or teams"
-          aria-label="Search available players"
+          aria-label="Search players"
           className="well min-h-10 rounded-control px-3 text-sm placeholder:text-muted"
         />
         <div className="flex items-center gap-1.5 pt-1">
           <span className="mr-auto pl-1 text-3xs text-muted tabular-nums uppercase">
             {found.length} {found.length === 1 ? 'player' : 'players'}
           </span>
+          <Picker
+            label="Which players"
+            options={[
+              { key: 'all', label: 'Everyone' },
+              { key: 'available', label: 'Available' },
+            ]}
+            value={who}
+            onChange={(key) => {
+              setWho(key)
+              setShown(SHOWN)
+            }}
+          />
           {groups.length > 1 && (
             <Picker
               label="Position"
@@ -94,11 +115,18 @@ export function AvailablePlayers({
           )}
         </div>
       </div>
+      {who === 'all' && available.rosteredMissing && (
+        <p role="status" className="px-1 text-2xs text-muted">
+          Couldn’t read who’s rostered, so only available players are here.
+        </p>
+      )}
       {found.length === 0 ? (
         <p className="well rounded-card px-4 py-6 text-center text-3xs text-muted uppercase">
-          {available.players.length === 0
+          {pool.length === 0
             ? 'No available players right now.'
-            : 'No available player matches that.'}
+            : who === 'all' && !available.rosteredMissing
+              ? 'No player matches that.'
+              : 'No available player matches that.'}
         </p>
       ) : (
         tables.map((t) => (
@@ -110,6 +138,7 @@ export function AvailablePlayers({
               columns={t.columns}
               span={span}
               limit={shown}
+              everyone={who === 'all'}
               onMove={onMove}
             />
           </section>

@@ -5,6 +5,7 @@ import {
   readEspnAvailable,
   searchAvailable,
   spanStats,
+  teamsOf,
 } from '@/lib/fantasy/freeAgents'
 import { readSleeperAvailable } from '@/lib/fantasy/sleeper/read'
 
@@ -53,6 +54,55 @@ describe('reading ESPN’s Available players', () => {
       injury: 'DAY_TO_DAY',
       owned: null,
     })
+  })
+
+  it('has everyone when asked, each rostered Player with their team', () => {
+    const teamOf = teamsOf({
+      teamId: 4,
+      standings: null,
+      rosters: {
+        at: '',
+        teams: [{ teamId: 4, name: 'Dunk Dynasty', abbrev: 'DD', players: [] }],
+      },
+    })
+    const one = (id: number, onTeamId: number, percentOwned: number) => ({
+      id,
+      onTeamId,
+      status: onTeamId ? 'ONTEAM' : 'FREEAGENT',
+      player: { id, fullName: `P${id}`, ownership: { percentOwned } },
+    })
+    const all = readEspnAvailable(
+      // 5 was picked up between the two reads: they're rostered.
+      [
+        one(1, 0, 50),
+        one(5, 0, 40),
+        one(2, 4, 99),
+        one(3, 8, 45),
+        one(5, 8, 40),
+      ],
+      { sport: 'basketball', season: 2027, categories: null },
+      teamOf,
+    )
+    expect(all.players.map((p) => [p.name, p.rosteredBy ?? null])).toEqual([
+      ['P2', { teamId: 4, team: 'Dunk Dynasty', mine: true }],
+      ['P1', null],
+      ['P3', { teamId: 8, team: null, mine: false }],
+      ['P5', { teamId: 8, team: null, mine: false }],
+    ])
+    expect(all.players.some((p) => p.waivers)).toBe(false)
+  })
+
+  it('keeps every Available and rostered Player past the limit', () => {
+    const all = readEspnAvailable(
+      Array.from({ length: AVAILABLE_LIMIT + 90 }, (_, i) => ({
+        id: i + 1,
+        onTeamId: i < 85 ? 2 : 0,
+      })),
+      { sport: 'football', season: 2026, categories: null },
+      (teamId) => ({ teamId, team: 'T', mine: false }),
+    )
+    expect(all.players.filter((p) => p.rosteredBy)).toHaveLength(85)
+    expect(all.players).toHaveLength(AVAILABLE_LIMIT + 85)
   })
 
   it('lists at most the limit', () => {
@@ -247,5 +297,55 @@ describe('searchAvailable', () => {
       'Shai Gilgeous-Alexander',
     ])
     expect(searchAvailable(players, '  ')).toHaveLength(3)
+  })
+})
+
+describe('a Sleeper league’s rostered Players', () => {
+  const entry = (id: string, last: string) => ({
+    player_id: id,
+    stats: { pts_ppr: Number(id) },
+    team: 'KC',
+    player: { first_name: 'A', last_name: last, position: 'WR', team: 'KC' },
+  })
+  const input = {
+    league: { league_id: 'L', name: 'L', scoring_settings: { rec: 1 } },
+    rosters: [
+      { roster_id: 1, players: ['10', '11', '0'], reserve: ['11'] },
+      { roster_id: 2, players: ['12'], taxi: ['13'] },
+      { roster_id: 3, players: null },
+    ],
+    projections: [entry('10', 'Starter'), entry('20', 'Free')],
+    // On reserve: only the season's feed has him.
+    season: [entry('11', 'Hurt')],
+  } as unknown as Parameters<typeof readSleeperAvailable>[0]
+  const teamOf = (teamId: number) => ({
+    teamId,
+    team: `T${teamId}`,
+    mine: teamId === 1,
+  })
+
+  it('are left out unless asked for', () => {
+    expect(readSleeperAvailable(input).players.map((p) => p.name)).toEqual([
+      'A Free',
+    ])
+  })
+
+  it('include reserve and taxi squads, named by whichever feed has them', () => {
+    const all = readSleeperAvailable({
+      ...input,
+      teamOf,
+      names: new Map([['12', 'Kept Name']]),
+    })
+    expect(
+      Object.fromEntries(
+        all.players.map((p) => [p.name, p.rosteredBy?.team ?? null]),
+      ),
+    ).toEqual({
+      'A Starter': 'T1',
+      'A Free': null,
+      'A Hurt': 'T1',
+      'Kept Name': 'T2',
+      '#13': 'T2',
+    })
   })
 })

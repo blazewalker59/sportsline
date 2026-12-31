@@ -25,6 +25,7 @@ import {
   readPlayerDetail,
   readPlayerPage,
 } from '@/lib/players/read'
+import { readPlayerRosters } from '@/lib/fantasy/playerRosters'
 import { readTeamPage, teamIdInput } from '@/lib/teams/read'
 import { OpenTeamGameInput, openGame } from '@/lib/teams/games'
 import { readStandings, standingsInput } from '@/lib/standings/read'
@@ -310,16 +311,18 @@ export async function readPlayerScreen(
   ctx: ViewerContext,
   data: z.output<typeof playerIdInput>,
 ): Promise<z.output<typeof playerScreenSchema> | null> {
-  const [page, predictions, leagues] = await Promise.all([
+  const [page, predictions, leagues, rosters] = await Promise.all([
     readPlayerPage(ctx, data),
     openPredictions(ctx),
     readFantasyLeagues(ctx),
+    readPlayerRosters(ctx, data),
   ])
   if (!page) return null
   return {
     ...page,
     predictions: predictionsOn(predictions, { playerId: data.playerId }),
     fantasy: fantasyEntries(leagues, data.playerId),
+    rosters,
   }
 }
 

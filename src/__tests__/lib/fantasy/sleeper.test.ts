@@ -5,6 +5,7 @@ import {
   proTeamId,
   readSleeperActivity,
   readSleeperMatchup,
+  readSleeperRosteredSides,
   readSleeperStandings,
   readSleeperWhatIfWeek,
 } from '@/lib/fantasy/sleeper/read'
@@ -388,5 +389,31 @@ describe('reading a Sleeper week for What-if standings', () => {
       ['6794', 'BN', false],
     ])
     expect(home.roster.find((r) => r.id === '6794')?.eligible).toContain('WR')
+  })
+})
+
+describe('readSleeperRosteredSides', () => {
+  it('has who is on each roster now, not who played for it this week', () => {
+    const [side] = readSleeperRosteredSides({
+      league,
+      rosters: [{ ...mine, players: ['4046', '6794'], taxi: ['9000'] }],
+      users: [],
+      // DET played for them before being dropped.
+      matchups: [
+        {
+          roster_id: 3,
+          matchup_id: 1,
+          players: ['4046', 'DET'],
+          starters: ['4046', 'DET'],
+        },
+      ],
+      week: 5,
+      data,
+    })
+    expect(side.lineup.map((p) => p.sourcePlayerId).sort()).toEqual([
+      '4046',
+      '6794',
+      '9000',
+    ])
   })
 })

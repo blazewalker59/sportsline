@@ -918,6 +918,9 @@
               "type": "null"
             }
           ]
+        },
+        "rosteredBy": {
+          "$ref": "#/$defs/RosteredBy"
         }
       },
       "required": [
@@ -968,6 +971,28 @@
         "stats",
         "points",
         "average"
+      ]
+    },
+    "RosteredBy": {
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "integer"
+        },
+        "team": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mine": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "teamId",
+        "team",
+        "mine"
       ]
     },
     "GameSummary": {

@@ -7,6 +7,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { getPlayerPage } from './server'
 import { getPlayerDetail } from './detail'
+import { getPlayerRosters } from '@/lib/fantasy/server'
 
 /** Every Play naming the Player, newest first, a page at a time. */
 export function playerPagesQuery(playerId: string) {
@@ -24,6 +25,15 @@ export function playerFirstPageQuery(playerId: string) {
   return queryOptions({
     queryKey: ['player', playerId, 'first'] as const,
     queryFn: () => getPlayerPage({ data: { playerId } }),
+  })
+}
+
+/** Who has them in each of the Viewer's Fantasy leagues. */
+export function playerRostersQuery(playerId: string) {
+  return queryOptions({
+    queryKey: ['player-rosters', playerId] as const,
+    queryFn: () => getPlayerRosters({ data: { playerId } }),
+    staleTime: 60_000,
   })
 }
 

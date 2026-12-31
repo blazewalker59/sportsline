@@ -36,7 +36,11 @@ import { teamSubject } from '@/lib/brand/subject'
 import { SPORTS } from '@/lib/fantasy/sports'
 import { useFantasy } from '@/lib/fantasy/useFantasy'
 import { fantasyEntries } from '@/lib/model/entityStakes'
-import { usePlayerDetail, usePlayerFirstPage } from '@/lib/players/usePlayer'
+import {
+  usePlayerDetail,
+  usePlayerFirstPage,
+  usePlayerRosters,
+} from '@/lib/players/usePlayer'
 import { nbaGroup } from '@/lib/players/stats'
 import { cn } from '@/lib/utils'
 import { useViewer } from '@/lib/viewer/useViewer'
@@ -470,7 +474,10 @@ function NewsSection({ news }: { news: PlayerOverview['news'] }) {
 
 // ─── The Viewer's stake in them ─────────────────────────────────────────────
 
-/** The Viewer's Fantasy teams this Player is on, or is facing them on. */
+/**
+ * Who has this Player in the Viewer's leagues: their Matchups with them in,
+ * then every other league where a Fantasy team has them.
+ */
 function FantasySection({ playerId }: { playerId: string }) {
   const { data: leagues } = useFantasy()
   const [open, setOpen] = useState<string | null>(null)
@@ -478,7 +485,13 @@ function FantasySection({ playerId }: { playerId: string }) {
     () => fantasyEntries(leagues ?? [], playerId),
     [leagues, playerId],
   )
-  if (entries.length === 0) return null
+  const { data: rosters } = usePlayerRosters(playerId)
+  // A Matchup's row already says whose they are there.
+  const others = (rosters?.teams ?? []).filter(
+    (r) => !entries.some((e) => e.league.id === r.league.id),
+  )
+  const unread = rosters?.unread ?? []
+  if (entries.length + others.length + unread.length === 0) return null
   return (
     <Section title="Fantasy">
       <ul className="divide-y divide-border rounded-card border border-border bg-surface">
@@ -503,11 +516,11 @@ function FantasySection({ playerId }: { playerId: string }) {
                     )}
                   >
                     {e.side === 'mine'
-                      ? (e.league.teamName ?? 'Your team')
-                      : `Facing you: ${e.team}`}
+                      ? `Yours · ${e.league.teamName ?? e.team}`
+                      : `Rostered · ${e.team}`}
                   </span>
                   <span className="truncate text-xs text-muted">
-                    {e.league.name} ·{' '}
+                    {e.league.name} · {e.side === 'opponent' && 'Facing you · '}
                     {e.player.starter ? e.player.slot : 'Bench'}
                     {e.player.injury && (
                       <span
@@ -541,6 +554,27 @@ function FantasySection({ playerId }: { playerId: string }) {
             </li>
           )
         })}
+        {others.map((r) => (
+          <li
+            key={r.league.id}
+            className="flex w-full items-center gap-3 px-3 py-2.5"
+          >
+            <LeagueLogo league={SPORTS[r.league.sport].league} size={20} />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-semibold">
+                {r.mine ? 'Yours' : 'Rostered'} · {r.team}
+              </span>
+              <span className="truncate text-xs text-muted">
+                {r.league.name}
+              </span>
+            </span>
+          </li>
+        ))}
+        {unread.length > 0 && (
+          <li className="px-3 py-2.5 text-xs text-muted">
+            Couldn’t check who has them in {unread.join(', ')}.
+          </li>
+        )}
       </ul>
     </Section>
   )

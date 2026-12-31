@@ -565,7 +565,8 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
         // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
         import('@/lib/fantasy/server?tss-serverfn-split'),
       )
-      const { predictions, fantasy: entries, ...page } = native
+      const { predictions, fantasy: entries, rosters, ...page } = native
+      expect(rosters).toEqual({ teams: [], unread: ['Office League'] })
       expect(page).toEqual(
         await asWeb(players.getPlayerPage_createServerFn_handler, {
           playerId: 'pl_1',

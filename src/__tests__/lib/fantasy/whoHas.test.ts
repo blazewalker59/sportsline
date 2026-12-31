@@ -6,6 +6,7 @@ import {
   injuryNews,
   isNotable,
   rostersDue,
+  rostersMoved,
   rostersOf,
   severity,
   whoHasOptions,
@@ -79,6 +80,29 @@ describe('rostersDue', () => {
     expect(rostersDue(kept, new Date(at.getTime() + ROSTERS_EVERY_MS))).toBe(
       true,
     )
+  })
+})
+
+describe('rostersMoved', () => {
+  const kept = rostersOf([side(1, [player(10)]), side(2, [player(20)])], at)
+
+  it('is only when someone joins, leaves or changes teams', () => {
+    expect(rostersMoved(null, [side(1, [])])).toBe(false)
+    expect(
+      rostersMoved(kept, [
+        side(2, [player(20, { injury: 'OUT' })]),
+        side(1, [player(10, { starter: false })]),
+      ]),
+    ).toBe(false)
+    expect(
+      rostersMoved(kept, [side(1, [player(20)]), side(2, [player(10)])]),
+    ).toBe(true)
+    expect(rostersMoved(kept, [side(1, [player(10)]), side(2, [])])).toBe(true)
+  })
+
+  it('keeps a name the provider doesn’t give this time', () => {
+    const again = rostersOf([side(1, [player(10, { name: '#10' })])], at, kept)
+    expect(again.teams[0].players[0].name).toBe(kept.teams[0].players[0].name)
   })
 })
 

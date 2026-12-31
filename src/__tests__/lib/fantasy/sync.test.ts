@@ -615,6 +615,21 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       new Date(now.getTime() + 60_000),
     )
     expect(again.rosters).toBeUndefined()
+    // Unless someone changed teams: kept at once.
+    const [from, to] = sides
+    const traded = [
+      { ...from, lineup: from.lineup.slice(1) },
+      { ...to, lineup: [...to.lineup, from.lineup[0]] },
+    ]
+    const after = await sync.keepLeague(
+      db,
+      row,
+      { scoringPeriod: 1, sides: traded, mine: 2, categories: null },
+      new Date(now.getTime() + 60_000),
+    )
+    expect(
+      after.rosters?.teams.find((t) => t.teamId === to.teamId)?.players,
+    ).toContainEqual(expect.objectContaining({ espnId: from.lineup[0].espnId }))
     expect(await db.select().from(whoHas)).toHaveLength(1)
   })
 

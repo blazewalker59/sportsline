@@ -174,7 +174,12 @@ async function writeWorld(db: Database, world: World): Promise<void> {
     ...world.leagues.map((l) =>
       db
         .update(fantasyLeagues)
-        .set({ matchup: l.matchup, leaders: l.leaders, updatedAt: at })
+        .set({
+          matchup: l.matchup,
+          leaders: l.leaders,
+          rosters: l.rosters,
+          updatedAt: at,
+        })
         .where(eq(fantasyLeagues.leagueId, l.leagueId)),
     ),
     db.update(kalshiAccounts).set({ syncedAt: at }),

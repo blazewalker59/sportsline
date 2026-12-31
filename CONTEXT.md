@@ -248,6 +248,10 @@ _Avoid_: leaderboard, top performers
 The Players no Fantasy team in a Viewer’s Fantasy league has, searched by name or Team and narrowed by position, each with their stats and opening their Player page: on ESPN its 300 most rostered free agents and waiver Players, with their season or last 15 days in the league’s Categories (per game in basketball) or Fantasy points, the share of ESPN’s leagues that roster them and how that moved this week; on Sleeper everyone projected this week, most projected first, with their season’s Fantasy points (Sleeper doesn’t say who’s on waivers). Read from the provider while the Viewer looks at the league’s page, never stored. In an ESPN league with Roster moves on, each is a Roster move away.
 _Avoid_: free agents (ESPN’s word, and it leaves out waivers), waiver wire
 
+**Rostered**:
+On a Fantasy team in one of the Viewer’s Fantasy leagues: starting, benched, on injured reserve or a taxi squad. A league’s Players tab shows everyone, a rostered Player as “Rostered · team”, or “Yours · team” for the Viewer’s own, and only an Available one can be added; Available alone is one choice away. A Player’s page names every one of the Viewer’s leagues where a team has them, and any that couldn’t be checked. Always the Fantasy team, never the Player’s real Team.
+_Avoid_: owned, taken
+
 **Big night**:
 An Available player doing far more tonight than in a normal full game of theirs (football: than projected for the week), as measured on past seasons to be worth picking up; football and basketball only. Shown as a card on the Fantasy tab, in the first of the Viewer’s ESPN leagues where ESPN says the Player is available and Roster moves are on: what they’ve done over their normal, and a Roster move away. One a Player a night, three at most, until noon Eastern the next day; dismissed, that Player stays away from that league for a week. Never an Alert (docs/adr/0021).
 _Avoid_: hot pickup, breakout
