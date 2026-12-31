@@ -199,12 +199,46 @@ pub fn in_order(all: &mut [Prediction]) {
     }
 }
 
-/// The Leg that's open, by the Viewer's tap; a single's always is.
-pub fn open_leg(s: &State, p: &Prediction) -> Option<usize> {
-    if p.kind != "combo" {
-        return Some(0);
+/// What a combo's won Leg is known by, wherever in it a re-read puts it; two that are just alike are told apart by which
+/// comes first.
+fn won_key(p: &Prediction, i: usize) -> String {
+    let of = |l: &Leg| {
+        let on = l.event_ticker.as_deref().or(l.game.as_ref().map(|g| g.id.as_str())).unwrap_or_default();
+        format!("{on}|{}|{}", l.side, l.title)
+    };
+    let this = of(&p.legs[i]);
+    let nth = p.legs[..i].iter().filter(|l| of(l) == this).count();
+    format!("{}|{this}|{nth}", p.id)
+}
+
+/// A combo's Leg that's won: only its green bar, until it's opened.
+fn folds(p: &Prediction, i: usize) -> bool {
+    p.kind == "combo" && p.legs[i].state() == "won"
+}
+
+/// Whether a Leg is open, by the Viewer's tap; a single's always is. Those won each open by themselves, one of the rest
+/// at a time; and one that wins while it's open shuts.
+pub fn is_open(s: &State, p: &Prediction, i: usize) -> bool {
+    let look = &s.phone.predictions;
+    match p.kind.as_str() {
+        _ if folds(p, i) => look.open_won.contains(&won_key(p, i)),
+        "combo" => look.open_leg.as_ref().is_some_and(|(id, at)| *id == p.id && *at == i),
+        _ => i == 0,
     }
-    s.phone.predictions.open_leg.as_ref().filter(|(id, _)| *id == p.id).map(|(_, i)| *i)
+}
+
+/// A tap on a combo's Leg.
+pub fn toggle(s: &mut State, id: &str, i: usize) {
+    let won = find(s, id).filter(|p| i < p.legs.len() && folds(p, i)).map(|p| won_key(p, i));
+    let look = &mut s.phone.predictions;
+    if let Some(key) = won {
+        if !look.open_won.remove(&key) {
+            look.open_won.insert(key);
+        }
+        return;
+    }
+    let this = Some((id.to_string(), i));
+    look.open_leg = if look.open_leg == this { None } else { this };
 }
 
 pub fn list(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
@@ -229,19 +263,26 @@ pub fn list(s: &State, p: &Prediction, f: Frame, k: Sig) -> El {
         width_of(&short(l)) + said + 66.0 + 12.0 <= room - 12.0 - 24.0
     });
     let mut all = panel(k).key("leg-list").role("list").label(head_words(p));
+    // Won Legs' bars one after another are close together, with nothing between them.
+    let mut shut_before = false;
     for (n, (g, legs)) in groups(&p.legs).into_iter().enumerate() {
-        if n > 0 {
+        // A Game's score and line are for the Legs that aren't just a bar.
+        let whole: Vec<usize> = legs.iter().copied().filter(|i| !folds(p, *i) || is_open(s, p, *i)).collect();
+        let shut = whole.is_empty();
+        let close = shut && shut_before;
+        shut_before = shut;
+        if n > 0 && !close {
             all = all.child(el().w_full().h(1.0).fill(k.border));
         }
         let g = g.map(|g| nav::fresh(s, &g.id, Some(g)).unwrap_or(g));
         let mut group = col().w_full().min_w(0.0);
         // A single's Game is under it, whole.
-        group = match g.filter(|_| combo) {
+        group = match g.filter(|_| combo && !shut) {
             Some(g) => {
-                let lined = legs.iter().any(|i| p.legs[*i].player_id.is_none());
+                let lined = whole.iter().any(|i| p.legs[*i].player_id.is_none());
                 group.child(score(s, g, lined, f, k))
             }
-            None => group.pt(6.0),
+            None => group.pt(if close { 0.0 } else { 6.0 }),
         };
         let mut bars = col().w_full().min_w(0.0).px(6.0).pb(6.0).gap(4.0);
         for i in legs {
@@ -349,7 +390,9 @@ fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: boo
     let l = &p.legs[i];
     let combo = p.kind == "combo";
     let begun = g.is_some_and(super::game::started);
-    let open = open_leg(s, p) == Some(i);
+    let open = is_open(s, p, i);
+    // One that's won says that there's more of it.
+    let folds = folds(p, i);
     let w = f.width - 32.0 - 12.0;
     let lost = l.state() == "lost";
     let stale = p.price_age(Utc::now()).is_some();
@@ -373,7 +416,7 @@ fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: boo
 
     let whole = name(l);
     let words = if beside {
-        let taken = under.as_ref().map_or(0.0, |t| width_of(t) * 0.93 + 10.0) + 66.0 + 12.0;
+        let taken = under.as_ref().map_or(0.0, |t| width_of(t) * 0.93 + 10.0) + 66.0 + 12.0 + if folds { 18.0 } else { 0.0 };
         if width_of(&whole) + taken <= w - 24.0 { whole.clone() } else { short(l) }
     } else {
         whole.clone()
@@ -397,7 +440,10 @@ fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: boo
     } else {
         line.child(lead.child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(called).children(under.as_ref().map(said))))
     };
-    line = line.children(now.map(|e| row().min_w(40.0).justify_end().shrink_by(0.0).child(e)));
+    line = line.children(now.map(|e| {
+        let more = folds.then(|| icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 12.0).color(k.muted).a11y_hidden());
+        row().min_w(40.0).gap(6.0).center_y().justify_end().shrink_by(0.0).child(e).children(more)
+    }));
 
     let left = left(l);
     let title = format!("{}{}", if l.side == "no" { "Not: " } else { "" }, l.title);
@@ -414,8 +460,7 @@ fn leg(s: &State, p: &Prediction, i: usize, g: Option<&GameSummary>, beside: boo
     if combo {
         let id = p.id.clone();
         head = head.role("button").expanded(open).focusable(true).on_press(move |s: &mut State, tx: &mut Tx| {
-            let this = Some((id.clone(), i));
-            s.phone.predictions.open_leg = if s.phone.predictions.open_leg == this { None } else { this };
+            toggle(s, &id, i);
             tx.haptic(rune::Haptic::Selection);
         });
     }
@@ -466,6 +511,31 @@ pub fn scene(s: &mut State, what: &str) {
     let Some(p) = all.predictions.iter_mut().find(|p| p.id == "pr_3") else { return };
     if let Some(many) = what.strip_prefix("teams") {
         winners(p, many);
+        return in_order(&mut all.predictions);
+    }
+    // `won`: four to win, two of them over and won. `won-shared`: and more on one of those Games.
+    if what.starts_with("won") {
+        let mut legs = vec![];
+        for (i, game) in ["gm_bos_nyk", "gm_tor_mtl", "gm_kc_buf", "gm_phi_dal"].into_iter().enumerate() {
+            let Some(g) = s.tl.games.get_mut(game) else { return };
+            g.starts_at = format!("2026-12-31T00:{:02}:00Z", i * 10);
+            let mut l = p.legs[0].clone();
+            let won = i % 3 == 0;
+            if won {
+                (g.status, g.situation) = ("final".into(), None);
+            }
+            (l.title, l.team_id) = (format!("{} wins", g.home_team.abbreviation), Some(g.home_team.id.clone()));
+            (l.status, l.chance) = if won { ("won".into(), None) } else { ("pending".into(), Some(0.6)) };
+            l.game = Some(g.clone());
+            legs.push(l);
+        }
+        if what == "won-shared" {
+            let mut l = legs[0].clone();
+            (l.title, l.team_id, l.status, l.chance) = ("Over 224.5 points".into(), None, "pending".into(), Some(0.4));
+            legs.insert(1, l);
+        }
+        p.title = legs.iter().map(|l| l.title.as_str()).collect::<Vec<_>>().join(" · ");
+        p.legs = legs;
         return in_order(&mut all.predictions);
     }
     let props = what == "props";

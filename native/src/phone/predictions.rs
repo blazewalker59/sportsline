@@ -3,7 +3,7 @@
 //! what's open, Sharp picks, the Record, the Kalshi connection, and what has settled. Read-only:
 //! nothing here sells (docs/design/iphone.md, "Builds").
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -50,6 +50,8 @@ pub struct Look {
     pub open_game: HashMap<String, Option<String>>,
     /// The combo's Leg that's open: whose, and which.
     pub open_leg: Option<(String, usize)>,
+    /// The won Legs opened again, by `legs::won_key`: each on its own, whatever is read or moved.
+    pub open_won: HashSet<String>,
     /// Each odds chart's window and the play picked on it.
     pub odds: HashMap<String, odds::View>,
     asked: Option<Instant>,
@@ -67,7 +69,7 @@ impl Look {
 
     /// Nothing of one Viewer's is left for the next.
     pub fn signed_out(&mut self) {
-        if !self.games.is_empty() || !self.odds.is_empty() || self.portfolio || self.asked.is_some() {
+        if !self.games.is_empty() || !self.odds.is_empty() || self.portfolio || self.asked.is_some() || !self.open_won.is_empty() {
             *self = Look { dismissed: self.dismissed.take(), ..Look::default() };
         }
     }
@@ -173,10 +175,13 @@ pub fn games(p: &Prediction) -> Vec<&GameSummary> {
 
 /// The one that's open: the Viewer's choice, else one being played, else the first.
 pub fn open_game(s: &State, p: &Prediction) -> Option<String> {
-    // A combo's is only read for the Leg that's open, for its Player's line.
+    // A combo's is only read for a Leg that's open, for its Player's line: one not read yet, else the first.
     if p.kind == "combo" {
-        let l = p.legs.get(super::legs::open_leg(s, p)?)?;
-        return l.game.as_ref().filter(|_| l.player_id.is_some()).map(|g| g.id.clone());
+        let open = || {
+            let of = p.legs.iter().enumerate().filter(|(i, l)| l.player_id.is_some() && super::legs::is_open(s, p, *i));
+            of.filter_map(|(_, l)| Some(&l.game.as_ref()?.id))
+        };
+        return open().find(|id| !s.phone.predictions.games.contains_key(*id)).or_else(|| open().next()).cloned();
     }
     if let Some(chosen) = s.phone.predictions.open_game.get(&p.id) {
         return chosen.clone();

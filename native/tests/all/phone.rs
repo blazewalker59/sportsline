@@ -995,7 +995,7 @@ fn a_combos_legs_are_by_game_and_open_one_at_a_time() {
             .collect()
     };
     let games = of(&rt, "leg-game-");
-    assert_eq!(games.len(), 5, "each once: {games:?}");
+    assert_eq!(games.len(), 4, "each once, but the one whose only Leg is won: {games:?}");
     let starts: Vec<String> = games.iter().map(|g| rt.state.tl.games[g].starts_at.clone()).collect();
     assert!(starts.windows(2).all(|w| w[0] <= w[1]), "{starts:?}");
     let legs: Vec<usize> = of(&rt, "leg-open-").iter().map(|i| i.parse().unwrap()).collect();
@@ -1702,5 +1702,92 @@ fn a_combos_parts_are_named_as_its_rows_are() {
             assert_eq!(under.iter().filter_map(|e| e.text.clone()).collect::<Vec<_>>(), legs.iter().map(short).collect::<Vec<_>>());
             assert!(legs.windows(2).all(|w| w[0].game.as_ref().unwrap().starts_at <= w[1].game.as_ref().unwrap().starts_at));
         }
+    });
+}
+
+/// A combo's won Leg is only its green bar until it's opened: no score or line of its Game but where another Leg on it
+/// needs them, and then once.
+#[test]
+fn a_won_leg_is_only_its_bar_until_its_opened() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, _| sportsline::phone::legs::scene(s, "won"));
+    open(&mut rt, Page::Prediction("pr_3".into()));
+    let games = |rt: &Runtime<State>| -> Vec<String> {
+        let all = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key);
+        all.filter_map(|k| Some(k.strip_prefix("leg-game-")?.to_string())).collect()
+    };
+    let spoken = |rt: &Runtime<State>, i: usize| {
+        let e = rt.elements().into_iter().find(|e| !e.exiting && e.key == Some(format!("leg-open-{i}"))).unwrap();
+        assert!(e.rect[3] > 43.9, "a finger's height");
+        e.label.unwrap()
+    };
+    let more = |rt: &Runtime<State>, i: usize| rect(rt, &format!("leg-more-{i}")).is_some();
+    // As it's found: the two won are bars, the two to play are whole.
+    assert_eq!(games(&rt), ["gm_tor_mtl", "gm_kc_buf"]);
+    assert!(spoken(&rt, 0).ends_with("won") && spoken(&rt, 3).ends_with("won") && !more(&rt, 0));
+    // Each opens by itself, beside one of the rest.
+    go(&mut rt, "leg-open-0");
+    assert_eq!(games(&rt), ["gm_bos_nyk", "gm_tor_mtl", "gm_kc_buf"]);
+    go(&mut rt, "leg-open-1");
+    tap_state(&mut rt, |s| {
+        let Load::Ready((all, _)) = &mut s.preds else { panic!("Predictions") };
+        let p = all.predictions.iter_mut().find(|p| p.id == "pr_3").unwrap();
+        // Read again with another order, and another of them won, live.
+        p.legs[1].status = "won".into();
+        p.legs[1].chance = None;
+        p.legs.swap(0, 1);
+        let at = |l: &mut sportsline::api::accounts::Leg, t: &str| l.game.as_mut().unwrap().starts_at = t.into();
+        at(&mut p.legs[0], "2026-12-30T00:00:00Z");
+    });
+    slide(&mut rt);
+    assert_eq!(games(&rt), ["gm_bos_nyk", "gm_kc_buf"], "the opened one still is, and the one just won is a bar");
+    assert!(more(&rt, 1) && !more(&rt, 0));
+    go(&mut rt, "leg-open-1");
+    assert_eq!(games(&rt), ["gm_kc_buf"], "a second tap shuts it");
+}
+
+#[test]
+fn a_won_leg_leaves_its_game_to_the_others_on_it() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, _| sportsline::phone::legs::scene(s, "won-shared"));
+    open(&mut rt, Page::Prediction("pr_3".into()));
+    let score = |rt: &Runtime<State>| {
+        let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some("leg-game-gm_bos_nyk")).collect();
+        (all.len(), all.first().map(|e| e.rect[3]))
+    };
+    let first = score(&rt);
+    assert_eq!(first.0, 1);
+    go(&mut rt, "leg-open-0");
+    assert_eq!(score(&rt), first, "once, the same, with it open");
+    go(&mut rt, "leg-open-0");
+    // Its Player's Leg needs the score and not the line.
+    tap_state(&mut rt, |s| {
+        let Load::Ready((all, _)) = &mut s.preds else { panic!("Predictions") };
+        let l = &mut all.predictions.iter_mut().find(|p| p.id == "pr_3").unwrap().legs[1];
+        l.player_id = Some("pl_matthews".into());
+    });
+    slide(&mut rt);
+    assert!(score(&rt).0 == 1 && score(&rt).1 < first.1);
+    // Every one on it won: no score.
+    tap_state(&mut rt, |s| {
+        let Load::Ready((all, _)) = &mut s.preds else { panic!("Predictions") };
+        all.predictions.iter_mut().find(|p| p.id == "pr_3").unwrap().legs[1].status = "won".into();
+    });
+    slide(&mut rt);
+    assert_eq!(score(&rt).0, 0);
+}
+
+#[test]
+fn won_legs_fit_every_phone_open_and_shut() {
+    every(|rt, _, what| {
+        rt.update(|s, _| sportsline::phone::legs::scene(s, "won-shared"));
+        open(rt, Page::Prediction("pr_3".into()));
+        fits(rt, &format!("{what}, won and shut"));
+        // Clear of the tabs: the next but one is in view.
+        rt.update(|_, tx| tx.scroll_into_view("leg-open-2".to_string()));
+        settle(rt);
+        tap(rt, "leg-open-0");
+        assert!(rect(rt, "leg-more-0").is_some(), "{what}");
+        fits(rt, &format!("{what}, won and open"));
     });
 }

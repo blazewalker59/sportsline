@@ -541,6 +541,9 @@ which keeps the hue. A tackler's quieter name is held to the same.
   doesn't fit, none are shown.
 - **Settled is a full part with a mark on it**, a tick, a cross or a dash, so a green or red Team is never read as won or
   lost.
+- **A Leg that's won is only its green bar** in the list, with no score or line of its Game, however it's found or when it
+  wins. A tap opens it to all of it and another shuts it; each opens by itself and stays so when the combo is read again
+  (`legs::is_open`). A Game with another Leg on it, still to play or lost, keeps its score, once.
 - **A Team to win doesn't fill its row.** A row fills toward a count, like 21 of 25 points. Odds aren't a count, and the
   bar at the top already draws them.
 
