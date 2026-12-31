@@ -48,6 +48,10 @@ The request is kept in a signed, HttpOnly cookie for **5 minutes**, completes **
 - 403 `not_invited`, with the `email` to give the owner: no account, and not on the sign-up list (docs/adr/0023).
 - 404 where it isn't offered; 429 `rate_limited`; 405, 413 (over 12 KB), 415, 500.
 
+### The demo
+
+`POST /native/connect/demo`, `application/json`, when `demo` is true below (docs/adr/0027): `{username, password, name?}`. 200 `{"token": "sl_demo_…"}`; 400 `invalid_sign_in`; 404 when it's switched off; 429. Its answers are made up, in the same shapes, `/viewer` has `"demo": true`, and whatever would reach a real service is a 403 `demo` whose `message` can be shown as it is.
+
 ### What this server offers
 
 `GET /native/connect/options`, signed out: `{ demo, apple, deleteAccount, privacyUrl, termsUrl, supportUrl }`. Each of the first three says whether to show that button; a URL is null while its page isn't published. A 404 or no answer means none of them.

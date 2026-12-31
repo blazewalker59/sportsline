@@ -93,8 +93,8 @@ export async function createToken(
   kind: TokenKind = 'agent',
   /** Its id, when the caller needs one it chose (native/connect.ts). */
   id: string = crypto.randomUUID(),
+  token: string = newToken(),
 ): Promise<{ id: string; token: string }> {
-  const token = newToken()
   await db.insert(apiTokens).values({
     id,
     viewerId,

@@ -56,6 +56,13 @@
       "database_id": "bc1c8932-1e2b-439e-bd1f-81340ff30c2f",
       "migrations_dir": "drizzle",
     },
+    // The app reviewer's demo: made-up data, none of anyone's (ADR 0027).
+    {
+      "binding": "DEMO_DB",
+      "database_name": "sportsline-demo",
+      "database_id": "eaed6f96-c0cf-4d99-a402-78de3915776b",
+      "migrations_dir": "drizzle",
+    },
   ],
   // One LiveGame per live Game polls its Source and diffs Plays; one LiveHub
   // relays them to connected Viewers; one Scheduler runs global jobs every
@@ -85,6 +92,12 @@
       "name": "SIGN_IN_LIMIT",
       "namespace_id": "1001",
       "simple": { "limit": 30, "period": 60 },
+    },
+    // Every demo sign-in's requests together.
+    {
+      "name": "DEMO_LIMIT",
+      "namespace_id": "1002",
+      "simple": { "limit": 300, "period": 60 },
     },
   ],
   "migrations": [
@@ -149,12 +162,25 @@
           "namespace_id": "1001",
           "simple": { "limit": 30, "period": 60 },
         },
+        // Every demo sign-in's requests together.
+        {
+          "name": "DEMO_LIMIT",
+          "namespace_id": "1002",
+          "simple": { "limit": 300, "period": 60 },
+        },
       ],
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "sportsline-db",
           "database_id": "bc1c8932-1e2b-439e-bd1f-81340ff30c2f",
+          "migrations_dir": "drizzle",
+        },
+        // The app reviewer's demo: made-up data, none of anyone's (ADR 0027).
+        {
+          "binding": "DEMO_DB",
+          "database_name": "sportsline-demo",
+          "database_id": "eaed6f96-c0cf-4d99-a402-78de3915776b",
           "migrations_dir": "drizzle",
         },
       ],
