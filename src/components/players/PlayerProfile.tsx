@@ -230,6 +230,8 @@ export function PlayerDetailSections({
   const overview = detail.data?.overview ?? null
   return (
     <div className="flex flex-col gap-5">
+      {/* Whose they are is the first thing asked of a Fantasy Player. */}
+      <FantasySection playerId={player.id} />
       {detail.isPending ? (
         <CardSkeleton label="Loading their season" />
       ) : detail.isError && detail.data === undefined ? (
@@ -279,7 +281,6 @@ export function PlayerDetailSections({
           )}
         </>
       )}
-      <FantasySection playerId={player.id} />
       <PredictionsSection playerId={player.id} />
     </div>
   )
