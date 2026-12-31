@@ -9,7 +9,8 @@
 import { APIError } from 'better-auth/api'
 import { asc, count, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import type { CloudflareEnv, Database } from '@/lib/db'
+import type { OwnerEnv } from '@/lib/ops/errors'
+import type { Database } from '@/lib/db'
 import { signUpList, user } from '@/lib/db/schema'
 import { isAdmin } from '@/lib/ops/errors'
 import { UserError } from '@/lib/userError'
@@ -39,7 +40,7 @@ export function listedEmail(email: string): string | null {
 }
 
 export async function mayJoin(
-  env: Pick<CloudflareEnv, 'ADMIN_EMAILS'>,
+  env: OwnerEnv,
   db: Database,
   who: { email: string; emailVerified: boolean },
 ): Promise<boolean> {
@@ -58,7 +59,7 @@ export async function mayJoin(
 
 /** Better Auth's word before it makes an account: throwing makes none. */
 export async function checkMayJoin(
-  env: Pick<CloudflareEnv, 'ADMIN_EMAILS'>,
+  env: OwnerEnv,
   db: Database,
   who: { email: string; emailVerified: boolean },
 ): Promise<void> {

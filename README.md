@@ -58,6 +58,9 @@ Worker secrets (`wrangler secret put <NAME> --env production`). Every name
 - `ESPN_ENCRYPTION_KEY` (32 bytes, base64; seals ESPN session cookies)
 - `ODDS_API_KEY` (sharp-book prices)
 - `VAPID_PRIVATE_JWK` (Web Push private key)
+- `OWNER_EMAILS` (who has the admin screen, comma-separated). Locked out?
+  `bunx wrangler secret put OWNER_EMAILS --env production` puts it right at
+  once, with no deploy; `/health` says `"owner": true` when there is one.
 
 Public vars live in `wrangler.jsonc` under `env.production.vars`, not as
-secrets: `CANONICAL_HOST`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `ADMIN_EMAILS`.
+secrets: `CANONICAL_HOST`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`.

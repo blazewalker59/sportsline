@@ -249,7 +249,11 @@ export function signedInPortfolio(token: string): Portfolio {
 
 type Env = Pick<
   CloudflareEnv,
-  'DB' | 'KALSHI_ENCRYPTION_KEY' | 'CANONICAL_HOST' | 'ADMIN_EMAILS'
+  | 'DB'
+  | 'KALSHI_ENCRYPTION_KEY'
+  | 'CANONICAL_HOST'
+  | 'OWNER_EMAILS'
+  | 'ADMIN_EMAILS'
 >
 
 /** What market data is read with, for a Viewer; null if they can't. */

@@ -6,7 +6,7 @@ Any Google account could make a Sportsline account. It's for the owner and a few
 
 **A list in D1, edited on the admin screen.** `sign_up_list` holds the emails that may join. The owner adds or removes one under "Sign-up list" on `/admin`, and it counts from the next sign-in: no deploy, and nobody's address in this public repo. It's the only thing that screen changes (docs/adr/0018), behind the same `ownerMiddleware`.
 
-**Checked where an account is made.** Better Auth's `user.create.before` hook (`src/lib/auth/server.ts`) refuses anyone who isn't listed, before a row is written. The web, the iPhone, the Mac and anything added later all make accounts there, so none can skip it. An account that exists is never checked, so taking someone off the list doesn't sign them out or lock them out. `ADMIN_EMAILS` may always join.
+**Checked where an account is made.** Better Auth's `user.create.before` hook (`src/lib/auth/server.ts`) refuses anyone who isn't listed, before a row is written. The web, the iPhone, the Mac and anything added later all make accounts there, so none can skip it. An account that exists is never checked, so taking someone off the list doesn't sign them out or lock them out. `OWNER_EMAILS` may always join.
 
 **Only a verified address.** Someone else's address typed into a new account proves nothing.
 

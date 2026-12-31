@@ -28,7 +28,7 @@ import {
   APPLE_APP_SITE_PATH,
   serveAppleAppSite,
 } from '@/lib/native/appleAppSite'
-import { reportError } from '@/lib/ops/errors'
+import { adminEmails, reportError } from '@/lib/ops/errors'
 import {
   CSP_REPORT_PATH,
   receiveCspReport,
@@ -87,6 +87,8 @@ async function route(
       return Response.json({
         ok: true,
         version: __SPORTSLINE_VERSION__ || undefined,
+        // Someone can reach the admin screen: false is a lost secret.
+        owner: adminEmails(env).length > 0,
       })
     } catch {
       return Response.json({ ok: false }, { status: 503 })

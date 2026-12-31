@@ -34,14 +34,14 @@ export function getAuth(env: CloudflareEnv, baseURL?: string) {
     },
     // Every server function checks the session; without a cache each check
     // is a D1 read. The signed session_data cookie answers instead for up to
-    // five minutes, after which the next check reads D1 and re-signs it.
+    // a minute, after which the next check reads D1 and re-signs it.
     // The tradeoff is revocation: a session deleted in D1 (signed out on
     // another device, or revoked by hand) keeps working on a device holding
-    // a fresh cache for up to those five minutes. Signing out on the device
-    // itself clears both cookies at once. Five minutes keeps that window
+    // a fresh cache for up to that minute. Signing out on the device
+    // itself clears both cookies at once. A minute keeps that window
     // short while sparing the reads a page's several server functions make.
     session: {
-      cookieCache: { enabled: true, maxAge: 5 * 60 },
+      cookieCache: { enabled: true, maxAge: 60 },
     },
     // Every way of making an account ends here, whichever client began it
     // (docs/adr/0023). Signing in to one that exists doesn't.
