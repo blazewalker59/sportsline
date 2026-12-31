@@ -17,6 +17,7 @@ export type VaultPurpose =
   | 'kalshi-connecting'
   | 'espn-swid'
   | 'espn-s2'
+  | 'apple-sign-in'
 
 /** A sealed value's place: its purpose and the Viewer it belongs to. */
 export interface VaultContext {

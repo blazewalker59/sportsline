@@ -30,6 +30,7 @@
  */
 
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm'
+import { appleOffered } from './appleApps'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { createToken, hashToken } from '@/lib/agents/tokens'
 import { getAuth } from '@/lib/auth/server'
@@ -135,7 +136,7 @@ export async function serveNativeConnect(
 ): Promise<Response> {
   const url = new URL(request.url)
   if (url.pathname === TOKEN_PATH) return redeem(request, env)
-  if (url.pathname === OPTIONS_PATH) return options(request, url)
+  if (url.pathname === OPTIONS_PATH) return options(request, env, url)
   if (request.method !== 'GET') {
     return page(405, 'This page only opens from the Sportsline app.', {
       allow: 'GET',
@@ -163,14 +164,14 @@ export async function serveNativeConnect(
  * can offer here, so nothing is shown that this server doesn't have. Read
  * signed out; says nothing about anyone.
  */
-function options(request: Request, url: URL): Response {
+function options(request: Request, env: CloudflareEnv, url: URL): Response {
   if (request.method !== 'GET')
     return refusal(405, 'method_not_allowed', 'Only GET is served', {
       allow: 'GET',
     })
   return json(200, {
     demo: false,
-    apple: false,
+    apple: appleOffered(env),
     deleteAccount: true,
     ...legalUrls(url.origin),
   })
@@ -357,12 +358,11 @@ async function issueCode(
 /** The largest redemption taken: a code, a verifier and a state. */
 const MAX_REDEEM_BYTES = 2_048
 
-/**
- * `POST /native/connect/token`: the iPhone app trades its code for a device
- * token, the only place that token is ever sent. Cookies are ignored, and
- * without CORS headers no other site's page can call it.
- */
-async function redeem(request: Request, env: CloudflareEnv): Promise<Response> {
+/** A POST's JSON as text, or the refusal it gets instead. */
+export async function jsonText(
+  request: Request,
+  most: number,
+): Promise<string | Response> {
   if (request.method !== 'POST')
     return refusal(405, 'method_not_allowed', 'Only POST is served', {
       allow: 'POST',
@@ -370,13 +370,22 @@ async function redeem(request: Request, env: CloudflareEnv): Promise<Response> {
   const type = request.headers.get('content-type')?.split(';')[0]?.trim()
   if (type?.toLowerCase() !== 'application/json')
     return refusal(415, 'bad_request', 'Send application/json')
-  if (Number(request.headers.get('content-length')) > MAX_REDEEM_BYTES)
-    return refusal(413, 'bad_request', 'Request body too large')
+  const tooLarge = () => refusal(413, 'bad_request', 'Request body too large')
+  if (Number(request.headers.get('content-length')) > most) return tooLarge()
+  const bytes = await request.arrayBuffer()
+  return bytes.byteLength > most ? tooLarge() : new TextDecoder().decode(bytes)
+}
+
+/**
+ * `POST /native/connect/token`: the iPhone app trades its code for a device
+ * token, the only place that token is ever sent. Cookies are ignored, and
+ * without CORS headers no other site's page can call it.
+ */
+async function redeem(request: Request, env: CloudflareEnv): Promise<Response> {
   try {
-    const bytes = await request.arrayBuffer()
-    if (bytes.byteLength > MAX_REDEEM_BYTES)
-      return refusal(413, 'bad_request', 'Request body too large')
-    const sent = redemption(new TextDecoder().decode(bytes))
+    const text = await jsonText(request, MAX_REDEEM_BYTES)
+    if (typeof text !== 'string') return text
+    const sent = redemption(text)
     // Not a code of ours, whatever else it is: no need to look it up.
     if (!BYTES_32.test(sent.code)) return invalidCode()
     if (!(await allowed(request, env)))
@@ -478,7 +487,7 @@ function sameText(a: string, b: string): boolean {
  * guessed; this keeps anyone from making D1 look for them all day. A limiter
  * that's missing or down lets the sign-in through.
  */
-async function allowed(request: Request, env: CloudflareEnv): Promise<boolean> {
+export async function allowed(request: Request, env: CloudflareEnv): Promise<boolean> {
   if (!env.SIGN_IN_LIMIT) return true
   try {
     const key = request.headers.get('cf-connecting-ip') ?? 'unknown'
@@ -489,7 +498,7 @@ async function allowed(request: Request, env: CloudflareEnv): Promise<boolean> {
   }
 }
 
-function json(
+export function json(
   status: number,
   body: unknown,
   headers: Record<string, string> = {},
@@ -501,7 +510,7 @@ function json(
 }
 
 /** An error in /api/v1's shape. */
-function refusal(
+export function refusal(
   status: number,
   code: string,
   message: string,
@@ -518,7 +527,7 @@ const invalidCode = () =>
  * Past MAX_DEVICES, sign out the Viewer's least recently used devices,
  * never the one just signed in (`keepId`).
  */
-async function retireOldDevices(
+export async function retireOldDevices(
   env: CloudflareEnv,
   viewerId: string,
   keepId: string,
@@ -559,7 +568,7 @@ async function retireOldDevices(
 }
 
 /** What the Agents page calls it: the app's name for the device, or "Mac". */
-function deviceName(value: string | null): string {
+export function deviceName(value: string | null): string {
   // eslint-disable-next-line no-control-regex
   const name = (value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim()
   return name.slice(0, 60) || DEFAULT_NAME

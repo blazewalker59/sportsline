@@ -22,6 +22,7 @@ import {
   user,
   verification,
 } from '@/lib/db/schema'
+import { appleAccess, revokeApple } from '@/lib/native/appleApps'
 import { endSignIn } from '@/lib/kalshi/connect'
 import { hangUp } from '@/lib/live/liveSockets'
 import { SYNC_TASKS } from '@/lib/live/startViewerSync'
@@ -44,6 +45,7 @@ export async function deleteAccount({
     .from(kalshiAccounts)
     .where(eq(kalshiAccounts.viewerId, id))
     .get()
+  const apple = await appleAccess(db, id)
   const listed = listedEmail(email)
   await db.batch([
     // What names a Viewer without belonging to one (no foreign key).
@@ -81,6 +83,7 @@ export async function deleteAccount({
     cardOf(env, id)?.forget(),
     hangUp(env, { viewerId: id }),
     kalshi && endSignIn(env, id, kalshi),
+    apple && revokeApple(env, id, apple),
   ])
   for (const s of stopped)
     if (s.status === 'rejected')
