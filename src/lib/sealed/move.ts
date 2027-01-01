@@ -72,6 +72,10 @@ const sealedColumns = (spec: SealedTable): Array<[string, RegExp, string]> => [
   ...[...(spec.seals ?? []), ...(spec.box ? [spec.box.into] : [])].map(
     (c): [string, RegExp, string] => [c, /^s1\./, 's1.'],
   ),
+  // A table with nothing else sealed: its ids, whose match comes after whose.
+  ...(spec.matches || spec.seals || spec.box ? [] : Object.keys(spec.ids!)).map(
+    (c): [string, RegExp, string] => [c, /~m1\./, 'm1.'],
+  ),
 ]
 
 /** Rows with anything still in the form it's being moved from. */
@@ -80,7 +84,9 @@ function unmoved(table: SQLiteTable, spec: SealedTable, way: Way): SQL {
   return or(
     ...sealedColumns(spec).map(([name, , start]) => {
       // JSON columns keep it in quotes.
-      const sealed = sql`ltrim(substr(${c[name]}, 1, 4), '"') like ${`${start}%`}`
+      const sealed = spec.ids?.[name]
+        ? sql`instr(${c[name]}, ${`~${start}`}) > 0`
+        : sql`ltrim(substr(${c[name]}, 1, 4), '"') like ${`${start}%`}`
       return way === 'seal'
         ? sql`(${c[name]} is not null and not ${sealed})`
         : sealed

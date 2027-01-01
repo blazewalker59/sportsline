@@ -27,6 +27,11 @@ export function countingD1(sqlite: BunSqlite) {
     })
   const prepare = (sql: string) => {
     const bound = (params: Array<never>) => ({
+      /** In a batch, which is one trip however many it has. */
+      now: () => ({
+        success: true,
+        results: sqlite.prepare(sql).all(...params),
+      }),
       raw: async () => {
         await trip()
         return sqlite.prepare(sql).values(...params)
@@ -38,8 +43,12 @@ export function countingD1(sqlite: BunSqlite) {
     })
     return { bind: (...params: Array<never>) => bound(params), ...bound([]) }
   }
+  const batch = async (list: Array<{ now: () => unknown }>) => {
+    await trip()
+    return list.map((s) => s.now())
+  }
   return {
-    d1: { prepare } as unknown as D1Database,
+    d1: { prepare, batch } as unknown as D1Database,
     stats,
     reset: () => Object.assign(stats, { trips: 0, statements: 0, widest: 0 }),
   }

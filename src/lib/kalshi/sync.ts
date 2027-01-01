@@ -18,6 +18,7 @@ import {
 } from './client'
 import { inChunks } from './inChunks'
 import { dollars } from './markets'
+import { keepEntries } from './recordParts'
 import { predictionId, savePrediction } from './save'
 import { payoutOf, resultOf, yesValue } from './settlement'
 import {
@@ -270,6 +271,11 @@ export async function syncAccount(
     }
 
     if (!limited) await readFills(env, portfolio, db, viewerId, sealing)
+
+    // Only a copy, for a quicker Record: without it, it's read row by row.
+    await keepEntries(db, viewerId).catch((error: unknown) =>
+      reportError(env, 'kalshi', error, { viewerId, step: 'record' }),
+    )
 
     await db
       .update(kalshiAccounts)

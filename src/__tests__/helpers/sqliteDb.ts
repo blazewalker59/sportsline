@@ -40,6 +40,8 @@ export async function sqliteDb() {
 }
 
 type Runnable = {
+  /** A select's: it has rows to answer. */
+  joinsNotNullableMap?: unknown
   run: () => unknown
   all?: () => unknown
   config?: { returning?: unknown }
@@ -47,7 +49,7 @@ type Runnable = {
 
 /**
  * D1's `db.batch` on a Bun SQLite client: run each statement in order. As
- * on D1, a statement with RETURNING answers its rows.
+ * on D1, a select or a statement with RETURNING answers its rows.
  */
 export function withBatch<T extends object>(
   db: T,
@@ -59,7 +61,8 @@ export function withBatch<T extends object>(
     const results: Array<unknown> = []
     for (const query of queries)
       results.push(
-        await (query.config?.returning && query.all
+        await ((query.config?.returning || query.joinsNotNullableMap) &&
+        query.all
           ? query.all()
           : query.run()),
       )

@@ -4,7 +4,12 @@
  * tests of what must be all or nothing. Bun only.
  */
 
-type Runnable = { run: () => unknown }
+type Runnable = {
+  run: () => unknown
+  all?: () => unknown
+  /** A select's: it has rows to answer. */
+  joinsNotNullableMap?: unknown
+}
 
 export function atomicBatch(
   sqlite: { transaction: (fn: () => void) => () => void },
@@ -15,7 +20,10 @@ export function atomicBatch(
     try {
       // Bun's driver runs each statement synchronously.
       sqlite.transaction(() => {
-        for (const query of queries) results.push(query.run())
+        for (const query of queries)
+          results.push(
+            query.joinsNotNullableMap && query.all ? query.all() : query.run(),
+          )
       })()
     } catch (error) {
       return Promise.reject(error)
