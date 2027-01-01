@@ -198,6 +198,7 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
       sleeper: null,
       leagues: [],
       addsLeagues: true,
+      reconnects: true,
       kalshiWays: ['sign-in', 'key'],
     })
   })
@@ -650,29 +651,6 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
     expect((await all('ana')).espn).toBeNull()
   })
 
-  it('starts afresh with another ESPN account, and keeps the same one’s', async () => {
-    profile([11, 'Office League'])
-    await ask('ana', '/espn', { swid: SWID, espnS2: S2 })
-    sqlite.run('UPDATE espn_accounts SET moves_enabled = 1')
-    sqlite.run('UPDATE fantasy_leagues SET enabled = 0')
-    const same = connectionsSchema.parse(
-      (await ask('ana', '/espn', { swid: SWID, espnS2: S2 })).json,
-    )
-    expect(same.espn?.movesEnabled).toBe(true)
-    expect(same.leagues[0].enabled).toBe(false)
-    profile([12, 'Old Friends'])
-    const other = connectionsSchema.parse(
-      (
-        await ask('ana', '/espn', {
-          swid: SWID.replace('0D3C', 'FFFF'),
-          espnS2: S2,
-        })
-      ).json,
-    )
-    expect(other.espn?.movesEnabled).toBe(false)
-    expect(other.leagues.map((l) => l.name)).toEqual(['Old Friends'])
-  })
-
   const FAN = 'https://fan.api.espn.com'
   const READS = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/'
   const LEAGUES = `${READS}ffl/`
@@ -689,6 +667,69 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
       teams: [{ id: 4, name: 'Mine', owners: [owner] }],
       schedule: [],
     })
+
+  const OTHER = SWID.replace('0D3C', 'FFFF')
+  /** Everything kept for ESPN, as it stands in the database. */
+  const stored = () =>
+    JSON.stringify([
+      sqlite.query('SELECT * FROM espn_accounts').all(),
+      sqlite.query('SELECT * FROM fantasy_leagues').all(),
+    ])
+  const office11 = async () => {
+    profile([11, 'Office League'])
+    on(READS, () => office())
+    await ask('ana', '/espn', { swid: SWID, espnS2: S2 })
+    sqlite.run('UPDATE espn_accounts SET moves_enabled = 1')
+    sqlite.run('UPDATE fantasy_leagues SET enabled = 0')
+  }
+
+  it('signs in again to the same ESPN account and keeps all of it', async () => {
+    await office11()
+    const before = stored()
+    const same = connectionsSchema.parse(
+      (await ask('ana', '/espn', { swid: SWID, espnS2: `${S2}2` })).json,
+    )
+    expect(same.reconnects).toBe(true)
+    expect(same.espn?.movesEnabled).toBe(true)
+    expect(same.leagues).toMatchObject([
+      { name: 'Office League', enabled: false },
+    ])
+    expect(stored()).not.toBe(before)
+  })
+
+  it('loses nothing to a sign-in that fails, or isn’t theirs', async () => {
+    await office11()
+    const before = stored()
+    const again = (swid: string) => ask('ana', '/espn', { swid, espnS2: S2 })
+    const unmoved = async (swid: string, words: string) => {
+      expect(said(await again(swid))).toContain(words)
+      expect(stored()).toBe(before)
+    }
+    await unmoved(SWID.replace(/[{}]/g, ''), 'hadn’t finished signing you in')
+    await unmoved(OTHER, 'different ESPN account, so nothing was changed')
+    on(READS, refused)
+    await unmoved(SWID, 'didn’t accept that sign-in')
+    on(READS, () => new Response('', { status: 400 }))
+    await unmoved(SWID, 'didn’t answer')
+    on(FAN, () => new Response('', { status: 400 }))
+    await unmoved(SWID, 'didn’t answer')
+    // No profile, so the league kept here is what's asked for.
+    on(FAN, () => new Response('', { status: 404 }))
+    on(READS, refused)
+    await unmoved(SWID, 'didn’t accept that sign-in')
+  })
+
+  it('takes another ESPN account when there’s nothing to lose', async () => {
+    profile()
+    await ask('ana', '/espn', { swid: SWID, espnS2: S2 })
+    sqlite.run('UPDATE espn_accounts SET moves_enabled = 1')
+    profile([12, 'Old Friends'])
+    const other = connectionsSchema.parse(
+      (await ask('ana', '/espn', { swid: OTHER, espnS2: S2 })).json,
+    )
+    expect(other.espn?.movesEnabled).toBe(false)
+    expect(other.leagues.map((l) => l.name)).toEqual(['Old Friends'])
+  })
 
   it('won’t take a visitor’s SWID for the one that goes with espn_s2', async () => {
     // What the app sent when it closed ESPN's page between the two.

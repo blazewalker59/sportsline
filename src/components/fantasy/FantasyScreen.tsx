@@ -77,6 +77,10 @@ export function FantasyScreen() {
   )
 }
 
+/** What goes with an account's leagues, some of it kept nowhere else. */
+const LETTING_GO = (name: string) =>
+  `Disconnect ${name}? Sportsline deletes its leagues and what only Sportsline kept with them: your Who Has? answers, the moves you made here and your Matchups’ score charts. Connecting again brings back the leagues, not those.`
+
 /** ESPN and Sleeper: each connected or not, connected from right here. */
 function Connections() {
   const espn = useEspnConnection()
@@ -116,10 +120,7 @@ function Connections() {
       data: espn.data,
       detail: espn.data ? failure(espn.data) : 'Not connected',
       disconnect: () => {
-        if (
-          window.confirm('Disconnect ESPN and delete its cookies and leagues?')
-        )
-          disconnectEspn.mutate()
+        if (window.confirm(LETTING_GO('ESPN'))) disconnectEspn.mutate()
       },
     },
     {
@@ -132,8 +133,7 @@ function Connections() {
             .join(' · ')
         : 'Not connected',
       disconnect: () => {
-        if (window.confirm('Disconnect Sleeper and remove its leagues?'))
-          disconnectSleeper.mutate()
+        if (window.confirm(LETTING_GO('Sleeper'))) disconnectSleeper.mutate()
       },
     },
   ]
