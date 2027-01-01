@@ -143,6 +143,33 @@ describe.skipIf(!isBun || process.env.SEALED_ROWS)('rolling it out', () => {
     expect(await browse(db, [])).not.toContain('madeupcat')
   })
 
+  it('looks for a key once a minute, whether or not there is one', async () => {
+    registerSealing(env)
+    const reads = vi.spyOn(db, 'select')
+    await sealer(db, 'bob')
+    await sealer(db, 'bob')
+    expect(reads).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + MINUTE)
+    await sealer(db, 'bob')
+    expect(reads).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens what’s sealed with what was remembered from before', async () => {
+    env.SEAL_ROWS = 'owner'
+    await sweep()
+    vi.setSystemTime(Date.now() + 5 * MINUTE)
+    // Remembered just before the first row moves: a key, and rows all plain.
+    const before = await sealer(db, 'ann')
+    await sweepSealing(env)
+    expect(await stateFor('ann')).toBe('moving')
+    const row = await db
+      .select()
+      .from(t.predictions)
+      .where(before.is(t.predictions.id, `ann~${MARKET}`))
+      .get()
+    expect(before.maybe(t.predictions, row)?.title).toBe('Harbor City wins')
+  })
+
   it('keeps the Record in the order it was', async () => {
     const { readPredictionRecord } = await import('@/lib/kalshi/read')
     const record = async () =>
