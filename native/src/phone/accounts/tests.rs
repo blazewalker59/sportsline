@@ -60,6 +60,8 @@ fn each_way_asks_the_servers_own_address() {
     let c = Call::Espn { swid: Secret("{a}".into()), s2: Secret("b%2F".into()) };
     assert_eq!(sent(c), (at("espn"), json!({ "swid": "{a}", "espnS2": "b%2F" })));
     assert_eq!(sent(Call::Sleeper("me".into())), (at("sleeper"), json!({ "username": "me" })));
+    let link = "https://fantasy.espn.com/football/league/join?leagueId=1";
+    assert_eq!(sent(Call::AddLeague(Secret(link.into()))), (at("leagues"), json!({ "url": link })));
     for a in Account::ALL {
         assert_eq!(sent(Call::Disconnect(a)).0, at(&format!("{}/disconnect", a.slug())));
     }
@@ -207,4 +209,46 @@ fn a_key_for_its_id_is_caught_here() {
 fn a_standing_a_later_server_adds_is_trouble() {
     let c: Connections = serde_json::from_value(connected(json!({ "espn": { "state": "resting" } }))).unwrap();
     assert_eq!(c.espn.unwrap().state, Standing::Trouble);
+}
+
+#[test]
+fn what_espn_said_of_their_leagues_is_read_and_an_older_server_says_nothing() {
+    let espn = |more: Value| {
+        let mut v = json!({ "state": "ok", "syncedAt": null, "movesEnabled": false });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::from_value::<Connections>(connected(json!({ "espn": v }))).unwrap()
+    };
+    let profile = |more| espn(more).espn.unwrap().profile;
+    assert_eq!(profile(json!({})), None);
+    assert_eq!(profile(json!({ "profile": null })), None);
+    assert_eq!(profile(json!({ "profile": "none" })), Some(Profile::None));
+    assert_eq!(profile(json!({ "profile": "read" })), Some(Profile::Read));
+    assert_eq!(profile(json!({ "profile": "something later" })), Some(Profile::Unread));
+    assert!(!espn(json!({})).adds_leagues);
+}
+
+#[test]
+fn a_league_added_by_its_link_shows_or_says_why_not() {
+    let mut s = new_person();
+    let espn = json!({ "state": "ok", "syncedAt": null, "movesEnabled": false, "profile": "none" });
+    s.phone.accounts.known = Known::Yes(serde_json::from_value(connected(json!({ "espn": espn, "addsLeagues": true }))).unwrap());
+    at(&mut s, Account::Espn, Step::Done);
+    add_league(&mut s);
+    assert!(s.phone.accounts.link.why.is_some() && !s.phone.accounts.link.adding, "nothing was pasted");
+    s.phone.accounts.link.url = TextEdit::new("https://fantasy.espn.com/football/league?leagueId=1");
+    add_league(&mut s);
+    // The demo turns it down at once; a server takes a moment.
+    assert!(s.phone.accounts.link.why.as_deref().is_some_and(|w| w.contains("demo")));
+    (s.phone.accounts.link.adding, s.phone.accounts.link.why) = (true, None);
+    let call = || Call::AddLeague(Secret("https://fantasy.espn.com/football/league?leagueId=1".into()));
+    answered(&mut s, 0, call(), Err(no(400, "A different ESPN account.")));
+    let l = &s.phone.accounts;
+    assert_eq!((l.link.why.as_deref(), l.link.adding, l.step), (Some("A different ESPN account."), false, Step::Done));
+    assert!(!l.link.url.text.is_empty(), "it can be tried again");
+    let league = json!({ "id": "a", "provider": "espn", "sport": "football", "name": "Office League", "teamName": null, "enabled": true });
+    let now = connected(json!({ "espn": espn, "addsLeagues": true, "leagues": [league] }));
+    answered(&mut s, 0, call(), Ok(now));
+    assert_eq!(s.notice.as_ref().map(|n| n.text.as_str()), Some("Office League is added."));
+    let l = &s.phone.accounts;
+    assert!(l.link.url.text.is_empty() && l.yes().unwrap().leagues.len() == 1);
 }

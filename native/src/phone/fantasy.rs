@@ -572,9 +572,12 @@ fn league_score(m: &Matchup, k: Sig) -> El {
 /// What the leagues are read from. Connecting and leaving are the web's.
 /// Where the leagues come from: each opens its own screen.
 fn connections(s: &State, all: &Fantasy, k: Sig) -> El {
+    let known = s.phone.accounts.yes();
+    let none = |a: Account| known.is_some_and(|c| c.leagues_of(a).next().is_none());
     let said = |is: Option<(&str, bool)>, a: Account| match is {
         Some(("error", _)) if accounts::lapsed(s, "fantasy").contains(&a) => "Sign in again",
         Some(("error", _)) => "Not answering",
+        Some((_, true)) if none(a) => "No leagues",
         Some((_, true)) => "Connected",
         Some(_) => "Reading…",
         None => "Not connected",
@@ -584,7 +587,15 @@ fn connections(s: &State, all: &Fantasy, k: Sig) -> El {
     let list = panel(k)
         .child(super::player::ruled(accounts::view::row_of(Account::Espn, said(espn, Account::Espn), k), false, k))
         .child(accounts::view::row_of(Account::Sleeper, said(sleeper, Account::Sleeper), k));
-    col().key("connections").w_full().min_w(0.0).gap(6.0).child(section_label("Connections", None, None, k)).child(list)
+    let link = &s.phone.accounts.link;
+    let add = known.and_then(|c| accounts::view::add_league(&s.phone.accounts, c, k)).map(|form| {
+        if link.open || link.adding {
+            return el().w_full().min_w(0.0).pt(10.0).child(form);
+        }
+        let key = nav::small_key("link-open", "Add a league by its link", k).on_press(|s: &mut State| s.phone.accounts.link.open = true);
+        row().pt(10.0).child(key)
+    });
+    col().key("connections").w_full().min_w(0.0).gap(6.0).child(section_label("Connections", None, None, k)).child(list).children(add)
 }
 
 // ---------------------------------------------------------------- Who Has?

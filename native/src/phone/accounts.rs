@@ -84,6 +84,20 @@ pub struct Connection {
     pub trade_key: bool,
     #[serde(default)]
     pub moves_enabled: bool,
+    /// ESPN's: how the last look for leagues went. Not said by an older server.
+    #[serde(default)]
+    pub profile: Option<Profile>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Profile {
+    Read,
+    /// ESPN has no Fantasy profile for that sign-in.
+    None,
+    /// ESPN didn't answer. (And anything a later server says.)
+    #[serde(other)]
+    Unread,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -108,6 +122,9 @@ pub struct Connections {
     pub leagues: Vec<FoundLeague>,
     #[serde(default)]
     pub kalshi_ways: Vec<String>,
+    /// A league can be added by its link.
+    #[serde(default)]
+    pub adds_leagues: bool,
 }
 
 impl Connections {
@@ -142,11 +159,20 @@ impl fmt::Debug for Secret {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Call {
     KalshiSignIn,
-    KalshiFinish { code: Secret, state: Secret, iss: Option<String> },
+    KalshiFinish {
+        code: Secret,
+        state: Secret,
+        iss: Option<String>,
+    },
     KalshiKey,
     KalshiKeyFinish(String),
-    Espn { swid: Secret, s2: Secret },
+    Espn {
+        swid: Secret,
+        s2: Secret,
+    },
     Sleeper(String),
+    /// A league, by its link.
+    AddLeague(Secret),
     Disconnect(Account),
 }
 
@@ -155,6 +181,8 @@ impl Call {
         match self {
             Call::Espn { .. } => Account::Espn,
             Call::Sleeper(_) => Account::Sleeper,
+            Call::AddLeague(link) if link.0.contains("sleeper.") => Account::Sleeper,
+            Call::AddLeague(_) => Account::Espn,
             Call::Disconnect(a) => *a,
             _ => Account::Kalshi,
         }
@@ -174,6 +202,7 @@ impl Call {
             Call::KalshiKeyFinish(id) => ("kalshi/key/finish".into(), json!({ "keyId": id })),
             Call::Espn { swid, s2 } => ("espn".into(), json!({ "swid": swid.0, "espnS2": s2.0 })),
             Call::Sleeper(name) => ("sleeper".into(), json!({ "username": name })),
+            Call::AddLeague(link) => ("leagues".into(), json!({ "url": link.0 })),
             Call::Disconnect(a) => (format!("{}/disconnect", a.slug()), json!({})),
         };
         post(t, &format!("/api/v1/connections/{path}"), key, &body).map(Option::unwrap_or_default)
@@ -205,6 +234,7 @@ pub fn demo() -> Connections {
             })
             .collect(),
         kalshi_ways: vec!["sign-in".into(), "key".into()],
+        adds_leagues: false,
     }
 }
 
@@ -261,6 +291,17 @@ pub struct Look {
     /// Our public key, to paste into Kalshi, and whether it has been copied.
     pub public_key: Option<String>,
     pub copied: bool,
+    pub link: Link,
+}
+
+/// A league being added by its link: on ESPN's and Sleeper's screens, and under Fantasy.
+#[derive(Default)]
+pub struct Link {
+    pub url: TextEdit,
+    /// Under Fantasy it's asked for first.
+    pub open: bool,
+    pub adding: bool,
+    pub why: Option<String>,
 }
 
 impl Look {
@@ -284,6 +325,8 @@ impl Look {
         (self.on, self.step, self.why) = (Some(on), Step::Start, None);
         (self.other_way, self.begin, self.copied, self.replacing) = (false, false, false, false);
         (self.username, self.key_id) = Default::default();
+        // One on its way is still waited for.
+        (self.link.url, self.link.why) = Default::default();
     }
 
     fn back_to(&mut self, step: Step, why: impl Into<Option<String>>) {
@@ -357,6 +400,48 @@ pub fn finish_sleeper(s: &mut State) {
         return;
     }
     attempt(s, Call::Sleeper(name));
+}
+
+pub fn add_league(s: &mut State) {
+    let link = &mut s.phone.accounts.link;
+    let url = link.url.text.trim().to_string();
+    if link.adding {
+        return;
+    }
+    if url.is_empty() {
+        link.why = Some("Paste the league’s link first.".into());
+        return;
+    }
+    (link.adding, link.why) = (true, None);
+    call(s, Call::AddLeague(Secret(url)));
+}
+
+/// It's there, or why it isn't. Neither changes the account's own screen.
+fn league_added(s: &mut State, c: &Call, r: Result<Value, ActionError>) {
+    s.phone.accounts.link.adding = false;
+    let now = r.map(|v| serde_json::from_value::<Connections>(v).ok());
+    match now {
+        Ok(Some(now)) => {
+            let had = s.phone.accounts.yes().map(|c| c.leagues.clone()).unwrap_or_default();
+            let new = now.leagues.iter().find(|l| had.iter().all(|h| h.id != l.id));
+            let text = new.map_or("That league was here already. It’s on.".to_string(), |l| format!("{} is added.", l.name));
+            s.notice = Some(Notice { text, scope: None });
+            s.phone.accounts.link = Link::default();
+            s.phone.accounts.known = Known::Yes(now);
+            reload(s, c.account());
+        }
+        Ok(None) => read(s),
+        Err(ActionError::Unauthorized) => s.fail(&ActionError::Unauthorized),
+        Err(e) => {
+            log::info("accounts", format!("league link refused: {}", kind(&e)));
+            let lost = matches!(e, ActionError::Uncertain(_));
+            s.phone.accounts.link.why =
+                Some(if lost { "Couldn’t reach Sportsline. Check your connection and try again.".into() } else { e.user_message() });
+            if lost {
+                read(s);
+            }
+        }
+    }
 }
 
 pub fn disconnect(s: &mut State) {
@@ -565,6 +650,9 @@ pub fn were_read(s: &mut State, r: Result<Connections, Error>) {
 }
 
 pub fn answered(s: &mut State, turn: u64, c: Call, r: Result<Value, ActionError>) {
+    if matches!(c, Call::AddLeague(_)) {
+        return league_added(s, &c, r);
+    }
     let a = c.account();
     let here = s.phone.accounts.turn == turn;
     let value = match r {

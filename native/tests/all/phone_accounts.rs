@@ -129,3 +129,42 @@ fn an_expired_sign_in_is_put_right_from_its_tab() {
         assert!(matches!(rt.state.phone.nav.top(), Page::Account(x) if *x == a));
     }
 }
+
+#[test]
+fn no_leagues_says_which_kind_and_offers_a_link() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    for (scene, words) in [
+        ("espn/none", "lists no leagues this season"),
+        ("espn/no-profile", "sign in again with the account"),
+        ("espn/unread", "didn’t answer"),
+        ("espn/on-none", "sign in again with the account"),
+    ] {
+        rt.update(|s, tx| {
+            nav::home(s, tx);
+            scenes::account(s, scene, tx);
+        });
+        slide(&mut rt);
+        let all = said(&rt);
+        assert!(all.contains(words), "{scene}: {all}");
+        assert!(!all.contains("You’re signed in"), "{scene}: nothing proves that");
+        assert!(rect(&rt, "account-another").is_some() && rect(&rt, "league-link").is_some(), "{scene}");
+    }
+}
+
+#[test]
+fn fantasy_takes_a_leagues_link_where_the_server_does() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, tx| nav::open(s, Page::Fantasy, tx));
+    slide(&mut rt);
+    assert!(rect(&rt, "link-open").is_none(), "an older server can't");
+    rt.update(|s, _| {
+        if let Known::Yes(c) = &mut s.phone.accounts.known {
+            c.adds_leagues = true;
+        }
+    });
+    slide(&mut rt);
+    assert!(rect(&rt, "league-link").is_none());
+    rt.click("link-open");
+    slide(&mut rt);
+    assert!(rect(&rt, "league-link").is_some() && rect(&rt, "link-add").is_some());
+}

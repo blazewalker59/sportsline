@@ -2,11 +2,11 @@
 
 use rune::{TextEdit, Tx};
 
-use super::{Account, Connection, Connections, FoundLeague, Known, Standing, Step};
+use super::{Account, Connection, Connections, FoundLeague, Known, Profile, Standing, Step};
 use crate::app::{Load, State};
 
 /// Every state an account's screen has.
-pub const ALL: [&str; 26] = [
+pub const ALL: [&str; 31] = [
     "kalshi/start",
     "kalshi/again",
     "kalshi/failed",
@@ -27,6 +27,11 @@ pub const ALL: [&str; 26] = [
     "espn/trying",
     "espn/done",
     "espn/none",
+    "espn/no-profile",
+    "espn/unread",
+    "espn/link-wrong",
+    "espn/adding",
+    "espn/on-none",
     "espn/on",
     "espn/leaving",
     "sleeper/start",
@@ -41,7 +46,7 @@ fn league(id: &str, provider: &str, sport: &str, name: &str) -> FoundLeague {
 
 /// Someone new: nothing connected, on a server that can.
 fn nobody() -> Connections {
-    Connections { kalshi_ways: vec!["sign-in".into(), "key".into()], ..Connections::default() }
+    Connections { kalshi_ways: vec!["sign-in".into(), "key".into()], adds_leagues: true, ..Connections::default() }
 }
 
 fn new_person(s: &mut State) {
@@ -99,14 +104,20 @@ pub fn account(s: &mut State, what: &str, tx: &mut Tx) {
         "trouble" => Standing::Trouble,
         _ => Standing::Ok,
     };
-    let on = Connection { state, username: (a == Account::Sleeper).then(|| "sampleuser".into()), ..Connection::default() };
-    if matches!(how, "again" | "trouble" | "done" | "none" | "on" | "leaving") {
+    let profile = (a == Account::Espn).then_some(match how {
+        "no-profile" | "on-none" => Profile::None,
+        "unread" => Profile::Unread,
+        _ => Profile::Read,
+    });
+    let on = Connection { state, username: (a == Account::Sleeper).then(|| "sampleuser".into()), profile, ..Connection::default() };
+    let none = matches!(how, "none" | "no-profile" | "unread" | "link-wrong" | "adding" | "on-none");
+    if none || matches!(how, "again" | "trouble" | "done" | "on" | "leaving") {
         match a {
             Account::Kalshi => now.kalshi = Some(on),
             Account::Espn => now.espn = Some(on),
             Account::Sleeper => now.sleeper = Some(on),
         }
-        if a != Account::Kalshi && how != "none" {
+        if a != Account::Kalshi && !none {
             now.leagues = vec![
                 league("fl_a", a.slug(), "football", "Sunday Scaries"),
                 league("fl_b", a.slug(), "basketball", "The Office League of Extraordinary Gentlemen"),
@@ -120,7 +131,8 @@ pub fn account(s: &mut State, what: &str, tx: &mut Tx) {
         "opening" => Step::Opening,
         "trying" => Step::Trying,
         "key" | "key-copied" | "key-wrong" => Step::Key,
-        "done" | "none" => Step::Done,
+        "on-none" => Step::Start,
+        _ if none || how == "done" => Step::Done,
         "leaving" => Step::Leaving,
         _ => Step::Start,
     };
@@ -140,6 +152,14 @@ pub fn account(s: &mut State, what: &str, tx: &mut Tx) {
                 _ => "Kalshi’s sign-in didn’t finish. Try again.".into(),
             });
         }
+        "link-wrong" => {
+            l.link.url = TextEdit::new("https://fantasy.espn.com/football/league/join?leagueId=1&inviteId=made-up");
+            l.link.why = Some(
+                "ESPN won’t show that league to the account you connected. If you’re in it, you’re signed in to a different ESPN account."
+                    .into(),
+            );
+        }
+        "adding" => l.link.adding = true,
         "wrong" => {
             l.username = TextEdit::new("nobody-by-this-name");
             l.why = Some("Sleeper has no user by that name. Check the spelling.".into());

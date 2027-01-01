@@ -112,10 +112,14 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
         let d = c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain
         return d == "espn.com" || d.hasSuffix(".espn.com") || (host == "127.0.0.1" && d == host)
       }
-      // A visitor has a SWID too; `espn_s2` comes only with signing in, and with one that's theirs.
-      guard let swid = ours.first(where: { $0.name == "SWID" })?.value, let s2 = ours.first(where: { $0.name == "espn_s2" })?.value, !swid.isEmpty, s2.count > 20 else { return }
+      // ESPN gives every visitor to this page a SWID, and signing in sets `espn_s2` a moment before the SWID that goes
+      // with it. Theirs has braces and a visitor's hasn't: taken too soon, the two are different people's.
+      let swids = ours.filter { $0.name == "SWID" }.map { $0.value.removingPercentEncoding ?? $0.value }
+      guard let swid = swids.first(where: { $0.hasPrefix("{") && $0.hasSuffix("}") && $0.count > 30 }),
+        let s2 = ours.first(where: { $0.name == "espn_s2" && $0.value.count > 20 })?.value
+      else { return }
       // `espn_s2` goes as it is: the server decodes it.
-      self.finish((swid.removingPercentEncoding ?? swid, s2))
+      self.finish((swid, s2))
     }
   }
 

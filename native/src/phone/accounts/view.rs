@@ -8,7 +8,7 @@ use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use super::super::kalshi::{link_key, switch};
 use super::super::player::ruled;
 use super::super::{Frame, TOUCH, fantasy, icons, nav, wide_key, wide_key_with};
-use super::{Account, Connection, Connections, Known, Look, Standing, Step};
+use super::{Account, Connection, Connections, Known, Look, Profile, Standing, Step};
 use crate::app::{Load, State};
 use crate::config::{Config, Dev};
 use crate::timeline::Narrow;
@@ -140,7 +140,7 @@ pub fn page(s: &State, a: Account, f: Frame) -> El {
         Known::Yes(c) => match (l.step, c.of(a)) {
             (Step::Opening | Step::Sheet | Step::Trying | Step::Disconnecting, _) => busy(l.step, a, k),
             (Step::Key, _) => key_way(l, k),
-            (Step::Done, Some(_)) => done(c, a, k),
+            (Step::Done, Some(is)) if is.state != Standing::Reconnect => done(l, c, a, is, k),
             (_, Some(is)) if is.state != Standing::Reconnect && !l.replacing => standing(l, c, a, is, k),
             (_, is) => way_in(l, a, is.is_some() && !l.replacing, k),
         },
@@ -195,19 +195,20 @@ fn head(title: &str, line: Option<&str>, k: Sig) -> El {
 }
 
 fn trouble(l: &Look, k: Sig) -> Option<El> {
-    let why = l.why.clone()?;
-    Some(
-        well(row(), k)
-            .key("account-why")
-            .role("alert")
-            .label(why.clone())
-            .w_full()
-            .min_w(0.0)
-            .px(14.0)
-            .py(12.0)
-            .radius(14.0)
-            .child(wrapping(why).font(TEXT_SM).color(k.fg).w(0.0).grow(1.0)),
-    )
+    Some(said_why("account-why", l.why.clone()?, k))
+}
+
+fn said_why(key: &'static str, why: String, k: Sig) -> El {
+    well(row(), k)
+        .key(key)
+        .role("alert")
+        .label(why.clone())
+        .w_full()
+        .min_w(0.0)
+        .px(14.0)
+        .py(12.0)
+        .radius(14.0)
+        .child(wrapping(why).font(TEXT_SM).color(k.fg).w(0.0).grow(1.0))
 }
 
 /// Not connected, or signed out by the service: the one key, and what it lets Sportsline do.
@@ -354,13 +355,13 @@ fn key_way(l: &Look, k: Sig) -> El {
 }
 
 /// It worked: what came over, and on to the tab.
-fn done(c: &Connections, a: Account, k: Sig) -> El {
+fn done(l: &Look, c: &Connections, a: Account, is: &Connection, k: Sig) -> El {
     let n = c.leagues_of(a).count();
     let (title, line) = match a {
         Account::Kalshi => {
             ("Kalshi is connected".to_string(), "Your open positions are in Predictions, and update by themselves.".to_string())
         }
-        _ if n == 0 => return none_found(a, k),
+        _ if n == 0 => return none_found(l, c, a, is, k),
         _ => (
             format!("{} is connected", a.name()),
             format!("{} found. Turn off any you don’t want here.", if n == 1 { "1 league".into() } else { format!("{n} leagues") }),
@@ -379,19 +380,77 @@ fn done(c: &Connections, a: Account, k: Sig) -> El {
     body
 }
 
-/// Their account is fine; there's nothing in it for this season.
-fn none_found(a: Account, k: Sig) -> El {
+/// Why there are no leagues, as far as is known: which, and what to make of it. ESPN's profile answers without the
+/// sign-in, so nobody's told they're signed in.
+fn why_none(a: Account, is: &Connection) -> (&'static str, String) {
+    match (a, is.profile) {
+        (Account::Espn, Some(Profile::None)) => (
+            "No Fantasy profile",
+            "ESPN has no Fantasy profile for that sign-in. If you play on ESPN, sign in again with the account your leagues are on.".into(),
+        ),
+        (Account::Espn, Some(Profile::Unread)) => (
+            "Couldn’t check your leagues",
+            "ESPN didn’t answer when Sportsline looked for them. It looks again within the hour, or when you pull down on Fantasy.".into(),
+        ),
+        _ => {
+            ("No leagues found", format!("{} lists no leagues this season for this account. A new one shows up here by itself.", a.name()))
+        }
+    }
+}
+
+fn another_name(a: Account, is: &Connection) -> String {
+    if is.profile == Some(Profile::None) { format!("Sign in to {} again", a.name()) } else { format!("Use another {} account", a.name()) }
+}
+
+/// Connected, and nothing came over: what's known of why, and each way on.
+fn none_found(l: &Look, c: &Connections, a: Account, is: &Connection, k: Sig) -> El {
     let other = if a == Account::Espn { Account::Sleeper } else { Account::Espn };
-    let line = format!("You’re signed in, but this {} account has no leagues this season. A new one shows up here by itself.", a.name());
-    col().key("account-none").w_full().gap(20.0).child(head("No leagues found", Some(&line), k)).child(
-        col()
-            .w_full()
-            .gap(10.0)
-            .child(wide_key("account-another", &format!("Use another {} account", a.name()), true, k).on_press(super::another))
-            .child(
-                wide_key("account-other", &format!("Connect {}", other.name()), false, k)
-                    .on_press(move |s: &mut State, tx: &mut Tx| super::switch_to(s, other, tx)),
-            ),
+    let (title, line) = why_none(a, is);
+    let mut keys = col().w_full().gap(10.0).child(wide_key("account-another", &another_name(a, is), true, k).on_press(super::another));
+    if c.of(other).is_none() {
+        keys = keys.child(
+            wide_key("account-other", &format!("Connect {}", other.name()), false, k)
+                .on_press(move |s: &mut State, tx: &mut Tx| super::switch_to(s, other, tx)),
+        );
+    }
+    col().key("account-none").w_full().gap(20.0).child(head(title, Some(&line), k)).child(keys).children(add_league(l, c, k))
+}
+
+/// A league by its link, for one that didn't come over by itself. Not offered by a server that can't.
+pub fn add_league(l: &Look, c: &Connections, k: Sig) -> Option<El> {
+    if !c.adds_leagues || (c.espn.is_none() && c.sleeper.is_none()) {
+        return None;
+    }
+    let paste = nav::small_key("link-paste", "Paste", k).on_press(|_: &mut State, tx: &mut Tx| {
+        tx.read_clipboard(|s: &mut State, c: &rune::ClipboardContent, _| {
+            let t = c.text().trim();
+            let link = &mut s.phone.accounts.link;
+            if t.is_empty() {
+                link.why = Some("There’s no link to paste. Copy the league’s first.".into());
+            } else {
+                (link.url, link.why) = (TextEdit::new(t), None);
+            }
+        });
+    });
+    let input = field(&l.link.url, "league-link", "League link", |s| &mut s.phone.accounts.link.url, super::add_league, k);
+    let go = if l.link.adding {
+        wide_key("link-add", "Adding…", false, k).role("status")
+    } else {
+        wide_key("link-add", "Add league", false, k).on_press(|s: &mut State, tx: &mut Tx| {
+            tx.blur();
+            super::add_league(s);
+        })
+    };
+    let words = head_small("Add a league by its link", "From its page on ESPN or Sleeper, or an invite shared from ESPN’s app.", k);
+    Some(
+        panel(k)
+            .key("add-league")
+            .padding(16.0)
+            .gap(14.0)
+            .child(row().w_full().min_w(0.0).gap(8.0).items_start().child(words.w(0.0).grow(1.0)).child(paste))
+            .child(input)
+            .children(l.link.why.clone().map(|why| said_why("link-why", why, k)))
+            .child(go),
     )
 }
 
@@ -448,8 +507,16 @@ fn standing(l: &Look, c: &Connections, a: Account, is: &Connection, k: Sig) -> E
     if a != Account::Kalshi {
         body = body.child(match leagues(c, a, k) {
             Some(list) => col().w_full().gap(6.0).child(section_label("Leagues", None, None, k)).child(list),
-            None => wrapping("No leagues this season. A new one shows up here by itself.").font(TEXT_SM).color(k.muted),
+            None => {
+                let (title, line) = why_none(a, is);
+                head_small(title, &line, k).key("account-none")
+            }
         });
+        if c.leagues_of(a).next().is_none() && a == Account::Espn {
+            let again = wide_key("account-another", &another_name(a, is), true, k).on_press(super::another);
+            body = body.child(again);
+        }
+        body = body.children(add_league(l, c, k));
     }
     body = body.child(match a {
         // What was switched on elsewhere isn't denied here.
