@@ -1,30 +1,166 @@
 // ESPN's own sign-in page, in a sheet over the app (src/phone/accounts.rs). ESPN has no sign-in for other apps, so what
-// its site keeps in the browser once someone is signed in (two cookies) is what reads their leagues. The browser here
-// keeps nothing: it starts empty, and all of it goes when the sheet closes. The password goes to ESPN alone, and
-// neither cookie is ever logged.
+// its site keeps in the browser once someone is signed in is what reads their leagues: `espn_s2`, and the SWID that goes
+// with it. The browser here keeps nothing: it starts empty, and all of it goes when the sheet closes. The password goes to
+// ESPN alone, and nothing it keeps is ever logged.
+//
+// ESPN's page is empty but for the form it lays over itself. Signing in takes the form away and goes to an http address,
+// and the SWID may only be the signed-in one on the page after that. So the sheet doesn't wait for that page: once the form
+// has done its work, a cover goes over it, an ordinary ESPN page finishes the sign-in behind it, and every SWID seen is put
+// to ESPN with the `espn_s2` (`EspnProof`). There's a clock on all of it, and never a blank page.
 
+import OSLog
 import UIKit
 import WebKit
 
 private typealias Done = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void
 
+/// Where things are. A development build can have a stand-in on this Mac for all of it, for trying it with no account.
+private struct Places {
+  var login = URL(string: "https://www.espn.com/login")!
+  /// An ordinary page that signs its visitor in.
+  var home = URL(string: "https://www.espn.com/fantasy/")!
+  var fans = "https://fan.api.espn.com/apis/v2/fans/"
+  var games = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/"
+
+  static let now: Places = {
+    #if DEBUG
+    if let t = ProcessInfo.processInfo.environment["SPORTSLINE_ESPN"], t.hasPrefix("http://127.0.0.1:"), let u = URL(string: t) {
+      let at = "http://127.0.0.1:\(u.port ?? 80)"
+      return Places(login: u, home: URL(string: at + "/home" + (u.query.map { "?" + $0 } ?? ""))!, fans: at + "/fans/", games: at + "/games/")
+    }
+    #endif
+    return Places()
+  }()
+
+  /// ESPN's own, or its stand-in's.
+  func espns(_ host: String) -> Bool { host == "espn.com" || host.hasSuffix(".espn.com") || (host == "127.0.0.1" && login.host == host) }
+}
+
+/// Whether ESPN takes an `espn_s2` with a SWID, by asking it. Nothing about how either looks says so.
+private struct EspnProof {
+  enum Verdict: String {
+    /// It has a fan profile, and a private league opened (or there was none to try).
+    case good
+    /// ESPN has no fan profile for that SWID: a visitor's, or someone's who never played.
+    case nobody
+    /// The profile is there, but none of its leagues opens with this `espn_s2`.
+    case refused
+    /// ESPN didn't say.
+    case unknown
+  }
+
+  private static let web: URLSession = {
+    let c = URLSessionConfiguration.ephemeral
+    c.httpShouldSetCookies = false
+    c.httpCookieAcceptPolicy = .never
+    c.timeoutIntervalForRequest = 5
+    // ESPN turns away what doesn't say it's a browser.
+    c.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"]
+    return URLSession(configuration: c)
+  }()
+
+  private static func get(_ url: String, _ cookie: String?) async -> (Int, Any?) {
+    guard let u = URL(string: url) else { return (0, nil) }
+    var r = URLRequest(url: u)
+    r.setValue("application/json", forHTTPHeaderField: "accept")
+    if let cookie { r.setValue(cookie, forHTTPHeaderField: "cookie") }
+    guard let (data, answer) = try? await web.data(for: r) else { return (0, nil) }
+    return ((answer as? HTTPURLResponse)?.statusCode ?? 0, try? JSONSerialization.jsonObject(with: data))
+  }
+
+  /// `swid` with its braces; `s2` as the cookie has it.
+  static func ask(_ swid: String, _ s2: String, _ at: Places) async -> Verdict {
+    let cookie = "SWID=\(swid); espn_s2=\(s2)"
+    let bare = swid.trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
+    var (said, profile): (Int, Any?) = (0, nil)
+    for id in ["%7B\(bare)%7D", bare] {
+      (said, profile) = await get("\(at.fans)\(id)?displayEvents=true&displayNow=true&context=fantasy&source=espn&lang=en&region=us", cookie)
+      if said != 404 { break }
+    }
+    if said == 404 { return .nobody }
+    if said == 401 { return .refused }
+    guard said == 200 else { return .unknown }
+    // The profile opens for anyone who has the SWID. A private league opens only for the two together.
+    var (turned, opened) = (0, 0)
+    let all = leagues(profile).prefix(3)
+    for l in all {
+      let url = "\(at.games)\(l)?view=mSettings"
+      async let with = get(url, cookie).0
+      async let without = get(url, nil).0
+      let (w, o) = await (with, without)
+      if w == 200, o == 401 { return .good }
+      if w == 200 { opened += 1 }
+      if w == 401 { turned += 1 }
+    }
+    if opened > 0 || all.isEmpty { return .good }
+    return turned > 0 ? .refused : .unknown
+  }
+
+  /// The leagues a fan profile lists, as the API's path to each, this year's first.
+  private static func leagues(_ profile: Any?) -> [String] {
+    let prefs = (profile as? [String: Any])?["preferences"] as? [[String: Any]] ?? []
+    func number(_ v: Any?) -> Int? { (v as? Int) ?? (v as? String).flatMap(Int.init) }
+    let found: [(Int, String)] = prefs.compactMap { p in
+      guard let e = (p["metaData"] as? [String: Any])?["entry"] as? [String: Any], let season = number(e["seasonId"]),
+        let game = number(e["gameId"]).flatMap({ [1: "ffl", 2: "flb", 3: "fba"][$0] }) ?? (e["abbrev"] as? String).map({ $0.lowercased() }),
+        ["ffl", "flb", "fba"].contains(game),
+        let id = (e["groups"] as? [[String: Any]])?.lazy.compactMap({ number($0["groupId"]) }).first
+      else { return nil }
+      return (season, "\(game)/seasons/\(season)/segments/0/leagues/\(id)")
+    }
+    return found.sorted { $0.0 > $1.0 }.map(\.1)
+  }
+}
+
 @MainActor
 private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKNavigationDelegate, WKUIDelegate, UIAdaptivePresentationControllerDelegate {
   static var up: UINavigationController?
 
+  private enum Stage { case signingIn, finishing, failed }
+
+  /// Why it didn't work: the first letter of the code it shows.
+  private enum Why: String {
+    case page = "P" // ESPN's page didn't load, or stayed empty
+    case left = "L" // ESPN left its sign-in with no `espn_s2`
+    case nobody = "N" // an `espn_s2`, and no SWID to go with it
+    case refused = "R" // ESPN turned the two down
+  }
+
   private let done: Done
+  private let at = Places.now
   private var answered = false
   private var web: WKWebView!
   private let bar = UIProgressView(progressViewStyle: .bar)
   private let trouble = UIStackView()
+  private let troubleWords = UILabel()
+  private let troubleCode = UILabel()
+  private let cover = UIStackView()
+  private let coverWords = UILabel()
   private var watch: NSKeyValueObservation?
-  private let page: URL = {
-    #if DEBUG
-    // A stand-in on this Mac, for trying it with no account.
-    if let t = ProcessInfo.processInfo.environment["SPORTSLINE_ESPN"], t.hasPrefix("http://127.0.0.1:"), let u = URL(string: t) { return u }
-    #endif
-    return URL(string: "https://www.espn.com/login")!
-  }()
+  private var clock: Timer?
+
+  private var stage = Stage.signingIn
+  /// Goes up with each try, so a late answer from the last one is nobody's.
+  private var turn = 0
+  private var began = Date()
+  private var stageAt = Date()
+  private var emptySince: Date?
+  /// ESPN's form has been on the screen.
+  private var shown = false
+  private var wentHome = false
+  private var (asking, askingPage) = (false, false)
+  private var s2: String?
+  /// Every SWID seen, with its braces, and what ESPN said of it.
+  private var seen: [String: EspnProof.Verdict?] = [:]
+  /// The ones only someone signed in has.
+  private var signedIn: Set<String> = []
+  private var fromGuest = false
+  /// What happened, for the code's details: steps, places and counts, and never a value.
+  private var steps: [String] = []
+  private static let log = Logger(subsystem: "dev.sportsline.phone", category: "espn-sign-in")
+
+  /// How long an empty page is waited for, and then the finish: with its `espn_s2`, and with none.
+  private static let (emptyFor, finishFor, leftFor): (TimeInterval, TimeInterval, TimeInterval) = (15, 14, 7)
 
   init(done: @escaping Done) {
     self.done = done
@@ -38,6 +174,25 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     title = "ESPN"
     view.backgroundColor = .systemBackground
     navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(bar)
+    layCover()
+    layTrouble()
+    view.bringSubviewToFront(bar)
+    let g = view.safeAreaLayoutGuide
+    NSLayoutConstraint.activate([
+      bar.topAnchor.constraint(equalTo: g.topAnchor), bar.leadingAnchor.constraint(equalTo: g.leadingAnchor), bar.trailingAnchor.constraint(equalTo: g.trailingAnchor),
+    ])
+    start()
+  }
+
+  /// From the beginning, in a browser with nothing in it.
+  private func start() {
+    turn += 1
+    (stage, began, stageAt, emptySince) = (.signingIn, Date(), Date(), nil)
+    (shown, wentHome, asking, askingPage, fromGuest, s2) = (false, false, false, false, false, nil)
+    (seen, signedIn, steps) = ([:], [], [])
+    close()
 
     let c = WKWebViewConfiguration()
     c.websiteDataStore = .nonPersistent()
@@ -49,86 +204,320 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     web.uiDelegate = self
     web.allowsBackForwardNavigationGestures = true
     web.translatesAutoresizingMaskIntoConstraints = false
-    bar.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(web)
-    view.addSubview(bar)
-    layTrouble()
+    view.insertSubview(web, at: 0)
     let g = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
       web.topAnchor.constraint(equalTo: g.topAnchor), web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       web.leadingAnchor.constraint(equalTo: g.leadingAnchor), web.trailingAnchor.constraint(equalTo: g.trailingAnchor),
-      bar.topAnchor.constraint(equalTo: g.topAnchor), bar.leadingAnchor.constraint(equalTo: g.leadingAnchor), bar.trailingAnchor.constraint(equalTo: g.trailingAnchor),
-      trouble.centerYAnchor.constraint(equalTo: g.centerYAnchor), trouble.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 32),
-      trouble.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -32),
     ])
     watch = web.observe(\.estimatedProgress) { [weak self] w, _ in
       MainActor.assumeIsolated {
-        self?.bar.progress = Float(w.estimatedProgress)
-        self?.bar.isHidden = w.estimatedProgress >= 1
+        guard let self else { return }
+        self.bar.progress = Float(w.estimatedProgress)
+        self.bar.isHidden = w.estimatedProgress >= 1 || self.stage != .signingIn
       }
     }
     web.configuration.websiteDataStore.httpCookieStore.add(self)
-    load()
+    say("Opening ESPN…")
+    web.load(URLRequest(url: at.login, timeoutInterval: 30))
+    // The store doesn't tell of every cookie a page sets itself, so it's asked as well.
+    clock = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
   }
 
-  private func load() {
-    trouble.isHidden = true
-    web.isHidden = false
-    web.load(URLRequest(url: page, timeoutInterval: 30))
+  private func close() {
+    clock?.invalidate()
+    (clock, watch) = (nil, nil)
+    guard let web else { return }
+    web.configuration.websiteDataStore.httpCookieStore.remove(self)
+    web.navigationDelegate = nil
+    web.uiDelegate = nil
+    web.stopLoading()
+    web.removeFromSuperview()
+  }
+
+  private func note(_ what: String) {
+    let line = String(format: "%.1f ", Date().timeIntervalSince(began)) + what
+    if steps.count < 40 { steps.append(line) }
+    Self.log.info("\(line, privacy: .public)")
+  }
+
+  // ---------------------------------------------------------------- What's over the page
+
+  private func middle(_ s: UIStackView) {
+    s.axis = .vertical
+    s.alignment = .center
+    s.spacing = 20
+    s.translatesAutoresizingMaskIntoConstraints = false
+    s.isLayoutMarginsRelativeArrangement = true
+  }
+
+  private func words(_ l: UILabel, _ style: UIFont.TextStyle, _ color: UIColor) {
+    l.font = .preferredFont(forTextStyle: style)
+    l.adjustsFontForContentSizeCategory = true
+    l.textColor = color
+    l.numberOfLines = 0
+    l.textAlignment = .center
+  }
+
+  /// `inner` in the middle of a sheet of its own, which hides the page.
+  private func lay(_ inner: UIStackView) {
+    let back = UIScrollView()
+    back.backgroundColor = .systemBackground
+    back.translatesAutoresizingMaskIntoConstraints = false
+    back.addSubview(inner)
+    view.addSubview(back)
+    let g = view.safeAreaLayoutGuide
+    NSLayoutConstraint.activate([
+      back.topAnchor.constraint(equalTo: g.topAnchor), back.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      back.leadingAnchor.constraint(equalTo: view.leadingAnchor), back.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      inner.topAnchor.constraint(greaterThanOrEqualTo: back.contentLayoutGuide.topAnchor, constant: 24),
+      inner.bottomAnchor.constraint(lessThanOrEqualTo: back.contentLayoutGuide.bottomAnchor, constant: -24),
+      inner.centerYAnchor.constraint(equalTo: back.contentLayoutGuide.centerYAnchor),
+      back.contentLayoutGuide.heightAnchor.constraint(greaterThanOrEqualTo: back.frameLayoutGuide.heightAnchor),
+      back.contentLayoutGuide.widthAnchor.constraint(equalTo: back.frameLayoutGuide.widthAnchor),
+      inner.leadingAnchor.constraint(equalTo: back.contentLayoutGuide.leadingAnchor, constant: 32),
+      inner.trailingAnchor.constraint(equalTo: back.contentLayoutGuide.trailingAnchor, constant: -32),
+    ])
+  }
+
+  private func layCover() {
+    middle(cover)
+    words(coverWords, .headline, .label)
+    let wheel = UIActivityIndicatorView(style: .large)
+    wheel.startAnimating()
+    cover.addArrangedSubview(wheel)
+    cover.addArrangedSubview(coverWords)
+    lay(cover)
   }
 
   private func layTrouble() {
-    let words = UILabel()
-    words.text = "ESPN’s page didn’t load. Check your connection."
-    words.font = .preferredFont(forTextStyle: .body)
-    words.adjustsFontForContentSizeCategory = true
-    words.numberOfLines = 0
-    words.textAlignment = .center
+    middle(trouble)
+    words(troubleWords, .body, .label)
+    words(troubleCode, .footnote, .secondaryLabel)
     var look = UIButton.Configuration.filled()
     look.title = "Try again"
     look.cornerStyle = .capsule
     look.baseBackgroundColor = .label
     look.baseForegroundColor = .systemBackground
-    let again = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.load() })
-    trouble.axis = .vertical
-    trouble.alignment = .center
-    trouble.spacing = 20
-    trouble.addArrangedSubview(words)
-    trouble.addArrangedSubview(again)
-    trouble.translatesAutoresizingMaskIntoConstraints = false
-    trouble.isHidden = true
-    view.addSubview(trouble)
+    let again = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.start() })
+    var quiet = UIButton.Configuration.plain()
+    quiet.title = "Copy details"
+    quiet.baseForegroundColor = .label
+    let copy = UIButton(configuration: quiet, primaryAction: UIAction { [weak self] a in
+      guard let self else { return }
+      UIPasteboard.general.string = ([self.troubleCode.text ?? ""] + self.steps).joined(separator: "\n")
+      (a.sender as? UIButton)?.configuration?.title = "Copied"
+    })
+    for v in [troubleWords, again, troubleCode, copy] { trouble.addArrangedSubview(v) }
+    lay(trouble)
+  }
+
+  /// The cover, with its words; nil takes it away.
+  private func say(_ what: String?) {
+    let was = cover.superview!.isHidden ? nil : coverWords.text
+    cover.superview!.isHidden = what == nil
+    trouble.superview!.isHidden = true
+    trouble.isHidden = false
+    guard let what, what != was else { return }
+    coverWords.text = what
+    UIAccessibility.post(notification: .announcement, argument: what)
+  }
+
+  private func fail(_ why: Why) {
+    guard !answered, stage != .failed else { return }
+    stage = .failed
+    bar.isHidden = true
+    view.endEditing(true)
+    troubleWords.text = switch why {
+    case .page: "ESPN’s page didn’t load. Check your connection."
+    case .left: "ESPN closed its sign-in before it was finished."
+    case .nobody: "You signed in, but ESPN didn’t say which account is yours."
+    case .refused: "ESPN turned that sign-in down."
+    }
+    // The letter; whether there was an `espn_s2`; SWIDs seen, and of those signed in; whether ESPN's page named its
+    // visitor; how many ESPN had nobody for, turned down and didn't answer on; and the seconds it took.
+    func n(_ v: EspnProof.Verdict) -> Int { seen.values.filter { $0 == v }.count }
+    let code = "\(why.rawValue)\(s2 == nil ? 0 : 1)\(seen.count)\(signedIn.count)\(fromGuest ? 1 : 0)-\(n(.nobody))\(n(.refused))\(n(.unknown))-\(Int(Date().timeIntervalSince(began)))"
+    note("failed \(code)")
+    troubleCode.text = "Code \(code)"
+    cover.superview!.isHidden = true
+    trouble.superview!.isHidden = false
+    close()
+    UIAccessibility.post(notification: .screenChanged, argument: troubleWords)
   }
 
   // ---------------------------------------------------------------- What it waits for
 
   nonisolated func cookiesDidChange(in store: WKHTTPCookieStore) { Task { @MainActor in self.look() } }
 
-  private func look() {
-    web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] all in
-      guard let self, !self.answered else { return }
-      let host = self.page.host ?? ""
-      let ours = all.filter { c in
-        let d = c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain
-        return d == "espn.com" || d.hasSuffix(".espn.com") || (host == "127.0.0.1" && d == host)
-      }
-      // ESPN gives every visitor to this page a SWID, and signing in sets `espn_s2` a moment before the SWID that goes
-      // with it. Theirs has braces and a visitor's hasn't: taken too soon, the two are different people's.
-      let swids = ours.filter { $0.name == "SWID" }.map { $0.value.removingPercentEncoding ?? $0.value }
-      guard let swid = swids.first(where: { $0.hasPrefix("{") && $0.hasSuffix("}") && $0.count > 30 }),
-        let s2 = ours.first(where: { $0.name == "espn_s2" && $0.value.count > 20 })?.value
-      else { return }
-      // `espn_s2` goes as it is: the server decodes it.
-      self.finish((swid, s2))
+  private func tick() {
+    guard !answered, stage != .failed else { return }
+    look()
+    switch stage {
+    case .signingIn: isEmpty()
+    case .finishing:
+      askPage()
+      let been = Date().timeIntervalSince(stageAt)
+      // The sign-in page has had its moment to finish by itself.
+      if been > 1.5 { goHome() }
+      if been > (s2 == nil ? Self.leftFor : Self.finishFor) { runOut() }
+    case .failed: break
     }
+  }
+
+  /// Is there anything on ESPN's page? It's empty before its form comes, and again once that's done.
+  private func isEmpty() {
+    let mine = turn
+    let js = """
+      (() => { const b = document.body; if (!b) return true; if (b.innerText.trim()) return false
+      return ![...document.querySelectorAll('iframe')].some(f => { const r = f.getBoundingClientRect(); return r.width > 150 && r.height > 150 && getComputedStyle(f).visibility !== 'hidden' }) })()
+      """
+    web.evaluateJavaScript(js) { [weak self] r, _ in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.turn, self.stage == .signingIn, !self.answered else { return }
+        // A page that can't say isn't hidden from them.
+        guard (r as? Bool) == true else {
+          self.emptySince = nil
+          if !self.shown, r != nil {
+            self.shown = true
+            self.note("form shown")
+          }
+          return self.say(nil)
+        }
+        let since = self.emptySince ?? Date()
+        if self.emptySince == nil { self.note(self.shown ? "form gone" : "page empty") }
+        self.emptySince = since
+        let been = Date().timeIntervalSince(since)
+        if self.shown {
+          // Gone for a moment isn't done: ESPN goes from one form to the next.
+          if been > 1 { self.say("Finishing sign-in…") }
+          if been > 4 { self.finishing("form gone for good") }
+        } else {
+          self.say("Opening ESPN…")
+          if been > Self.emptyFor { self.fail(.page) }
+        }
+      }
+    }
+  }
+
+  private func look() {
+    let mine = turn
+    web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] all in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.turn, !self.answered, self.stage != .failed else { return }
+        for c in all {
+          let host = c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain
+          guard self.at.espns(host) || host == "go.com" || host.hasSuffix(".go.com") else { continue }
+          if c.name == "espn_s2", self.at.espns(host), c.value.count > 20, self.s2 != c.value {
+            self.note("espn_s2 \(self.s2 == nil ? "set" : "changed") on \(host)")
+            self.s2 = c.value
+            self.seen = self.seen.mapValues { _ in nil }
+          } else if c.name == "SWID" {
+            let v = c.value.removingPercentEncoding ?? c.value
+            self.saw(v, v.hasPrefix("{"), "SWID on \(host)")
+          } else if c.name == "espnAuth" || c.name.hasSuffix(".token") {
+            self.ids(in: c.value).forEach { self.saw($0, true, "\(c.name == "espnAuth" ? "espnAuth" : "token") on \(host)") }
+          }
+        }
+        if self.s2 != nil, self.stage == .signingIn { self.finishing("espn_s2") }
+        self.prove()
+      }
+    }
+  }
+
+  /// The ids in braces in what ESPN keeps, some of it in base 64.
+  private func ids(in kept: String) -> [String] {
+    var text = kept.removingPercentEncoding ?? kept
+    for part in text.split(whereSeparator: { "|.= \"".contains($0) }) where part.count > 40 {
+      var p = part.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+      p += String(repeating: "=", count: (4 - p.count % 4) % 4)
+      if let d = Data(base64Encoded: p), let s = String(data: d, encoding: .utf8) { text += " " + s }
+    }
+    return text.matches(of: #/\{[0-9A-Fa-f-]{36}\}/#).map { String($0.output) }
+  }
+
+  private func saw(_ id: String, _ theirs: Bool, _ place: String) {
+    let bare = id.trimmingCharacters(in: CharacterSet(charactersIn: "{}")).uppercased()
+    guard UUID(uuidString: bare) != nil else { return }
+    let swid = "{\(bare)}"
+    if seen[swid] == nil {
+      seen.updateValue(nil, forKey: swid)
+      note("id \(seen.count)\(theirs ? " signed in" : " visitor"): \(place)")
+    }
+    if theirs, signedIn.insert(swid).inserted { note("signed-in id: \(place)") }
+  }
+
+  /// ESPN's page knows who it signed in, whatever its cookies say.
+  private func askPage() {
+    guard !askingPage else { return }
+    askingPage = true
+    let mine = turn
+    let js = """
+      try { const d = window.did || (window.DisneyID && window.DisneyID.get && window.DisneyID.get()); if (!d || !d.getGuest) return null
+      const g = await Promise.race([d.getGuest(), new Promise(r => setTimeout(() => r(null), 2000))])
+      return (g && ((g.profile && g.profile.swid) || (g.token && g.token.swid))) || null } catch { return null }
+      """
+    web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] r in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.turn else { return }
+        self.askingPage = false
+        guard self.stage == .finishing, case .success(let v) = r, let id = v as? String else { return }
+        self.fromGuest = true
+        self.saw(id, true, "ESPN's page")
+        self.prove()
+      }
+    }
+  }
+
+  private func finishing(_ why: String) {
+    guard stage == .signingIn, !answered else { return }
+    (stage, stageAt) = (.finishing, Date())
+    note("finishing: \(why)")
+    view.endEditing(true)
+    bar.isHidden = true
+    say("Finishing sign-in…")
+  }
+
+  private func goHome() {
+    guard !wentHome, stage == .finishing else { return }
+    wentHome = true
+    note("opening ESPN's Fantasy page")
+    web.load(URLRequest(url: at.home, timeoutInterval: 12))
+  }
+
+  /// Puts the SWIDs seen to ESPN, one at a time, the signed-in ones first.
+  private func prove() {
+    guard stage == .finishing, !asking, !answered, let s2 else { return }
+    let next = seen.filter { $0.value == nil }.keys
+    guard let swid = next.first(where: signedIn.contains) ?? next.first else { return }
+    asking = true
+    let mine = turn
+    Task {
+      let said = await EspnProof.ask(swid, s2, at)
+      guard mine == turn, !answered, stage == .finishing else { return }
+      asking = false
+      // Another `espn_s2` came meanwhile: that answer was about the last one.
+      guard self.s2 == s2 else { return prove() }
+      seen[swid] = .some(said)
+      note("\(signedIn.contains(swid) ? "signed-in" : "visitor") id: \(said.rawValue)")
+      if said == .good { finish((swid, s2)) } else { prove() }
+    }
+  }
+
+  /// Out of time. Someone signed in whom ESPN has no profile for, or couldn't say, still goes to the server, which asks
+  /// again and has the words for it.
+  private func runOut() {
+    guard let s2 else { return fail(.left) }
+    let left = signedIn.filter { seen[$0] != .some(.refused) }
+    if let swid = left.first { return finish((swid, s2)) }
+    fail(seen.values.contains(.refused) ? .refused : .nobody)
   }
 
   private func finish(_ got: (String, String)?) {
     guard !answered else { return }
     answered = true
-    watch = nil
-    web.configuration.websiteDataStore.httpCookieStore.remove(self)
-    web.stopLoading()
+    note(got == nil ? "closed" : "done")
+    close()
     EspnSignIn.up = nil
     navigationController?.dismiss(animated: true)
     if let (swid, s2) = got { swid.withCString { a in s2.withCString { b in done(a, b) } } } else { done(nil, nil) }
@@ -143,35 +532,53 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
   func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError e: Error) {
     // One page giving way to the next isn't a failure.
     if (e as NSError).code == NSURLErrorCancelled || (e as NSError).domain == "WebKitErrorDomain" { return }
-    web.isHidden = true
-    trouble.isHidden = false
-    bar.isHidden = true
-    UIAccessibility.post(notification: .screenChanged, argument: trouble)
+    note("page didn't load: \((e as NSError).code)")
+    // While finishing, there's the clock: the sign-in page may have left all that's needed.
+    if stage == .signingIn { fail(.page) }
   }
 
-  func webViewWebContentProcessDidTerminate(_ w: WKWebView) { w.reload() }
+  func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+    note("page restarted")
+    w.reload()
+  }
 
   func webView(_: WKWebView, decidePolicyFor a: WKNavigationAction) async -> WKNavigationActionPolicy {
     // Web pages only: nothing here opens ESPN's app or the App Store in place of the sign-in.
     guard let u = a.request.url, let s = u.scheme?.lowercased() else { return .cancel }
-    guard ["https", "about", "blob", "data"].contains(s) || (s == "http" && u.host == "127.0.0.1") else { return .cancel }
+    let (host, main) = (u.host?.lowercased() ?? "", a.targetFrame?.isMainFrame != false)
+    if main { note("to \(s)://\(host.isEmpty ? "-" : host)") }
+    // Done with its form, ESPN goes to its front page, by http. The sheet has somewhere better to go.
+    if main, stage == .finishing ? !wentHome : stage == .signingIn && shown, a.navigationType == .other, at.espns(host), ["http", "https"].contains(s), !u.path.hasPrefix(at.login.path) {
+      finishing("ESPN left its sign-in")
+      goHome()
+      return .cancel
+    }
+    if main, s == "http", at.espns(host), host != "127.0.0.1", var c = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+      c.scheme = "https"
+      if let better = c.url { web.load(URLRequest(url: better, timeoutInterval: 30)) }
+      return .cancel
+    }
+    guard ["https", "about", "blob", "data"].contains(s) || (s == "http" && at.espns(host)) else { return .cancel }
     // This is for signing in, not a browser: a link that leaves ESPN and Disney opens in Safari. What the page does by itself
     // is left alone, as signing in may go by way of another site.
-    if a.navigationType == .linkActivated, a.targetFrame?.isMainFrame != false, let host = u.host?.lowercased(), !Self.theirs(host) {
+    if a.navigationType == .linkActivated, main, !host.isEmpty, !at.espns(host), !["go.com", "disney.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
       await UIApplication.shared.open(u)
       return .cancel
     }
     return .allow
   }
 
-  private static func theirs(_ host: String) -> Bool {
-    host == "127.0.0.1" || ["espn.com", "go.com", "disney.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+  /// A page that would open another window opens it here; not while it's behind the cover.
+  func webView(_ w: WKWebView, createWebViewWith _: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures _: WKWindowFeatures) -> WKWebView? {
+    if stage == .signingIn { w.load(a.request) }
+    return nil
   }
 
-  /// A page that would open another window opens it here.
-  func webView(_ w: WKWebView, createWebViewWith _: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures _: WKWindowFeatures) -> WKWebView? {
-    w.load(a.request)
-    return nil
+  /// A page that closes its own window is done with it.
+  func webViewDidClose(_: WKWebView) {
+    note("page closed itself")
+    finishing("page closed itself")
+    goHome()
   }
 }
 
