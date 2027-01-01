@@ -45,20 +45,26 @@ export async function addLeagueAs(
   return addEspn(ctx, link)
 }
 
-/** Store it, switched on; one already there keeps everything else. */
+/**
+ * Store it, switched on; one already there keeps everything else. Looked
+ * for in every form its id has, as it may be being sealed (docs/adr/0028).
+ */
 async function keep({ db, viewer }: Ctx, row: NewLeague) {
   const s = await sealer(db, viewer.id)
-  await db
-    .insert(fantasyLeagues)
-    .values(s.row(fantasyLeagues, row))
-    .onConflictDoUpdate({ target: fantasyLeagues.id, set: { enabled: true } })
+  const its = s.is(fantasyLeagues.id, row.id)
+  const had = await db
+    .update(fantasyLeagues)
+    .set({ enabled: true })
+    .where(its)
+    .returning({ id: fantasyLeagues.id })
+  if (had.length === 0)
+    await db
+      .insert(fantasyLeagues)
+      .values(s.row(fantasyLeagues, row))
+      .onConflictDoUpdate({ target: fantasyLeagues.id, set: { enabled: true } })
   return s.open(
     fantasyLeagues,
-    (await db
-      .select()
-      .from(fantasyLeagues)
-      .where(s.is(fantasyLeagues.id, row.id))
-      .get())!,
+    (await db.select().from(fantasyLeagues).where(its).get())!,
   )
 }
 
