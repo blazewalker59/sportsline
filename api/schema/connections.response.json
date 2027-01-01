@@ -59,12 +59,28 @@
                 },
                 "movesEnabled": {
                   "type": "boolean"
+                },
+                "profile": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "none",
+                        "unread"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "state",
                 "syncedAt",
-                "movesEnabled"
+                "movesEnabled",
+                "profile"
               ]
             },
             {
@@ -147,6 +163,10 @@
             ]
           }
         },
+        "addsLeagues": {
+          "type": "boolean",
+          "const": true
+        },
         "kalshiWays": {
           "type": "array",
           "items": {
@@ -163,6 +183,7 @@
         "espn",
         "sleeper",
         "leagues",
+        "addsLeagues",
         "kalshiWays"
       ]
     },

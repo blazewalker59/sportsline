@@ -52,6 +52,7 @@ export async function readEspnConnection({
       lastError: espnAccounts.lastError,
       syncedAt: espnAccounts.syncedAt,
       movesEnabled: espnAccounts.movesEnabled,
+      found: espnAccounts.found,
     })
     .from(espnAccounts)
     .where(eq(espnAccounts.viewerId, viewer.id))
@@ -62,6 +63,7 @@ export async function readEspnConnection({
         lastError: row.lastError,
         syncedAt: row.syncedAt,
         movesEnabled: row.movesEnabled,
+        profile: row.found?.profile ?? null,
       }
     : null
 }

@@ -39,7 +39,7 @@ import {
   espnClaims,
   readEspnActivity,
 } from './activity'
-import { discoverLeagues } from './discovery'
+import { readProfile } from './discovery'
 import { guardEspn } from './guardRead'
 import { liveProjected } from './liveProjection'
 import { countsInMatchupWindow, matchupWindow } from './schedule'
@@ -71,6 +71,7 @@ import type { BatchItem } from 'drizzle-orm/batch'
 import type { NextGame } from './proSchedule'
 import type { ActivityPlayer, LeagueActivity } from './activity'
 import type { EspnSession, PlayerCard } from './client'
+import type { EspnFound } from './discovery'
 import type { LeagueCategory } from './categories'
 import type { ScoringLeaders } from './leaders'
 import type { AvailablePlayer, AvailablePlayers } from './freeAgents'
@@ -107,8 +108,15 @@ import { reportError } from '@/lib/ops/errors'
 import { sealer } from '@/lib/sealed/keys'
 import { inJson } from '@/lib/timeline/coverage'
 
-/** Look for new leagues this often. */
+/** Look for new leagues this often, and sooner while none are known. */
 const DISCOVER_EVERY_MS = 24 * 3_600_000
+const DISCOVER_AGAIN_MS = 3_600_000
+
+/**
+ * ESPN refuses a league to an account that isn't in it, and every private
+ * one to a sign-in that's over.
+ */
+const REFUSED = 'ESPN won’t show this league to the account you connected.'
 
 export function leagueRowId(
   viewerId: string,
@@ -163,19 +171,38 @@ export async function loadSession(
   return { swid, espnS2 }
 }
 
-/** Add the leagues ESPN lists for the Viewer (keeping their choices). */
+/** Keep what a look for leagues found, and when. */
+async function keepFound(db: Database, viewerId: string, found: EspnFound) {
+  await db
+    .update(espnAccounts)
+    .set({ discoveredAt: new Date().toISOString(), found })
+    .where(eq(espnAccounts.viewerId, viewerId))
+}
+
+const UNREAD: EspnFound = {
+  profile: 'unread',
+  listed: 0,
+  known: 0,
+  dropped: {},
+}
+
+/**
+ * Add the leagues ESPN lists for the Viewer (keeping their choices).
+ * However it goes, what was found is kept, in counts.
+ */
 export async function discover(
   db: Database,
   viewerId: string,
   session: EspnSession,
-): Promise<number> {
-  const profile = await fanProfile(session)
-  // No fan profile under this SWID: leagues come from pasted URLs instead.
-  if (profile === null) console.warn('ESPN has no fan profile')
-  const found = discoverLeagues(profile)
+): Promise<EspnFound> {
+  const profile = await fanProfile(session).catch(async (error: unknown) => {
+    await keepFound(db, viewerId, UNREAD)
+    throw error
+  })
+  const { leagues, found } = readProfile(profile)
   const now = new Date()
   const s = await sealer(db, viewerId)
-  for (const l of found) {
+  for (const l of leagues) {
     await db
       .insert(fantasyLeagues)
       .values(
@@ -193,11 +220,34 @@ export async function discover(
       )
       .onConflictDoNothing()
   }
-  await db
-    .update(espnAccounts)
-    .set({ discoveredAt: now.toISOString() })
-    .where(eq(espnAccounts.viewerId, viewerId))
-  return found.length
+  await keepFound(db, viewerId, found)
+  return found
+}
+
+/**
+ * Put a look that found less than it should on the health page: no profile
+ * for a sign-in, or leagues listed in a way we don't read. Counts only.
+ */
+export async function reportFound(
+  env: Pick<CloudflareEnv, 'DB'>,
+  { profile, listed, known, dropped }: EspnFound,
+): Promise<void> {
+  const unread =
+    (dropped.league ?? 0) +
+    (dropped.shape ?? 0) +
+    (known === 0 ? (dropped.game ?? 0) : 0)
+  if (profile !== 'none' && unread === 0) return
+  await reportError(
+    env as CloudflareEnv,
+    'espn-leagues',
+    new Error(
+      profile === 'none'
+        ? 'ESPN has no fan profile for a sign-in'
+        : 'ESPN listed leagues that weren’t read',
+    ),
+    { step: 'discovery', listed, known, ...dropped },
+    { notify: false },
+  )
 }
 
 /** A Player as provider data has them, to be matched to ours. */
@@ -822,28 +872,50 @@ export async function keepLeague(
   }
 }
 
+interface SeasonRead {
+  league: WireLeague
+  season: number
+}
+
+/** A league as ESPN has it now, and which season that is. */
+export async function readSeason(
+  session: EspnSession,
+  {
+    sport,
+    season,
+    leagueId,
+  }: Pick<typeof fantasyLeagues.$inferSelect, 'sport' | 'season' | 'leagueId'>,
+): Promise<SeasonRead> {
+  try {
+    return {
+      league: await leagueViews(session, sport, season, leagueId),
+      season,
+    }
+  } catch (error) {
+    // Not renewed for this season yet: read the season ESPN listed.
+    const last = seasonOf(sport, new Date()) - 1
+    if (
+      !(error instanceof EspnError && error.status === 404) ||
+      season === last
+    )
+      throw error
+    return {
+      league: await leagueViews(session, sport, last, leagueId),
+      season: last,
+    }
+  }
+}
+
 /** Read one league's Matchup now and store it, with its Players mapped. */
 export async function syncLeague(
   db: Database,
   session: EspnSession,
   row: typeof fantasyLeagues.$inferSelect,
+  /** What ESPN just said of it, when that's been read. */
+  read?: SeasonRead,
 ): Promise<MatchupView | null> {
   const asOf = new Date()
-  let league
-  let season = row.season
-  try {
-    league = await leagueViews(session, row.sport, season, row.leagueId)
-  } catch (error) {
-    // Not renewed for this season yet: read the season ESPN listed.
-    const fallback = seasonOf(row.sport, new Date()) - 1
-    if (
-      !(error instanceof EspnError && error.status === 404) ||
-      season === fallback
-    )
-      throw error
-    season = fallback
-    league = await leagueViews(session, row.sport, season, row.leagueId)
-  }
+  const { league, season } = read ?? (await readSeason(session, row))
   const teamId = myTeamId(league, session.swid, row.teamId)
   if (teamId !== null)
     await settleMoves(db, row, league, teamId, (scoringPeriod) =>
@@ -1192,7 +1264,10 @@ export async function syncAccount(
   const session = await loadSession(env, viewerId)
   if (!session) return 0
   const account = await db
-    .select({ discoveredAt: espnAccounts.discoveredAt })
+    .select({
+      discoveredAt: espnAccounts.discoveredAt,
+      found: espnAccounts.found,
+    })
     .from(espnAccounts)
     .where(eq(espnAccounts.viewerId, viewerId))
     .get()
@@ -1208,17 +1283,20 @@ export async function syncAccount(
   try {
     if (
       !account?.discoveredAt ||
-      Date.now() - Date.parse(account.discoveredAt) > DISCOVER_EVERY_MS
+      Date.now() - Date.parse(account.discoveredAt) >
+        (account.found?.known === 0 ? DISCOVER_AGAIN_MS : DISCOVER_EVERY_MS)
     ) {
       // Discovery is a convenience: leagues can be added by URL. A failed
-      // attempt still counts for the day, so it isn't retried every sync.
-      await discover(db, viewerId, session).catch(async (error: unknown) => {
-        await reportError(env, 'espn', error, { viewerId, step: 'discovery' })
-        await db
-          .update(espnAccounts)
-          .set({ discoveredAt: new Date().toISOString() })
-          .where(eq(espnAccounts.viewerId, viewerId))
-      })
+      // attempt still counts for a while, so it isn't retried every sync.
+      await discover(db, viewerId, session)
+        .then((found) => reportFound(env, found))
+        .catch(async (error: unknown) => {
+          await reportError(env, 'espn', error, { viewerId, step: 'discovery' })
+          await db
+            .update(espnAccounts)
+            .set({ discoveredAt: new Date().toISOString() })
+            .where(eq(espnAccounts.viewerId, viewerId))
+        })
     }
     const s = await sealer(db, viewerId)
     const leagues = s.opened(
@@ -1235,12 +1313,16 @@ export async function syncAccount(
         ),
     )
     let synced = 0
+    let refused: EspnError | null = null
+    let others = 0
     for (const row of leagues) {
       try {
         await syncLeague(db, session, row)
         synced++
       } catch (error) {
-        if (error instanceof EspnError && error.status === 401) throw error
+        const no = error instanceof EspnError && error.status === 401
+        if (no) refused = error
+        else others++
         await db
           .update(fantasyLeagues)
           .set(
@@ -1248,7 +1330,7 @@ export async function syncAccount(
               fantasyLeagues,
               { id: row.id },
               {
-                lastError: String(error).slice(0, 200),
+                lastError: no ? REFUSED : String(error).slice(0, 200),
                 updatedAt: new Date().toISOString(),
               },
             ),
@@ -1256,6 +1338,8 @@ export async function syncAccount(
           .where(s.is(fantasyLeagues.id, row.id))
       }
     }
+    // One league refused is that league's; all of them, the sign-in's.
+    if (refused && synced === 0 && others === 0) throw refused
     await db
       .update(espnAccounts)
       .set({

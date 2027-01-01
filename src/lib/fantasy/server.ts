@@ -6,7 +6,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { EspnError } from './client'
+import { addLeagueAs, leagueAddInput } from './addLeague'
 import {
   connectEspnAs,
   connectSleeperAs,
@@ -15,10 +15,6 @@ import {
   forgetSleeper,
   sleeperConnectInput,
 } from './connect'
-import { leagueFromUrl } from './discovery'
-import { seasonOf } from './sports'
-import { leagueRowId, loadSession, syncLeague } from './sync'
-import { sleeperLeagueRowId, syncAccount as syncSleeper } from './sleeper/sync'
 import {
   readEspnConnection,
   readFantasyLeague,
@@ -78,7 +74,7 @@ import type { Database } from '@/lib/db'
 import { playerIdInput } from '@/lib/players/read'
 import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
-import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
+import { espnAccounts, fantasyLeagues } from '@/lib/db/schema'
 import { refreshFantasy } from '@/lib/live/refreshNow'
 import { sealer } from '@/lib/sealed/keys'
 import { UserError } from '@/lib/userError'
@@ -163,90 +159,13 @@ export const disconnectSleeper = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
   .handler(({ context: { db, viewer } }) => forgetSleeper({ db, viewer }))
 
-/** Add a league from its ESPN URL (for one discovery missed). */
+/** Add a league by its link, for one discovery missed (./addLeague). */
 export const addFantasyLeague = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])
-  .validator((data: { url: string }) =>
-    z.object({ url: z.string().trim().max(500) }).parse(data),
+  .validator((data: { url: string }) => leagueAddInput.parse(data))
+  .handler(({ data, context: { db, viewer } }) =>
+    addLeagueAs({ db, env: getCloudflareEnv(), viewer }, data),
   )
-  .handler(async ({ data, context: { db, viewerId } }) => {
-    const s = await sealer(db, viewerId)
-    const sleeperId = /sleeper\.(?:com|app)\/leagues\/(\d+)/.exec(data.url)?.[1]
-    if (sleeperId) {
-      const account = await db
-        .select({ viewerId: sleeperAccounts.viewerId })
-        .from(sleeperAccounts)
-        .where(eq(sleeperAccounts.viewerId, viewerId))
-        .get()
-      if (!account) throw new UserError('Connect Sleeper first.')
-      await db
-        .insert(fantasyLeagues)
-        .values(
-          s.row(fantasyLeagues, {
-            id: sleeperLeagueRowId(viewerId, sleeperId),
-            viewerId,
-            sport: 'football',
-            provider: 'sleeper',
-            leagueId: sleeperId,
-            season: new Date().getUTCFullYear(),
-            name: `League ${sleeperId}`,
-            updatedAt: new Date().toISOString(),
-          }),
-        )
-        .onConflictDoUpdate({
-          target: fantasyLeagues.id,
-          set: { enabled: true },
-        })
-      await syncSleeper(getCloudflareEnv(), viewerId)
-      return
-    }
-    const parsed = leagueFromUrl(data.url)
-    if (!parsed) {
-      throw new UserError(
-        'Paste the league’s URL from fantasy.espn.com (with leagueId= in it) or sleeper.com/leagues/….',
-      )
-    }
-    const env = getCloudflareEnv()
-    const session = await loadSession(env, viewerId)
-    if (!session) throw new UserError('Connect ESPN first.')
-    const id = leagueRowId(viewerId, parsed.sport, parsed.leagueId)
-    await db
-      .insert(fantasyLeagues)
-      .values(
-        s.row(fantasyLeagues, {
-          id,
-          viewerId,
-          sport: parsed.sport,
-          leagueId: parsed.leagueId,
-          season: seasonOf(parsed.sport, new Date()),
-          teamId: parsed.teamId,
-          name: `League ${parsed.leagueId}`,
-          enabled: true,
-          updatedAt: new Date().toISOString(),
-        }),
-      )
-      .onConflictDoUpdate({
-        target: fantasyLeagues.id,
-        set: { enabled: true },
-      })
-    const row = s.open(
-      fantasyLeagues,
-      (await db
-        .select()
-        .from(fantasyLeagues)
-        .where(s.is(fantasyLeagues.id, id))
-        .get())!,
-    )
-    try {
-      await syncLeague(db, session, row)
-    } catch (error) {
-      throw new UserError(
-        error instanceof EspnError && error.status === 404
-          ? 'ESPN has no such league this season.'
-          : 'Couldn’t read that league from ESPN.',
-      )
-    }
-  })
 
 export const setFantasyLeagueEnabled = createServerFn({ method: 'POST' })
   .middleware([viewerMiddleware])

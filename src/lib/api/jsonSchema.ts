@@ -31,6 +31,7 @@ import { recordSummaryInput } from '@/lib/kalshi/recordSummary'
 import { matchupDayInput, whoHasAnswerInput } from '@/lib/fantasy/extrasRead'
 import { changeDisplayInput } from '@/lib/kalshi/changeDisplay'
 import { fantasyLeagueSettingsInput } from '@/lib/fantasy/leagueSettings'
+import { leagueAddInput } from '@/lib/fantasy/addLeague'
 import { espnConnectInput, sleeperConnectInput } from '@/lib/fantasy/connect'
 import {
   kalshiKeyFinishInput,
@@ -71,6 +72,7 @@ const API_EXTRA_INPUTS = {
   'kalshi-key-finish.input': kalshiKeyFinishInput,
   'espn-connect.input': espnConnectInput,
   'sleeper-connect.input': sleeperConnectInput,
+  'league-add.input': leagueAddInput,
 } as const
 
 /** File name (without `.json`) → its contents. */

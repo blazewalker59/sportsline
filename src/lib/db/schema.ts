@@ -18,6 +18,7 @@ import {
   unique,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
+import type { EspnFound } from '@/lib/fantasy/discovery'
 import type { BigNight } from '@/lib/fantasy/bigNight'
 import type { AvailablePlayer } from '@/lib/fantasy/freeAgents'
 import type { FantasySport } from '@/lib/fantasy/sports'
@@ -670,6 +671,8 @@ export const espnAccounts = sqliteTable('espn_accounts', {
   connectedAt: text('connected_at').notNull(),
   syncedAt: text('synced_at'),
   discoveredAt: text('discovered_at'),
+  /** What that look for leagues found, in counts (fantasy/discovery.ts). */
+  found: text('found', { mode: 'json' }).$type<EspnFound>(),
   /** Roster moves turned on (docs/adr/0010); off until the Viewer opts in. */
   movesEnabled: integer('moves_enabled', { mode: 'boolean' })
     .notNull()

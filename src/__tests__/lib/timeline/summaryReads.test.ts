@@ -78,6 +78,7 @@ async function oldConnections(db: Database, viewerId: string) {
           lastError: espn.lastError,
           syncedAt: espn.syncedAt,
           movesEnabled: espn.movesEnabled,
+          profile: espn.found?.profile ?? null,
         }
       : null,
     sleeper: sleeper

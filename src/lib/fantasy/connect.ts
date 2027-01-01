@@ -6,9 +6,13 @@
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { EspnError, bracedSwid, fanProfile } from './client'
-import { loadSession, syncAccount } from './sync'
+import { readProfile } from './discovery'
+import { loadSession, readSeason, syncAccount } from './sync'
 import { SleeperError, sleeperUser } from './sleeper/client'
+import { seasonOf } from './sports'
 import { syncAccount as syncSleeper } from './sleeper/sync'
+import type { EspnSession } from './client'
+import type { DiscoveredLeague, EspnFound } from './discovery'
 import type { EspnConnection, SleeperConnection } from './read'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
@@ -48,11 +52,41 @@ function decodedCookie(value: string): string {
   }
 }
 
+/** Leagues asked for before giving up on knowing. */
+const PROOFS = 3
+
 /**
- * Connect ESPN with the Viewer's session cookies: ESPN must accept them,
- * and they're sealed before they're stored (docs/adr/0004). `sure` (the
- * app) also wants ESPN to have answered: there's no adding a league by its
- * address there, so a connection that found nothing would be a dead end.
+ * Does ESPN take this sign-in? Its fan profile answers anyone who has the
+ * SWID, signed in or not, so that proves nothing: one of their leagues
+ * does, if it's private. Null when there's none to ask for, or ESPN
+ * couldn't say.
+ */
+async function accepted(
+  session: EspnSession,
+  leagues: ReadonlyArray<DiscoveredLeague>,
+): Promise<boolean | null> {
+  let refused = false
+  for (const l of leagues.slice(0, PROOFS)) {
+    try {
+      await readSeason(session, {
+        ...l,
+        season: Math.max(l.season ?? 0, seasonOf(l.sport, new Date())),
+      })
+      return true
+    } catch (error) {
+      if (!(error instanceof EspnError && error.status === 401)) return null
+      refused = true
+    }
+  }
+  return refused ? false : null
+}
+
+/**
+ * Connect ESPN with the Viewer's session cookies, unless ESPN refuses
+ * them; they're sealed before they're stored (docs/adr/0004). `sure` (the
+ * app) also wants ESPN to have answered, and the SWID of someone signed
+ * in: ESPN gives every visitor to its sign-in page a SWID, without braces,
+ * and for a moment that's still there beside the new `espn_s2`.
  */
 export async function connectEspnAs(
   { db, env, viewer }: Ctx,
@@ -60,22 +94,26 @@ export async function connectEspnAs(
   { sure = false }: { sure?: boolean } = {},
 ): Promise<EspnConnection> {
   const viewerId = viewer.id
+  if (sure && !/^\{.*\}$/.test(data.swid))
+    throw new UserError('ESPN hadn’t finished signing you in. Sign in again.')
+  const refused = sure
+    ? 'ESPN didn’t accept that sign-in. Sign in again.'
+    : 'ESPN didn’t accept these cookies. Sign in on espn.com and copy them again.'
   const session = {
     swid: bracedSwid(data.swid),
     espnS2: decodedCookie(data.espnS2),
   }
   try {
-    await fanProfile(session)
+    const { leagues } = readProfile(await fanProfile(session))
+    if ((await accepted(session, leagues)) === false)
+      throw new UserError(refused)
   } catch (error) {
+    if (error instanceof UserError) throw error
     if (
       error instanceof EspnError &&
       (error.status === 401 || error.status === 403)
     ) {
-      throw new UserError(
-        sure
-          ? 'ESPN didn’t accept that sign-in. Sign in again.'
-          : 'ESPN didn’t accept these cookies. Sign in on espn.com and copy them again.',
-      )
+      throw new UserError(refused)
     }
     if (sure) throw new TryAgain('ESPN didn’t answer. Try again in a moment.')
     // Discovery being down shouldn't stop a connection: leagues can be
@@ -103,6 +141,7 @@ export async function connectEspnAs(
     connectedAt: now,
     syncedAt: null,
     discoveredAt: null,
+    found: null,
   }
   // Another ESPN account starts afresh: not with the last one's leagues, nor
   // its choice about roster moves. The same one keeps both.
@@ -118,13 +157,23 @@ export async function connectEspnAs(
     reportError(env, 'espn', error, { viewerId, step: 'connect' }),
   )
   await startViewerSync(env, viewerId)
+  const after = await db
+    .select({ found: espnAccounts.found })
+    .from(espnAccounts)
+    .where(eq(espnAccounts.viewerId, viewerId))
+    .get()
   return {
     status: 'ok',
     lastError: null,
     syncedAt: now,
     movesEnabled: kept?.movesEnabled ?? false,
+    profile: profileOf(after?.found),
   }
 }
+
+/** How the last look for leagues went; null before one's been kept. */
+export const profileOf = (found: EspnFound | null | undefined) =>
+  found?.profile ?? null
 
 /** Forget the cookies and every Fantasy league read with them. */
 export async function forgetEspn({

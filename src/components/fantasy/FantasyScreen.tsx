@@ -12,7 +12,7 @@ import { MatchupHero } from './MatchupHero'
 import { SectionHead, SwitchWell } from './Picker'
 import { scoreText } from './format'
 import { withoutCourt } from './gameState'
-import type { FantasyLeagueView } from '@/lib/fantasy/server'
+import type { EspnConnection, FantasyLeagueView } from '@/lib/fantasy/server'
 import { gamesQuery } from '@/lib/timeline/queries'
 import { useToday } from '@/lib/timeline/useToday'
 import { AppHeader } from '@/components/layout/AppHeader'
@@ -452,6 +452,14 @@ function Leagues() {
   const [url, setUrl] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const leagues = fantasy.data ?? []
+  const espn = useEspnConnection().data
+  // Connected (and not signed out), with none of its leagues here.
+  const withoutEspn =
+    fantasy.data &&
+    espn?.status === 'ok' &&
+    !leagues.some((l) => l.provider === 'espn')
+      ? espn
+      : null
   const selected = leagues.find((l) => l.id === open && l.matchup)
   // The first league with a Matchup on: the screen's hero.
   const hero = leagues.find((l) => l.enabled && l.matchup)
@@ -493,7 +501,7 @@ function Leagues() {
             onRetry={() => fantasy.refetch()}
           />
         ) : leagues.length === 0 ? (
-          <p className="text-sm text-muted">No leagues yet.</p>
+          !withoutEspn && <p className="text-sm text-muted">No leagues yet.</p>
         ) : (
           <LeagueList
             leagues={leagues}
@@ -503,11 +511,16 @@ function Leagues() {
             }
           />
         )}
+        {withoutEspn && (
+          <p className="mt-2 text-sm text-muted">
+            {noEspnLeagues(withoutEspn)}
+          </p>
+        )}
       </section>
 
       <details className="group">
         <summary className="cursor-pointer list-none text-3xs font-bold text-foreground/80 uppercase underline-offset-4 hover:underline [&::-webkit-details-marker]:hidden">
-          <span className="group-open:hidden">+ Add a league by its URL</span>
+          <span className="group-open:hidden">+ Add a league by its link</span>
           <span className="hidden group-open:inline">Add a league</span>
         </summary>
         <form
@@ -521,7 +534,8 @@ function Leagues() {
             <input
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="ESPN or Sleeper league URL"
+              aria-label="League link"
+              placeholder="ESPN or Sleeper league link"
               className="well min-w-0 flex-1 rounded-control px-3 py-2 text-sm"
             />
             <button
@@ -548,6 +562,18 @@ function Leagues() {
       )}
     </div>
   )
+}
+
+/** Why ESPN has none of theirs, as far as it has said. */
+function noEspnLeagues(espn: EspnConnection): string {
+  switch (espn.profile) {
+    case 'none':
+      return 'ESPN has no Fantasy profile for the sign-in you connected. If you play on ESPN, connect it again with the account your leagues are on.'
+    case 'unread':
+      return 'ESPN didn’t answer when we looked for your leagues. We’ll look again within the hour, or you can add one by its link.'
+    default:
+      return 'ESPN lists no leagues this season for the account you connected. A new one shows up here by itself, or you can add one by its link.'
+  }
 }
 
 /**

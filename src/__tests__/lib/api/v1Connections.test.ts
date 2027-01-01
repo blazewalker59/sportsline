@@ -197,6 +197,7 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
       espn: null,
       sleeper: null,
       leagues: [],
+      addsLeagues: true,
       kalshiWays: ['sign-in', 'key'],
     })
   })
@@ -208,6 +209,7 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
       '/kalshi/sign-in',
       '/espn',
       '/sleeper',
+      '/leagues',
       '/kalshi/disconnect',
     ])
       expect((await ask('ana', path, {}, token.agent)).status).toBe(403)
@@ -669,6 +671,131 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
     )
     expect(other.espn?.movesEnabled).toBe(false)
     expect(other.leagues.map((l) => l.name)).toEqual(['Old Friends'])
+  })
+
+  const FAN = 'https://fan.api.espn.com'
+  const READS = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/'
+  const LEAGUES = `${READS}ffl/`
+  const LINK = 'https://fantasy.espn.com/football/league/join?leagueId=11'
+  const refused = () =>
+    Response.json(
+      { details: [{ type: 'AUTH_LEAGUE_NOT_VISIBLE' }] },
+      { status: 401 },
+    )
+  /** The made-up league 11, as ESPN has it. */
+  const office = (owner = SWID) =>
+    Response.json({
+      settings: { name: 'Office League' },
+      teams: [{ id: 4, name: 'Mine', owners: [owner] }],
+      schedule: [],
+    })
+
+  it('won’t take a visitor’s SWID for the one that goes with espn_s2', async () => {
+    // What the app sent when it closed ESPN's page between the two.
+    const r = await ask('ana', '/espn', {
+      swid: SWID.replace(/[{}]/g, ''),
+      espnS2: S2,
+    })
+    expect(r.status).toBe(400)
+    expect(said(r)).toContain('hadn’t finished signing you in')
+    expect(sent).toEqual([])
+    expect((await all('ana')).espn).toBeNull()
+  })
+
+  it('tells no profile at ESPN from no leagues', async () => {
+    on(FAN, () => Response.json({ message: 'fan not found' }, { status: 404 }))
+    const none = connectionsSchema.parse(
+      (await ask('ana', '/espn', { swid: SWID, espnS2: S2 })).json,
+    )
+    expect(none.espn).toMatchObject({ state: 'ok', profile: 'none' })
+    expect(state.reports.join()).toContain('no fan profile')
+    profile()
+    const empty = connectionsSchema.parse(
+      (await ask('ana', '/espn', { swid: SWID, espnS2: S2 })).json,
+    )
+    expect(empty.espn?.profile).toBe('read')
+  })
+
+  it('isn’t connected when the profile answers but the leagues refuse', async () => {
+    profile([11, 'Office League'])
+    on(READS, refused)
+    const no = await ask('ana', '/espn', { swid: SWID, espnS2: S2 })
+    expect(said(no)).toBe('ESPN didn’t accept that sign-in. Sign in again.')
+    expect(await all('ana')).toMatchObject({ espn: null, leagues: [] })
+  })
+
+  it('adds a league by its link once it has been read', async () => {
+    expect(said(await ask('ana', '/leagues', { url: LINK }))).toBe(
+      'Connect ESPN first.',
+    )
+    profile()
+    await ask('ana', '/espn', { swid: SWID, espnS2: S2 })
+    const no = async (words: string, url = LINK) => {
+      const r = await ask('ana', '/leagues', { url })
+      expect(r.status).toBe(400)
+      expect(said(r)).toContain(words)
+      // Nothing is left behind, and the account isn't in trouble for it.
+      expect(await all('ana')).toMatchObject({
+        espn: { state: 'ok' },
+        leagues: [],
+      })
+    }
+    await no('isn’t a league’s link', 'https://espn.com/nfl')
+    on(LEAGUES, refused)
+    await no('a different ESPN account')
+    on(LEAGUES, () => Response.json({}, { status: 404 }))
+    await no('no such league')
+    on(LEAGUES, () => new Response('', { status: 400 }))
+    await no('didn’t answer')
+    on(LEAGUES, () => office('{SOMEONE-ELSE}'))
+    await no('no team in that league')
+    await no('no team in that league', `${LINK}&teamId=4`)
+
+    on(LEAGUES, () => office())
+    const now = connectionsSchema.parse(
+      (await ask('ana', '/leagues', { url: `Join us! ${LINK}` })).json,
+    )
+    expect(now.leagues).toMatchObject([
+      { name: 'Office League', provider: 'espn', enabled: true },
+    ])
+    expect((await all('ben')).leagues).toEqual([])
+    // Switched off, then added again: on, and not twice.
+    sqlite.run('UPDATE fantasy_leagues SET enabled = 0')
+    await ask('ana', '/leagues', { url: LINK })
+    expect((await all('ana')).leagues).toMatchObject([{ enabled: true }])
+  })
+
+  it('adds a Sleeper league only with a team of theirs in it', async () => {
+    const url = 'https://sleeper.com/leagues/900/team'
+    expect(said(await ask('ana', '/leagues', { url }))).toBe(
+      'Connect Sleeper first.',
+    )
+    const api = 'https://api.sleeper.app/v1'
+    on(`${api}/user/`, (s) =>
+      s.url.endsWith('/hoopfan')
+        ? Response.json({ user_id: '77', username: 'hoopfan' })
+        : Response.json([]),
+    )
+    on(`${api}/state/nfl`, () => Response.json({ week: 17, season: '2026' }))
+    await ask('ana', '/sleeper', { username: 'hoopfan' })
+    on(`${api}/league/900`, () => Response.json(null))
+    expect(said(await ask('ana', '/leagues', { url }))).toContain('no such')
+    on(`${api}/league/900`, () =>
+      Response.json({ league_id: '900', name: 'Dynasty', season: '2026' }),
+    )
+    let owner = '78'
+    on(`${api}/league/900/`, (s) =>
+      Response.json(
+        s.url.endsWith('/rosters') ? [{ roster_id: 1, owner_id: owner }] : [],
+      ),
+    )
+    expect(said(await ask('ana', '/leagues', { url }))).toContain('no team')
+    expect((await all('ana')).leagues).toEqual([])
+    owner = '77'
+    await ask('ana', '/leagues', { url })
+    expect((await all('ana')).leagues).toMatchObject([
+      { name: 'Dynasty', provider: 'sleeper' },
+    ])
   })
 
   // ─── Sleeper ──────────────────────────────────────────────────────────

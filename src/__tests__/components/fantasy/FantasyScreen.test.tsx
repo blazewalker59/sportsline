@@ -24,6 +24,7 @@ const ESPN: EspnConnection = {
   lastError: null,
   syncedAt: '2026-11-17T12:00:00Z',
   movesEnabled: false,
+  profile: 'read',
 }
 
 beforeEach(() => {
@@ -59,6 +60,31 @@ describe('FantasyScreen', () => {
     expect(server.getEspnConnection).toHaveBeenCalledTimes(2)
   })
 
+  it('says why ESPN has no leagues, beside Sleeper’s', async () => {
+    const say = async (profile: EspnConnection['profile'], words: RegExp) => {
+      server.getEspnConnection.mockResolvedValue({ ...ESPN, profile })
+      renderScreen(FantasyScreen)
+      expect(await screen.findByText(words)).toBeTruthy()
+      cleanup()
+    }
+    await say('none', /no Fantasy profile for the sign-in you connected/)
+    await say('unread', /didn’t answer when we looked/)
+    await say('read', /lists no leagues this season/)
+    server.getFantasy.mockResolvedValue([
+      {
+        id: 's',
+        sport: 'football',
+        provider: 'sleeper',
+        name: 'Dynasty',
+        teamName: null,
+        enabled: true,
+        lastError: null,
+        matchup: null,
+      },
+    ])
+    await say('none', /no Fantasy profile for the sign-in you connected/)
+  })
+
   it('shows skeletons while the leagues load', async () => {
     server.getFantasy.mockReturnValue(forever())
     renderScreen(FantasyScreen)
@@ -77,7 +103,9 @@ describe('FantasyScreen', () => {
     expect(within(alert).getByText('Couldn’t load your leagues.')).toBeTruthy()
     expect(screen.getByText('Connections')).toBeTruthy()
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByText('No leagues yet.')).toBeTruthy()
+    expect(
+      await screen.findByText(/ESPN lists no leagues this season/),
+    ).toBeTruthy()
     expect(server.getFantasy).toHaveBeenCalledTimes(2)
   })
 
