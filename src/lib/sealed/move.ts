@@ -236,7 +236,9 @@ async function moveTable(
 ): Promise<number> {
   const [table, spec] = entry
   const copy = copies && way === 'seal'
-  const since = (await stateOf(db, owner))?.since ?? ''
+  // When this move began. Once it's done, every copy is from it.
+  const held = await stateOf(db, owner)
+  const since = held?.state === 'moving' ? held.since : ''
   let moved = 0
   for (;;) {
     const rows: Array<Row> = await db

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
-import { getTableColumns, getTableName, is } from 'drizzle-orm'
+import { eq, getTableColumns, getTableName, is } from 'drizzle-orm'
 import { AT, MARKET, SAYS, browse, people } from '../../helpers/madeUpPeople'
 import { isBun } from '../../helpers/sqliteDb'
 import * as t from '@/lib/db/schema'
@@ -129,6 +129,20 @@ describe.skipIf(!isBun || process.env.SEALED_ROWS)(
       await sealAll(db, 'ann')
       expect((await stateOf(db, 'ann'))?.state).toBe('sealed')
       expect((await check(db, 'ann')).plain).toBe(0)
+    })
+
+    it('keeps the one already sealed, even once the move is done', async () => {
+      const { db } = await people()
+      await db.update(t.fantasyLeagues).set({ position: 3 })
+      const mine = eq(t.fantasyLeagues.viewerId, 'ann')
+      const [was] = await db.select().from(t.fantasyLeagues).where(mine)
+      await sealAll(db, 'ann')
+      await db.insert(t.fantasyLeagues).values({ ...was, position: null })
+      await sealAll(db, 'ann')
+      await openAll(db, 'ann')
+      expect(await db.select().from(t.fantasyLeagues).where(mine)).toEqual([
+        was,
+      ])
     })
 
     it('clears the plain copies only when told how many', async () => {
