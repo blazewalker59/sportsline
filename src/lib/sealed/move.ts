@@ -7,7 +7,17 @@
  * takes. Says counts, never contents. Server only.
  */
 
-import { and, eq, getTableColumns, getTableName, or, sql } from 'drizzle-orm'
+import {
+  and,
+  eq,
+  getTableColumns,
+  getTableName,
+  gte,
+  inArray,
+  lt,
+  or,
+  sql,
+} from 'drizzle-orm'
 import { sealer, setState, stateOf } from './keys'
 import { SEALED_TABLES, SHARED, isShared } from './tables'
 import type { SQL } from 'drizzle-orm'
@@ -83,6 +93,16 @@ const primaryOf = (table: SQLiteTable, spec: SealedTable, row: Row): SQL =>
     ...spec.key.map((k) => sql`${columnsOf(table)[k]} = ${row[k] as string}`),
   )!
 
+/** Is there no row yet under the key this one is going to? */
+const free = (table: SQLiteTable, spec: SealedTable, to: Row): SQL =>
+  sql`not exists (select 1 from ${table} as "there" where ${sql.join(
+    spec.key.map((k) => {
+      const c = columnsOf(table)[k]
+      return sql`"there".${sql.identifier(c.name)} = ${k in to ? to[k] : c}`
+    }),
+    sql` and `,
+  )})`
+
 async function batch(db: Database, queries: Array<BatchItem<'sqlite'>>) {
   if (queries.length > 0)
     await db.batch(
@@ -101,7 +121,7 @@ function moveRow(
   row: Row,
   to: Row,
   owner: string,
-  copy: boolean,
+  { copy, late, since }: { copy: boolean; late: boolean; since: string },
 ): Array<BatchItem<'sqlite'>> {
   const name = getTableName(table)
   const out: Array<BatchItem<'sqlite'>> = []
@@ -118,7 +138,12 @@ function moveRow(
           row,
           savedAt: at,
         })
-        .onConflictDoNothing(),
+        // One from a move since undone is out of date.
+        .onConflictDoUpdate({
+          target: [plainRows.table, plainRows.rowKey],
+          set: { row, savedAt: at },
+          setWhere: lt(plainRows.savedAt, since),
+        }),
     )
   const childKey = PARENTS.get(name)
   if (!childKey || row.id === to.id) {
@@ -132,13 +157,7 @@ function moveRow(
             where,
             spec.key.every((k) => row[k] === to[k])
               ? undefined
-              : sql`not exists (select 1 from ${table} as "there" where ${sql.join(
-                  spec.key.map(
-                    (k) =>
-                      sql`"there".${sql.identifier(columnsOf(table)[k].name)} = ${to[k] as string}`,
-                  ),
-                  sql` and `,
-                )})`,
+              : free(table, spec, to),
           ),
         ),
     )
@@ -147,12 +166,13 @@ function moveRow(
     return out
   }
   // One made afresh since (a league found again, a Prediction synced) has
-  // none of what was chosen or first seen: this one's stands.
+  // none of what was chosen or first seen: this one's stands. Unless this is
+  // the one made afresh, by a request that began before the move.
+  const put = db.insert(table).values(to)
   out.push(
-    db
-      .insert(table)
-      .values(to)
-      .onConflictDoUpdate({ target: columnsOf(table).id, set: to }),
+    late
+      ? put.onConflictDoNothing()
+      : put.onConflictDoUpdate({ target: columnsOf(table).id, set: to }),
   )
   for (const [child, c] of SEALED_TABLES)
     if (c.ids?.[childKey] && child !== table) {
@@ -163,11 +183,45 @@ function moveRow(
         db
           .update(child)
           .set({ [childKey]: to.id })
-          .where(sql`${fk} = ${row.id as string}`),
+          .where(
+            and(
+              sql`${fk} = ${row.id as string}`,
+              c.key.includes(childKey)
+                ? free(child, c, { [childKey]: to.id })
+                : undefined,
+            ),
+          ),
+        // What's left is there already.
+        db.delete(child).where(sql`${fk} = ${row.id as string}`),
       )
     }
   out.push(db.delete(table).where(where))
   return out
+}
+
+/** Which of these have already been moved, in the move begun at `since`. */
+async function movedAlready(
+  db: Database,
+  table: SQLiteTable,
+  rows: Array<Row>,
+  since: string,
+): Promise<Set<string>> {
+  const name = getTableName(table)
+  if (!PARENTS.has(name)) return new Set()
+  const copies = await db
+    .select({ id: plainRows.rowKey })
+    .from(plainRows)
+    .where(
+      and(
+        eq(plainRows.table, name),
+        inArray(
+          plainRows.rowKey,
+          rows.map((row) => String(row.id)),
+        ),
+        gte(plainRows.savedAt, since),
+      ),
+    )
+  return new Set(copies.map((c) => c.id))
 }
 
 /** Every one of a person's rows in one table. Returns how many. */
@@ -181,6 +235,10 @@ async function moveTable(
   until = Infinity,
 ): Promise<number> {
   const [table, spec] = entry
+  const copy = copies && way === 'seal'
+  // When this move began. Once it's done, every copy is from it.
+  const held = await stateOf(db, owner)
+  const since = held?.state === 'moving' ? held.since : ''
   let moved = 0
   for (;;) {
     const rows: Array<Row> = await db
@@ -189,6 +247,9 @@ async function moveTable(
       .where(and(theirs(table, spec, owner), unmoved(table, spec, way)))
       .limit(BATCH)
     if (rows.length === 0 || Date.now() > until) return moved
+    const before = copy
+      ? await movedAlready(db, table, rows, since)
+      : new Set<string>()
     const queries = rows.flatMap((row) => {
       for (const c of Object.keys(spec.ids ?? {}))
         if (!String(row[c]).startsWith(`${owner}~`))
@@ -199,7 +260,11 @@ async function moveTable(
         way === 'open' ? plain : (s.row(table, plain) as unknown as Row)
       if (way === 'seal' && !same(s.open(table, to), plain))
         throw new Error(`${getTableName(table)}: wouldn’t open again`)
-      return moveRow(db, entry, row, to, owner, copies && way === 'seal')
+      return moveRow(db, entry, row, to, owner, {
+        copy,
+        late: before.has(String(row.id)),
+        since,
+      })
     })
     await batch(db, queries)
     moved += rows.length
