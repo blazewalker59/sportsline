@@ -1003,6 +1003,50 @@ export const fantasyNights = sqliteTable(
   (table) => [primaryKey({ columns: [table.leagueRowId, table.sportsDay] })],
 )
 
+// ─── Sealed rows (src/lib/sealed, docs/adr/0028) ────────────────────────────
+
+/**
+ * Each person's data key, wrapped by the ROW_ENCRYPTION_KEY secret: what
+ * their rows are sealed with. `*` is for the markets everyone shares. No
+ * foreign key, as `*` is nobody: deleteAccount takes a person's with them.
+ */
+export const dataKeys = sqliteTable('data_keys', {
+  owner: text('owner').primaryKey(),
+  wrapped: text('wrapped').notNull(),
+  /** Which secret wrapped it, for changing the secret (./sealed/keys.ts). */
+  keyId: text('key_id').notNull(),
+  /**
+   * `moving`: written sealed, and older rows may still be plain. `sealed`:
+   * every row is. `plain`: taken back out, and written plain again.
+   */
+  state: text('state').$type<'moving' | 'sealed' | 'plain'>().notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * Rows as they were before they were sealed, kept until the owner says to
+ * clear them (./sealed/move.ts). Nothing in the app reads it.
+ */
+export const plainRows = sqliteTable(
+  'plain_rows',
+  {
+    table: text('table_name').notNull(),
+    rowKey: text('row_key').notNull(),
+    viewerId: text('viewer_id').references(() => user.id, {
+      onDelete: 'cascade',
+    }),
+    row: text('row', { mode: 'json' })
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    savedAt: text('saved_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.table, table.rowKey] }),
+    index('plain_rows_viewer_idx').on(table.viewerId),
+  ],
+)
+
 // ─── Operations (src/lib/ops) ───────────────────────────────────────────────
 
 /** Errors, grouped by what went wrong, for the health page and its Alerts. */

@@ -37,6 +37,10 @@ export default defineConfig(({ command }) => {
       globals: true,
       environment: 'node',
       include: ['src/__tests__/**/*.test.{ts,tsx}'],
+      // `bun run test:sealed`: everybody's rows sealed (docs/adr/0028).
+      setupFiles: process.env.SEALED_ROWS
+        ? ['src/__tests__/helpers/sealEverything.ts']
+        : [],
       // Every core and then some (the default leaves one idle): many tests
       // spend part of their time waiting on real timers.
       maxWorkers: '125%',

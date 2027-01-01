@@ -379,6 +379,13 @@
       "when": 1798673923586,
       "tag": "0053_sign_up_list",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1798822989318,
+      "tag": "0054_sealed_rows",
+      "breakpoints": true
     }
   ]
 }

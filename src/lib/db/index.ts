@@ -80,6 +80,15 @@ export interface CloudflareEnv {
   APPLE_SIGN_IN_PRIVATE_KEY?: string
   /** 32 bytes, base64: seals Viewers' Kalshi keys (docs/adr/0003). */
   KALSHI_ENCRYPTION_KEY?: string
+  /**
+   * 32 bytes, base64: wraps the key each person's rows are sealed with
+   * (docs/adr/0028). Lost, every sealed row is lost: the owner keeps a copy.
+   */
+  ROW_ENCRYPTION_KEY?: string
+  /** The one before it, while it's being changed. */
+  ROW_ENCRYPTION_KEY_OLD?: string
+  /** Whose rows to seal: `owner`, or `everyone`. Unset: nobody new. */
+  SEAL_ROWS?: string
   /** `on` to offer Kalshi's own sign-in to apps (docs/adr/0022). */
   KALSHI_SIGN_IN?: string
   /** Sports with Big night cards, "basketball,football"; empty: none (docs/adr/0021). */
