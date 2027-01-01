@@ -17,6 +17,7 @@ import { dbFromD1 } from '@/lib/db'
 import { tradeProposals } from '@/lib/db/schema'
 import { loadAccount } from '@/lib/kalshi/account'
 import { signedGet } from '@/lib/kalshi/client'
+import { sealer } from '@/lib/sealed/keys'
 
 /**
  * Left this long before it's looked up: Kalshi lists an order as soon as
@@ -43,24 +44,28 @@ interface KalshiFill {
 }
 
 /** Orders sent but not settled, old enough to look up. */
-export function unsettledTrades(
+export async function unsettledTrades(
   db: Database,
   viewerId: string,
   now = new Date(),
 ) {
-  return db
-    .select()
-    .from(tradeProposals)
-    .where(
-      and(
-        eq(tradeProposals.viewerId, viewerId),
-        inArray(tradeProposals.status, UNSETTLED),
-        lte(
-          tradeProposals.decidedAt,
-          new Date(now.getTime() - SETTLE_AFTER_MS).toISOString(),
+  const s = await sealer(db, viewerId)
+  return s.opened(
+    tradeProposals,
+    await db
+      .select()
+      .from(tradeProposals)
+      .where(
+        and(
+          eq(tradeProposals.viewerId, viewerId),
+          inArray(tradeProposals.status, UNSETTLED),
+          lte(
+            tradeProposals.decidedAt,
+            new Date(now.getTime() - SETTLE_AFTER_MS).toISOString(),
+          ),
         ),
       ),
-    )
+  )
 }
 
 /** What finding an order by its client order id needs (a proposal, a cash out). */
@@ -149,9 +154,10 @@ async function settle(
     }
   }
   // Only while still unsettled: never overwrite an outcome recorded since.
+  const s = await sealer(db, p.viewerId)
   const [row] = await db
     .update(tradeProposals)
-    .set(set)
+    .set(s.set(tradeProposals, { id: p.id, viewerId: p.viewerId }, set))
     .where(
       and(
         eq(tradeProposals.id, p.id),

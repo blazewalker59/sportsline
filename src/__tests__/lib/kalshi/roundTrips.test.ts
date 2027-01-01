@@ -9,7 +9,8 @@ import { countingD1 } from '../../helpers/roundTrips'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { ViewerContext } from '@/lib/viewer/context'
 
-describe.skipIf(!isBun)('trips to D1', () => {
+// Sealing each test's rows first is trips of its own.
+describe.skipIf(!isBun || process.env.SEALED_ROWS)('trips to D1', () => {
   let counted: ReturnType<typeof countingD1>
   let ctx: ViewerContext
 
@@ -57,7 +58,7 @@ describe.skipIf(!isBun)('trips to D1', () => {
     } as unknown as ViewerContext
   })
 
-  it('reads the whole Record in one', async () => {
+  it('reads the whole Record in two', async () => {
     const { readRecordSummary, recordSummaryInput } =
       await import('@/lib/kalshi/recordSummary')
     counted.reset()
@@ -67,7 +68,8 @@ describe.skipIf(!isBun)('trips to D1', () => {
       Date.UTC(2026, 11, 24),
     )
     expect(summary.record.totals.count).toBe(366)
-    expect(counted.stats.trips).toBe(1)
+    // The Legs, then their markets.
+    expect(counted.stats.trips).toBe(2)
   })
 
   it('has every Leg on it, in order, with its result', async () => {

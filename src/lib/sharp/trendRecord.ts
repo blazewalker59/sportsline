@@ -23,14 +23,13 @@ import {
 } from '@/lib/db/schema'
 import { markets } from '@/lib/kalshi/client'
 import { chunk } from '@/lib/live/identity'
+import { sealer } from '@/lib/sealed/keys'
 
 export type TrendPickRow = typeof trendPicks.$inferSelect
 export type BetRequestRow = typeof betRequests.$inferSelect
 
 /** Picks are followed this long for a placement or a result. */
 const FOLLOW_DAYS = 7
-/** Viewers, or markets, per statement: both lists fit in D1's 100 values. */
-const CHUNK = 40
 /** Trend pick rows per insert: 17 values each. */
 const PICK_ROWS_PER_INSERT = 5
 
@@ -44,25 +43,28 @@ export async function recordRequest(
 ): Promise<string> {
   const requestId = crypto.randomUUID()
   const at = now.toISOString()
-  await db.insert(betRequests).values({
-    id: requestId,
-    viewerId: caller.viewerId,
-    tokenId: caller.tokenId,
-    agentName: caller.agentName,
-    ask: {
-      team: ask.team,
-      league: ask.league ?? null,
-      day: ask.day,
-      slate: ask.slate,
-      count: ask.count,
-      legs: ask.legs,
-      surprise: ask.surprise,
-    },
-    games: answer.games.length,
-    picks: answer.picks.length,
-    reason: answer.reason,
-    createdAt: at,
-  })
+  const s = await sealer(db, caller.viewerId)
+  await db.insert(betRequests).values(
+    s.row(betRequests, {
+      id: requestId,
+      viewerId: caller.viewerId,
+      tokenId: caller.tokenId,
+      agentName: caller.agentName,
+      ask: {
+        team: ask.team,
+        league: ask.league ?? null,
+        day: ask.day,
+        slate: ask.slate,
+        count: ask.count,
+        legs: ask.legs,
+        surprise: ask.surprise,
+      },
+      games: answer.games.length,
+      picks: answer.picks.length,
+      reason: answer.reason,
+      createdAt: at,
+    }),
+  )
   const rows = answer.picks.map((p, i): typeof trendPicks.$inferInsert => ({
     id: `${requestId}:${i + 1}`,
     requestId,
@@ -84,7 +86,7 @@ export async function recordRequest(
   }))
   // A six-leg combo's rows bind more than D1's 100 values in one insert.
   for (const part of chunk(rows, PICK_ROWS_PER_INSERT))
-    await db.insert(trendPicks).values(part)
+    await db.insert(trendPicks).values(s.rows(trendPicks, part))
   return requestId
 }
 
@@ -156,7 +158,7 @@ export async function trackTrendPicks(
 ): Promise<number> {
   const db = dbFromD1(env.DB)
   const since = new Date(now.getTime() - FOLLOW_DAYS * 86_400_000)
-  const open = await db
+  const rows = await db
     .select()
     .from(trendPicks)
     .where(
@@ -165,43 +167,56 @@ export async function trackTrendPicks(
         gte(trendPicks.createdAt, since.toISOString()),
       ),
     )
-  if (open.length === 0) return 0
+  if (rows.length === 0) return 0
+  const s = await sealer(db, [...new Set(rows.map((p) => p.viewerId))])
+  const open = s.opened(trendPicks, rows)
   const viewers = [...new Set(open.map((p) => p.viewerId))]
-  const tickers = [...new Set(open.map((p) => p.marketTicker))]
 
   // Placements: the Viewers' Predictions on these markets, and Agents'
   // approved proposals that filled (before the sync has seen them).
-  // Viewers by markets, a slice of each a statement: D1 binds 100 values.
   const held: Array<typeof predictions.$inferSelect> = []
   const filled: Array<typeof tradeProposals.$inferSelect> = []
-  for (const someViewers of chunk(viewers, CHUNK))
-    for (const someTickers of chunk(tickers, CHUNK)) {
-      held.push(
-        ...(await db
-          .select()
-          .from(predictions)
-          .where(
-            and(
-              inArray(predictions.viewerId, someViewers),
-              inArray(predictions.marketTicker, someTickers),
-              eq(predictions.kind, 'single'),
+  for (const viewerId of viewers) {
+    // Their own markets, as only they have them written.
+    const tickers = [
+      ...new Set(
+        open.flatMap((p) => (p.viewerId === viewerId ? [p.marketTicker] : [])),
+      ),
+    ]
+    held.push(
+      ...s
+        .opened(
+          predictions,
+          await db
+            .select()
+            .from(predictions)
+            .where(
+              and(
+                eq(predictions.viewerId, viewerId),
+                s.any(predictions.marketTicker, tickers, viewerId),
+              ),
             ),
-          )),
-      )
-      filled.push(
-        ...(await db
-          .select()
-          .from(tradeProposals)
-          .where(
-            and(
-              inArray(tradeProposals.viewerId, someViewers),
-              inArray(tradeProposals.marketTicker, someTickers),
-              eq(tradeProposals.action, 'buy'),
-              inArray(tradeProposals.status, ['filled', 'partial']),
+        )
+        .filter((p) => p.kind === 'single'),
+    )
+    filled.push(
+      ...s
+        .opened(
+          tradeProposals,
+          await db
+            .select()
+            .from(tradeProposals)
+            .where(
+              and(
+                eq(tradeProposals.viewerId, viewerId),
+                s.any(tradeProposals.marketTicker, tickers, viewerId),
+                inArray(tradeProposals.status, ['filled', 'partial']),
+              ),
             ),
-          )),
-      )
-    }
+        )
+        .filter((t) => t.action === 'buy'),
+    )
+  }
   const byAgent = (viewerId: string, ticker: string, side: string) =>
     filled.find(
       (t) =>
@@ -283,7 +298,10 @@ export async function trackTrendPicks(
       if (placed?.pnl !== undefined && placed.pnl !== null) set.pnl = placed.pnl
     }
     if (Object.keys(set).length === 0) continue
-    await db.update(trendPicks).set(set).where(eq(trendPicks.id, p.id))
+    await db
+      .update(trendPicks)
+      .set(s.set(trendPicks, { id: p.id, viewerId: p.viewerId }, set))
+      .where(eq(trendPicks.id, p.id))
     updated++
   }
   return updated
@@ -347,9 +365,12 @@ export function trendStats(
 
 /** A Viewer's requests and picks, for the record. */
 export async function viewerTrendRecord(db: Database, viewerId: string) {
-  const [requests, picks] = await Promise.all([
+  const s = await sealer(db, viewerId)
+  const [asked, offered] = await Promise.all([
     db.select().from(betRequests).where(eq(betRequests.viewerId, viewerId)),
     db.select().from(trendPicks).where(eq(trendPicks.viewerId, viewerId)),
   ])
+  const requests = s.opened(betRequests, asked)
+  const picks = s.opened(trendPicks, offered)
   return { requests, picks, stats: trendStats(requests, picks) }
 }

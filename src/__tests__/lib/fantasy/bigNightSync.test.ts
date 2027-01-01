@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type * as FantasyClient from '@/lib/fantasy/client'
@@ -174,7 +175,7 @@ describe.skipIf(!isBun)('Big nights', () => {
       ['8', 1],
     ] as const)
       sqlite.run(
-        `INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,team_id,name,position,updated_at) VALUES ('L${n}','u1','basketball','${n}',2027,3,'League ${n}',${place},'x')`,
+        `INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,team_id,name,position,updated_at) VALUES ('u1~L${n}','u1','basketball','${n}',2027,3,'League ${n}',${place},'x')`,
       )
     for (const t of ['PHX', 'CHI'])
       sqlite.run(
@@ -200,7 +201,7 @@ describe.skipIf(!isBun)('Big nights', () => {
     const cards = await read(later(1))
     expect(cards).toHaveLength(1)
     expect(cards[0]).toMatchObject({
-      leagueId: 'L7',
+      leagueId: 'u1~L7',
       leagueName: 'League 7',
       player: { espnId: 1, playerId: 'pl_1', waivers: false },
       game: { score: { away: 82, home: 77 } },
@@ -210,12 +211,13 @@ describe.skipIf(!isBun)('Big nights', () => {
         { label: 'Fantasy', value: '60', normal: '24 avg' },
       ],
     })
+    await asWritten(db)
     const [row] = sqlite.query('SELECT alert FROM fantasy_big_nights').all()
     expect(row.alert).toContain('Available in League 7.')
   })
 
   it('never shows a Player on a team, by the rosters kept or by ESPN', async () => {
-    sqlite.run("UPDATE fantasy_leagues SET rosters = ? WHERE id = 'L7'", [
+    sqlite.run("UPDATE fantasy_leagues SET rosters = ? WHERE id = 'u1~L7'", [
       JSON.stringify({
         at: 'x',
         teams: [{ teamId: 4, players: [{ espnId: 1, starter: false }] }],
@@ -267,21 +269,23 @@ describe.skipIf(!isBun)('Big nights', () => {
     }
     // Two days on: the other league may, this one may not.
     await next('2026-12-30', '2026-12-31T03:00:00.000Z')
+    await asWritten(db)
     expect(
       sqlite
         .query(
           "SELECT league_row_id AS l FROM fantasy_big_nights WHERE sports_day = '2026-12-30'",
         )
         .all(),
-    ).toEqual([{ l: 'L8' }])
+    ).toEqual([{ l: 'u1~L8' }])
     await next('2027-01-05', '2027-01-06T03:30:00.000Z')
+    await asWritten(db)
     expect(
       sqlite
         .query(
           "SELECT league_row_id AS l FROM fantasy_big_nights WHERE sports_day = '2027-01-05'",
         )
         .all(),
-    ).toEqual([{ l: 'L7' }])
+    ).toEqual([{ l: 'u1~L7' }])
   })
 
   it('shows three a night at most', async () => {
@@ -309,8 +313,9 @@ describe.skipIf(!isBun)('Big nights', () => {
     expect(await sync(NOW, { ...env, BIG_NIGHT_SPORTS: 'football' })).toBe(0)
     await sync()
     expect(await read(NOW, { ...env, BIG_NIGHT_SPORTS: '' })).toEqual([])
+    await asWritten(db)
     sqlite.run(
-      `INSERT INTO fantasy_moves (id,viewer_id,league_row_id,kind,"add",status,created_at,updated_at) VALUES ('m','u1','L7','add','{"espnId":1,"name":"P"}','pending','2026-12-29T03:05:00Z','x')`,
+      `INSERT INTO fantasy_moves (id,viewer_id,league_row_id,kind,"add",status,created_at,updated_at) VALUES ('m','u1','u1~L7','add','{"espnId":1,"name":"P"}','pending','2026-12-29T03:05:00Z','x')`,
     )
     expect(await read()).toEqual([])
     sqlite.run('DELETE FROM fantasy_moves')

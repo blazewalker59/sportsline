@@ -38,7 +38,7 @@ describe.runIf(isBun)('an image to share', () => {
     ctx.db.insert(cashOuts).values({
       id: 'c1',
       viewerId: 'u1',
-      predictionId: 'p1',
+      predictionId: 'u1~p1',
       marketTicker: 'KX-1',
       title: 'x',
       kind: 'single',
@@ -57,7 +57,7 @@ describe.runIf(isBun)('an image to share', () => {
     leg?: null,
   ) => {
     const row = {
-      id: 'p1',
+      id: 'u1~p1',
       viewerId: 'u1',
       marketTicker: 'KX-1',
       kind: 'single',
@@ -77,7 +77,7 @@ describe.runIf(isBun)('an image to share', () => {
     }
     await ctx.db.insert(predictions).values(row as never)
     await ctx.db.insert(predictionLegs).values({
-      predictionId: 'p1',
+      predictionId: 'u1~p1',
       position: 0,
       marketTicker: 'KX-1',
       eventTicker: 'KX',
@@ -91,7 +91,7 @@ describe.runIf(isBun)('an image to share', () => {
       result: leg === null ? null : row.result === 'won' ? 'yes' : 'no',
       updatedAt: AT,
     })
-    const d = await readPredictionDetail(ctx, { id: 'p1', window: 'life' })
+    const d = await readPredictionDetail(ctx, { id: 'u1~p1', window: 'life' })
     return d!.share
   }
 

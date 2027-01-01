@@ -333,7 +333,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
       await db.insert(predictions).values([
         {
           ...base,
-          id: 'pr_open',
+          id: 'u1~pr_open',
           marketTicker: 'KXNBAGAME-OPEN',
           title: 'Knicks to lose',
           status: 'open',
@@ -341,7 +341,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         },
         {
           ...base,
-          id: 'pr_won',
+          id: 'u1~pr_won',
           marketTicker: 'KXNFLGAME-WON',
           title: 'Bills to win',
           side: 'yes',
@@ -353,7 +353,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         },
         {
           ...base,
-          id: 'pr_old',
+          id: 'u1~pr_old',
           marketTicker: 'KXNHLGAME-OLD',
           title: 'Bruins to win',
           side: 'yes',
@@ -374,7 +374,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
 
     it('reads a Prediction’s odds over its life as the web’s sheet does', async () => {
       const detail = predictionDetailSchema.parse(
-        await read('/predictions/pr_open'),
+        await read('/predictions/u1~pr_open'),
       )
       // The Viewer holds NO: their side's chance.
       expect(detail.history.map((h) => h.chance)).toEqual([0.6, 0.55, 0.7])
@@ -383,31 +383,35 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
       const web = await asWeb(
         kalshi.getPredictionDetail_createServerFn_handler,
         {
-          id: 'pr_open',
+          id: 'u1~pr_open',
         },
       )
       expect(detail).toEqual(web.result)
-      expect(await read('/predictions/pr_open?window=life')).toEqual(web.result)
+      expect(await read('/predictions/u1~pr_open?window=life')).toEqual(
+        web.result,
+      )
     })
 
     it('reads its last day with window=day', async () => {
       const day = predictionDetailSchema.parse(
-        await read('/predictions/pr_open?window=day'),
+        await read('/predictions/u1~pr_open?window=day'),
       )
       expect(day.history.map((h) => h.chance)).toEqual([0.7])
       // A settled one ends at its result, inside the window too.
       const won = predictionDetailSchema.parse(
-        await read('/predictions/pr_won?window=day'),
+        await read('/predictions/u1~pr_won?window=day'),
       )
       expect(won.history.at(-1)?.chance).toBe(1)
     })
 
     it('refuses another’s, an unknown one and a bad window', async () => {
-      expect(await refusal('/predictions/pr_nope')).toMatchObject({
+      expect(await refusal('/predictions/u1~pr_nope')).toMatchObject({
         status: 404,
         code: 'not_found',
       })
-      expect(await refusal('/predictions/pr_open?window=week')).toMatchObject({
+      expect(
+        await refusal('/predictions/u1~pr_open?window=week'),
+      ).toMatchObject({
         status: 400,
         code: 'bad_request',
       })
@@ -539,26 +543,32 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         updatedAt: `${TODAY}T12:00:00Z`,
       }
       await db.insert(fantasyLeagues).values([
-        { ...league, id: 'fl_1', viewerId: 'u1', teamId: 1, matchup: MATCHUP },
         {
           ...league,
-          id: 'fl_hoops',
+          id: 'u1~fl_1',
+          viewerId: 'u1',
+          teamId: 1,
+          matchup: MATCHUP,
+        },
+        {
+          ...league,
+          id: 'u1~fl_hoops',
           viewerId: 'u1',
           sport: 'basketball',
           leagueId: '9',
         },
-        { ...league, id: 'fl_other', viewerId: 'u2', leagueId: '456' },
+        { ...league, id: 'u2~fl_other', viewerId: 'u2', leagueId: '456' },
       ] as never)
       await db.insert(fantasyScorePoints).values([
         {
-          leagueRowId: 'fl_1',
+          leagueRowId: 'u1~fl_1',
           at: `${TODAY}T18:10:00Z`,
           matchupPeriod: 7,
           mine: 20,
           opponent: 12,
         },
         {
-          leagueRowId: 'fl_1',
+          leagueRowId: 'u1~fl_1',
           at: `${TODAY}T18:00:00Z`,
           matchupPeriod: 7,
           mine: 10,
@@ -566,7 +576,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         },
         // Last week's: not this period's race.
         {
-          leagueRowId: 'fl_1',
+          leagueRowId: 'u1~fl_1',
           at: '2026-01-01T18:00:00Z',
           matchupPeriod: 6,
           mine: 99,
@@ -576,7 +586,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
     })
 
     it('reads the race as the web does', async () => {
-      const race = matchupRaceSchema.parse(await read('/fantasy/fl_1/race'))
+      const race = matchupRaceSchema.parse(await read('/fantasy/u1~fl_1/race'))
       expect(race).toEqual([
         { at: `${TODAY}T18:00:00Z`, mine: 10, opponent: 12 },
         { at: `${TODAY}T18:10:00Z`, mine: 20, opponent: 12 },
@@ -585,46 +595,46 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
       expect(
         (
           await asWeb(fantasy.getMatchupRace_createServerFn_handler, {
-            leagueId: 'fl_1',
+            leagueId: 'u1~fl_1',
           })
         ).result,
       ).toEqual(race)
       // No Matchup stored yet: no race.
-      expect(await read('/fantasy/fl_hoops/race')).toEqual([])
+      expect(await read('/fantasy/u1~fl_hoops/race')).toEqual([])
     })
 
     it('answers What-if only for a football points league', async () => {
       expect(
-        whatIfSchema.parse(await read('/fantasy/fl_hoops/what-if')),
+        whatIfSchema.parse(await read('/fantasy/u1~fl_hoops/what-if')),
       ).toBeNull()
       const fantasy = await provider('fantasy')
       expect(
         (
           await asWeb(fantasy.getWhatIf_createServerFn_handler, {
-            leagueId: 'fl_hoops',
+            leagueId: 'u1~fl_hoops',
           })
         ).result,
       ).toBeNull()
     })
 
     it('says when another Matchup isn’t in the league this week', async () => {
-      expect(await refusal('/fantasy/fl_1/matchups/99')).toMatchObject({
+      expect(await refusal('/fantasy/u1~fl_1/matchups/99')).toMatchObject({
         status: 404,
         message: 'No such Matchup this week',
       })
-      expect(await refusal('/fantasy/fl_1/matchups/x')).toMatchObject({
+      expect(await refusal('/fantasy/u1~fl_1/matchups/x')).toMatchObject({
         status: 400,
       })
     })
 
     it('refuses another Viewer’s league everywhere, without asking a provider', async () => {
       for (const path of [
-        '/fantasy/fl_other/race',
-        '/fantasy/fl_other/day?scoringPeriod=3',
-        '/fantasy/fl_other/matchups/3',
-        '/fantasy/fl_other/activity',
-        '/fantasy/fl_other/what-if',
-        '/fantasy/fl_other/history',
+        '/fantasy/u2~fl_other/race',
+        '/fantasy/u2~fl_other/day?scoringPeriod=3',
+        '/fantasy/u2~fl_other/matchups/3',
+        '/fantasy/u2~fl_other/activity',
+        '/fantasy/u2~fl_other/what-if',
+        '/fantasy/u2~fl_other/history',
         `/fantasy/${'x'.repeat(301)}/race`,
       ]) {
         expect(await refusal(path), path).toMatchObject({
@@ -640,16 +650,17 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         '?scoringPeriod=1.5',
         '?scoringPeriod=3&teamId=a',
       ])
-        expect(await refusal(`/fantasy/fl_1/day${query}`), query).toMatchObject(
-          {
-            status: 400,
-            code: 'bad_request',
-          },
-        )
+        expect(
+          await refusal(`/fantasy/u1~fl_1/day${query}`),
+          query,
+        ).toMatchObject({
+          status: 400,
+          code: 'bad_request',
+        })
     })
 
     it('says a provider read failed in words, as the web does', async () => {
-      const res = await refusal('/fantasy/fl_1/activity')
+      const res = await refusal('/fantasy/u1~fl_1/activity')
       expect(res).toMatchObject({ status: 400, code: 'bad_request' })
       expect(res.message).toBe('Couldn’t read the league’s activity from ESPN.')
       // The schema still describes what it answers when it can.
@@ -664,7 +675,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
       const { whoHas } = await import('@/lib/db/schema')
       const encounter = {
         viewerId: 'u1',
-        leagueRowId: 'fl_1',
+        leagueRowId: 'u1~fl_1',
         player: {
           espnId: 4,
           name: 'Some Receiver',
@@ -682,20 +693,20 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         createdAt: new Date().toISOString(),
       }
       await (state.db as AppDb).insert(whoHas).values([
-        { ...encounter, id: 'wh_1' },
-        { ...encounter, id: 'wh_stale', createdAt: '2026-01-01T00:00:00Z' },
+        { ...encounter, id: 'u1~wh_1' },
+        { ...encounter, id: 'u1~wh_stale', createdAt: '2026-01-01T00:00:00Z' },
       ] as never)
       const { fantasyLeagues } = await import('@/lib/db/schema')
       const { eq } = await import('drizzle-orm')
       await (state.db as AppDb)
         .update(fantasyLeagues)
         .set({ whoHasEnabled: true })
-        .where(eq(fantasyLeagues.id, 'fl_1'))
+        .where(eq(fantasyLeagues.id, 'u1~fl_1'))
     })
 
     it('offers an open encounter, as the web does', async () => {
       const offer = whoHasSchema.parse(await read('/who-has'))
-      expect(offer.encounter?.id).toBe('wh_1')
+      expect(offer.encounter?.id).toBe('u1~wh_1')
       expect(offer.encounter?.leagueName).toBe('Office League')
       expect(offer.record).toEqual({ right: 0, answered: 0 })
       const fantasy = await provider('fantasy')
@@ -707,7 +718,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
     it('takes an answer from a Mac with `account`, once per key', async () => {
       const key = crypto.randomUUID()
       const res = await post(
-        '/who-has/wh_1/answer',
+        '/who-has/u1~wh_1/answer',
         { teamId: 2 },
         deviceToken,
         key,
@@ -720,7 +731,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
       })
 
       const again = await post(
-        '/who-has/wh_1/answer',
+        '/who-has/u1~wh_1/answer',
         { teamId: 2 },
         deviceToken,
         key,
@@ -730,7 +741,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
 
       // A second answer with a new key keeps the first.
       const second = whoHasAnswerSchema.parse(
-        await (await post('/who-has/wh_1/answer', { teamId: 3 })).json(),
+        await (await post('/who-has/u1~wh_1/answer', { teamId: 3 })).json(),
       )
       expect(second.record).toEqual({ right: 1, answered: 1 })
       // Answered: not offered again.
@@ -739,7 +750,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
 
     it('refuses without `account`, from the cookie, and for no such encounter', async () => {
       const scoped = await post(
-        '/who-has/wh_1/answer',
+        '/who-has/u1~wh_1/answer',
         { teamId: 2 },
         readOnlyDevice,
       )
@@ -749,7 +760,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         scope: 'account',
       })
       const web = await serveApiV1(
-        new Request(`${BASE}/api/v1/who-has/wh_1/answer`, {
+        new Request(`${BASE}/api/v1/who-has/u1~wh_1/answer`, {
           method: 'POST',
           headers: { ...cookie, 'idempotency-key': crypto.randomUUID() },
           body: '{"teamId":2}',
@@ -757,9 +768,9 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         env,
       )
       expect(web.status).toBe(403)
-      const none = await post('/who-has/wh_nope/answer', { teamId: null })
+      const none = await post('/who-has/u1~wh_nope/answer', { teamId: null })
       expect(none.status).toBe(404)
-      const bad = await post('/who-has/wh_1/answer', { teamId: 'B' })
+      const bad = await post('/who-has/u1~wh_1/answer', { teamId: 'B' })
       expect(bad.status).toBe(400)
     })
   })

@@ -31,6 +31,22 @@ the SQLite-backed trading and agent suites are not skipped. GitHub Actions
 runs that same script. `bun run fixtures:mlb <gamePk>` records a real StatsAPI
 feed as a test fixture.
 
+## Other people's data
+
+Real people use this. Nobody working on it, a person or an agent, reads
+anybody's rows but their own: not in D1, a backup, a log or a screenshot.
+
+- Ask the production database for **counts only** (`count(*)`, `sum(...)` of a
+  yes-or-no). Never select a name, an email, a title, a ticker, an amount, or
+  an id that isn't yours.
+- To see real rows, use your own account's, in a local or throwaway database,
+  and delete it afterwards. Otherwise make people up
+  (`src/__tests__/helpers/madeUpPeople.ts`).
+- Don't write something that opens sealed rows outside the app: no script, no
+  route, no admin screen ([ADR 0028](./docs/adr/0028-peoples-rows-are-sealed.md)).
+
+`bun run test:sealed` runs every test again with each person's rows sealed.
+
 ## Deploy
 
 Production is **https://sportsline.dev** (a Cloudflare Custom Domain declared in
@@ -40,6 +56,12 @@ calls the shared reusable workflow (`blazewalker59/ci`, pinned by commit):
 `bun run ci`, then `bun run migrate:remote`, `bun run deploy:dist` (the tested
 `dist/`, never rebuilt) and a `/health` smoke check. A nightly run explores
 fresh tear seeds. Deploy secrets live in the `production` environment.
+
+**Before reverting or rolling back past
+[ADR 0028](./docs/adr/0028-peoples-rows-are-sealed.md):** older code can't read
+sealed rows. Set `SEAL_ROWS` to `undo` and wait until
+`select count(*) from data_keys where state <> 'plain'` is 0 in production.
+Nothing stops you otherwise: the older code doesn't know to check.
 
 By hand: `bun run ship`. That is `bun run ci`, then `bun run migrate:remote`
 (`wrangler d1 migrations apply sportsline-db --remote --env production`),
@@ -56,6 +78,9 @@ Worker secrets (`wrangler secret put <NAME> --env production`). Every name
 - `GOOGLE_CLIENT_SECRET`
 - `KALSHI_ENCRYPTION_KEY` (32 bytes, base64; seals Kalshi keys)
 - `ESPN_ENCRYPTION_KEY` (32 bytes, base64; seals ESPN session cookies)
+- `ROW_ENCRYPTION_KEY` (32 bytes, base64; wraps the keys people's rows are
+  sealed with; keep a copy, as losing it loses them), `SEAL_ROWS` and
+  `CLEAR_PLAIN_ROWS` ([ADR 0028](./docs/adr/0028-peoples-rows-are-sealed.md))
 - `ODDS_API_KEY` (sharp-book prices)
 - `VAPID_PRIVATE_JWK` (Web Push private key)
 - `OWNER_EMAILS` (who has the admin screen, comma-separated). Locked out?

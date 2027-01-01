@@ -39,6 +39,7 @@ import { teamRef } from '@/lib/players/cards'
 import { sportsDayOf } from '@/lib/model/sportsDay'
 import { formatDay } from '@/lib/time/format'
 import { scoringHeadline } from '@/lib/timeline/chat'
+import { sealer } from '@/lib/sealed/keys'
 
 export type PredictionMove = z.output<typeof predictionMoveSchema>
 export type PredictionDetail = z.output<typeof predictionDetailSchema>
@@ -67,13 +68,20 @@ export async function readPredictionDetail(
   input: z.output<typeof predictionDetailInput>,
   now: number = Date.now(),
 ): Promise<PredictionDetail | null> {
-  const p = await db
-    .select()
-    .from(predictions)
-    .where(
-      and(eq(predictions.id, input.id), eq(predictions.viewerId, viewer.id)),
-    )
-    .get()
+  const s = await sealer(db, viewer.id)
+  const p = s.maybe(
+    predictions,
+    await db
+      .select()
+      .from(predictions)
+      .where(
+        and(
+          s.is(predictions.id, input.id),
+          eq(predictions.viewerId, viewer.id),
+        ),
+      )
+      .get(),
+  )
   if (!p) return null
   const made = p.tradedAt ?? p.openedAt
   const to = p.settledAt ?? new Date(now).toISOString()
@@ -87,16 +95,20 @@ export async function readPredictionDetail(
       .from(kalshiPrices)
       .where(
         and(
-          eq(kalshiPrices.ticker, p.marketTicker),
+          s.is(kalshiPrices.ticker, p.marketTicker),
           gte(kalshiPrices.at, from.slice(0, 16)),
           lte(kalshiPrices.at, to.slice(0, 16)),
         ),
       )
       .orderBy(kalshiPrices.at),
     db
-      .select({ gameId: predictionLegs.gameId })
+      .select({
+        predictionId: predictionLegs.predictionId,
+        gameId: predictionLegs.gameId,
+      })
       .from(predictionLegs)
-      .where(eq(predictionLegs.predictionId, p.id)),
+      .where(s.is(predictionLegs.predictionId, p.id))
+      .then((rows) => s.opened(predictionLegs, rows)),
   ])
   const history = points
     // A Combo's market has no book: before Combos were priced from
@@ -175,14 +187,19 @@ async function readPosters(
   p: typeof predictions.$inferSelect,
 ): Promise<Posters | null> {
   if (p.sold === null || !(cashedOut(p) ?? winnings(p))) return null
+  const s = await sealer(db, viewer.id)
   const [sales, [view]] = await Promise.all([
     db
-      .select({ filled: cashOuts.filledCount })
+      .select({
+        id: cashOuts.id,
+        viewerId: cashOuts.viewerId,
+        filledCount: cashOuts.filledCount,
+      })
       .from(cashOuts)
       .where(
         and(
           eq(cashOuts.viewerId, viewer.id),
-          eq(cashOuts.marketTicker, p.marketTicker),
+          s.is(cashOuts.marketTicker, p.marketTicker, viewer.id),
           // Anything that may have sold some of it.
           notInArray(cashOuts.status, [
             'quoting',
@@ -191,7 +208,8 @@ async function readPosters(
             'expired',
           ]),
         ),
-      ),
+      )
+      .then((rows) => s.opened(cashOuts, rows)),
     readPredictions({ db, viewer }, { id: p.id }),
   ])
   if (!view) return null
@@ -217,8 +235,8 @@ async function readPosters(
 const SAME_COUNT = 0.005
 
 /** What cash outs from here are known to have sold. */
-const filled = (all: ReadonlyArray<{ filled: number | null }>) =>
-  all.reduce((n, c) => n + (c.filled ?? 0), 0)
+const filled = (all: ReadonlyArray<{ filledCount: number | null }>) =>
+  all.reduce((n, c) => n + (c.filledCount ?? 0), 0)
 
 const maxIso = (a: string, b: string) =>
   Date.parse(a) >= Date.parse(b) ? a : b

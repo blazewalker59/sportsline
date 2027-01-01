@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv } from '@/lib/db'
@@ -285,6 +286,7 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
     ).toString('base64url')
     expect(hash).toBe(page.searchParams.get('code_challenge')!)
     // What they hold is theirs; ben and the owner have nothing new.
+    await asWritten(state.db)
     expect(
       sqlite.query('SELECT viewer_id, contracts, cost FROM predictions').all(),
     ).toEqual([{ viewer_id: 'ana', contracts: 10, cost: 4.2 }])
@@ -440,9 +442,11 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
       ).status
     on(MCP, () => mcp({ market_positions: [], truncated: true }))
     await syncAccount(env, 'ana')
+    await asWritten(state.db)
     expect(status()).toBe('open')
     on(MCP, () => mcp({ market_positions: [], truncated: false }))
     await syncAccount(env, 'ana')
+    await asWritten(state.db)
     expect(status()).toBe('closed')
   })
 
@@ -562,7 +566,7 @@ describe.skipIf(!isBun)('/api/v1/connections', () => {
         `INSERT INTO kalshi_trade_keys (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,max_order_dollars,max_daily_dollars,connected_at) VALUES ('${who}','t','rsa','x','x','[]',1,1,'')`,
       )
       sqlite.run(
-        `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('${who}-p','${who}','T','single','yes','x',1,1,'open','','')`,
+        `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('${who}~p','${who}','T','single','yes','x',1,1,'open','','')`,
       )
       sqlite.run(
         `INSERT INTO trade_proposals (id,viewer_id,token_id,agent_name,market_ticker,market_title,side,action,count,limit_cents,max_cost_dollars,status,created_at,expires_at) VALUES ('${who}-t','${who}','a','A','T','T','yes','buy',1,1,1,'pending','','')`,

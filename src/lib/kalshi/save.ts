@@ -3,13 +3,14 @@
  * its Legs matched to our Games, Teams and Players. Server only.
  */
 
-import { and, eq, gte } from 'drizzle-orm'
+import { and, gte } from 'drizzle-orm'
 import { markets as fetchMarkets } from './client'
 import { gameFor, subjectFor } from './matching'
 import { legTitle, rememberMarkets, sqlExcluded } from './markets'
 import type { KalshiAccount, KalshiLeg, KalshiMarket } from './client'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { predictionLegs, predictions } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 export function predictionId(viewerId: string, ticker: string): string {
   return `${viewerId}~${ticker}`
@@ -87,6 +88,7 @@ export async function savePrediction(
       }
     }),
   )
+  const s = await sealer(db, viewerId)
   const now = new Date().toISOString()
   // With none sold there's nothing to look for in the fills.
   const sold = {
@@ -95,37 +97,22 @@ export async function savePrediction(
   }
   const prediction = db
     .insert(predictions)
-    .values({
-      id,
-      viewerId,
-      marketTicker: m.ticker,
-      kind: combo ? 'combo' : 'single',
-      side: fields.side,
-      // A Combo reads as its Legs: "Washington wins · Not: Taylor 70+…".
-      title: combo
-        ? legs
-            .map(
-              (l) =>
-                `${l.side === 'no' ? 'Not: ' : ''}${legTitle(byTicker.get(l.market_ticker), l.market_ticker)}`,
-            )
-            .join(' · ')
-        : legTitle(m, m.ticker),
-      contracts: fields.contracts,
-      cost: fields.cost,
-      status: fields.status,
-      result: fields.result ?? null,
-      payout: fields.payout ?? null,
-      pnl: fields.pnl ?? null,
-      ...sold,
-      openedAt: now,
-      settledAt: fields.settledAt ?? null,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: predictions.id,
-      set: {
-        title: sqlExcluded('title'),
+    .values(
+      s.row(predictions, {
+        id,
+        viewerId,
+        marketTicker: m.ticker,
+        kind: combo ? 'combo' : 'single',
         side: fields.side,
+        // A Combo reads as its Legs: "Washington wins · Not: Taylor 70+…".
+        title: combo
+          ? legs
+              .map(
+                (l) =>
+                  `${l.side === 'no' ? 'Not: ' : ''}${legTitle(byTicker.get(l.market_ticker), l.market_ticker)}`,
+              )
+              .join(' · ')
+          : legTitle(m, m.ticker),
         contracts: fields.contracts,
         cost: fields.cost,
         status: fields.status,
@@ -133,8 +120,27 @@ export async function savePrediction(
         payout: fields.payout ?? null,
         pnl: fields.pnl ?? null,
         ...sold,
+        openedAt: now,
         settledAt: fields.settledAt ?? null,
         updatedAt: now,
+      }),
+    )
+    .onConflictDoUpdate({
+      target: predictions.id,
+      // All but its kind, and when it was made and last alerted about.
+      set: {
+        title: sqlExcluded('title'),
+        side: sqlExcluded('side'),
+        contracts: sqlExcluded('contracts'),
+        cost: sqlExcluded('cost'),
+        status: sqlExcluded('status'),
+        result: sqlExcluded('result'),
+        payout: sqlExcluded('payout'),
+        pnl: sqlExcluded('pnl'),
+        sold: sqlExcluded('sold'),
+        reconciledAt: sqlExcluded('reconciled_at'),
+        settledAt: sqlExcluded('settled_at'),
+        updatedAt: sqlExcluded('updated_at'),
       },
     })
   // Nine columns a row: 10 rows stay under D1's 100 bound parameters, so a
@@ -144,11 +150,14 @@ export async function savePrediction(
     legWrites.push(
       db
         .insert(predictionLegs)
-        .values(rows.slice(i, i + 10))
+        .values(s.rows(predictionLegs, rows.slice(i, i + 10)))
         .onConflictDoUpdate({
           target: [predictionLegs.predictionId, predictionLegs.position],
+          // Its words are sealed together (docs/adr/0028).
           set: {
             title: sqlExcluded('title'),
+            eventTicker: sqlExcluded('event_ticker'),
+            side: sqlExcluded('side'),
             gameId: sqlExcluded('game_id'),
             teamId: sqlExcluded('team_id'),
             playerId: sqlExcluded('player_id'),
@@ -165,7 +174,7 @@ export async function savePrediction(
       .delete(predictionLegs)
       .where(
         and(
-          eq(predictionLegs.predictionId, id),
+          s.is(predictionLegs.predictionId, id),
           gte(predictionLegs.position, rows.length),
         ),
       ),

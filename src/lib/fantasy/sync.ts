@@ -9,6 +9,7 @@ import {
   eq,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -18,6 +19,7 @@ import {
 } from 'drizzle-orm'
 import { shouldRecord } from './race'
 import { recordNight } from './night'
+import { viewerOf } from './leagueRow'
 import {
   EspnError,
   availablePlayers,
@@ -82,6 +84,7 @@ import type {
   WireLeague,
 } from './matchup'
 import type { FantasySport } from './sports'
+import type { Sealer } from '@/lib/sealed/sealer'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { chunk } from '@/lib/live/identity'
 import { dbFromD1 } from '@/lib/db'
@@ -101,6 +104,8 @@ import { isLegacy, seal, unseal } from '@/lib/kalshi/vault'
 import { pickPlayer } from '@/lib/kalshi/match'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
+import { inJson } from '@/lib/timeline/coverage'
 
 /** Look for new leagues this often. */
 const DISCOVER_EVERY_MS = 24 * 3_600_000
@@ -169,20 +174,23 @@ export async function discover(
   if (profile === null) console.warn('ESPN has no fan profile')
   const found = discoverLeagues(profile)
   const now = new Date()
+  const s = await sealer(db, viewerId)
   for (const l of found) {
     await db
       .insert(fantasyLeagues)
-      .values({
-        id: leagueRowId(viewerId, l.sport, l.leagueId),
-        viewerId,
-        sport: l.sport,
-        leagueId: l.leagueId,
-        season: Math.max(l.season ?? 0, seasonOf(l.sport, now)),
-        teamId: l.teamId,
-        name: l.name,
-        teamName: l.teamName,
-        updatedAt: now.toISOString(),
-      })
+      .values(
+        s.row(fantasyLeagues, {
+          id: leagueRowId(viewerId, l.sport, l.leagueId),
+          viewerId,
+          sport: l.sport,
+          leagueId: l.leagueId,
+          season: Math.max(l.season ?? 0, seasonOf(l.sport, now)),
+          teamId: l.teamId,
+          name: l.name,
+          teamName: l.teamName,
+          updatedAt: now.toISOString(),
+        }),
+      )
       .onConflictDoNothing()
   }
   await db
@@ -249,17 +257,41 @@ async function ourPlayers(
   )
   if (byName.length === 0) return out
   // Matches this league already has.
-  const known = await db
-    .select({
-      espnId: fantasyPlayers.espnId,
-      id: fantasyPlayers.playerId,
-      headshotUrl: players.headshotUrl,
-    })
-    .from(fantasyPlayers)
-    .innerJoin(players, eq(players.id, fantasyPlayers.playerId))
-    .where(eq(fantasyPlayers.leagueRowId, rowId))
-  for (const k of known)
-    if (k.id) out.set(k.espnId, { id: k.id, headshotUrl: k.headshotUrl })
+  const s = await sealer(db, viewerOf(rowId))
+  const matched = s
+    .opened(
+      fantasyPlayers,
+      await db
+        .select({
+          leagueRowId: fantasyPlayers.leagueRowId,
+          espnId: fantasyPlayers.espnId,
+          side: fantasyPlayers.side,
+          playerId: fantasyPlayers.playerId,
+        })
+        .from(fantasyPlayers)
+        .where(
+          and(
+            s.is(fantasyPlayers.leagueRowId, rowId),
+            isNotNull(fantasyPlayers.playerId),
+          ),
+        ),
+    )
+    .flatMap((k) => (k.playerId ? [{ espnId: k.espnId, id: k.playerId }] : []))
+  // Read apart: a sealed id can't be joined to our Players.
+  const headshots = new Map(
+    matched.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: players.id, headshotUrl: players.headshotUrl })
+            .from(players)
+            .where(inJson(players.id, [...new Set(matched.map((k) => k.id))]))
+        ).map((r) => [r.id, r.headshotUrl] as const),
+  )
+  for (const { espnId, id } of matched) {
+    const headshotUrl = headshots.get(id)
+    if (headshotUrl !== undefined) out.set(espnId, { id, headshotUrl })
+  }
   byName = byName.filter((p) => !out.has(p.espnId))
   const league = SPORTS[sport].league
   const names = [...new Set(byName.map((p) => p.name))]
@@ -494,27 +526,34 @@ export async function storeMatchup(
     rosters?: LeagueRosters
   },
 ): Promise<void> {
+  const s = await sealer(db, viewerOf(row.id))
   if (view) {
     await attachMatchup(db, row, view)
-    await storePlayers(db, row.id, view)
-    await recordRacePoint(db, row.id, view)
+    await storePlayers(db, s, row.id, view)
+    await recordRacePoint(db, s, row.id, view)
     await recordNight(db, row.id, view)
   }
   await db
     .update(fantasyLeagues)
-    .set({
-      season: set.season,
-      teamId: set.teamId,
-      name: view?.leagueName ?? row.name,
-      teamName: view?.mine.name ?? row.teamName,
-      matchup: view && { ...view, asOf: new Date().toISOString() },
-      standings: set.standings,
-      leaders: set.leaders,
-      ...(set.rosters ? { rosters: set.rosters } : {}),
-      lastError: set.lastError,
-      updatedAt: new Date().toISOString(),
-    })
-    .where(eq(fantasyLeagues.id, row.id))
+    .set(
+      s.set(
+        fantasyLeagues,
+        { id: row.id },
+        {
+          season: set.season,
+          teamId: set.teamId,
+          name: view?.leagueName ?? row.name,
+          teamName: view?.mine.name ?? row.teamName,
+          matchup: view && { ...view, asOf: new Date().toISOString() },
+          standings: set.standings,
+          leaders: set.leaders,
+          ...(set.rosters ? { rosters: set.rosters } : {}),
+          lastError: set.lastError,
+          updatedAt: new Date().toISOString(),
+        },
+      ),
+    )
+    .where(s.is(fantasyLeagues.id, row.id))
 }
 
 /**
@@ -525,6 +564,7 @@ export async function storeMatchup(
  */
 async function storePlayers(
   db: Database,
+  s: Sealer,
   rowId: string,
   view: MatchupView,
 ): Promise<void> {
@@ -546,12 +586,15 @@ async function storePlayers(
   add('mine', view.mine.lineup)
   add('opponent', view.opponent?.lineup ?? [])
   const stored = new Map(
-    (
-      await db
-        .select()
-        .from(fantasyPlayers)
-        .where(eq(fantasyPlayers.leagueRowId, rowId))
-    ).map((r) => [keyOf(r), r]),
+    s
+      .opened(
+        fantasyPlayers,
+        await db
+          .select()
+          .from(fantasyPlayers)
+          .where(s.is(fantasyPlayers.leagueRowId, rowId)),
+      )
+      .map((r) => [keyOf(r), r]),
   )
   const gone = [...stored].flatMap(([key, r]) => (wanted.has(key) ? [] : [r]))
   const changed = [...wanted].flatMap(([key, r]) => {
@@ -562,16 +605,16 @@ async function storePlayers(
   })
   const writes: Array<BatchItem<'sqlite'>> = []
   for (const side of ['mine', 'opponent'] as const) {
-    const ids = gone.filter((r) => r.side === side).map((r) => r.espnId)
-    for (const part of chunk(ids, 90))
+    const ids = gone.filter((r) => r.side === side).map((r) => String(r.espnId))
+    if (ids.length > 0)
       writes.push(
         db
           .delete(fantasyPlayers)
           .where(
             and(
-              eq(fantasyPlayers.leagueRowId, rowId),
+              s.is(fantasyPlayers.leagueRowId, rowId),
               eq(fantasyPlayers.side, side),
-              inArray(fantasyPlayers.espnId, part),
+              s.any(fantasyPlayers.espnId, ids, viewerOf(rowId)),
             ),
           ),
       )
@@ -580,7 +623,7 @@ async function storePlayers(
     writes.push(
       db
         .insert(fantasyPlayers)
-        .values(part)
+        .values(s.rows(fantasyPlayers, part))
         .onConflictDoUpdate({
           target: [
             fantasyPlayers.leagueRowId,
@@ -608,17 +651,21 @@ const RACE_KEEP_MS = 10 * 24 * 3_600_000
  */
 async function recordRacePoint(
   db: Database,
+  s: Sealer,
   rowId: string,
   view: MatchupView,
 ): Promise<void> {
   if (!view.opponent || view.categories) return
-  const last = await db
-    .select()
-    .from(fantasyScorePoints)
-    .where(eq(fantasyScorePoints.leagueRowId, rowId))
-    .orderBy(desc(fantasyScorePoints.at))
-    .limit(1)
-    .get()
+  const last = s.maybe(
+    fantasyScorePoints,
+    await db
+      .select()
+      .from(fantasyScorePoints)
+      .where(s.is(fantasyScorePoints.leagueRowId, rowId))
+      .orderBy(desc(fantasyScorePoints.at))
+      .limit(1)
+      .get(),
+  )
   const now = Date.now()
   const turned = last !== undefined && last.matchupPeriod !== view.matchupPeriod
   if (turned || (last && now - Date.parse(last.at) > RACE_KEEP_MS))
@@ -626,7 +673,7 @@ async function recordRacePoint(
       .delete(fantasyScorePoints)
       .where(
         and(
-          eq(fantasyScorePoints.leagueRowId, rowId),
+          s.is(fantasyScorePoints.leagueRowId, rowId),
           or(
             ne(fantasyScorePoints.matchupPeriod, view.matchupPeriod),
             lt(
@@ -640,12 +687,14 @@ async function recordRacePoint(
   if (!shouldRecord(turned ? undefined : last, next, now)) return
   await db
     .insert(fantasyScorePoints)
-    .values({
-      leagueRowId: rowId,
-      at: new Date(now).toISOString(),
-      matchupPeriod: view.matchupPeriod,
-      ...next,
-    })
+    .values(
+      s.row(fantasyScorePoints, {
+        leagueRowId: rowId,
+        at: new Date(now).toISOString(),
+        matchupPeriod: view.matchupPeriod,
+        ...next,
+      }),
+    )
     .onConflictDoNothing()
 }
 
@@ -732,34 +781,37 @@ export async function keepLeague(
     ...(leaders.matchupCategories ?? []).flatMap((c) => c.players),
     ...events.map((e) => e.player),
   ])
-  const teamsIn = input.sides.map((s) => ({ teamId: s.teamId, name: s.name }))
+  const s = await sealer(db, row.viewerId)
+  const teamsIn = input.sides.map(({ teamId, name }) => ({ teamId, name }))
   for (const e of events) {
     const p = e.player
     await db
       .insert(whoHas)
-      .values({
-        id: `${row.id}~${p.espnId}~${e.status}`,
-        viewerId: row.viewerId,
-        leagueRowId: row.id,
-        player: {
-          espnId: p.espnId,
-          ...(p.sourcePlayerId === undefined
-            ? {}
-            : { sourcePlayerId: p.sourcePlayerId }),
-          headshot: p.headshot ?? null,
-          playerId: p.playerId ?? null,
-          name: p.name,
-          positionId: p.positionId,
-          proTeamId: p.proTeamId,
-          teamId: p.teamId ?? null,
-          teamAbbrev: p.teamAbbrev ?? null,
-          teamLogo: p.teamLogo ?? null,
-        },
-        status: e.status,
-        ownerTeamId: e.ownerTeamId,
-        options: whoHasOptions(p.espnId, e.ownerTeamId, teamsIn),
-        createdAt: now.toISOString(),
-      })
+      .values(
+        s.row(whoHas, {
+          id: `${row.id}~${p.espnId}~${e.status}`,
+          viewerId: row.viewerId,
+          leagueRowId: row.id,
+          player: {
+            espnId: p.espnId,
+            ...(p.sourcePlayerId === undefined
+              ? {}
+              : { sourcePlayerId: p.sourcePlayerId }),
+            headshot: p.headshot ?? null,
+            playerId: p.playerId ?? null,
+            name: p.name,
+            positionId: p.positionId,
+            proTeamId: p.proTeamId,
+            teamId: p.teamId ?? null,
+            teamAbbrev: p.teamAbbrev ?? null,
+            teamLogo: p.teamLogo ?? null,
+          },
+          status: e.status,
+          ownerTeamId: e.ownerTeamId,
+          options: whoHasOptions(p.espnId, e.ownerTeamId, teamsIn),
+          createdAt: now.toISOString(),
+        }),
+      )
       .onConflictDoNothing()
   }
   return {
@@ -846,15 +898,19 @@ export async function settleMoves(
   readRosters: (scoringPeriod: number) => Promise<WireLeague>,
   now = new Date(),
 ): Promise<void> {
-  const waiting = await db
-    .select()
-    .from(fantasyMoves)
-    .where(
-      and(
-        eq(fantasyMoves.leagueRowId, row.id),
-        inArray(fantasyMoves.status, ['sending', 'unknown', 'pending']),
+  const s = await sealer(db, viewerOf(row.id))
+  const waiting = s.opened(
+    fantasyMoves,
+    await db
+      .select()
+      .from(fantasyMoves)
+      .where(
+        and(
+          s.is(fantasyMoves.leagueRowId, row.id),
+          inArray(fantasyMoves.status, ['sending', 'unknown', 'pending']),
+        ),
       ),
-    )
+  )
   if (waiting.length === 0) return
   const today = rosteredBy(league)
   const { current, lands } = movePeriods(league)
@@ -875,7 +931,13 @@ export async function settleMoves(
     if (!settled) continue
     await db
       .update(fantasyMoves)
-      .set({ ...settled, updatedAt: now.toISOString() })
+      .set(
+        s.set(
+          fantasyMoves,
+          { id: m.id, viewerId: m.viewerId },
+          { ...settled, updatedAt: now.toISOString() },
+        ),
+      )
       // Only while it's as read: a move the Viewer's request just
       // settled keeps that outcome.
       .where(and(eq(fantasyMoves.id, m.id), eq(fantasyMoves.status, m.status)))
@@ -898,13 +960,20 @@ export async function readDay(
   teamId?: number,
 ): Promise<MatchupDay | null> {
   const db = dbFromD1(env.DB)
-  const row = await db
-    .select()
-    .from(fantasyLeagues)
-    .where(
-      and(eq(fantasyLeagues.id, rowId), eq(fantasyLeagues.viewerId, viewerId)),
-    )
-    .get()
+  const s = await sealer(db, viewerId)
+  const row = s.maybe(
+    fantasyLeagues,
+    await db
+      .select()
+      .from(fantasyLeagues)
+      .where(
+        and(
+          s.is(fantasyLeagues.id, rowId),
+          eq(fantasyLeagues.viewerId, viewerId),
+        ),
+      )
+      .get(),
+  )
   const m = row?.matchup
   if (!row || row.provider !== 'espn' || !m?.categories || row.teamId === null)
     return null
@@ -1151,16 +1220,20 @@ export async function syncAccount(
           .where(eq(espnAccounts.viewerId, viewerId))
       })
     }
-    const leagues = await db
-      .select()
-      .from(fantasyLeagues)
-      .where(
-        and(
-          eq(fantasyLeagues.viewerId, viewerId),
-          eq(fantasyLeagues.provider, 'espn'),
-          eq(fantasyLeagues.enabled, true),
+    const s = await sealer(db, viewerId)
+    const leagues = s.opened(
+      fantasyLeagues,
+      await db
+        .select()
+        .from(fantasyLeagues)
+        .where(
+          and(
+            eq(fantasyLeagues.viewerId, viewerId),
+            eq(fantasyLeagues.provider, 'espn'),
+            eq(fantasyLeagues.enabled, true),
+          ),
         ),
-      )
+    )
     let synced = 0
     for (const row of leagues) {
       try {
@@ -1170,11 +1243,17 @@ export async function syncAccount(
         if (error instanceof EspnError && error.status === 401) throw error
         await db
           .update(fantasyLeagues)
-          .set({
-            lastError: String(error).slice(0, 200),
-            updatedAt: new Date().toISOString(),
-          })
-          .where(eq(fantasyLeagues.id, row.id))
+          .set(
+            s.set(
+              fantasyLeagues,
+              { id: row.id },
+              {
+                lastError: String(error).slice(0, 200),
+                updatedAt: new Date().toISOString(),
+              },
+            ),
+          )
+          .where(s.is(fantasyLeagues.id, row.id))
       }
     }
     await db

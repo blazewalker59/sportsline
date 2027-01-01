@@ -43,6 +43,7 @@ import {
 import { loadAccount } from './account'
 import { loadMarketReader } from './portfolio'
 import { placeOrder } from './orders'
+import { sqlExcluded } from './markets'
 import type { cashOutViewSchema } from '@/lib/api/schemas'
 import type { kalshiLinksSchema } from '@/lib/api/schemasExtras'
 import type { z } from 'zod'
@@ -62,6 +63,7 @@ import { fillsOf, findOrder } from '@/lib/agents/reconcile'
 import { reportError } from '@/lib/ops/errors'
 import { PriceConflict, TryAgain, UserError } from '@/lib/userError'
 import { pluralize } from '@/lib/plural'
+import { sealer } from '@/lib/sealed/keys'
 
 type Env = Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>
 type CashOutRow = typeof cashOuts.$inferSelect
@@ -105,11 +107,15 @@ export interface CashOutPreview {
 export type CashOutView = z.output<typeof cashOutViewSchema>
 
 async function openPrediction(db: Database, viewerId: string, id: string) {
-  const p = await db
-    .select()
-    .from(predictions)
-    .where(and(eq(predictions.id, id), eq(predictions.viewerId, viewerId)))
-    .get()
+  const s = await sealer(db, viewerId)
+  const p = s.maybe(
+    predictions,
+    await db
+      .select()
+      .from(predictions)
+      .where(and(s.is(predictions.id, id), eq(predictions.viewerId, viewerId)))
+      .get(),
+  )
   if (!p) throw new UserError('No such Prediction.')
   if (p.status !== 'open') {
     throw new UserError(
@@ -193,15 +199,23 @@ function view(
 
 async function update(
   db: Database,
+  viewerId: string,
   id: string,
   set: Partial<CashOutRow>,
   now: Date,
   /** Only from these statuses (so an outcome is never overwritten). */
   from?: Array<CashOutStatus>,
 ): Promise<CashOutRow | undefined> {
+  const s = await sealer(db, viewerId)
   const [row] = await db
     .update(cashOuts)
-    .set({ ...set, updatedAt: now.toISOString() })
+    .set(
+      s.set(
+        cashOuts,
+        { id, viewerId },
+        { ...set, updatedAt: now.toISOString() },
+      ),
+    )
     .where(
       and(
         eq(cashOuts.id, id),
@@ -209,7 +223,7 @@ async function update(
       ),
     )
     .returning()
-  return row
+  return s.maybe(cashOuts, row as CashOutRow | undefined)
 }
 
 /** A cash out recorded under an id already used: the first one stands. */
@@ -229,9 +243,10 @@ async function record(
 ): Promise<void> {
   let inserted: Array<{ id: string }>
   try {
+    const s = await sealer(db, row.viewerId)
     inserted = await db
       .insert(cashOuts)
-      .values({ ...row, updatedAt: row.createdAt })
+      .values(s.row(cashOuts, { ...row, updatedAt: row.createdAt }))
       .onConflictDoNothing({ target: cashOuts.id })
       .returning({ id: cashOuts.id })
   } catch (error) {
@@ -372,6 +387,7 @@ export async function sellSingle(
     )
     const row = await update(
       db,
+      viewerId,
       input.id,
       {
         status: fillStatus(result.filled, input.count),
@@ -390,6 +406,7 @@ export async function sellSingle(
     })
     const row = await update(
       db,
+      viewerId,
       input.id,
       {
         status: refused(error) ? 'failed' : 'unknown',
@@ -508,7 +525,7 @@ export async function requestQuote(
         body,
       )
     }
-    const row = await update(db, input.id, { rfqId: rfq.id }, now)
+    const row = await update(db, viewerId, input.id, { rfqId: rfq.id }, now)
     return view(row!)
   } catch (error) {
     await reportError(env as CloudflareEnv, 'cash-out', error, {
@@ -517,6 +534,7 @@ export async function requestQuote(
     })
     const row = await update(
       db,
+      viewerId,
       input.id,
       {
         status: 'failed',
@@ -543,11 +561,7 @@ export async function sentCashOut(
   viewerId: string,
   id: string,
 ): Promise<CashOutView | undefined> {
-  const row = await dbFromD1(env.DB)
-    .select()
-    .from(cashOuts)
-    .where(and(eq(cashOuts.id, id), eq(cashOuts.viewerId, viewerId)))
-    .get()
+  const row = await cashOutRow(dbFromD1(env.DB), viewerId, id)
   return row && row.status !== 'quoting' ? view(row) : undefined
 }
 
@@ -561,20 +575,24 @@ export async function findCashOut(
   viewerId: string,
   id: string,
 ): Promise<CashOutView | null> {
-  const row = await dbFromD1(env.DB)
-    .select()
-    .from(cashOuts)
-    .where(and(eq(cashOuts.id, id), eq(cashOuts.viewerId, viewerId)))
-    .get()
+  const row = await cashOutRow(dbFromD1(env.DB), viewerId, id)
   return row ? view(row) : null
 }
 
+async function cashOutRow(db: Database, viewerId: string, id: string) {
+  const s = await sealer(db, viewerId)
+  return s.maybe(
+    cashOuts,
+    await db
+      .select()
+      .from(cashOuts)
+      .where(and(eq(cashOuts.id, id), eq(cashOuts.viewerId, viewerId)))
+      .get(),
+  )
+}
+
 async function ownCashOut(db: Database, viewerId: string, id: string) {
-  const row = await db
-    .select()
-    .from(cashOuts)
-    .where(and(eq(cashOuts.id, id), eq(cashOuts.viewerId, viewerId)))
-    .get()
+  const row = await cashOutRow(db, viewerId, id)
   if (!row) throw new UserError('No such cash out.')
   return row
 }
@@ -645,6 +663,7 @@ export async function acceptQuote(
   if (!validCount(row.count, held)) {
     await update(
       db,
+      viewerId,
       row.id,
       {
         status: 'failed',
@@ -669,6 +688,7 @@ export async function acceptQuote(
   // One tap wins.
   const claimed = await update(
     db,
+    viewerId,
     row.id,
     {
       status: 'accepted',
@@ -697,6 +717,7 @@ export async function acceptQuote(
     })
     const done = await update(
       db,
+      viewerId,
       row.id,
       refused(error)
         ? {
@@ -760,6 +781,7 @@ async function settleQuote(
     const asQuoted = soldAsQuoted(row.quotePrice, fills.avgPrice)
     return update(
       db,
+      row.viewerId,
       row.id,
       {
         status: asQuoted ? fillStatus(fills.filled, row.count) : 'failed',
@@ -787,6 +809,7 @@ async function settleQuote(
   if (inFlight || !gone) return undefined
   return update(
     db,
+    row.viewerId,
     row.id,
     {
       status: 'unfilled',
@@ -807,7 +830,9 @@ export async function dropQuote(
   const db = dbFromD1(env.DB)
   const row = await ownCashOut(db, viewerId, id)
   if (row.status !== 'quoting') return view(row)
-  const done = await update(db, id, { status: 'expired' }, now, ['quoting'])
+  const done = await update(db, viewerId, id, { status: 'expired' }, now, [
+    'quoting',
+  ])
   if (row.rfqId) {
     const key = await tradeKeyRow(db, viewerId)
     if (key) {
@@ -837,7 +862,8 @@ export async function reconcileCashOuts(
   now = new Date(),
 ): Promise<number> {
   const db = dbFromD1(env.DB)
-  const open = await db
+  const s = await sealer(db, viewerId)
+  const rows = await db
     .select()
     .from(cashOuts)
     .where(
@@ -850,7 +876,8 @@ export async function reconcileCashOuts(
         ),
       ),
     )
-  if (open.length === 0) return 0
+  if (rows.length === 0) return 0
+  const open = s.opened(cashOuts, rows)
   const key = await tradeKeyRow(db, viewerId)
   const account = key
     ? await tradeAccount(env as CloudflareEnv, key)
@@ -892,7 +919,8 @@ export async function reconcileCashOuts(
         error: null,
       }
     }
-    if (await update(db, row.id, set, now, ['placing', 'unknown'])) settled++
+    if (await update(db, viewerId, row.id, set, now, ['placing', 'unknown']))
+      settled++
   }
   return settled
 }
@@ -911,18 +939,28 @@ export async function kalshiLinks(
   predictionId: string,
 ): Promise<KalshiLinks | null> {
   const db = dbFromD1(env.DB)
-  const p = await db
-    .select()
-    .from(predictions)
-    .where(
-      and(eq(predictions.id, predictionId), eq(predictions.viewerId, viewerId)),
-    )
-    .get()
+  const s = await sealer(db, viewerId)
+  const p = s.maybe(
+    predictions,
+    await db
+      .select()
+      .from(predictions)
+      .where(
+        and(
+          s.is(predictions.id, predictionId),
+          eq(predictions.viewerId, viewerId),
+        ),
+      )
+      .get(),
+  )
   if (!p) return null
-  const legs = await db
-    .select({ eventTicker: predictionLegs.eventTicker })
-    .from(predictionLegs)
-    .where(eq(predictionLegs.predictionId, p.id))
+  const legs = s.opened(
+    predictionLegs,
+    await db
+      .select()
+      .from(predictionLegs)
+      .where(s.is(predictionLegs.predictionId, p.id)),
+  )
   const tickers = [...new Set(legs.map((l) => l.eventTicker))]
   const known = tickers.length
     ? await db
@@ -931,12 +969,14 @@ export async function kalshiLinks(
           seriesTicker: kalshiEvents.seriesTicker,
         })
         .from(kalshiEvents)
-        .where(inArray(kalshiEvents.eventTicker, tickers))
+        .where(s.any(kalshiEvents.eventTicker, tickers))
     : []
   const series = new Map(
-    known.flatMap((k) =>
-      k.seriesTicker ? [[k.eventTicker, k.seriesTicker]] : [],
-    ),
+    s
+      .opened(kalshiEvents, known)
+      .flatMap((k) =>
+        k.seriesTicker ? [[k.eventTicker, k.seriesTicker]] : [],
+      ),
   )
   const missing = tickers.filter((t) => !series.has(t))
   if (missing.length > 0) {
@@ -950,21 +990,23 @@ export async function kalshiLinks(
       series.set(t, e.series_ticker)
       await db
         .insert(kalshiEvents)
-        .values({
-          eventTicker: t,
-          seriesTicker: e.series_ticker,
-          checkedAt: new Date(0).toISOString(),
-        })
+        .values(
+          s.row(kalshiEvents, {
+            eventTicker: t,
+            seriesTicker: e.series_ticker,
+            checkedAt: new Date(0).toISOString(),
+          }),
+        )
         .onConflictDoUpdate({
           target: kalshiEvents.eventTicker,
-          set: { seriesTicker: e.series_ticker },
+          set: { seriesTicker: sqlExcluded('series_ticker') },
         })
     }
   }
   const legUrls: Record<string, string> = {}
   for (const t of tickers) {
-    const s = series.get(t)
-    if (s) legUrls[t] = eventUrl(s, t)
+    const found = series.get(t)
+    if (found) legUrls[t] = eventUrl(found, t)
   }
   return {
     market:

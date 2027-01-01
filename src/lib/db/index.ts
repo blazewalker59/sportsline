@@ -31,7 +31,7 @@ import type { LiveCard } from '@/lib/liveCard/LiveCard'
  * Secrets (`wrangler secret put <NAME> --env production`; names and local
  * placeholders in .env.example, copied to .dev.vars): BETTER_AUTH_SECRET,
  * BETTER_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
- * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ODDS_API_KEY, VAPID_PRIVATE_JWK,
+ * KALSHI_ENCRYPTION_KEY, ESPN_ENCRYPTION_KEY, ROW_ENCRYPTION_KEY, SEAL_ROWS, ODDS_API_KEY, VAPID_PRIVATE_JWK,
  * OWNER_EMAILS, DEMO_SIGN_IN, APPLE_SIGN_IN_KEY_ID, APPLE_SIGN_IN_PRIVATE_KEY, APNS_KEY_ID, APNS_PRIVATE_KEY (and APNS_SANDBOX_… for builds from Xcode).
  */
 export interface CloudflareEnv {
@@ -80,6 +80,17 @@ export interface CloudflareEnv {
   APPLE_SIGN_IN_PRIVATE_KEY?: string
   /** 32 bytes, base64: seals Viewers' Kalshi keys (docs/adr/0003). */
   KALSHI_ENCRYPTION_KEY?: string
+  /**
+   * 32 bytes, base64: wraps the key each person's rows are sealed with
+   * (docs/adr/0028). Lost, every sealed row is lost: the owner keeps a copy.
+   */
+  ROW_ENCRYPTION_KEY?: string
+  /** The one before it, while it's being changed. */
+  ROW_ENCRYPTION_KEY_OLD?: string
+  /** `yes`: clear the plain copies kept from before (sealed/rollout.ts). */
+  CLEAR_PLAIN_ROWS?: string
+  /** Whose rows to seal: `owner`, `everyone` or `undo` (sealed/rollout.ts). */
+  SEAL_ROWS?: string
   /** `on` to offer Kalshi's own sign-in to apps (docs/adr/0022). */
   KALSHI_SIGN_IN?: string
   /** Sports with Big night cards, "basketball,football"; empty: none (docs/adr/0021). */

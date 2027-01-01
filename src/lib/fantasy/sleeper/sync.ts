@@ -52,6 +52,7 @@ import type { CloudflareEnv, Database } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import { fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 
 /** Look for new leagues this often. */
 const DISCOVER_EVERY_MS = 24 * 3_600_000
@@ -72,19 +73,22 @@ export async function discover(
   const season = state.league_season ?? state.season
   const found = await userLeagues(userId, season)
   const now = new Date().toISOString()
+  const s = await sealer(db, viewerId)
   for (const l of found) {
     await db
       .insert(fantasyLeagues)
-      .values({
-        id: sleeperLeagueRowId(viewerId, l.league_id),
-        viewerId,
-        sport: 'football',
-        provider: 'sleeper',
-        leagueId: l.league_id,
-        season: Number(season),
-        name: l.name ?? `League ${l.league_id}`,
-        updatedAt: now,
-      })
+      .values(
+        s.row(fantasyLeagues, {
+          id: sleeperLeagueRowId(viewerId, l.league_id),
+          viewerId,
+          sport: 'football',
+          provider: 'sleeper',
+          leagueId: l.league_id,
+          season: Number(season),
+          name: l.name ?? `League ${l.league_id}`,
+          updatedAt: now,
+        }),
+      )
       .onConflictDoNothing()
   }
   await db
@@ -289,11 +293,15 @@ export async function syncAccount(
   viewerId: string,
 ): Promise<number> {
   const db = dbFromD1(env.DB)
-  const account = await db
-    .select()
-    .from(sleeperAccounts)
-    .where(eq(sleeperAccounts.viewerId, viewerId))
-    .get()
+  const s = await sealer(db, viewerId)
+  const account = s.maybe(
+    sleeperAccounts,
+    await db
+      .select()
+      .from(sleeperAccounts)
+      .where(eq(sleeperAccounts.viewerId, viewerId))
+      .get(),
+  )
   if (!account) return 0
   try {
     const state = await sleeperState()
@@ -315,16 +323,19 @@ export async function syncAccount(
         },
       )
     }
-    const leagues = await db
-      .select()
-      .from(fantasyLeagues)
-      .where(
-        and(
-          eq(fantasyLeagues.viewerId, viewerId),
-          eq(fantasyLeagues.provider, 'sleeper'),
-          eq(fantasyLeagues.enabled, true),
+    const leagues = s.opened(
+      fantasyLeagues,
+      await db
+        .select()
+        .from(fantasyLeagues)
+        .where(
+          and(
+            eq(fantasyLeagues.viewerId, viewerId),
+            eq(fantasyLeagues.provider, 'sleeper'),
+            eq(fantasyLeagues.enabled, true),
+          ),
         ),
-      )
+    )
     const data = leagues.length > 0 ? await weekData(state) : null
     // Players looked up for one league, for the next to reuse.
     const found = new Map<string, SleeperPlayerInfo>()
@@ -336,14 +347,20 @@ export async function syncAccount(
       } catch (error) {
         await db
           .update(fantasyLeagues)
-          .set({
-            lastError:
-              error instanceof SleeperError && error.status === 404
-                ? 'Sleeper has no such league.'
-                : String(error).slice(0, 200),
-            updatedAt: new Date().toISOString(),
-          })
-          .where(eq(fantasyLeagues.id, row.id))
+          .set(
+            s.set(
+              fantasyLeagues,
+              { id: row.id },
+              {
+                lastError:
+                  error instanceof SleeperError && error.status === 404
+                    ? 'Sleeper has no such league.'
+                    : String(error).slice(0, 200),
+                updatedAt: new Date().toISOString(),
+              },
+            ),
+          )
+          .where(s.is(fantasyLeagues.id, row.id))
       }
     }
     await db
@@ -358,11 +375,17 @@ export async function syncAccount(
   } catch (error) {
     await db
       .update(sleeperAccounts)
-      .set({
-        status: 'error',
-        lastError: String(error).slice(0, 200),
-        syncedAt: new Date().toISOString(),
-      })
+      .set(
+        s.set(
+          sleeperAccounts,
+          { viewerId },
+          {
+            status: 'error' as const,
+            lastError: String(error).slice(0, 200),
+            syncedAt: new Date().toISOString(),
+          },
+        ),
+      )
       .where(eq(sleeperAccounts.viewerId, viewerId))
     throw error
   }

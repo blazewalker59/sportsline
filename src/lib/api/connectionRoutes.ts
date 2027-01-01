@@ -8,7 +8,7 @@
  * change a roster stays where the web keeps it, off until switched on.
  */
 
-import { and, asc, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import type { Route } from './v1'
 import type { connectionsSchema } from './schemasExtras'
 import type { z } from 'zod'
@@ -37,7 +37,9 @@ import {
   startKey,
   startSignIn,
 } from '@/lib/kalshi/connect'
+import { byText } from '@/lib/fantasy/leagueRow'
 import { signInOffered } from '@/lib/kalshi/oauth'
+import { sealer } from '@/lib/sealed/keys'
 
 type State = 'ok' | 'reconnect' | 'trouble'
 
@@ -59,7 +61,8 @@ export async function readConnections({
   env,
   viewer,
 }: ViewerContext): Promise<z.output<typeof connectionsSchema>> {
-  const [kalshi, trade, espn, sleeper, leagues] = await Promise.all([
+  const s = await sealer(db, viewer.id)
+  const [kalshi, trade, espn, linked, listed] = await Promise.all([
     db
       .select({
         keyType: kalshiAccounts.keyType,
@@ -87,6 +90,7 @@ export async function readConnections({
       .get(),
     db
       .select({
+        viewerId: sleeperAccounts.viewerId,
         username: sleeperAccounts.username,
         status: sleeperAccounts.status,
         lastError: sleeperAccounts.lastError,
@@ -105,9 +109,12 @@ export async function readConnections({
         enabled: fantasyLeagues.enabled,
       })
       .from(fantasyLeagues)
-      .where(and(eq(fantasyLeagues.viewerId, viewer.id)))
-      .orderBy(asc(fantasyLeagues.sport), asc(fantasyLeagues.name)),
+      .where(eq(fantasyLeagues.viewerId, viewer.id)),
   ])
+  const sleeper = s.maybe(sleeperAccounts, linked)
+  const leagues = s
+    .opened(fantasyLeagues, listed)
+    .sort((a, b) => byText(a.sport, b.sport) || byText(a.name, b.name))
   return {
     kalshi: kalshi
       ? {

@@ -23,9 +23,11 @@ import { analyzeMatchup, summarizeWhatIf } from './whatIf'
 import type { SleeperPlayerInfo } from './sleeper/client'
 import type { WhatIfMatchup, WhatIfMatchupInput, WhatIfRow } from './whatIf'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import type { Sealer } from '@/lib/sealed/sealer'
 import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
 import { fantasyWhatIf } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 export interface LeagueWhatIf {
   rows: Array<WhatIfRow>
@@ -59,15 +61,19 @@ export async function readWhatIf(
       : await espnWeeks(env, viewerId, row)
   if (!reader) return null
   const { current, read } = reader
-  const kept = await db
-    .select()
-    .from(fantasyWhatIf)
-    .where(
-      and(
-        eq(fantasyWhatIf.leagueRowId, row.id),
-        eq(fantasyWhatIf.season, row.season),
+  const s = await sealer(db, viewerId)
+  const kept = s.opened(
+    fantasyWhatIf,
+    await db
+      .select()
+      .from(fantasyWhatIf)
+      .where(
+        and(
+          s.is(fantasyWhatIf.leagueRowId, row.id),
+          eq(fantasyWhatIf.season, row.season),
+        ),
       ),
-    )
+  )
   const byWeek = new Map(kept.map((k) => [k.week, k]))
   const finished = Array.from(
     { length: Math.max(0, current - 1) },
@@ -84,7 +90,7 @@ export async function readWhatIf(
         : []
       // Two weeks back, stat corrections are in.
       const final = week <= current - 2
-      await keep(db, row, week, matchups, final)
+      await keep(db, s, row, week, matchups, final)
       byWeek.set(week, {
         leagueRowId: row.id,
         season: row.season,
@@ -105,29 +111,31 @@ export async function readWhatIf(
 
 async function keep(
   db: Database,
+  s: Sealer,
   row: typeof fantasyLeagues.$inferSelect,
   week: number,
   matchups: Array<WhatIfMatchup>,
   final: boolean,
 ): Promise<void> {
   const updatedAt = new Date().toISOString()
+  const stored = s.row(fantasyWhatIf, {
+    leagueRowId: row.id,
+    season: row.season,
+    week,
+    matchups,
+    final,
+    updatedAt,
+  })
   await db
     .insert(fantasyWhatIf)
-    .values({
-      leagueRowId: row.id,
-      season: row.season,
-      week,
-      matchups,
-      final,
-      updatedAt,
-    })
+    .values(stored)
     .onConflictDoUpdate({
       target: [
         fantasyWhatIf.leagueRowId,
         fantasyWhatIf.season,
         fantasyWhatIf.week,
       ],
-      set: { matchups, final, updatedAt },
+      set: { matchups: stored.matchups, final, updatedAt },
     })
 }
 

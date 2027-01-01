@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv } from '@/lib/db'
@@ -149,6 +150,7 @@ describe.skipIf(!isBun)('following find_bet', () => {
     sqlite.run(`INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,traded_at,updated_at)
       VALUES ('u1~T120','u1','T120','single','yes','T120',10,5,'open','2026-10-08T16:05:00Z','2026-10-08T16:00:00Z','x')`)
     await rec.trackTrendPicks(env, new Date('2026-10-08T20:00:00Z'))
+    await asWritten(db)
     const placed = sqlite
       .query(
         'SELECT market_ticker FROM trend_picks WHERE placed_via IS NOT NULL',
@@ -185,6 +187,7 @@ describe.skipIf(!isBun)('following find_bet', () => {
 
     // Before the games: placements credited, nothing settled.
     await rec.trackTrendPicks(env, new Date('2026-10-08T20:00:00Z'))
+    await asWritten(db)
     expect(rows()).toMatchObject([
       { placed_via: 'kalshi', placed_cost: 5, result: 'won', pnl: 5 },
       { placed_via: 'agent', placed_cost: 2.08, result: null },
@@ -194,6 +197,7 @@ describe.skipIf(!isBun)('following find_bet', () => {
     // After: Kalshi settles B (NO won) and C (YES lost).
     state.results = { B: 'no', C: 'no' }
     await rec.trackTrendPicks(env, new Date('2026-10-09T06:00:00Z'))
+    await asWritten(db)
     expect(rows()).toMatchObject([
       { result: 'won' },
       { placed_via: 'agent', result: 'won' },

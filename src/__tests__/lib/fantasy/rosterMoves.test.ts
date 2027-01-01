@@ -124,7 +124,12 @@ describe.skipIf(!isBun)('roster moves', () => {
   let row: Awaited<ReturnType<typeof leagueRow>>
   const leagueRow = async () => {
     const { fantasyLeagues } = await import('@/lib/db/schema')
-    return (await db.select().from(fantasyLeagues).get())!
+    const { sealer } = await import('@/lib/sealed/keys')
+    const s = await sealer(db, 'u1')
+    return s.open(
+      fantasyLeagues,
+      (await db.select().from(fantasyLeagues).get())!,
+    )
   }
   const id = (n: number) =>
     `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -282,7 +287,7 @@ describe.skipIf(!isBun)('roster moves', () => {
     const stamp = new Date().toISOString()
     for (let n = 0; n < 10; n++)
       sqlite.run(
-        `INSERT INTO fantasy_moves (id,viewer_id,league_row_id,kind,status,created_at,updated_at) VALUES ('m${n}','u1','u1~basketball~7','add','refused','${stamp}','${stamp}')`,
+        `INSERT INTO fantasy_moves (id,viewer_id,league_row_id,kind,status,created_at,updated_at) SELECT 'm${n}','u1',id,'add','refused','${stamp}','${stamp}' FROM fantasy_leagues`,
       )
     await expect(moves.sendMove(env, 'u1', row, add(20))).rejects.toThrow(
       '10 moves this hour',

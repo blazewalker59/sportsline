@@ -12,6 +12,7 @@ import type { Device } from './tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { tradeProposals } from '@/lib/db/schema'
 import { startViewerSync } from '@/lib/live/startViewerSync'
+import { sealer } from '@/lib/sealed/keys'
 
 export const proposalIdInput = z.object({ id: z.string().min(1).max(64) })
 
@@ -54,15 +55,19 @@ export async function decidedProposal(
   viewerId: string,
   id: string,
 ): Promise<TradeProposal | undefined> {
-  return db
-    .select()
-    .from(tradeProposals)
-    .where(
-      and(
-        eq(tradeProposals.id, id),
-        eq(tradeProposals.viewerId, viewerId),
-        ne(tradeProposals.status, 'pending'),
-      ),
-    )
-    .get()
+  const s = await sealer(db, viewerId)
+  return s.maybe(
+    tradeProposals,
+    await db
+      .select()
+      .from(tradeProposals)
+      .where(
+        and(
+          eq(tradeProposals.id, id),
+          eq(tradeProposals.viewerId, viewerId),
+          ne(tradeProposals.status, 'pending'),
+        ),
+      )
+      .get(),
+  )
 }

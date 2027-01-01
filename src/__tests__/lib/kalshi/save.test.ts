@@ -5,6 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { KalshiAccount, KalshiMarket } from '@/lib/kalshi/client'
@@ -118,6 +119,7 @@ describe.skipIf(!isBun)('saving a Prediction', () => {
       ]),
       fields,
     )
+    await asWritten(db)
     expect(legs()).toHaveLength(3)
 
     await save.savePrediction(
@@ -131,6 +133,7 @@ describe.skipIf(!isBun)('saving a Prediction', () => {
       ]),
       fields,
     )
+    await asWritten(db)
     expect(legs()).toEqual([
       { position: 0, market_ticker: 'A' },
       { position: 1, market_ticker: 'B' },
@@ -152,6 +155,7 @@ describe.skipIf(!isBun)('saving a Prediction', () => {
     )
     expect(state.lookups.sort()).toEqual(['E1', 'E2'])
     expect(state.overlapped).toBe(true)
+    await asWritten(db)
     expect(legs()).toHaveLength(3)
   })
 
@@ -171,6 +175,7 @@ describe.skipIf(!isBun)('saving a Prediction', () => {
       ),
     ).rejects.toThrow('lookup failed')
     expect(sqlite.query('SELECT id FROM predictions').all()).toEqual([])
+    await asWritten(db)
     expect(legs()).toEqual([])
   })
 })

@@ -140,8 +140,8 @@ describe.skipIf(!isBun)('/api/v1/outlook', () => {
     await d
       .insert(schema.predictions)
       .values([
-        prediction('combo', 'u1', 'combo'),
-        prediction('other', 'u2', 'single'),
+        prediction('u1~combo', 'u1', 'combo'),
+        prediction('u2~other', 'u2', 'single'),
       ])
     const leg = (
       predictionId: string,
@@ -159,16 +159,16 @@ describe.skipIf(!isBun)('/api/v1/outlook', () => {
       ...over,
     })
     await d.insert(schema.predictionLegs).values([
-      leg('combo', 0, 'PTS-B', 'KXNBAPTS-1', {
+      leg('u1~combo', 0, 'PTS-B', 'KXNBAPTS-1', {
         gameId: 'gm_nba',
         playerId: 'brunson',
         teamId: 'tm_NYK',
       }),
-      leg('combo', 1, 'GAME-C', 'KXNHLGAME-1', {
+      leg('u1~combo', 1, 'GAME-C', 'KXNHLGAME-1', {
         gameId: 'gm_nhl',
         teamId: 'tm_COL',
       }),
-      leg('other', 0, 'GAME-N', 'KXNBAGAME-1', {
+      leg('u2~other', 0, 'GAME-N', 'KXNBAGAME-1', {
         gameId: 'gm_nba',
         teamId: 'tm_NYK',
       }),
@@ -183,7 +183,7 @@ describe.skipIf(!isBun)('/api/v1/outlook', () => {
       connectedAt: ago(600),
     })
     const l = league(
-      'fl_1',
+      'u1~fl_1',
       [],
       [starter('brunson', 'NYK', { name: 'Jalen Brunson', points: 40 })],
     )
@@ -225,7 +225,7 @@ describe.skipIf(!isBun)('/api/v1/outlook', () => {
       'https://example.com/b.png',
     )
     expect(games[0].conflicts).toHaveLength(1)
-    expect(stakes.map((s) => s.id)).toEqual(['combo', 'fl_1'])
+    expect(stakes.map((s) => s.id)).toEqual(['u1~combo', 'u1~fl_1'])
   })
 
   it('is only ever the Viewer’s own', async () => {
@@ -233,7 +233,7 @@ describe.skipIf(!isBun)('/api/v1/outlook', () => {
     expect(games.map((g) => g.lines.map((x) => x.title))).toEqual([
       ['New York win'],
     ])
-    expect(stakes.map((s) => s.id)).toEqual(['other'])
+    expect(stakes.map((s) => s.id)).toEqual(['u2~other'])
     expect(await outlook('u3')).toMatchObject({
       games: [],
       stakes: [],

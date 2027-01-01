@@ -174,7 +174,7 @@ describe.skipIf(!isBun)('Kalshi server functions', () => {
     const at = new Date().toISOString()
     const sold = (id: string, viewerId: string, status: string) =>
       opened().sqlite.run(
-        `INSERT INTO cash_outs (id, viewer_id, prediction_id, market_ticker, title, kind, side, count, method, status, created_at, updated_at) VALUES ('${id}','${viewerId}','p','KX','T','single','yes',1,'order','${status}','${at}','${at}')`,
+        `INSERT INTO cash_outs (id, viewer_id, prediction_id, market_ticker, title, kind, side, count, method, status, created_at, updated_at) VALUES ('${id}','${viewerId}','${viewerId}~p','KX','T','single','yes',1,'order','${status}','${at}','${at}')`,
       )
     const [mine, theirs, unsold] = [1, 2, 3].map(() => crypto.randomUUID())
     sold(mine, 'u1', 'filled')

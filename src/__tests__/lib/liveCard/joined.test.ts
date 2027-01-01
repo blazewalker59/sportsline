@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { memoryCtx } from '../../helpers/durable'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
@@ -397,13 +398,13 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
     it('sends a void Leg only to an app that says it can draw one', async () => {
       const { w } = await up()
       sqlite.run(
-        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('pr_v','u1','V','combo','yes','C',10,5,'open','x','x')",
+        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~pr_v','u1','V','combo','yes','C',10,5,'open','x','x')",
       )
       sqlite.run(
         "INSERT INTO kalshi_markets (ticker,event_ticker,title,status,result,settlement_value,updated_at) VALUES ('TV','E','t','finalized','scalar',0.71,'x')",
       )
       sqlite.run(
-        "INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id) VALUES ('pr_v',0,'TV','KXNFLRECYDS-1','yes','Al Dawes: 50+ receiving yards','gm_1')",
+        "INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id) VALUES ('u1~pr_v',0,'TV','KXNFLRECYDS-1','yes','Al Dawes: 50+ receiving yards','gm_1')",
       )
       const shown = async () => {
         await w.tell(tracked, snap())
@@ -535,10 +536,10 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
         "INSERT INTO players (id,league,name,team_id) VALUES ('pl_1','nfl','Josh Allen','tm_a')",
       )
       sqlite.run(
-        "INSERT INTO fantasy_leagues (id,viewer_id,provider,sport,league_id,season,name,enabled,updated_at) VALUES ('fl_1','u1','espn','nfl','1',2026,'L',1,'x')",
+        "INSERT INTO fantasy_leagues (id,viewer_id,provider,sport,league_id,season,name,enabled,updated_at) VALUES ('u1~fl_1','u1','espn','nfl','1',2026,'L',1,'x')",
       )
       sqlite.run(
-        "INSERT INTO fantasy_players (league_row_id,espn_id,player_id,side,starter) VALUES ('fl_1',1,'pl_1','mine',1)",
+        "INSERT INTO fantasy_players (league_row_id,espn_id,player_id,side,starter) VALUES ('u1~fl_1',1,'pl_1','mine',1)",
       )
       expect(await who()).toEqual(
         new Map([['u1', { prediction: false, starters: 1, followed: true }]]),
@@ -570,10 +571,10 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
         "INSERT INTO kalshi_markets (ticker,event_ticker,title,status,yes_bid,yes_ask,updated_at) VALUES ('T1','E1','Bills','active',0.8,0.82,'x')",
       )
       sqlite.run(
-        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('pr_1','u1','T1','single','yes','Bills win',10,6.5,'open','x','x')",
+        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~pr_1','u1','T1','single','yes','Bills win',10,6.5,'open','x','x')",
       )
       sqlite.run(
-        "INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id,team_id) VALUES ('pr_1',0,'T1','KXNFLGAME-26DEC27BUFKC','yes','Buffalo wins','gm_1','tm_a')",
+        "INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id,team_id) VALUES ('u1~pr_1',0,'T1','KXNFLGAME-26DEC27BUFKC','yes','Buffalo wins','gm_1','tm_a')",
       )
       expect((await who()).get('u1')?.prediction).toBe(true)
       expect(
@@ -590,7 +591,7 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
           mine: null,
           theirs: null,
           value: '81%',
-          url: '/?scope=predictions&prediction=pr_1',
+          url: '/?scope=predictions&prediction=u1~pr_1',
           legs: [
             {
               name: 'Bills',
@@ -638,12 +639,14 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
       const setBox = (yards: string) =>
         sqlite.run(`UPDATE games SET box = '${box(yards)}' WHERE id = 'gm_1'`)
       setBox('50')
-      const market = (id: string, status: string, result = '') =>
+      const market = async (id: string, status: string, result = '') => {
+        await asWritten(db)
         sqlite.run(
           `INSERT OR REPLACE INTO kalshi_markets (ticker,event_ticker,title,status,result,yes_bid,yes_ask,floor_strike,updated_at) VALUES ('${id}','E','t','${status}','${result}',0.5,0.6,49.5,'x')`,
         )
+      }
       sqlite.run(
-        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('pr_c','u1','C','combo','yes','Combo',10,6.5,'open','x','x')",
+        "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~pr_c','u1','C','combo','yes','Combo',10,6.5,'open','x','x')",
       )
       for (const [i, id, name] of [
         [0, 'a', 'Dan Adler'],
@@ -653,9 +656,9 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
         sqlite.run(
           `INSERT INTO players (id,league,name,team_id) VALUES ('pl_${id}','nfl','${name}','tm_a')`,
         )
-        market(`T${id}`, id === 'd' ? 'inactive' : 'active')
+        await market(`T${id}`, id === 'd' ? 'inactive' : 'active')
         sqlite.run(
-          `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id,team_id,player_id) VALUES ('pr_c',${i},'T${id}','KXNFLRECYDS-1','yes','${name}: 50+ receiving yards','gm_1','tm_a','pl_${id}')`,
+          `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id,team_id,player_id) VALUES ('u1~pr_c',${i},'T${id}','KXNFLRECYDS-1','yes','${name}: 50+ receiving yards','gm_1','tm_a','pl_${id}')`,
         )
       }
       const starter = (id: string, name: string) => ({
@@ -674,7 +677,7 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
         opponent: null,
       })
       sqlite.run(
-        `INSERT INTO fantasy_leagues (id,viewer_id,provider,sport,league_id,season,name,enabled,matchup,updated_at) VALUES ('fl_1','u1','espn','football','1',2026,'L',1,'${matchup}','x')`,
+        `INSERT INTO fantasy_leagues (id,viewer_id,provider,sport,league_id,season,name,enabled,matchup,updated_at) VALUES ('u1~fl_1','u1','espn','football','1',2026,'L',1,'${matchup}','x')`,
       )
       const read = async () => {
         const [fantasy, prediction] = await readStakes(db, 'u1', {
@@ -717,33 +720,35 @@ describe.skipIf(!isBun)('Live Activities, joined up', () => {
       expect(first.prediction.value).toBeNull()
       // A loss of yards takes the Leg back, and Dawes's market is on again.
       setBox('47')
-      market('Td', 'active')
+      await market('Td', 'active')
       const second = await read()
       expect(second.legs.map((l) => l.state)).toEqual(['open', 'open', 'open'])
       expect(second.prediction.value).toBe('17%')
       // Settled is settled, whatever the count says.
-      market('Ta', 'finalized', 'yes')
+      await market('Ta', 'finalized', 'yes')
       const third = await read()
       expect(third.legs[0]).toMatchObject({ now: 47, state: 'hit' })
       expect(third.prediction.value).toBe('30%')
       // Over, short, and Kalshi hasn't said: shown, and nothing recorded.
       sqlite.run("UPDATE games SET status = 'final' WHERE id = 'gm_1'")
-      market('Tm', 'closed')
-      market('Td', 'inactive')
-      const recorded = () =>
-        JSON.stringify([
+      await market('Tm', 'closed')
+      await market('Td', 'inactive')
+      const recorded = async () => {
+        await asWritten(db)
+        return JSON.stringify([
           sqlite.query('SELECT * FROM predictions').all(),
           sqlite.query('SELECT * FROM prediction_legs').all(),
           sqlite.query('SELECT * FROM kalshi_markets').all(),
         ])
-      const before = recorded()
+      }
+      const before = await recorded()
       const over = await read()
       expect(over.legs.map((l) => l.state)).toEqual(['hit', 'missed', 'paused'])
       expect(over.prediction.value).toBeNull()
-      expect(recorded()).toBe(before)
+      expect(await recorded()).toBe(before)
       // Settled in between: its value counts in the Combo's, not its last price.
       sqlite.run("UPDATE games SET status = 'live' WHERE id = 'gm_1'")
-      market('Tm', 'active')
+      await market('Tm', 'active')
       sqlite.run(
         "UPDATE kalshi_markets SET status = 'finalized', result = 'scalar', yes_bid = 0, yes_ask = 1, last_price = 0.2, settlement_value = 0.71 WHERE ticker = 'Td'",
       )

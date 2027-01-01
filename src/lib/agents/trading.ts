@@ -46,6 +46,7 @@ import { reportError } from '@/lib/ops/errors'
 import { alertSenders, sendAlertToAll } from '@/lib/push/send'
 import { priceDisplayOf } from '@/lib/viewer/prefs'
 import { UserError } from '@/lib/userError'
+import { sealer } from '@/lib/sealed/keys'
 
 /** Prices move: a proposal not decided in this long lapses. */
 export const PROPOSAL_TTL_MS = 10 * 60_000
@@ -57,6 +58,7 @@ async function spentToday(
   viewerId: string,
   day: string,
 ): Promise<number> {
+  const s = await sealer(db, viewerId)
   const rows = await db
     .select()
     .from(tradeProposals)
@@ -67,7 +69,7 @@ async function spentToday(
         inArray(tradeProposals.status, SPENDING),
       ),
     )
-  return rows.reduce((n, p) => n + spentOn(p), 0)
+  return s.opened(tradeProposals, rows).reduce((n, p) => n + spentOn(p), 0)
 }
 
 export async function tradeKeyRow(db: Database, viewerId: string) {
@@ -160,7 +162,10 @@ export async function proposeTrade(
     feesDollars: null,
     error: null,
   }
-  await db.insert(tradeProposals).values({ ...row, status: 'pending' })
+  const s = await sealer(db, caller.viewerId)
+  await db
+    .insert(tradeProposals)
+    .values(s.row(tradeProposals, { ...row, status: 'pending' as const }))
   await notifyProposal(env, db, row).catch((error: unknown) =>
     reportError(env, 'trading', error, { step: 'notify', id: row.id }),
   )
@@ -239,7 +244,8 @@ export async function approveTrade(
   const day = sportsDayOf(now)
   // One click wins: only a live, pending proposal, from a token that still
   // works, moves to placing.
-  const [claimed] = await db
+  const s = await sealer(db, viewerId)
+  const [taken] = await db
     .update(tradeProposals)
     .set({
       status: 'placing',
@@ -268,6 +274,7 @@ export async function approveTrade(
       ),
     )
     .returning()
+  const claimed = s.maybe(tradeProposals, taken as TradeProposal | undefined)
   if (!claimed) {
     throw new UserError(
       'This proposal has already been decided, has expired, or its Agent’s token was revoked.',
@@ -277,10 +284,16 @@ export async function approveTrade(
   const finish = async ({ status, ...set }: Partial<TradeProposal>) => {
     const [row] = await db
       .update(tradeProposals)
-      .set({ ...set, ...(status ? { status } : {}) })
+      .set(
+        s.set(
+          tradeProposals,
+          { id, viewerId },
+          { ...set, ...(status ? { status } : {}) },
+        ),
+      )
       .where(eq(tradeProposals.id, id))
       .returning()
-    return row
+    return s.open(tradeProposals, row)
   }
 
   // Today's spending, not counting this order.
@@ -362,36 +375,45 @@ export async function closeTrade(
       ),
     )
     .returning()
-  return row ?? null
+  const s = await sealer(db, viewerId)
+  return s.maybe(tradeProposals, row as TradeProposal | undefined) ?? null
 }
 
 /** A Viewer's proposals, newest first. */
-export function recentTrades(db: Database, viewerId: string, limit = 20) {
-  return db
-    .select()
-    .from(tradeProposals)
-    .where(eq(tradeProposals.viewerId, viewerId))
-    .orderBy(desc(tradeProposals.createdAt))
-    .limit(limit)
+export async function recentTrades(db: Database, viewerId: string, limit = 20) {
+  const s = await sealer(db, viewerId)
+  return s.opened(
+    tradeProposals,
+    await db
+      .select()
+      .from(tradeProposals)
+      .where(eq(tradeProposals.viewerId, viewerId))
+      .orderBy(desc(tradeProposals.createdAt))
+      .limit(limit),
+  )
 }
 
 /** Proposals waiting on the Viewer right now. */
-export function pendingTrades(
+export async function pendingTrades(
   db: Database,
   viewerId: string,
   now = new Date(),
 ) {
-  return db
-    .select()
-    .from(tradeProposals)
-    .where(
-      and(
-        eq(tradeProposals.viewerId, viewerId),
-        eq(tradeProposals.status, 'pending'),
-        gt(tradeProposals.expiresAt, now.toISOString()),
-      ),
-    )
-    .orderBy(desc(tradeProposals.createdAt))
+  const s = await sealer(db, viewerId)
+  return s.opened(
+    tradeProposals,
+    await db
+      .select()
+      .from(tradeProposals)
+      .where(
+        and(
+          eq(tradeProposals.viewerId, viewerId),
+          eq(tradeProposals.status, 'pending'),
+          gt(tradeProposals.expiresAt, now.toISOString()),
+        ),
+      )
+      .orderBy(desc(tradeProposals.createdAt)),
+  )
 }
 
 /** Mark lapsed proposals expired, so the record reads true. */

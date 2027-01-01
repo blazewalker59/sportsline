@@ -6,7 +6,7 @@
  * only.
  */
 
-import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { decidingPlay } from './moments'
 import type { NightScore } from '@/lib/db/schema'
@@ -16,6 +16,7 @@ import type {
   lastNightSchema,
 } from '@/lib/api/schemasExtras'
 import type { ViewerContext } from '@/lib/viewer/context'
+import type { Sealer } from '@/lib/sealed/sealer'
 import {
   fantasyLeagues,
   fantasyNights,
@@ -29,10 +30,13 @@ import {
 import { inChunks } from '@/lib/kalshi/inChunks'
 import { multiplier, posterLeg, winnings } from '@/lib/kalshi/poster'
 import { readPredictions } from '@/lib/kalshi/read'
+import { byLeagueOrder } from '@/lib/fantasy/leagueRow'
 import { toTimelineItem } from '@/lib/live/rows'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
+import { sealer } from '@/lib/sealed/keys'
 import { formatNumber, isDay, startOfDay } from '@/lib/time/format'
 import { itemSummary, scoringHeadline } from '@/lib/timeline/chat'
+import { inJson } from '@/lib/timeline/coverage'
 
 export type LastNight = z.output<typeof lastNightSchema>
 type Row = NonNullable<LastNight['predictions']>['rows'][number]
@@ -136,7 +140,8 @@ export async function readLastNight(
   const sportsDay = shiftSportsDay(today, -1)
   const from = dayStart(sportsDay)
   const to = dayStart(today)
-  const [kalshi, leagues, kept, over, unpriced, first, settings] =
+  const s = await sealer(db, viewer.id)
+  const [kalshi, listed, kept, over, unpriced, first, settings] =
     await Promise.all([
       db
         .select({ id: kalshiAccounts.viewerId })
@@ -155,11 +160,6 @@ export async function readLastNight(
             eq(fantasyLeagues.viewerId, viewer.id),
             eq(fantasyLeagues.enabled, true),
           ),
-        )
-        .orderBy(
-          sql`${fantasyLeagues.position} is null`,
-          asc(fantasyLeagues.position),
-          asc(fantasyLeagues.name),
         ),
       db
         .select({ night: fantasyNights })
@@ -178,25 +178,7 @@ export async function readLastNight(
         { db, viewer },
         { overSince: new Date(from).toISOString() },
       ),
-      // Sold, and Kalshi hasn't said for how much: the total can't be known.
-      db
-        .select({ id: predictions.id })
-        .from(predictions)
-        .innerJoin(
-          predictionLegs,
-          eq(predictionLegs.predictionId, predictions.id),
-        )
-        .innerJoin(games, eq(games.id, predictionLegs.gameId))
-        .where(
-          and(
-            eq(predictions.viewerId, viewer.id),
-            ne(predictions.status, 'open'),
-            isNull(predictions.pnl),
-            eq(games.sportsDay, sportsDay),
-          ),
-        )
-        .limit(1)
-        .get(),
+      anyUnpriced(db, s, viewer.id, sportsDay),
       db
         .select({ startsAt: games.startsAt })
         .from(games)
@@ -218,7 +200,13 @@ export async function readLastNight(
       return row ? [{ p, row }] : []
     })
     .sort((a, b) => Math.abs(b.row.pnl) - Math.abs(a.row.pnl))
-  const nights = new Map(kept.map((k) => [k.night.leagueRowId, k.night]))
+  const leagues = s.opened(fantasyLeagues, listed).sort(byLeagueOrder)
+  const nights = new Map(
+    kept.map((k) => {
+      const n = s.open(fantasyNights, k.night)
+      return [n.leagueRowId, n]
+    }),
+  )
   const matchups = leagues.flatMap((l) => {
     const n = nights.get(l.id)
     if (!n || Date.parse(n.readAt) < to - READ_WITHIN_MS) return []
@@ -256,6 +244,46 @@ export async function readLastNight(
     matchups: leagues.length > 0 ? matchups : null,
     moments: await readMoments(db, night),
   }
+}
+
+/** Sold, and Kalshi hasn't said for how much: the total can't be known. */
+async function anyUnpriced(
+  db: Ctx['db'],
+  s: Sealer,
+  viewerId: string,
+  sportsDay: string,
+): Promise<boolean> {
+  const legs = await db
+    .select({
+      predictionId: predictionLegs.predictionId,
+      position: predictionLegs.position,
+      gameId: predictionLegs.gameId,
+    })
+    .from(predictions)
+    .innerJoin(predictionLegs, eq(predictionLegs.predictionId, predictions.id))
+    .where(
+      and(
+        eq(predictions.viewerId, viewerId),
+        ne(predictions.status, 'open'),
+        isNull(predictions.pnl),
+        isNotNull(predictionLegs.gameId),
+      ),
+    )
+  if (legs.length === 0) return false
+  // Read apart: a sealed id can't be joined to our Games.
+  const gameIds = s.opened(predictionLegs, legs).flatMap((l) => l.gameId ?? [])
+  const game = await db
+    .select({ id: games.id })
+    .from(games)
+    .where(
+      and(
+        inJson(games.id, [...new Set(gameIds)]),
+        eq(games.sportsDay, sportsDay),
+      ),
+    )
+    .limit(1)
+    .get()
+  return game !== undefined
 }
 
 const sameScore = (a: NightScore, b: NightScore) =>

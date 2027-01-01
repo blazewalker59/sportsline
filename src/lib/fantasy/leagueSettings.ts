@@ -10,6 +10,7 @@ import { readFantasyLeagues } from './read'
 import type { fantasyLeagueSettingsSchema } from '@/lib/api/schemasExtras'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { fantasyLeagues } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 import { UserError } from '@/lib/userError'
 
 const id = z.string().min(1).max(300)
@@ -50,6 +51,7 @@ export async function saveFantasyLeagueSettings(
   if ([...leagues.map((l) => l.id), ...(order ?? [])].some((x) => !mine.has(x)))
     throw new UserError('No such Fantasy league', 404)
 
+  const s = await sealer(db, viewer.id)
   const update = (
     leagueId: string,
     set: Partial<typeof fantasyLeagues.$inferInsert>,
@@ -59,7 +61,7 @@ export async function saveFantasyLeagueSettings(
       .set(set)
       .where(
         and(
-          eq(fantasyLeagues.id, leagueId),
+          s.is(fantasyLeagues.id, leagueId),
           eq(fantasyLeagues.viewerId, viewer.id),
         ),
       )

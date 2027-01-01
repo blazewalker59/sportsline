@@ -440,11 +440,11 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
     await db
       .insert(schema.predictions)
       .values([
-        prediction('pr_1', 'open'),
-        prediction('pr_2', 'settled'),
+        prediction('u1~pr_1', 'open'),
+        prediction('u1~pr_2', 'settled'),
       ] as never)
     await db.insert(schema.predictionLegs).values(
-      ['pr_1', 'pr_2'].map((predictionId) => ({
+      ['u1~pr_1', 'u1~pr_2'].map((predictionId) => ({
         predictionId,
         position: 0,
         marketTicker: `KX-${predictionId}`,
@@ -468,7 +468,7 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
       syncedAt: `${DAY}T12:00:00Z`,
     } as never)
     await db.insert(schema.fantasyLeagues).values({
-      id: 'fl_1',
+      id: 'u1~fl_1',
       viewerId: 'u1',
       sport: 'football',
       leagueId: '123',
@@ -536,11 +536,11 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
         team: { id: 'tm_b', name: 'B' },
       })
       expect(native.items.map((i) => i.id)).toEqual(['it_2', 'it_1'])
-      expect(native.predictions.map((p) => p.id)).toEqual(['pr_1'])
+      expect(native.predictions.map((p) => p.id)).toEqual(['u1~pr_1'])
       expect(native.fantasy).toEqual([
         {
           league: {
-            id: 'fl_1',
+            id: 'u1~fl_1',
             sport: 'football',
             provider: 'espn',
             name: 'Office League',
@@ -699,7 +699,7 @@ describe.skipIf(!isBun)('/api/v1 entity screens', () => {
       ])
       expect(native.roster.map((p) => p.id)).toEqual(['pl_1'])
       expect(native.scheduleError).toBe(false)
-      expect(native.predictions.map((p) => p.id)).toEqual(['pr_1'])
+      expect(native.predictions.map((p) => p.id)).toEqual(['u1~pr_1'])
 
       const teams = await serverFns(
         // @ts-expect-error The Start compiler's provider split is a query, not a TS path.

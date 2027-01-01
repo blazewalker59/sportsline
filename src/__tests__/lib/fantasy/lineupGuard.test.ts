@@ -313,7 +313,7 @@ describe.skipIf(!isBun)('Lineup guard', () => {
   it('waits while they’re setting it here, and after', async () => {
     const change = (status: string, updated: number) =>
       sqlite.run(
-        `INSERT INTO lineup_changes (id,viewer_id,league_row_id,period,lands_on,moves,request,status,created_at,updated_at) VALUES ('${status}','u1','u1~basketball~7','{}','{}','[]','','${status}','${new Date(updated).toISOString()}','${new Date(updated).toISOString()}')`,
+        `INSERT INTO lineup_changes (id,viewer_id,league_row_id,period,lands_on,moves,request,status,created_at,updated_at) SELECT '${status}','u1',id,'{}','{}','[]','','${status}','${new Date(updated).toISOString()}','${new Date(updated).toISOString()}' FROM fantasy_leagues`,
       )
     change('sending', NOW - 1000)
     expect(await pass()).toEqual([])

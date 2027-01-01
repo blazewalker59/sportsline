@@ -14,6 +14,7 @@ import {
   teamOfCode,
   tickerTeamCode,
 } from './match'
+import { sqlExcluded } from './markets'
 import type { KalshiAccount, KalshiMarket } from './client'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { League } from '@/lib/model/types'
@@ -28,6 +29,7 @@ import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { syncLeague } from '@/lib/live/schedule'
 import { isCollege } from '@/lib/model/types'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 
 /** Look again for a Game we couldn't match after this long. */
 const RECHECK_MS = 30 * 60_000
@@ -39,11 +41,15 @@ async function targetName(
   db: Database,
   id: string,
 ): Promise<{ name: string; league: string | null } | null> {
-  const cached = await db
-    .select()
-    .from(kalshiTargets)
-    .where(eq(kalshiTargets.id, id))
-    .get()
+  const s = await sealer(db, [])
+  const cached = s.maybe(
+    kalshiTargets,
+    await db
+      .select()
+      .from(kalshiTargets)
+      .where(s.is(kalshiTargets.id, id))
+      .get(),
+  )
   if (cached) return cached
   const t = await fetchTarget(account, id)
   if (!t) return null
@@ -57,7 +63,10 @@ async function targetName(
     name,
     league: t.details?.league ?? null,
   }
-  await db.insert(kalshiTargets).values(row).onConflictDoNothing()
+  await db
+    .insert(kalshiTargets)
+    .values(s.row(kalshiTargets, row))
+    .onConflictDoNothing()
   return row
 }
 
@@ -69,11 +78,15 @@ export async function gameFor(
   eventTicker: string,
 ): Promise<{ gameId: string | null; league: League | null }> {
   const now = Date.now()
-  let cached = await db
-    .select()
-    .from(kalshiEvents)
-    .where(eq(kalshiEvents.eventTicker, eventTicker))
-    .get()
+  const s = await sealer(db, [])
+  let cached = s.maybe(
+    kalshiEvents,
+    await db
+      .select()
+      .from(kalshiEvents)
+      .where(s.is(kalshiEvents.eventTicker, eventTicker))
+      .get(),
+  )
   if (cached?.gameId) return { gameId: cached.gameId, league: cached.league }
   if (cached && now - Date.parse(cached.checkedAt) < RECHECK_MS) {
     return { gameId: null, league: cached.league }
@@ -160,18 +173,18 @@ export async function gameFor(
   const row = { ...cached, gameId, checkedAt: new Date(now).toISOString() }
   await db
     .insert(kalshiEvents)
-    .values(row)
+    .values(s.row(kalshiEvents, row))
     .onConflictDoUpdate({
       target: kalshiEvents.eventTicker,
       set: {
-        gameId: row.gameId,
-        checkedAt: row.checkedAt,
+        gameId: sqlExcluded('game_id'),
+        checkedAt: sqlExcluded('checked_at'),
         // As read again, when it was remembered without a League.
-        milestoneId: row.milestoneId,
-        league: row.league,
-        startsAt: row.startsAt,
-        homeName: row.homeName,
-        awayName: row.awayName,
+        milestoneId: sqlExcluded('milestone_id'),
+        league: sqlExcluded('league'),
+        startsAt: sqlExcluded('starts_at'),
+        homeName: sqlExcluded('home_name'),
+        awayName: sqlExcluded('away_name'),
       },
     })
   return { gameId, league }

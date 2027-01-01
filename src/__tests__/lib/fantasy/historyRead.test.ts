@@ -120,7 +120,7 @@ describe.skipIf(!isBun)('readHistory', () => {
 
   const row = (over: Record<string, unknown> = {}) =>
     ({
-      id: 'lg1',
+      id: 'u1~lg1',
       viewerId: 'u1',
       sport: 'football',
       provider: 'espn',
@@ -149,7 +149,7 @@ describe.skipIf(!isBun)('readHistory', () => {
       `INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at) VALUES ('u1','${SWID}','i','s2','i','ok','2026-10-01T00:00:00Z')`,
     )
     sqlite.run(
-      "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,team_id,name,updated_at) VALUES ('lg1','u1','football','espn','42',2026,1,'League','2026-11-01T00:00:00Z')",
+      "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,team_id,name,updated_at) VALUES ('u1~lg1','u1','football','espn','42',2026,1,'League','2026-11-01T00:00:00Z')",
     )
     read = await import('@/lib/fantasy/historyRead')
   })

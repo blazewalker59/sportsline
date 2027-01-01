@@ -63,12 +63,11 @@ describe('the coverage condition', () => {
 
   it("reads a Fantasy Follow's Starters by Viewer, not the sent ids", () => {
     const where = coverageWhere([{ kind: 'fantasy', playerIds: ['pl_sent'] }], {
-      viewerId: 'u1',
+      starters: ['pl_mine'],
     })!
-    const { sql, params } = render(where)
-    expect(sql).toContain('"fantasy_players"')
-    expect(params).toContain('u1')
-    expect(params).not.toContain('pl_sent')
+    const { params } = render(where)
+    expect(params).toContain('["pl_mine"]')
+    expect(JSON.stringify(params)).not.toContain('pl_sent')
   })
 })
 

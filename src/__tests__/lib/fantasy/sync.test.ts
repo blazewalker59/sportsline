@@ -14,6 +14,7 @@ import type { MatchupView, WireLeague } from '@/lib/fantasy/matchup'
 import type * as Sync from '@/lib/fantasy/sync'
 import type * as Vault from '@/lib/kalshi/vault'
 import type * as FantasyClient from '@/lib/fantasy/client'
+import { seasonOf } from '@/lib/fantasy/sports'
 
 const state = vi.hoisted(() => ({
   db: null as unknown,
@@ -128,16 +129,25 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     vi.restoreAllMocks()
   })
 
-  const leagues = () =>
-    (
-      sqlite as unknown as {
-        query: (sql: string) => { all: () => Array<Record<string, unknown>> }
-      }
-    )
-      .query(
-        'SELECT id, season, team_id, name, last_error, provider FROM fantasy_leagues ORDER BY id',
-      )
-      .all()
+  /** The Viewer's rows as they were written, sealed or not. */
+  const sealed = async () =>
+    (await import('@/lib/sealed/keys')).sealer(db, 'u1')
+  const leagueRows = async () => {
+    const { fantasyLeagues } = await import('@/lib/db/schema')
+    const s = await sealed()
+    return s
+      .opened(fantasyLeagues, await db.select().from(fantasyLeagues))
+      .sort((a, b) => (a.id < b.id ? -1 : 1))
+  }
+  const playerRows = async () => {
+    const { fantasyPlayers } = await import('@/lib/db/schema')
+    const s = await sealed()
+    return s
+      .opened(fantasyPlayers, await db.select().from(fantasyPlayers))
+      .sort((a, b) => a.side.localeCompare(b.side) || a.espnId - b.espnId)
+  }
+  const matchupOf = async (id: string) =>
+    (await leagueRows()).find((l) => l.id === id)!.matchup!
 
   it('builds a league row id and returns nothing without a session', async () => {
     expect(sync.leagueRowId('u1', 'football', '99')).toBe('u1~football~99')
@@ -166,10 +176,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       ],
     }
     expect(await sync.discover(db, 'u1', session!)).toBeGreaterThan(0)
-    expect(leagues()[0]?.id).toBe('u1~football~4242')
+    expect((await leagueRows())[0]?.id).toBe('u1~football~4242')
     const again = await sync.discover(db, 'u1', session!)
     expect(again).toBeGreaterThan(0)
-    expect(leagues()).toHaveLength(1)
+    expect(await leagueRows()).toHaveLength(1)
 
     sqlite.run('DELETE FROM fantasy_leagues')
     sqlite.run('UPDATE espn_accounts SET discovered_at = NULL')
@@ -202,12 +212,9 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     const session = { swid: 'ABCD', espnS2: 's2' }
     state.viewError = new EspnError(404, 'ESPN 404')
     sqlite.run(
-      `INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,name,updated_at) VALUES ('u1~football~7','u1','football','7',${new Date().getUTCFullYear()},'Office','x')`,
+      `INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,name,updated_at) VALUES ('u1~football~7','u1','football','7',${seasonOf('football', new Date())},'Office','x')`,
     )
-    const row = await db
-      .select()
-      .from((await import('@/lib/db/schema')).fantasyLeagues)
-      .then((rows) => rows[0])
+    const [row] = await leagueRows()
     await expect(sync.syncLeague(db, session, row!)).rejects.toBe(
       state.viewError,
     )
@@ -226,33 +233,21 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     }) as typeof client.leagueViews)
     await sync.syncLeague(db, session, row!)
     expect(seasonAsked[1]).toBe(seasonAsked[0]! - 1)
-    const stored = leagues()[0]
+    const [stored] = await leagueRows()
     expect(stored?.name).toBe('Office League')
-    expect(stored?.team_id).toBe(7)
-    const players = (
-      sqlite as unknown as {
-        query: (sql: string) => { all: () => Array<Record<string, unknown>> }
-      }
-    )
-      .query(
-        'SELECT espn_id, side, player_id, starter FROM fantasy_players ORDER BY espn_id',
-      )
-      .all()
-    expect(players).toEqual([
-      { espn_id: -12, side: 'mine', player_id: null, starter: 1 },
-      { espn_id: 123, side: 'mine', player_id: 'pl_mah', starter: 1 },
+    expect(stored?.teamId).toBe(7)
+    expect(
+      (await playerRows()).map((p) => [
+        p.espnId,
+        p.side,
+        p.playerId,
+        p.starter,
+      ]),
+    ).toEqual([
+      [-12, 'mine', null, true],
+      [123, 'mine', 'pl_mah', true],
     ])
-    const matchup = JSON.parse(
-      String(
-        (
-          sqlite as unknown as {
-            query: (sql: string) => { get: () => { matchup: string } }
-          }
-        )
-          .query('SELECT matchup FROM fantasy_leagues')
-          .get().matchup,
-      ),
-    ) as MatchupView
+    const matchup = await matchupOf('u1~football~7')
     const defense = matchup.mine.lineup.find((player) => player.espnId === -12)
     expect(defense?.teamAbbrev).toBe('KC')
     expect(defense?.teamLogo).toContain('/nfl/500-dark/kc.png')
@@ -262,9 +257,9 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     sqlite.run(
       "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,name,updated_at) VALUES ('u1~baseball~1','u1','baseball','sleeper','1',2026,'Dynasty','x')",
     )
-    const baseballRow = (
-      await db.select().from((await import('@/lib/db/schema')).fantasyLeagues)
-    ).find((league) => league.id === 'u1~baseball~1')
+    const baseballRow = (await leagueRows()).find(
+      (league) => league.id === 'u1~baseball~1',
+    )
     await sync.storeMatchup(db, baseballRow!, baseball, {
       season: 2026,
       teamId: 1,
@@ -272,33 +267,19 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       standings: null,
       leaders: null,
     })
-    const mapped = JSON.parse(
-      String(
-        (
-          sqlite as unknown as {
-            query: (sql: string) => { get: () => { matchup: string } }
-          }
-        )
-          .query(
-            "SELECT matchup FROM fantasy_leagues WHERE id = 'u1~baseball~1'",
-          )
-          .get().matchup,
-      ),
-    ) as MatchupView
+    const mapped = await matchupOf('u1~baseball~1')
     expect(mapped.mine.lineup[0]?.playerId).toBe('pl_judge')
     // Stamped when read, so the Viewer can see how old the scores are.
     expect(Number.isNaN(Date.parse(mapped.asOf ?? ''))).toBe(false)
     expect(mapped.mine.lineup[0]?.teamAbbrev).toBe('NYY')
-    const points = (
-      sqlite as unknown as {
-        query: (sql: string) => { all: () => Array<{ mine: number }> }
-      }
-    )
-      .query(
-        "SELECT mine FROM fantasy_score_points WHERE league_row_id = 'u1~baseball~1'",
-      )
-      .all()
-    expect(points).toHaveLength(1)
+    const points = async () => {
+      const { fantasyScorePoints } = await import('@/lib/db/schema')
+      const s = await sealed()
+      return s
+        .opened(fantasyScorePoints, await db.select().from(fantasyScorePoints))
+        .filter((p) => p.leagueRowId === 'u1~baseball~1')
+    }
+    expect(await points()).toHaveLength(1)
     await sync.storeMatchup(db, baseballRow!, baseball, {
       season: 2026,
       teamId: 1,
@@ -306,21 +287,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       standings: null,
       leaders: null,
     })
-    expect(
-      (
-        sqlite as unknown as {
-          query: (sql: string) => { all: () => Array<unknown> }
-        }
-      )
-        .query(
-          "SELECT mine FROM fantasy_score_points WHERE league_row_id = 'u1~baseball~1'",
-        )
-        .all(),
-    ).toHaveLength(1)
+    expect(await points()).toHaveLength(1)
   })
 
   describe('who is in a Matchup', () => {
-    type Row = { espn_id: number; side: string; starter: number }
     const query = (sql: string) =>
       (
         sqlite as unknown as {
@@ -329,18 +299,23 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       )
         .query(sql)
         .all()
-    const stored = () =>
-      query(
-        'SELECT espn_id, side, starter FROM fantasy_players ORDER BY side, espn_id',
-      ) as unknown as Array<Row>
+    const stored = async () =>
+      (await playerRows()).map(({ espnId, side, starter }) => ({
+        espnId,
+        side,
+        starter,
+      }))
     /** Every row written to the table, in order. */
-    const written = () =>
-      query('SELECT what, espn_id FROM written ORDER BY rowid').map(
-        (r) => `${r.what} ${r.espn_id}`,
+    const written = async () => {
+      const { fantasyPlayers } = await import('@/lib/db/schema')
+      const s = await sealed()
+      return query('SELECT what, espn_id FROM written ORDER BY rowid').map(
+        (r) =>
+          `${r.what} ${s.open(fantasyPlayers, { leagueRowId: 'u1~baseball~1', espnId: r.espn_id }).espnId}`,
       )
+    }
     const store = async (view: MatchupView) => {
-      const { fantasyLeagues } = await import('@/lib/db/schema')
-      const [row] = await db.select().from(fantasyLeagues)
+      const [row] = await leagueRows()
       await sync.storeMatchup(db, row!, view, {
         season: 2026,
         teamId: 1,
@@ -383,10 +358,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
 
     it('writes nothing when nobody moved', async () => {
       await store(matchup([1, 2, -3], [4, 5]))
-      expect(written()).toHaveLength(5)
+      expect(await written()).toHaveLength(5)
       sqlite.run('DELETE FROM written')
       await store(matchup([1, 2, -3], [4, 5]))
-      expect(written()).toEqual([])
+      expect(await written()).toEqual([])
     })
 
     it('writes only who came, went or changed place', async () => {
@@ -394,7 +369,7 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       sqlite.run('DELETE FROM written')
       // 2 to the bench, 3 starts, 5 is dropped and 6 added; 4 moves teams.
       await store(matchup([1, -2, 3, 4], [6]))
-      expect(written().sort()).toEqual([
+      expect((await written()).sort()).toEqual([
         'delete 4',
         'delete 5',
         'insert 4',
@@ -402,21 +377,23 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
         'update 2',
         'update 3',
       ])
-      expect(stored()).toEqual([
-        { espn_id: 1, side: 'mine', starter: 1 },
-        { espn_id: 2, side: 'mine', starter: 0 },
-        { espn_id: 3, side: 'mine', starter: 1 },
-        { espn_id: 4, side: 'mine', starter: 1 },
-        { espn_id: 6, side: 'opponent', starter: 1 },
+      expect(await stored()).toEqual([
+        { espnId: 1, side: 'mine', starter: true },
+        { espnId: 2, side: 'mine', starter: false },
+        { espnId: 3, side: 'mine', starter: true },
+        { espnId: 4, side: 'mine', starter: true },
+        { espnId: 6, side: 'opponent', starter: true },
       ])
     })
 
     it('keeps the first of a Player listed twice', async () => {
       await store(matchup([1, -1], []))
-      expect(stored()).toEqual([{ espn_id: 1, side: 'mine', starter: 1 }])
+      expect(await stored()).toEqual([
+        { espnId: 1, side: 'mine', starter: true },
+      ])
       sqlite.run('DELETE FROM written')
       await store(matchup([1, -1], []))
-      expect(written()).toEqual([])
+      expect(await written()).toEqual([])
     })
 
     it('changes a whole Lineup at once, or not at all', async () => {
@@ -425,17 +402,22 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
         db as unknown as Parameters<typeof atomicBatch>[1],
       )
       await store(matchup([1, 2, 3], [4, 5]))
-      const before = stored()
+      const before = await stored()
       // The last write of a new opponent fails: nobody has gone missing.
+      const { fantasyPlayers } = await import('@/lib/db/schema')
+      const last = (await sealed()).row(fantasyPlayers, {
+        leagueRowId: 'u1~baseball~1',
+        espnId: 49,
+      })
       sqlite.run(
-        "CREATE TRIGGER refuse BEFORE INSERT ON fantasy_players WHEN new.espn_id = 49 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        `CREATE TRIGGER refuse BEFORE INSERT ON fantasy_players WHEN new.espn_id || '' = '${last.espnId}' BEGIN SELECT RAISE(ABORT, 'refused'); END`,
       )
       const next = Array.from({ length: 40 }, (_, i) => i + 10)
       await expect(store(matchup([1, 2, 3], next))).rejects.toThrow()
-      expect(stored()).toEqual(before)
+      expect(await stored()).toEqual(before)
       sqlite.run('DROP TRIGGER refuse')
       await store(matchup([1, 2, 3], next))
-      expect(stored()).toHaveLength(43)
+      expect(await stored()).toHaveLength(43)
     })
   })
 
@@ -445,7 +427,7 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     )
     state.viewError = new Error('boom')
     expect(await sync.syncAccount(env, 'u1')).toBe(0)
-    expect(leagues().map((row) => row.last_error)).toEqual([
+    expect((await leagueRows()).map((row) => row.lastError)).toEqual([
       'Error: boom',
       'Error: boom',
       null,
@@ -497,9 +479,9 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     sqlite.run(
       "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,name,updated_at) VALUES ('u1~football~s','u1','football','sleeper','L',2026,'Roll tide!','x')",
     )
-    const row = (
-      await db.select().from((await import('@/lib/db/schema')).fantasyLeagues)
-    ).find((league) => league.id === 'u1~football~s')
+    const row = (await leagueRows()).find(
+      (league) => league.id === 'u1~football~s',
+    )
     await sync.storeMatchup(db, row!, sleeperAllen(), {
       season: 2026,
       teamId: 8,
@@ -507,19 +489,7 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       standings: null,
       leaders: null,
     })
-    const matchup = JSON.parse(
-      String(
-        (
-          sqlite as unknown as {
-            query: (sql: string) => { get: () => { matchup: string } }
-          }
-        )
-          .query(
-            "SELECT matchup FROM fantasy_leagues WHERE id = 'u1~football~s'",
-          )
-          .get().matchup,
-      ),
-    ) as MatchupView
+    const matchup = await matchupOf('u1~football~s')
     expect(matchup.mine.lineup[0]).toMatchObject({
       name: 'Josh Allen',
       proTeamId: 2,
@@ -529,11 +499,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
   })
 
   it('keeps the league’s Standings with its Matchup', async () => {
-    const { fantasyLeagues } = await import('@/lib/db/schema')
     sqlite.run(
       "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,name,updated_at) VALUES ('u1~football~st','u1','football','sleeper','L',2026,'Standings','x')",
     )
-    const row = (await db.select().from(fantasyLeagues)).find(
+    const row = (await leagueRows()).find(
       (league) => league.id === 'u1~football~st',
     )
     const standings = {
@@ -562,14 +531,14 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       standings,
       leaders: null,
     })
-    const stored = (await db.select().from(fantasyLeagues)).find(
+    const stored = (await leagueRows()).find(
       (league) => league.id === 'u1~football~st',
     )
     expect(stored?.standings).toEqual(standings)
   })
 
   it('keeps rosters hourly, an Injury Event between two becoming Who Has?', async () => {
-    const { fantasyLeagues, whoHas } = await import('@/lib/db/schema')
+    const { whoHas } = await import('@/lib/db/schema')
     const { readTeamSides } = await import('@/lib/fantasy/matchup')
     const { rostersOf } = await import('@/lib/fantasy/whoHas')
     sqlite.run(
@@ -579,9 +548,7 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     const sides = readTeamSides('basketball', league)
     const theirs = sides.find((s) => s.teamId === 1)!
     const hurt = theirs.lineup.find((p) => p.starter && !p.injury)!
-    const row = (await db.select().from(fantasyLeagues)).find(
-      (l) => l.id === 'u1~basketball~wh',
-    )!
+    const row = (await leagueRows()).find((l) => l.id === 'u1~basketball~wh')!
     const now = new Date('2026-10-20T12:00:00Z')
     // Kept two hours ago, all healthy; now one of team 1's Starters is out.
     row.rosters = rostersOf(sides, new Date(now.getTime() - 2 * 3_600_000))
@@ -594,7 +561,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     )
     expect(kept.rosters?.at).toBe(now.toISOString())
     expect(kept.leaders.teams).toHaveLength(2)
-    const encounters = await db.select().from(whoHas)
+    const encounters = (await sealed()).opened(
+      whoHas,
+      await db.select().from(whoHas),
+    )
     expect(encounters).toHaveLength(1)
     expect(encounters[0]).toMatchObject({
       id: `u1~basketball~wh~${hurt.espnId}~OUT`,
@@ -634,13 +604,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
   })
 
   it('reads ESPN Activity, naming Players from ESPN or else the rosters', async () => {
-    const { fantasyLeagues } = await import('@/lib/db/schema')
     sqlite.run(
       "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,name,updated_at) VALUES ('u1~football~act','u1','football','espn','act',2026,'Act','x')",
     )
-    const row = (await db.select().from(fantasyLeagues)).find(
-      (l) => l.id === 'u1~football~act',
-    )!
+    const row = (await leagueRows()).find((l) => l.id === 'u1~football~act')!
     row.standings = {
       rows: [
         {
@@ -719,7 +686,6 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
   })
 
   it('names a Player ESPN didn’t from ours, and shows a contested claim', async () => {
-    const { fantasyLeagues } = await import('@/lib/db/schema')
     sqlite.run(
       "INSERT INTO players (id,league,name) VALUES ('pl_allen','nfl','Josh Allen')",
     )
@@ -729,9 +695,7 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     sqlite.run(
       "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,name,updated_at) VALUES ('u1~football~ours','u1','football','espn','ours',2026,'Ours','x')",
     )
-    const row = (await db.select().from(fantasyLeagues)).find(
-      (l) => l.id === 'u1~football~ours',
-    )!
+    const row = (await leagueRows()).find((l) => l.id === 'u1~football~ours')!
     state.topics = [
       {
         id: 'w',
@@ -768,14 +732,12 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
   })
 
   it('reads each finished week for What-if standings once it’s final', async () => {
-    const { fantasyLeagues, fantasyWhatIf } = await import('@/lib/db/schema')
+    const { fantasyWhatIf } = await import('@/lib/db/schema')
     const { readWhatIf } = await import('@/lib/fantasy/whatIfRead')
     sqlite.run(
       "INSERT INTO fantasy_leagues (id,viewer_id,sport,provider,league_id,season,name,updated_at) VALUES ('u1~football~wi','u1','football','espn','wi',2026,'WI','x')",
     )
-    const row = (await db.select().from(fantasyLeagues)).find(
-      (l) => l.id === 'u1~football~wi',
-    )!
+    const row = (await leagueRows()).find((l) => l.id === 'u1~football~wi')!
     row.matchup = { matchupPeriod: 4 } as MatchupView
     const week = (n: number) => ({
       settings: {

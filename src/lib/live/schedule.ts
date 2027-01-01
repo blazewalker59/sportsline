@@ -36,6 +36,7 @@ import { isCollege } from '@/lib/model/types'
 import { dbFromD1 } from '@/lib/db'
 import { reportError } from '@/lib/ops/errors'
 import { canonicalStart } from '@/lib/time/instant'
+import { sealer } from '@/lib/sealed/keys'
 
 /** Should a LiveGame be polling this Game right now? */
 export function needsTracking(
@@ -459,18 +460,20 @@ export async function optedInGames(
 ): Promise<Set<string>> {
   const out = new Set<string>()
   const ids = scheduled.map((g) => g.id)
+  const s = await sealer(db, 'everyone')
   for (const part of chunk(ids, 90)) {
     const rows = await db
-      .selectDistinct({ gameId: predictionLegs.gameId })
+      .selectDistinct({
+        predictionId: predictionLegs.predictionId,
+        gameId: predictionLegs.gameId,
+      })
       .from(predictionLegs)
       .innerJoin(predictions, eq(predictions.id, predictionLegs.predictionId))
       .where(
-        and(
-          inArray(predictionLegs.gameId, part),
-          eq(predictions.status, 'open'),
-        ),
+        and(s.any(predictionLegs.gameId, part), eq(predictions.status, 'open')),
       )
-    for (const r of rows) if (r.gameId) out.add(r.gameId)
+    for (const r of s.opened(predictionLegs, rows))
+      if (r.gameId) out.add(r.gameId)
   }
   const teamIds = [
     ...new Set(scheduled.flatMap((g) => [g.awayTeamId, g.homeTeamId])),

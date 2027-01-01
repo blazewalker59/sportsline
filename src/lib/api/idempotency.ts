@@ -20,6 +20,7 @@
 import { and, eq, lt } from 'drizzle-orm'
 import type { Database } from '@/lib/db'
 import { apiIdempotency } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 /** How long an answer is replayed. */
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60_000
@@ -70,23 +71,33 @@ export async function claimKey(
         new Date(now.getTime() - IDEMPOTENCY_TTL_MS).toISOString(),
       ),
     )
+  const s = await sealer(db, req.viewerId)
   const claimed = await db
     .insert(apiIdempotency)
-    .values({ ...req, status: 'pending', createdAt: now.toISOString() })
+    .values(
+      s.row(apiIdempotency, {
+        ...req,
+        status: 'pending' as const,
+        createdAt: now.toISOString(),
+      }),
+    )
     .onConflictDoNothing()
     .returning({ key: apiIdempotency.key })
   if (claimed.length > 0) return { kind: 'run', takeover: false }
 
-  const held = await db
-    .select()
-    .from(apiIdempotency)
-    .where(
-      and(
-        eq(apiIdempotency.tokenId, req.tokenId),
-        eq(apiIdempotency.key, req.key),
-      ),
-    )
-    .get()
+  const held = s.maybe(
+    apiIdempotency,
+    await db
+      .select()
+      .from(apiIdempotency)
+      .where(
+        and(
+          eq(apiIdempotency.tokenId, req.tokenId),
+          eq(apiIdempotency.key, req.key),
+        ),
+      )
+      .get(),
+  )
   // Gone between the two: the first gave it up (it failed). Try again.
   if (!held) return { kind: 'busy' }
   if (held.request !== req.request || held.bodyHash !== req.bodyHash)
@@ -119,14 +130,24 @@ export async function claimKey(
 /** Keep the answer, to replay to a retry. */
 export async function keepAnswer(
   db: Database,
-  tokenId: string,
-  key: string,
+  {
+    tokenId,
+    key,
+    viewerId,
+  }: Pick<IdempotentRequest, 'tokenId' | 'key' | 'viewerId'>,
   status: number,
   body: string,
 ): Promise<void> {
+  const s = await sealer(db, viewerId)
   await db
     .update(apiIdempotency)
-    .set({ status: 'done', responseStatus: status, responseBody: body })
+    .set(
+      s.set(
+        apiIdempotency,
+        { tokenId, key, viewerId },
+        { status: 'done', responseStatus: status, responseBody: body },
+      ),
+    )
     .where(
       and(eq(apiIdempotency.tokenId, tokenId), eq(apiIdempotency.key, key)),
     )

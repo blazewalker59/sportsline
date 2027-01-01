@@ -128,6 +128,7 @@ import {
   rejectProposal,
 } from '@/lib/agents/decide'
 import { fantasyLeagues } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 import {
   readKalshiConnection,
   readPredictionRecord,
@@ -516,15 +517,22 @@ const ROUTES: Array<Route> = [
 ]
 
 /** One of the Viewer's Fantasy leagues, by its id. */
-function viewerLeague({ db, viewer }: ViewerContext, id: string) {
-  if (id.length > 300) return Promise.resolve(undefined)
-  return db
-    .select()
-    .from(fantasyLeagues)
-    .where(
-      and(eq(fantasyLeagues.id, id), eq(fantasyLeagues.viewerId, viewer.id)),
-    )
-    .get()
+async function viewerLeague({ db, viewer }: ViewerContext, id: string) {
+  if (id.length > 300) return undefined
+  const s = await sealer(db, viewer.id)
+  return s.maybe(
+    fantasyLeagues,
+    await db
+      .select()
+      .from(fantasyLeagues)
+      .where(
+        and(
+          s.is(fantasyLeagues.id, id),
+          eq(fantasyLeagues.viewerId, viewer.id),
+        ),
+      )
+      .get(),
+  )
 }
 
 /** The Predictions screen's main view: the Kalshi link and Predictions. */
@@ -786,8 +794,7 @@ export async function serveApiV1(
     else
       await keepAnswer(
         ctx.db,
-        tokenId,
-        key,
+        { tokenId, key, viewerId: auth.viewer.id },
         response.status,
         await response.clone().text(),
       )

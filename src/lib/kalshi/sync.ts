@@ -9,24 +9,14 @@
  *   point of history a minute for the Predictions themselves.
  */
 
-import {
-  and,
-  desc,
-  eq,
-  getTableColumns,
-  inArray,
-  isNull,
-  lt,
-  ne,
-  or,
-  sql,
-} from 'drizzle-orm'
+import { and, desc, eq, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import { loadReader } from './portfolio'
 import {
   KalshiError,
   market as fetchMarket,
   markets as fetchMarkets,
 } from './client'
+import { inChunks } from './inChunks'
 import { dollars } from './markets'
 import { predictionId, savePrediction } from './save'
 import { payoutOf, resultOf, yesValue } from './settlement'
@@ -38,7 +28,9 @@ import {
   soldOf,
   soldOut,
 } from './sold'
+import type { BatchItem } from 'drizzle-orm/batch'
 import type { Portfolio } from './portfolio'
+import type { Sealer } from '@/lib/sealed/sealer'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { dbFromD1 } from '@/lib/db'
 import {
@@ -47,7 +39,9 @@ import {
   predictionLegs,
   predictions,
 } from '@/lib/db/schema'
+import { chunk } from '@/lib/live/identity'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 
 export { loadAccount } from './account'
 export { savePrediction } from './save'
@@ -79,19 +73,30 @@ export async function syncAccount(
       portfolio.settlements(),
     ])
     const held = positions.filter((p) => dollars(p.position_fp) !== 0)
+    const sealing = await sealer(db, viewerId)
     const known = new Map(
       (
         await db
           .select({
-            ticker: predictions.marketTicker,
+            viewerId: predictions.viewerId,
+            id: predictions.id,
+            marketTicker: predictions.marketTicker,
             status: predictions.status,
             side: predictions.side,
             pnl: predictions.pnl,
             settledAt: predictions.settledAt,
+            updatedAt: predictions.updatedAt,
+            result: predictions.result,
+            payout: predictions.payout,
+            contracts: predictions.contracts,
+            cost: predictions.cost,
           })
           .from(predictions)
           .where(eq(predictions.viewerId, viewerId))
-      ).map((r) => [r.ticker, r]),
+      ).map((row) => {
+        const r = sealing.open(predictions, row)
+        return [r.marketTicker, r] as const
+      }),
     )
 
     // A rate limit mid-sync stops it here: what's left waits for the next
@@ -218,20 +223,27 @@ export async function syncAccount(
 
     // Wins stored before payoutOf's fallback, with no payout: each winning
     // contract paid $1. The fee is already in their P&L, so it carries.
-    await db
-      .update(predictions)
-      .set({
-        payout: sql`${predictions.contracts}`,
-        pnl: sql`coalesce(${predictions.pnl}, -${predictions.cost}) + ${predictions.contracts}`,
-      })
-      .where(
-        and(
-          eq(predictions.viewerId, viewerId),
-          eq(predictions.status, 'settled'),
-          eq(predictions.result, 'won'),
-          or(isNull(predictions.payout), eq(predictions.payout, 0)),
-        ),
-      )
+    for (const r of known.values())
+      if (r.status === 'settled' && r.result === 'won' && !r.payout)
+        await db
+          .update(predictions)
+          .set(
+            sealing.set(
+              predictions,
+              { id: r.id },
+              {
+                payout: r.contracts,
+                pnl: (r.pnl ?? -r.cost) + r.contracts,
+              },
+            ),
+          )
+          .where(
+            and(
+              sealing.is(predictions.id, r.id),
+              // Not one read again since.
+              eq(predictions.updatedAt, r.updatedAt),
+            ),
+          )
 
     // Open Predictions no longer held and not settled were sold: closed.
     const stillHeld = new Set(held.map((p) => p.ticker))
@@ -254,10 +266,10 @@ export async function syncAccount(
           reconciledAt: null,
           updatedAt: new Date().toISOString(),
         })
-        .where(inArray(predictions.id, gone.slice(i, i + 80)))
+        .where(sealing.any(predictions.id, gone.slice(i, i + 80)))
     }
 
-    if (!limited) await readFills(env, portfolio, db, viewerId)
+    if (!limited) await readFills(env, portfolio, db, viewerId, sealing)
 
     await db
       .update(kalshiAccounts)
@@ -293,40 +305,70 @@ async function readFills(
   portfolio: Portfolio,
   db: Database,
   viewerId: string,
+  s: Sealer,
 ): Promise<void> {
   const own = eq(predictions.viewerId, viewerId)
-  const [undated, unchecked] = await Promise.all([
+  const [undatedRows, overRows] = await Promise.all([
     db
-      .select({ id: predictions.id, ticker: predictions.marketTicker })
+      .select({ id: predictions.id, marketTicker: predictions.marketTicker })
       .from(predictions)
       .where(and(own, isNull(predictions.tradedAt)))
       .limit(PER_SYNC),
     db
-      .select({
-        ...getTableColumns(predictions),
-        settlementValue: kalshiMarkets.settlementValue,
-      })
+      .select()
       .from(predictions)
-      .leftJoin(
-        kalshiMarkets,
-        eq(kalshiMarkets.ticker, predictions.marketTicker),
-      )
       .where(
         and(
           own,
           isNull(predictions.reconciledAt),
-          or(
-            ne(predictions.status, 'settled'),
-            inArray(predictions.result, ['won', 'lost']),
-            // Settled in between, by its market's own word too.
-            eq(kalshiMarkets.result, 'scalar'),
-          ),
           ne(predictions.status, 'open'),
         ),
       )
-      .orderBy(desc(predictions.settledAt))
-      .limit(PER_SYNC),
+      .orderBy(desc(predictions.settledAt)),
   ])
+  const undated = undatedRows.map((r) => {
+    const { id, marketTicker } = s.open(predictions, r)
+    return { id, ticker: marketTicker }
+  })
+  const ended = s.opened(predictions, overRows)
+  // Neither won nor lost: what its market says it settled at, in between.
+  const marketOf = new Map(
+    (
+      await inChunks(
+        ended.flatMap((p) =>
+          p.status === 'settled' && p.result !== 'won' && p.result !== 'lost'
+            ? [p.marketTicker]
+            : [],
+        ),
+        (part) =>
+          db
+            .select({
+              ticker: kalshiMarkets.ticker,
+              result: kalshiMarkets.result,
+              settlementValue: kalshiMarkets.settlementValue,
+            })
+            .from(kalshiMarkets)
+            .where(s.any(kalshiMarkets.ticker, part)),
+      )
+    ).map((row) => {
+      const m = s.open(kalshiMarkets, row)
+      return [m.ticker, m]
+    }),
+  )
+  const unchecked = ended
+    .map((p) => ({
+      ...p,
+      settlementValue: marketOf.get(p.marketTicker)?.settlementValue ?? null,
+    }))
+    .filter(
+      (p) =>
+        p.status !== 'settled' ||
+        p.result === 'won' ||
+        p.result === 'lost' ||
+        // Settled in between, by its market's own word too.
+        marketOf.get(p.marketTicker)?.result === 'scalar',
+    )
+    .slice(0, PER_SYNC)
   if (undated.length === 0 && unchecked.length === 0) return
   const read = await portfolio
     .fills([
@@ -351,7 +393,7 @@ async function readFills(
           by.get(u.ticker)?.firstAt ??
           sql`coalesce(${predictions.settledAt}, ${predictions.openedAt})`,
       })
-      .where(eq(predictions.id, u.id))
+      .where(s.is(predictions.id, u.id))
   }
 
   const at = new Date().toISOString()
@@ -385,41 +427,63 @@ async function readFills(
       unexplained.push(p.id)
       continue
     }
-    const same = and(eq(predictions.id, p.id), isNull(predictions.reconciledAt))
+    const same = and(
+      s.is(predictions.id, p.id),
+      isNull(predictions.reconciledAt),
+    )
+    // A single's one Leg is its own market, on the side held.
+    const ownLeg = and(
+      s.is(predictionLegs.predictionId, p.id),
+      s.is(predictionLegs.marketTicker, p.marketTicker, viewerId),
+    )
+    const leg = s.maybe(
+      predictionLegs,
+      await db.select().from(predictionLegs).where(ownLeg).get(),
+    )
     await db.batch([
       db
-        .update(predictionLegs)
-        .set({ side: came.side })
-        .where(
-          and(
-            eq(predictionLegs.predictionId, p.id),
-            // A single's one Leg is its own market, on the side held.
-            eq(predictionLegs.marketTicker, p.marketTicker),
-          ),
-        ),
-      db
         .update(predictions)
-        .set({
-          ...came,
-          ...(over && {
-            status: 'closed' as const,
-            result: null,
-            settledAt: l.lastAt,
-          }),
-          reconciledAt: at,
-        })
+        .set(
+          s.set(
+            predictions,
+            { id: p.id },
+            {
+              ...came,
+              ...(over && {
+                status: 'closed' as const,
+                result: null,
+                settledAt: l.lastAt,
+              }),
+              reconciledAt: at,
+            },
+          ),
+        )
         .where(same),
+      ...(leg && leg.side !== came.side
+        ? [
+            db
+              .update(predictionLegs)
+              .set(s.row(predictionLegs, { ...leg, side: came.side }))
+              .where(ownLeg),
+          ]
+        : []),
     ])
   }
-  for (const [ids, set] of [
-    [unsold, { sold: 0, reconciledAt: at }],
-    [unexplained, { reconciledAt: at }],
-  ] as const)
-    for (let i = 0; i < ids.length; i += 80)
-      await db
-        .update(predictions)
-        .set(set)
-        .where(inArray(predictions.id, ids.slice(i, i + 80)))
+  // Each its own statement: no two rows are sealed alike.
+  for (const part of chunk(unsold, 50))
+    await db.batch(
+      part.map((id) =>
+        db
+          .update(predictions)
+          .set(s.set(predictions, { id }, { sold: 0, reconciledAt: at }))
+          .where(s.is(predictions.id, id)),
+      ) as unknown as [BatchItem<'sqlite'>, ...Array<BatchItem<'sqlite'>>],
+    )
+  for (const part of chunk(unexplained, 80))
+    await db
+      .update(predictions)
+      .set({ reconciledAt: at })
+      .where(s.any(predictions.id, part))
   if (unexplained.length > 0)
     console.warn('[kalshi] fills don’t account for', unexplained.length)
 }

@@ -58,6 +58,7 @@ import { cardSender } from '@/lib/liveCard/send'
 import { CardWatch } from '@/lib/liveCard/watch'
 import { reportError } from '@/lib/ops/errors'
 import { canonicalStart } from '@/lib/time/instant'
+import { registerSealing } from '@/lib/sealed/keys'
 
 const GAME_KEY = 'game'
 const SEEN_PREFIX = 'seen:'
@@ -122,6 +123,11 @@ export function itemId(gameId: string, key: string): string {
 }
 
 export class LiveGame extends DurableObject<CloudflareEnv> {
+  constructor(ctx: DurableObjectState, env: CloudflareEnv) {
+    super(ctx, env)
+    registerSealing(env)
+  }
+
   private seen: Map<string, SeenItem> | null = null
   /** Source → Sportsline player ids already resolved, so box scores don't re-query. */
   private knownPlayers = new Map<string, string>()

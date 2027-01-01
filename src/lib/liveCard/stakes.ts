@@ -4,7 +4,7 @@
  * Prediction on it, Leg by Leg. Never an amount of money. Server only.
  */
 
-import { aliasedTable, and, desc, eq, inArray } from 'drizzle-orm'
+import { aliasedTable, and, eq, inArray } from 'drizzle-orm'
 import { cardLegs, cardStarters, percent } from './legs'
 import { cut } from './words'
 import type { LegIn } from './legs'
@@ -21,6 +21,7 @@ import {
   teams,
 } from '@/lib/db/schema'
 import { bookChance, predictionYesChance } from '@/lib/kalshi/pricing'
+import { sealer } from '@/lib/sealed/keys'
 
 export async function readStakes(
   db: Database,
@@ -43,15 +44,19 @@ async function matchupOn(
     league,
   }: { id: string; teamIds: ReadonlyArray<string>; league: League },
 ): Promise<CardStake | null> {
-  const leagues = await db
-    .select({ id: fantasyLeagues.id, matchup: fantasyLeagues.matchup })
-    .from(fantasyLeagues)
-    .where(
-      and(
-        eq(fantasyLeagues.viewerId, viewerId),
-        eq(fantasyLeagues.enabled, true),
+  const s = await sealer(db, viewerId)
+  const leagues = s.opened(
+    fantasyLeagues,
+    await db
+      .select({ id: fantasyLeagues.id, matchup: fantasyLeagues.matchup })
+      .from(fantasyLeagues)
+      .where(
+        and(
+          eq(fantasyLeagues.viewerId, viewerId),
+          eq(fantasyLeagues.enabled, true),
+        ),
       ),
-    )
+  )
   let best: { id: string; starters: number } | null = null
   for (const { id, matchup } of leagues) {
     const starters =
@@ -92,46 +97,61 @@ async function predictionOn(
   viewerId: string,
   gameId: string,
 ): Promise<CardStake | null> {
+  const s = await sealer(db, viewerId)
   // An open one before one that's over, then the largest.
-  const p = await db
-    .selectDistinct({
-      id: predictions.id,
-      kind: predictions.kind,
-      side: predictions.side,
-      title: predictions.title,
-      ticker: predictions.marketTicker,
-      status: predictions.status,
-      result: predictions.result,
-      cost: predictions.cost,
-    })
-    .from(predictionLegs)
-    .innerJoin(predictions, eq(predictions.id, predictionLegs.predictionId))
-    .where(
-      and(
-        eq(predictionLegs.gameId, gameId),
-        eq(predictions.viewerId, viewerId),
-        inArray(predictions.status, ['open', 'settled']),
-      ),
+  const p = s
+    .opened(
+      predictions,
+      await db
+        .selectDistinct({
+          id: predictions.id,
+          kind: predictions.kind,
+          side: predictions.side,
+          title: predictions.title,
+          marketTicker: predictions.marketTicker,
+          status: predictions.status,
+          result: predictions.result,
+          cost: predictions.cost,
+        })
+        .from(predictionLegs)
+        .innerJoin(predictions, eq(predictions.id, predictionLegs.predictionId))
+        .where(
+          and(
+            s.is(predictionLegs.gameId, gameId, viewerId),
+            eq(predictions.viewerId, viewerId),
+            inArray(predictions.status, ['open', 'settled']),
+          ),
+        ),
     )
-    .orderBy(predictions.status, desc(predictions.cost))
-    .limit(1)
-    .get()
-  if (!p) return null
-  const rows = await db
-    .select({ leg: predictionLegs, playerName: players.name })
-    .from(predictionLegs)
-    .leftJoin(players, eq(players.id, predictionLegs.playerId))
-    .where(eq(predictionLegs.predictionId, p.id))
-    .orderBy(predictionLegs.position)
-  const tickers = [p.ticker, ...rows.map((r) => r.leg.marketTicker)]
-  const gameIds = rows.flatMap((r) => (r.leg.gameId ? [r.leg.gameId] : []))
+    .sort((a, b) =>
+      a.status === b.status ? b.cost - a.cost : a.status === 'open' ? -1 : 1,
+    )
+    .at(0)
+  if (p === undefined) return null
+  const rows = s.opened(
+    predictionLegs,
+    await db
+      .select()
+      .from(predictionLegs)
+      .where(s.is(predictionLegs.predictionId, p.id))
+      .orderBy(predictionLegs.position),
+  )
+  const tickers = [p.marketTicker, ...rows.map((l) => l.marketTicker)]
+  const playerIds = rows.flatMap((l) => l.playerId ?? [])
+  const gameIds = rows.flatMap((l) => l.gameId ?? [])
   const away = aliasedTable(teams, 'away')
   const home = aliasedTable(teams, 'home')
-  const [marketRows, gameRows] = await Promise.all([
+  const [marketRows, playerRows, gameRows] = await Promise.all([
     db
       .select()
       .from(kalshiMarkets)
-      .where(inArray(kalshiMarkets.ticker, [...new Set(tickers)].slice(0, 90))),
+      .where(s.any(kalshiMarkets.ticker, [...new Set(tickers)].slice(0, 90))),
+    playerIds.length === 0
+      ? []
+      : db
+          .select({ id: players.id, name: players.name })
+          .from(players)
+          .where(inArray(players.id, [...new Set(playerIds)].slice(0, 90))),
     db
       .select({ game: games, away, home })
       .from(games)
@@ -139,13 +159,16 @@ async function predictionOn(
       .innerJoin(home, eq(home.id, games.homeTeamId))
       .where(inArray(games.id, [...new Set(gameIds)].slice(0, 90))),
   ])
-  const markets = new Map(marketRows.map((m) => [m.ticker, m]))
-  const legs = rows.map(({ leg, playerName }): LegIn => {
+  const markets = new Map(
+    s.opened(kalshiMarkets, marketRows).map((m) => [m.ticker, m]),
+  )
+  const names = new Map(playerRows.map((x) => [x.id, x.name]))
+  const legs = rows.map((leg): LegIn => {
     const m = markets.get(leg.marketTicker)
     const g = gameRows.find((r) => r.game.id === leg.gameId)
     return {
       ...leg,
-      playerName,
+      playerName: names.get(leg.playerId ?? '') ?? null,
       market: m
         ? {
             status: m.status,
@@ -180,7 +203,7 @@ async function predictionOn(
     if (shown.all.some((l) => l.state === 'paused')) return null
     const yes = predictionYesChance(
       p.kind,
-      markets.get(p.ticker),
+      markets.get(p.marketTicker),
       legs.map((l, i) => ({
         side: l.side,
         yesChance: l.market?.yesChance ?? null,

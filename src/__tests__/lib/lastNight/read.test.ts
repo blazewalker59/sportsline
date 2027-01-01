@@ -6,6 +6,7 @@
 
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { MatchupView } from '@/lib/fantasy/matchup'
 import type { ViewerContext } from '@/lib/viewer/context'
@@ -113,7 +114,7 @@ describe.runIf(isBun)('last night', () => {
   ) => {
     const legs = p.legs ?? [{ game: 'g1', team: 'NYK' }]
     await ctx.db.insert(predictions).values({
-      id,
+      id: `u1~${id}`,
       viewerId: 'u1',
       marketTicker: `KX-${id}`,
       kind: legs.length > 1 ? 'combo' : 'single',
@@ -132,7 +133,7 @@ describe.runIf(isBun)('last night', () => {
     for (const [position, l] of legs.entries()) {
       const marketTicker = `KXNBAGAME-${id}-${position}`
       await ctx.db.insert(predictionLegs).values({
-        predictionId: id,
+        predictionId: `u1~${id}`,
         position,
         marketTicker,
         eventTicker: 'KXNBAGAME-X',
@@ -199,11 +200,11 @@ describe.runIf(isBun)('last night', () => {
     expect(n.eventful).toBe(true)
     const p = n.predictions!
     expect(p.rows.map((r) => [r.id, r.outcome, r.pnl, r.note])).toEqual([
-      ['late', 'Lost', -10.4, '$10.00 in'],
-      ['combo', 'Lost', -10.35, '$10.00 in · 1 of 3 legs'],
-      ['won', 'Won', 9.65, '$10.00 in'],
-      ['slow', 'Won', 9.6, '$10.00 in'],
-      ['sold', 'Sold', 2, '$10.00 in'],
+      ['u1~late', 'Lost', -10.4, '$10.00 in'],
+      ['u1~combo', 'Lost', -10.35, '$10.00 in · 1 of 3 legs'],
+      ['u1~won', 'Won', 9.65, '$10.00 in'],
+      ['u1~slow', 'Won', 9.6, '$10.00 in'],
+      ['u1~sold', 'Sold', 2, '$10.00 in'],
     ])
     expect(p.total).toBe(0.5)
     expect([p.won, p.lost, p.staked]).toEqual([2, 2, 50])
@@ -223,6 +224,7 @@ describe.runIf(isBun)('last night', () => {
     const note = async () =>
       (await readLastNight(ctx, MORNING)).predictions!.rows[0].note
     expect(await note()).toBe('$10.00 in · 1 of 2 legs')
+    await asWritten(ctx.db)
     await ctx.db
       .update(kalshiMarkets)
       .set({ result: '' })
@@ -235,7 +237,7 @@ describe.runIf(isBun)('last night', () => {
     await predict('sold', { pnl: null, status: 'closed', settledAt: null })
     const n = await readLastNight(ctx, MORNING)
     expect(n.predictions!.total).toBeNull()
-    expect(n.predictions!.rows.map((r) => r.id)).toEqual(['won'])
+    expect(n.predictions!.rows.map((r) => r.id)).toEqual(['u1~won'])
   })
 
   it('finds the play it turned on', async () => {
@@ -313,13 +315,13 @@ describe.runIf(isBun)('last night', () => {
         ...over,
       }) as MatchupView
     const read = (v: MatchupView, at: number) =>
-      recordNight(ctx.db, 'l1', v, at)
+      recordNight(ctx.db, 'u1~l1', v, at)
     const night = async (now = MORNING) =>
       (await readLastNight(ctx, now)).matchups
 
     beforeEach(async () => {
       await ctx.db.insert(fantasyLeagues).values({
-        id: 'l1',
+        id: 'u1~l1',
         viewerId: 'u1',
         sport: 'basketball',
         leagueId: '1',
@@ -337,7 +339,7 @@ describe.runIf(isBun)('last night', () => {
       await read(view(1067.5, 1049.5), et(9, '06:02'))
       expect(await night()).toEqual([
         {
-          leagueId: 'l1',
+          leagueId: 'u1~l1',
           league: 'Hardwood Heroes',
           mine: { name: 'Mine', score: 1068.5 },
           opponent: { name: 'Theirs', score: 1049.5 },

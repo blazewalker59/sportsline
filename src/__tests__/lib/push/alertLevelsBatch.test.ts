@@ -120,15 +120,15 @@ describe.skipIf(!isBun)('Alert levels, a stage at a time', () => {
         )
       if (v.predicting) {
         sqlite.run(`INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at)
-          VALUES ('p${i}','u${i}','T${i}','single','yes','PIT win',10,5,'open','2026-10-01T16:00:00Z','x')`)
+          VALUES ('u${i}~p${i}','u${i}','T${i}','single','yes','PIT win',10,5,'open','2026-10-01T16:00:00Z','x')`)
         sqlite.run(`INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id)
-          VALUES ('p${i}',0,'T${i}','E${i}','yes','PIT win','g1')`)
+          VALUES ('u${i}~p${i}',0,'T${i}','E${i}','yes','PIT win','g1')`)
       }
       if (v.starter) {
         sqlite.run(`INSERT INTO fantasy_leagues (id, viewer_id, sport, league_id, season, name, enabled, matchup, updated_at)
-          VALUES ('fl${i}','u${i}','football','L${i}',2026,'League ${i}',1,NULL,'')`)
+          VALUES ('u${i}~fl${i}','u${i}','football','L${i}',2026,'League ${i}',1,NULL,'')`)
         sqlite.run(
-          `INSERT INTO fantasy_players (league_row_id, espn_id, side, player_id, starter) VALUES ('fl${i}',1,'${v.starter}','pl_1',1)`,
+          `INSERT INTO fantasy_players (league_row_id, espn_id, side, player_id, starter) VALUES ('u${i}~fl${i}',1,'${v.starter}','pl_1',1)`,
         )
       }
     }

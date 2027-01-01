@@ -39,6 +39,7 @@ import { dbFromD1 } from '@/lib/db'
 import { espnAccounts, fantasyMoves } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
 import { sportsDayOf } from '@/lib/model/sportsDay'
+import { sealer } from '@/lib/sealed/keys'
 import { LandingChanged, TryAgain, UserError } from '@/lib/userError'
 
 type LeagueRow = typeof fantasyLeagues.$inferSelect
@@ -134,12 +135,16 @@ export async function moveOptions(
         landing(row.sport, await schedule, league, movePeriods(league).lands)
     }
   }
-  const moves = await db
-    .select()
-    .from(fantasyMoves)
-    .where(eq(fantasyMoves.leagueRowId, row.id))
-    .orderBy(desc(fantasyMoves.createdAt))
-    .limit(MOVES_SHOWN)
+  const s = await sealer(db, viewerId)
+  const moves = s.opened(
+    fantasyMoves,
+    await db
+      .select()
+      .from(fantasyMoves)
+      .where(s.is(fantasyMoves.leagueRowId, row.id))
+      .orderBy(desc(fantasyMoves.createdAt))
+      .limit(MOVES_SHOWN),
+  )
   return {
     enabled,
     roster,
@@ -201,16 +206,20 @@ export async function sendMove(
   if (row.viewerId !== viewerId || row.provider !== 'espn')
     throw new UserError('Moves work only in ESPN leagues.')
   const db = dbFromD1(env.DB)
-  const existing = await db
-    .select()
-    .from(fantasyMoves)
-    .where(
-      and(
-        eq(fantasyMoves.id, request.moveId),
-        eq(fantasyMoves.viewerId, viewerId),
-      ),
-    )
-    .get()
+  const s = await sealer(db, viewerId)
+  const existing = s.maybe(
+    fantasyMoves,
+    await db
+      .select()
+      .from(fantasyMoves)
+      .where(
+        and(
+          eq(fantasyMoves.id, request.moveId),
+          eq(fantasyMoves.viewerId, viewerId),
+        ),
+      )
+      .get(),
+  )
   if (existing) {
     if (existing.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
     return moveOf(existing)
@@ -218,19 +227,23 @@ export async function sendMove(
   if (!(await movesEnabled(db, viewerId)))
     throw new UserError('Turn on roster moves for ESPN on the Fantasy page.')
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString()
-  const recent = await db
-    .select({
-      leagueRowId: fantasyMoves.leagueRowId,
-      status: fantasyMoves.status,
-      updatedAt: fantasyMoves.updatedAt,
-    })
-    .from(fantasyMoves)
-    .where(
-      and(
-        eq(fantasyMoves.viewerId, viewerId),
-        gt(fantasyMoves.createdAt, hourAgo),
+  const recent = s.opened(
+    fantasyMoves,
+    await db
+      .select({
+        viewerId: fantasyMoves.viewerId,
+        leagueRowId: fantasyMoves.leagueRowId,
+        status: fantasyMoves.status,
+        updatedAt: fantasyMoves.updatedAt,
+      })
+      .from(fantasyMoves)
+      .where(
+        and(
+          eq(fantasyMoves.viewerId, viewerId),
+          gt(fantasyMoves.createdAt, hourAgo),
+        ),
       ),
-    )
+  )
   if (recent.length >= MOVES_PER_HOUR)
     throw new UserError(
       `That’s ${MOVES_PER_HOUR} moves this hour, the most Sportsline makes. Try again later, or make it on ESPN.`,
@@ -314,36 +327,41 @@ export async function sendMove(
   const stamp = now.toISOString()
   const recorded = await db
     .insert(fantasyMoves)
-    .values({
-      id: request.moveId,
-      viewerId,
-      leagueRowId: row.id,
-      kind: request.kind,
-      add,
-      drop,
-      bid,
-      landsOn: landsOn(),
-      status: 'sending',
-      reason: null,
-      deviceTokenId: request.device?.tokenId ?? null,
-      deviceName: request.device?.name ?? null,
-      createdAt: stamp,
-      updatedAt: stamp,
-    })
+    .values(
+      s.row(fantasyMoves, {
+        id: request.moveId,
+        viewerId,
+        leagueRowId: row.id,
+        kind: request.kind,
+        add,
+        drop,
+        bid,
+        landsOn: landsOn(),
+        status: 'sending',
+        reason: null,
+        deviceTokenId: request.device?.tokenId ?? null,
+        deviceName: request.device?.name ?? null,
+        createdAt: stamp,
+        updatedAt: stamp,
+      }),
+    )
     .onConflictDoNothing()
     .returning()
   // Recorded by a request alongside this one: that one sends it.
   if (recorded.length === 0) {
-    const other = await db
+    const found = await db
       .select()
       .from(fantasyMoves)
       .where(eq(fantasyMoves.id, request.moveId))
       .get()
-    if (!other || other.viewerId !== viewerId)
+    // Only the Viewer's own can be opened.
+    if (!found || found.viewerId !== viewerId)
       throw new UserError('That move couldn’t be made.')
+    const other = s.open(fantasyMoves, found)
     if (other.leagueRowId !== row.id) throw new UserError(OTHER_LEAGUE, 422)
     return moveOf(other)
   }
+  const sending = s.open(fantasyMoves, recorded[0])
   const reply = await postMove(session, row.sport, row.season, row.leagueId, {
     ...moveBody({
       kind: request.kind,
@@ -363,7 +381,13 @@ export async function sendMove(
   const updatedAt = new Date().toISOString()
   await db
     .update(fantasyMoves)
-    .set({ ...outcome, updatedAt })
+    .set(
+      s.set(
+        fantasyMoves,
+        { id: request.moveId, viewerId },
+        { ...outcome, updatedAt },
+      ),
+    )
     .where(eq(fantasyMoves.id, request.moveId))
   if (outcome.status === 'unknown' || (reply.status ?? 0) >= 500)
     await reportError(
@@ -375,5 +399,5 @@ export async function sendMove(
         step: 'roster-move',
       },
     )
-  return moveOf({ ...recorded[0], ...outcome, updatedAt })
+  return moveOf({ ...sending, ...outcome, updatedAt })
 }

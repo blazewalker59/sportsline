@@ -55,6 +55,7 @@ describe.skipIf(!isBun)('who has a Player', () => {
       name: String(over.id),
       updatedAt: NOW.toISOString(),
       ...over,
+      id: `${String(over.viewerId ?? 'u1')}~${String(over.id)}`,
     } as never)
   }
 
