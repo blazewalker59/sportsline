@@ -15,6 +15,8 @@ import type { CloudflareEnv } from '@/lib/db'
 import type { GameSnapshot } from '@/lib/model/types'
 import { safeMessage } from '@/lib/ops/redact'
 import { dbFromD1 } from '@/lib/db'
+import { sealer } from '@/lib/sealed/keys'
+import { SHARED } from '@/lib/sealed/tables'
 import { canonicalStart } from '@/lib/time/instant'
 
 const KEY = 'cards'
@@ -100,7 +102,13 @@ export class CardWatch {
     const facts = cardGame(game, snapshot)
     if (!facts) return
     const on = facts.status === 'live' || facts.status === 'delayed'
-    const kept = await this.storage.get<Watching>(KEY)
+    // Whose cards, and what each has on this Game: sealed as their rows are.
+    const s = await sealer(dbFromD1(this.env.DB), SHARED)
+    const kept = s.openValue(
+      SHARED,
+      `cards|${game.gameId}`,
+      await this.storage.get(KEY),
+    ) as Watching | undefined
     if (!kept && !on) return
     const w = kept ?? { rev: 0, checkedAt: 0, viewers: {} }
     const now = Date.now()
@@ -164,6 +172,10 @@ export class CardWatch {
         }),
       )
     }
-    if (changed) await this.storage.put(KEY, w)
+    if (changed)
+      await this.storage.put(
+        KEY,
+        s.sealValue(SHARED, `cards|${game.gameId}`, w),
+      )
   }
 }

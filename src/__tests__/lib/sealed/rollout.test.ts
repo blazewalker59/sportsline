@@ -16,7 +16,7 @@ import { isBun } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import * as t from '@/lib/db/schema'
-import { registerSealing, rewrapKeys, sealer, stateOf } from '@/lib/sealed/keys'
+import { registerSealing, sealer, stateOf } from '@/lib/sealed/keys'
 import { moveIfDue, sweepSealing } from '@/lib/sealed/rollout'
 import { SHARED } from '@/lib/sealed/tables'
 
