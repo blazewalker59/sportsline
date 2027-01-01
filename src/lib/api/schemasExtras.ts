@@ -703,6 +703,8 @@ export const connectionsSchema = z
     ),
     /** `POST /connections/leagues` adds one by its link. */
     addsLeagues: z.literal(true),
+    /** Signing in to ESPN again keeps its leagues, and can't lose them. */
+    reconnects: z.literal(true),
     /** The ways to connect Kalshi here, best first. */
     kalshiWays: z.array(z.enum(['sign-in', 'key'])),
   })

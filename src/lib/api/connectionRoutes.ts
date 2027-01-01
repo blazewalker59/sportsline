@@ -144,6 +144,7 @@ export async function readConnections({
       : null,
     leagues,
     addsLeagues: true,
+    reconnects: true,
     kalshiWays: signInOffered(env) ? ['sign-in', 'key'] : ['key'],
   }
 }

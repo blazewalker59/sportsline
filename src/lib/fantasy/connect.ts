@@ -52,19 +52,23 @@ function decodedCookie(value: string): string {
   }
 }
 
+const NO_ANSWER = 'ESPN didn’t answer. Try again in a moment.'
+
 /** Leagues asked for before giving up on knowing. */
 const PROOFS = 3
 
 /**
  * Does ESPN take this sign-in? Its fan profile answers anyone who has the
  * SWID, signed in or not, so that proves nothing: one of their leagues
- * does, if it's private. Null when there's none to ask for, or ESPN
- * couldn't say.
+ * does, if it's private. Null when there's none to ask for; `down` when
+ * ESPN couldn't say.
  */
 async function accepted(
   session: EspnSession,
-  leagues: ReadonlyArray<DiscoveredLeague>,
-): Promise<boolean | null> {
+  leagues: ReadonlyArray<
+    Pick<DiscoveredLeague, 'sport' | 'leagueId' | 'season'>
+  >,
+): Promise<boolean | 'down' | null> {
   let refused = false
   for (const l of leagues.slice(0, PROOFS)) {
     try {
@@ -74,7 +78,10 @@ async function accepted(
       })
       return true
     } catch (error) {
-      if (!(error instanceof EspnError && error.status === 401)) return null
+      const status = error instanceof EspnError ? error.status : null
+      // A league that's gone says nothing either way.
+      if (status === 404) continue
+      if (status !== 401) return 'down'
       refused = true
     }
   }
@@ -86,7 +93,11 @@ async function accepted(
  * them; they're sealed before they're stored (docs/adr/0004). `sure` (the
  * app) also wants ESPN to have answered, and the SWID of someone signed
  * in: ESPN gives every visitor to its sign-in page a SWID, without braces,
- * and for a moment that's still there beside the new `espn_s2`.
+ * and that can still be there beside the new `espn_s2`.
+ *
+ * Connecting never deletes anything. With leagues here already, another
+ * ESPN account is refused (Disconnect is how to let go of them), and the
+ * same one's new sign-in goes in only once ESPN has opened a league with it.
  */
 export async function connectEspnAs(
   { db, env, viewer }: Ctx,
@@ -103,19 +114,27 @@ export async function connectEspnAs(
     swid: bracedSwid(data.swid),
     espnS2: decodedCookie(data.espnS2),
   }
+  const had = await loadSession(env, viewerId).catch(() => null)
+  const another = had !== null && had.swid !== session.swid
+  const kept = had ? await espnLeagues(db, viewerId) : []
+  if (another && kept.length > 0)
+    throw new UserError(
+      'That’s a different ESPN account, so nothing was changed. To switch to it, disconnect ESPN first.',
+    )
   try {
     const { leagues } = readProfile(await fanProfile(session))
-    if ((await accepted(session, leagues)) === false)
-      throw new UserError(refused)
+    const proof = await accepted(session, leagues.length > 0 ? leagues : kept)
+    if (proof === false) throw new UserError(refused)
+    if (proof === 'down' && kept.length > 0) throw new TryAgain(NO_ANSWER)
   } catch (error) {
-    if (error instanceof UserError) throw error
+    if (error instanceof UserError || error instanceof TryAgain) throw error
     if (
       error instanceof EspnError &&
       (error.status === 401 || error.status === 403)
     ) {
       throw new UserError(refused)
     }
-    if (sure) throw new TryAgain('ESPN didn’t answer. Try again in a moment.')
+    if (sure || kept.length > 0) throw new TryAgain(NO_ANSWER)
     // Discovery being down shouldn't stop a connection: leagues can be
     // added by URL.
   }
@@ -143,15 +162,14 @@ export async function connectEspnAs(
     discoveredAt: null,
     found: null,
   }
-  // Another ESPN account starts afresh: not with the last one's leagues, nor
-  // its choice about roster moves. The same one keeps both.
-  const had = await loadSession(env, viewerId).catch(() => null)
-  const another = had !== null && had.swid !== session.swid
-  if (another) await forgetEspn({ db, viewer })
-  const [kept] = await db
+  // Another ESPN account doesn't get the last one's say about roster moves.
+  const [stored] = await db
     .insert(espnAccounts)
     .values(row)
-    .onConflictDoUpdate({ target: espnAccounts.viewerId, set: row })
+    .onConflictDoUpdate({
+      target: espnAccounts.viewerId,
+      set: another ? { ...row, movesEnabled: false } : row,
+    })
     .returning({ movesEnabled: espnAccounts.movesEnabled })
   await syncAccount(env, viewerId).catch((error: unknown) =>
     reportError(env, 'espn', error, { viewerId, step: 'connect' }),
@@ -166,9 +184,24 @@ export async function connectEspnAs(
     status: 'ok',
     lastError: null,
     syncedAt: now,
-    movesEnabled: kept?.movesEnabled ?? false,
+    movesEnabled: stored?.movesEnabled ?? false,
     profile: profileOf(after?.found),
   }
+}
+
+/** The ESPN leagues kept here for a Viewer, enough to ask ESPN for one. */
+async function espnLeagues(db: Ctx['db'], viewerId: string) {
+  const rows = await db
+    .select()
+    .from(fantasyLeagues)
+    .where(
+      and(
+        eq(fantasyLeagues.viewerId, viewerId),
+        eq(fantasyLeagues.provider, 'espn'),
+      ),
+    )
+  const s = await sealer(db, viewerId)
+  return s.opened(fantasyLeagues, rows).sort((a, b) => b.season - a.season)
 }
 
 /** How the last look for leagues went; null before one's been kept. */

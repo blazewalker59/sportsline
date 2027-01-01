@@ -167,6 +167,10 @@
           "type": "boolean",
           "const": true
         },
+        "reconnects": {
+          "type": "boolean",
+          "const": true
+        },
         "kalshiWays": {
           "type": "array",
           "items": {
@@ -184,6 +188,7 @@
         "sleeper",
         "leagues",
         "addsLeagues",
+        "reconnects",
         "kalshiWays"
       ]
     },
