@@ -82,7 +82,7 @@ Cloudflare's local runtime, made-up people: 800 Predictions, 4,100 Legs, 126,000
 | A Live Activity's stakes | 2.3 | 4.5 | 6, as before |
 | Which Games to follow | 2.4 | 5.6 | 2, now 3 |
 
-"Trips" compares this code with and without a key. Some reads gained one in the change itself, as SQL can't join a sealed column to a public table: the Record went from one to two in its summary. Until somebody is fully sealed, each read costs one more, to look for their key; after that it's remembered for a minute.
+"Trips" compares this code with and without a key. Some reads gained one in the change itself, as SQL can't join a sealed column to a public table: the Record went from one to two in its summary. Whose key is whose is looked up once a minute, and at each read while somebody's rows are being moved.
 
 Sealing everybody took 4 seconds and 1,226 trips, and undoing it 2 seconds and 826. In production each trip crosses a network, so expect a minute or so of work. The largest single run was 401 trips, under the free plan's 1,000 an invocation. It writes over 250,000 rows once, mostly price history, which is more than the free plan's 100,000 a day. The database grew from 15 to 62 MB with the plain copies.
 

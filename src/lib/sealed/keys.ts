@@ -19,8 +19,12 @@ interface Vault {
   /** The secret keys are wrapped with, then the one before it, if any. */
   secrets: Array<Buffer>
   from: string
-  /** People whose rows are all sealed: their key never changes. */
-  settled: Map<string, { held: Held; at: number }>
+  /**
+   * People whose rows aren't on the move: all sealed, all plain, or with no
+   * key (null). A move waits twice SETTLED_MS after a key is made, and again
+   * before it's done (./rollout.ts), so none of these is ever acted on late.
+   */
+  settled: Map<string, { held: Held | null; at: number }>
 }
 
 /**
@@ -83,8 +87,8 @@ function held(vault: Vault, row: KeyRow): Held {
 
 /**
  * For reading and writing these people's rows, and the shared markets.
- * `everyone`: for work across people, by what they have. Free once each
- * one's rows are all sealed, but for `everyone`, which always looks.
+ * `everyone`: for work across people, by what they have. Looked up once a
+ * minute unless rows are on the move, but for `everyone`, which always is.
  */
 export async function sealer(
   db: Database,
@@ -104,8 +108,8 @@ export async function sealer(
       ...(typeof who === 'string' ? [who] : who),
     ])) {
       const known = vault.settled.get(owner)
-      if (known && now - known.at < SETTLED_MS) out.set(owner, known.held)
-      else missing.push(owner)
+      if (!known || now - known.at >= SETTLED_MS) missing.push(owner)
+      else if (known.held) out.set(owner, known.held)
     }
     if (missing.length === 0) return new Sealer(out)
   }
@@ -115,13 +119,14 @@ export async function sealer(
       : await db.select().from(dataKeys).where(inArray(dataKeys.owner, missing))
   for (const row of rows) {
     const known = vault.settled.get(row.owner)
-    const h =
-      known && known.held.state === row.state ? known.held : held(vault, row)
+    const h = known?.held?.state === row.state ? known.held : held(vault, row)
     out.set(row.owner, h)
-    if (row.state === 'sealed')
+    if (row.state === 'sealed' || row.state === 'plain')
       vault.settled.set(row.owner, { held: h, at: now })
     else vault.settled.delete(row.owner)
   }
+  for (const owner of missing ?? [])
+    if (!out.has(owner)) vault.settled.set(owner, { held: null, at: now })
   return new Sealer(out)
 }
 
