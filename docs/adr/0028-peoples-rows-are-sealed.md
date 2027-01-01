@@ -63,9 +63,9 @@ Each step is a secret set with `bunx wrangler secret put <NAME> --env production
 5. Later, by itself: `CLEAR_PLAIN_ROWS=yes` clears the plain copies. Until then `plain_rows` is as readable as the tables were.
 6. Time Travel's plain versions are gone 30 days after that.
 
-The Scheduler looks every five minutes. For each person it makes a key, waits until every running request can use it, moves their rows from their own ViewerSync (so no sync of theirs runs beside it), and passes again for any written plain meanwhile. Each batch leaves every row in one form or the other, and both are read, so it can stop anywhere and carry on. A row is opened again and compared before it replaces the plain one. Nobody's rows move while a lineup change or roster move of theirs is on its way to ESPN.
+The Scheduler looks every ten minutes, and a person's ViewerSync each time it runs. For each person one of them makes a key, waits until every running request can use it, moves their rows from their own ViewerSync (so no sync of theirs runs beside it), and passes again for any written plain meanwhile. Each batch leaves every row in one form or the other, and both are read, so it can stop anywhere and carry on. A row is opened again and compared before it replaces the plain one. Nobody's rows move while a lineup change or roster move of theirs is on its way to ESPN.
 
-**Going back.** `SEAL_ROWS=undo` takes every row back out, including what was written since. Do it, and let it finish, before deploying code from before this: that code can't read sealed rows. The plain copies aren't used for this; they're there in case opening ever fails.
+**Going back.** Never deploy, revert to or roll back to a version from before this while any row is sealed: it would show ciphertext and write plain rows beside it. `SEAL_ROWS=undo` first takes every row back out, including what was written since. It's finished when this is 0: `select count(*) from data_keys where state <> 'plain'`. The plain copies aren't used for this; they're there in case opening ever fails.
 
 ## What it costs
 
@@ -86,7 +86,9 @@ Cloudflare's local runtime, made-up people: 800 Predictions, 4,100 Legs, 126,000
 
 Sealing everybody took 4 seconds and 1,226 trips, and undoing it 2 seconds and 826. In production each trip crosses a network, so expect a minute or so of work. The largest single run was 401 trips, under the free plan's 1,000 an invocation. It writes over 250,000 rows once, mostly price history, which is more than the free plan's 100,000 a day. The database grew from 15 to 62 MB with the plain copies.
 
-Not measured: Alerts about Predictions at this size, and anything against production.
+Alerts about Predictions, with nothing new: 6 to 12 ms. With twelve to send: 11 to 29. No more trips.
+
+Not measured here: anything against production.
 
 ## Worth adding
 

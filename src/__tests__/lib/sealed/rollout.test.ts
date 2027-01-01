@@ -143,6 +143,34 @@ describe.skipIf(!isBun || process.env.SEALED_ROWS)('rolling it out', () => {
     expect(await browse(db, [])).not.toContain('madeupcat')
   })
 
+  it('keeps the Record in the order it was', async () => {
+    const { readPredictionRecord } = await import('@/lib/kalshi/read')
+    const record = async () =>
+      (await readPredictionRecord({ db, viewer: { id: 'ann' } as never })).map(
+        (r) => r.title,
+      )
+    await db.insert(t.predictions).values(
+      ['KXM-D', 'KXM-A', 'KXM-C', 'KXM-B', 'KXM-E'].map((ticker) => ({
+        id: `ann~${ticker}`,
+        viewerId: 'ann',
+        marketTicker: ticker,
+        kind: 'single' as const,
+        side: 'yes' as const,
+        title: ticker,
+        contracts: 1,
+        cost: 0.5,
+        status: 'settled' as const,
+        openedAt: 'x',
+        updatedAt: 'x',
+      })),
+    )
+    const before = await record()
+    env.SEAL_ROWS = 'everyone'
+    await sweep(3)
+    expect(await stateFor('ann')).toBe('sealed')
+    expect(await record()).toEqual(before)
+  })
+
   it('changes the secret without touching a row', async () => {
     env.SEAL_ROWS = 'everyone'
     await sweep(3)

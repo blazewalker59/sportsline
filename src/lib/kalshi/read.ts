@@ -360,7 +360,18 @@ export async function readPredictionRecord({
     })
     legsOf.set(l.predictionId, list)
   }
-  return s.opened(predictions, rows).map((r) => ({
+  // By market: the order the table's index gave while its tickers were plain,
+  // so entries made at the same moment stay as they were.
+  const made = s
+    .opened(predictions, rows)
+    .sort((a, b) =>
+      a.marketTicker < b.marketTicker
+        ? -1
+        : a.marketTicker > b.marketTicker
+          ? 1
+          : 0,
+    )
+  return made.map((r) => ({
     id: r.id,
     kind: r.kind,
     title: r.title,

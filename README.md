@@ -57,6 +57,12 @@ calls the shared reusable workflow (`blazewalker59/ci`, pinned by commit):
 `dist/`, never rebuilt) and a `/health` smoke check. A nightly run explores
 fresh tear seeds. Deploy secrets live in the `production` environment.
 
+**Before reverting or rolling back past
+[ADR 0028](./docs/adr/0028-peoples-rows-are-sealed.md):** older code can't read
+sealed rows. Set `SEAL_ROWS` to `undo` and wait until
+`select count(*) from data_keys where state <> 'plain'` is 0 in production.
+Nothing stops you otherwise: the older code doesn't know to check.
+
 By hand: `bun run ship`. That is `bun run ci`, then `bun run migrate:remote`
 (`wrangler d1 migrations apply sportsline-db --remote --env production`),
 `bun run deploy:dist` and `bun run smoke`. Migrations are not a separate

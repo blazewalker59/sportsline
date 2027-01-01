@@ -150,10 +150,9 @@ export async function sendPredictionAlerts(
       .filter((l) => l.predictionId === p.id)
       .map((l) => `leg:${p.id}:${l.position}`),
   ])
-  // As they're stored, and as they were before the person's rows were sealed.
   const markRows = (
     await inChunks(
-      [...new Set(markKeys.flatMap((key) => [s.mark(key), key]))],
+      markKeys.flatMap((key) => s.markForms(key)),
       (part) =>
         db.select().from(alertMarks).where(inArray(alertMarks.key, part)),
     )

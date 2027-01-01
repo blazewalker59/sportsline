@@ -234,6 +234,15 @@ export class Sealer {
       : key
   }
 
+  /** Every form a mark may be stored in: both, until all are sealed. */
+  markForms(key: string): Array<string> {
+    const m = MARK.exec(key)
+    const h = m && this.held.get(splitId(m[2])[0])
+    if (!h) return [key]
+    const sealed = `${m[1]}:${sealId(h.keys, splitId(m[2])[0], m[2], 'market')}${m[3]}`
+    return h.state === 'sealed' ? [sealed] : [sealed, key]
+  }
+
   openMark(key: string): string {
     const m = MARK.exec(key)
     if (!m) return key
