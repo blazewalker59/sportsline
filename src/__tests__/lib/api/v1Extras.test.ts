@@ -11,6 +11,7 @@
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { runWithStartContext } from '@tanstack/start-storage-context'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { CloudflareEnv } from '@/lib/db'
 import type * as Db from '@/lib/db'
@@ -692,6 +693,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
         ],
         createdAt: new Date().toISOString(),
       }
+      await asWritten(state.db)
       await (state.db as AppDb).insert(whoHas).values([
         { ...encounter, id: 'u1~wh_1' },
         { ...encounter, id: 'u1~wh_stale', createdAt: '2026-01-01T00:00:00Z' },

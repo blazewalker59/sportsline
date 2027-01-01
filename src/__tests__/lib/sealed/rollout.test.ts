@@ -170,6 +170,99 @@ describe.skipIf(!isBun || process.env.SEALED_ROWS)('rolling it out', () => {
     expect(before.maybe(t.predictions, row)?.title).toBe('Harbor City wins')
   })
 
+  it('takes in what a request still writing plain rows left behind', async () => {
+    await db.update(t.fantasyLeagues).set({ position: 3, whoHasEnabled: true })
+    env.SEAL_ROWS = 'owner'
+    await sweep(2)
+    expect(await stateFor('ann')).toBe('moving')
+    // It began before the move: the same Prediction and league, made again.
+    const prediction = `ann~${MARKET}`
+    const league = 'ann~football~555123'
+    await db.insert(t.predictions).values({
+      id: prediction,
+      viewerId: 'ann',
+      marketTicker: MARKET,
+      kind: 'single',
+      side: 'yes',
+      title: 'Harbor City wins',
+      contracts: 40,
+      cost: 21.5,
+      status: 'open',
+      openedAt: 'x',
+      updatedAt: 'x',
+    })
+    await db.insert(t.predictionLegs).values({
+      predictionId: prediction,
+      position: 0,
+      marketTicker: `${MARKET}-0`,
+      eventTicker: 'KXMADEUP-26DEC01',
+      side: 'yes',
+      title: 'Harbor City wins',
+    })
+    await db.insert(t.fantasyLeagues).values({
+      id: league,
+      viewerId: 'ann',
+      sport: 'football',
+      leagueId: '555123',
+      season: 2026,
+      name: 'Sunday Crew',
+      updatedAt: 'x',
+    })
+    await db.insert(t.fantasyPlayers).values({
+      leagueRowId: league,
+      espnId: 4040715,
+      side: 'mine',
+      playerId: 'pl_doe',
+      starter: true,
+    })
+    await sweep()
+    expect(await stateFor('ann')).toBe('sealed')
+    const s = await sealer(db, 'ann')
+    const mine = eq(t.fantasyLeagues.viewerId, 'ann')
+    const leagues = await db.select().from(t.fantasyLeagues).where(mine)
+    // Their own order and choices, not the new one's blanks.
+    expect(s.opened(t.fantasyLeagues, leagues)).toMatchObject([
+      { id: league, position: 3, whoHasEnabled: true, teamId: 4 },
+    ])
+    const legs = await db
+      .select()
+      .from(t.predictionLegs)
+      .where(s.is(t.predictionLegs.predictionId, prediction))
+    expect(legs).toHaveLength(2)
+    const roster = await db
+      .select()
+      .from(t.fantasyPlayers)
+      .where(s.is(t.fantasyPlayers.leagueRowId, league))
+    expect(roster).toHaveLength(1)
+  })
+
+  it('seals again after an undo, with copies of how things are now', async () => {
+    env.SEAL_ROWS = 'owner'
+    await sweep(4)
+    env.SEAL_ROWS = 'undo'
+    await sweep(3)
+    expect(await stateFor('ann')).toBe('plain')
+    await db.update(t.fantasyLeagues).set({ position: 7 })
+    env.SEAL_ROWS = 'owner'
+    await sweep(4)
+    expect(await stateFor('ann')).toBe('sealed')
+    const s = await sealer(db, 'ann')
+    const [league] = s.opened(
+      t.fantasyLeagues,
+      await db
+        .select()
+        .from(t.fantasyLeagues)
+        .where(eq(t.fantasyLeagues.viewerId, 'ann')),
+    )
+    expect(league.position).toBe(7)
+    const copy = await db
+      .select()
+      .from(t.plainRows)
+      .where(eq(t.plainRows.rowKey, league.id))
+      .get()
+    expect(copy?.row.position).toBe(7)
+  })
+
   it('keeps the Record in the order it was', async () => {
     const { readPredictionRecord } = await import('@/lib/kalshi/read')
     const record = async () =>
