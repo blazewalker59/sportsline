@@ -46,7 +46,7 @@ fn league(id: &str, provider: &str, sport: &str, name: &str) -> FoundLeague {
 
 /// Someone new: nothing connected, on a server that can.
 fn nobody() -> Connections {
-    Connections { kalshi_ways: vec!["sign-in".into(), "key".into()], adds_leagues: true, ..Connections::default() }
+    Connections { kalshi_ways: vec!["sign-in".into(), "key".into()], adds_leagues: true, reconnects: true, ..Connections::default() }
 }
 
 fn new_person(s: &mut State) {

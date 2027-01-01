@@ -115,6 +115,18 @@ fn leaving_is_asked_twice() {
 }
 
 #[test]
+fn a_working_espn_offers_to_sign_in_again_and_leaving_says_what_goes() {
+    let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
+    rt.update(|s, tx| scenes::account(s, "espn/on", tx));
+    slide(&mut rt);
+    assert!(rect(&rt, "account-again").is_some());
+    rt.update(|s, _| s.phone.accounts.step = Step::Leaving);
+    slide(&mut rt);
+    assert!(rect(&rt, "account-again").is_none() && rect(&rt, "account-leaving").is_some());
+    assert!(said(&rt).contains("Who Has? answers"));
+}
+
+#[test]
 fn an_expired_sign_in_is_put_right_from_its_tab() {
     let mut rt = demo((390.0, 844.0), [59.0, 0.0, 34.0, 0.0], 1.0, true);
     for (tab, key, a) in [("predictions/lapsed", "lapsed-kalshi", Account::Kalshi), ("fantasy/lapsed", "lapsed-espn", Account::Espn)] {

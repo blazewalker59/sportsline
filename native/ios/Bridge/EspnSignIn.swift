@@ -3,10 +3,12 @@
 // with it. The browser here keeps nothing: it starts empty, and all of it goes when the sheet closes. The password goes to
 // ESPN alone, and nothing it keeps is ever logged.
 //
-// ESPN's page is empty but for the form it lays over itself. Signing in takes the form away and goes to an http address,
-// and the SWID may only be the signed-in one on the page after that. So the sheet doesn't wait for that page: once the form
-// has done its work, a cover goes over it, an ordinary ESPN page finishes the sign-in behind it, and every SWID seen is put
-// to ESPN with the `espn_s2` (`EspnProof`). There's a clock on all of it, and never a blank page.
+// It's ESPN's Fantasy page with the sign-in its own Log In opens: an email, then a password or the code ESPN sends. Its
+// older page (/login) has a form that doesn't know all of what ESPN answers now, one of them being that it wants a code,
+// and closes without a word: that's only what Try again turns to. Both set `espn_s2` once the password is taken, and the
+// SWID that goes with it then or a few screens later, so ESPN's page isn't left, or covered while it has a form up, until
+// there's both. A form that closes with neither says so. Every SWID seen is put to ESPN with the `espn_s2`
+// (`EspnProof`), and nothing waits for ever on a blank page.
 
 import OSLog
 import UIKit
@@ -39,8 +41,11 @@ private struct Places {
 /// Whether ESPN takes an `espn_s2` with a SWID, by asking it. Nothing about how either looks says so.
 private struct EspnProof {
   enum Verdict: String {
-    /// It has a fan profile, and a private league opened (or there was none to try).
+    /// A private league opened: the two go together.
     case good
+    /// There's a profile, with no private league in it to try. ESPN makes an empty one for a visitor to its Fantasy page
+    /// too, so it's only worth something for a SWID that's known to be signed in.
+    case profile
     /// ESPN has no fan profile for that SWID: a visitor's, or someone's who never played.
     case nobody
     /// The profile is there, but none of its leagues opens with this `espn_s2`.
@@ -92,7 +97,7 @@ private struct EspnProof {
       if w == 200 { opened += 1 }
       if w == 401 { turned += 1 }
     }
-    if opened > 0 || all.isEmpty { return .good }
+    if opened > 0 || all.isEmpty { return .profile }
     return turned > 0 ? .refused : .unknown
   }
 
@@ -116,12 +121,16 @@ private struct EspnProof {
 private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKNavigationDelegate, WKUIDelegate, UIAdaptivePresentationControllerDelegate {
   static var up: UINavigationController?
 
-  private enum Stage { case signingIn, finishing, failed }
+  /// `asking`: the form went with nobody signed in, and what to do is up to them. ESPN's page is still there, watched.
+  private enum Stage { case signingIn, finishing, asking, failed }
+
+  /// ESPN's sign-in as its own pages have it, and its older page.
+  private enum Way: Int { case current = 1, older = 2 }
 
   /// Why it didn't work: the first letter of the code it shows.
   private enum Why: String {
     case page = "P" // ESPN's page didn't load, or stayed empty
-    case left = "L" // ESPN left its sign-in with no `espn_s2`
+    case left = "L" // ESPN's form went, with no `espn_s2`
     case nobody = "N" // an `espn_s2`, and no SWID to go with it
     case refused = "R" // ESPN turned the two down
   }
@@ -134,21 +143,26 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
   private let trouble = UIStackView()
   private let troubleWords = UILabel()
   private let troubleCode = UILabel()
+  private var signedKey: UIButton!
   private let cover = UIStackView()
   private let coverWords = UILabel()
   private var watch: NSKeyValueObservation?
   private var clock: Timer?
 
   private var stage = Stage.signingIn
+  private var way = Way.current
+  private var triedOlder = false
   /// Goes up with each try, so a late answer from the last one is nobody's.
   private var turn = 0
   private var began = Date()
   private var stageAt = Date()
+  /// Since when there's been no form.
   private var emptySince: Date?
   /// ESPN's form has been on the screen.
   private var shown = false
   private var wentHome = false
   private var (asking, askingPage) = (false, false)
+  private var askedPage = Date.distantPast
   private var s2: String?
   /// Every SWID seen, with its braces, and what ESPN said of it.
   private var seen: [String: EspnProof.Verdict?] = [:]
@@ -159,8 +173,8 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
   private var steps: [String] = []
   private static let log = Logger(subsystem: "dev.sportsline.phone", category: "espn-sign-in")
 
-  /// How long an empty page is waited for, and then the finish: with its `espn_s2`, and with none.
-  private static let (emptyFor, finishFor, leftFor): (TimeInterval, TimeInterval, TimeInterval) = (15, 14, 7)
+  /// How long a form is waited for, how long it's gone before they're asked, and how long a finish takes.
+  private static let (emptyFor, goneFor, finishFor): (TimeInterval, TimeInterval, TimeInterval) = (15, 4, 16)
 
   init(done: @escaping Done) {
     self.done = done
@@ -183,11 +197,15 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     NSLayoutConstraint.activate([
       bar.topAnchor.constraint(equalTo: g.topAnchor), bar.leadingAnchor.constraint(equalTo: g.leadingAnchor), bar.trailingAnchor.constraint(equalTo: g.trailingAnchor),
     ])
-    start()
+    #if DEBUG
+    if ProcessInfo.processInfo.environment["SPORTSLINE_ESPN_OLDER"] != nil { way = .older }
+    #endif
+    start(way)
   }
 
   /// From the beginning, in a browser with nothing in it.
-  private func start() {
+  private func start(_ by: Way) {
+    way = by
     turn += 1
     (stage, began, stageAt, emptySince) = (.signingIn, Date(), Date(), nil)
     (shown, wentHome, asking, askingPage, fromGuest, s2) = (false, false, false, false, false, nil)
@@ -196,6 +214,12 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
 
     let c = WKWebViewConfiguration()
     c.websiteDataStore = .nonPersistent()
+    #if DEBUG
+    // ESPN's real page with its answers made up here, for a simulator with no account.
+    if let f = ProcessInfo.processInfo.environment["SPORTSLINE_ESPN_SCRIPT"], let js = try? String(contentsOfFile: f, encoding: .utf8) {
+      c.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
+    #endif
     // As Safari says it: some sign-in pages turn away a browser they can't name.
     let v = ProcessInfo.processInfo.operatingSystemVersion
     c.applicationNameForUserAgent = "Version/\(v.majorVersion).\(v.minorVersion) Mobile/15E148 Safari/604.1"
@@ -219,7 +243,8 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     }
     web.configuration.websiteDataStore.httpCookieStore.add(self)
     say("Opening ESPN…")
-    web.load(URLRequest(url: at.login, timeoutInterval: 30))
+    note(way == .current ? "ESPN's sign-in" : "ESPN's older sign-in")
+    web.load(URLRequest(url: way == .current ? at.home : at.login, timeoutInterval: 30))
     // The store doesn't tell of every cookie a page sets itself, so it's asked as well.
     clock = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
   }
@@ -299,16 +324,18 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     look.cornerStyle = .capsule
     look.baseBackgroundColor = .label
     look.baseForegroundColor = .systemBackground
-    let again = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.start() })
+    let again = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.again() })
     var quiet = UIButton.Configuration.plain()
-    quiet.title = "Copy details"
     quiet.baseForegroundColor = .label
+    quiet.title = "I’ve signed in"
+    signedKey = UIButton(configuration: quiet, primaryAction: UIAction { [weak self] _ in self?.theySay() })
+    quiet.title = "Copy details"
     let copy = UIButton(configuration: quiet, primaryAction: UIAction { [weak self] a in
       guard let self else { return }
       UIPasteboard.general.string = ([self.troubleCode.text ?? ""] + self.steps).joined(separator: "\n")
       (a.sender as? UIButton)?.configuration?.title = "Copied"
     })
-    for v in [troubleWords, again, troubleCode, copy] { trouble.addArrangedSubview(v) }
+    for v in [troubleWords, again, signedKey!, troubleCode, copy] { trouble.addArrangedSubview(v) }
     lay(trouble)
   }
 
@@ -323,28 +350,56 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     UIAccessibility.post(notification: .announcement, argument: what)
   }
 
+  /// The other way in, as this one didn't get there.
+  private func again() {
+    triedOlder = true
+    start(way == .current ? .older : .current)
+  }
+
+  /// They say they're signed in: an ordinary ESPN page knows, if they are.
+  private func theySay() {
+    guard stage == .asking else { return }
+    note("they say they've signed in")
+    (stage, stageAt, wentHome) = (.finishing, Date(), false)
+    say("Checking with ESPN…")
+    goHome()
+  }
+
   private func fail(_ why: Why) {
-    guard !answered, stage != .failed else { return }
-    stage = .failed
+    guard !answered, stage != .failed, stage != .asking else { return }
+    // With the form gone and nobody signed in, ESPN's page stays: it may still come to something.
+    stage = why == .left ? .asking : .failed
     bar.isHidden = true
     view.endEditing(true)
     troubleWords.text = switch why {
     case .page: "ESPN’s page didn’t load. Check your connection."
-    case .left: "ESPN closed its sign-in before it was finished."
+    case .left: "ESPN closed its sign-in, and you aren’t signed in yet. Try again opens ESPN’s other sign-in."
     case .nobody: "You signed in, but ESPN didn’t say which account is yours."
     case .refused: "ESPN turned that sign-in down."
     }
-    // The letter; whether there was an `espn_s2`; SWIDs seen, and of those signed in; whether ESPN's page named its
-    // visitor; how many ESPN had nobody for, turned down and didn't answer on; and the seconds it took.
+    // The letter and which way in; whether there was an `espn_s2`; SWIDs seen, and of those signed in; whether ESPN's page
+    // named its visitor; how many ESPN had nobody for, turned down and didn't answer on; and the seconds it took.
     func n(_ v: EspnProof.Verdict) -> Int { seen.values.filter { $0 == v }.count }
-    let code = "\(why.rawValue)\(s2 == nil ? 0 : 1)\(seen.count)\(signedIn.count)\(fromGuest ? 1 : 0)-\(n(.nobody))\(n(.refused))\(n(.unknown))-\(Int(Date().timeIntervalSince(began)))"
+    let code = "\(why.rawValue)\(way.rawValue)-\(s2 == nil ? 0 : 1)\(seen.count)\(signedIn.count)\(fromGuest ? 1 : 0)-\(n(.nobody))\(n(.refused))\(n(.unknown))-\(Int(Date().timeIntervalSince(began)))"
     note("failed \(code)")
     troubleCode.text = "Code \(code)"
+    signedKey.isHidden = stage != .asking
     cover.superview!.isHidden = true
     trouble.superview!.isHidden = false
-    close()
+    if stage == .failed { close() }
     UIAccessibility.post(notification: .screenChanged, argument: troubleWords)
+    #if DEBUG
+    // A simulator has nobody to tap.
+    if let tap = ProcessInfo.processInfo.environment["SPORTSLINE_ESPN_TAP"], !tapped {
+      tapped = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { tap == "again" ? self.again() : self.theySay() }
+    }
+    #endif
   }
+
+  #if DEBUG
+  private var tapped = false
+  #endif
 
   // ---------------------------------------------------------------- What it waits for
 
@@ -353,50 +408,70 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
   private func tick() {
     guard !answered, stage != .failed else { return }
     look()
-    switch stage {
-    case .signingIn: isEmpty()
-    case .finishing:
-      askPage()
-      let been = Date().timeIntervalSince(stageAt)
-      // The sign-in page has had its moment to finish by itself.
-      if been > 1.5 { goHome() }
-      if been > (s2 == nil ? Self.leftFor : Self.finishFor) { runOut() }
-    case .failed: break
+    watchForm()
+    if stage == .finishing { askPage() }
+    guard stage == .finishing else { return }
+    let been = Date().timeIntervalSince(stageAt)
+    // The page they signed in on has had its moment to finish by itself.
+    if been > 2.5 { goHome() }
+    if been > Self.finishFor { runOut() }
+  }
+
+  /// Is ESPN's form up? On its Fantasy page this opens it too, once the page can. What the page says happened comes back
+  /// with it: its events' names, and its codes for what went wrong.
+  private func watchForm() {
+    let mine = turn
+    let js = """
+      const up = (older && !!document.body && !!document.body.innerText.trim()) || [...document.querySelectorAll('iframe')].some(f => { const r = f.getBoundingClientRect(); return r.width > 150 && r.height > 150 && getComputedStyle(f).visibility !== 'hidden' && (older || /^(oneid|disneyid)-iframe$/.test(f.id)) })
+      const me = window.__sl ||= { said: [], opened: 0, at: 0, since: 0, ready: 0, shown: false }, d = window.did, now = Date.now()
+      if (d && !me.since) {
+        me.since = now
+        for (const e of ['init', 'login', 'close', 'create', 'error', 'reauth']) try { d.on(e, x => { let c = ''; try { c = (JSON.stringify(x).match(/"(?:error_codes?|code)":"([A-Z_]{3,60})"/) || [])[1] || '' } catch {} if (e === 'init') me.ready = Date.now(); me.said.push(e + (c && ' ' + c)) }) } catch {}
+      }
+      if (open && d && !up && !me.shown && me.opened < 4 && ((me.ready && now - me.ready > 200) || now - me.since > 2500) && now - me.at > 3000) {
+        me.opened++; me.at = now
+        try { const p = (d.launchIdentityFlow || d.launchLogin).call(d); p && p.catch && p.catch(() => me.said.push('not opened')) } catch { me.said.push('not opened') }
+      }
+      if (up) me.shown = true
+      return [up, me.said.splice(0).join(',')]
+      """
+    let (older, open) = (way == .older, way == .current && stage == .signingIn && !shown)
+    web.evaluateJavaScript("(() => { const older = \(older), open = \(open)\n\(js) })()") { [weak self] r, _ in
+      MainActor.assumeIsolated {
+        guard let self, mine == self.turn, !self.answered else { return }
+        let all = r as? [Any]
+        if let said = all?.last as? String, !said.isEmpty { self.note("ESPN's page: \(said.prefix(120))") }
+        // While one page gives way to the next there's no saying.
+        if let up = all?.first as? Bool { self.form(up) }
+      }
     }
   }
 
-  /// Is there anything on ESPN's page? It's empty before its form comes, and again once that's done.
-  private func isEmpty() {
-    let mine = turn
-    let js = """
-      (() => { const b = document.body; if (!b) return true; if (b.innerText.trim()) return false
-      return ![...document.querySelectorAll('iframe')].some(f => { const r = f.getBoundingClientRect(); return r.width > 150 && r.height > 150 && getComputedStyle(f).visibility !== 'hidden' }) })()
-      """
-    web.evaluateJavaScript(js) { [weak self] r, _ in
-      MainActor.assumeIsolated {
-        guard let self, mine == self.turn, self.stage == .signingIn, !self.answered else { return }
-        // A page that can't say isn't hidden from them.
-        guard (r as? Bool) == true else {
-          self.emptySince = nil
-          if !self.shown, r != nil {
-            self.shown = true
-            self.note("form shown")
-          }
-          return self.say(nil)
-        }
-        let since = self.emptySince ?? Date()
-        if self.emptySince == nil { self.note(self.shown ? "form gone" : "page empty") }
-        self.emptySince = since
-        let been = Date().timeIntervalSince(since)
-        if self.shown {
-          // Gone for a moment isn't done: ESPN goes from one form to the next.
-          if been > 1 { self.say("Finishing sign-in…") }
-          if been > 4 { self.finishing("form gone for good") }
-        } else {
-          self.say("Opening ESPN…")
-          if been > Self.emptyFor { self.fail(.page) }
-        }
-      }
+  private func form(_ up: Bool) {
+    guard stage == .signingIn || stage == .asking else { return }
+    if up {
+      if emptySince != nil || !shown { note("form up") }
+      (shown, emptySince, stage) = (true, nil, .signingIn)
+      return say(nil)
+    }
+    if emptySince == nil {
+      emptySince = Date()
+      note(shown ? "form gone" : "no form yet")
+    }
+    guard stage == .signingIn, let since = emptySince else { return }
+    let been = Date().timeIntervalSince(since)
+    if shown {
+      // Gone for a moment isn't done: one form gives way to the next.
+      guard been > 0.6 else { return }
+      say("Finishing sign-in…")
+      if s2 != nil { finishing("form gone") } else if been > Self.goneFor { fail(.left) }
+    } else {
+      say("Opening ESPN…")
+      // Signed in by something this doesn't know for a form.
+      if s2 != nil, been > 3 { return finishing("espn_s2, no form") }
+      guard been > Self.emptyFor else { return }
+      // No form at all: the other way in, before giving up.
+      if way == .current, !triedOlder { again() } else { fail(.page) }
     }
   }
 
@@ -419,7 +494,7 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
             self.ids(in: c.value).forEach { self.saw($0, true, "\(c.name == "espnAuth" ? "espnAuth" : "token") on \(host)") }
           }
         }
-        if self.s2 != nil, self.stage == .signingIn { self.finishing("espn_s2") }
+        if self.s2 != nil, self.stage == .asking { self.finishing("espn_s2, late") }
         self.prove()
       }
     }
@@ -449,8 +524,8 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
 
   /// ESPN's page knows who it signed in, whatever its cookies say.
   private func askPage() {
-    guard !askingPage else { return }
-    askingPage = true
+    guard !askingPage, Date().timeIntervalSince(askedPage) > 1.5 else { return }
+    (askingPage, askedPage) = (true, Date())
     let mine = turn
     let js = """
       try { const d = window.did || (window.DisneyID && window.DisneyID.get && window.DisneyID.get()); if (!d || !d.getGuest) return null
@@ -461,7 +536,7 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
       MainActor.assumeIsolated {
         guard let self, mine == self.turn else { return }
         self.askingPage = false
-        guard self.stage == .finishing, case .success(let v) = r, let id = v as? String else { return }
+        guard case .success(let v) = r, let id = v as? String else { return }
         self.fromGuest = true
         self.saw(id, true, "ESPN's page")
         self.prove()
@@ -470,7 +545,7 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
   }
 
   private func finishing(_ why: String) {
-    guard stage == .signingIn, !answered else { return }
+    guard stage == .signingIn || stage == .asking, !answered else { return }
     (stage, stageAt) = (.finishing, Date())
     note("finishing: \(why)")
     view.endEditing(true)
@@ -487,20 +562,22 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
 
   /// Puts the SWIDs seen to ESPN, one at a time, the signed-in ones first.
   private func prove() {
-    guard stage == .finishing, !asking, !answered, let s2 else { return }
+    guard stage != .failed, !asking, !answered, let s2 else { return }
     let next = seen.filter { $0.value == nil }.keys
-    guard let swid = next.first(where: signedIn.contains) ?? next.first else { return }
+    // A visitor's is only worth asking about once ESPN has done all it's going to.
+    let last = stage == .finishing && Date().timeIntervalSince(stageAt) > 5
+    guard let swid = next.first(where: signedIn.contains) ?? (last ? next.first : nil) else { return }
     asking = true
     let mine = turn
     Task {
       let said = await EspnProof.ask(swid, s2, at)
-      guard mine == turn, !answered, stage == .finishing else { return }
+      guard mine == turn, !answered, stage != .failed else { return }
       asking = false
       // Another `espn_s2` came meanwhile: that answer was about the last one.
       guard self.s2 == s2 else { return prove() }
       seen[swid] = .some(said)
       note("\(signedIn.contains(swid) ? "signed-in" : "visitor") id: \(said.rawValue)")
-      if said == .good { finish((swid, s2)) } else { prove() }
+      if said == .good || (said == .profile && signedIn.contains(swid)) { finish((swid, s2)) } else { prove() }
     }
   }
 
@@ -533,8 +610,8 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     // One page giving way to the next isn't a failure.
     if (e as NSError).code == NSURLErrorCancelled || (e as NSError).domain == "WebKitErrorDomain" { return }
     note("page didn't load: \((e as NSError).code)")
-    // While finishing, there's the clock: the sign-in page may have left all that's needed.
-    if stage == .signingIn { fail(.page) }
+    // Once there's been a form, there's a clock: it may have left all that's needed.
+    if stage == .signingIn, !shown { fail(.page) }
   }
 
   func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
@@ -547,15 +624,9 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
     guard let u = a.request.url, let s = u.scheme?.lowercased() else { return .cancel }
     let (host, main) = (u.host?.lowercased() ?? "", a.targetFrame?.isMainFrame != false)
     if main { note("to \(s)://\(host.isEmpty ? "-" : host)") }
-    // Done with its form, ESPN goes to its front page, by http. The sheet has somewhere better to go.
-    if main, stage == .finishing ? !wentHome : stage == .signingIn && shown, a.navigationType == .other, at.espns(host), ["http", "https"].contains(s), !u.path.hasPrefix(at.login.path) {
-      finishing("ESPN left its sign-in")
-      goHome()
-      return .cancel
-    }
-    if main, s == "http", at.espns(host), host != "127.0.0.1", var c = URLComponents(url: u, resolvingAgainstBaseURL: false) {
-      c.scheme = "https"
-      if let better = c.url { web.load(URLRequest(url: better, timeoutInterval: 30)) }
+    // Signed in or not, ESPN's older page then goes to its front page, by http. By then it has set all it's going to.
+    if main, s == "http", at.espns(host), host != "127.0.0.1" || u.path == "/" {
+      note("stayed")
       return .cancel
     }
     guard ["https", "about", "blob", "data"].contains(s) || (s == "http" && at.espns(host)) else { return .cancel }
@@ -570,16 +641,14 @@ private final class EspnSignIn: UIViewController, WKHTTPCookieStoreObserver, WKN
 
   /// A page that would open another window opens it here; not while it's behind the cover.
   func webView(_ w: WKWebView, createWebViewWith _: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures _: WKWindowFeatures) -> WKWebView? {
-    if stage == .signingIn { w.load(a.request) }
+    if stage == .signingIn {
+      note("another window")
+      w.load(a.request)
+    }
     return nil
   }
 
-  /// A page that closes its own window is done with it.
-  func webViewDidClose(_: WKWebView) {
-    note("page closed itself")
-    finishing("page closed itself")
-    goHome()
-  }
+  func webViewDidClose(_: WKWebView) { note("page closed itself") }
 }
 
 @MainActor

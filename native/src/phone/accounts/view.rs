@@ -524,12 +524,21 @@ fn standing(l: &Look, c: &Connections, a: Account, is: &Connection, k: Sig) -> E
         Account::Espn if is.moves_enabled => wrapping("Roster moves are on.").font(TEXT_SM).color(k.muted),
         _ => facts(a, k),
     });
+    if a == Account::Espn && c.reconnects && l.step != Step::Leaving && c.leagues_of(a).next().is_some() {
+        body = body
+            .child(wide_key("account-again", "Sign in to ESPN again", false, k).on_press(super::again))
+            .child(wrapping("Keeps your leagues and everything with them.").font(TEXT_SM).color(k.muted));
+    }
     let out = match l.step {
         Step::Leaving => {
             let goes = match a {
                 Account::Kalshi => "Sportsline forgets your Kalshi sign-in and your Predictions. Nothing changes on Kalshi.",
-                Account::Espn => "Sportsline forgets your ESPN sign-in and leagues. Nothing changes on ESPN.",
-                Account::Sleeper => "Sportsline forgets your username and leagues. Nothing changes on Sleeper.",
+                Account::Espn => {
+                    "Sportsline deletes your ESPN sign-in and leagues, and what ESPN can’t give back: your Who Has? answers, the moves you made here and your Matchups’ score charts. Connecting again brings back only the leagues. Nothing changes on ESPN."
+                }
+                Account::Sleeper => {
+                    "Sportsline deletes your username and leagues, and what Sleeper can’t give back: your Who Has? answers and your Matchups’ score charts. Connecting again brings back only the leagues. Nothing changes on Sleeper."
+                }
             };
             panel(k)
                 .key("account-leaving")

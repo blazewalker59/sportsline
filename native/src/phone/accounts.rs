@@ -125,6 +125,9 @@ pub struct Connections {
     /// A league can be added by its link.
     #[serde(default)]
     pub adds_leagues: bool,
+    /// Signing in to ESPN again keeps its leagues, and can't lose them.
+    #[serde(default)]
+    pub reconnects: bool,
 }
 
 impl Connections {
@@ -235,6 +238,7 @@ pub fn demo() -> Connections {
             .collect(),
         kalshi_ways: vec!["sign-in".into(), "key".into()],
         adds_leagues: false,
+        reconnects: false,
     }
 }
 
@@ -472,6 +476,14 @@ pub fn another(s: &mut State) {
     s.phone.accounts.fresh(a);
     s.phone.accounts.replacing = true;
     if a != Account::Sleeper {
+        begin(s);
+    }
+}
+
+/// Sign in again to an account that's connected. It stands as it is unless the new sign-in is taken.
+pub fn again(s: &mut State) {
+    if let Some(a) = s.phone.accounts.on {
+        s.phone.accounts.fresh(a);
         begin(s);
     }
 }

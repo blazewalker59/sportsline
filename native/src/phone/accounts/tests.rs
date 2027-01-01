@@ -224,7 +224,35 @@ fn what_espn_said_of_their_leagues_is_read_and_an_older_server_says_nothing() {
     assert_eq!(profile(json!({ "profile": "none" })), Some(Profile::None));
     assert_eq!(profile(json!({ "profile": "read" })), Some(Profile::Read));
     assert_eq!(profile(json!({ "profile": "something later" })), Some(Profile::Unread));
-    assert!(!espn(json!({})).adds_leagues);
+    assert!(!espn(json!({})).adds_leagues && !espn(json!({})).reconnects);
+}
+
+#[test]
+fn signing_in_again_leaves_what_is_there_until_the_new_one_is_taken() {
+    let mut s = new_person();
+    let espn = json!({ "state": "ok", "syncedAt": null, "movesEnabled": true });
+    let league = json!({ "id": "a", "provider": "espn", "sport": "football", "name": "Office League", "teamName": null, "enabled": true });
+    let now = connected(json!({ "espn": espn, "reconnects": true, "leagues": [league] }));
+    s.phone.accounts.known = Known::Yes(serde_json::from_value(now.clone()).unwrap());
+    at(&mut s, Account::Espn, Step::Start);
+    let there = |s: &State| s.phone.accounts.yes().is_some_and(|c| c.espn.is_some() && c.leagues.len() == 1);
+    again(&mut s);
+    assert!(s.phone.accounts.step == Step::Sheet && there(&s));
+    // Closed without signing in.
+    let turn = s.phone.accounts.turn;
+    espn_closed(&mut s, turn, None);
+    assert!(s.phone.accounts.step == Step::Start && !s.phone.accounts.replacing && there(&s));
+    // Turned down: it says why, over the same account.
+    again(&mut s);
+    s.phone.accounts.step = Step::Trying;
+    let (turn, call) = (s.phone.accounts.turn, || Call::Espn { swid: Secret("{a}".into()), s2: Secret("b".into()) });
+    answered(&mut s, turn, call(), Err(no(400, "That’s a different ESPN account.")));
+    assert!(s.phone.accounts.why.is_some() && s.phone.accounts.step == Step::Start && there(&s));
+    again(&mut s);
+    s.phone.accounts.step = Step::Trying;
+    let turn = s.phone.accounts.turn;
+    answered(&mut s, turn, call(), Ok(now));
+    assert!(s.phone.accounts.step == Step::Done && there(&s));
 }
 
 #[test]
