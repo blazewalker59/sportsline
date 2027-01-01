@@ -26,8 +26,10 @@ import {
   espnConnectInput,
   forgetEspn,
   forgetSleeper,
+  profileOf,
   sleeperConnectInput,
 } from '@/lib/fantasy/connect'
+import { addLeagueAs, leagueAddInput } from '@/lib/fantasy/addLeague'
 import {
   disconnectKalshiAs,
   finishKey,
@@ -84,6 +86,7 @@ export async function readConnections({
         lastError: espnAccounts.lastError,
         syncedAt: espnAccounts.syncedAt,
         movesEnabled: espnAccounts.movesEnabled,
+        found: espnAccounts.found,
       })
       .from(espnAccounts)
       .where(eq(espnAccounts.viewerId, viewer.id))
@@ -129,6 +132,7 @@ export async function readConnections({
           state: stateOf(espn, /signed this session out/),
           syncedAt: espn.syncedAt,
           movesEnabled: espn.movesEnabled,
+          profile: profileOf(espn.found),
         }
       : null,
     sleeper: sleeper
@@ -139,6 +143,7 @@ export async function readConnections({
         }
       : null,
     leagues,
+    addsLeagues: true,
     kalshiWays: signInOffered(env) ? ['sign-in', 'key'] : ['key'],
   }
 }
@@ -188,6 +193,10 @@ export const CONNECTION_ROUTES: ReadonlyArray<Route> = [
     then(({ ctx, body }) =>
       connectSleeperAs(ctx, sleeperConnectInput.parse(body)),
     ),
+  ),
+  post(
+    /^\/connections\/leagues$/,
+    then(({ ctx, body }) => addLeagueAs(ctx, leagueAddInput.parse(body))),
   ),
   post(
     /^\/connections\/kalshi\/disconnect$/,

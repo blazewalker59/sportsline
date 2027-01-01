@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   profileError: null as Error | null,
   views: null as unknown,
   viewError: null as Error | null,
+  /** A league refused as ESPN refuses someone who isn't in it. */
+  refuses: null as string | null,
   topics: [] as Array<unknown>,
   cards: null as Array<unknown> | null,
   pool: [] as Array<unknown>,
@@ -70,6 +72,8 @@ vi.mock('@/lib/fantasy/client', async (original) => {
       period?: number,
     ) => {
       if (state.viewError) return Promise.reject(state.viewError)
+      if (state.refuses === _id)
+        return Promise.reject(new mod.EspnError(401, 'ESPN 401'))
       if (period !== undefined && state.weekViews.has(period)) {
         state.weekReads.push(period)
         return Promise.resolve(state.weekViews.get(period))
@@ -108,6 +112,7 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     state.profileError = null
     state.views = null
     state.viewError = null
+    state.refuses = null
     state.topics = []
     state.cards = []
     state.pool = []
@@ -160,7 +165,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
     const session = await sync.loadSession(env, 'u1')
     expect(session).toEqual({ swid: 'ABCD', espnS2: 's2' })
     state.profile = null
-    expect(await sync.discover(db, 'u1', session!)).toBe(0)
+    expect(await sync.discover(db, 'u1', session!)).toMatchObject({
+      profile: 'none',
+      known: 0,
+    })
     state.profile = {
       preferences: [
         {
@@ -175,10 +183,10 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
         },
       ],
     }
-    expect(await sync.discover(db, 'u1', session!)).toBeGreaterThan(0)
+    expect((await sync.discover(db, 'u1', session!)).known).toBe(1)
     expect((await leagueRows())[0]?.id).toBe('u1~football~4242')
     const again = await sync.discover(db, 'u1', session!)
-    expect(again).toBeGreaterThan(0)
+    expect(again.known).toBe(1)
     expect(await leagueRows()).toHaveLength(1)
 
     sqlite.run('DELETE FROM fantasy_leagues')
@@ -197,6 +205,45 @@ describe.skipIf(!isBun)('ESPN fantasy sync', () => {
       .get()
     expect(account.discovered_at).toBeTruthy()
     expect(account.status).toBe('ok')
+  })
+
+  it('looks again within the hour while it knows of none, and reports no profile', async () => {
+    const at = (ms: number) =>
+      sqlite.run(
+        `UPDATE espn_accounts SET discovered_at = '${new Date(Date.now() - ms).toISOString()}'`,
+      )
+    sqlite.run('UPDATE espn_accounts SET discovered_at = NULL')
+    await sync.syncAccount(env, 'u1')
+    expect(state.reports).toEqual(['espn-leagues'])
+    at(30 * 60_000)
+    await sync.syncAccount(env, 'u1')
+    expect(state.reports).toHaveLength(1)
+    at(61 * 60_000)
+    state.profile = {
+      preferences: [
+        { metaData: { entry: { gameId: 1, groups: [{ groupId: 7 }] } } },
+      ],
+    }
+    await sync.syncAccount(env, 'u1')
+    expect(await leagueRows()).toHaveLength(1)
+    expect(state.reports).toHaveLength(1)
+    // With some known, once a day will do.
+    sqlite.run('DELETE FROM fantasy_leagues')
+    at(61 * 60_000)
+    await sync.syncAccount(env, 'u1')
+    expect(await leagueRows()).toHaveLength(0)
+  })
+
+  it('one league ESPN refuses doesn’t sign the others out', async () => {
+    sqlite.run(
+      "INSERT INTO fantasy_leagues (id,viewer_id,sport,league_id,season,name,enabled,updated_at) VALUES ('u1~football~1','u1','football','1',2026,'One',1,'x'),('u1~football~2','u1','football','2',2026,'Two',1,'x')",
+    )
+    state.views = { teams: [], settings: {} }
+    state.refuses = '2'
+    expect(await sync.syncAccount(env, 'u1')).toBe(1)
+    expect((await leagueRows())[1].lastError).toContain('won’t show')
+    const { espnAccounts } = await import('@/lib/db/schema')
+    expect((await db.select().from(espnAccounts).get())?.status).toBe('ok')
   })
 
   it('reads a league, maps Players, and falls back a season on 404', async () => {

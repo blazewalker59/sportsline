@@ -93,6 +93,7 @@ describe.skipIf(!isBun || process.env.SEALED_ROWS)(
             if (t === 'user' && c.name === 'email') return emailOf(who)
             if (/int|real|num/i.test(c.type)) return 1
             if (c.name === 'scopes') return '["read"]'
+            if (c.name === 'found') return '{"profile":"read"}'
             // Only what's said above names anyone in these.
             if (t in NAMED) return 'x'
             return c.name === 'id' ? `${who}~${t}` : `${who}~${t}.${c.name}`

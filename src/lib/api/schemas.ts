@@ -1470,6 +1470,8 @@ export const scoringLeadersSchema = z
   })
   .meta({ id: 'ScoringLeaders' })
 
+export const espnProfileSchema = z.enum(['read', 'none', 'unread'])
+
 export const espnConnectionSchema = z
   .object({
     status: z.enum(['ok', 'error']),
@@ -1477,6 +1479,11 @@ export const espnConnectionSchema = z
     syncedAt: z.string().nullable(),
     /** Roster moves turned on (docs/adr/0010). */
     movesEnabled: z.boolean(),
+    /**
+     * How the last look for leagues went: `none` is no profile at ESPN for
+     * that sign-in, `unread` ESPN not answering. Null before one's kept.
+     */
+    profile: espnProfileSchema.nullable(),
   })
   .meta({ id: 'EspnConnection' })
 

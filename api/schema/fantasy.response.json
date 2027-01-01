@@ -73,13 +73,29 @@
         },
         "movesEnabled": {
           "type": "boolean"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "read",
+                "none",
+                "unread"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "status",
         "lastError",
         "syncedAt",
-        "movesEnabled"
+        "movesEnabled",
+        "profile"
       ]
     },
     "SleeperConnection": {

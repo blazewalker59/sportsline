@@ -6,7 +6,7 @@
 import { eq } from 'drizzle-orm'
 import { sleeperState } from './sleeper/client'
 import { discover as discoverSleeper } from './sleeper/sync'
-import { discover, loadSession } from './sync'
+import { discover, loadSession, reportFound } from './sync'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { sleeperAccounts } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
@@ -24,9 +24,11 @@ export async function discoverConnectedLeagues(
 ): Promise<{ espn: boolean; sleeper: boolean }> {
   const session = await loadSession(env, viewerId)
   if (session) {
-    await discover(db, viewerId, session).catch((error: unknown) =>
-      reportError(env, 'espn', error, { viewerId, step: 'discovery' }),
-    )
+    await discover(db, viewerId, session)
+      .then((found) => reportFound(env, found))
+      .catch((error: unknown) =>
+        reportError(env, 'espn', error, { viewerId, step: 'discovery' }),
+      )
   }
   const s = await sealer(db, viewerId)
   const sleeper = s.maybe(

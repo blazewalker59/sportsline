@@ -1,0 +1,1 @@
+ALTER TABLE `espn_accounts` ADD `found` text;

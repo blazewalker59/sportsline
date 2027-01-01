@@ -17,7 +17,15 @@ It's documented for assistants, so it may close to apps like this one. The secon
 
 ## ESPN: its own sign-in page, inside the app
 
-ESPN has no sign-in for other apps (0004), so the app shows ESPN's page in a web view of its own, with nothing kept on the phone afterwards, and sends the two session cookies ESPN sets, once. The Viewer types their password to ESPN, not to us. They're a full ESPN session: the app says so, and roster moves stay off until switched on (0010). Leagues, public or private, come from their ESPN profile. ESPN has to answer before it counts as connected, since the app has no way to add a league by its address.
+ESPN has no sign-in for other apps (0004), so the app shows ESPN's page in a web view of its own, with nothing kept on the phone afterwards, and sends the two session cookies ESPN sets, once. The Viewer types their password to ESPN, not to us. They're a full ESPN session: the app says so, and roster moves stay off until switched on (0010). Leagues, public or private, come from their ESPN profile.
+
+Three things about that sign-in aren't obvious (found January 2027, when someone with leagues was told they had none):
+
+- **ESPN sets `espn_s2` before the `SWID` it goes with.** Opening its page gives anyone a visitor's `SWID`, without braces; signing in writes `espn_s2` first and `{SWID}` a moment later. The app waits for the braces, and `/connections/espn` refuses a `SWID` without them.
+- **The profile isn't behind the sign-in.** It answers anyone who has the `SWID`, so it proves nothing. A private league does: connecting reads one, and ESPN refusing it means the sign-in is no good. With no leagues listed there's nothing to ask for, so nobody is told they're signed in.
+- **No profile isn't no leagues.** A 404 for the profile is kept as its own answer (`found` on `espn_accounts`, counts only) and said as such.
+
+A league discovery misses can be added by its link. It's read before it's kept, so one that can't be read leaves nothing behind.
 
 ## Consequences
 

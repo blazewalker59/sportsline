@@ -446,7 +446,7 @@ A Reaction's answer stays 204 by default, so clients built against it keep worki
 
 ### Connecting accounts (`account`)
 
-Kalshi, ESPN and Sleeper, from the app (docs/adr/0022). `GET /api/v1/connections` (`read`) says how each stands: null when not connected, else `state`: `ok`; `reconnect`, which only the Viewer can put right, by connecting again; or `trouble`, the service not answering, which is tried again by itself. It also has every Fantasy league found (`enabled` or not) and `kalshiWays`, the ways to connect Kalshi here, best first. Every POST below that finishes answers the same. None ever answers with a key, a cookie or a token.
+Kalshi, ESPN and Sleeper, from the app (docs/adr/0022). `GET /api/v1/connections` (`read`) says how each stands: null when not connected, else `state`: `ok`; `reconnect`, which only the Viewer can put right, by connecting again; or `trouble`, the service not answering, which is tried again by itself. It also has every Fantasy league found (`enabled` or not) and `kalshiWays`, the ways to connect Kalshi here, best first. ESPN's `profile` is how the last look for leagues went: `read`; `none`, ESPN has no Fantasy profile for that sign-in (often another account than the one they play on); `unread`, ESPN didn't answer; null, or absent from an older server, when that isn't known. Only `read` with no leagues means there are none. Every POST below that finishes answers the same. None ever answers with a key, a cookie or a token.
 
 | Request | Body | What it does |
 | --- | --- | --- |
@@ -454,8 +454,9 @@ Kalshi, ESPN and Sleeper, from the app (docs/adr/0022). `GET /api/v1/connections
 | `POST /connections/kalshi/sign-in/finish` | `{ code, state, iss? }` | What the sheet came back to `sportsline://native/kalshi` with. Only the Viewer who began it can finish it, once. 410: Kalshi signed them in but wouldn't show positions; use a key. |
 | `POST /connections/kalshi/key` | `{}` | `{ publicKey }` to paste into a new read-only key on Kalshi. The same one for a day. |
 | `POST /connections/kalshi/key/finish` | `{ keyId }` | The ID Kalshi gave that key. A wrong one can be sent again; 410 once the day is up. A key that can trade is refused. |
-| `POST /connections/espn` | `{ swid, espnS2 }` | The two cookies of an ESPN sign-in. ESPN has to accept them. Another ESPN account starts afresh; the same one keeps its leagues' settings. |
+| `POST /connections/espn` | `{ swid, espnS2 }` | The two cookies of an ESPN sign-in, `swid` as the cookie has it. ESPN gives visitors one too, without braces, and it's refused here: someone signed in has `{…}`. If one of their leagues refuses the sign-in, so does this. Another ESPN account starts afresh; the same one keeps its leagues' settings. |
 | `POST /connections/sleeper` | `{ username }` | Public, so nothing secret is kept. |
+| `POST /connections/leagues` | `{ url }` | Adds an ESPN or Sleeper league by its link, or a message with one in it (`league-add.input.json`), when `addsLeagues` is true. 400 in words to show when it isn't a league's link, that account can't see it or has no team in it, or the service didn't answer; then nothing is added. |
 | `POST /connections/{kalshi,espn,sleeper}/disconnect` | `{}` | Forgets it and everything read with it. Kalshi's takes the key that can sell too. |
 
 Connecting only adds reading. Cash out needs its own key and this device's `trade` scope; roster moves need their own switch and `roster`: both stay on the web's Agents and Fantasy pages.

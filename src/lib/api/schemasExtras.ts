@@ -16,6 +16,7 @@ import { z } from 'zod'
 import {
   activityPlayerSchema,
   categoryResultSchema,
+  espnProfileSchema,
   leagueSchema,
   lineupPlayerSchema,
   matchupViewSchema,
@@ -678,6 +679,8 @@ export const connectionsSchema = z
         syncedAt: z.string().nullable(),
         /** Roster moves are switched on (docs/adr/0010). */
         movesEnabled: z.boolean(),
+        /** How the last look for leagues went, as in `/fantasy`. */
+        profile: espnProfileSchema.nullable(),
       })
       .nullable(),
     sleeper: z
@@ -698,6 +701,8 @@ export const connectionsSchema = z
         enabled: z.boolean(),
       }),
     ),
+    /** `POST /connections/leagues` adds one by its link. */
+    addsLeagues: z.literal(true),
     /** The ways to connect Kalshi here, best first. */
     kalshiWays: z.array(z.enum(['sign-in', 'key'])),
   })
