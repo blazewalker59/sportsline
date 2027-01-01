@@ -176,15 +176,18 @@ describe.skipIf(!isBun)('Sleeper player lookups across one sync', () => {
     expect(asked.some((id) => /^(BUF|0|k\d)$/.test(id))).toBe(false)
 
     // Each league's Lineup names the players it looked up (or reused).
-    const rows = made.sqlite
-      .query('SELECT league_id, matchup FROM fantasy_leagues ORDER BY id')
-      .all() as Array<{ league_id: string; matchup: string }>
+    const { fantasyLeagues } = await import('@/lib/db/schema')
+    const { sealer } = await import('@/lib/sealed/keys')
+    const db = made.db as unknown as Db.Database
+    const s = await sealer(db, 'u1')
+    const rows = s.opened(
+      fantasyLeagues,
+      await db.select().from(fantasyLeagues),
+    )
     const names = (leagueId: string) =>
-      (
-        JSON.parse(rows.find((r) => r.league_id === leagueId)!.matchup) as {
-          mine: { lineup: Array<{ name: string }> }
-        }
-      ).mine.lineup.map((p) => p.name)
+      rows
+        .find((r) => r.leagueId === leagueId)!
+        .matchup!.mine.lineup.map((p) => p.name)
     expect(names('L2')).toContain('Looked m5')
     expect(names('L2')).toContain('Looked flaky')
     expect(names('L3')).toContain('Looked m1')

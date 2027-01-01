@@ -39,6 +39,8 @@ import { ACTIVE_LEAGUES } from '@/lib/sources'
 import { publishDue, publishSlate, recheckSlate } from '@/lib/sharp/slate'
 import { trackTrendPicks } from '@/lib/sharp/trendRecord'
 import { sportsDayOf } from '@/lib/model/sportsDay'
+import { registerSealing } from '@/lib/sealed/keys'
+import { sweepSealing } from '@/lib/sealed/rollout'
 
 const MINUTE = 60_000
 /**
@@ -60,6 +62,7 @@ const STUCK_EVERY_MS = 60 * MINUTE
 const SWEEP_DUE_KEY = 'sweepDueAt'
 const SWEEP_EVERY_MS = 10 * MINUTE
 const STALE_DUE_KEY = 'staleDueAt'
+const SEALING_DUE_KEY = 'sealingDueAt'
 const SHARP_DAY_KEY = 'sharpDay'
 const SHARP_RETRY_KEY = 'sharpRetryAt'
 const SHARP_EMPTY_KEY = 'sharpEmptyTries'
@@ -68,6 +71,11 @@ const TREND_TRACK_KEY = 'trendTrackDueAt'
 const SHARP_RECHECK_EVERY_MS = 15 * MINUTE
 
 export class Scheduler extends DurableObject<CloudflareEnv> {
+  constructor(ctx: DurableObjectState, env: CloudflareEnv) {
+    super(ctx, env)
+    registerSealing(env)
+  }
+
   /** Start the loop if it is not already running. Idempotent and cheap. */
   async ensureRunning(): Promise<void> {
     if ((await this.ctx.storage.getAlarm()) === null) {
@@ -164,6 +172,11 @@ export class Scheduler extends DurableObject<CloudflareEnv> {
     await this.daily(STALE_DUE_KEY, SWEEP_EVERY_MS, () =>
       runJob(env, 'stale-check', SWEEP_EVERY_MS, () => this.staleCheck()),
     )
+    // Rows to seal, or to take back out (docs/adr/0028).
+    if (env.SEAL_ROWS)
+      await this.daily(SEALING_DUE_KEY, SWEEP_EVERY_MS, () =>
+        runJob(env, 'sealing', SWEEP_EVERY_MS, () => sweepSealing(env)),
+      )
   }
 
   /**

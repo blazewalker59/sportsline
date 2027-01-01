@@ -16,6 +16,7 @@ import { alertSenders, forgetDevices, sendAlert } from './send'
 import type { AlertMessage } from './alerts'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import type { OpsEnv } from '@/lib/ops/errors'
+import type { Sealer } from '@/lib/sealed/sealer'
 import { legState } from '@/lib/kalshi/legState'
 import { bookChance, predictionYesChance } from '@/lib/kalshi/pricing'
 import { dbFromD1 } from '@/lib/db'
@@ -29,6 +30,8 @@ import {
   pushSubscriptions,
   timelineItems,
 } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
+import { MARKET_PRICES } from '@/lib/kalshi/markets'
 
 /**
  * A move this large in the Viewer's chance (0–1) is worth an Alert, at
@@ -89,7 +92,8 @@ export async function sendPredictionAlerts(
   if (viewers.length === 0) return 0
 
   const since = new Date(Date.now() - RESULT_FRESH_MS).toISOString()
-  const preds = await inChunks(viewers, (part) =>
+  const s = await sealer(db, viewers)
+  const held = await inChunks(viewers, (part) =>
     db
       .select()
       .from(predictions)
@@ -107,14 +111,18 @@ export async function sendPredictionAlerts(
         ),
       ),
   )
-  if (preds.length === 0) return 0
-  const legs = await inChunks(
-    preds.map((p) => p.id),
-    (part) =>
-      db
-        .select()
-        .from(predictionLegs)
-        .where(inArray(predictionLegs.predictionId, part)),
+  if (held.length === 0) return 0
+  const preds = s.opened(predictions, held)
+  const legs = s.opened(
+    predictionLegs,
+    await inChunks(
+      preds.map((p) => p.id),
+      (part) =>
+        db
+          .select()
+          .from(predictionLegs)
+          .where(s.any(predictionLegs.predictionId, part)),
+    ),
   )
   const tickers = [
     ...new Set([
@@ -126,11 +134,14 @@ export async function sendPredictionAlerts(
     (
       await inChunks(tickers, (part) =>
         db
-          .select()
+          .select(MARKET_PRICES)
           .from(kalshiMarkets)
-          .where(inArray(kalshiMarkets.ticker, part)),
+          .where(s.any(kalshiMarkets.ticker, part)),
       )
-    ).map((m) => [m.ticker, m]),
+    ).map((row) => {
+      const m = s.open(kalshiMarkets, row)
+      return [m.ticker, m]
+    }),
   )
   const markKeys = preds.flatMap((p) => [
     `settled:${p.id}`,
@@ -139,9 +150,14 @@ export async function sendPredictionAlerts(
       .filter((l) => l.predictionId === p.id)
       .map((l) => `leg:${p.id}:${l.position}`),
   ])
-  const markRows = await inChunks(markKeys, (part) =>
-    db.select().from(alertMarks).where(inArray(alertMarks.key, part)),
-  )
+  // As they're stored, and as they were before the person's rows were sealed.
+  const markRows = (
+    await inChunks(
+      [...new Set(markKeys.flatMap((key) => [s.mark(key), key]))],
+      (part) =>
+        db.select().from(alertMarks).where(inArray(alertMarks.key, part)),
+    )
+  ).map((m) => ({ ...m, key: s.openMark(m.key) }))
   const marked = new Set(markRows.map((m) => m.key))
   const markedAt = new Map(markRows.map((m) => [m.key, Date.parse(m.at)]))
 
@@ -213,11 +229,11 @@ export async function sendPredictionAlerts(
       let told = marked.has(settledKey)
       let sentLeg = false
       for (const l of pLegs) {
-        const s = status(l)
+        const now = status(l)
         const key = `leg:${p.id}:${l.position}`
-        if ((s !== 'won' && s !== 'lost') || marked.has(key)) continue
+        if ((now !== 'won' && now !== 'lost') || marked.has(key)) continue
         if (lost && !firstSight) {
-          if (s === 'won' || told) {
+          if (now === 'won' || told) {
             silent.push(key)
             continue
           }
@@ -232,7 +248,7 @@ export async function sendPredictionAlerts(
         pending.push({
           viewerId: p.viewerId,
           message:
-            s === 'won'
+            now === 'won'
               ? {
                   title: `PREDICTION · Leg hit ✓ ${l.title}`,
                   body: `${hit} of ${pLegs.length} legs in · ${p.title}${pays}`,
@@ -248,7 +264,7 @@ export async function sendPredictionAlerts(
                   final: true,
                 },
           // A missed Leg is the Combo's result too.
-          mark: s === 'lost' ? [key, settledKey] : [key],
+          mark: now === 'lost' ? [key, settledKey] : [key],
           id: key,
           gameIds: l.gameId ? [l.gameId] : [],
         })
@@ -301,18 +317,20 @@ export async function sendPredictionAlerts(
   for (const b of baselines)
     await db
       .update(predictions)
-      .set({ alertChance: b.chance })
-      .where(eq(predictions.id, b.id))
+      .set(s.set(predictions, { id: b.id }, { alertChance: b.chance }))
+      .where(s.is(predictions.id, b.id))
   // Swing marks hold the time of the last swing Alert: replaced each time.
   for (let i = 0; i < swung.length; i += 40)
     await db
       .insert(alertMarks)
-      .values(swung.slice(i, i + 40).map((key) => ({ key, at: now })))
+      .values(
+        swung.slice(i, i + 40).map((key) => ({ key: s.mark(key), at: now })),
+      )
       .onConflictDoUpdate({
         target: alertMarks.key,
         set: { at: now },
       })
-  await markAll(db, silent, now)
+  await markAll(db, s, silent, now)
 
   let sent = 0
   const gone = new Set<string>()
@@ -339,7 +357,7 @@ export async function sendPredictionAlerts(
     // A result or Leg no device took is tried again next pass, not lost.
     if (took) delivered.push(...(x.mark ?? []))
   }
-  await markAll(db, delivered, new Date().toISOString())
+  await markAll(db, s, delivered, new Date().toISOString())
   await failures.report(env, 'prediction-alerts', { viewerId })
   await forgetDevices(db, gone)
   return sent
@@ -348,13 +366,14 @@ export async function sendPredictionAlerts(
 /** Mark one-time Alerts as done (a key already marked stays as it was). */
 async function markAll(
   db: Database,
+  s: Sealer,
   keys: ReadonlyArray<string>,
   at: string,
 ): Promise<void> {
   for (let i = 0; i < keys.length; i += 40)
     await db
       .insert(alertMarks)
-      .values(keys.slice(i, i + 40).map((key) => ({ key, at })))
+      .values(keys.slice(i, i + 40).map((key) => ({ key: s.mark(key), at })))
       .onConflictDoNothing()
 }
 

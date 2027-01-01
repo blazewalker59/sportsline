@@ -11,7 +11,7 @@
  * ESPN or Sleeper that fails is reported and refused in words to show.
  */
 
-import { and, asc, eq, gte, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { readActivity, readDay, readLeagueMatchup } from './sync'
 import {
@@ -33,9 +33,11 @@ import type { LeagueActivity } from './activity'
 import type { LeagueWhatIf } from './whatIfRead'
 import type { LeagueHistory } from './history'
 import type { Database } from '@/lib/db'
+import type { Sealer } from '@/lib/sealed/sealer'
 import type { ViewerContext } from '@/lib/viewer/context'
 import { fantasyLeagues, fantasyScorePoints, whoHas } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 import { UserError } from '@/lib/userError'
 
 export type WhoHasView = z.output<typeof whoHasViewSchema>
@@ -62,22 +64,26 @@ export const whoHasAnswerInput = z.object({
 export const whoHasIdInput = z.string().min(1).max(400)
 
 /** One of the Viewer's leagues, by its row id. */
-export function viewerLeagueRow(
+export async function viewerLeagueRow(
   db: Database,
   viewerId: string,
   leagueId: string,
 ): Promise<LeagueRow | undefined> {
-  if (leagueId.length > 300) return Promise.resolve(undefined)
-  return db
-    .select()
-    .from(fantasyLeagues)
-    .where(
-      and(
-        eq(fantasyLeagues.id, leagueId),
-        eq(fantasyLeagues.viewerId, viewerId),
-      ),
-    )
-    .get()
+  if (leagueId.length > 300) return undefined
+  const s = await sealer(db, viewerId)
+  return s.maybe(
+    fantasyLeagues,
+    await db
+      .select()
+      .from(fantasyLeagues)
+      .where(
+        and(
+          s.is(fantasyLeagues.id, leagueId),
+          eq(fantasyLeagues.viewerId, viewerId),
+        ),
+      )
+      .get(),
+  )
 }
 
 const providerName = (row: LeagueRow) =>
@@ -114,8 +120,10 @@ export async function readMatchupRace(
   // Only its current period.
   const period = row.matchup?.matchupPeriod
   if (period === undefined) return []
-  return db
+  const s = await sealer(db, viewer.id)
+  const points = await db
     .select({
+      leagueRowId: fantasyScorePoints.leagueRowId,
       at: fantasyScorePoints.at,
       mine: fantasyScorePoints.mine,
       opponent: fantasyScorePoints.opponent,
@@ -123,11 +131,14 @@ export async function readMatchupRace(
     .from(fantasyScorePoints)
     .where(
       and(
-        eq(fantasyScorePoints.leagueRowId, row.id),
+        s.is(fantasyScorePoints.leagueRowId, row.id),
         eq(fantasyScorePoints.matchupPeriod, period),
       ),
     )
     .orderBy(asc(fantasyScorePoints.at))
+  return s
+    .opened(fantasyScorePoints, points)
+    .map(({ at, mine, opponent }) => ({ at, mine, opponent }))
 }
 
 /** Another day of a category Matchup (ESPN), for stepping through its days. */
@@ -247,15 +258,21 @@ export async function readWhoHas(
   random: () => number = Math.random,
 ): Promise<z.output<typeof whoHasSchema>> {
   const since = new Date(now - WHO_HAS_FOR_MS).toISOString()
+  const s = await sealer(db, viewer.id)
   const [open, record] = await Promise.all([
     db
       .select({
-        id: whoHas.id,
-        sport: fantasyLeagues.sport,
-        leagueName: fantasyLeagues.name,
-        player: whoHas.player,
-        status: whoHas.status,
-        options: whoHas.options,
+        asked: {
+          id: whoHas.id,
+          player: whoHas.player,
+          status: whoHas.status,
+          options: whoHas.options,
+        },
+        league: {
+          id: fantasyLeagues.id,
+          sport: fantasyLeagues.sport,
+          name: fantasyLeagues.name,
+        },
       })
       .from(whoHas)
       .innerJoin(fantasyLeagues, eq(fantasyLeagues.id, whoHas.leagueRowId))
@@ -269,28 +286,37 @@ export async function readWhoHas(
         ),
       )
       .limit(20),
-    whoHasRecord(db, viewer.id),
+    whoHasRecord(db, s, viewer.id),
   ])
-  const encounter =
-    open.length === 0 ? null : open[Math.floor(random() * open.length)]
-  return { encounter, record }
+  if (open.length === 0) return { encounter: null, record }
+  const picked = open[Math.floor(random() * open.length)]
+  const { id, player, status, options } = s.open(whoHas, picked.asked)
+  const { sport, name: leagueName } = s.open(fantasyLeagues, picked.league)
+  return {
+    encounter: { id, sport, leagueName, player, status, options },
+    record,
+  }
 }
 
 async function whoHasRecord(
   db: Database,
+  s: Sealer,
   viewerId: string,
 ): Promise<WhoHasRecord> {
-  const row = await db
-    .select({
-      answered: sql<number>`count(${whoHas.guessTeamId})`,
-      right: sql<number>`coalesce(sum(${whoHas.guessTeamId} = ${whoHas.ownerTeamId}), 0)`,
-    })
-    .from(whoHas)
-    .where(eq(whoHas.viewerId, viewerId))
-    .get()
+  const guessed = s.opened(
+    whoHas,
+    await db
+      .select({
+        id: whoHas.id,
+        ownerTeamId: whoHas.ownerTeamId,
+        guessTeamId: whoHas.guessTeamId,
+      })
+      .from(whoHas)
+      .where(and(eq(whoHas.viewerId, viewerId), isNotNull(whoHas.guessTeamId))),
+  )
   return {
-    right: Number(row?.right ?? 0),
-    answered: Number(row?.answered ?? 0),
+    right: guessed.filter((g) => g.guessTeamId === g.ownerTeamId).length,
+    answered: guessed.length,
   }
 }
 
@@ -304,19 +330,29 @@ export async function answerWhoHas(
   id: string,
   input: z.output<typeof whoHasAnswerInput>,
 ): Promise<z.output<typeof whoHasAnswerSchema> | null> {
-  const row = await db
-    .select()
-    .from(whoHas)
-    .where(and(eq(whoHas.id, id), eq(whoHas.viewerId, viewer.id)))
-    .get()
+  const s = await sealer(db, viewer.id)
+  const row = s.maybe(
+    whoHas,
+    await db
+      .select()
+      .from(whoHas)
+      .where(and(s.is(whoHas.id, id), eq(whoHas.viewerId, viewer.id)))
+      .get(),
+  )
   if (!row) return null
   if (row.answeredAt === null)
     await db
       .update(whoHas)
-      .set({ answeredAt: new Date().toISOString(), guessTeamId: input.teamId })
-      .where(and(eq(whoHas.id, row.id), isNull(whoHas.answeredAt)))
+      .set(
+        s.set(
+          whoHas,
+          { id: row.id },
+          { answeredAt: new Date().toISOString(), guessTeamId: input.teamId },
+        ),
+      )
+      .where(and(s.is(whoHas.id, row.id), isNull(whoHas.answeredAt)))
   return {
     ownerTeamId: row.ownerTeamId,
-    record: await whoHasRecord(db, viewer.id),
+    record: await whoHasRecord(db, s, viewer.id),
   }
 }

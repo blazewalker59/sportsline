@@ -13,6 +13,7 @@ import { safeMessage } from '@/lib/ops/redact'
 import { listedEmail } from '@/lib/auth/signUpList'
 import {
   alertMarks,
+  dataKeys,
   errorEvents,
   jobRuns,
   kalshiAccounts,
@@ -88,4 +89,7 @@ export async function deleteAccount({
   for (const s of stopped)
     if (s.status === 'rejected')
       console.warn('[account] deleted, but not all told', safeMessage(s.reason))
+  // Last, as their card's own storage is opened with it above. Without it
+  // nothing of theirs can be read, wherever it's left (docs/adr/0028).
+  await db.delete(dataKeys).where(eq(dataKeys.owner, id))
 }

@@ -15,6 +15,7 @@ import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
 import { seal } from '@/lib/kalshi/vault'
 import { startViewerSync } from '@/lib/live/startViewerSync'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 import { TryAgain, UserError } from '@/lib/userError'
 
 type Ctx = Pick<ViewerContext, 'db' | 'env' | 'viewer'>
@@ -169,16 +170,24 @@ export async function connectSleeperAs(
     syncedAt: null,
     discoveredAt: null,
   }
-  const had = await db
-    .select({ userId: sleeperAccounts.userId })
-    .from(sleeperAccounts)
-    .where(eq(sleeperAccounts.viewerId, viewerId))
-    .get()
+  const s = await sealer(db, viewerId)
+  const had = s.maybe(
+    sleeperAccounts,
+    await db
+      .select({
+        viewerId: sleeperAccounts.viewerId,
+        userId: sleeperAccounts.userId,
+      })
+      .from(sleeperAccounts)
+      .where(eq(sleeperAccounts.viewerId, viewerId))
+      .get(),
+  )
   if (had && had.userId !== row.userId) await forgetSleeper({ db, viewer })
+  const stored = s.row(sleeperAccounts, row)
   await db
     .insert(sleeperAccounts)
-    .values(row)
-    .onConflictDoUpdate({ target: sleeperAccounts.viewerId, set: row })
+    .values(stored)
+    .onConflictDoUpdate({ target: sleeperAccounts.viewerId, set: stored })
   await syncSleeper(env, viewerId).catch((error: unknown) =>
     reportError(env, 'sleeper', error, { viewerId, step: 'connect' }),
   )

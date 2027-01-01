@@ -1017,9 +1017,12 @@ export const dataKeys = sqliteTable('data_keys', {
   keyId: text('key_id').notNull(),
   /**
    * `moving`: written sealed, and older rows may still be plain. `sealed`:
-   * every row is. `plain`: taken back out, and written plain again.
+   * every row is. `opening`: being taken back out, and written plain.
+   * `plain`: all back out.
    */
-  state: text('state').$type<'moving' | 'sealed' | 'plain'>().notNull(),
+  state: text('state')
+    .$type<'moving' | 'sealed' | 'opening' | 'plain'>()
+    .notNull(),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })

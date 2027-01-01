@@ -160,6 +160,11 @@ describe.skipIf(!isBun)('LiveCard', () => {
       },
       ...over,
     })
+  /** What its storage has, opened when rows are sealed. */
+  const onDisk = async () =>
+    (
+      await (await import('@/lib/sealed/keys')).sealer(state.db as never, 'u1')
+    ).openValue('u1', 'live_card', ctx.data.get('state'))
   /** A card up and proven. */
   const up = async () => {
     await game()
@@ -369,7 +374,7 @@ describe.skipIf(!isBun)('LiveCard', () => {
       await pass(5 * SEC)
       answer = () => 200
       // What was on disk when it died: the start counted, no card.
-      const kept = structuredClone(ctx.data.get('state')) as {
+      const kept = structuredClone(await onDisk()) as {
         phones: Record<string, { card: unknown; starts: Array<number> }>
       }
       kept.phones.dev1.card = null
@@ -627,10 +632,11 @@ describe.skipIf(!isBun)('LiveCard', () => {
     })
 
     it('are new to a card from before them', async () => {
-      const saved = ctx.data.get('state') as {
+      const saved = (await onDisk()) as {
         phones: Record<string, { card: { sent: { legs?: string } } }>
       }
       delete saved.phones.dev1.card.sent.legs
+      ctx.data.set('state', saved)
       await reborn()
       await nba('f')
       await pass(12 * SEC)

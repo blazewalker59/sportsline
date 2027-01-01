@@ -260,7 +260,8 @@ describe.skipIf(!isBun)('summary reads', () => {
     })
   })
 
-  it.each(['u1', 'u2', 'u3'])(
+  // Counts statements: sealing each test's rows first is many.
+  it.skipIf(process.env.SEALED_ROWS).each(['u1', 'u2', 'u3'])(
     'reads %s’s connections as before, leaving sealed keys unread',
     async (id) => {
       const fantasy = await import('@/lib/fantasy/read')

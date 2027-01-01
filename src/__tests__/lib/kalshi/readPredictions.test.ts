@@ -8,6 +8,7 @@
 
 import { sql as raw } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type { Database } from '@/lib/db'
 
@@ -19,6 +20,8 @@ const SETTLED = 110 // the read shows the latest 100
 const kindOf = (i: number) => (i % 3 === 0 ? 'single' : 'combo')
 const legCount = (i: number) => (kindOf(i) === 'single' ? 1 : 1 + (i % 4))
 const tickerOf = (i: number) => `KX-${i}`
+const idOf = (i: number) => `${i === 5 ? 'u2' : 'u1'}~p${i}`
+const numberOf = (id: string) => Number(id.slice('u1~p'.length))
 const sideOf = (i: number) => (i % 2 === 0 ? 'yes' : 'no')
 
 describe.skipIf(!isBun)('readPredictions', () => {
@@ -42,11 +45,11 @@ describe.skipIf(!isBun)('readPredictions', () => {
       const open = i < OPEN
       const at = new Date(NOW.getTime() - (i + 1) * 60_000).toISOString()
       run(`INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,result,pnl,opened_at,settled_at,updated_at)
-        VALUES ('p${i}','${i === 5 ? 'u2' : 'u1'}','${tickerOf(i)}','${kindOf(i)}','${sideOf(i)}','P${i}',10,${(i % 9) + 1},'${open ? 'open' : i % 2 ? 'settled' : 'closed'}',${open ? 'NULL' : "'won'"},${open ? 'NULL' : 3},'${at}',${open ? 'NULL' : `'${at}'`},'${at}')`)
+        VALUES ('${idOf(i)}','${i === 5 ? 'u2' : 'u1'}','${tickerOf(i)}','${kindOf(i)}','${sideOf(i)}','P${i}',10,${(i % 9) + 1},'${open ? 'open' : i % 2 ? 'settled' : 'closed'}',${open ? 'NULL' : "'won'"},${open ? 'NULL' : 3},'${at}',${open ? 'NULL' : `'${at}'`},'${at}')`)
       // Legs stored out of order: the read puts them in position order.
       for (let k = legCount(i) - 1; k >= 0; k--)
         run(`INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id)
-          VALUES ('p${i}',${k},'LEG-${i % 7}-${k}','EV-${i}','${k % 2 ? 'no' : 'yes'}','P${i} leg ${k}',${k === 0 ? "'gm_1'" : 'NULL'})`)
+          VALUES ('${idOf(i)}',${k},'LEG-${i % 7}-${k}','EV-${i}','${k % 2 ? 'no' : 'yes'}','P${i} leg ${k}',${k === 0 ? "'gm_1'" : 'NULL'})`)
     }
     // Markets for most tickers (some missing), a few Legs already decided.
     for (let t = 0; t < OPEN + SETTLED; t++)
@@ -86,9 +89,9 @@ describe.skipIf(!isBun)('readPredictions', () => {
     const all = await read()
     // Open first (newest first), then the latest 100 settled; not u2's.
     expect(all).toHaveLength(OPEN - 1 + 100)
-    expect(all.some((p) => p.id === 'p5')).toBe(false)
+    expect(all.some((p) => p.id === idOf(5))).toBe(false)
     for (const p of all) {
-      const i = Number(p.id.slice(1))
+      const i = numberOf(p.id)
       expect(
         p.legs.map((l) => l.title),
         p.id,
@@ -128,7 +131,7 @@ describe.skipIf(!isBun)('readPredictions', () => {
   it('gives each open Prediction its own market’s day of history, for its side', async () => {
     const all = await read()
     for (const p of all) {
-      const i = Number(p.id.slice(1))
+      const i = numberOf(p.id)
       if (p.status !== 'open') {
         expect(p.history, p.id).toEqual([])
         continue
@@ -153,12 +156,13 @@ describe.skipIf(!isBun)('readPredictions', () => {
   })
 
   it('says a Leg settled in between, keeping the status older apps know', async () => {
+    await asWritten(db)
     db.run(
       raw`UPDATE kalshi_markets SET result = 'scalar', settlement_value = 0.73, yes_bid = 0, yes_ask = 1 WHERE ticker = 'LEG-0-2'`,
     )
     const all = await read()
     const legs = all
-      .filter((p) => Number(p.id.slice(1)) % 7 === 0 && p.legs.length > 2)
+      .filter((p) => numberOf(p.id) % 7 === 0 && p.legs.length > 2)
       .map((p) => p.legs[2])
     expect(legs.length).toBeGreaterThan(0)
     for (const leg of legs)

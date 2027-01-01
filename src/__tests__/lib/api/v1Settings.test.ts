@@ -5,6 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv } from '@/lib/db'
@@ -72,10 +73,10 @@ describe.skipIf(!isBun)('settings over /api/v1', () => {
         `INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('${u}','V','${u}@example.com',1,0,0)`,
       )
     for (const [id, viewer, name] of [
-      ['a', 'u1', 'A'],
-      ['b', 'u1', 'B'],
-      ['c', 'u1', 'C'],
-      ['theirs', 'u2', 'T'],
+      ['u1~a', 'u1', 'A'],
+      ['u1~b', 'u1', 'B'],
+      ['u1~c', 'u1', 'C'],
+      ['u2~theirs', 'u2', 'T'],
     ])
       sqlite.run(
         `INSERT INTO fantasy_leagues (id, viewer_id, sport, league_id, season, name, updated_at) VALUES ('${id}','${viewer}','football','${id}',2026,'${name}','')`,
@@ -133,46 +134,51 @@ describe.skipIf(!isBun)('settings over /api/v1', () => {
       expect(res.status).toBe(200)
       return fantasyLeagueSettingsSchema.parse(await res.json())
     }
-    const ids = (l: Array<{ id: string }>) => l.map((x) => x.id).join('')
+    const ids = (l: Array<{ id: string }>) =>
+      l.map((x) => x.id.split('~')[1]).join('')
 
     it('orders them, those left out after, as /fantasy then has them', async () => {
-      expect(ids(await save({ order: ['c', 'a', 'b'] }))).toBe('cab')
-      expect(ids(await save({ order: ['b'] }))).toBe('bca')
+      expect(ids(await save({ order: ['u1~c', 'u1~a', 'u1~b'] }))).toBe('cab')
+      expect(ids(await save({ order: ['u1~b'] }))).toBe('bca')
       expect(ids(fantasySchema.parse(await get('/fantasy')).leagues)).toBe(
         'bca',
       )
     })
 
     it('changes only what’s sent', async () => {
-      await save({ leagues: [{ id: 'a', whoHasEnabled: true }] })
+      await save({ leagues: [{ id: 'u1~a', whoHasEnabled: true }] })
       const after = await save({
-        leagues: [{ id: 'a', enabled: false }, { id: 'b' }],
-        order: ['b', 'a', 'c'],
+        leagues: [{ id: 'u1~a', enabled: false }, { id: 'u1~b' }],
+        order: ['u1~b', 'u1~a', 'u1~c'],
       })
       expect(after).toEqual([
-        { id: 'b', enabled: true, whoHasEnabled: false },
-        { id: 'a', enabled: false, whoHasEnabled: true },
-        { id: 'c', enabled: true, whoHasEnabled: false },
+        { id: 'u1~b', enabled: true, whoHasEnabled: false },
+        { id: 'u1~a', enabled: false, whoHasEnabled: true },
+        { id: 'u1~c', enabled: true, whoHasEnabled: false },
       ])
     })
 
     it('saves nothing when any league isn’t theirs', async () => {
-      const before = await save({ order: ['a', 'b', 'c'] })
+      const before = await save({ order: ['u1~a', 'u1~b', 'u1~c'] })
       for (const body of [
         {
           leagues: [
-            { id: 'a', enabled: false },
-            { id: 'theirs', enabled: false },
+            { id: 'u1~a', enabled: false },
+            { id: 'u2~theirs', enabled: false },
           ],
         },
-        { leagues: [{ id: 'a', enabled: false }], order: ['theirs', 'a'] },
+        {
+          leagues: [{ id: 'u1~a', enabled: false }],
+          order: ['u2~theirs', 'u1~a'],
+        },
       ])
         expect((await post('/fantasy/leagues', body)).status).toBe(404)
       expect(await save({ leagues: [] })).toEqual(before)
+      await asWritten(state.db)
       expect(
         sqlite
           .query(
-            "SELECT enabled, position FROM fantasy_leagues WHERE id='theirs'",
+            "SELECT enabled, position FROM fantasy_leagues WHERE id='u2~theirs'",
           )
           .get(),
       ).toEqual({ enabled: 1, position: null })
@@ -181,13 +187,13 @@ describe.skipIf(!isBun)('settings over /api/v1', () => {
     it('refuses an empty body, a league twice, and an Agent', async () => {
       for (const body of [
         {},
-        { order: ['a', 'a'] },
-        { leagues: [{ id: 'a' }, { id: 'a', enabled: false }] },
-        { leagues: [{ id: 'a', enabled: 'no' }] },
+        { order: ['u1~a', 'u1~a'] },
+        { leagues: [{ id: 'u1~a' }, { id: 'u1~a', enabled: false }] },
+        { leagues: [{ id: 'u1~a', enabled: 'no' }] },
       ])
         expect((await post('/fantasy/leagues', body)).status).toBe(400)
       expect(
-        (await post('/fantasy/leagues', { order: ['a'] }, agent)).status,
+        (await post('/fantasy/leagues', { order: ['u1~a'] }, agent)).status,
       ).toBe(403)
     })
   })

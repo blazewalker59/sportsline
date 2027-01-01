@@ -33,6 +33,7 @@ import { dbFromD1 } from '@/lib/db'
 import { cashOutQuotes, cashOuts } from '@/lib/db/schema'
 import { PriceConflict, UserError } from '@/lib/userError'
 import { pluralize } from '@/lib/plural'
+import { sealer } from '@/lib/sealed/keys'
 
 type Env = Pick<CloudflareEnv, 'DB' | 'KALSHI_ENCRYPTION_KEY'>
 
@@ -134,17 +135,20 @@ export async function quoteCashOut(
         ),
       ),
     )
-  await db.insert(cashOutQuotes).values({
-    id: quoteId,
-    viewerId,
-    predictionId,
-    cashOutId,
-    count,
-    cents: single.cents,
-    limitCents: single.limitCents,
-    createdAt: now.toISOString(),
-    expiresAt,
-  })
+  const s = await sealer(db, viewerId)
+  await db.insert(cashOutQuotes).values(
+    s.row(cashOutQuotes, {
+      id: quoteId,
+      viewerId,
+      predictionId,
+      cashOutId,
+      count,
+      cents: single.cents,
+      limitCents: single.limitCents,
+      createdAt: now.toISOString(),
+      expiresAt,
+    }),
+  )
   return {
     ...base,
     quote: {
@@ -169,16 +173,20 @@ export async function cashOut(
   now = new Date(),
 ): Promise<CashOutView> {
   const db = dbFromD1(env.DB)
-  const single = await db
-    .select()
-    .from(cashOutQuotes)
-    .where(
-      and(
-        eq(cashOutQuotes.id, input.quoteId),
-        eq(cashOutQuotes.viewerId, viewerId),
-      ),
-    )
-    .get()
+  const s = await sealer(db, viewerId)
+  const single = s.maybe(
+    cashOutQuotes,
+    await db
+      .select()
+      .from(cashOutQuotes)
+      .where(
+        and(
+          eq(cashOutQuotes.id, input.quoteId),
+          eq(cashOutQuotes.viewerId, viewerId),
+        ),
+      )
+      .get(),
+  )
   if (single) {
     if (
       single.predictionId !== predictionId ||
@@ -212,17 +220,22 @@ export async function cashOut(
       now,
     )
   }
-  const combo = await db
-    .select({
-      predictionId: cashOuts.predictionId,
-      kind: cashOuts.kind,
-      count: cashOuts.count,
-    })
-    .from(cashOuts)
-    .where(
-      and(eq(cashOuts.id, input.cashOutId), eq(cashOuts.viewerId, viewerId)),
-    )
-    .get()
+  const combo = s.maybe(
+    cashOuts,
+    await db
+      .select({
+        id: cashOuts.id,
+        viewerId: cashOuts.viewerId,
+        predictionId: cashOuts.predictionId,
+        kind: cashOuts.kind,
+        count: cashOuts.count,
+      })
+      .from(cashOuts)
+      .where(
+        and(eq(cashOuts.id, input.cashOutId), eq(cashOuts.viewerId, viewerId)),
+      )
+      .get(),
+  )
   if (combo?.kind !== 'combo' || combo.predictionId !== predictionId) {
     throw new UserError('No such quote.', 404)
   }

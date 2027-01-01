@@ -10,6 +10,7 @@ import { discover, loadSession } from './sync'
 import type { CloudflareEnv, Database } from '@/lib/db'
 import { sleeperAccounts } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 
 /**
  * A failed lookup is reported (it shows on the health page) and does not
@@ -27,11 +28,15 @@ export async function discoverConnectedLeagues(
       reportError(env, 'espn', error, { viewerId, step: 'discovery' }),
     )
   }
-  const sleeper = await db
-    .select()
-    .from(sleeperAccounts)
-    .where(eq(sleeperAccounts.viewerId, viewerId))
-    .get()
+  const s = await sealer(db, viewerId)
+  const sleeper = s.maybe(
+    sleeperAccounts,
+    await db
+      .select()
+      .from(sleeperAccounts)
+      .where(eq(sleeperAccounts.viewerId, viewerId))
+      .get(),
+  )
   if (sleeper) {
     await sleeperState()
       .then((state) => discoverSleeper(db, viewerId, sleeper.userId, state))

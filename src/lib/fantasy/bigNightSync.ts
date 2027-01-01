@@ -6,7 +6,7 @@
  * to ESPN but reads. Server only.
  */
 
-import { and, desc, eq, gt, gte, inArray, or, sql } from 'drizzle-orm'
+import { and, eq, gt, gte, inArray, or } from 'drizzle-orm'
 import {
   CARDS_A_NIGHT,
   DISMISSED_MS,
@@ -21,12 +21,14 @@ import {
 import { cardUntil } from './bigNightRead'
 import { playersNow } from './client'
 import { readEspnAvailable } from './freeAgents'
+import { byLeagueOrder } from './leagueRow'
 import { movesEnabled } from './rosterMoves'
 import { SPORTS } from './sports'
 import { attachNextGames, attachOurs, loadSession } from './sync'
 import type { BigNightSport, Line } from './bigNight'
 import type { AvailablePlayer, WireAvailable } from './freeAgents'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import type { Sealer } from '@/lib/sealed/sealer'
 import { dbFromD1 } from '@/lib/db'
 import {
   fantasyBigNights,
@@ -37,6 +39,7 @@ import {
 } from '@/lib/db/schema'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 
 type Env = Pick<
   CloudflareEnv,
@@ -131,6 +134,7 @@ type Card = typeof fantasyBigNights.$inferSelect
 /** Ask ESPN about a league's cards and candidates, and keep the answer. */
 async function checkLeague(
   db: Database,
+  s: Sealer,
   session: Session,
   row: League & { sport: BigNightSport },
   cards: ReadonlyArray<Card>,
@@ -176,7 +180,7 @@ async function checkLeague(
         await db
           .update(fantasyBigNights)
           .set({ goneAt: at })
-          .where(eq(fantasyBigNights.id, card.id))
+          .where(s.is(fantasyBigNights.id, card.id))
       continue
     }
     const points =
@@ -187,18 +191,24 @@ async function checkLeague(
     const sameNight = card.sportsDay === sportsDayOf(now)
     await db
       .update(fantasyBigNights)
-      .set({
-        checkedAt: at,
-        player: {
-          ...card.player,
-          waivers: e.status === 'WAIVERS',
-          injury: free.get(card.espnId)?.injury ?? null,
-        },
-        ...(points !== null && sameNight
-          ? { night: { ...card.night, points } }
-          : {}),
-      })
-      .where(eq(fantasyBigNights.id, card.id))
+      .set(
+        s.set(
+          fantasyBigNights,
+          { id: card.id, viewerId: card.viewerId },
+          {
+            checkedAt: at,
+            player: {
+              ...card.player,
+              waivers: e.status === 'WAIVERS',
+              injury: free.get(card.espnId)?.injury ?? null,
+            },
+            ...(points !== null && sameNight
+              ? { night: { ...card.night, points } }
+              : {}),
+          },
+        ),
+      )
+      .where(s.is(fantasyBigNights.id, card.id))
   }
 
   const found: Array<{
@@ -261,23 +271,22 @@ export async function syncBigNights(
   if (on.size === 0) return 0
   const db = dbFromD1(env.DB)
   if (!(await movesEnabled(db, viewerId))) return 0
-  const rows = await db
-    .select()
-    .from(fantasyLeagues)
-    .where(
-      and(
-        eq(fantasyLeagues.viewerId, viewerId),
-        eq(fantasyLeagues.provider, 'espn'),
-        eq(fantasyLeagues.enabled, true),
-      ),
+  const s = await sealer(db, viewerId)
+  const rows = s
+    .opened(
+      fantasyLeagues,
+      await db
+        .select()
+        .from(fantasyLeagues)
+        .where(
+          and(
+            eq(fantasyLeagues.viewerId, viewerId),
+            eq(fantasyLeagues.provider, 'espn'),
+            eq(fantasyLeagues.enabled, true),
+          ),
+        ),
     )
-    .orderBy(
-      sql`${fantasyLeagues.position} is null`,
-      fantasyLeagues.position,
-      desc(fantasyLeagues.enabled),
-      fantasyLeagues.sport,
-      fantasyLeagues.name,
-    )
+    .sort(byLeagueOrder)
   const leagues = rows.filter(
     (r): r is League & { sport: BigNightSport } =>
       // Without a team in it there's nobody to add them to.
@@ -285,15 +294,18 @@ export async function syncBigNights(
   )
   if (leagues.length === 0) return 0
 
-  const kept = await db
-    .select()
-    .from(fantasyBigNights)
-    .where(
-      and(
-        eq(fantasyBigNights.viewerId, viewerId),
-        gte(fantasyBigNights.sportsDay, shiftSportsDay(sportsDayOf(now), -8)),
+  const kept = s.opened(
+    fantasyBigNights,
+    await db
+      .select()
+      .from(fantasyBigNights)
+      .where(
+        and(
+          eq(fantasyBigNights.viewerId, viewerId),
+          gte(fantasyBigNights.sportsDay, shiftSportsDay(sportsDayOf(now), -8)),
+        ),
       ),
-    )
+  )
   const up = kept.filter(
     (c) => !c.goneAt && !c.dismissedAt && now < cardUntil(c.sportsDay),
   )
@@ -340,7 +352,7 @@ export async function syncBigNights(
     session ??= await loadSession(env, viewerId)
     if (!session) return made
     try {
-      const found = await checkLeague(db, session, row, cards, hopefuls, now)
+      const found = await checkLeague(db, s, session, row, cards, hopefuls, now)
       // The furthest past their normal first, when there are too many.
       found.sort(
         (a, b) =>
@@ -350,7 +362,10 @@ export async function syncBigNights(
       for (const { candidate, card } of found) {
         const tonight = nights.get(candidate.sportsDay) ?? 0
         if (tonight >= CARDS_A_NIGHT) continue
-        await db.insert(fantasyBigNights).values(card).onConflictDoNothing()
+        await db
+          .insert(fantasyBigNights)
+          .values(s.row(fantasyBigNights, card))
+          .onConflictDoNothing()
         nights.set(candidate.sportsDay, tonight + 1)
         shownTonight.add(`${candidate.sportsDay}:${candidate.playerId}`)
         made++

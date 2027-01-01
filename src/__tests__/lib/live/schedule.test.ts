@@ -242,10 +242,10 @@ describe.skipIf(!isBun)('syncLeague', () => {
     // …tracked only once that Prediction is open.
     expect(tracked.map((t) => t.gameId)).not.toContain(g1.id)
     sqlite.run(
-      "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('p1','u1','M1','single','yes','One',1,1,'open','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z')",
+      "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~p1','u1','M1','single','yes','One',1,1,'open','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z')",
     )
     sqlite.run(
-      `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id) VALUES ('p1',0,'M1','E1','yes','One','${g1.id}')`,
+      `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title,game_id) VALUES ('u1~p1',0,'M1','E1','yes','One','${g1.id}')`,
     )
     tracked = []
     await syncCfb()

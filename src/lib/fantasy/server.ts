@@ -80,6 +80,7 @@ import { viewerMiddleware } from '@/lib/viewer/middleware'
 import { getCloudflareEnv } from '@/lib/db'
 import { espnAccounts, fantasyLeagues, sleeperAccounts } from '@/lib/db/schema'
 import { refreshFantasy } from '@/lib/live/refreshNow'
+import { sealer } from '@/lib/sealed/keys'
 import { UserError } from '@/lib/userError'
 
 export type { WhoHasRecord, WhoHasView } from './extrasRead'
@@ -169,26 +170,29 @@ export const addFantasyLeague = createServerFn({ method: 'POST' })
     z.object({ url: z.string().trim().max(500) }).parse(data),
   )
   .handler(async ({ data, context: { db, viewerId } }) => {
+    const s = await sealer(db, viewerId)
     const sleeperId = /sleeper\.(?:com|app)\/leagues\/(\d+)/.exec(data.url)?.[1]
     if (sleeperId) {
       const account = await db
-        .select()
+        .select({ viewerId: sleeperAccounts.viewerId })
         .from(sleeperAccounts)
         .where(eq(sleeperAccounts.viewerId, viewerId))
         .get()
       if (!account) throw new UserError('Connect Sleeper first.')
       await db
         .insert(fantasyLeagues)
-        .values({
-          id: sleeperLeagueRowId(viewerId, sleeperId),
-          viewerId,
-          sport: 'football',
-          provider: 'sleeper',
-          leagueId: sleeperId,
-          season: new Date().getUTCFullYear(),
-          name: `League ${sleeperId}`,
-          updatedAt: new Date().toISOString(),
-        })
+        .values(
+          s.row(fantasyLeagues, {
+            id: sleeperLeagueRowId(viewerId, sleeperId),
+            viewerId,
+            sport: 'football',
+            provider: 'sleeper',
+            leagueId: sleeperId,
+            season: new Date().getUTCFullYear(),
+            name: `League ${sleeperId}`,
+            updatedAt: new Date().toISOString(),
+          }),
+        )
         .onConflictDoUpdate({
           target: fantasyLeagues.id,
           set: { enabled: true },
@@ -208,26 +212,31 @@ export const addFantasyLeague = createServerFn({ method: 'POST' })
     const id = leagueRowId(viewerId, parsed.sport, parsed.leagueId)
     await db
       .insert(fantasyLeagues)
-      .values({
-        id,
-        viewerId,
-        sport: parsed.sport,
-        leagueId: parsed.leagueId,
-        season: seasonOf(parsed.sport, new Date()),
-        teamId: parsed.teamId,
-        name: `League ${parsed.leagueId}`,
-        enabled: true,
-        updatedAt: new Date().toISOString(),
-      })
+      .values(
+        s.row(fantasyLeagues, {
+          id,
+          viewerId,
+          sport: parsed.sport,
+          leagueId: parsed.leagueId,
+          season: seasonOf(parsed.sport, new Date()),
+          teamId: parsed.teamId,
+          name: `League ${parsed.leagueId}`,
+          enabled: true,
+          updatedAt: new Date().toISOString(),
+        }),
+      )
       .onConflictDoUpdate({
         target: fantasyLeagues.id,
         set: { enabled: true },
       })
-    const row = (await db
-      .select()
-      .from(fantasyLeagues)
-      .where(eq(fantasyLeagues.id, id))
-      .get())!
+    const row = s.open(
+      fantasyLeagues,
+      (await db
+        .select()
+        .from(fantasyLeagues)
+        .where(s.is(fantasyLeagues.id, id))
+        .get())!,
+    )
     try {
       await syncLeague(db, session, row)
     } catch (error) {
@@ -423,16 +432,20 @@ export const getPlayerRosters = createServerFn({ method: 'GET' })
 
 /** One of the Viewer's leagues, by its row id. */
 async function viewerLeague(db: Database, viewerId: string, leagueId: string) {
-  return db
-    .select()
-    .from(fantasyLeagues)
-    .where(
-      and(
-        eq(fantasyLeagues.id, leagueId),
-        eq(fantasyLeagues.viewerId, viewerId),
-      ),
-    )
-    .get()
+  const s = await sealer(db, viewerId)
+  return s.maybe(
+    fantasyLeagues,
+    await db
+      .select()
+      .from(fantasyLeagues)
+      .where(
+        and(
+          s.is(fantasyLeagues.id, leagueId),
+          eq(fantasyLeagues.viewerId, viewerId),
+        ),
+      )
+      .get(),
+  )
 }
 
 /**

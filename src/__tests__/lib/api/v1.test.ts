@@ -646,7 +646,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
         syncedAt: `${DAY}T12:00:00Z`,
       } as never)
       await db.insert(predictions).values({
-        id: 'pr_1',
+        id: 'u1~pr_1',
         viewerId: 'u1',
         marketTicker: 'KXNFLGAME-26OCT17AB-B',
         kind: 'single',
@@ -664,7 +664,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       const native = predictionsSchema.parse(await res.json())
       expect(native.linked).toBe(true)
       expect(native.connection?.keyId).toBe('key-0001')
-      expect(native.predictions.map((p) => p.id)).toEqual(['pr_1'])
+      expect(native.predictions.map((p) => p.id)).toEqual(['u1~pr_1'])
 
       const views = (await import(
         // @ts-expect-error The Start compiler's provider split is a query, not a TS path.
@@ -710,7 +710,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
       } as never)
       await db.insert(fantasyLeagues).values([
         {
-          id: 'fl_1',
+          id: 'u1~fl_1',
           viewerId: 'u1',
           sport: 'football',
           leagueId: '123',
@@ -741,7 +741,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
           updatedAt: `${DAY}T12:00:00Z`,
         },
         {
-          id: 'fl_other',
+          id: 'u2~fl_other',
           viewerId: 'u2',
           sport: 'football',
           leagueId: '456',
@@ -756,12 +756,15 @@ describe.skipIf(!isBun)('/api/v1', () => {
       )
       expect(fantasy.linked).toBe(true)
       expect(fantasy.espn?.status).toBe('ok')
-      expect(fantasy.leagues.map((l) => l.id)).toEqual(['fl_1'])
+      expect(fantasy.leagues.map((l) => l.id)).toEqual(['u1~fl_1'])
       expect(fantasy.leagues[0]?.matchup?.mine.lineup[0]?.name).toBe(
         'Some Receiver',
       )
 
-      const res = await serveApiV1(get('/api/v1/fantasy/fl_1', bearer()), env)
+      const res = await serveApiV1(
+        get('/api/v1/fantasy/u1~fl_1', bearer()),
+        env,
+      )
       expect(res.status).toBe(200)
       const page = fantasyLeaguePageSchema.parse(await res.json())
       expect(page.standings?.rows[0]?.streak).toBe('W2')
@@ -779,13 +782,13 @@ describe.skipIf(!isBun)('/api/v1', () => {
       expect(page).toEqual(
         (
           await asWeb(server.getFantasyLeague_createServerFn_handler, {
-            leagueId: 'fl_1',
+            leagueId: 'u1~fl_1',
           })
         ).result,
       )
 
       // Another Viewer's league, or none, is not found.
-      for (const id of ['fl_other', 'fl_nope']) {
+      for (const id of ['u2~fl_other', 'u1~fl_nope']) {
         const missing = await serveApiV1(
           get(`/api/v1/fantasy/${id}`, bearer()),
           env,
@@ -799,7 +802,7 @@ describe.skipIf(!isBun)('/api/v1', () => {
         '/api/v1/predictions',
         '/api/v1/predictions/record',
         '/api/v1/fantasy',
-        '/api/v1/fantasy/fl_1',
+        '/api/v1/fantasy/u1~fl_1',
       ]) {
         const res = await serveApiV1(
           new Request(`${BASE}${path}`, { method: 'POST', headers: bearer() }),

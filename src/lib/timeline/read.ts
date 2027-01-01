@@ -6,7 +6,7 @@
 
 import { aliasedTable, and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
-import { coverageWhere } from './coverage'
+import { coverageWhere, readStarters } from './coverage'
 import { resolveScope } from './scopes'
 import { currentCursor } from './cursor'
 import { viewerReads } from './viewerReads'
@@ -79,10 +79,11 @@ export async function readTimeline(
   // The Scope and the Stakes read some of the same rows: once each here.
   const reads = viewerReads({ db, viewer })
   // The cursor first: every change up to it is committed, so in the page.
-  const [cursor, { follows, setup }, stakes] = await Promise.all([
+  const [cursor, { follows, setup }, stakes, starters] = await Promise.all([
     currentCursor(db),
     resolveScope({ db, viewer }, scope, reads),
     readStakeIndex({ db, viewer }, reads),
+    scope === 'fantasy' ? readStarters(db, viewer.id) : null,
   ])
   const read = {
     sportsDay,
@@ -95,7 +96,7 @@ export async function readTimeline(
   }
   const covered = coverageWhere(follows, {
     includeRoutine: data.includeRoutine,
-    viewerId: viewer.id,
+    starters,
   })
   if (!covered) return { ...read, items: [], nextBefore: null }
 

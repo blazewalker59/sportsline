@@ -4,9 +4,14 @@
  * only.
  */
 
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, not } from 'drizzle-orm'
 import { markets as fetchMarkets } from './client'
-import { dollars, rememberMarkets, settlementOf } from './markets'
+import {
+  MARKET_PRICES,
+  dollars,
+  rememberMarkets,
+  settlementOf,
+} from './markets'
 import { loadMarketReader } from './portfolio'
 import { bookChance, predictionYesChance } from './pricing'
 import type { KalshiMarket } from './client'
@@ -18,6 +23,7 @@ import {
   predictionLegs,
   predictions,
 } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 /**
  * Latest prices for every market an open Prediction depends on, plus a
@@ -40,9 +46,10 @@ export async function refreshPrices(
   viewerId?: string,
 ): Promise<number> {
   const db = dbFromD1(env.DB)
-  const open = await db
+  const s = await sealer(db, viewerId ?? 'everyone')
+  const openRows = await db
     .select({
-      ticker: predictions.marketTicker,
+      marketTicker: predictions.marketTicker,
       id: predictions.id,
       viewerId: predictions.viewerId,
       kind: predictions.kind,
@@ -54,7 +61,11 @@ export async function refreshPrices(
         viewerId ? eq(predictions.viewerId, viewerId) : undefined,
       ),
     )
-  if (open.length === 0) return 0
+  if (openRows.length === 0) return 0
+  const open = openRows.map((row) => {
+    const { marketTicker: ticker, ...p } = s.open(predictions, row)
+    return { ticker, ...p }
+  })
   // In parts: D1 binds at most 100 parameters.
   const legs: Array<{
     ticker: string
@@ -63,19 +74,24 @@ export async function refreshPrices(
   }> = []
   for (let i = 0; i < open.length; i += 80) {
     legs.push(
-      ...(await db
-        .select({
-          ticker: predictionLegs.marketTicker,
-          predictionId: predictionLegs.predictionId,
-          side: predictionLegs.side,
-        })
-        .from(predictionLegs)
-        .where(
-          inArray(
-            predictionLegs.predictionId,
-            open.slice(i, i + 80).map((o) => o.id),
-          ),
-        )),
+      ...(
+        await db
+          .select()
+          .from(predictionLegs)
+          .where(
+            s.any(
+              predictionLegs.predictionId,
+              open.slice(i, i + 80).map((o) => o.id),
+            ),
+          )
+      ).map((row) => {
+        const l = s.open(predictionLegs, row)
+        return {
+          ticker: l.marketTicker,
+          predictionId: l.predictionId,
+          side: l.side,
+        }
+      }),
     )
   }
   const at = new Date().toISOString().slice(0, 16)
@@ -116,14 +132,17 @@ export async function refreshPrices(
   // A point of history for each Prediction's own market, from everything
   // just stored: a Combo's from its Legs (its own book is empty).
   const tickers = [...new Set([...own, ...legs.map((l) => l.ticker)])]
-  const stored = new Map<string, typeof kalshiMarkets.$inferSelect>()
-  for (let i = 0; i < tickers.length; i += 80) {
-    for (const m of await db
-      .select()
-      .from(kalshiMarkets)
-      .where(inArray(kalshiMarkets.ticker, tickers.slice(i, i + 80))))
-      stored.set(m.ticker, m)
-  }
+  const stored = new Map(
+    (
+      await db
+        .select(MARKET_PRICES)
+        .from(kalshiMarkets)
+        .where(s.any(kalshiMarkets.ticker, tickers))
+    ).map((row) => {
+      const m = s.open(kalshiMarkets, row)
+      return [m.ticker, m]
+    }),
+  )
   const points = new Map<string, number>()
   for (const o of open) {
     if (!fresh.has(o.viewerId)) continue
@@ -147,7 +166,7 @@ export async function refreshPrices(
   for (let i = 0; i < rows.length; i += 30) {
     await db
       .insert(kalshiPrices)
-      .values(rows.slice(i, i + 30))
+      .values(s.rows(kalshiPrices, rows.slice(i, i + 30)))
       .onConflictDoNothing()
   }
   if (failures.length > 0) throw failures[0]
@@ -169,10 +188,20 @@ export async function pruneHistory(
   env: Pick<CloudflareEnv, 'DB'>,
 ): Promise<void> {
   const db = dbFromD1(env.DB)
-  const watched = db
-    .select({ ticker: predictions.marketTicker })
-    .from(predictions)
+  const s = await sealer(db, 'everyone')
+  const watched = s
+    .opened(
+      predictions,
+      await db
+        .select({
+          id: predictions.id,
+          viewerId: predictions.viewerId,
+          marketTicker: predictions.marketTicker,
+        })
+        .from(predictions),
+    )
+    .map((p) => p.marketTicker)
   await db
     .delete(kalshiPrices)
-    .where(sql`${kalshiPrices.ticker} not in ${watched}`)
+    .where(not(s.any(kalshiPrices.ticker, [...new Set(watched)])))
 }

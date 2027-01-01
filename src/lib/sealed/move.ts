@@ -7,7 +7,7 @@
  * takes. Says counts, never contents. Server only.
  */
 
-import { and, eq, getTableColumns, getTableName, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, getTableName, or, sql } from 'drizzle-orm'
 import { sealer, setState, stateOf } from './keys'
 import { SEALED_TABLES, SHARED, isShared } from './tables'
 import type { SQL } from 'drizzle-orm'
@@ -16,10 +16,18 @@ import type { BatchItem } from 'drizzle-orm/batch'
 import type { SealedTable } from './tables'
 import type { Sealer } from './sealer'
 import type { Database } from '@/lib/db'
-import { alertMarks, kalshiPrices, plainRows } from '@/lib/db/schema'
+import {
+  alertMarks,
+  fantasyMoves,
+  kalshiPrices,
+  lineupChanges,
+  plainRows,
+} from '@/lib/db/schema'
 
 /** Rows a batch: each is two statements, and a league's can be large. */
-const BATCH = 20
+const BATCH = 50
+/** Markets a batch: each one's price history moves whole. */
+const MARKETS = 20
 
 type Row = Record<string, unknown>
 type Columns = Record<string, SQLiteColumn>
@@ -44,11 +52,30 @@ function theirs(table: SQLiteTable, spec: SealedTable, owner: string) {
   return and(sql`${c[id]} >= ${`${owner}~`}`, sql`${c[id]} < ${`${owner}\x7f`}`)
 }
 
-/** Rows still in the form they're being moved from. */
+/** Every column holding something sealed, and how it then begins. */
+const sealedColumns = (spec: SealedTable): Array<[string, RegExp, string]> => [
+  ...Object.keys(spec.matches ?? {}).map((c): [string, RegExp, string] => [
+    c,
+    /^m1\./,
+    'm1.',
+  ]),
+  ...[...(spec.seals ?? []), ...(spec.box ? [spec.box.into] : [])].map(
+    (c): [string, RegExp, string] => [c, /^s1\./, 's1.'],
+  ),
+]
+
+/** Rows with anything still in the form it's being moved from. */
 function unmoved(table: SQLiteTable, spec: SealedTable, way: Way): SQL {
-  const told = columnsOf(table)[spec.told]
-  const sealed = sql`(substr(${told}, 1, 3) in ('s1.', 'm1.') or substr(${told}, 1, 4) = '"s1.')`
-  return way === 'seal' ? sql`not ${sealed}` : sealed
+  const c = columnsOf(table)
+  return or(
+    ...sealedColumns(spec).map(([name, , start]) => {
+      // JSON columns keep it in quotes.
+      const sealed = sql`ltrim(substr(${c[name]}, 1, 4), '"') like ${`${start}%`}`
+      return way === 'seal'
+        ? sql`(${c[name]} is not null and not ${sealed})`
+        : sealed
+    }),
+  )!
 }
 
 const primaryOf = (table: SQLiteTable, spec: SealedTable, row: Row): SQL =>
@@ -119,7 +146,14 @@ function moveRow(
       out.push(db.delete(table).where(where))
     return out
   }
-  out.push(db.insert(table).values(to).onConflictDoNothing())
+  // One made afresh since (a league found again, a Prediction synced) has
+  // none of what was chosen or first seen: this one's stands.
+  out.push(
+    db
+      .insert(table)
+      .values(to)
+      .onConflictDoUpdate({ target: columnsOf(table).id, set: to }),
+  )
   for (const [child, c] of SEALED_TABLES)
     if (c.ids?.[childKey] && child !== table) {
       // Kept without a foreign key: moved with its own rows instead.
@@ -144,6 +178,7 @@ async function moveTable(
   owner: string,
   way: Way,
   copies: boolean,
+  until = Infinity,
 ): Promise<number> {
   const [table, spec] = entry
   let moved = 0
@@ -153,8 +188,11 @@ async function moveTable(
       .from(table)
       .where(and(theirs(table, spec, owner), unmoved(table, spec, way)))
       .limit(BATCH)
-    if (rows.length === 0) return moved
+    if (rows.length === 0 || Date.now() > until) return moved
     const queries = rows.flatMap((row) => {
+      for (const c of Object.keys(spec.ids ?? {}))
+        if (!String(row[c]).startsWith(`${owner}~`))
+          throw new Error(`${getTableName(table)}: an id doesn’t say whose`)
       // Its parent may have moved first: whatever form its id is in.
       const plain = s.open(table, row)
       const to =
@@ -170,6 +208,38 @@ async function moveTable(
 
 const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * Is a lineup change or roster move of theirs on its way to ESPN? A league
+ * sends one at a time, told by its id, which is about to change.
+ */
+async function sending(db: Database, owner: string): Promise<boolean> {
+  const found = await Promise.all([
+    db
+      .select({ id: lineupChanges.id })
+      .from(lineupChanges)
+      .where(
+        and(
+          eq(lineupChanges.viewerId, owner),
+          eq(lineupChanges.status, 'sending'),
+        ),
+      )
+      .limit(1)
+      .get(),
+    db
+      .select({ id: fantasyMoves.id })
+      .from(fantasyMoves)
+      .where(
+        and(
+          eq(fantasyMoves.viewerId, owner),
+          eq(fantasyMoves.status, 'sending'),
+        ),
+      )
+      .limit(1)
+      .get(),
+  ])
+  return found.some(Boolean)
+}
 
 /** Which Alerts were sent: their keys name Predictions. */
 async function moveMarks(
@@ -203,7 +273,12 @@ async function moveMarks(
 }
 
 /** Price history, by market: a market's points all change together. */
-async function movePrices(db: Database, s: Sealer, way: Way): Promise<number> {
+async function movePrices(
+  db: Database,
+  s: Sealer,
+  way: Way,
+  until = Infinity,
+): Promise<number> {
   const rows = await db
     .selectDistinct({ ticker: kalshiPrices.ticker })
     .from(kalshiPrices)
@@ -212,11 +287,11 @@ async function movePrices(db: Database, s: Sealer, way: Way): Promise<number> {
         ? sql`substr(${kalshiPrices.ticker}, 1, 3) <> 'm1.'`
         : sql`substr(${kalshiPrices.ticker}, 1, 3) = 'm1.'`,
     )
-  for (const row of rows) {
+  const moves = rows.map((row) => {
     const to =
       way === 'seal' ? s.row(kalshiPrices, row) : s.open(kalshiPrices, row)
     const from = eq(kalshiPrices.ticker, row.ticker)
-    await batch(db, [
+    return [
       // A minute already there in the form it's going to was written since.
       db
         .delete(kalshiPrices)
@@ -227,13 +302,42 @@ async function movePrices(db: Database, s: Sealer, way: Way): Promise<number> {
           ),
         ),
       db.update(kalshiPrices).set({ ticker: to.ticker }).where(from),
-    ])
-  }
-  return rows.length
+    ]
+  })
+  let moved = 0
+  for (; moved < moves.length && Date.now() <= until; moved += MARKETS)
+    await batch(db, moves.slice(moved, moved + MARKETS).flat())
+  return Math.min(moved, moves.length)
 }
 
 const tablesOf = (owner: string) =>
   SEALED_TABLES.filter(([, spec]) => isShared(spec) === (owner === SHARED))
+
+/**
+ * Begin, or take up, a move: true once `settleMs` have gone by since it
+ * began. Until then something already running may still write the old form,
+ * so a pass is made again before the move is called done.
+ */
+async function begin(
+  db: Database,
+  owner: string,
+  state: 'moving' | 'opening',
+  settleMs: number,
+): Promise<boolean> {
+  const now = await stateOf(db, owner)
+  if (now?.state === (state === 'moving' ? 'sealed' : 'plain')) return true
+  if (now?.state !== state) await setState(db, owner, state)
+  const since = now?.state === state ? Date.parse(now.since) : Date.now()
+  return Date.now() - since >= settleMs
+}
+
+interface MoveOptions {
+  copies?: boolean
+  /** Long enough for whatever was running when it began to have finished. */
+  settleMs?: number
+  /** Stop after this long, and take it up again on the next pass. */
+  budgetMs?: number
+}
 
 /**
  * Seal everything a person has (or, for `*`, the shared markets), setting
@@ -242,28 +346,32 @@ const tablesOf = (owner: string) =>
 export async function sealAll(
   db: Database,
   owner: string,
-  { copies = true }: { copies?: boolean } = {},
+  { copies = true, settleMs = 0, budgetMs = Infinity }: MoveOptions = {},
 ): Promise<Record<string, number>> {
   const counts: Record<string, number> = {}
-  if ((await stateOf(db, owner)) !== 'sealed')
-    await setState(db, owner, 'moving')
+  const was = (await stateOf(db, owner))?.state
+  if (was !== 'sealed' && was !== 'moving' && (await sending(db, owner)))
+    return counts
+  const settled = await begin(db, owner, 'moving', settleMs)
   const s = await sealer(db, owner)
+  const until = Date.now() + budgetMs
   // Rows with children first: they move with them.
   for (const entry of tablesOf(owner)) {
     const name = getTableName(entry[0])
     counts[name] =
       entry[0] === kalshiPrices
-        ? await movePrices(db, s, 'seal')
-        : await moveTable(db, s, entry, owner, 'seal', copies)
+        ? await movePrices(db, s, 'seal', until)
+        : await moveTable(db, s, entry, owner, 'seal', copies, until)
   }
   if (owner !== SHARED)
     counts.alert_marks = await moveMarks(db, s, owner, 'seal')
+  if (Date.now() > until) return counts
   const left = await check(db, owner)
   if (left.plain > 0 || left.unopened > 0)
     throw new Error(
       `Not all sealed: ${left.plain} plain, ${left.unopened} won’t open`,
     )
-  await setState(db, owner, 'sealed')
+  if (settled && was !== 'sealed') await setState(db, owner, 'sealed')
   return counts
 }
 
@@ -271,18 +379,21 @@ export async function sealAll(
 export async function openAll(
   db: Database,
   owner: string,
+  { settleMs = 0, budgetMs = Infinity }: Omit<MoveOptions, 'copies'> = {},
 ): Promise<Record<string, number>> {
   const counts: Record<string, number> = {}
   if ((await stateOf(db, owner)) === null) return counts
-  await setState(db, owner, 'plain')
+  const settled = await begin(db, owner, 'opening', settleMs)
+  const until = Date.now() + budgetMs
   const s = await sealer(db, owner)
   for (const entry of tablesOf(owner))
     counts[getTableName(entry[0])] =
       entry[0] === kalshiPrices
-        ? await movePrices(db, s, 'open')
-        : await moveTable(db, s, entry, owner, 'open', false)
+        ? await movePrices(db, s, 'open', until)
+        : await moveTable(db, s, entry, owner, 'open', false, until)
   if (owner !== SHARED)
     counts.alert_marks = await moveMarks(db, s, owner, 'open')
+  if (settled && Date.now() <= until) await setState(db, owner, 'plain')
   return counts
 }
 
@@ -332,8 +443,12 @@ export async function check(db: Database, owner: string): Promise<Checked> {
         .offset(offset)
       for (const row of rows) {
         out.rows++
-        const told = String(row[spec.told])
-        if (!/^(?:s1|m1)\./.test(told)) out.plain++
+        if (
+          sealedColumns(spec).some(
+            ([col, form]) => row[col] !== null && !form.test(String(row[col])),
+          )
+        )
+          out.plain++
         try {
           const plain = s.open(table, row)
           opened.set(
@@ -387,7 +502,7 @@ export async function clearCopies(
     owner === SHARED
       ? sql`${plainRows.viewerId} is null`
       : eq(plainRows.viewerId, owner)
-  if ((await stateOf(db, owner)) !== 'sealed')
+  if ((await stateOf(db, owner))?.state !== 'sealed')
     throw new Error('Not sealed: the copies stay')
   const { plain, unopened } = await check(db, owner)
   if (plain > 0 || unopened > 0)

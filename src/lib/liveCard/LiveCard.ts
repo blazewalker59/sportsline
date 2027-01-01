@@ -48,6 +48,7 @@ import { reportError } from '@/lib/ops/errors'
 import { phoneOf, sendApns } from '@/lib/push/apns'
 import { alertSenders, forgetDevices } from '@/lib/push/send'
 import { PushFailures } from '@/lib/push/failures'
+import { registerSealing, sealer } from '@/lib/sealed/keys'
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -225,6 +226,11 @@ function currentOf(s: Saved, p: Phone | undefined): CurrentCard {
 const isBasketball = (league: string) => /^(?:nba|cbb)$/i.test(league)
 
 export class LiveCard extends DurableObject<CloudflareEnv> {
+  constructor(ctx: DurableObjectState, env: CloudflareEnv) {
+    super(ctx, env)
+    registerSealing(env)
+  }
+
   private saved: Promise<Saved> | null = null
   private running: Promise<unknown> = Promise.resolve()
   /** Their account was deleted: nothing is sent or kept again. */
@@ -398,9 +404,10 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
   forget(): Promise<void> {
     this.forgotten = true
     return this.exclusive(async () => {
-      const s = await this.ctx.storage.get<Saved>(STATE_KEY)
+      const viewerId = await this.ctx.storage.get<string>(VIEWER_KEY)
+      const s = viewerId && (await this.stored(viewerId))
       try {
-        for (const p of Object.values(s?.phones ?? {}))
+        for (const p of Object.values(s ? s.phones : {}))
           for (const card of [p.next, p.card])
             if (card) await this.end(p, card, 'off', Date.now())
       } finally {
@@ -1161,7 +1168,7 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
       if ((await this.ctx.storage.get<string>(VIEWER_KEY)) !== viewerId)
         await this.ctx.storage.put(VIEWER_KEY, viewerId)
       return (
-        (await this.ctx.storage.get<Saved>(STATE_KEY)) ?? {
+        (await this.stored(viewerId)) ?? {
           games: {},
           phones: {},
           moments: {},
@@ -1176,8 +1183,25 @@ export class LiveCard extends DurableObject<CloudflareEnv> {
     return this.saved
   }
 
-  private save(s: Saved): Promise<void> {
-    return this.ctx.storage.put(STATE_KEY, s)
+  /** What a card shows is what somebody has: sealed as their rows are. */
+  private async stored(viewerId: string): Promise<Saved | undefined> {
+    const s = await sealer(dbFromD1(this.env.DB), viewerId)
+    return s.openValue(
+      viewerId,
+      'live_card',
+      await this.ctx.storage.get(STATE_KEY),
+    ) as Saved | undefined
+  }
+
+  private async save(s: Saved): Promise<void> {
+    const viewerId = await this.ctx.storage.get<string>(VIEWER_KEY)
+    // Forgotten meanwhile: nothing is kept again.
+    if (!viewerId) return
+    const seal = await sealer(dbFromD1(this.env.DB), viewerId)
+    await this.ctx.storage.put(
+      STATE_KEY,
+      seal.sealValue(viewerId, 'live_card', s),
+    )
   }
 
   /** One push at a time, in order: input gates don't hold across a fetch. */

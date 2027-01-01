@@ -17,7 +17,8 @@ import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core'
 import type { Keys } from './cipher'
 import type { MatchKind, SealedTable } from './tables'
 
-export type RowState = 'moving' | 'sealed' | 'plain'
+/** `moving`: being sealed. `opening`: being taken back out. */
+export type RowState = 'moving' | 'sealed' | 'opening' | 'plain'
 
 export interface Held {
   keys: Keys
@@ -85,8 +86,7 @@ export class Sealer {
     const place = placeOf(table, spec, row)
     const owner = this.ownerOf(spec, row, table)
     for (const [c, kind] of Object.entries(spec.ids ?? {}))
-      if (typeof row[c] === 'string')
-        out[c] = `${owner}~${keys.match(splitId(row[c])[1], kind)}`
+      if (typeof row[c] === 'string') out[c] = sealId(keys, owner, row[c], kind)
     for (const [c, kind] of Object.entries(spec.matches ?? {}))
       if (row[c] !== null && row[c] !== undefined)
         out[c] = keys.match(String(row[c]), kind)
@@ -216,7 +216,7 @@ export class Sealer {
     const h = this.held.get(whose)
     if (!h) return [value]
     const sealed = id
-      ? `${whose}~${h.keys.match(splitId(value)[1], kind)}`
+      ? sealId(h.keys, whose, value, kind)
       : h.keys.match(value, kind)
     return h.state === 'sealed' ? [sealed] : [sealed, value]
   }
@@ -269,7 +269,7 @@ export class Sealer {
 
   private writing(owner: string): Keys | null {
     const h = this.held.get(owner)
-    return h && h.state !== 'plain' ? h.keys : null
+    return h && (h.state === 'moving' || h.state === 'sealed') ? h.keys : null
   }
 
   private reading(owner: string, table?: SQLiteTable): Keys {
@@ -284,6 +284,19 @@ export class Sealer {
 
 /** Nothing sealed, nothing to open. */
 export const PLAIN = new Sealer()
+
+/** An id that doesn't start with whose it is names nothing: left alone. */
+function sealId(
+  keys: Keys,
+  owner: string,
+  id: string,
+  kind: MatchKind,
+): string {
+  const [whose, rest] = splitId(id)
+  return whose === owner && rest && !isMatch(rest)
+    ? `${owner}~${keys.match(rest, kind)}`
+    : id
+}
 
 function openId(keys: Keys, id: string, kind: MatchKind): string {
   const [owner, rest] = splitId(id)

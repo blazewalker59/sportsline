@@ -8,7 +8,15 @@
  * Kalshi. Server-only.
  */
 
-import { aliasedTable, and, desc, eq, gte, inArray } from 'drizzle-orm'
+import {
+  aliasedTable,
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  gte,
+  inArray,
+} from 'drizzle-orm'
 import { legStatus } from './legState'
 import { progressOf } from './props'
 import {
@@ -37,6 +45,7 @@ import {
   teams,
 } from '@/lib/db/schema'
 import { toGameSummary } from '@/lib/live/rows'
+import { sealer } from '@/lib/sealed/keys'
 
 export type LegView = z.output<typeof legViewSchema>
 
@@ -60,7 +69,8 @@ export async function readPredictions(
   }: { openOnly?: boolean; id?: string; overSince?: string } = {},
 ): Promise<Array<PredictionView>> {
   const viewerId = viewer.id
-  const only = id === undefined ? undefined : eq(predictions.id, id)
+  const s = await sealer(db, viewerId)
+  const only = id === undefined ? undefined : s.is(predictions.id, id)
   const [open, settled] = await Promise.all([
     overSince !== undefined
       ? []
@@ -93,22 +103,26 @@ export async function readPredictions(
           .orderBy(desc(predictions.settledAt), desc(predictions.updatedAt))
           .limit(SETTLED_SHOWN),
   ])
-  const all = [...open, ...settled]
+  const all = s.opened(predictions, [...open, ...settled])
   if (all.length === 0) return []
   const ids = all.map((p) => p.id)
 
   // In parts: D1 binds at most 100 parameters, and history grows.
-  const legs = await inChunks(ids, (part) =>
-    db
-      .select({
-        leg: predictionLegs,
-        playerName: players.name,
-      })
-      .from(predictionLegs)
-      .leftJoin(players, eq(players.id, predictionLegs.playerId))
-      .where(inArray(predictionLegs.predictionId, part))
-      .orderBy(predictionLegs.predictionId, predictionLegs.position),
-  )
+  const legs = s
+    .opened(
+      predictionLegs,
+      await inChunks(ids, (part) =>
+        db
+          .select()
+          .from(predictionLegs)
+          .where(s.any(predictionLegs.predictionId, part))
+          .orderBy(predictionLegs.predictionId, predictionLegs.position),
+      ),
+    )
+    .map((leg) => ({ leg }))
+  const playerIds = [
+    ...new Set(legs.flatMap((l) => (l.leg.playerId ? [l.leg.playerId] : []))),
+  ]
   const tickers = [
     ...new Set([
       ...all.map((p) => p.marketTicker),
@@ -120,12 +134,15 @@ export async function readPredictions(
   ]
   const away = aliasedTable(teams, 'away')
   const home = aliasedTable(teams, 'home')
-  const [marketRows, gameRows, history] = await Promise.all([
+  const [marketRows, playerRows, gameRows, history] = await Promise.all([
     inChunks(tickers, (part) =>
+      db.select().from(kalshiMarkets).where(s.any(kalshiMarkets.ticker, part)),
+    ),
+    inChunks(playerIds, (part) =>
       db
-        .select()
-        .from(kalshiMarkets)
-        .where(inArray(kalshiMarkets.ticker, part)),
+        .select({ id: players.id, name: players.name })
+        .from(players)
+        .where(inArray(players.id, part)),
     ),
     inChunks(gameIds, (part) =>
       db
@@ -135,23 +152,30 @@ export async function readPredictions(
         .innerJoin(home, eq(home.id, games.homeTeamId))
         .where(inArray(games.id, part)),
     ),
-    inChunks(openOnly ? [] : open.map((p) => p.marketTicker), (part) =>
-      db
-        .select()
-        .from(kalshiPrices)
-        .where(
-          and(
-            inArray(kalshiPrices.ticker, part),
-            gte(
-              kalshiPrices.at,
-              new Date(Date.now() - HISTORY_MS).toISOString().slice(0, 16),
+    inChunks(
+      openOnly
+        ? []
+        : all.flatMap((p) => (p.status === 'open' ? [p.marketTicker] : [])),
+      (part) =>
+        db
+          .select()
+          .from(kalshiPrices)
+          .where(
+            and(
+              s.any(kalshiPrices.ticker, part),
+              gte(
+                kalshiPrices.at,
+                new Date(Date.now() - HISTORY_MS).toISOString().slice(0, 16),
+              ),
             ),
-          ),
-        )
-        .orderBy(kalshiPrices.at),
+          )
+          .orderBy(kalshiPrices.at),
     ),
   ])
-  const marketBy = new Map(marketRows.map((m) => [m.ticker, m]))
+  const marketBy = new Map(
+    s.opened(kalshiMarkets, marketRows).map((m) => [m.ticker, m]),
+  )
+  const playerNames = new Map(playerRows.map((p) => [p.id, p.name]))
   const gameBy = new Map(
     gameRows.map((r) => [r.game.id, toGameSummary(r.game, r.away, r.home)]),
   )
@@ -164,7 +188,7 @@ export async function readPredictions(
     chance === null ? null : side === 'yes' ? chance : 1 - chance
   // Each Prediction's Legs and each market's history, in their order.
   const legsOf = groupBy(legs, (l) => l.leg.predictionId)
-  const historyOf = groupBy(history, (h) => h.ticker)
+  const historyOf = groupBy(s.opened(kalshiPrices, history), (h) => h.ticker)
 
   return all.map((p): PredictionView => {
     const m = marketBy.get(p.marketTicker)
@@ -229,7 +253,7 @@ export async function readPredictions(
         at: h.at,
         chance: p.side === 'yes' ? h.chance : 1 - h.chance,
       })),
-      legs: own.map(({ leg, playerName }) => {
+      legs: own.map(({ leg }) => {
         const lm = marketBy.get(leg.marketTicker)
         const game = leg.gameId ? (gameBy.get(leg.gameId) ?? null) : null
         return {
@@ -240,7 +264,7 @@ export async function readPredictions(
           ...legStatus(leg.side, lm?.result),
           game,
           playerId: leg.playerId,
-          playerName,
+          playerName: playerNames.get(leg.playerId ?? '') ?? null,
           teamId: leg.teamId,
           progress: game
             ? progressOf({
@@ -291,41 +315,52 @@ export async function readPredictionRecord({
   viewer,
 }: Pick<ViewerContext, 'db' | 'viewer'>): Promise<Array<RecordEntry>> {
   const viewerId = viewer.id
-  // One trip to D1 however many there are: the Legs by the Viewer, not by
-  // each Prediction's id.
+  // Two trips to D1 however many there are: the Legs by the Viewer, not by
+  // each Prediction's id, then how their markets came out.
+  const s = await sealer(db, viewerId)
   const [rows, legs] = await Promise.all([
     db.select().from(predictions).where(eq(predictions.viewerId, viewerId)),
     db
-      .select({
-        predictionId: predictionLegs.predictionId,
-        eventTicker: predictionLegs.eventTicker,
-        side: predictionLegs.side,
-        playerId: predictionLegs.playerId,
-        result: kalshiMarkets.result,
-      })
+      .select(getTableColumns(predictionLegs))
       .from(predictions)
       .innerJoin(
         predictionLegs,
         eq(predictionLegs.predictionId, predictions.id),
       )
-      .leftJoin(
-        kalshiMarkets,
-        eq(kalshiMarkets.ticker, predictionLegs.marketTicker),
-      )
       .where(eq(predictions.viewerId, viewerId))
       .orderBy(predictionLegs.predictionId, predictionLegs.position),
   ])
+  const theirs = s.opened(predictionLegs, legs)
+  const results = new Map(
+    (theirs.length === 0
+      ? []
+      : await db
+          .select({
+            ticker: kalshiMarkets.ticker,
+            result: kalshiMarkets.result,
+          })
+          .from(kalshiMarkets)
+          .where(
+            s.any(kalshiMarkets.ticker, [
+              ...new Set(theirs.map((l) => l.marketTicker)),
+            ]),
+          )
+    ).map((row) => {
+      const m = s.open(kalshiMarkets, row)
+      return [m.ticker, m.result]
+    }),
+  )
   const legsOf = new Map<string, Array<RecordEntry['legs'][number]>>()
-  for (const l of legs) {
+  for (const l of theirs) {
     const list = legsOf.get(l.predictionId) ?? []
     list.push({
       series: l.eventTicker.split('-')[0],
       playerProp: l.playerId !== null,
-      status: legStatus(l.side, l.result).status,
+      status: legStatus(l.side, results.get(l.marketTicker)).status,
     })
     legsOf.set(l.predictionId, list)
   }
-  return rows.map((r) => ({
+  return s.opened(predictions, rows).map((r) => ({
     id: r.id,
     kind: r.kind,
     title: r.title,

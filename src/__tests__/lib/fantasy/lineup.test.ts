@@ -601,10 +601,17 @@ describe.skipIf(!isBun)('setting a lineup', () => {
     it('stops at the most an hour', async () => {
       const r = await change({ 4: 11 })
       await send(r)
+      const { lineupChanges } = await import('@/lib/db/schema')
+      const { sealer } = await import('@/lib/sealed/keys')
+      const s = await sealer(db, 'u1')
+      const sent = s.open(
+        lineupChanges,
+        (await db.select().from(lineupChanges).get())!,
+      )
       for (let i = 0; i < 59; i++)
-        sqlite.run(
-          `INSERT INTO lineup_changes SELECT 'x${i}', viewer_id, league_row_id, period, lands_on, moves, request, status, reason, device_token_id, device_name, created_at, updated_at FROM lineup_changes WHERE id = '${r.changeId}'`,
-        )
+        await db
+          .insert(lineupChanges)
+          .values(s.row(lineupChanges, { ...sent, id: `x${i}` }))
       await expect(send(await change({ 4: 12 }))).rejects.toThrow('this hour')
       expect(state.posts).toHaveLength(1)
     })

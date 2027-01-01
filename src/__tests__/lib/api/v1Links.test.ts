@@ -78,9 +78,9 @@ describe.skipIf(!isBun)('GET /api/v1/predictions/{id}/links', () => {
       "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u1','V','v@example.com',1,0,0),('u2','W','w@example.com',1,0,0)",
     )
     for (const [id, viewer, kind, events] of [
-      ['one', 'u1', 'single', [GAME]],
-      ['combo', 'u1', 'combo', [GAME, TOTAL]],
-      ['theirs', 'u2', 'single', [GAME]],
+      ['u1~one', 'u1', 'single', [GAME]],
+      ['u1~combo', 'u1', 'combo', [GAME, TOTAL]],
+      ['u2~theirs', 'u2', 'single', [GAME]],
     ] as const) {
       sqlite.run(
         `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('${id}','${viewer}','${id}','${kind}','yes','T',1,0.5,'open','','')`,
@@ -102,14 +102,14 @@ describe.skipIf(!isBun)('GET /api/v1/predictions/{id}/links', () => {
     state.events = { [GAME]: 'KXNFLWINNER' }
     const url = 'https://kalshi.com/markets/kxnflwinner/kxnflgame-26dec20kcbuf'
     const want = { market: url, portfolio: PORTFOLIO, legs: { [GAME]: url } }
-    expect(await links('one')).toEqual(want)
-    expect(await links('one')).toEqual(want)
+    expect(await links('u1~one')).toEqual(want)
+    expect(await links('u1~one')).toEqual(want)
     expect(state.reads).toEqual([GAME])
   })
 
   it('sends a Combo to the portfolio, leaving out a Leg it can’t read', async () => {
     state.events = { [TOTAL]: 'KXNFLTOTAL' }
-    expect(await links('combo')).toEqual({
+    expect(await links('u1~combo')).toEqual({
       market: null,
       portfolio: PORTFOLIO,
       legs: {
@@ -118,11 +118,11 @@ describe.skipIf(!isBun)('GET /api/v1/predictions/{id}/links', () => {
       },
     })
     // Kalshi not answering is a null, never an error.
-    expect((await links('one')).market).toBeNull()
+    expect((await links('u1~one')).market).toBeNull()
   })
 
   it('is a 404 for one that isn’t theirs, reading nothing', async () => {
-    for (const id of ['theirs', 'nope'])
+    for (const id of ['u2~theirs', 'u1~nope'])
       expect((await get(id)).status).toBe(404)
     expect(state.reads).toEqual([])
   })

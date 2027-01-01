@@ -7,9 +7,10 @@
  * Sleeper. Server-only.
  */
 
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { currentGuard } from './guard'
 import { currentLeaders } from './leaders'
+import { byLeagueOrder } from './leagueRow'
 import type { z } from 'zod'
 import type {
   espnConnectionSchema,
@@ -25,6 +26,7 @@ import {
   lineupGuards,
   sleeperAccounts,
 } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 type Reader = Pick<ViewerContext, 'db' | 'viewer'>
 
@@ -68,16 +70,21 @@ export async function readSleeperConnection({
   db,
   viewer,
 }: Reader): Promise<SleeperConnection | null> {
-  const row = await db
-    .select({
-      username: sleeperAccounts.username,
-      status: sleeperAccounts.status,
-      lastError: sleeperAccounts.lastError,
-      syncedAt: sleeperAccounts.syncedAt,
-    })
-    .from(sleeperAccounts)
-    .where(eq(sleeperAccounts.viewerId, viewer.id))
-    .get()
+  const s = await sealer(db, viewer.id)
+  const row = s.maybe(
+    sleeperAccounts,
+    await db
+      .select({
+        viewerId: sleeperAccounts.viewerId,
+        username: sleeperAccounts.username,
+        status: sleeperAccounts.status,
+        lastError: sleeperAccounts.lastError,
+        syncedAt: sleeperAccounts.syncedAt,
+      })
+      .from(sleeperAccounts)
+      .where(eq(sleeperAccounts.viewerId, viewer.id))
+      .get(),
+  )
   return row
     ? {
         username: row.username,
@@ -88,7 +95,7 @@ export async function readSleeperConnection({
     : null
 }
 
-export const LEAGUE_VIEW = {
+const LEAGUE_VIEW = {
   id: fantasyLeagues.id,
   sport: fantasyLeagues.sport,
   provider: fantasyLeagues.provider,
@@ -99,16 +106,19 @@ export const LEAGUE_VIEW = {
   lastError: fantasyLeagues.lastError,
   updatedAt: fantasyLeagues.updatedAt,
   matchup: fantasyLeagues.matchup,
-  guard: lineupGuards.read,
+  position: fantasyLeagues.position,
 }
 
-export function leagueView(
-  r: Pick<
-    typeof fantasyLeagues.$inferSelect,
-    Exclude<keyof typeof LEAGUE_VIEW, 'guard'>
-  > & { guard: GuardRead | null },
+const GUARD_VIEW = {
+  leagueRowId: lineupGuards.leagueRowId,
+  read: lineupGuards.read,
+}
+
+function leagueView(
+  r: Pick<typeof fantasyLeagues.$inferSelect, keyof typeof LEAGUE_VIEW>,
+  kept: GuardRead | null,
 ): FantasyLeagueView {
-  const guard = r.enabled ? currentGuard(r.guard, Date.now()) : null
+  const guard = r.enabled ? currentGuard(kept, Date.now()) : null
   return {
     id: r.id,
     sport: r.sport,
@@ -129,20 +139,19 @@ export async function readFantasyLeagues({
   db,
   viewer,
 }: Reader): Promise<Array<FantasyLeagueView>> {
+  const s = await sealer(db, viewer.id)
   const rows = await db
-    .select(LEAGUE_VIEW)
+    .select({ league: LEAGUE_VIEW, guard: GUARD_VIEW })
     .from(fantasyLeagues)
     .leftJoin(lineupGuards, eq(lineupGuards.leagueRowId, fantasyLeagues.id))
     .where(eq(fantasyLeagues.viewerId, viewer.id))
-    // The Viewer's order; leagues they haven't placed after, by sport.
-    .orderBy(
-      sql`${fantasyLeagues.position} is null`,
-      fantasyLeagues.position,
-      desc(fantasyLeagues.enabled),
-      fantasyLeagues.sport,
-      fantasyLeagues.name,
-    )
-  return rows.map(leagueView)
+  return rows
+    .map(({ league, guard }) => ({
+      league: s.open(fantasyLeagues, league),
+      guard: guard && s.open(lineupGuards, guard).read,
+    }))
+    .sort((a, b) => byLeagueOrder(a.league, b.league))
+    .map(({ league, guard }) => leagueView(league, guard))
 }
 
 /** One of the Viewer's leagues for its page; null when it isn't theirs. */
@@ -150,26 +159,33 @@ export async function readFantasyLeague(
   { db, viewer }: Reader,
   leagueId: string,
 ): Promise<FantasyLeaguePage | null> {
+  const s = await sealer(db, viewer.id)
   const row = await db
     .select({
-      ...LEAGUE_VIEW,
-      standings: fantasyLeagues.standings,
-      leaders: fantasyLeagues.leaders,
+      league: {
+        ...LEAGUE_VIEW,
+        standings: fantasyLeagues.standings,
+        leaders: fantasyLeagues.leaders,
+      },
+      guard: GUARD_VIEW,
     })
     .from(fantasyLeagues)
     .leftJoin(lineupGuards, eq(lineupGuards.leagueRowId, fantasyLeagues.id))
     .where(
       and(
-        eq(fantasyLeagues.id, leagueId),
+        s.is(fantasyLeagues.id, leagueId),
         eq(fantasyLeagues.viewerId, viewer.id),
       ),
     )
     .get()
-  return row
-    ? {
-        league: leagueView(row),
-        standings: row.standings ?? null,
-        leaders: currentLeaders(row.leaders ?? null),
-      }
-    : null
+  if (!row) return null
+  const league = s.open(fantasyLeagues, row.league)
+  return {
+    league: leagueView(
+      league,
+      row.guard && s.open(lineupGuards, row.guard).read,
+    ),
+    standings: league.standings ?? null,
+    leaders: currentLeaders(league.leaders ?? null),
+  }
 }

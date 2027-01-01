@@ -7,6 +7,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { runWithStartContext } from '@tanstack/start-storage-context'
+import { asWritten } from '../../helpers/asWritten'
 import { atomicBatch } from '../../helpers/atomicBatch'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
@@ -104,7 +105,7 @@ function opened(): Opened {
 }
 
 const SWID = '{0D3C2B1A-1111-2222-3333-444455556666}'
-const S2 = `AE${'b'.repeat(60)}%2B%2F`
+const S2 = `AE${'u1~b'.repeat(60)}%2B%2F`
 
 async function league(
   id: string,
@@ -246,7 +247,7 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
   it('turns away an espn_s2 with a broken escape', async () => {
     const connected = await call('connectEspn', {
       swid: SWID,
-      espnS2: `AE${'b'.repeat(60)}%E0%A4%A`,
+      espnS2: `AE${'u1~b'.repeat(60)}%E0%A4%A`,
     })
     expect(message(connected.error)).toContain('espn_s2')
     expect(await opened().db.select().from(espnAccounts)).toHaveLength(0)
@@ -254,8 +255,8 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
 
   it('disconnects ESPN all at once, or not at all', async () => {
     await call('connectEspn', { swid: SWID, espnS2: S2 })
-    await league('espn-1', 'espn')
-    await league('sleeper-1', 'sleeper')
+    await league('u1~espn-1', 'espn')
+    await league('u1~sleeper-1', 'sleeper')
     opened().sqlite.run(
       "CREATE TRIGGER stuck BEFORE DELETE ON espn_accounts BEGIN SELECT RAISE(ABORT, 'stuck'); END",
     )
@@ -266,7 +267,7 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
     expect((await call('disconnectEspn')).error).toBeUndefined()
     expect(
       (await opened().db.select().from(fantasyLeagues)).map((l) => l.id),
-    ).toEqual(['sleeper-1'])
+    ).toEqual(['u1~sleeper-1'])
     expect(await opened().db.select().from(espnAccounts)).toHaveLength(0)
   })
 
@@ -278,7 +279,7 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
       status: 'ok',
       connectedAt: '2026-10-08T00:00:00Z',
     })
-    await league('sleeper-1', 'sleeper')
+    await league('u1~sleeper-1', 'sleeper')
     opened().sqlite.run(
       "CREATE TRIGGER stuck BEFORE DELETE ON sleeper_accounts BEGIN SELECT RAISE(ABORT, 'stuck'); END",
     )
@@ -292,40 +293,43 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
   })
 
   it('reorders leagues all at once, or not at all', async () => {
-    await league('a', 'espn')
-    await league('b', 'espn')
-    await league('c', 'espn')
-    const order = async () =>
-      (await opened().db.select().from(fantasyLeagues))
+    await league('u1~a', 'espn')
+    await league('u1~b', 'espn')
+    await league('u1~c', 'espn')
+    const order = async () => {
+      await asWritten(opened().db)
+      return (await opened().db.select().from(fantasyLeagues))
         .sort((x, y) => (x.position ?? 99) - (y.position ?? 99))
         .map((l) => [l.id, l.position])
+    }
 
-    await call('reorderFantasyLeagues', { ids: ['c', 'a', 'b'] })
+    await call('reorderFantasyLeagues', { ids: ['u1~c', 'u1~a', 'u1~b'] })
     expect(await order()).toEqual([
-      ['c', 0],
-      ['a', 1],
-      ['b', 2],
+      ['u1~c', 0],
+      ['u1~a', 1],
+      ['u1~b', 2],
     ])
 
     opened().sqlite.run(
-      "CREATE TRIGGER stuck BEFORE UPDATE ON fantasy_leagues WHEN NEW.id = 'c' BEGIN SELECT RAISE(ABORT, 'stuck'); END",
+      "CREATE TRIGGER stuck BEFORE UPDATE ON fantasy_leagues WHEN NEW.position = 2 BEGIN SELECT RAISE(ABORT, 'stuck'); END",
     )
     expect(
-      (await call('reorderFantasyLeagues', { ids: ['a', 'b', 'c'] })).error,
+      (await call('reorderFantasyLeagues', { ids: ['u1~a', 'u1~b', 'u1~c'] }))
+        .error,
     ).toBeTruthy()
     expect(await order()).toEqual([
-      ['c', 0],
-      ['a', 1],
-      ['b', 2],
+      ['u1~c', 0],
+      ['u1~a', 1],
+      ['u1~b', 2],
     ])
   })
 
   it('offers an open Who Has? once, then keeps the Viewer’s record', async () => {
-    await league('espn-1', 'espn', { whoHasEnabled: true })
+    await league('u1~espn-1', 'espn', { whoHasEnabled: true })
     const encounter = (id: string, createdAt: string) => ({
       id,
       viewerId: 'u1',
-      leagueRowId: 'espn-1',
+      leagueRowId: 'u1~espn-1',
       player: {
         espnId: 1,
         name: 'Josh Allen',
@@ -343,23 +347,23 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
     await opened()
       .db.insert(whoHas)
       .values([
-        encounter('fresh', new Date().toISOString()),
+        encounter('u1~fresh', new Date().toISOString()),
         // Past its window: never offered.
-        encounter('stale', '2026-01-01T00:00:00Z'),
+        encounter('u1~stale', '2026-01-01T00:00:00Z'),
       ])
     type Got = Awaited<ReturnType<typeof caller.getWhoHas>>
     const got = await call<Got>('getWhoHas')
     expect(got.result?.encounter).toMatchObject({
-      id: 'fresh',
+      id: 'u1~fresh',
       sport: 'football',
-      leagueName: 'espn-1',
+      leagueName: 'u1~espn-1',
       status: 'OUT',
     })
     expect(got.result?.record).toEqual({ right: 0, answered: 0 })
 
     type Answer = Awaited<ReturnType<typeof caller.answerWhoHas>>
     const answered = await call<Answer>('answerWhoHas', {
-      id: 'fresh',
+      id: 'u1~fresh',
       teamId: 3,
     })
     expect(answered.result).toEqual({
@@ -367,7 +371,7 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
       record: { right: 1, answered: 1 },
     })
     // Answered once: a second answer doesn't change it.
-    await call('answerWhoHas', { id: 'fresh', teamId: 4 })
+    await call('answerWhoHas', { id: 'u1~fresh', teamId: 4 })
     expect((await call<Got>('getWhoHas')).result).toEqual({
       encounter: null,
       record: { right: 1, answered: 1 },
@@ -375,9 +379,11 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
   })
 
   it('passes on a Who Has? with no guess, outside the record', async () => {
-    await league('espn-1', 'espn', { whoHasEnabled: true })
-    await opened().db.insert(whoHas).values(openEncounter('pass', 'espn-1'))
-    await call('answerWhoHas', { id: 'pass', teamId: null })
+    await league('u1~espn-1', 'espn', { whoHasEnabled: true })
+    await opened()
+      .db.insert(whoHas)
+      .values(openEncounter('u1~pass', 'u1~espn-1'))
+    await call('answerWhoHas', { id: 'u1~pass', teamId: null })
     type Got = Awaited<ReturnType<typeof caller.getWhoHas>>
     expect((await call<Got>('getWhoHas')).result).toEqual({
       encounter: null,
@@ -386,20 +392,20 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
   })
 
   it('offers Who Has? only from a league opted in, off until then', async () => {
-    await league('espn-1', 'espn')
-    await opened().db.insert(whoHas).values(openEncounter('e', 'espn-1'))
+    await league('u1~espn-1', 'espn')
+    await opened().db.insert(whoHas).values(openEncounter('u1~e', 'u1~espn-1'))
     type Got = Awaited<ReturnType<typeof caller.getWhoHas>>
     type Page = Awaited<ReturnType<typeof caller.getFantasyLeague>>
-    const page = () => call<Page>('getFantasyLeague', { leagueId: 'espn-1' })
+    const page = () => call<Page>('getFantasyLeague', { leagueId: 'u1~espn-1' })
 
     expect((await page()).result?.league.whoHasEnabled).toBe(false)
     expect((await call<Got>('getWhoHas')).result?.encounter).toBeNull()
 
-    await call('setFantasyLeagueWhoHas', { id: 'espn-1', enabled: true })
+    await call('setFantasyLeagueWhoHas', { id: 'u1~espn-1', enabled: true })
     expect((await page()).result?.league.whoHasEnabled).toBe(true)
-    expect((await call<Got>('getWhoHas')).result?.encounter?.id).toBe('e')
+    expect((await call<Got>('getWhoHas')).result?.encounter?.id).toBe('u1~e')
 
-    await call('setFantasyLeagueWhoHas', { id: 'espn-1', enabled: false })
+    await call('setFantasyLeagueWhoHas', { id: 'u1~espn-1', enabled: false })
     expect((await call<Got>('getWhoHas')).result?.encounter).toBeNull()
   })
 
@@ -408,7 +414,7 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
       "INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES ('u2','W','w@example.com',1,0,0)",
     )
     await opened().db.insert(fantasyLeagues).values({
-      id: 'theirs',
+      id: 'u2~theirs',
       viewerId: 'u2',
       sport: 'football',
       leagueId: 'theirs',
@@ -416,7 +422,7 @@ describe.skipIf(!isBun)('Fantasy server functions', () => {
       name: 'theirs',
       updatedAt: '2026-10-08T00:00:00Z',
     })
-    await call('setFantasyLeagueWhoHas', { id: 'theirs', enabled: true })
+    await call('setFantasyLeagueWhoHas', { id: 'u2~theirs', enabled: true })
     const row = await opened().db.select().from(fantasyLeagues).get()
     expect(row?.whoHasEnabled).toBe(false)
   })

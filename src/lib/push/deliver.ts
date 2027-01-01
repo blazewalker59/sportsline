@@ -35,6 +35,7 @@ import {
   pushSubscriptions,
   timelineItems,
 } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 interface Recipient {
   endpoint: string
@@ -69,17 +70,19 @@ async function predictionRecipients(
   db: Database,
   item: TimelineItem,
 ): Promise<Array<Recipient & { reason: AlertReason }>> {
+  const s = await sealer(db, 'everyone')
   const rows = await db
     .selectDistinct({
       endpoint: pushSubscriptions.endpoint,
       viewerId: pushSubscriptions.viewerId,
       p256dh: pushSubscriptions.p256dh,
       auth: pushSubscriptions.auth,
-      predictionId: predictions.id,
-      title: predictions.title,
-      side: predictions.side,
-      yesBid: kalshiMarkets.yesBid,
-      yesAsk: kalshiMarkets.yesAsk,
+      prediction: {
+        id: predictions.id,
+        title: predictions.title,
+        side: predictions.side,
+        marketTicker: predictions.marketTicker,
+      },
     })
     .from(pushSubscriptions)
     .innerJoin(
@@ -93,16 +96,42 @@ async function predictionRecipients(
       predictionLegs,
       and(
         eq(predictionLegs.predictionId, predictions.id),
-        eq(predictionLegs.gameId, item.gameId),
+        s.any(predictionLegs.gameId, [item.gameId]),
       ),
     )
-    .leftJoin(kalshiMarkets, eq(kalshiMarkets.ticker, predictions.marketTicker))
+  if (rows.length === 0) return []
+  const held = rows.map((r) => ({
+    ...r,
+    prediction: s.open(predictions, r.prediction),
+  }))
+  const markets = new Map(
+    (
+      await db
+        .select({
+          ticker: kalshiMarkets.ticker,
+          yesBid: kalshiMarkets.yesBid,
+          yesAsk: kalshiMarkets.yesAsk,
+        })
+        .from(kalshiMarkets)
+        .where(
+          s.any(kalshiMarkets.ticker, [
+            ...new Set(held.map((r) => r.prediction.marketTicker)),
+          ]),
+        )
+    ).map((row) => {
+      const m = s.open(kalshiMarkets, row)
+      return [m.ticker, m]
+    }),
+  )
   const byEndpoint = new Map<string, Recipient & { reason: AlertReason }>()
-  for (const r of rows) {
+  for (const { prediction: p, ...r } of held) {
     if (byEndpoint.has(r.endpoint)) continue
+    const m = markets.get(p.marketTicker)
     const yes =
-      r.yesBid !== null && r.yesAsk !== null ? (r.yesBid + r.yesAsk) / 2 : null
-    const chance = yes === null ? null : r.side === 'yes' ? yes : 1 - yes
+      m && m.yesBid !== null && m.yesAsk !== null
+        ? (m.yesBid + m.yesAsk) / 2
+        : null
+    const chance = yes === null ? null : p.side === 'yes' ? yes : 1 - yes
     byEndpoint.set(r.endpoint, {
       endpoint: r.endpoint,
       viewerId: r.viewerId,
@@ -110,11 +139,11 @@ async function predictionRecipients(
       auth: r.auth,
       reason: {
         source: 'prediction',
-        predictionId: r.predictionId,
+        predictionId: p.id,
         prediction:
           chance === null
-            ? r.title
-            : `${r.title}: ${Math.round(chance * 100)}%`,
+            ? p.title
+            : `${p.title}: ${Math.round(chance * 100)}%`,
       },
     })
   }
@@ -173,16 +202,19 @@ async function fantasyRecipients(
 ): Promise<Array<Recipient & { reason: AlertReason }>> {
   const ids = item.players.map((p) => p.id)
   if (ids.length === 0) return []
-  const rows = await db
+  const s = await sealer(db, 'everyone')
+  const found = await db
     .select({
       endpoint: pushSubscriptions.endpoint,
       viewerId: pushSubscriptions.viewerId,
       p256dh: pushSubscriptions.p256dh,
       auth: pushSubscriptions.auth,
       side: fantasyPlayers.side,
-      leagueRowId: fantasyPlayers.leagueRowId,
-      playerId: fantasyPlayers.playerId,
-      matchup: fantasyLeagues.matchup,
+      player: {
+        leagueRowId: fantasyPlayers.leagueRowId,
+        playerId: fantasyPlayers.playerId,
+      },
+      league: { id: fantasyLeagues.id, matchup: fantasyLeagues.matchup },
     })
     .from(fantasyPlayers)
     .innerJoin(
@@ -199,9 +231,14 @@ async function fantasyRecipients(
     .where(
       and(
         eq(fantasyPlayers.starter, true),
-        inArray(fantasyPlayers.playerId, ids),
+        s.any(fantasyPlayers.playerId, ids),
       ),
     )
+  const rows = found.map(({ player, league, ...r }) => ({
+    ...r,
+    ...s.open(fantasyPlayers, player),
+    matchup: s.open(fantasyLeagues, league).matchup,
+  }))
   // Every Viewer whose levels the loop below asks for, read together.
   await prime(rows.flatMap((r) => (r.playerId ? [r.viewerId] : [])))
   const byEndpoint = new Map<string, Recipient & { reason: AlertReason }>()

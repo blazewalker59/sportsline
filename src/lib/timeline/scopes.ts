@@ -10,6 +10,7 @@
 
 import { and, desc, eq } from 'drizzle-orm'
 import { viewerReads } from './viewerReads'
+import { inJson } from './coverage'
 import type { z } from 'zod'
 import type { scopesSchema } from '@/lib/api/schemas'
 import type { ViewerContext } from '@/lib/viewer/context'
@@ -31,6 +32,7 @@ import { isCollege } from '@/lib/model/types'
 import { followEntries, readLeagueSettings } from '@/lib/viewer/read'
 import { readKalshiConnection } from '@/lib/kalshi/read'
 import { readFantasyLeagues } from '@/lib/fantasy/read'
+import { sealer } from '@/lib/sealed/keys'
 
 type Reader = Pick<ViewerContext, 'db' | 'viewer'>
 
@@ -42,33 +44,75 @@ export async function readOpenPredictionGames({
   db,
   viewer,
 }: Reader): Promise<ScopeBasis['openPredictions']> {
-  const rows = await db
-    .select({
-      predictionId: predictions.id,
-      gameId: games.id,
-      league: games.league,
+  const s = await sealer(db, viewer.id)
+  const legs = (
+    await db
+      .select({
+        openedAt: predictions.openedAt,
+        leg: {
+          predictionId: predictionLegs.predictionId,
+          position: predictionLegs.position,
+          gameId: predictionLegs.gameId,
+        },
+      })
+      .from(predictions)
+      .innerJoin(
+        predictionLegs,
+        eq(predictionLegs.predictionId, predictions.id),
+      )
+      .where(
+        and(
+          eq(predictions.viewerId, viewer.id),
+          eq(predictions.status, 'open'),
+        ),
+      )
+      .orderBy(desc(predictions.openedAt), predictionLegs.position)
+  ).map((row) => ({ ...row, leg: s.open(predictionLegs, row.leg) }))
+  const gameIds = [...new Set(legs.flatMap(({ leg }) => leg.gameId ?? []))]
+  const leagueOf = new Map(
+    gameIds.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: games.id, league: games.league })
+            .from(games)
+            .where(inJson(games.id, gameIds))
+        ).map((g) => [g.id, g.league]),
+  )
+  const rows = legs
+    .flatMap(({ openedAt, leg }) => {
+      const league = leagueOf.get(leg.gameId ?? '')
+      return league
+        ? [
+            {
+              openedAt,
+              predictionId: leg.predictionId,
+              gameId: leg.gameId!,
+              league,
+            },
+          ]
+        : []
     })
-    .from(predictions)
-    .innerJoin(predictionLegs, eq(predictionLegs.predictionId, predictions.id))
-    .innerJoin(games, eq(games.id, predictionLegs.gameId))
-    .where(
-      and(eq(predictions.viewerId, viewer.id), eq(predictions.status, 'open')),
-    )
-    .orderBy(
-      desc(predictions.openedAt),
-      predictionLegs.predictionId,
-      predictionLegs.position,
+    // Made at the same moment: by id, as the Predictions screen has them.
+    .sort((a, b) =>
+      a.openedAt === b.openedAt
+        ? a.predictionId < b.predictionId
+          ? -1
+          : a.predictionId > b.predictionId
+            ? 1
+            : 0
+        : 0,
     )
   const byPrediction = new Map<
     string,
     Array<{ game: { id: string; league: League } }>
   >()
   for (const r of rows) {
-    const legs = byPrediction.get(r.predictionId) ?? []
-    legs.push({ game: { id: r.gameId, league: r.league } })
-    byPrediction.set(r.predictionId, legs)
+    const its = byPrediction.get(r.predictionId) ?? []
+    its.push({ game: { id: r.gameId, league: r.league } })
+    byPrediction.set(r.predictionId, its)
   }
-  return [...byPrediction.values()].map((legs) => ({ legs }))
+  return [...byPrediction.values()].map((its) => ({ legs: its }))
 }
 
 /**
@@ -80,17 +124,18 @@ export async function readPredictionLegs(
   { db, viewer }: Reader,
   id: string,
 ): Promise<NonNullable<ScopeBasis['prediction']> | null> {
-  const rows = await db
-    .select({
-      predictionId: predictions.id,
-      playerId: predictionLegs.playerId,
-      gameId: predictionLegs.gameId,
-    })
+  const s = await sealer(db, viewer.id)
+  const found = await db
+    .select({ predictionId: predictions.id, leg: predictionLegs })
     .from(predictions)
     .leftJoin(predictionLegs, eq(predictionLegs.predictionId, predictions.id))
-    .where(and(eq(predictions.viewerId, viewer.id), eq(predictions.id, id)))
+    .where(and(eq(predictions.viewerId, viewer.id), s.is(predictions.id, id)))
     .orderBy(predictionLegs.position)
-  if (rows.length === 0) return null
+  if (found.length === 0) return null
+  const rows = found.map(({ leg }) => {
+    const own = leg && s.open(predictionLegs, leg)
+    return { playerId: own?.playerId ?? null, gameId: own?.gameId ?? null }
+  })
   // No Legs at all reads as one row of nulls, which covers nothing either.
   return {
     legs: rows.map((r) => ({

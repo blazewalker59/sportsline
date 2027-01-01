@@ -8,6 +8,7 @@ import { and, eq, gte, inArray } from 'drizzle-orm'
 import { isOut } from './best'
 import { proSchedule } from './client'
 import { isGuarded, lineupGuard } from './guard'
+import { viewerOf } from './leagueRow'
 import { lineupView, ownTeam, slotKind } from './lineup'
 import { movePeriods } from './moves'
 import { sleeperLineup } from './sleeper/lineup'
@@ -21,6 +22,7 @@ import type { fantasyLeagues } from '@/lib/db/schema'
 import { safeMessage } from '@/lib/ops/redact'
 import { games, lineupChanges, lineupGuards } from '@/lib/db/schema'
 import { sportsDayOf } from '@/lib/model/sportsDay'
+import { sealer } from '@/lib/sealed/keys'
 
 /** ESPN's start and ours for the same Game are never further apart. */
 const SAME_GAME_MS = 90 * 60_000
@@ -215,6 +217,8 @@ async function keep(
   read: GuardRead | null,
 ): Promise<void> {
   if (!read) return
+  const s = await sealer(db, viewerOf(row.id))
+  const stored = s.row(lineupGuards, { leagueRowId: row.id, read })
   if (read.guard) {
     // They set it here while ESPN was being read: this is how it was before.
     const since = await db
@@ -222,7 +226,7 @@ async function keep(
       .from(lineupChanges)
       .where(
         and(
-          eq(lineupChanges.leagueRowId, row.id),
+          s.is(lineupChanges.leagueRowId, row.id),
           eq(lineupChanges.status, 'done'),
           gte(lineupChanges.updatedAt, read.asOf),
         ),
@@ -232,14 +236,17 @@ async function keep(
     if (since) return
     await db
       .insert(lineupGuards)
-      .values({ leagueRowId: row.id, read })
-      .onConflictDoUpdate({ target: lineupGuards.leagueRowId, set: { read } })
+      .values(stored)
+      .onConflictDoUpdate({
+        target: lineupGuards.leagueRowId,
+        set: { read: stored.read },
+      })
     return
   }
   await db
     .update(lineupGuards)
-    .set({ read })
-    .where(eq(lineupGuards.leagueRowId, row.id))
+    .set({ read: stored.read })
+    .where(s.is(lineupGuards.leagueRowId, row.id))
 }
 
 /**
@@ -247,14 +254,27 @@ async function keep(
  * sync says how it stands, and until then nothing is said of it.
  */
 export async function clearGuard(db: Database, leagueRowId: string) {
-  const row = await db
-    .select({ read: lineupGuards.read })
-    .from(lineupGuards)
-    .where(eq(lineupGuards.leagueRowId, leagueRowId))
-    .get()
+  const s = await sealer(db, viewerOf(leagueRowId))
+  const row = s.maybe(
+    lineupGuards,
+    await db
+      .select({
+        leagueRowId: lineupGuards.leagueRowId,
+        read: lineupGuards.read,
+      })
+      .from(lineupGuards)
+      .where(s.is(lineupGuards.leagueRowId, leagueRowId))
+      .get(),
+  )
   if (row?.read.guard)
     await db
       .update(lineupGuards)
-      .set({ read: { ...row.read, guard: null } })
-      .where(eq(lineupGuards.leagueRowId, leagueRowId))
+      .set(
+        s.set(
+          lineupGuards,
+          { leagueRowId },
+          { read: { ...row.read, guard: null } },
+        ),
+      )
+      .where(s.is(lineupGuards.leagueRowId, leagueRowId))
 }

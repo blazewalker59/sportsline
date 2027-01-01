@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv } from '@/lib/db'
@@ -154,6 +155,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
   it('does nothing without a connected account', async () => {
     state.account = null
     expect(await sync.syncAccount(env, 'u1')).toEqual({ open: 0, settled: 0 })
+    await asWritten(state.db)
   })
 
   it('saves every Leg of a Combo too big for one D1 insert', async () => {
@@ -174,6 +176,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     ]
 
     await sync.syncAccount(env, 'u1')
+    await asWritten(state.db)
 
     expect(state.reports).toEqual([])
     const count = (
@@ -255,6 +258,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       }),
     ]
     const result = await sync.syncAccount(env, 'u1')
+    await asWritten(state.db)
     expect(result).toEqual({ open: 2, settled: 3 })
     const rows = predictionRows()
     expect(rows.find((row) => row.market_ticker === 'OPEN')).toMatchObject({
@@ -320,6 +324,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     }
     // Kalshi hasn't said what it paid: still open, not closed or at zero.
     await sync.syncAccount(env, 'u1')
+    await asWritten(state.db)
     expect(row('C')).toMatchObject({ status: 'open', result: null })
     expect(row('L')).toMatchObject({
       status: 'settled',
@@ -328,6 +333,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     })
     state.markets.C.settlement_value_dollars = '0.7100'
     await sync.syncAccount(env, 'u1')
+    await asWritten(state.db)
     expect(row('C')).toMatchObject({
       status: 'settled',
       result: 'void',
@@ -395,6 +401,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       state.markets.S = { ...market('S'), result: 'no' }
       state.fills = part
       await sync.syncAccount(env, 'u1')
+      await asWritten(state.db)
       expect(only()).toMatchObject({
         status: 'settled',
         side: 'yes',
@@ -413,6 +420,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       state.markets.S = { ...market('S'), result: 'yes' }
       state.fills = part
       await sync.syncAccount(env, 'u1')
+      await asWritten(state.db)
       expect(only()).toMatchObject({
         result: 'won',
         cost: 6,
@@ -425,6 +433,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       stored('open', null, [15, 4.5, null, null])
       state.fills = whole
       await sync.syncAccount(env, 'u1')
+      await asWritten(state.db)
       const closed = {
         status: 'closed',
         result: null,
@@ -439,6 +448,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       state.settlements = [settlement(20, 10.5, 'no')]
       state.markets.S = { ...market('S'), result: 'no' }
       await sync.syncAccount(env, 'u1')
+      await asWritten(state.db)
       expect(only()).toMatchObject(closed)
     })
 
@@ -446,6 +456,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       stored('open', null, [15, 4.5, null, null])
       state.fills = part
       await sync.syncAccount(env, 'u1')
+      await asWritten(state.db)
       expect(only()).toMatchObject({
         status: 'closed',
         pnl: null,
@@ -453,6 +464,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       })
       state.fills = whole
       await sync.syncAccount(env, 'u1')
+      await asWritten(state.db)
       expect(only()).toMatchObject({ pnl: 3.4 })
     })
 
@@ -465,10 +477,12 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
         stored('settled', 'lost', [...was])
         state.fills = [...fills]
         await sync.syncAccount(env, 'u1')
+        await asWritten(state.db)
         expect(only()).toMatchObject({ ...now, cost: 6 })
         const after = only()
         state.fills = []
         await sync.syncAccount(env, 'u1')
+        await asWritten(state.db)
         expect(only()).toEqual(after)
       },
     )
@@ -482,6 +496,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       state.fills = part
       await sync.syncAccount(env, 'u1')
+      await asWritten(state.db)
       expect(only()).toMatchObject({
         status: 'settled',
         result: 'lost',
@@ -519,6 +534,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
         between('scalar', value)
         state.fills = [...fills]
         await sync.syncAccount(env, 'u1')
+        await asWritten(state.db)
         expect(only()).toMatchObject(now)
       },
     )
@@ -535,6 +551,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
         state.fills = part
         const { reconciled_at: _, ...before } = only()
         await sync.syncAccount(env, 'u1')
+        await asWritten(state.db)
         expect(only()).toMatchObject(before)
       },
     )
@@ -547,6 +564,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     ]
     state.marketError = new KalshiError(429, 'Kalshi 429')
     const limited = await sync.syncAccount(env, 'u1')
+    await asWritten(state.db)
     expect(limited).toEqual({ open: 2, settled: 0 })
     expect(predictionRows()).toHaveLength(0)
     expect(account()).toMatchObject({
@@ -558,6 +576,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
     state.marketError = new Error('bad market')
     state.markets = {}
     await sync.syncAccount(env, 'u1')
+    await asWritten(state.db)
     expect(state.reports).toEqual(['kalshi', 'kalshi'])
     expect(account().status).toBe('ok')
 
@@ -568,6 +587,7 @@ describe.skipIf(!isBun)('Kalshi sync', () => {
       "INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~UNDATED','u1','UNDATED','single','yes','U',1,1,'open','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z')",
     )
     await sync.syncAccount(env, 'u1')
+    await asWritten(state.db)
     expect(state.reports).toContain('kalshi')
     const undated = predictionRows().find(
       (row) => row.market_ticker === 'UNDATED',

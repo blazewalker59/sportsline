@@ -6,12 +6,14 @@
  */
 
 import { and, eq, lt, lte } from 'drizzle-orm'
+import { viewerOf } from './leagueRow'
 import { SPORTS } from './sports'
 import type { MatchupView } from './matchup'
 import type { NightScore } from '@/lib/db/schema'
 import type { Database } from '@/lib/db'
 import { fantasyNights, games } from '@/lib/db/schema'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
+import { sealer } from '@/lib/sealed/keys'
 
 const KEEP_DAYS = 7
 /** A reading this long after the last one may have missed some of a night. */
@@ -46,8 +48,9 @@ export async function recordNight(
   const sportsDay = sportsDayOf(new Date(now))
   const at = new Date(now).toISOString()
   const after = nightScore({ ...view, opponent })
+  const s = await sealer(db, viewerOf(leagueRowId))
   const day = and(
-    eq(fantasyNights.leagueRowId, leagueRowId),
+    s.is(fantasyNights.leagueRowId, leagueRowId),
     eq(fantasyNights.sportsDay, sportsDay),
   )
   const last = await db
@@ -63,7 +66,13 @@ export async function recordNight(
     if (last.matchupPeriod === view.matchupPeriod)
       await db
         .update(fantasyNights)
-        .set({ after, readAt: at, ...names })
+        .set(
+          s.set(
+            fantasyNights,
+            { leagueRowId, sportsDay },
+            { after, readAt: at, ...names },
+          ),
+        )
         .where(day)
     // The next matchup is up before the day is out: this one ended at the
     // last score read, if that was just now.
@@ -89,21 +98,23 @@ export async function recordNight(
   await db.batch([
     db
       .insert(fantasyNights)
-      .values({
-        leagueRowId,
-        sportsDay,
-        matchupPeriod: view.matchupPeriod,
-        ...names,
-        before: begun ? null : after,
-        after,
-        readAt: at,
-      })
+      .values(
+        s.row(fantasyNights, {
+          leagueRowId,
+          sportsDay,
+          matchupPeriod: view.matchupPeriod,
+          ...names,
+          before: begun ? null : after,
+          after,
+          readAt: at,
+        }),
+      )
       .onConflictDoNothing(),
     db
       .delete(fantasyNights)
       .where(
         and(
-          eq(fantasyNights.leagueRowId, leagueRowId),
+          s.is(fantasyNights.leagueRowId, leagueRowId),
           lt(fantasyNights.sportsDay, shiftSportsDay(sportsDay, -KEEP_DAYS)),
         ),
       ),

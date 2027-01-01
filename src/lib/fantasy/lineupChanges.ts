@@ -44,10 +44,12 @@ import type { WireLeague } from './matchup'
 import type { WireProSchedule } from './proSchedule'
 import type { Device } from '@/lib/agents/tokens'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import type { Sealer } from '@/lib/sealed/sealer'
 import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
 import { lineupChanges } from '@/lib/db/schema'
 import { reportError } from '@/lib/ops/errors'
+import { sealer } from '@/lib/sealed/keys'
 import {
   LandingChanged,
   LineupConflict,
@@ -168,6 +170,7 @@ async function sessionOf(env: Env, viewerId: string): Promise<EspnSession> {
 /** Settle a change with no answer from the roster of the day it lands. */
 async function settle(
   db: Database,
+  s: Sealer,
   row: ChangeRow,
   team: WireTeam,
   now: Date,
@@ -182,22 +185,33 @@ async function settle(
   // Only while it's as read: an answer that just came in stands.
   const [kept] = await db
     .update(lineupChanges)
-    .set(next)
+    .set(s.set(lineupChanges, { id: row.id, viewerId: row.viewerId }, next))
     .where(
       and(eq(lineupChanges.id, row.id), eq(lineupChanges.status, row.status)),
     )
     .returning()
-  return kept ?? row
+  return s.maybe(lineupChanges, kept) ?? row
 }
 
-const findChange = (db: Database, viewerId: string, changeId: string) =>
-  db
-    .select()
-    .from(lineupChanges)
-    .where(
-      and(eq(lineupChanges.id, changeId), eq(lineupChanges.viewerId, viewerId)),
-    )
-    .get()
+const findChange = async (
+  db: Database,
+  s: Sealer,
+  viewerId: string,
+  changeId: string,
+): Promise<ChangeRow | undefined> =>
+  s.maybe(
+    lineupChanges,
+    await db
+      .select()
+      .from(lineupChanges)
+      .where(
+        and(
+          eq(lineupChanges.id, changeId),
+          eq(lineupChanges.viewerId, viewerId),
+        ),
+      )
+      .get(),
+  )
 
 /** The Viewer's Lineup in a scoring period; null unless it's ESPN's. */
 export async function readLineup(
@@ -246,17 +260,21 @@ export async function readLineup(
   })
   if (fresh.length > 0) await attachOurs(db, row, fresh)
   await dropPostponed(db, row.sport, view)
-  const waiting = await db
-    .select()
-    .from(lineupChanges)
-    .where(
-      and(
-        eq(lineupChanges.leagueRowId, row.id),
-        inArray(lineupChanges.status, ['sending', 'unknown']),
+  const s = await sealer(db, viewerId)
+  const waiting = s.opened(
+    lineupChanges,
+    await db
+      .select()
+      .from(lineupChanges)
+      .where(
+        and(
+          s.is(lineupChanges.leagueRowId, row.id),
+          inArray(lineupChanges.status, ['sending', 'unknown']),
+        ),
       ),
-    )
+  )
   for (const change of waiting)
-    if (change.landsOn.period === shown) await settle(db, change, team, now)
+    if (change.landsOn.period === shown) await settle(db, s, change, team, now)
   return view
 }
 
@@ -284,7 +302,8 @@ export async function changeLineup(
       throw new UserError('This changeId was used for another change.', 422)
     return changeOf(r, now)
   }
-  const existing = await findChange(db, viewerId, request.changeId)
+  const s = await sealer(db, viewerId)
+  const existing = await findChange(db, s, viewerId, request.changeId)
   if (existing) return same(existing)
   if (!(await movesEnabled(db, viewerId)))
     throw new UserError('Turn on roster moves for ESPN on the Fantasy page.')
@@ -310,7 +329,7 @@ export async function changeLineup(
     .set({ status: 'unknown', updatedAt: now.toISOString() })
     .where(
       and(
-        eq(lineupChanges.leagueRowId, row.id),
+        s.is(lineupChanges.leagueRowId, row.id),
         eq(lineupChanges.status, 'sending'),
         lte(
           lineupChanges.createdAt,
@@ -390,27 +409,30 @@ export async function changeLineup(
   // so of two at once only one is recorded, and only that one is sent.
   const [recorded] = await db
     .insert(lineupChanges)
-    .values({
-      id: request.changeId,
-      viewerId,
-      leagueRowId: row.id,
-      ...dates(),
-      moves: plan.moves,
-      request: requestKey(request),
-      status: 'sending',
-      reason: null,
-      deviceTokenId: request.device?.tokenId ?? null,
-      deviceName: request.device?.name ?? null,
-      createdAt: stamp,
-      updatedAt: stamp,
-    })
+    .values(
+      s.row(lineupChanges, {
+        id: request.changeId,
+        viewerId,
+        leagueRowId: row.id,
+        ...dates(),
+        moves: plan.moves,
+        request: requestKey(request),
+        status: 'sending',
+        reason: null,
+        deviceTokenId: request.device?.tokenId ?? null,
+        deviceName: request.device?.name ?? null,
+        createdAt: stamp,
+        updatedAt: stamp,
+      }),
+    )
     .onConflictDoNothing()
     .returning()
   if (!recorded) {
-    const other = await findChange(db, viewerId, request.changeId)
+    const other = await findChange(db, s, viewerId, request.changeId)
     if (other) return same(other)
     throw new TryAgain('Another change in this league is still on its way.')
   }
+  const sending = s.open(lineupChanges, recorded)
   const reply = await postMove(
     session,
     sport,
@@ -438,7 +460,7 @@ export async function changeLineup(
   }
   await db
     .update(lineupChanges)
-    .set(outcome)
+    .set(s.set(lineupChanges, { id: request.changeId, viewerId }, outcome))
     .where(eq(lineupChanges.id, request.changeId))
   if (outcome.status === 'done') await clearGuard(db, row.id)
   if (outcome.status === 'unknown')
@@ -448,7 +470,7 @@ export async function changeLineup(
       new Error(`ESPN lineup ${reply.status ?? 'no answer'}`),
       { viewerId, step: 'lineup' },
     )
-  return changeOf({ ...recorded, ...outcome }, now)
+  return changeOf({ ...sending, ...outcome }, now)
 }
 
 /** A change as it stands, settled from ESPN's roster if it can be. */
@@ -460,7 +482,8 @@ export async function readLineupChange(
   now = new Date(),
 ): Promise<LineupChange | null> {
   const db = dbFromD1(env.DB)
-  const change = await findChange(db, viewerId, changeId)
+  const s = await sealer(db, viewerId)
+  const change = await findChange(db, s, viewerId, changeId)
   if (!change || change.leagueRowId !== row.id) return null
   const age = now.getTime() - Date.parse(change.createdAt)
   // Settled for good, still being sent, or changed some other way since.
@@ -474,7 +497,10 @@ export async function readLineupChange(
   const read =
     session &&
     (await readTeam(session, row, change.landsOn.period).catch(() => null))
-  return changeOf(read ? await settle(db, change, read.team, now) : change, now)
+  return changeOf(
+    read ? await settle(db, s, change, read.team, now) : change,
+    now,
+  )
 }
 
 /** The change a request made, for a retry whose first run never answered. */
@@ -483,6 +509,8 @@ export async function sentLineupChange(
   viewerId: string,
   changeId: string,
 ): Promise<LineupChange | undefined> {
-  const change = await findChange(dbFromD1(env.DB), viewerId, changeId)
+  const db = dbFromD1(env.DB)
+  const s = await sealer(db, viewerId)
+  const change = await findChange(db, s, viewerId, changeId)
   return change && changeOf(change)
 }

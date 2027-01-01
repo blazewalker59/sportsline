@@ -2,7 +2,7 @@
  * What's sealed in each table, and how (docs/adr/0028): the one list of it.
  * A column that isn't here is readable in the database, so a new column
  * that says what somebody has goes here too. The test "every column is
- * accounted for" (sealed/tables.test.ts) fails until a new one is placed.
+ * accounted for" (sealed/move.test.ts) fails until a new one is placed.
  */
 
 import { getTableColumns, getTableName } from 'drizzle-orm'
@@ -32,8 +32,6 @@ export interface SealedTable {
    * written together. `blank`: what the others then hold.
    */
   box?: { into: string; blank: Readonly<Record<string, string | null>> }
-  /** A sealed column that's never null: tells a sealed row from a plain one. */
-  told: string
 }
 
 const own = 'viewerId' as const
@@ -58,7 +56,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
         'pnl',
         'sold',
       ],
-      told: 'title',
     },
   ],
   [
@@ -78,7 +75,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
           playerId: null,
         },
       },
-      told: 'title',
     },
   ],
   [
@@ -98,7 +94,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
         'rosters',
         'lastError',
       ],
-      told: 'name',
     },
   ],
   [
@@ -108,7 +103,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['leagueRowId'],
       ids: { leagueRowId: 'league' },
       seals: ['read', 'told'],
-      told: 'read',
     },
   ],
   [
@@ -118,7 +112,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['leagueRowId', 'espnId', 'side'],
       ids: { leagueRowId: 'league' },
       matches: { espnId: 'player', playerId: 'player' },
-      told: 'espnId',
     },
   ],
   [
@@ -128,7 +121,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['leagueRowId', 'season', 'week'],
       ids: { leagueRowId: 'league' },
       seals: ['matchups'],
-      told: 'matchups',
     },
   ],
   [
@@ -138,7 +130,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['leagueRowId', 'season'],
       ids: { leagueRowId: 'league' },
       seals: ['data'],
-      told: 'data',
     },
   ],
   [
@@ -148,7 +139,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['id'],
       ids: { id: 'encounter', leagueRowId: 'league' },
       seals: ['player', 'status', 'ownerTeamId', 'options', 'guessTeamId'],
-      told: 'player',
     },
   ],
   [
@@ -158,7 +148,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['id'],
       ids: { leagueRowId: 'league' },
       seals: ['kind', 'add', 'drop', 'bid', 'landsOn', 'reason'],
-      told: 'kind',
     },
   ],
   [
@@ -169,7 +158,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       ids: { id: 'encounter', leagueRowId: 'league' },
       matches: { gameId: 'game', espnId: 'player', playerId: 'player' },
       seals: ['player', 'night', 'alert'],
-      told: 'alert',
     },
   ],
   [
@@ -179,7 +167,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['id'],
       ids: { leagueRowId: 'league' },
       seals: ['period', 'landsOn', 'moves', 'request', 'reason'],
-      told: 'request',
     },
   ],
   [
@@ -189,7 +176,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['leagueRowId', 'at'],
       ids: { leagueRowId: 'league' },
       seals: ['mine', 'opponent'],
-      told: 'mine',
     },
   ],
   [
@@ -199,7 +185,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['leagueRowId', 'sportsDay'],
       ids: { leagueRowId: 'league' },
       seals: ['mineName', 'opponentName', 'before', 'after'],
-      told: 'mineName',
     },
   ],
   [
@@ -208,7 +193,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       owner: own,
       key: ['viewerId'],
       seals: ['username', 'userId', 'lastError'],
-      told: 'username',
     },
   ],
   [
@@ -217,7 +201,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       owner: own,
       key: ['tokenId', 'key'],
       seals: ['request', 'bodyHash', 'responseBody'],
-      told: 'request',
     },
   ],
   [
@@ -227,7 +210,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['id'],
       ids: { predictionId: 'market' },
       seals: ['count', 'cents', 'limitCents'],
-      told: 'count',
     },
   ],
   [
@@ -250,7 +232,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
         'feesDollars',
         'error',
       ],
-      told: 'marketTitle',
     },
   ],
   [
@@ -276,13 +257,9 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
         'feesDollars',
         'error',
       ],
-      told: 'title',
     },
   ],
-  [
-    t.betRequests,
-    { owner: own, key: ['id'], seals: ['ask', 'reason'], told: 'ask' },
-  ],
+  [t.betRequests, { owner: own, key: ['id'], seals: ['ask', 'reason'] }],
   [
     t.trendPicks,
     {
@@ -305,7 +282,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
         'pnl',
         'result',
       ],
-      told: 'title',
     },
   ],
   // A market, event or name is here only because somebody held it.
@@ -316,7 +292,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['ticker'],
       matches: { ticker: 'market' },
       seals: ['eventTicker', 'title', 'floorStrike'],
-      told: 'title',
     },
   ],
   [
@@ -325,7 +300,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       owner: null,
       key: ['ticker', 'at'],
       matches: { ticker: 'market' },
-      told: 'ticker',
     },
   ],
   [
@@ -343,7 +317,6 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
         'gameId',
         'seriesTicker',
       ],
-      told: 'eventTicker',
     },
   ],
   [
@@ -353,15 +326,16 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       key: ['id'],
       matches: { id: 'target' },
       seals: ['type', 'name', 'league'],
-      told: 'name',
     },
   ],
 ]
 
-const BY_TABLE = new Map(SEALED_TABLES)
+const BY_TABLE = new Map(
+  SEALED_TABLES.map(([table, spec]) => [getTableName(table), spec]),
+)
 
 export function sealedTable(table: SQLiteTable): SealedTable {
-  const spec = BY_TABLE.get(table)
+  const spec = BY_TABLE.get(getTableName(table))
   if (!spec) throw new Error(`${getTableName(table)} isn't a sealed table`)
   return spec
 }

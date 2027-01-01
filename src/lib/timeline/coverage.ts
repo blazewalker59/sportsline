@@ -1,7 +1,7 @@
 /**
  * The same coverage rules as matchesFilter (src/lib/model/timeline.ts),
- * expressed in SQL for the Timeline backlog. Pure: builds the condition,
- * never runs it.
+ * expressed in SQL for the Timeline backlog. coverageWhere is pure: it
+ * builds the condition, and never runs it.
  *
  * D1 binds at most 100 values a statement, and a Scope can carry hundreds
  * of Teams, Players or Games (a long Follow list, a Viewer's Predictions),
@@ -13,23 +13,54 @@ import { QueryBuilder } from 'drizzle-orm/sqlite-core'
 import type { SQL } from 'drizzle-orm'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { Follow } from '@/lib/model/timeline'
+import type { Database } from '@/lib/db'
 import {
   fantasyLeagues,
   fantasyPlayers,
   itemPlayers,
   timelineItems,
 } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 export interface CoverageOptions {
   /** Show Routine Plays even for League and Game Follows. */
   includeRoutine?: boolean
-  /** The signed-in Viewer, whose own Starters a Fantasy Follow covers. */
-  viewerId?: string | null
+  /** The Viewer's own Starters (readStarters): what a Fantasy Follow covers. */
+  starters?: ReadonlyArray<string> | null
 }
 
 /** `column in (the JSON array's values)`: one bound value however many ids. */
 export function inJson(column: SQLiteColumn, ids: ReadonlyArray<string>): SQL {
   return sql`${column} in (select value from json_each(${JSON.stringify(ids)}))`
+}
+
+/**
+ * The Viewer's Starters, either side of each Matchup: read here rather than
+ * trusting the list a client sent.
+ */
+export async function readStarters(
+  db: Database,
+  viewerId: string,
+): Promise<Array<string>> {
+  const s = await sealer(db, viewerId)
+  const rows = await db
+    .select({
+      leagueRowId: fantasyPlayers.leagueRowId,
+      playerId: fantasyPlayers.playerId,
+    })
+    .from(fantasyPlayers)
+    .innerJoin(
+      fantasyLeagues,
+      eq(fantasyLeagues.id, fantasyPlayers.leagueRowId),
+    )
+    .where(
+      and(
+        eq(fantasyLeagues.viewerId, viewerId),
+        eq(fantasyLeagues.enabled, true),
+        eq(fantasyPlayers.starter, true),
+      ),
+    )
+  return unique(s.opened(fantasyPlayers, rows).flatMap((r) => r.playerId ?? []))
 }
 
 /** Each id once: a param can repeat a Follow. */
@@ -38,7 +69,7 @@ const unique = <T>(values: Array<T>) => [...new Set(values)]
 /** The condition for items these Follows cover, or null when none can be. */
 export function coverageWhere(
   follows: ReadonlyArray<Follow>,
-  { includeRoutine, viewerId }: CoverageOptions,
+  { includeRoutine, starters }: CoverageOptions,
 ): SQL | null {
   const t = timelineItems
   const qb = new QueryBuilder()
@@ -59,9 +90,7 @@ export function coverageWhere(
   if (gameIds.length > 0) {
     covered.push(and(inJson(t.gameId, gameIds), notRoutine)!)
   }
-  if (viewerId && follows.some((f) => f.kind === 'fantasy')) {
-    // The Viewer's own Starters, either side of each Matchup, read here
-    // rather than trusting (or binding) the list the client sent.
+  if (starters && follows.some((f) => f.kind === 'fantasy')) {
     covered.push(
       and(
         ne(t.kind, 'milestone'),
@@ -70,25 +99,7 @@ export function coverageWhere(
           qb
             .select({ id: itemPlayers.itemId })
             .from(itemPlayers)
-            .where(
-              inArray(
-                itemPlayers.playerId,
-                qb
-                  .select({ id: fantasyPlayers.playerId })
-                  .from(fantasyPlayers)
-                  .innerJoin(
-                    fantasyLeagues,
-                    eq(fantasyLeagues.id, fantasyPlayers.leagueRowId),
-                  )
-                  .where(
-                    and(
-                      eq(fantasyLeagues.viewerId, viewerId),
-                      eq(fantasyLeagues.enabled, true),
-                      eq(fantasyPlayers.starter, true),
-                    ),
-                  ),
-              ),
-            ),
+            .where(inJson(itemPlayers.playerId, starters)),
         ),
       )!,
     )

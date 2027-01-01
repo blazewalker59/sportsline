@@ -23,6 +23,7 @@ import {
 } from '@/lib/db/schema'
 import { guardAlert } from '@/lib/fantasy/guard'
 import { EVERYONE } from '@/lib/liveCard/switch'
+import { sealer } from '@/lib/sealed/keys'
 
 /** A change with no answer is settled, or given up on, well within this. */
 const UNSETTLED_FOR_MS = 10 * 60_000
@@ -60,12 +61,11 @@ export async function sendLineupAlerts(
   const senders = alertSenders(env as CloudflareEnv)
   if (!senders) return 0
   const db = dbFromD1(env.DB)
+  const s = await sealer(db, viewerId)
   const kept = await db
     .select({
-      id: fantasyLeagues.id,
-      name: fantasyLeagues.name,
-      read: lineupGuards.read,
-      told: lineupGuards.told,
+      league: { id: fantasyLeagues.id, name: fantasyLeagues.name },
+      guard: lineupGuards,
     })
     .from(lineupGuards)
     .innerJoin(fantasyLeagues, eq(fantasyLeagues.id, lineupGuards.leagueRowId))
@@ -76,9 +76,12 @@ export async function sendLineupAlerts(
         eq(fantasyLeagues.enabled, true),
       ),
     )
-  const fresh = kept.filter(
-    (r) => Date.parse(r.read.asOf) >= since && (r.read.guard || r.told),
-  )
+  const fresh = kept
+    .map(({ league, guard }) => {
+      const { read, told } = s.open(lineupGuards, guard)
+      return { ...s.open(fantasyLeagues, league), read, told }
+    })
+    .filter((r) => Date.parse(r.read.asOf) >= since && (r.read.guard || r.told))
   if (fresh.length === 0 || !(await alertsOn(db, viewerId))) return 0
   const level = (await alertLevels(db, [viewerId])).get(viewerId)
   if (level?.fantasy === 'off') return 0
@@ -120,7 +123,7 @@ export async function sendLineupAlerts(
       .from(lineupChanges)
       .where(
         and(
-          eq(lineupChanges.leagueRowId, r.id),
+          s.is(lineupChanges.leagueRowId, r.id),
           or(
             // One ESPN never answered for isn't waited on for good.
             and(
@@ -158,8 +161,8 @@ export async function sendLineupAlerts(
     if (took)
       await db
         .update(lineupGuards)
-        .set({ told: alert.told })
-        .where(eq(lineupGuards.leagueRowId, r.id))
+        .set(s.set(lineupGuards, { leagueRowId: r.id }, { told: alert.told }))
+        .where(s.is(lineupGuards.leagueRowId, r.id))
   }
   await failures.report(env, 'lineup-alerts', { viewerId })
   await forgetDevices(db, gone)

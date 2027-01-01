@@ -5,6 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv } from '@/lib/db'
@@ -101,6 +102,7 @@ describe.skipIf(!isBun)('matching a Kalshi event', () => {
     expect(result.league).toBe('mlb')
     // It looked for the Game (its day's schedule), and remembers the League.
     expect(state.syncs).toBe(1)
+    await asWritten(db)
     const [row] = await db.select().from(kalshiEvents)
     expect(row).toMatchObject({
       league: 'mlb',

@@ -36,6 +36,7 @@ import {
   receiveCspReport,
   withSecurityHeaders,
 } from '@/lib/securityHeaders'
+import { registerSealing } from '@/lib/sealed/keys'
 
 export { LiveCard } from '@/lib/liveCard/LiveCard'
 export { LiveGame } from '@/lib/live/LiveGame'
@@ -76,6 +77,7 @@ async function route(
   ctx: ExecutionContext,
   url: URL,
 ): Promise<Response> {
+  registerSealing(env)
   // One canonical address (one sign-in, one cache): www and workers.dev
   // permanently redirect to the same path on CANONICAL_HOST.
   const redirect = canonicalRedirect(url, request.method, env.CANONICAL_HOST)

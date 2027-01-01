@@ -5,6 +5,7 @@
 
 import { sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type { CloudflareEnv, Database } from '@/lib/db'
@@ -65,10 +66,12 @@ describe.skipIf(!isBun)('refreshPrices', () => {
     }
   })
 
-  const points = () =>
-    db.all<{ ticker: string; chance: number }>(
+  const points = async () => {
+    await asWritten(db)
+    return db.all<{ ticker: string; chance: number }>(
       sql`SELECT ticker, chance FROM kalshi_prices ORDER BY ticker`,
     )
+  }
 
   it('adds a point of history from the prices just read', async () => {
     const { refreshPrices } = await import('@/lib/kalshi/prices')

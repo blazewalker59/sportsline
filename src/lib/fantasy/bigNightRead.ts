@@ -20,6 +20,7 @@ import {
 } from '@/lib/db/schema'
 import { shiftSportsDay, sportsDayOf } from '@/lib/model/sportsDay'
 import { startOfDay } from '@/lib/time/format'
+import { sealer } from '@/lib/sealed/keys'
 import { readGameSummaries } from '@/lib/timeline/read'
 import { UserError } from '@/lib/userError'
 
@@ -42,11 +43,15 @@ export async function readBigNights(
 ): Promise<Array<BigNightView>> {
   const on = sportsOn(env.BIG_NIGHT_SPORTS)
   if (on.size === 0) return []
+  const s = await sealer(db, viewer.id)
   const rows = await db
     .select({
       card: fantasyBigNights,
-      league: fantasyLeagues.name,
-      sport: fantasyLeagues.sport,
+      league: {
+        id: fantasyLeagues.id,
+        name: fantasyLeagues.name,
+        sport: fantasyLeagues.sport,
+      },
     })
     .from(fantasyBigNights)
     .innerJoin(
@@ -75,16 +80,25 @@ export async function readBigNights(
       ),
     )
     .orderBy(fantasyBigNights.foundAt)
-  const up = rows.filter(
-    (r) =>
-      (on as Set<string>).has(r.sport) && now < cardUntil(r.card.sportsDay),
-  )
+  const up = rows
+    .filter(
+      (r) =>
+        (on as Set<string>).has(r.league.sport) &&
+        now < cardUntil(r.card.sportsDay),
+    )
+    .map(({ card, league }) => ({
+      card: s.open(fantasyBigNights, card),
+      league: s.open(fantasyLeagues, league).name,
+      sport: league.sport,
+    }))
   if (up.length === 0) return []
 
   const gameIds = [...new Set(up.map((r) => r.card.gameId))]
-  const [moves, summaries, boxes] = await Promise.all([
+  const [asked, summaries, boxes] = await Promise.all([
     db
       .select({
+        id: fantasyMoves.id,
+        viewerId: fantasyMoves.viewerId,
         leagueRowId: fantasyMoves.leagueRowId,
         add: fantasyMoves.add,
         createdAt: fantasyMoves.createdAt,
@@ -107,6 +121,7 @@ export async function readBigNights(
       .from(games)
       .where(inArray(games.id, gameIds)),
   ])
+  const moves = s.opened(fantasyMoves, asked)
   const gameOf = new Map(summaries.map((g) => [g.id, g]))
   const boxOf = new Map(boxes.map((g) => [g.id, g.box]))
   return (
@@ -154,8 +169,9 @@ export async function dismissBigNight(
   id: string,
   now = new Date(),
 ): Promise<{ id: string }> {
+  const s = await sealer(db, viewer.id)
   const mine = and(
-    eq(fantasyBigNights.id, id),
+    s.is(fantasyBigNights.id, id),
     eq(fantasyBigNights.viewerId, viewer.id),
   )
   const row = await db

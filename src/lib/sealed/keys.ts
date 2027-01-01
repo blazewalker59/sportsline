@@ -31,35 +31,46 @@ interface Vault {
 const vaults = new WeakMap<object, Vault>()
 
 /** Looked at again after this long, in case rows were taken back out. */
-const SETTLED_MS = 60_000
+export const SETTLED_MS = 60_000
 
 type SealingEnv = Pick<
   CloudflareEnv,
-  'DB' | 'ROW_ENCRYPTION_KEY' | 'ROW_ENCRYPTION_KEY_OLD'
+  'DB' | 'ROW_ENCRYPTION_KEY' | 'ROW_ENCRYPTION_KEY_OLD' | 'SEAL_ROWS'
 >
 
-/** Call wherever the Worker is entered: a request, a Durable Object. */
+/**
+ * Call wherever the Worker is entered: a request, a Durable Object. Never
+ * throws: a secret that's lost while rows are sealed stops what reads them
+ * (and keeps it from writing plain ones), not the whole site.
+ */
 export function registerSealing(env: SealingEnv): void {
-  const from = `${env.ROW_ENCRYPTION_KEY ?? ''}|${env.ROW_ENCRYPTION_KEY_OLD ?? ''}`
-  if (vaults.get(env.DB)?.from === from) return
-  if (!env.ROW_ENCRYPTION_KEY) {
+  const from = [
+    env.ROW_ENCRYPTION_KEY,
+    env.ROW_ENCRYPTION_KEY_OLD,
+    env.SEAL_ROWS,
+  ].join('|')
+  if (!(env.DB as unknown) || vaults.get(env.DB)?.from === from) return
+  if (!env.ROW_ENCRYPTION_KEY && !env.SEAL_ROWS) {
     vaults.delete(env.DB)
     return
   }
-  vaults.set(env.DB, {
-    secrets: [env.ROW_ENCRYPTION_KEY, env.ROW_ENCRYPTION_KEY_OLD].flatMap(
+  let secrets: Array<Buffer> = []
+  try {
+    secrets = [env.ROW_ENCRYPTION_KEY, env.ROW_ENCRYPTION_KEY_OLD].flatMap(
       (s) => (s ? [secretKey(s)] : []),
-    ),
-    from,
-    settled: new Map(),
-  })
+    )
+  } catch {
+    console.error('[sealed] ROW_ENCRYPTION_KEY isn’t 32 bytes, base64')
+  }
+  vaults.set(env.DB, { secrets, from, settled: new Map() })
 }
 
 const vaultOf = (db: Database): Vault | undefined =>
   vaults.get((db as unknown as { $client: object }).$client)
 
 /** Is there a secret to seal this database's rows with? */
-export const canSeal = (db: Database): boolean => vaultOf(db) !== undefined
+export const canSeal = (db: Database): boolean =>
+  (vaultOf(db)?.secrets.length ?? 0) > 0
 
 function held(vault: Vault, row: KeyRow): Held {
   const secret = vault.secrets.find((s) => keyId(s) === row.keyId)
@@ -81,6 +92,8 @@ export async function sealer(
 ): Promise<Sealer> {
   const vault = vaultOf(db)
   if (!vault) return PLAIN
+  if (vault.secrets.length === 0)
+    throw new SealedError('ROW_ENCRYPTION_KEY is missing')
   const now = Date.now()
   const out = new Map<string, Held>()
   let missing: Array<string> | null = null
@@ -112,17 +125,17 @@ export async function sealer(
   return new Sealer(out)
 }
 
-/** Someone's state, or null: they have no key. */
+/** Someone's state and when it began, or null: they have no key. */
 export async function stateOf(
   db: Database,
   owner: string,
-): Promise<RowState | null> {
+): Promise<{ state: RowState; since: string } | null> {
   const row = await db
-    .select({ state: dataKeys.state })
+    .select({ state: dataKeys.state, since: dataKeys.updatedAt })
     .from(dataKeys)
     .where(eq(dataKeys.owner, owner))
     .get()
-  return row?.state ?? null
+  return row ?? null
 }
 
 /** Say where someone's rows are, making their key if they have none. */
@@ -132,7 +145,7 @@ export async function setState(
   state: RowState,
 ): Promise<void> {
   const vault = vaultOf(db)
-  if (!vault) throw new Error('ROW_ENCRYPTION_KEY is not set')
+  if (!vault?.secrets.length) throw new Error('ROW_ENCRYPTION_KEY is not set')
   const at = new Date().toISOString()
   // A key is never replaced: two at once keep the first's.
   await db
@@ -158,7 +171,7 @@ export async function setState(
  */
 export async function rewrapKeys(db: Database): Promise<number> {
   const vault = vaultOf(db)
-  if (!vault) throw new Error('ROW_ENCRYPTION_KEY is not set')
+  if (!vault?.secrets.length) throw new Error('ROW_ENCRYPTION_KEY is not set')
   const [now] = vault.secrets
   let left = 0
   for (const row of await db.select().from(dataKeys)) {

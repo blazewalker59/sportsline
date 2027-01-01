@@ -395,9 +395,9 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     await d
       .insert(schema.predictions)
       .values([
-        prediction('pr_open', 'open', `${DAY}T12:00:00Z`),
-        prediction('pr_open2', 'open', `${DAY}T13:00:00Z`),
-        prediction('pr_settled', 'settled', `${DAY}T11:00:00Z`),
+        prediction('u1~pr_open', 'open', `${DAY}T12:00:00Z`),
+        prediction('u1~pr_open2', 'open', `${DAY}T13:00:00Z`),
+        prediction('u1~pr_settled', 'settled', `${DAY}T11:00:00Z`),
       ])
     const leg = (
       predictionId: string,
@@ -417,12 +417,12 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     await d
       .insert(schema.predictionLegs)
       .values([
-        leg('pr_open', 0, 'gm_cfb2'),
-        leg('pr_open', 1, 'gm_nfl'),
-        leg('pr_open', 2, null),
-        leg('pr_open2', 0, 'gm_nfl'),
-        leg('pr_open2', 1, 'gm_nfl', 'pl_a'),
-        leg('pr_settled', 0, 'gm_nba', 'pl_b'),
+        leg('u1~pr_open', 0, 'gm_cfb2'),
+        leg('u1~pr_open', 1, 'gm_nfl'),
+        leg('u1~pr_open', 2, null),
+        leg('u1~pr_open2', 0, 'gm_nfl'),
+        leg('u1~pr_open2', 1, 'gm_nfl', 'pl_a'),
+        leg('u1~pr_settled', 0, 'gm_nba', 'pl_b'),
       ])
     await d.insert(schema.espnAccounts).values({
       viewerId: 'u1',
@@ -437,7 +437,7 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     })
     await d.insert(schema.fantasyLeagues).values([
       {
-        id: 'fl_1',
+        id: 'u1~fl_1',
         viewerId: 'u1',
         sport: 'football',
         leagueId: '123',
@@ -454,7 +454,7 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       "INSERT INTO item_players (item_id, player_id) VALUES ('it_nfl_td','pl_a'),('it_nba','pl_b')",
     )
     run(`INSERT INTO fantasy_players (league_row_id, espn_id, side, player_id, starter) VALUES
-      ('fl_1',1,'mine','pl_a',1),('fl_1',2,'mine','pl_bench',0),('fl_1',3,'opponent','pl_b',1)`)
+      ('u1~fl_1',1,'mine','pl_a',1),('u1~fl_1',2,'mine','pl_bench',0),('u1~fl_1',3,'opponent','pl_b',1)`)
     const { createToken } = await import('@/lib/agents/tokens')
     token = (
       await createToken(
@@ -486,12 +486,12 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     'fantasy',
     ...ROW_ITEMS,
     'game:gm_cfb2',
-    'prediction:pr_open',
-    'prediction:pr_open2',
-    'prediction:pr_settled',
-    'prediction:pr_none',
-    'matchup:fl_1',
-    'matchup:fl_none',
+    'prediction:u1~pr_open',
+    'prediction:u1~pr_open2',
+    'prediction:u1~pr_settled',
+    'prediction:u1~pr_none',
+    'matchup:u1~fl_1',
+    'matchup:u1~fl_none',
   ]
 
   it.each(['u1', 'u2'])(
@@ -572,9 +572,9 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       'predictions',
       'fantasy',
       'league:cfb',
-      'prediction:pr_open',
-      'prediction:pr_open2',
-      'matchup:fl_1',
+      'prediction:u1~pr_open',
+      'prediction:u1~pr_open2',
+      'matchup:u1~fl_1',
     ]) {
       const byScope = await api(
         `/api/v1/timeline?sportsDay=${DAY}&scope=${encodeURIComponent(scope)}&includeRoutine=true`,
@@ -698,31 +698,31 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
         ).body,
       )
     // A Player Leg covers that Player's plays, the other Legs their Games.
-    const combo = await page('prediction:pr_open2')
+    const combo = await page('prediction:u1~pr_open2')
     expect(sorted(followsFromParam(combo.follows))).toBe(
       'game:gm_nfl,player:pl_a',
     )
     expect(combo.items.map((i) => i.id)).toEqual(['it_nfl_td', 'it_nfl_run'])
     // Settled ones narrow too (the Predictions screen lists them).
-    expect((await page('prediction:pr_settled')).follows).toBe('player:pl_b')
+    expect((await page('prediction:u1~pr_settled')).follows).toBe('player:pl_b')
     // Either side's Starters, not the bench.
-    const matchup = await page('matchup:fl_1')
+    const matchup = await page('matchup:u1~fl_1')
     expect(sorted(followsFromParam(matchup.follows))).toBe(
       'player:pl_a,player:pl_b',
     )
     expect(matchup.items.map((i) => i.id)).toEqual(['it_nba', 'it_nfl_td'])
     // One the Viewer doesn't have (or another Viewer's) covers nothing.
-    expect(await page('prediction:pr_none')).toMatchObject({
+    expect(await page('prediction:u1~pr_none')).toMatchObject({
       items: [],
       follows: '',
       setup: null,
     })
     // Not linked: what the Scope needs first.
-    expect(await page('prediction:pr_open', otherToken)).toMatchObject({
+    expect(await page('prediction:u1~pr_open', otherToken)).toMatchObject({
       items: [],
       setup: 'predictions',
     })
-    expect(await page('matchup:fl_1', otherToken)).toMatchObject({
+    expect(await page('matchup:u1~fl_1', otherToken)).toMatchObject({
       items: [],
       setup: 'fantasy',
     })
@@ -744,7 +744,7 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     const viewerFollows = (await readViewerState(ctx)).follows.map(
       (f) => f.follow,
     )
-    for (const scope of ['all', 'fantasy', 'prediction:pr_open2']) {
+    for (const scope of ['all', 'fantasy', 'prediction:u1~pr_open2']) {
       const page = timelinePageSchema.parse(
         (
           await api(
@@ -772,7 +772,11 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
       fantasy: { side: 'mine', names: ['A'] },
       legs: [
         {
-          prediction: { id: 'pr_open2', title: 'pr_open2', kind: 'combo' },
+          prediction: {
+            id: 'u1~pr_open2',
+            title: 'u1~pr_open2',
+            kind: 'combo',
+          },
           leg: {
             title: 'pl_a 100+ yds',
             playerName: null,
@@ -1042,20 +1046,21 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
     })
   }
 
-  it.each([
+  // Counts statements: sealing each test's rows first is many.
+  it.skipIf(process.env.SEALED_ROWS).each([
     // Linked Fantasy (ESPN) and Kalshi: each connection and the leagues
     // once, not twice (6 → 3 for the Fantasy helpers, Kalshi 1).
     ['u1', 'fantasy', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
-    ['u1', 'matchup:fl_1', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    ['u1', 'matchup:u1~fl_1', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
     // Nothing linked: both connections once (5 → 3); the Scope still
     // reads the leagues, the Stakes don't.
     ['u2', 'fantasy', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
-    ['u2', 'matchup:fl_1', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
+    ['u2', 'matchup:u1~fl_1', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
     // Predictions: Kalshi once (2 → 1).
     ['u1', 'predictions', { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 }],
     [
       'u1',
-      'prediction:pr_open',
+      'prediction:u1~pr_open',
       { kalshi: 1, espn: 1, sleeper: 1, leagues: 1 },
     ],
     ['u2', 'predictions', { kalshi: 1, espn: 1, sleeper: 1, leagues: 0 }],
@@ -1103,7 +1108,7 @@ describe.skipIf(!isBun)('Scopes on the server', () => {
   )
 
   it('keeps simultaneous Viewers’ reads apart', async () => {
-    const scopes = ['fantasy', 'predictions', 'matchup:fl_1', 'all']
+    const scopes = ['fantasy', 'predictions', 'matchup:u1~fl_1', 'all']
     const alone = []
     for (const scope of scopes)
       for (const id of ['u1', 'u2']) alone.push(await readPage(id, scope))

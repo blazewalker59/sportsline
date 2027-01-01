@@ -5,6 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asWritten } from '../../helpers/asWritten'
 import { isBun, sqliteDb } from '../../helpers/sqliteDb'
 import type * as Db from '@/lib/db'
 import type * as KalshiClient from '@/lib/kalshi/client'
@@ -173,17 +174,17 @@ describe.skipIf(!isBun)('cash out', () => {
       "INSERT INTO kalshi_trade_keys (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,max_order_dollars,max_daily_dollars,connected_at) VALUES ('u1','trade-key','ed25519','c','i','[\"read\",\"write::trade\"]',25,40,'2026-11-01T00:00:00Z')",
     )
     sqlite.run(
-      `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('p1','u1','${SINGLE}','single','yes','Chiefs to win',120,62.4,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z'), ('p2','u1','${COMBO}','combo','yes','Kelce 60+ · Over 47.5',20,2.6,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z')`,
+      `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~p1','u1','${SINGLE}','single','yes','Chiefs to win',120,62.4,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z'), ('u1~p2','u1','${COMBO}','combo','yes','Kelce 60+ · Over 47.5',20,2.6,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z')`,
     )
     sqlite.run(
-      `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title) VALUES ('p1',0,'${SINGLE}','KXNFLGAME-26NOV26KCBUF','yes','Chiefs to win'), ('p2',0,'KXNFLRECYDS-26NOV26KCBUF-KC-60','KXNFLRECYDS-26NOV26KCBUF','yes','Kelce 60+'), ('p2',1,'KXNFLTOTAL-26NOV26KCBUF-47','KXNFLTOTAL-26NOV26KCBUF','yes','Over 47.5')`,
+      `INSERT INTO prediction_legs (prediction_id,position,market_ticker,event_ticker,side,title) VALUES ('u1~p1',0,'${SINGLE}','KXNFLGAME-26NOV26KCBUF','yes','Chiefs to win'), ('u1~p2',0,'KXNFLRECYDS-26NOV26KCBUF-KC-60','KXNFLRECYDS-26NOV26KCBUF','yes','Kelce 60+'), ('u1~p2',1,'KXNFLTOTAL-26NOV26KCBUF-47','KXNFLTOTAL-26NOV26KCBUF','yes','Over 47.5')`,
     )
     run = await import('@/lib/kalshi/cashOutRun')
   })
 
   describe('a single', () => {
     it('previews the price and the order’s worst price, 2¢ under', async () => {
-      const p = await run.previewCashOut(env, 'u1', 'p1')
+      const p = await run.previewCashOut(env, 'u1', 'u1~p1')
       expect(p).toMatchObject({
         kind: 'single',
         held: 120,
@@ -196,7 +197,7 @@ describe.skipIf(!isBun)('cash out', () => {
       const v = await run.sellSingle(
         env,
         'u1',
-        { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 },
+        { predictionId: 'u1~p1', id: id(1), count: 120, limitCents: 59 },
         NOW,
       )
       expect(state.placed).toEqual([
@@ -215,7 +216,7 @@ describe.skipIf(!isBun)('cash out', () => {
         run.sellSingle(
           env,
           'u1',
-          { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 },
+          { predictionId: 'u1~p1', id: id(1), count: 120, limitCents: 59 },
           NOW,
         ),
       ).rejects.toThrow('already sent')
@@ -227,7 +228,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.sellSingle(
         env,
         'u1',
-        { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 },
+        { predictionId: 'u1~p1', id: id(1), count: 120, limitCents: 59 },
         NOW,
       )
       expect(await run.findCashOut(env, 'u1', id(1))).toMatchObject({
@@ -249,11 +250,17 @@ describe.skipIf(!isBun)('cash out', () => {
         db.insert = insert
         throw new Error('D1_ERROR: Network connection lost.')
       }
-      const sale = { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 }
+      const sale = {
+        predictionId: 'u1~p1',
+        id: id(1),
+        count: 120,
+        limitCents: 59,
+      }
       const failed = run.sellSingle(env, 'u1', sale, NOW)
       await expect(failed).rejects.toBeInstanceOf(TryAgain)
       await expect(failed).rejects.toThrow('nothing was sent')
       expect(state.placed).toHaveLength(0)
+      await asWritten(state.db)
       expect(rows()).toHaveLength(0)
       // The same id again: recorded and sent, once.
       expect(await run.sellSingle(env, 'u1', sale, NOW)).toMatchObject({
@@ -266,7 +273,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.sellSingle(
         env,
         'u1',
-        { predictionId: 'p1', id: id(1), count: 50, limitCents: 59 },
+        { predictionId: 'u1~p1', id: id(1), count: 50, limitCents: 59 },
         NOW,
       )
       expect(state.placed[0].o).toMatchObject({ count: 50 })
@@ -274,7 +281,7 @@ describe.skipIf(!isBun)('cash out', () => {
         run.sellSingle(
           env,
           'u1',
-          { predictionId: 'p1', id: id(2), count: 121, limitCents: 59 },
+          { predictionId: 'u1~p1', id: id(2), count: 121, limitCents: 59 },
           NOW,
         ),
       ).rejects.toThrow('up to 120')
@@ -285,7 +292,7 @@ describe.skipIf(!isBun)('cash out', () => {
         run.sellSingle(
           env,
           'u1',
-          { predictionId: 'p1', id: id(1), count: 120, limitCents: 50 },
+          { predictionId: 'u1~p1', id: id(1), count: 120, limitCents: 50 },
           NOW,
         ),
       ).rejects.toThrow('price moved before it sold')
@@ -294,12 +301,12 @@ describe.skipIf(!isBun)('cash out', () => {
 
     it('needs a trade key', async () => {
       sqlite.run('DELETE FROM kalshi_trade_keys')
-      expect((await run.previewCashOut(env, 'u1', 'p1')).trading).toBe(false)
+      expect((await run.previewCashOut(env, 'u1', 'u1~p1')).trading).toBe(false)
       await expect(
         run.sellSingle(
           env,
           'u1',
-          { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 },
+          { predictionId: 'u1~p1', id: id(1), count: 120, limitCents: 59 },
           NOW,
         ),
       ).rejects.toThrow('trade key')
@@ -313,7 +320,7 @@ describe.skipIf(!isBun)('cash out', () => {
           await run.sellSingle(
             env,
             'u1',
-            { predictionId: 'p1', id: id(1), count: 10, limitCents: 59 },
+            { predictionId: 'u1~p1', id: id(1), count: 10, limitCents: 59 },
             NOW,
           )
         ).status,
@@ -324,7 +331,7 @@ describe.skipIf(!isBun)('cash out', () => {
           await run.sellSingle(
             env,
             'u1',
-            { predictionId: 'p1', id: id(2), count: 10, limitCents: 59 },
+            { predictionId: 'u1~p1', id: id(2), count: 10, limitCents: 59 },
             NOW,
           )
         ).status,
@@ -337,7 +344,7 @@ describe.skipIf(!isBun)('cash out', () => {
       const v = await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       expect(v.status).toBe('quoting')
@@ -360,7 +367,7 @@ describe.skipIf(!isBun)('cash out', () => {
         run.requestQuote(
           env,
           'u1',
-          { predictionId: 'p2', id: id(1), count: 20 },
+          { predictionId: 'u1~p2', id: id(1), count: 20 },
           NOW,
         ),
       ).rejects.toThrow('up to 10')
@@ -374,7 +381,7 @@ describe.skipIf(!isBun)('cash out', () => {
       const v = await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       expect(state.deletes).toEqual(['/communications/rfqs/old-rfq'])
@@ -386,7 +393,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       state.quotes = [
@@ -421,7 +428,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       state.quotes = [
@@ -467,7 +474,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       state.quotes = [{ id: 'q2', yes_bid_dollars: '0.718', status: 'open' }]
@@ -496,7 +503,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       state.quotes = [{ id: 'q2', yes_bid_dollars: '0.290', status: 'open' }]
@@ -524,7 +531,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       state.quotes = [{ id: 'q2', yes_bid_dollars: '0.312', status: 'open' }]
@@ -542,7 +549,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       state.quotes = [{ id: 'q2', yes_bid_dollars: '0.312', status: 'open' }]
@@ -566,6 +573,7 @@ describe.skipIf(!isBun)('cash out', () => {
         NOW,
       )
       expect(v).toMatchObject({ status: 'filled', filledCount: 20 })
+      await asWritten(state.db)
       expect(rows()[0]).toMatchObject({ quote_id: 'q3', order_id: 'ord-7' })
     })
 
@@ -573,7 +581,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       state.quotes = [{ id: 'q2', yes_bid_dollars: '0.312', status: 'open' }]
@@ -600,7 +608,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       const v = await run.dropQuote(env, 'u1', id(1), NOW)
@@ -615,7 +623,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.sellSingle(
         env,
         'u1',
-        { predictionId: 'p1', id: id(1), count: 120, limitCents: 59 },
+        { predictionId: 'u1~p1', id: id(1), count: 120, limitCents: 59 },
         NOW,
       )
       state.orders = [
@@ -636,6 +644,7 @@ describe.skipIf(!isBun)('cash out', () => {
       ]
       const later = new Date(NOW.getTime() + 4 * 60_000)
       expect(await run.reconcileCashOuts(env, 'u1', later)).toBe(1)
+      await asWritten(state.db)
       expect(rows()[0]).toMatchObject({
         status: 'partial',
         filled_count: 100,
@@ -647,7 +656,7 @@ describe.skipIf(!isBun)('cash out', () => {
       await run.requestQuote(
         env,
         'u1',
-        { predictionId: 'p2', id: id(1), count: 20 },
+        { predictionId: 'u1~p2', id: id(1), count: 20 },
         NOW,
       )
       await run.reconcileCashOuts(
@@ -655,6 +664,7 @@ describe.skipIf(!isBun)('cash out', () => {
         'u1',
         new Date(NOW.getTime() + 6 * 60_000),
       )
+      await asWritten(state.db)
       expect(rows()[0]).toMatchObject({ status: 'expired' })
     })
   })
@@ -662,11 +672,11 @@ describe.skipIf(!isBun)('cash out', () => {
   describe('Open in Kalshi', () => {
     it('links a single to its event, reading the series once', async () => {
       state.events = { 'KXNFLGAME-26NOV26KCBUF': 'KXNFLGAME' }
-      const links = await run.kalshiLinks(env, 'u1', 'p1')
+      const links = await run.kalshiLinks(env, 'u1', 'u1~p1')
       expect(links?.market).toBe(
         'https://kalshi.com/markets/kxnflgame/kxnflgame-26nov26kcbuf',
       )
-      await run.kalshiLinks(env, 'u1', 'p1')
+      await run.kalshiLinks(env, 'u1', 'u1~p1')
       expect(state.eventReads).toEqual(['KXNFLGAME-26NOV26KCBUF'])
     })
 
@@ -675,7 +685,7 @@ describe.skipIf(!isBun)('cash out', () => {
         'KXNFLRECYDS-26NOV26KCBUF': 'KXNFLRECYDS',
         'KXNFLTOTAL-26NOV26KCBUF': 'KXNFLTOTAL',
       }
-      const links = await run.kalshiLinks(env, 'u1', 'p2')
+      const links = await run.kalshiLinks(env, 'u1', 'u1~p2')
       expect(links).toMatchObject({
         market: null,
         portfolio: 'https://kalshi.com/portfolio',

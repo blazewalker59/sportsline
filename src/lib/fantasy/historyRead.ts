@@ -22,9 +22,11 @@ import {
 import { readSleeperSeason } from './sleeper/history'
 import type { HistorySeason, LeagueHistory } from './history'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import type { Sealer } from '@/lib/sealed/sealer'
 import type { fantasyLeagues } from '@/lib/db/schema'
 import { dbFromD1 } from '@/lib/db'
 import { fantasyHistory, sleeperAccounts } from '@/lib/db/schema'
+import { sealer } from '@/lib/sealed/keys'
 
 type LeagueRow = typeof fantasyLeagues.$inferSelect
 
@@ -63,18 +65,18 @@ export async function readHistory(
 ): Promise<LeagueHistory | null> {
   if (row.viewerId !== viewerId) return null
   const db = dbFromD1(env.DB)
+  const s = await sealer(db, viewerId)
   const reader =
     row.provider === 'sleeper'
-      ? await sleeperReader(db, viewerId)
+      ? await sleeperReader(db, s, viewerId)
       : await espnReader(env, viewerId, row)
-  const kept: Array<Kept> = await db
-    .select({
-      data: fantasyHistory.data,
-      complete: fantasyHistory.complete,
-      updatedAt: fantasyHistory.updatedAt,
-    })
-    .from(fantasyHistory)
-    .where(eq(fantasyHistory.leagueRowId, row.id))
+  const kept: Array<Kept> = s.opened(
+    fantasyHistory,
+    await db
+      .select()
+      .from(fantasyHistory)
+      .where(s.is(fantasyHistory.leagueRowId, row.id)),
+  )
   const usable = (k: Kept | undefined) =>
     k && (k.complete || now - Date.parse(k.updatedAt) < HISTORY_FRESH_MS)
       ? k.data
@@ -91,10 +93,10 @@ export async function readHistory(
   const seen = new Set<string>()
   const keyOf = (due: Due) =>
     due.season !== null ? `season:${due.season}` : `ref:${due.ref}`
-  const take = (s: HistorySeason) => {
-    seasons.push(s)
-    seen.add(`season:${s.season}`)
-    seen.add(`ref:${s.ref}`)
+  const take = (read: HistorySeason) => {
+    seasons.push(read)
+    seen.add(`season:${read.season}`)
+    seen.add(`ref:${read.ref}`)
   }
 
   // The current season: it names those before it. A failure here is the
@@ -103,7 +105,7 @@ export async function readHistory(
   const keptCurrent = usable(find(first))
   const current = keptCurrent ?? (await reader.read(first))
   if (!current) return summarizeHistory([], reader.mine)
-  if (!keptCurrent) await keep(db, row.id, current, now)
+  if (!keptCurrent) await keep(db, s, row.id, current, now)
   take(current)
 
   let queue: Array<Due> = current.earlier.filter((d) => !seen.has(keyOf(d)))
@@ -119,15 +121,15 @@ export async function readHistory(
         if (hit) return hit
         try {
           const read = await reader.read(due)
-          if (read) await keep(db, row.id, read, now)
+          if (read) await keep(db, s, row.id, read, now)
           return read
         } catch {
           return null
         }
       }),
     )
-    for (const [i, s] of results.entries()) {
-      if (!s) {
+    for (const [i, read] of results.entries()) {
+      if (!read) {
         const due = batch[i]
         // A Sleeper link that failed: the season before the oldest read.
         missing.push(
@@ -135,9 +137,9 @@ export async function readHistory(
         )
         continue
       }
-      if (seen.has(`season:${s.season}`)) continue
-      take(s)
-      for (const d of s.earlier) {
+      if (seen.has(`season:${read.season}`)) continue
+      take(read)
+      for (const d of read.earlier) {
         if (!seen.has(keyOf(d)) && !queue.some((q) => keyOf(q) === keyOf(d))) {
           queue.push(d)
         }
@@ -154,23 +156,25 @@ export async function readHistory(
 
 async function keep(
   db: Database,
+  s: Sealer,
   leagueRowId: string,
   data: HistorySeason,
   now: number,
 ): Promise<void> {
   const updatedAt = new Date(now).toISOString()
+  const stored = s.row(fantasyHistory, {
+    leagueRowId,
+    season: data.season,
+    data,
+    complete: data.complete,
+    updatedAt,
+  })
   await db
     .insert(fantasyHistory)
-    .values({
-      leagueRowId,
-      season: data.season,
-      data,
-      complete: data.complete,
-      updatedAt,
-    })
+    .values(stored)
     .onConflictDoUpdate({
       target: [fantasyHistory.leagueRowId, fantasyHistory.season],
-      set: { data, complete: data.complete, updatedAt },
+      set: { data: stored.data, complete: data.complete, updatedAt },
     })
 }
 
@@ -199,12 +203,22 @@ async function espnReader(
  * Sleeper: the season's league, rosters, managers and bracket, and each
  * scored week's matchups (public: no credentials).
  */
-async function sleeperReader(db: Database, viewerId: string): Promise<Reader> {
-  const account = await db
-    .select({ userId: sleeperAccounts.userId })
-    .from(sleeperAccounts)
-    .where(eq(sleeperAccounts.viewerId, viewerId))
-    .get()
+async function sleeperReader(
+  db: Database,
+  s: Sealer,
+  viewerId: string,
+): Promise<Reader> {
+  const account = s.maybe(
+    sleeperAccounts,
+    await db
+      .select({
+        viewerId: sleeperAccounts.viewerId,
+        userId: sleeperAccounts.userId,
+      })
+      .from(sleeperAccounts)
+      .where(eq(sleeperAccounts.viewerId, viewerId))
+      .get(),
+  )
   return {
     mine: account ? [account.userId] : [],
     read: async ({ ref }) => {

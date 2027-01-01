@@ -45,6 +45,8 @@ import { reportError } from '@/lib/ops/errors'
 import { runJob } from '@/lib/ops/jobs'
 import { sendLineupAlerts } from '@/lib/push/lineupAlerts'
 import { sendPredictionAlerts } from '@/lib/push/predictionAlerts'
+import { registerSealing } from '@/lib/sealed/keys'
+import { moveIfDue } from '@/lib/sealed/rollout'
 
 const MINUTE = 60_000
 /** A failing task waits this long at most before trying again. */
@@ -85,6 +87,11 @@ interface Connected {
 }
 
 export class ViewerSync extends DurableObject<CloudflareEnv> {
+  constructor(ctx: DurableObjectState, env: CloudflareEnv) {
+    super(ctx, env)
+    registerSealing(env)
+  }
+
   /** This Viewer's API tokens' request counts (rateLimit.ts). */
   private rates = new Map<string, RateWindow>()
   /** Their account was deleted: nothing runs or is kept again. */
@@ -166,6 +173,10 @@ export class ViewerSync extends DurableObject<CloudflareEnv> {
     if (!viewerId) return
     const connected = await this.connected(viewerId)
     if (!connected.known) return this.forget(viewerId)
+    // Before anything of theirs is read or written here.
+    await moveIfDue(this.env, viewerId).catch((error: unknown) =>
+      reportError(this.env, 'sealing', error),
+    )
     const wanted: Array<Task> = [
       ...(connected.kalshi && connected.openPredictions
         ? (['kalshiPrices'] as const)

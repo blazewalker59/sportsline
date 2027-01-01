@@ -422,7 +422,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       "INSERT INTO kalshi_trade_keys (viewer_id,key_id,key_type,key_ciphertext,key_iv,scopes,max_order_dollars,max_daily_dollars,connected_at) VALUES ('u1','trade-key','ed25519','PEM','i','[\"read\",\"write::trade\"]',25,100,'2026-11-01T00:00:00Z')",
     )
     sqlite.run(
-      `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('p1','u1','${SINGLE}','single','yes','Chiefs to win',120,62.4,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z'), ('p2','u1','${COMBO}','combo','yes','Kelce 60+ · Over 47.5',20,2.6,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z')`,
+      `INSERT INTO predictions (id,viewer_id,market_ticker,kind,side,title,contracts,cost,status,opened_at,updated_at) VALUES ('u1~p1','u1','${SINGLE}','single','yes','Chiefs to win',120,62.4,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z'), ('u1~p2','u1','${COMBO}','combo','yes','Kelce 60+ · Over 47.5',20,2.6,'open','2026-11-26T20:00:00Z','2026-11-26T20:00:00Z')`,
     )
     sqlite.run(
       "INSERT INTO espn_accounts (viewer_id,swid_ciphertext,swid_iv,s2_ciphertext,s2_iv,status,connected_at,moves_enabled) VALUES ('u1','ABCD','i','s2','i','ok','2026-10-01T00:00:00Z',1)",
@@ -466,7 +466,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
     it('answers 403 missing_scope, naming the scope, for money and rosters', async () => {
       const quote = await serve(
-        call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+        call('POST', '/predictions/u1~p1/cash-out/quote', { body: {} }),
       )
       expect(quote.status).toBe(403)
       expect(await errorOf(quote)).toMatchObject({
@@ -541,7 +541,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
     it('lets the Viewer switch trade and roster on per Mac, from the session only', async () => {
       expect(await allow({ trade: true })).toEqual(['read', 'account', 'trade'])
       const quote = await serve(
-        call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+        call('POST', '/predictions/u1~p1/cash-out/quote', { body: {} }),
       )
       expect(quote.status).toBe(200)
       expect(
@@ -559,7 +559,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect(
         (
           await serve(
-            call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+            call('POST', '/predictions/u1~p1/cash-out/quote', { body: {} }),
           )
         ).status,
       ).toBe(403)
@@ -620,7 +620,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
     it('keeps an Agent’s token and the session cookie to reads', async () => {
       const asAgent = await serve(
-        call('POST', '/predictions/p1/cash-out/quote', {
+        call('POST', '/predictions/u1~p1/cash-out/quote', {
           token: agent.token,
           body: {},
         }),
@@ -662,7 +662,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const quote = cashOutQuoteSchema.parse(
         await (
           await serve(
-            call('POST', '/predictions/p1/cash-out/quote', {
+            call('POST', '/predictions/u1~p1/cash-out/quote', {
               body: { count: 10 },
             }),
           )
@@ -675,14 +675,14 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         minProceeds: quote.quote!.minProceeds,
       }
       const first = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(first.status).toBe(200)
       const sold = cashOutViewSchema.parse(await first.json())
       expect(sold).toMatchObject({ status: 'filled', filledCount: 10 })
 
       const again = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(again.status).toBe(200)
       expect(again.headers.get('idempotent-replayed')).toBe('true')
@@ -691,7 +691,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
       // The same key for something else is a mistake, not a replay.
       const other = await serve(
-        call('POST', '/predictions/p1/cash-out', {
+        call('POST', '/predictions/u1~p1/cash-out', {
           key,
           body: { ...body, minProceeds: 1 },
         }),
@@ -701,7 +701,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
       // A fresh key for the same quote still can't sell it twice.
       const resend = await serve(
-        call('POST', '/predictions/p1/cash-out', { body }),
+        call('POST', '/predictions/u1~p1/cash-out', { body }),
       )
       expect(resend.status).toBe(400)
       expect((await errorOf(resend)).message).toMatch(/already sent/)
@@ -713,7 +713,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const quote = cashOutQuoteSchema.parse(
         await (
           await serve(
-            call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+            call('POST', '/predictions/u1~p1/cash-out/quote', { body: {} }),
           )
         ).json(),
       )
@@ -724,8 +724,8 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         minProceeds: quote.quote!.minProceeds,
       }
       const [a, b] = await Promise.all([
-        serve(call('POST', '/predictions/p1/cash-out', { key, body })),
-        serve(call('POST', '/predictions/p1/cash-out', { key, body })),
+        serve(call('POST', '/predictions/u1~p1/cash-out', { key, body })),
+        serve(call('POST', '/predictions/u1~p1/cash-out', { key, body })),
       ])
       expect([a.status, b.status].sort()).toEqual([200, 409])
       const busy = a.status === 409 ? a : b
@@ -735,7 +735,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
       // Once it's done, the retry gets its answer.
       const retry = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(retry.headers.get('idempotent-replayed')).toBe('true')
       expect(cashOutViewSchema.parse(await retry.json()).status).toBe('filled')
@@ -747,7 +747,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const quote = cashOutQuoteSchema.parse(
         await (
           await serve(
-            call('POST', '/predictions/p1/cash-out/quote', {
+            call('POST', '/predictions/u1~p1/cash-out/quote', {
               body: { count: 10 },
             }),
           )
@@ -770,8 +770,11 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const body = await singleSale()
       const key = uuid()
       expect(
-        (await serve(call('POST', '/predictions/p1/cash-out', { key, body })))
-          .status,
+        (
+          await serve(
+            call('POST', '/predictions/u1~p1/cash-out', { key, body }),
+          )
+        ).status,
       ).toBe(200)
       // Kalshi's answer never landed: the record still says placing.
       workerDied(key)
@@ -779,7 +782,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         `UPDATE cash_outs SET status = 'placing', order_id = NULL, filled_count = NULL WHERE id = '${body.cashOutId}'`,
       )
       const retry = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(retry.status).toBe(200)
       expect(cashOutViewSchema.parse(await retry.json())).toMatchObject({
@@ -790,7 +793,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
       // Settled later: a retry now replays the answer the takeover kept.
       const again = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(again.headers.get('idempotent-replayed')).toBe('true')
 
@@ -802,7 +805,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         `UPDATE api_idempotency SET status = 'done', response_status = 400, response_body = '{"error":{"code":"bad_request","message":"This cash out was already sent."}}' WHERE key = '${key}'`,
       )
       const legacy = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(legacy.status).toBe(200)
       expect(legacy.headers.get('idempotent-replayed')).toBe('true')
@@ -838,7 +841,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const key = uuid()
       state.marketDown = true
       const down = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(down.status).toBe(400)
       expect((await errorOf(down)).message).toMatch(/Kalshi didn’t answer/)
@@ -846,7 +849,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
       state.marketDown = false
       const retry = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(retry.status).toBe(200)
       expect(retry.headers.get('idempotent-replayed')).toBeNull()
@@ -862,7 +865,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const key = uuid()
       writeFailsOnce(cashOuts)
       const failed = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(failed.status).toBe(400)
       const error = await errorOf(failed)
@@ -873,7 +876,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
       // Not kept: the retry with the same key runs, and sells once.
       const retry = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(retry.status).toBe(200)
       expect(retry.headers.get('idempotent-replayed')).toBeNull()
@@ -890,14 +893,14 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const key = uuid()
       state.market = { yes_bid_dollars: '0.5000' }
       const moved = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(moved.status).toBe(409)
       expect((await errorOf(moved)).code).toBe('price_moved')
 
       state.market = {}
       const retry = await serve(
-        call('POST', '/predictions/p1/cash-out', { key, body }),
+        call('POST', '/predictions/u1~p1/cash-out', { key, body }),
       )
       expect(retry.status).toBe(409)
       expect(retry.headers.get('idempotent-replayed')).toBe('true')
@@ -925,7 +928,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
     async function quoteSingle(count?: number) {
       const res = await serve(
-        call('POST', '/predictions/p1/cash-out/quote', {
+        call('POST', '/predictions/u1~p1/cash-out/quote', {
           body: count ? { count } : {},
         }),
       )
@@ -940,8 +943,8 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         quoteId: q.quote!.quoteId,
         minProceeds: q.quote!.minProceeds,
       }
-      const quotePath = '/predictions/p1/cash-out/quote'
-      const sellPath = '/predictions/p1/cash-out'
+      const quotePath = '/predictions/u1~p1/cash-out/quote'
+      const sellPath = '/predictions/u1~p1/cash-out'
       const longId = 'p'.repeat(401)
       for (const [method, path, body, names] of [
         ['POST', quotePath, { count: 0 }, 'count'],
@@ -998,7 +1001,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
     it('sells at the worst price minProceeds sets, and records the Mac', async () => {
       const q = await quoteSingle(10)
       const res = await serve(
-        call('POST', '/predictions/p1/cash-out', {
+        call('POST', '/predictions/u1~p1/cash-out', {
           body: {
             cashOutId: q.cashOutId,
             quoteId: q.quote!.quoteId,
@@ -1029,7 +1032,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         `UPDATE cash_out_quotes SET expires_at = '${new Date(Date.now() - 1000).toISOString()}'`,
       )
       const res = await serve(
-        call('POST', '/predictions/p1/cash-out', {
+        call('POST', '/predictions/u1~p1/cash-out', {
           body: {
             cashOutId: q.cashOutId,
             quoteId: q.quote!.quoteId,
@@ -1051,14 +1054,14 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       }
       state.market = { yes_bid_dollars: '0.5800' }
       const fell = await serve(
-        call('POST', '/predictions/p1/cash-out', { body }),
+        call('POST', '/predictions/u1~p1/cash-out', { body }),
       )
       expect(fell.status).toBe(409)
       expect((await errorOf(fell)).code).toBe('price_moved')
       // The web's own guard: a worst price more than 5¢ under the market's.
       state.market = { yes_bid_dollars: '0.6500' }
       const rose = await serve(
-        call('POST', '/predictions/p1/cash-out', { body }),
+        call('POST', '/predictions/u1~p1/cash-out', { body }),
       )
       expect(rose.status).toBe(409)
       expect((await errorOf(rose)).code).toBe('price_moved')
@@ -1067,7 +1070,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
     it('won’t quote more than held, or without a trade key', async () => {
       const over = await serve(
-        call('POST', '/predictions/p1/cash-out/quote', {
+        call('POST', '/predictions/u1~p1/cash-out/quote', {
           body: { count: 121 },
         }),
       )
@@ -1075,7 +1078,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       expect((await errorOf(over)).message).toMatch(/up to 120/)
       sqlite.run('DELETE FROM kalshi_trade_keys')
       const keyless = await serve(
-        call('POST', '/predictions/p1/cash-out/quote', { body: {} }),
+        call('POST', '/predictions/u1~p1/cash-out/quote', { body: {} }),
       )
       expect(keyless.status).toBe(400)
       expect((await errorOf(keyless)).message).toMatch(/trade key/)
@@ -1083,7 +1086,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
 
     it('sells a Combo through its best maker quote, at no worse a price', async () => {
       const res = await serve(
-        call('POST', '/predictions/p2/cash-out/quote', { body: {} }),
+        call('POST', '/predictions/u1~p2/cash-out/quote', { body: {} }),
       )
       const q = cashOutQuoteSchema.parse(await res.json())
       expect(q).toMatchObject({ kind: 'combo', count: 20, quote: null })
@@ -1098,7 +1101,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       })
 
       const greedy = await serve(
-        call('POST', '/predictions/p2/cash-out', {
+        call('POST', '/predictions/u1~p2/cash-out', {
           body: { cashOutId: q.cashOutId, quoteId: 'q2', minProceeds: 6.5 },
         }),
       )
@@ -1118,7 +1121,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         },
       ]
       const sold = await serve(
-        call('POST', '/predictions/p2/cash-out', {
+        call('POST', '/predictions/u1~p2/cash-out', {
           body: {
             cashOutId: q.cashOutId,
             quoteId: 'q2',
@@ -1138,7 +1141,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const q = cashOutQuoteSchema.parse(
         await (
           await serve(
-            call('POST', '/predictions/p2/cash-out/quote', { body: {} }),
+            call('POST', '/predictions/u1~p2/cash-out/quote', { body: {} }),
           )
         ).json(),
       )
@@ -1147,7 +1150,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
         `UPDATE cash_outs SET created_at = '${new Date(Date.now() - 6 * 60_000).toISOString()}'`,
       )
       const res = await serve(
-        call('POST', '/predictions/p2/cash-out', {
+        call('POST', '/predictions/u1~p2/cash-out', {
           body: { cashOutId: q.cashOutId, quoteId: 'q2', minProceeds: 6.24 },
         }),
       )
@@ -1162,7 +1165,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
       const q = cashOutQuoteSchema.parse(
         await (
           await serve(
-            call('POST', '/predictions/p2/cash-out/quote', { body: {} }),
+            call('POST', '/predictions/u1~p2/cash-out/quote', { body: {} }),
           )
         ).json(),
       )
@@ -1173,7 +1176,7 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
     it('tells the web what a sale whose answer was lost did, and never sends it again', async () => {
       const fns = await provider('cashOut')
       const id = uuid()
-      const sale = { predictionId: 'p1', id, count: 10, limitCents: 59 }
+      const sale = { predictionId: 'u1~p1', id, count: 10, limitCents: 59 }
       // Nothing under the id yet: nothing was sent.
       const none = await asWeb(fns.lookUpCashOut_createServerFn_handler, {
         id,
@@ -1212,14 +1215,14 @@ describe.skipIf(!isBun)('/api/v1 actions', () => {
     it('sells the same as the web’s Cash out', async () => {
       const web = await asWeb(
         (await provider('cashOut')).cashOutSingle_createServerFn_handler,
-        { predictionId: 'p1', id: uuid(), count: 10, limitCents: 59 },
+        { predictionId: 'u1~p1', id: uuid(), count: 10, limitCents: 59 },
       )
       expect(web.error).toBeUndefined()
       const q = await quoteSingle(10)
       const native = cashOutViewSchema.parse(
         await (
           await serve(
-            call('POST', '/predictions/p1/cash-out', {
+            call('POST', '/predictions/u1~p1/cash-out', {
               body: {
                 cashOutId: q.cashOutId,
                 quoteId: q.quote!.quoteId,
