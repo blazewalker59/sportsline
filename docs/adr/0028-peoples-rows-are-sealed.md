@@ -25,6 +25,7 @@ We considered keeping rows only on each person's phone. Alerts, Live Activities,
 | Where | What's there | Now |
 | --- | --- | --- |
 | `predictions`, `prediction_legs` | market, side, title, contracts, cost, profit, result, Game, Team, Player | Sealed. Readable: how many, open or settled, when |
+| `record_parts`, `record_entries` | the Record's copy of settled ones ([0029](./0029-the-record-is-kept-in-parts.md)) | Sealed. Readable: how many, and which part |
 | `cash_outs`, `cash_out_quotes`, `trade_proposals`, `bet_requests`, `trend_picks` | what was sold, asked for or suggested, and for how much | Sealed. Readable: status, method, times, which Agent or device |
 | `fantasy_leagues` and the tables under it, `who_has`, `fantasy_moves`, `lineup_changes`, `fantasy_big_nights` | leagues, team names, rosters, Matchups, scores, moves | Sealed. Readable: sport, season, week, on or off, whether a row is a starter, times |
 | `sleeper_accounts` | user name and id | Sealed |

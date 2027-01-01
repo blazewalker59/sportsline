@@ -8,15 +8,7 @@
  * Kalshi. Server-only.
  */
 
-import {
-  aliasedTable,
-  and,
-  desc,
-  eq,
-  getTableColumns,
-  gte,
-  inArray,
-} from 'drizzle-orm'
+import { aliasedTable, and, desc, eq, gte, inArray } from 'drizzle-orm'
 import { legStatus } from './legState'
 import { progressOf } from './props'
 import {
@@ -26,6 +18,7 @@ import {
   predictionYesChance,
 } from './pricing'
 import { inChunks } from './inChunks'
+import { readEntries } from './recordParts'
 import type {
   kalshiConnectionSchema,
   legViewSchema,
@@ -314,77 +307,7 @@ export async function readPredictionRecord({
   db,
   viewer,
 }: Pick<ViewerContext, 'db' | 'viewer'>): Promise<Array<RecordEntry>> {
-  const viewerId = viewer.id
-  // Two trips to D1 however many there are: the Legs by the Viewer, not by
-  // each Prediction's id, then how their markets came out.
-  const s = await sealer(db, viewerId)
-  const [rows, legs] = await Promise.all([
-    db.select().from(predictions).where(eq(predictions.viewerId, viewerId)),
-    db
-      .select(getTableColumns(predictionLegs))
-      .from(predictions)
-      .innerJoin(
-        predictionLegs,
-        eq(predictionLegs.predictionId, predictions.id),
-      )
-      .where(eq(predictions.viewerId, viewerId))
-      .orderBy(predictionLegs.predictionId, predictionLegs.position),
-  ])
-  const theirs = s.opened(predictionLegs, legs)
-  const results = new Map(
-    (theirs.length === 0
-      ? []
-      : await db
-          .select({
-            ticker: kalshiMarkets.ticker,
-            result: kalshiMarkets.result,
-          })
-          .from(kalshiMarkets)
-          .where(
-            s.any(kalshiMarkets.ticker, [
-              ...new Set(theirs.map((l) => l.marketTicker)),
-            ]),
-          )
-    ).map((row) => {
-      const m = s.open(kalshiMarkets, row)
-      return [m.ticker, m.result]
-    }),
-  )
-  const legsOf = new Map<string, Array<RecordEntry['legs'][number]>>()
-  for (const l of theirs) {
-    const list = legsOf.get(l.predictionId) ?? []
-    list.push({
-      series: l.eventTicker.split('-')[0],
-      playerProp: l.playerId !== null,
-      status: legStatus(l.side, results.get(l.marketTicker)).status,
-    })
-    legsOf.set(l.predictionId, list)
-  }
-  // By market: the order the table's index gave while its tickers were plain,
-  // so entries made at the same moment stay as they were.
-  const made = s
-    .opened(predictions, rows)
-    .sort((a, b) =>
-      a.marketTicker < b.marketTicker
-        ? -1
-        : a.marketTicker > b.marketTicker
-          ? 1
-          : 0,
-    )
-  return made.map((r) => ({
-    id: r.id,
-    kind: r.kind,
-    title: r.title,
-    cost: r.cost,
-    status: r.status,
-    result: r.result,
-    pnl: r.pnl,
-    ...(r.sold && { sold: r.sold }),
-    madeAt: r.tradedAt ?? r.openedAt,
-    settledAt: r.settledAt,
-    entryChance: r.contracts > 0 ? r.cost / r.contracts : null,
-    legs: legsOf.get(r.id) ?? [],
-  }))
+  return readEntries(db, viewer.id)
 }
 
 export type ChangeDisplay = KalshiConnection['changeDisplay']

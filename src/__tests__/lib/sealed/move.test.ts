@@ -158,7 +158,7 @@ describe.skipIf(!isBun || process.env.SEALED_ROWS)(
 
 /** Columns left readable, each on purpose (docs/adr/0028). */
 const READABLE =
-  /^(id|viewerId|status|position|enabled|whoHasEnabled|provider|sport|season|week|final|complete|starter|matchupPeriod|sportsDay|at|method|rank|games|picks|placedVia|key|tokenId|agentName|deviceTokenId|deviceName|requestId|approvedDay|responseStatus|cashOutId|chance|yesBid|yesAsk|lastPrice|result|settlementValue|readAt|\w+At|side)$/
+  /^(id|viewerId|status|position|enabled|whoHasEnabled|provider|sport|season|week|final|complete|starter|matchupPeriod|sportsDay|at|method|rank|games|picks|placedVia|key|tokenId|agentName|deviceTokenId|deviceName|requestId|approvedDay|responseStatus|cashOutId|chance|yesBid|yesAsk|lastPrice|result|settlementValue|readAt|\w+At|side|part|rev|count)$/
 
 describe('what’s sealed', () => {
   it('every column is accounted for', () => {

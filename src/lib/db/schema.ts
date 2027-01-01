@@ -601,6 +601,48 @@ export const predictionLegs = sqliteTable(
   ],
 )
 
+/**
+ * The settled part of somebody's Record, many Predictions to a row, so it's
+ * opened in one go and not value by value (docs/adr/0029). Only a copy:
+ * triggers on `predictions`, `prediction_legs` and `kalshi_markets`
+ * (drizzle/0056) drop what has changed, and it's made again.
+ */
+export const recordParts = sqliteTable(
+  'record_parts',
+  {
+    viewerId: text('viewer_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    part: integer('part').notNull(),
+    /** Changes each time it's written. */
+    rev: text('rev').notNull(),
+    count: integer('count').notNull(),
+    /** Entries, as gzipped JSON in base64. */
+    data: text('data').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.viewerId, table.part] })],
+)
+
+/**
+ * Which part has a Prediction as it is now. None, or one below zero (being
+ * put in one): it's read from its own row.
+ */
+export const recordEntries = sqliteTable(
+  'record_entries',
+  {
+    predictionId: text('prediction_id')
+      .primaryKey()
+      .references(() => predictions.id, { onDelete: 'cascade' }),
+    viewerId: text('viewer_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    part: integer('part').notNull(),
+  },
+  (table) => [
+    index('record_entries_viewer_idx').on(table.viewerId, table.part),
+  ],
+)
+
 /** Kalshi markets we watch, with their latest prices (dollars). */
 export const kalshiMarkets = sqliteTable('kalshi_markets', {
   ticker: text('ticker').primaryKey(),

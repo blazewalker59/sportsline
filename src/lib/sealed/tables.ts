@@ -77,6 +77,15 @@ export const SEALED_TABLES: ReadonlyArray<[SQLiteTable, SealedTable]> = [
       },
     },
   ],
+  [t.recordParts, { owner: own, key: ['viewerId', 'part'], seals: ['data'] }],
+  [
+    t.recordEntries,
+    {
+      owner: own,
+      key: ['predictionId'],
+      ids: { predictionId: 'market' },
+    },
+  ],
   [
     t.fantasyLeagues,
     {
