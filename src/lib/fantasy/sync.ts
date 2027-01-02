@@ -52,6 +52,8 @@ import {
 } from './matchup'
 import { MLB_PRO_TEAMS, NFL_PRO_TEAMS, SPORTS, seasonOf } from './sports'
 import { readStandings } from './standings'
+import { leagueCategories } from './categories'
+import { matchupPeriods, rosterAverages, scheduleDays } from './matchupSchedule'
 import { scoringLeaders } from './leaders'
 import {
   AVAILABLE_LIMIT,
@@ -69,6 +71,7 @@ import {
 } from './whoHas'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { NextGame } from './proSchedule'
+import type { MatchupSchedule } from './matchupSchedule'
 import type { ActivityPlayer, LeagueActivity } from './activity'
 import type { EspnSession, PlayerCard } from './client'
 import type { EspnFound } from './discovery'
@@ -87,6 +90,7 @@ import type {
 import type { FantasySport } from './sports'
 import type { Sealer } from '@/lib/sealed/sealer'
 import type { CloudflareEnv, Database } from '@/lib/db'
+import { teamColors } from '@/lib/brand/teamColors'
 import { chunk } from '@/lib/live/identity'
 import { dbFromD1 } from '@/lib/db'
 import {
@@ -407,6 +411,13 @@ async function ourPlayers(
   return out
 }
 
+interface OurTeam {
+  id: string
+  logoUrl: string | null
+  abbreviation: string
+  name: string
+}
+
 /**
  * Our Teams for ESPN's pro team ids: football and basketball share ESPN's
  * ids; baseball's MLB Teams come from MLB, so they're matched by abbreviation.
@@ -415,13 +426,8 @@ async function ourTeams(
   db: Database,
   sport: FantasySport,
   lineup: ReadonlyArray<{ proTeamId: number | null }>,
-): Promise<
-  Map<number, { id: string; logoUrl: string | null; abbreviation: string }>
-> {
-  const out = new Map<
-    number,
-    { id: string; logoUrl: string | null; abbreviation: string }
-  >()
+): Promise<Map<number, OurTeam>> {
+  const out = new Map<number, OurTeam>()
   const source = SPORTS[sport].playerSource
   const ids = [
     ...new Set(
@@ -436,6 +442,7 @@ async function ourTeams(
         id: teams.id,
         logoUrl: teams.logoUrl,
         abbreviation: teams.abbreviation,
+        name: teams.name,
       })
       .from(teams)
       .where(and(eq(teams.league, 'mlb'), inArray(teams.abbreviation, abbrevs)))
@@ -452,6 +459,7 @@ async function ourTeams(
       id: teams.id,
       logoUrl: teams.logoUrl,
       abbreviation: teams.abbreviation,
+      name: teams.name,
     })
     .from(sourceIds)
     .innerJoin(teams, eq(teams.id, sourceIds.internalId))
@@ -478,6 +486,7 @@ async function ourTeams(
       id: teams.id,
       logoUrl: teams.logoUrl,
       abbreviation: teams.abbreviation,
+      name: teams.name,
     })
     .from(teams)
     .where(and(eq(teams.league, 'nfl'), inArray(teams.abbreviation, names)))
@@ -1071,6 +1080,75 @@ export async function readDay(
   )
   if (day) await attachOurs(db, row, [...day.mine, ...(day.opponent ?? [])])
   return day
+}
+
+/**
+ * The pro Games on every day of a league's Matchup (./matchupSchedule): the
+ * schedule is public and kept an hour; the averages need the league's
+ * rosters, and the Games are worth having without them.
+ */
+export async function readSchedule(
+  env: Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>,
+  viewerId: string,
+  row: typeof fantasyLeagues.$inferSelect,
+): Promise<MatchupSchedule> {
+  if (!row.matchup) return { teams: [], days: [], averages: null }
+  const [wire, averages] = await Promise.all([
+    proSchedule(row.sport, row.season),
+    readAverages(env, viewerId, row).catch(() => null),
+  ])
+  const days = scheduleDays(row.sport, wire, matchupPeriods(row.matchup))
+  const playing = new Set(
+    days.flatMap((d) => d.games.flatMap((g) => [g.away, g.home])),
+  )
+  const pros = (wire.settings?.proTeams ?? []).flatMap((t) =>
+    t.id !== undefined && playing.has(t.id)
+      ? [{ proTeamId: t.id, abbreviation: (t.abbrev ?? '').toUpperCase() }]
+      : [],
+  )
+  const ours = await ourTeams(dbFromD1(env.DB), row.sport, pros)
+  const { league } = SPORTS[row.sport]
+  return {
+    teams: pros.map((p) => {
+      const t = ours.get(p.proTeamId)
+      return {
+        ...p,
+        team: t
+          ? {
+              id: t.id,
+              abbreviation: t.abbreviation,
+              logoUrl: t.logoUrl,
+              colors: teamColors(league, t.name),
+            }
+          : null,
+      }
+    }),
+    days,
+    averages,
+  }
+}
+
+async function readAverages(
+  env: Pick<CloudflareEnv, 'DB' | 'ESPN_ENCRYPTION_KEY'>,
+  viewerId: string,
+  row: typeof fantasyLeagues.$inferSelect,
+): Promise<MatchupSchedule['averages']> {
+  if (row.provider !== 'espn' || row.sport !== 'basketball') return null
+  if (!row.matchup?.categories) return null
+  const session = await loadSession(env, viewerId)
+  const league = await leagueRosters(
+    session,
+    row.sport,
+    row.season,
+    row.leagueId,
+  )
+  const scoring = league.settings?.scoringSettings?.scoringItems ?? []
+  return rosterAverages(
+    row.sport,
+    row.season,
+    league,
+    leagueCategories(row.sport, scoring),
+  )
 }
 
 /** Whether `teamId` is the left team of one of the league's other Matchups. */

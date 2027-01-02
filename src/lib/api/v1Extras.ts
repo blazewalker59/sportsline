@@ -46,6 +46,7 @@ import {
   readLeagueWhatIf,
   readMatchupDay,
   readMatchupRace,
+  readMatchupSchedule,
   readOtherMatchup,
   readWhoHas,
   whoHasAnswerInput,
@@ -159,6 +160,9 @@ export const EXTRA_ROUTES: ReadonlyArray<Route> = [
         }),
       ),
     ),
+  ),
+  get(/^\/fantasy\/([^/]+)\/schedule$/, async ({ ctx, params: [id] }) =>
+    found(await readMatchupSchedule(ctx, leagueIdInput.parse(id))),
   ),
   get(
     /^\/fantasy\/([^/]+)\/matchups\/([^/]+)$/,

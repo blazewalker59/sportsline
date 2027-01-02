@@ -17,7 +17,7 @@ import { CategoryBars } from './CategoryBars'
 import { CategoryLineup } from './CategoryLineup'
 import { LineupRows } from './Lineup'
 import { MatchupDays } from './MatchupDays'
-import { dayLabel, scoreText } from './format'
+import { dayLabel, daySportsDay, scoreText } from './format'
 import { lineupGames, withoutCourt } from './gameState'
 import { MatchupScoreboard, periodLabel, startersInPlay } from './MatchupHero'
 import type { MatchupPart } from './MatchupDays'
@@ -32,6 +32,7 @@ import type {
 } from '@/lib/fantasy/matchup'
 import type { GameSummary } from '@/lib/model/timeline'
 import type { SheetFrame } from '@/components/chat/Sheet'
+import { matchupWindow } from '@/lib/fantasy/matchupWindow'
 import { MatchupRace } from '@/components/charts/lazy'
 import { Sheet } from '@/components/chat/Sheet'
 import { InlineError } from '@/components/layout/RouteStates'
@@ -313,7 +314,14 @@ export function MatchupDetail({
             opponent={m.opponent}
             lineups={lineups}
             games={dayGames}
-            knowsGames={!summary && day >= m.scoringPeriod && week.isSuccess}
+            knowsGames={
+              !summary &&
+              day >= m.scoringPeriod &&
+              week.isSuccess &&
+              // The days it reads: past them, no Game here isn't none.
+              daySportsDay(m, day) <=
+                matchupWindow(sportLeague, daySportsDay(m, m.scoringPeriod)).to
+            }
             summary={summary}
           />
         ) : (

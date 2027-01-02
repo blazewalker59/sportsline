@@ -13,7 +13,7 @@
 
 import { and, asc, eq, gte, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
-import { readActivity, readDay, readLeagueMatchup } from './sync'
+import { readActivity, readDay, readLeagueMatchup, readSchedule } from './sync'
 import {
   readActivity as readSleeperActivity,
   readLeagueMatchup as readSleeperLeagueMatchup,
@@ -28,6 +28,7 @@ import type {
   whoHasViewSchema,
 } from '@/lib/api/schemasExtras'
 import type { MatchupDay, MatchupView } from './matchup'
+import type { MatchupSchedule } from './matchupSchedule'
 import type { RacePoint } from './race'
 import type { LeagueActivity } from './activity'
 import type { LeagueWhatIf } from './whatIfRead'
@@ -163,6 +164,21 @@ export async function readMatchupDay(
         input.teamId,
       ),
     { scoringPeriod: input.scoringPeriod },
+  )
+}
+
+/**
+ * The pro Games on every day of the league's Matchup, ESPN's or Sleeper's,
+ * those to come included (./matchupSchedule).
+ */
+export async function readMatchupSchedule(
+  ctx: ViewerContext,
+  leagueId: string,
+): Promise<MatchupSchedule | undefined> {
+  const row = await viewerLeagueRow(ctx.db, ctx.viewer.id, leagueId)
+  if (!row) return undefined
+  return fromProvider(ctx, row, 'schedule', 'Couldn’t read the schedule.', () =>
+    readSchedule(ctx.env, ctx.viewer.id, row),
   )
 }
 

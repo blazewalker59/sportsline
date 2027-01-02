@@ -21,6 +21,7 @@ import {
   lineupPlayerSchema,
   matchupViewSchema,
   recordEntrySchema,
+  teamRefSchema,
 } from './schemas'
 import type { sharpPicks } from '@/lib/db/schema'
 import type { RacePoint } from '@/lib/fantasy/race'
@@ -445,6 +446,49 @@ export const matchupDaySchema = z
   .nullable()
   .meta({ id: 'MatchupDay' })
 
+/**
+ * `GET /api/v1/fantasy/{id}/schedule`: the pro Games on each day of the
+ * league's Matchup, days to come included.
+ */
+export const matchupScheduleSchema = z
+  .object({
+    /** The Teams that play in them, by ESPN's pro team id (`LineupPlayer.proTeamId`). */
+    teams: z.array(
+      z.object({
+        proTeamId: int(),
+        /** Ours, once matched. */
+        team: teamRefSchema.nullable(),
+        abbreviation: z.string(),
+      }),
+    ),
+    /** One for each of `Matchup.days`; football's only one is its week. */
+    days: z.array(
+      z.object({
+        scoringPeriod: int(),
+        /** The Sports Day it is; null for a football week. */
+        sportsDay: z.string().nullable(),
+        games: z.array(
+          z.object({
+            /** ESPN's id. */
+            id: z.string(),
+            startsAt: z.string(),
+            /** The day is known, the time isn't. */
+            tbd: z.boolean(),
+            away: int(),
+            home: int(),
+          }),
+        ),
+      }),
+    ),
+    /**
+     * Basketball category leagues: each rostered Player's season averages
+     * (`LineupPlayer.dayStats`'s stat ids), by ESPN's player id. Null
+     * elsewhere, or when they couldn't be read.
+     */
+    averages: z.record(z.string(), z.record(z.string(), z.number())).nullable(),
+  })
+  .meta({ id: 'MatchupSchedule' })
+
 const activityTeamSchema = z.object({
   teamId: int(),
   name: z.string(),
@@ -732,6 +776,7 @@ export const API_EXTRA_SCHEMAS = {
   'last-night-dismiss.response': lastNightDismissedSchema,
   'fantasy-race.response': matchupRaceSchema,
   'fantasy-day.response': matchupDaySchema,
+  'fantasy-schedule.response': matchupScheduleSchema,
   'fantasy-matchup.response': matchupViewSchema,
   'fantasy-activity.response': leagueActivitySchema,
   'fantasy-what-if.response': whatIfSchema,
