@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use rune::{Color, El, ScrollSpec, Spring, Transition, col, el, row, text};
 
+use super::ahead::{self, Ahead};
 use super::fantasy_extras as fx;
 use super::format::*;
 use super::images::{player_avatar, team_logo};
@@ -190,6 +191,12 @@ pub struct GameState<'a> {
     pub on_field: bool,
     /// On the field inside the opponent's 20.
     pub red_zone: bool,
+    /// Put off: it isn't one of this day's after all.
+    pub off: bool,
+    /// Its day is known, its time isn't.
+    pub tbd: bool,
+    /// Their Team's others that day, still to come (a doubleheader's).
+    pub more: Vec<&'a GameSummary>,
 }
 
 impl GameState<'_> {
@@ -207,9 +214,40 @@ impl GameState<'_> {
         if g.status == "final" {
             return "Final".into();
         }
+        if self.off {
+            return "Postponed".into();
+        }
         parse_instant(&g.starts_at)
             .map(|t| t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
             .unwrap_or_else(|| game_status(g))
+    }
+
+    /// When it starts, beside a day that's already named: "7:30 PM", "1:05 & 7:05 PM", and in
+    /// football's week "Sun 1:00 PM".
+    pub fn starts(&self) -> String {
+        let weekly = self.game.league == League::Nfl;
+        let clock = |g: &GameSummary| parse_instant(&g.starts_at).map(|t| t.with_timezone(&chrono::Local));
+        let Some(at) = clock(self.game) else { return game_status(self.game) };
+        if self.tbd {
+            // A time that isn't set is written as the small hours after: the Sports Day is the one meant.
+            let day = chrono::NaiveDate::parse_from_str(&self.game.sports_day, "%Y-%m-%d").unwrap_or(at.date_naive());
+            return if weekly { format!("{} TBD", day.format("%a")) } else { "Time TBD".into() };
+        }
+        let mut times: Vec<_> = self.more.iter().filter_map(|g| clock(g)).chain([at]).collect();
+        times.sort_unstable();
+        let last = times.pop().unwrap_or(at);
+        let half = last.format(" %p").to_string();
+        let mut said: Vec<String> =
+            times.iter().map(|t| t.format("%-I:%M %p").to_string()).map(|t| t.trim_end_matches(&half).to_string()).collect();
+        said.push(last.format(if weekly { "%a %-I:%M %p" } else { "%-I:%M %p" }).to_string());
+        said.join(" & ")
+    }
+
+    /// "vs BOS", "@ BOS", "vs BOS ×2".
+    fn against(&self) -> String {
+        let them = if self.home { &self.game.away_team } else { &self.game.home_team };
+        let twice = if self.more.is_empty() { "" } else { " ×2" };
+        format!("{} {}{twice}", if self.home { "vs" } else { "@" }, them.abbreviation)
     }
 }
 
@@ -239,19 +277,69 @@ pub fn in_window(g: &GameSummary, (from, to): (chrono::NaiveDate, chrono::NaiveD
 /// Timeline shows, which can be a past one: only a Game in the Matchup's window around `day` is
 /// theirs, so a Team's Final from last week never reads as this week's Game, or as in play.
 pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer, day: Option<chrono::NaiveDate>) -> Option<GameState<'a>> {
+    game_with(s, sport, p, day, None)
+}
+
+/// Two listings of one Game, the schedule's and the Timeline's, give its start this close.
+const SAME_GAME: chrono::TimeDelta = chrono::TimeDelta::minutes(90);
+
+/// `game_state`, and where none is held the schedule's in this scoring period (`ahead`). One held is
+/// the truer: it's live, over or postponed by now.
+pub fn game_with<'a>(
+    s: &'a State,
+    sport: &str,
+    p: &LineupPlayer,
+    day: Option<chrono::NaiveDate>,
+    ahead: Option<(&'a Ahead, i64)>,
+) -> Option<GameState<'a>> {
     let league = sport_league(sport)?;
     let window = matchup_window(league, day?);
-    let by_id = |g: &&GameSummary| p.team_id.as_deref().is_some_and(|t| g.home_team.id == t || g.away_team.id == t);
-    let by_abbr =
-        |g: &&GameSummary| p.team_abbrev.as_deref().is_some_and(|a| g.home_team.abbreviation == a || g.away_team.abbreviation == a);
-    let games = s.tl.games.values();
+    let theirs = ahead.and_then(|(a, _)| a.team_of(p));
+    let is = |t: &crate::api::TeamRef| theirs.or(p.team_id.as_deref()).is_some_and(|id| id == t.id);
+    let named = |t: &crate::api::TeamRef| p.team_abbrev.as_deref() == Some(t.abbreviation.as_str());
+    let by_id = |g: &&GameSummary| is(&g.home_team) || is(&g.away_team);
+    let by_abbr = |g: &&GameSummary| named(&g.home_team) || named(&g.away_team);
+    let held = s.tl.games.values();
     // The phone also reads the rest of the Lineup's days; the Timeline's copy is the live one.
     #[cfg(feature = "phone")]
-    let games = games.chain(s.phone.fantasy.held());
-    let games = games.filter(|g| g.league == league && in_window(g, window));
-    let g = games.clone().find(by_id).or_else(|| games.clone().find(by_abbr))?;
-    let home =
-        p.team_id.as_deref().map(|t| g.home_team.id == t).unwrap_or_else(|| p.team_abbrev.as_deref() == Some(&g.home_team.abbreviation));
+    let held = held.chain(s.phone.fantasy.held());
+    let held = held.filter(|g| g.league == league && in_window(g, window));
+    let mut all: Vec<&GameSummary> = held.clone().filter(by_id).collect();
+    if all.is_empty() {
+        all = held.filter(by_abbr).collect();
+    }
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|g| seen.insert(g.id.as_str()));
+    if let Some((a, period)) = ahead {
+        let games = a.games(period);
+        let mut listed: Vec<&GameSummary> = games.iter().filter(by_id).collect();
+        if listed.is_empty() {
+            listed = games.iter().filter(by_abbr).collect();
+        }
+        let at = |g: &GameSummary| parse_instant(&g.starts_at);
+        let here = all.len();
+        for g in listed {
+            let same = |h: &&GameSummary| at(h).zip(at(g)).is_some_and(|(x, y)| (x - y).abs() < SAME_GAME);
+            // A football Team plays once a week.
+            if !all[..here].iter().any(same) && (here == 0 || league != League::Nfl) {
+                all.push(g);
+            }
+        }
+    }
+    // The one that's on, else the next to come, else the last one played.
+    let order = |g: &GameSummary| match g.status.as_str() {
+        "live" | "delayed" => 0,
+        "final" => 2,
+        "postponed" => 3,
+        _ => 1,
+    };
+    all.sort_by(|a, b| {
+        let (x, y) = (order(a), order(b));
+        let by_time = parse_instant(&a.starts_at).cmp(&parse_instant(&b.starts_at));
+        x.cmp(&y).then(if x == 2 { by_time.reverse() } else { by_time }).then_with(|| a.id.cmp(&b.id))
+    });
+    let g = *all.first()?;
+    let home = if by_id(&g) { is(&g.home_team) } else { named(&g.home_team) };
     let live = matches!(g.status.as_str(), "live" | "delayed");
     let (mut on_field, mut red_zone) = (false, false);
     // Nobody plays in a delay, and who was on when `/live` dropped may have sat down since.
@@ -274,22 +362,52 @@ pub fn game_state<'a>(s: &'a State, sport: &str, p: &LineupPlayer, day: Option<c
             _ => {}
         }
     }
-    Some(GameState { game: g, home, live, upcoming: !live && g.status != "final", on_field, red_zone })
+    let off = g.status == "postponed";
+    let upcoming = !live && !off && g.status != "final";
+    let more = if upcoming { all[1..].iter().copied().filter(|g| order(g) == 1).collect() } else { vec![] };
+    let tbd = ahead.is_some_and(|(a, _)| a.is_tbd(&g.id));
+    Some(GameState { game: g, home, live, upcoming, on_field, red_zone, off, tbd, more })
 }
 
 /// The Viewer's Starters whose Game is on now, and those still to come.
 pub fn starters_in_play(s: &State, m: &Matchup) -> (usize, usize) {
+    starters_with(s, m, None)
+}
+
+/// `starters_in_play`, by a schedule that has Games the Timeline doesn't yet (football's Sunday).
+pub fn starters_with(s: &State, m: &Matchup, ahead: Option<&Ahead>) -> (usize, usize) {
+    let ahead = ahead.zip(m.scoring_period);
     let mut live = 0;
     let mut to_go = 0;
     let today = Some(sports_today(s));
     for p in m.mine.lineup.iter().filter(|p| p.starter) {
-        match game_state(s, &m.sport, p, today) {
+        match game_with(s, &m.sport, p, today, ahead) {
             Some(g) if g.live => live += 1,
             Some(g) if g.upcoming => to_go += 1,
             _ => {}
         }
     }
     (live, to_go)
+}
+
+/// Who plays on a day that isn't over, of each side's Starters: the Viewer's, and the other's. None
+/// where its Games aren't all known.
+pub(crate) fn playing_on(s: &State, id: &str, m: &Matchup, period: i64) -> Option<(usize, Option<usize>)> {
+    let date = ahead::date_of(s, id, m, period);
+    let all = ahead::of(s, id).filter(|a| a.knows(period) && date >= sports_today(s))?;
+    let read = s.fx.leagues.get(id).and_then(|e| e.day_load(period)).and_then(Load::ready).and_then(Option::as_ref);
+    let (mine, theirs) = match read {
+        Some(d) => (d.mine.as_slice(), d.opponent.as_deref()),
+        None => (m.mine.lineup.as_slice(), m.opponent.as_ref().map(|o| o.lineup.as_slice())),
+    };
+    let plays = |p: &&LineupPlayer| game_with(s, &m.sport, p, Some(date), Some((all, period))).is_some_and(|g| !g.off);
+    let count = |side: &[LineupPlayer]| side.iter().filter(|p| p.starter).filter(plays).count();
+    Some((count(mine), theirs.map(count)))
+}
+
+/// "8 v 6".
+pub(crate) fn versus((mine, theirs): (usize, Option<usize>)) -> String {
+    theirs.map_or_else(|| mine.to_string(), |t| format!("{mine} v {t}"))
 }
 
 /// Categories won, lost and tied, from the Viewer's side.
@@ -548,7 +666,7 @@ pub(crate) fn category_bars(
         match day {
             None => m.today.as_ref().map(|t| ("Today".to_string(), Some(t))),
             Some(d) => Some((
-                day_label(m, d, sports_today(s)),
+                ahead::name_of(s, id, m, d),
                 match e.and_then(|e| e.day_load(d)) {
                     Some(Load::Ready(Some(r))) => Some(&r.categories),
                     _ => None,
@@ -646,8 +764,7 @@ pub(crate) fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>
     let summary = e.is_some_and(|e| e.summary);
     let cur = e.and_then(|e| e.day).or(today);
     let at = if summary { None } else { cur.and_then(|d| days.iter().position(|x| *x == d)) };
-    let name =
-        if summary { "Summary".to_string() } else { cur.map(|d| day_label(m, d, sports_today(s))).unwrap_or_else(|| "Today".into()) };
+    let name = if summary { "Summary".to_string() } else { cur.map(|d| ahead::name_of(s, id, m, d)).unwrap_or_else(|| "Today".into()) };
     let detail = if summary {
         if phone { "All days" } else { "The whole matchup so far" }.to_string()
     } else {
@@ -655,6 +772,12 @@ pub(crate) fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>
             (Some(d), Some(ds)) if ds.contains(&d) => format!("Day {} of {}", ds.iter().position(|x| *x == d).unwrap_or(0) + 1, ds.len()),
             _ => "Before the matchup".into(),
         }
+    };
+    let playing = |d: i64| if phone { playing_on(s, id, m, d) } else { None };
+    // How many play says more than how far along it is.
+    let detail = match cur.filter(|_| !summary).and_then(playing) {
+        Some(n) => format!("{} playing", versus(n)),
+        None => detail,
     };
     let open = e.is_some_and(|e| e.days_open);
     let arrow = |key: &'static str, glyph: &str, cmd: &'static str, on: bool| {
@@ -706,7 +829,14 @@ pub(crate) fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>
                 .child(text(if open { "▴" } else { "▾" }).font(LABEL_3XS).color(k.muted)),
         )
         .child(label(detail, k))
-        .on_press(move |s: &mut State| s.toggle_days(&toggle_id));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            s.toggle_days(&toggle_id);
+            // The one in view among them, where they're more than fit.
+            if phone {
+                let key = if summary { "day-pill-summary".into() } else { format!("day-pill-{}", cur.unwrap_or(0)) };
+                tx.scroll_into_view_in("day-pills", key);
+            }
+        });
     let nav = well(row().key("day-stepper").role("toolbar").label("Matchup day").w_full().gap(6.0).padding(6.0).radius(14.0).center_y(), k)
         .child(arrow("day-prev", "‹", "fantasy.day.previous", at.is_some_and(|i| i > 0)))
         .child(middle)
@@ -716,12 +846,15 @@ pub(crate) fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>
         let has_summary = m.mine.summary.is_some();
         let mut pills = row().key("day-pills").role("listbox").label("Matchup days").focus_group().gap(6.0).padding(6.0).pb(8.0);
         let pill =
-            |key: String, top: String, bottom: String, selected: bool, is_today: bool| {
+            |key: String, top: String, bottom: String, playing: Option<String>, selected: bool, is_today: bool| {
                 key_cap(
                     col()
                         .key(key)
                         .role("option")
-                        .label(format!("{top} {bottom}"))
+                        .label(match &playing {
+                            Some(n) => format!("{top} {bottom}, {n} playing"),
+                            None => format!("{top} {bottom}"),
+                        })
                         .checked(selected)
                         .focusable(true)
                         .focus_selected(selected)
@@ -735,7 +868,8 @@ pub(crate) fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>
                                 .font(if selected { LABEL_3XS_BOLD } else { LABEL_3XS })
                                 .color(if selected || is_today { k.fg } else { k.muted }),
                         )
-                        .child(text(bottom).font(LABEL_3XS).color(k.muted)),
+                        .child(text(bottom).font(LABEL_3XS).color(k.muted))
+                        .children(playing.map(|n| text(n).font(LABEL_3XS_BOLD).color(k.fg))),
                     selected,
                     k,
                 )
@@ -743,18 +877,25 @@ pub(crate) fn day_nav(s: &State, id: &str, m: &Matchup, e: Option<&LeagueExtras>
         if has_summary {
             let id = id.to_string();
             pills = pills.child(
-                pill("day-pill-summary".into(), "Summary".into(), "All days".into(), summary, false)
+                pill("day-pill-summary".into(), "Summary".into(), "All days".into(), None, summary, false)
                     .on_press(move |s: &mut State| s.show_summary(&id)),
             );
         }
         for d in &days {
-            let date = day_date(m, *d, sports_today(s));
-            let is_today = Some(*d) == today;
+            let date = ahead::date_of(s, id, m, *d);
+            let is_today = date == sports_today(s);
             let top = if is_today { "Today".to_string() } else { date.format("%a").to_string() };
             let (id, d) = (id.to_string(), *d);
             pills = pills.child(
-                pill(format!("day-pill-{d}"), top, date.format("%b %-d").to_string(), !summary && cur == Some(d), is_today)
-                    .on_press(move |s: &mut State| s.set_day(&id, Some(d))),
+                pill(
+                    format!("day-pill-{d}"),
+                    top,
+                    date.format("%b %-d").to_string(),
+                    playing(d).map(versus),
+                    !summary && cur == Some(d),
+                    is_today,
+                )
+                .on_press(move |s: &mut State| s.set_day(&id, Some(d))),
             );
         }
         c = c.child(well(col().w_full().radius(14.0), k).child(pills.scroll_x()));
@@ -780,7 +921,17 @@ pub(crate) struct Rows<'a> {
     pub(crate) phone: bool,
     /// Every Game of the Lineup's days is held, so a Player without one has none.
     pub(crate) knows_games: bool,
+    /// The day's Games by the schedule, and its scoring period.
+    pub(crate) ahead: Option<(&'a Ahead, i64)>,
+    /// A day that isn't over, on the phone: who plays is what there is to see.
+    pub(crate) to_come: bool,
     pub(crate) k: Sig,
+}
+
+impl<'a> Rows<'a> {
+    fn game(&self, p: &LineupPlayer) -> Option<GameState<'a>> {
+        game_with(self.s, self.sport, p, self.day, self.ahead)
+    }
 }
 
 /// On the phone, a tap opens the Player, when they're one of ours.
@@ -797,11 +948,11 @@ fn opens_player(e: El, player: Option<&str>) -> El {
 
 /// The Player's Game across the bottom of their cell: their team and score, the opponent's,
 /// and its state; quieter before kickoff, warm while live (Lineup.tsx `GameStrip`).
-fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
+fn game_strip(p: &LineupPlayer, g: &GameState, phone: bool, k: Sig) -> El {
     let game = g.game;
     let (ours, theirs) = if g.home { (&game.home_team, &game.away_team) } else { (&game.away_team, &game.home_team) };
     let (our_score, their_score) = if g.home { (game.score.home, game.score.away) } else { (game.score.away, game.score.home) };
-    let started = !g.upcoming;
+    let started = !g.upcoming && !g.off;
     let strip = rune::tok::TextStyle::new(11.0, 600.0).features("\"tnum\"");
     let mut left = row().gap(4.0).center_y().w(0.0).grow(1.0).min_w(0.0).child(team_logo(ours, 13.0)).child(
         text(p.team_abbrev.clone().unwrap_or_else(|| ours.abbreviation.clone())).font(strip).color(k.fg).truncate().shrink().min_w(0.0),
@@ -825,7 +976,12 @@ fn game_strip(p: &LineupPlayer, g: &GameState, k: Sig) -> El {
     if g.live {
         status = status.child(led_lit(6.0));
     }
-    status = status.child(text(g.status().to_uppercase()).font(LABEL_3XS).color(if g.live { k.live } else { k.muted }));
+    status =
+        status.child(text(if phone && g.upcoming { g.starts() } else { g.status() }.to_uppercase()).font(LABEL_3XS).color(if g.live {
+            k.live
+        } else {
+            k.muted
+        }));
     well(col().key("game-strip").w_full().gap(4.0).px(6.0).py(4.0).radius(10.0), k)
         .opacity(if g.upcoming { 0.8 } else { 1.0 })
         .child(row().w_full().gap(4.0).center_y().child(left).child(text(mid).font(strip).color(k.muted)).child(right))
@@ -848,7 +1004,7 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
     let k = r.k;
     let mut cell = col().key(cell_key).w(0.0).grow(1.0).min_w(0.0).gap(4.0).px(4.0).py(6.0).radius(10.0);
     let Some(p) = p else { return cell.min_h(56.0) };
-    let state = game_state(r.s, r.sport, p, r.day);
+    let state = r.game(p);
     let unplayed = if p.day_line.is_none() {
         state.as_ref().is_some_and(|g| g.upcoming) || (state.is_none() && p.points.unwrap_or(0.0) == 0.0)
     } else {
@@ -952,7 +1108,7 @@ fn player_cell(r: &Rows, p: Option<&LineupPlayer>, right: bool, cell_key: String
         .child(top)
         .on_press(move |s: &mut State| s.toggle_cell(&id, &toggle));
     if let Some(g) = &state {
-        cell = cell.child(game_strip(p, g, k));
+        cell = cell.child(game_strip(p, g, false, k));
     }
     if let Some(league) = owner {
         let (league, player) =
@@ -1064,7 +1220,7 @@ fn phone_cell(r: &Rows, p: &LineupPlayer, right: bool, state: Option<&GameState>
     };
     let cell = on_field(cell, state, right, k).child(top);
     match state {
-        Some(g) => cell.child(game_strip(p, g, k)),
+        Some(g) => cell.child(game_strip(p, g, true, k)),
         // Points or a projection mean a Game we don't have, not a week off.
         None if r.knows_games
             && r.sport == "football"
@@ -1074,6 +1230,15 @@ fn phone_cell(r: &Rows, p: &LineupPlayer, right: bool, state: Option<&GameState>
             && (p.team_id.is_some() || p.team_abbrev.is_some()) =>
         {
             cell.child(well(row().w_full().center().px(6.0).py(4.0).radius(10.0), k).child(label("Bye week", k)))
+        }
+        // Points mean a Game we don't have.
+        None if r.to_come
+            && r.knows_games
+            && r.sport != "football"
+            && p.points.unwrap_or(0.0) == 0.0
+            && (p.team_id.is_some() || p.team_abbrev.is_some()) =>
+        {
+            cell.child(well(row().w_full().center().px(6.0).py(4.0).radius(10.0), k).child(label("No game", k)))
         }
         None => cell,
     }
@@ -1269,6 +1434,15 @@ fn box_cell(col: &BoxCol, s: Option<&Stats>) -> String {
     }
 }
 
+/// A season average in a column: a tenth, or how often they make it.
+fn mean_cell(col: &BoxCol, s: &Stats) -> String {
+    match (col.made, box_value(col, s)) {
+        (_, None) => "–".into(),
+        (Some(_), Some(v)) => format!("{v:.3}").trim_start_matches('0').to_string(),
+        (None, Some(v)) => format!("{v:.1}"),
+    }
+}
+
 /// Who leads a column among the Starters who played (shared on a tie; nobody when all agree).
 fn box_leaders(col: &BoxCol, rows: &[(usize, Option<&Stats>)]) -> Vec<usize> {
     let values: Vec<(usize, f64)> = rows
@@ -1376,12 +1550,33 @@ pub(crate) fn box_score(
     let starter_stats: Vec<(usize, Option<&Stats>)> = starters.iter().enumerate().map(|(i, p)| (i, p.day_stats.as_ref())).collect();
     let ranked = |c: &BoxCol| cats.iter().any(|x| x.stat_id.unwrap_or(-1) == c.stat);
     let leaders: Vec<Vec<usize>> = cols.iter().map(|c| if ranked(c) { box_leaders(c, &starter_stats) } else { vec![] }).collect();
-    let mut totals: Stats = HashMap::new();
-    for (_, s) in starter_stats.iter().filter(|(_, s)| played(*s)) {
-        for (k2, v) in s.unwrap() {
-            *totals.entry(k2.clone()).or_default() += v;
+    let sum = |all: &mut dyn Iterator<Item = &Stats>| {
+        let mut totals: Stats = HashMap::new();
+        for (stat, v) in all.flatten() {
+            *totals.entry(stat.clone()).or_default() += v;
         }
-    }
+        totals
+    };
+    let totals = sum(&mut starter_stats.iter().filter_map(|(_, s)| s.filter(|s| played(Some(s)))));
+    // A day still to come has no figures: who plays in it, and what they do in a game.
+    let knows = r.to_come && r.knows_games;
+    let games: Vec<Option<GameState>> = shown.iter().map(|p| r.game(p)).collect();
+    let game_of = |p: &LineupPlayer| shown.iter().position(|x| std::ptr::eq(x, p)).and_then(|i| games[i].as_ref());
+    let mean = |p: &LineupPlayer| {
+        let (all, _) = r.ahead.filter(|_| r.to_come && !played(p.day_stats.as_ref()))?;
+        game_of(p).filter(|g| g.upcoming).and(all.average(p))
+    };
+    let expected = sum(&mut starters.iter().filter_map(|p| mean(p)));
+    // Not beside what's been done: the two don't add up.
+    let hoped = totals.is_empty() && !expected.is_empty();
+    let total_cell = |c: &BoxCol| if hoped { mean_cell(c, &expected) } else { box_cell(c, Some(&totals)) };
+    let idle_starter = |p: &LineupPlayer| knows && p.starter && !played(p.day_stats.as_ref()) && game_of(p).is_none_or(|g| g.off);
+    let short = starters.iter().any(|p| idle_starter(p));
+    // On the bench with a Game, while a Starter has none.
+    let could = |p: &LineupPlayer| {
+        let out = p.injury.as_deref().is_some_and(|i| matches!(i, "OUT" | "INJURY_RESERVE" | "SUSPENSION"));
+        short && !p.starter && p.slot == "Bench" && !out && game_of(p).is_some_and(|g| g.upcoming)
+    };
     // The toggle: whose Lineup.
     let id = r.id.to_string();
     let tab = |key: &'static str, on: bool, abbrev: &str, c: Color, to_opp: bool| {
@@ -1405,7 +1600,12 @@ pub(crate) fn box_score(
         );
         if r.phone { e.h(38.0) } else { e }
     };
-    let mut head = row().w_full().justify_between().center_y().gap(12.0).child(text("LINEUP").font(LABEL_3XS_BOLD).color(k.fg.alpha(0.8)));
+    let mut head = row().w_full().justify_between().center_y().gap(12.0).child(
+        text(if hoped { "LINEUP · AVG" } else { "LINEUP" })
+            .label(if hoped { "Lineup, season averages" } else { "Lineup" })
+            .font(LABEL_3XS_BOLD)
+            .color(k.fg.alpha(0.8)),
+    );
     if let Some(o) = &m.opponent {
         head = head.child(
             well(
@@ -1446,8 +1646,8 @@ pub(crate) fn box_score(
         .map(|c| {
             let cells = shown
                 .iter()
-                .map(|p| box_text_w(&box_cell(c, p.day_stats.as_ref()), false))
-                .chain([box_text_w(&box_cell(c, Some(&totals)), false)]);
+                .map(|p| box_text_w(&mean(p).map_or_else(|| box_cell(c, p.day_stats.as_ref()), |s| mean_cell(c, s)), false))
+                .chain([box_text_w(&total_cell(c), false)]);
             let figure = cells.fold(0.0, f32::max);
             let header = box_text_w(&c.label, true);
             let comfortable = (figure + 2.0 * BOX_CELL_PX + 2.0).max(header + 4.0).max(BOX_COL_MIN).ceil();
@@ -1490,9 +1690,12 @@ pub(crate) fn box_score(
     }
     stats = stats.child(stay(header));
     let player_row = |p: &LineupPlayer, idx: Option<usize>| -> (El, El) {
-        let state = game_state(r.s, r.sport, p, r.day);
-        let idle = !p.starter || (r.knows_games && state.is_none() && !played(p.day_stats.as_ref()));
-        let on_floor = state.as_ref().is_some_and(GameState::on_court);
+        let state = game_of(p);
+        let none = r.knows_games && state.is_none_or(|g| r.phone && g.off) && !played(p.day_stats.as_ref());
+        let to_play = knows && state.is_some_and(|g| g.upcoming);
+        // One on injured reserve isn't a choice for the day.
+        let idle = none || (!p.starter && (!to_play || p.slot == "IR"));
+        let on_floor = state.is_some_and(GameState::on_court);
         let name = match &held {
             Some(h) => h.name(&short_name(p), f32::MAX, TEXT_XS_SEMI, k.fg),
             None => vec![text(short_name(p)).font(TEXT_XS_SEMI).color(k.fg).truncate().shrink().min_w(0.0)],
@@ -1503,10 +1706,10 @@ pub(crate) fn box_score(
         if !summary && !p.starter {
             let slot = text(if p.slot == "Bench" { "BN".to_string() } else { p.slot.clone() })
                 .font(LABEL_3XS_BOLD)
-                .color(k.muted)
+                .color(if could(p) { k.surface } else { k.muted })
                 .px(4.0)
                 .radius(6.0)
-                .fill(k.well);
+                .fill(if could(p) { k.fg } else { k.well });
             name_line = name_line.child(match &held {
                 Some(h) => h.goes(after(slot)),
                 None => slot,
@@ -1534,15 +1737,17 @@ pub(crate) fn box_score(
             }
         }
         let mut under = None;
-        if let Some(g) = &state {
+        if let Some(g) = state {
             let them = if g.home { &g.game.away_team } else { &g.game.home_team };
             let (ours, theirs) = if g.home { (g.game.score.home, g.game.score.away) } else { (g.game.score.away, g.game.score.home) };
             let at = if g.home { "vs" } else { "@" };
-            let status = text(g.status()).font(META).color(if g.live { k.live } else { k.muted });
+            let status = match g.upcoming {
+                true if r.phone => text(g.starts()).font(META).color(k.fg.alpha(0.8)),
+                _ => text(g.status()).font(META).color(if g.live { k.live } else { k.muted }),
+            };
             // Beside a photo there's room for who they play, then how it stands under that.
             let mut game = if r.phone {
-                meta_line =
-                    meta_line.child(text(format!(" {at} {}", them.abbreviation)).key("box-against").font(META).color(k.fg.alpha(0.8)));
+                meta_line = meta_line.child(text(format!(" {}", g.against())).key("box-against").font(META).color(k.fg.alpha(0.8)));
                 // The score is what stays.
                 let status = match &held {
                     Some(h) if !g.upcoming => h.goes(status.pr(4.0)),
@@ -1554,7 +1759,7 @@ pub(crate) fn box_score(
                     .child(text(format!(" · {at}{} ", them.abbreviation)).font(META).color(k.fg.alpha(0.8)))
                     .child(status)
             };
-            if !g.upcoming {
+            if !g.upcoming && !(r.phone && g.off) {
                 game = game
                     .child(text(format!("{}{}-{}", if r.phone { "" } else { " " }, num(ours), num(theirs))).font(META_BOLD).color(k.fg));
             }
@@ -1563,6 +1768,10 @@ pub(crate) fn box_score(
             } else {
                 meta_line = game;
             }
+        }
+        if none && knows && state.is_none() {
+            let ink = if p.starter { readable(srgb_mix(k.muted, k.negative, 0.5), k.surface) } else { k.muted };
+            under = Some(row().key("box-standing").center_y().min_w(0.0).child(text("No game").font(META).color(ink)));
         }
         if let Some(h) = &held {
             meta_line = meta_line.child(h.press());
@@ -1573,8 +1782,16 @@ pub(crate) fn box_score(
             p.name,
             if p.starter { String::new() } else { format!(" ({})", if p.slot == "Bench" { "bench" } else { p.slot.as_str() }) },
             if on_floor { ON_COURT } else { "" },
-            cols.iter().map(|c| format!("{} {}", box_cell(c, p.day_stats.as_ref()), c.label)).collect::<Vec<_>>().join(", ")
+            match (state, mean(p)) {
+                _ if none && knows => if state.is_some() { "Postponed" } else { "No game" }.to_string(),
+                (Some(g), mean) if to_play => {
+                    let all = |s: &Stats| cols.iter().map(|c| format!("{} {}", mean_cell(c, s), c.label)).collect::<Vec<_>>().join(", ");
+                    format!("{}, {}{}", g.against(), g.starts(), mean.map(|s| format!(". Averages {}", all(s))).unwrap_or_default())
+                }
+                _ => cols.iter().map(|c| format!("{} {}", box_cell(c, p.day_stats.as_ref()), c.label)).collect::<Vec<_>>().join(", "),
+            }
         );
+        let quiet = |e: El| if idle && knows { e.opacity(0.5) } else { e };
         let left = row()
             .key(format!("box-row-{}", p.espn_id.unwrap_or(0)))
             .role(if r.phone && p.player_id.is_some() { "button" } else { "listitem" })
@@ -1595,20 +1812,37 @@ pub(crate) fn box_score(
                     .pr(if r.phone { 4.0 } else { 8.0 })
                     .gap(6.0)
                     .center_y()
-                    .opacity(if idle { 0.5 } else { 1.0 })
-                    .child(if lay.avatar { lineup_avatar(r.sport, p, face, k) } else { el() })
-                    .child(col().w(0.0).grow(1.0).min_w(0.0).gap(1.0).child(name_line).child(meta_line.clip_rounded(0.0)).children(under)),
+                    // Why they're dimmed isn't.
+                    .opacity(if idle && !knows { 0.5 } else { 1.0 })
+                    .child(quiet(if lay.avatar { lineup_avatar(r.sport, p, face, k) } else { el() }))
+                    .child(
+                        col()
+                            .w(0.0)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(1.0)
+                            .child(quiet(name_line))
+                            .child(quiet(meta_line.clip_rounded(0.0)))
+                            .children(under),
+                    ),
             );
         let left = if on_floor { floor_bar(floor_tint(left, k), false) } else { left };
         let left = if r.phone { opens_player(left, p.player_id.as_deref()) } else { left };
         let mut cells = row().h_full().opacity(if idle { 0.5 } else { 1.0 });
         for (ci, c) in cols.iter().enumerate() {
-            let v = box_cell(c, p.day_stats.as_ref());
+            let mean = mean(p);
+            let v = match mean {
+                Some(s) => mean_cell(c, s),
+                None if none && knows => String::new(),
+                None => box_cell(c, p.day_stats.as_ref()),
+            };
             let leads = p.starter && idx.is_some_and(|i| leaders[ci].contains(&i));
             let t = text(v.clone())
                 .font(if leads { TEXT_XS_BOLD } else { TEXT_XS })
                 .color(if v == "–" {
                     k.muted.alpha(0.5)
+                } else if mean.is_some() {
+                    k.muted
                 } else if leads {
                     color
                 } else {
@@ -1639,8 +1873,12 @@ pub(crate) fn box_score(
     );
     let mut total_cells = row().h(32.0).fill(k.well.alpha(0.6)).border_sides([0.0, 0.0, 1.0, 0.0], k.border);
     for (ci, c) in cols.iter().enumerate() {
-        total_cells = total_cells
-            .child(row().w(lay.col_w[ci]).h_full().center().child(text(box_cell(c, Some(&totals))).font(TEXT_XS_SEMI).color(k.fg)));
+        total_cells =
+            total_cells.child(row().w(lay.col_w[ci]).h_full().center().child(text(total_cell(c)).font(TEXT_XS_SEMI).color(if hoped {
+                k.muted
+            } else {
+                k.fg
+            })));
     }
     stats = stats.child(total_cells);
     for p in &bench {
@@ -1907,6 +2145,8 @@ pub fn pane(s: &State, ui: Ui) -> Option<El> {
         width: content_width(ui),
         phone: false,
         knows_games: true,
+        ahead: None,
+        to_come: false,
         k,
     };
     // The Lineups in view: the summary's, the day's once read, or today's.

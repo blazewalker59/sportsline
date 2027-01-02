@@ -22,6 +22,7 @@ use crate::app::{Load, State};
 use crate::backend::Request;
 use crate::live::Conn;
 use crate::timeline::Narrow;
+use crate::ui::ahead;
 use crate::ui::fantasy_extras as fx;
 use crate::ui::matchup::{matchup_window, period_label, score_text, sport_league, sports_today, starters_in_play};
 use crate::ui::signal::*;
@@ -44,6 +45,8 @@ pub struct Look {
     /// The Games of a Lineup's other days, by Sports Day: the Timeline holds only the one it shows.
     pub games: HashMap<String, Load<Vec<GameSummary>>>,
     games_asked: HashMap<String, Instant>,
+    /// When each league's schedule was asked for.
+    ahead_asked: HashMap<String, Instant>,
     /// Each league's screen, as it was left.
     pub leagues: HashMap<String, league::Look>,
     /// What was read of the leagues that aren't on screen, shown at once when one is again.
@@ -160,6 +163,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         open_matchup(s, id);
         changed = true;
     }
+    changed |= read_ahead(s, &top, tx);
     changed |= read_games(s, &top, tx);
     if s.conn != Conn::Live {
         return changed;
@@ -198,12 +202,51 @@ fn on_timeline(s: &State, day: &str) -> bool {
     s.query.is_some() && s.tl.sports_day == day
 }
 
-/// Every Game of the days a Lineup covers is here.
-pub fn knows_games(s: &State, m: &Matchup, day: NaiveDate) -> bool {
-    days_of(m, day)
-        .iter()
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .all(|d| on_timeline(s, &d) || s.phone.fantasy.games.get(&d).is_some_and(|l| l.ready().is_some()))
+/// Every Game of the days a Lineup covers is here. The server lists none for a day to come, which says
+/// nothing of it: those go by the schedule.
+pub fn knows_games(s: &State, id: &str, m: &Matchup, period: Option<i64>, day: NaiveDate) -> bool {
+    if period.is_some_and(|p| ahead::of(s, id).is_some_and(|a| a.knows(p))) {
+        return true;
+    }
+    let (days, today) = (days_of(m, day), sports_today(s));
+    days.iter().all(|d| *d <= today)
+        && days
+            .iter()
+            .map(|d| d.format("%Y-%m-%d").to_string())
+            .all(|d| on_timeline(s, &d) || s.phone.fantasy.games.get(&d).is_some_and(|l| l.ready().is_some()))
+}
+
+/// ESPN's schedule hardly moves, and the server keeps it an hour.
+const SCHEDULE_REFRESH: Duration = Duration::from_secs(3600);
+/// An older server hasn't got it.
+const SCHEDULE_AGAIN: Duration = Duration::from_secs(300);
+
+/// The Games ahead, for the league on screen, and for every football one where its card counts who's
+/// to go.
+fn read_ahead(s: &mut State, top: &Page, tx: &mut Tx) -> bool {
+    let ids: Vec<String> = match top {
+        Page::League(id) => vec![id.clone()],
+        _ => {
+            let all = s.fantasy.ready().into_iter().flat_map(|f| &f.leagues);
+            all.filter(|l| l.enabled && l.sport == "football").map(|l| l.id.clone()).collect()
+        }
+    };
+    let mut changed = false;
+    for id in ids {
+        if find(s, &id).is_none_or(|l| l.matchup.is_none()) {
+            continue;
+        }
+        let every = if matches!(s.league_extras(&id).ahead, Load::Failed(_)) { SCHEDULE_AGAIN } else { SCHEDULE_REFRESH };
+        let mut asked = s.phone.fantasy.ahead_asked.get(&id).copied();
+        if nav::due(&mut asked, every, tx) {
+            s.read_schedule(&id);
+            changed = true;
+        }
+        if let Some(at) = asked {
+            s.phone.fantasy.ahead_asked.insert(id, at);
+        }
+    }
+    changed
 }
 
 /// The Games of the Lineups on screen that the Timeline isn't showing: each day once, today's again
@@ -226,7 +269,7 @@ fn read_games(s: &mut State, top: &Page, tx: &mut Tx) -> bool {
                     days = days_of(m, d);
                 }
             } else if let Some(m) = fx::matchup_in_view(s, id).filter(|_| !summary) {
-                days = days_of(m, day.map_or(today, |d| crate::ui::matchup::day_date(m, d, today)));
+                days = days_of(m, day.map_or(today, |d| ahead::date_of(s, id, m, d)));
             }
         }
         _ => {
@@ -237,6 +280,8 @@ fn read_games(s: &mut State, top: &Page, tx: &mut Tx) -> bool {
     }
     days.sort_unstable();
     days.dedup();
+    // The server holds none of a day to come.
+    days.retain(|d| *d <= today);
     let mut changed = false;
     for d in days {
         let day = d.format("%Y-%m-%d").to_string();

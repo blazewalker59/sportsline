@@ -110,6 +110,10 @@ pub fn respond(r: ExtraRequest) -> ExtraResponse {
             };
             ExtraResponse::Day { league_id, team_id, scoring_period, result }
         }
+        ExtraRequest::Schedule(id) => {
+            let r = schedule(&id).ok_or_else(not_found).and_then(decode);
+            ExtraResponse::Schedule(id, r)
+        }
         ExtraRequest::Other { league_id, team_id } => {
             let result = if league_id == LEAGUE { other(team_id) } else { Err(not_found()) };
             ExtraResponse::Other { league_id, team_id, result }
@@ -340,6 +344,80 @@ fn day(scoring_period: i64) -> Value {
     }
     let (mine, opp) = hoops_lineups(scoring_period);
     json!({ "scoringPeriod": scoring_period, "categories": categories(scoring_period), "mine": mine, "opponent": opp })
+}
+
+/// Every NBA Team by ESPN's pro team id.
+const PROS: [(i64, &str); 30] = [
+    (1, "ATL"),
+    (2, "BOS"),
+    (3, "NOP"),
+    (4, "CHI"),
+    (5, "CLE"),
+    (6, "DAL"),
+    (7, "DEN"),
+    (8, "DET"),
+    (9, "GSW"),
+    (10, "HOU"),
+    (11, "IND"),
+    (12, "LAC"),
+    (13, "LAL"),
+    (14, "MIA"),
+    (15, "MIL"),
+    (16, "MIN"),
+    (17, "BKN"),
+    (18, "NYK"),
+    (19, "ORL"),
+    (20, "PHI"),
+    (21, "PHX"),
+    (22, "POR"),
+    (23, "SAC"),
+    (24, "SAS"),
+    (25, "OKC"),
+    (26, "UTA"),
+    (27, "WSH"),
+    (28, "TOR"),
+    (29, "MEM"),
+    (30, "CHA"),
+];
+
+/// The two category leagues' days: none on the one they're on (the Timeline has those), then eight or so
+/// a day, one of them without a time and one Team's twice.
+fn schedule(id: &str) -> Option<Value> {
+    let (now, all, lineups) = match id {
+        HOOPS => (43, 39..=45, hoops_lineups(43)),
+        NBA => {
+            let m = fixture(id)?["matchup"].clone();
+            (85, 80..=86, (m["mine"]["lineup"].clone(), m["opponent"]["lineup"].clone()))
+        }
+        _ => return None,
+    };
+    let today = chrono::Utc::now().date_naive();
+    let days: Vec<Value> = all
+        .map(|period| {
+            let on = today + chrono::Duration::days(period - now);
+            let at =
+                |i: i64| (on.and_hms_opt(23, 0, 0).unwrap_or_default() + chrono::Duration::minutes(30 * (i % 7))).and_utc().to_rfc3339();
+            let game = |i: i64, tbd: bool| {
+                let (a, b) = ((i * 2 + period) % 30, (i * 2 + 1 + period) % 30);
+                json!({ "id": format!("{period}-{i}{}", if tbd { "t" } else { "" }), "startsAt": at(i), "tbd": tbd,
+                        "away": PROS[a as usize].0, "home": PROS[b as usize].0 })
+            };
+            let games: Vec<Value> = if period > now { (0..9).map(|i| game(i, i == 8)).collect() } else { vec![] };
+            json!({ "scoringPeriod": period, "sportsDay": null, "games": games })
+        })
+        .collect();
+    let (mine, theirs) = lineups;
+    let men = mine.as_array()?.iter().chain(theirs.as_array()?);
+    let averages: serde_json::Map<String, Value> = men
+        .filter_map(|p| {
+            let (id, n) = (p["espnId"].as_i64()?, (p["espnId"].as_i64()? % 9) as f64);
+            let line = json!({ "0": 12.4 + n * 2.0, "1": 0.3 + n / 10.0, "2": 0.8 + n / 10.0, "3": 2.1 + n / 2.0, "6": 3.7 + n, "11": 1.2 + n / 5.0,
+                "13": 5.1 + n / 2.0, "14": 11.0 + n, "15": 2.2 + n / 4.0, "16": 2.9 + n / 4.0, "17": 1.1 + n / 4.0, "18": 3.9 + n / 2.0, "40": 24.0 + n });
+            Some((id.to_string(), line))
+        })
+        .collect();
+    let teams: Vec<Value> = PROS.iter().map(|(id, abbr)| json!({ "proTeamId": id, "team": null, "abbreviation": abbr })).collect();
+    Some(json!({ "teams": teams, "days": days, "averages": averages }))
 }
 
 /// The demo's category league (scenes add it beside the points one).

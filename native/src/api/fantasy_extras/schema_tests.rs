@@ -110,6 +110,8 @@ fn every_extras_schema_decodes_into_our_types() {
     decodes::<Vec<RacePoint>>(n, s);
     let (n, s) = schema!("fantasy-day.response");
     decodes::<Option<MatchupDay>>(n, s);
+    let (n, s) = schema!("fantasy-schedule.response");
+    decodes::<MatchupSchedule>(n, s);
     let (n, s) = schema!("fantasy-matchup.response");
     decodes::<Matchup>(n, s);
     let (n, s) = schema!("fantasy-activity.response");

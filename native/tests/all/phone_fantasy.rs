@@ -1327,3 +1327,95 @@ fn whose_they_are_is_never_run_together() {
         home(rt);
     });
 }
+
+// ---------------------------------------------------------------- A day still to come
+
+/// The NBA category Matchup tomorrow: GSW, CLE and the rest as the demo's schedule has them.
+fn tomorrow(rt: &mut Runtime<State>) {
+    open(rt, Page::League(demo::NBA.into()));
+    rt.update(|s, _| s.set_day(demo::NBA, Some(86)));
+    slide(rt);
+}
+
+fn row_said(rt: &Runtime<State>, p: &sportsline::api::accounts::LineupPlayer) -> String {
+    let key = format!("box-row-{}", p.espn_id.unwrap());
+    let all = rt.elements();
+    let e = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).unwrap_or_else(|| panic!("no {key}"));
+    e.label.clone().unwrap_or_default()
+}
+
+fn in_lineup(rt: &Runtime<State>) -> Vec<sportsline::api::accounts::LineupPlayer> {
+    let day = rt.state.fx.leagues[demo::NBA].day_load(86).and_then(|l| l.ready()).cloned().flatten().expect("its Lineups");
+    day.mine
+}
+
+/// Who plays says against whom and when, and who doesn't says so.
+#[test]
+fn a_day_to_come_shows_who_plays() {
+    every(|rt, _, what| {
+        tomorrow(rt);
+        let ahead = sportsline::ui::ahead::of(&rt.state, demo::NBA).expect("the schedule");
+        let games = ahead.games(86).to_vec();
+        let men = in_lineup(rt);
+        let mut counted = [0, 0];
+        for p in &men {
+            let team = p.team_abbrev.as_deref().unwrap();
+            let game = games.iter().find(|g| g.home_team.abbreviation == team || g.away_team.abbreviation == team);
+            let said = row_said(rt, p);
+            counted[usize::from(game.is_some())] += 1;
+            match game {
+                Some(g) => {
+                    let (at, them) = if g.home_team.abbreviation == team { ("vs", &g.away_team) } else { ("@", &g.home_team) };
+                    assert!(said.contains(&format!("{at} {}", them.abbreviation)), "{what}: {said}");
+                    assert!(said.contains("Averages") && (said.contains("M. ") || said.contains("TBD")), "{what}: {said}");
+                }
+                None => assert!(said.ends_with("No game"), "{what}: {said}"),
+            }
+        }
+        assert!(counted[0] > 0 && counted[1] > 0, "{what}: {counted:?}");
+        let playing = men.iter().filter(|p| p.starter).filter(|p| !row_said(rt, p).ends_with("No game")).count();
+        let all = said(rt).to_uppercase();
+        assert!(all.contains(&format!("{playing} V ")) && all.contains(" PLAYING"), "{what}: {all}");
+        home(rt);
+    });
+}
+
+/// An older server has no schedule, and its empty list for a day to come isn't a day off for everyone.
+#[test]
+fn nobody_is_off_for_want_of_a_schedule() {
+    let mut rt = demo(PHONE.0, PHONE.1, 1.0, false);
+    tomorrow(&mut rt);
+    rt.update(|s, _| s.league_extras(demo::NBA).ahead = sportsline::app::Load::Failed("404".into()));
+    slide(&mut rt);
+    let all = said(&rt);
+    assert!(!all.contains("No game") && !all.to_uppercase().contains(" PLAYING"), "{all}");
+}
+
+/// The day stays in sight with the score, and each day to come says how many play in it.
+#[test]
+fn the_day_in_view_stays_in_sight() {
+    every(|rt, _, what| {
+        tomorrow(rt);
+        rt.update(|_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, 420.0));
+        slide(rt);
+        let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        let day = all.iter().find(|e| e.key.as_deref() == Some("score-day")).unwrap_or_else(|| panic!("{what}: no day"));
+        let line = all.iter().find(|e| e.key.as_deref() == Some("score-line")).unwrap();
+        assert!(day.rect[1] + day.rect[3] <= line.rect[1] + line.rect[3] + 0.5, "{what}: {:?} in {:?}", day.rect, line.rect);
+        let text = said(rt).to_uppercase();
+        assert!(text.contains("TOMORROW · ") && text.contains(" V "), "{what}: {text}");
+        rt.update(|_, tx| tx.scroll_to_instant("league-matchup-scroll", 0.0, 0.0));
+        slide(rt);
+        tap(rt, "day-label");
+        slide(rt);
+        let (pill, strip) = (rect(rt, "day-pill-86").expect("tomorrow"), rect(rt, "day-pills").unwrap());
+        assert!(pill[0] >= strip[0] - 1.0 && pill[0] + pill[2] <= strip[0] + strip[2] + 1.0, "{what}: {pill:?} in {strip:?}");
+        let label = |d: i64| {
+            let key = format!("day-pill-{d}");
+            rt.elements().iter().find(|e| e.key.as_deref() == Some(key.as_str())).and_then(|e| e.label.clone()).unwrap_or_default()
+        };
+        assert!(label(86).ends_with(" playing"), "{what}: {}", label(86));
+        assert!(!label(83).contains("playing"), "{what}: a day gone by has its figures: {}", label(83));
+        home(rt);
+    });
+}

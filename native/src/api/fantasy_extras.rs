@@ -40,6 +40,47 @@ pub struct MatchupDay {
     pub opponent: Option<Vec<LineupPlayer>>,
 }
 
+/// The pro Games on each day of a league's Matchup, whoever plays in them.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchupSchedule {
+    pub teams: Vec<ScheduleTeam>,
+    pub days: Vec<ScheduleDay>,
+    /// A basketball category league's Players' season averages, by ESPN's player id and stat id.
+    #[serde(default)]
+    pub averages: Option<std::collections::HashMap<String, std::collections::HashMap<String, f64>>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleTeam {
+    pub pro_team_id: i64,
+    /// Ours, once matched.
+    pub team: Option<crate::api::TeamRef>,
+    pub abbreviation: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleDay {
+    pub scoring_period: i64,
+    /// None for a football week.
+    pub sports_day: Option<String>,
+    pub games: Vec<ScheduleGame>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleGame {
+    pub id: String,
+    pub starts_at: String,
+    /// The day is known, the time isn't.
+    pub tbd: bool,
+    /// ESPN's pro team ids.
+    pub away: i64,
+    pub home: i64,
+}
+
 /// Another Matchup in the league, read the way the Viewer's is (its away team on the left).
 pub type MatchupView = Matchup;
 
@@ -301,6 +342,11 @@ impl Client {
         self.get(&format!("/api/v1/fantasy/{id}/day"), &q)
     }
 
+    /// The pro Games on every day of the league's Matchup, those to come too (404 from an older server).
+    pub fn fantasy_schedule(&self, id: &str) -> Result<MatchupSchedule, Error> {
+        self.get(&format!("/api/v1/fantasy/{id}/schedule"), &[])
+    }
+
     /// Another Matchup in the league, in full, by its left team.
     pub fn fantasy_other_matchup(&self, id: &str, team_id: i64) -> Result<MatchupView, Error> {
         self.get(&format!("/api/v1/fantasy/{id}/matchups/{team_id}"), &[])
@@ -346,6 +392,10 @@ impl Client {
                 let result = self.fantasy_day(&league_id, scoring_period, team_id);
                 ExtraResponse::Day { league_id, team_id, scoring_period, result }
             }
+            ExtraRequest::Schedule(id) => {
+                let r = self.fantasy_schedule(&id);
+                ExtraResponse::Schedule(id, r)
+            }
             ExtraRequest::Other { league_id, team_id } => {
                 let result = self.fantasy_other_matchup(&league_id, team_id);
                 ExtraResponse::Other { league_id, team_id, result }
@@ -389,6 +439,7 @@ pub enum ExtraRequest {
         team_id: Option<i64>,
         scoring_period: i64,
     },
+    Schedule(String),
     Other {
         league_id: String,
         team_id: i64,
@@ -411,6 +462,7 @@ pub type Read<T> = Result<T, Error>;
 pub enum ExtraResponse {
     Race(String, Read<Vec<RacePoint>>),
     Day { league_id: String, team_id: Option<i64>, scoring_period: i64, result: Read<Option<MatchupDay>> },
+    Schedule(String, Read<MatchupSchedule>),
     Other { league_id: String, team_id: i64, result: Read<MatchupView> },
     Activity(String, Read<LeagueActivity>),
     WhatIf(String, Read<Option<LeagueWhatIf>>),

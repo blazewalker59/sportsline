@@ -10,9 +10,11 @@ use super::{Frame, TOUCH, fantasy};
 use crate::api::accounts::{FantasyLeague, LineupPlayer, Matchup, MatchupSide};
 use crate::app::fantasy_extras::LeagueExtras;
 use crate::app::{Load, State};
+use crate::ui::ahead;
 use crate::ui::fantasy_extras as fx;
 use crate::ui::matchup::{
-    Rows, box_score, category_bars, day_date, day_label, day_nav, lineup_rows, score_text, sports_today, starters_in_play, tally,
+    Rows, box_score, category_bars, day_nav, lineup_rows, playing_on, score_text, sports_today, starters_in_play, starters_with, tally,
+    versus,
 };
 use crate::ui::signal::*;
 use crate::ui::theme::*;
@@ -47,7 +49,7 @@ pub fn pinned(s: &State, id: &str, own_m: &Matchup, gone: bool, f: Frame) -> Opt
             .center_y()
             .justify_between()
             .child(back_to_own("own-matchup-pinned", id, k))
-            .child(figures(m, k).key("score-line")),
+            .child(scored(s, id, m, k).items_end().key("score-line")),
     )
 }
 
@@ -72,6 +74,23 @@ fn figures(m: &Matchup, k: Sig) -> El {
     r
 }
 
+/// The day under it, in a league that goes by the day: "TOMORROW · 8 V 6".
+fn day_line(s: &State, id: &str, m: &Matchup) -> Option<String> {
+    m.categories.as_ref()?;
+    let e = s.fx.leagues.get(id);
+    if e.is_some_and(|e| e.summary) {
+        return Some("Summary".into());
+    }
+    let day = e.and_then(|e| e.day).or(m.scoring_period)?;
+    let name = ahead::name_of(s, id, m, day);
+    Some(playing_on(s, id, m, day).map_or(name.clone(), |n| format!("{name} · {}", versus(n))))
+}
+
+fn scored(s: &State, id: &str, m: &Matchup, k: Sig) -> El {
+    let day = day_line(s, id, m).map(|d| text(d.to_uppercase()).key("score-day").font(LABEL_3XS).color(k.muted).shrink_by(0.0));
+    col().shrink_by(0.0).gap(1.0).child(figures(m, k)).children(day)
+}
+
 /// The Viewer's Matchup in one line: a tap goes back up to it.
 fn score_line(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
     let k = f.k;
@@ -84,8 +103,9 @@ fn score_line(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
         Some(o) => format!("{} {}, {} {}", m.mine.name, score_text(m, m.mine.score), o.name, score_text(m, o.score)),
         None => format!("{} {}, bye week", m.mine.name, score_text(m, m.mine.score)),
     };
+    let said = day_line(s, id, m).map_or(said.clone(), |d| format!("{said}. {d}"));
     let other = m.opponent.as_ref().map_or("Bye", |o| &o.name);
-    let id = id.to_string();
+    let (row_id, id) = (id, id.to_string());
     row()
         .key("score-line")
         .role("button")
@@ -98,7 +118,7 @@ fn score_line(s: &State, id: &str, m: &Matchup, f: Frame) -> El {
         .gap(10.0)
         .center_y()
         .child(mine.child(name(&m.mine.name)))
-        .child(figures(m, k))
+        .child(scored(s, row_id, m, k).items_center())
         .child(row().w(0.0).grow(1.0).min_w(0.0).justify_end().child(name(other)))
         .on_press(move |s: &mut State, tx: &mut Tx| super::league::select(s, &id, super::league::Tab::Matchup, tx))
 }
@@ -377,7 +397,8 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
     };
     let colors = colors(m, own, k);
     let raced = own && m.categories.is_none() && known.is_some_and(|e| raced(&e.race, m));
-    let in_play = if own { starters_in_play(s, m) } else { (0, 0) };
+    let all = ahead::of(s, id);
+    let in_play = if own { starters_with(s, m, all) } else { (0, 0) };
     let mut score = col().key("matchup-score").w_full().min_w(0.0).gap(8.0);
     score = score.child(scores(m, own, in_play, colors, marks, !raced, false, f.width - 32.0, k)).children(back.map(|b| row().child(b)));
     if now {
@@ -393,7 +414,12 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
     let mut body = body.child(score);
     let (summary, day) = e.map(|e| (e.summary, e.day)).unwrap_or_default();
     let today = sports_today(s);
-    let shown = day.map_or(today, |d| day_date(m, d, today));
+    // The scoring period in view: the one it's on, unless another's picked.
+    let period = day.or(m.scoring_period);
+    let shown = match day {
+        None if m.categories.is_none() => today,
+        _ => period.map_or(today, |d| ahead::date_of(s, id, m, d)),
+    };
     let width = f.width - 34.0;
 
     body = body.children(day_nav(s, id, m, e, true, k));
@@ -413,7 +439,9 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
         width,
         phone: true,
         // What a day already played doesn't know, it can't dim (CategoryLineup's `knowsGames`).
-        knows_games: !summary && shown >= today && fantasy::knows_games(s, m, shown),
+        knows_games: !summary && shown >= today && fantasy::knows_games(s, id, m, period, shown),
+        ahead: all.zip(period),
+        to_come: !summary && shown >= today,
         k,
     };
     let theirs = m.opponent.as_ref();
@@ -424,7 +452,7 @@ fn page(s: &State, l: &FantasyLeague, own_m: &Matchup, team: Option<i64>, (at, o
             Some(Load::Ready(Some(d))) => Ok((&d.mine, d.opponent.as_deref().unwrap_or_default())),
             Some(Load::Ready(None)) => Err(super::game::quiet("no-day", "No Lineups for this day.", k)),
             Some(Load::Failed(why)) => Err(nav::trouble("day-error", "Couldn’t load that day’s Lineups.", why, again, k)),
-            _ => Err(nav::waiting(&format!("{}’s Lineups", day_label(m, d, today)), &[420.0], k)),
+            _ => Err(nav::waiting(&format!("{}’s Lineups", ahead::name_of(s, id, m, d)), &[420.0], k)),
         }
     } else {
         Ok((&m.mine.lineup, theirs.map(|o| o.lineup.as_slice()).unwrap_or_default()))

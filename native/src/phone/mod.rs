@@ -782,6 +782,14 @@ fn open_first(s: &mut State, tx: &mut rune::Tx) -> bool {
                 nav::open(s, nav::Page::Standings(l, team), tx);
             }
         }
+        // `day:LEAGUE/PERIOD`, another day of its Matchup.
+        #[cfg(debug_assertions)]
+        "day" => {
+            if let Some((id, day)) = id.split_once('/') {
+                nav::open(s, nav::Page::League(id.into()), tx);
+                s.set_day(id, day.parse().ok());
+            }
+        }
         "who-has" if s.is_demo() => s.offer_who_has(crate::api::fantasy_extras::demo::who_has()),
         "matchup" | "league" | "standings" | "what-if" | "players" | "activity" | "history" | "lineup" => {
             nav::open(s, nav::Page::League(id.clone()), tx);

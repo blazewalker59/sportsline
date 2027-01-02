@@ -14,6 +14,7 @@ use crate::api::fantasy_extras::{
 use crate::api::{TimelineEvent, ViewerFollow};
 use crate::backend::{Act, Request};
 use crate::notify::{self, Notify, NotifyContext, OpenTarget, Permission, PredictionRef, Route, Side, Starter};
+use crate::ui::ahead::Ahead;
 
 /// Everything the extras keep, one `State` field.
 #[derive(Default)]
@@ -96,6 +97,8 @@ pub struct LeagueExtras {
     pub open_cell: Option<String>,
     /// Days read, by Matchup (None: the Viewer's; else another's left team) and day.
     pub days: HashMap<(Option<i64>, i64), Load<Option<MatchupDay>>>,
+    /// Every day's Games, those to come too (the phone's).
+    pub ahead: Load<Ahead>,
     /// Another Matchup open in the pane: its left team, and its read.
     pub other: Option<(i64, Load<MatchupView>)>,
     /// The league's other Matchups as last read, by left team, and when: the phone's, which swipes between them.
@@ -120,6 +123,7 @@ impl Default for LeagueExtras {
             box_opponent: false,
             open_cell: None,
             days: HashMap::new(),
+            ahead: Load::Idle,
             other: None,
             #[cfg(feature = "phone")]
             beside: HashMap::new(),
@@ -229,6 +233,14 @@ impl State {
             }
             ExtraResponse::Day { league_id, team_id, scoring_period, result } => {
                 self.league_extras(&league_id).days.insert((team_id, scoring_period), Load::from(result));
+            }
+            ExtraResponse::Schedule(id, r) => {
+                let sport = crate::ui::fantasy_extras::find_league(self, &id).map(|l| l.sport.clone()).unwrap_or_default();
+                let e = self.league_extras(&id);
+                // One that was read stays.
+                if r.is_ok() || e.ahead.ready().is_none() {
+                    e.ahead = Load::from(r.map(|r| Ahead::new(&sport, r)));
+                }
             }
             ExtraResponse::Other { league_id, team_id, result } => {
                 let e = self.league_extras(&league_id);
@@ -440,6 +452,15 @@ impl State {
     /// Read what a Matchup shows again, under what's shown: its race or the other Matchup, and a
     /// day that couldn't be.
     #[cfg(feature = "phone")]
+    /// Every day's Games in this league's Matchup.
+    pub fn read_schedule(&mut self, id: &str) {
+        let e = self.league_extras(id);
+        if matches!(e.ahead, Load::Idle) {
+            e.ahead = Load::Loading;
+        }
+        self.extra(ExtraRequest::Schedule(id.into()));
+    }
+
     pub fn reread_matchup(&mut self, id: &str) {
         let points =
             crate::ui::fantasy_extras::matchup_in_view(self, id).is_some_and(|m| points_league(&m.scoring_type) && m.opponent.is_some());
