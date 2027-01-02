@@ -193,6 +193,8 @@ pub struct GameState<'a> {
     pub red_zone: bool,
     /// Put off: it isn't one of this day's after all.
     pub off: bool,
+    /// The schedule's, and it has started: how it stands isn't here yet.
+    pub begun: bool,
     /// Its day is known, its time isn't.
     pub tbd: bool,
     /// Their Team's others that day, still to come (a doubleheader's).
@@ -363,10 +365,14 @@ pub fn game_with<'a>(
         }
     }
     let off = g.status == "postponed";
-    let upcoming = !live && !off && g.status != "final";
-    let more = if upcoming { all[1..].iter().copied().filter(|g| order(g) == 1).collect() } else { vec![] };
+    // The demo's Games are all to come.
+    let now = if s.is_demo() { sports_today(s).and_hms_opt(16, 0, 0).unwrap_or_default().and_utc() } else { chrono::Utc::now() };
     let tbd = ahead.is_some_and(|(a, _)| a.is_tbd(&g.id));
-    Some(GameState { game: g, home, live, upcoming, on_field, red_zone, off, tbd, more })
+    let listed = ahead.is_some_and(|(a, period)| a.games(period).iter().any(|x| std::ptr::eq(x, g)));
+    let begun = listed && !tbd && parse_instant(&g.starts_at).is_some_and(|t| t <= now);
+    let upcoming = !live && !off && !begun && g.status != "final";
+    let more = if upcoming { all[1..].iter().copied().filter(|g| order(g) == 1).collect() } else { vec![] };
+    Some(GameState { game: g, home, live, upcoming, on_field, red_zone, off, begun, tbd, more })
 }
 
 /// The Viewer's Starters whose Game is on now, and those still to come.
@@ -952,7 +958,7 @@ fn game_strip(p: &LineupPlayer, g: &GameState, phone: bool, k: Sig) -> El {
     let game = g.game;
     let (ours, theirs) = if g.home { (&game.home_team, &game.away_team) } else { (&game.away_team, &game.home_team) };
     let (our_score, their_score) = if g.home { (game.score.home, game.score.away) } else { (game.score.away, game.score.home) };
-    let started = !g.upcoming && !g.off;
+    let started = !g.upcoming && !g.off && !g.begun;
     let strip = rune::tok::TextStyle::new(11.0, 600.0).features("\"tnum\"");
     let mut left = row().gap(4.0).center_y().w(0.0).grow(1.0).min_w(0.0).child(team_logo(ours, 13.0)).child(
         text(p.team_abbrev.clone().unwrap_or_else(|| ours.abbreviation.clone())).font(strip).color(k.fg).truncate().shrink().min_w(0.0),
@@ -976,12 +982,13 @@ fn game_strip(p: &LineupPlayer, g: &GameState, phone: bool, k: Sig) -> El {
     if g.live {
         status = status.child(led_lit(6.0));
     }
-    status =
-        status.child(text(if phone && g.upcoming { g.starts() } else { g.status() }.to_uppercase()).font(LABEL_3XS).color(if g.live {
+    status = status.child(
+        text(if phone && (g.upcoming || g.begun) { g.starts() } else { g.status() }.to_uppercase()).font(LABEL_3XS).color(if g.live {
             k.live
         } else {
             k.muted
-        }));
+        }),
+    );
     well(col().key("game-strip").w_full().gap(4.0).px(6.0).py(4.0).radius(10.0), k)
         .opacity(if g.upcoming { 0.8 } else { 1.0 })
         .child(row().w_full().gap(4.0).center_y().child(left).child(text(mid).font(strip).color(k.muted)).child(right))
@@ -1741,7 +1748,7 @@ pub(crate) fn box_score(
             let them = if g.home { &g.game.away_team } else { &g.game.home_team };
             let (ours, theirs) = if g.home { (g.game.score.home, g.game.score.away) } else { (g.game.score.away, g.game.score.home) };
             let at = if g.home { "vs" } else { "@" };
-            let status = match g.upcoming {
+            let status = match g.upcoming || g.begun {
                 true if r.phone => text(g.starts()).font(META).color(k.fg.alpha(0.8)),
                 _ => text(g.status()).font(META).color(if g.live { k.live } else { k.muted }),
             };
@@ -1759,7 +1766,7 @@ pub(crate) fn box_score(
                     .child(text(format!(" · {at}{} ", them.abbreviation)).font(META).color(k.fg.alpha(0.8)))
                     .child(status)
             };
-            if !g.upcoming && !(r.phone && g.off) {
+            if !g.upcoming && !g.begun && !(r.phone && g.off) {
                 game = game
                     .child(text(format!("{}{}-{}", if r.phone { "" } else { " " }, num(ours), num(theirs))).font(META_BOLD).color(k.fg));
             }

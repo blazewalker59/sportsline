@@ -209,6 +209,15 @@ mod tests {
         assert!(game_state(&s, "basketball", &bos, on("2027-01-02")).unwrap().live);
     }
 
+    /// One the schedule says has started, and nothing else is known of: not to come, and no score.
+    #[test]
+    fn a_game_that_has_started_is_not_to_come() {
+        let (mut s, a) = (state(), read("basketball"));
+        s.view.today = "2027-01-04".into();
+        let g = game_with(&s, "basketball", &man(Some("tm_2"), 2), on("2027-01-02"), Some((&a, 75))).unwrap();
+        assert_eq!((g.begun, g.upcoming, g.off, g.live), (true, false, false, false));
+    }
+
     /// After a first one's over, the second is what's to come.
     #[test]
     fn a_doubleheader_moves_on() {
