@@ -1,0 +1,186 @@
+{
+  "title": "fantasy-schedule.response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/MatchupSchedule",
+  "$defs": {
+    "MatchupSchedule": {
+      "type": "object",
+      "properties": {
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "proTeamId": {
+                "type": "integer"
+              },
+              "team": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TeamRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "abbreviation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "proTeamId",
+              "team",
+              "abbreviation"
+            ]
+          }
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scoringPeriod": {
+                "type": "integer"
+              },
+              "sportsDay": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "games": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "startsAt": {
+                      "type": "string"
+                    },
+                    "tbd": {
+                      "type": "boolean"
+                    },
+                    "away": {
+                      "type": "integer"
+                    },
+                    "home": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "startsAt",
+                    "tbd",
+                    "away",
+                    "home"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "scoringPeriod",
+              "sportsDay",
+              "games"
+            ]
+          }
+        },
+        "averages": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "number"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "teams",
+        "days",
+        "averages"
+      ]
+    },
+    "TeamRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "abbreviation": {
+          "type": "string"
+        },
+        "logoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "primary": {
+                  "type": "string"
+                },
+                "secondary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "primary",
+                "secondary"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conference": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "sec",
+                "big10",
+                "big12",
+                "acc"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "abbreviation",
+        "logoUrl"
+      ]
+    }
+  }
+}

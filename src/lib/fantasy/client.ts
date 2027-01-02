@@ -396,7 +396,7 @@ export const HISTORY_ADDRESS_FROM = 2018
  * of leagueViews.
  */
 export function leagueRosters(
-  session: EspnSession,
+  session: EspnSession | null,
   sport: FantasySport,
   season: number,
   leagueId: string,

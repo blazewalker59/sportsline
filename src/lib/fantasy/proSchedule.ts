@@ -52,6 +52,8 @@ export function periodDay(
       for (const g of games)
         if (
           g.date !== undefined &&
+          // With no time yet, ESPN's date is a stand-in for it.
+          !g.startTimeTBD &&
           (!best ||
             Math.abs(Number(key) - period) < Math.abs(best.period - period))
         )

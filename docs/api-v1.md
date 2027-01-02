@@ -374,6 +374,10 @@ Both sides' points over the current matchup period, oldest first (`[{at, mine, o
 
 One day of a category Matchup (ESPN), for stepping through its `days` (`Matchup.days`): its `categories` and both sides' lineups for that day, or `null` when ESPN has none. `teamId` is another Matchup's left team (from `Matchup.others`); the Viewer's by default. Read from ESPN while the Viewer looks; a past day doesn't change. 400 with words to show if ESPN can't be read. Schemas: `fantasy-day.input.json`, `fantasy-day.response.json`.
 
+### `GET /api/v1/fantasy/{leagueId}/schedule`
+
+The pro Games on every day of the league's Matchup, days to come included: `{teams, days, averages}`. `days` has one entry for each of `Matchup.days` (a football league's only one is its week, with `sportsDay` null), each with its `games` (`away` and `home` are ESPN's pro team ids, as `LineupPlayer.proTeamId`; `tbd` when only the day is known), so a Player whose Team isn't in a day has no Game then. `teams` has our Team for each. `averages` is a basketball category league's rostered Players' season averages by `espnId`, in `dayStats`'s stat ids; null elsewhere, or if they couldn't be read. It's ESPN's schedule, kept for an hour: for a Game that's on, over or postponed, `/games` is right. 400 with words to show if it can't be read. Schema: `fantasy-schedule.response.json`.
+
 ### `GET /api/v1/fantasy/{leagueId}/matchups/{teamId}`
 
 Another Matchup in the league, in full (both Lineups, as `Matchup`): `teamId` is its left team in `Matchup.others`. Read from ESPN or Sleeper now, never stored; the web re-reads it every 2 minutes while its sheet is open. 404 if it isn't one of the league's Matchups this week. Schema: `fantasy-matchup.response.json`.

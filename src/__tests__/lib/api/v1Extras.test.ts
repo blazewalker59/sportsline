@@ -24,6 +24,7 @@ import { apiErrorSchema, predictionRecordSchema } from '@/lib/api/schemas'
 import {
   leagueActivitySchema,
   matchupRaceSchema,
+  matchupScheduleSchema,
   predictionDetailSchema,
   recordSummarySchema,
   sharpHistorySchema,
@@ -67,7 +68,8 @@ vi.mock('@/lib/auth/server', () => ({
   }),
 }))
 // Nothing here may ask a provider: a test that did would fail loudly.
-vi.stubGlobal('fetch', () => Promise.reject(new Error('no network in tests')))
+const noNetwork = () => Promise.reject(new Error('no network in tests'))
+vi.stubGlobal('fetch', noNetwork)
 
 const BASE = 'https://sportsline.dev'
 const TODAY = sportsDayOf(new Date())
@@ -632,6 +634,7 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
       for (const path of [
         '/fantasy/u2~fl_other/race',
         '/fantasy/u2~fl_other/day?scoringPeriod=3',
+        '/fantasy/u2~fl_other/schedule',
         '/fantasy/u2~fl_other/matchups/3',
         '/fantasy/u2~fl_other/activity',
         '/fantasy/u2~fl_other/what-if',
@@ -642,6 +645,57 @@ describe.skipIf(!isBun)('/api/v1 extras', () => {
           status: path.includes('xxx') ? 400 : 404,
         })
       }
+    })
+
+    it('has the Games of the Matchup’s days, those to come too', async () => {
+      const refused = await refusal('/fantasy/u1~fl_1/schedule')
+      expect(refused).toMatchObject({
+        status: 400,
+        message: 'Couldn’t read the schedule.',
+      })
+      const game = {
+        id: 1,
+        date: Date.parse(`${TODAY}T18:00:00Z`),
+        awayProTeamId: 2,
+        homeProTeamId: 1,
+      }
+      const games = { [String(MATCHUP.scoringPeriod)]: [game] }
+      const proTeams = [
+        { id: 1, abbrev: 'Atl', proGamesByScoringPeriod: games },
+        { id: 2, abbrev: 'Buf', proGamesByScoringPeriod: games },
+        { id: 3, abbrev: 'Chi' },
+      ]
+      vi.stubGlobal('fetch', () =>
+        Promise.resolve(Response.json({ settings: { proTeams } })),
+      )
+      const schedule = matchupScheduleSchema.parse(
+        await read('/fantasy/u1~fl_1/schedule'),
+      )
+      vi.stubGlobal('fetch', noNetwork)
+      expect(schedule.days).toEqual([
+        {
+          scoringPeriod: MATCHUP.scoringPeriod,
+          sportsDay: null,
+          games: [
+            {
+              id: '1',
+              startsAt: new Date(game.date).toISOString(),
+              tbd: false,
+              away: 2,
+              home: 1,
+            },
+          ],
+        },
+      ])
+      // Only the Teams that play.
+      expect(schedule.teams.map((t) => t.abbreviation)).toEqual(['ATL', 'BUF'])
+      expect(schedule.averages).toBeNull()
+      // No Matchup stored yet: no days.
+      expect(await read('/fantasy/u1~fl_hoops/schedule')).toEqual({
+        teams: [],
+        days: [],
+        averages: null,
+      })
     })
 
     it('validates a day', async () => {
